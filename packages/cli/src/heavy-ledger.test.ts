@@ -297,9 +297,9 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
     let passed: boolean | undefined;
     let other: ReturnType<typeof reserver> | undefined;
     const paused: typeof lock = (fd) => {
-      // The first lock taken with a place chosen and nothing to see of it yet: this run's own ticket.
-      const chosen = readdirSync(dir).some((name) => name.startsWith('tmp-0'));
-      if (chosen && passed === undefined) {
+      // The first lock taken with a file made and nothing to see of it yet: this run's own ticket.
+      const joining = readdirSync(dir).some((name) => name.startsWith('tmp-join-'));
+      if (joining && passed === undefined) {
         const before = `require('node:fs').writeFileSync(${JSON.stringify(ready)}, '');`;
         other = reserver({ dir, capacityMb: 10, mb: 5, label: 'second', before });
         const until = (done: () => boolean, ms: number): void => {
@@ -339,6 +339,29 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
     held.release();
     stopped.release();
   }, 10_000);
+
+  // And a place is only what is seen of it: one stopped with its choice made is passed meanwhile.
+  test('one stopped between the choice of a place and the taking of it passes nobody', async () => {
+    const dir = scratch();
+    const holder = reserver({ dir, capacityMb: 10, mb: 10, label: 'holder' });
+    await holder.until('held');
+    // Its clock is read twice: for the entry, then for the place, once it has seen who is there.
+    const before = `const now = Date.now; let reads = 0; Date.now = () => { const at = now();
+      if (++reads === 2) { require('node:fs').writeSync(1, 'chosen\\n'); process.kill(process.pid, 'SIGSTOP'); }
+      return at; };`;
+    const paused = reserver({ dir, capacityMb: 10, mb: 5, label: 'paused', before });
+    await paused.until('chosen');
+    const next = reserver({ dir, capacityMb: 10, mb: 10, label: 'next' });
+    await next.until('waiting');
+    paused.child.kill('SIGCONT');
+    await paused.until('waiting');
+    const { queue } = readLedger(dir, await tryLock());
+    expect(queue.map((entry) => entry.label)).toEqual(['next', 'paused']);
+    holder.child.kill('SIGKILL');
+    await next.until('held');
+    next.child.kill('SIGKILL');
+    await paused.until('held');
+  }, 40_000);
 
   // Two lines share one gate, so a run may find it taken by the other's check: that is no answer.
   test('one attempt is an attempt, also when another check has the gate', async () => {

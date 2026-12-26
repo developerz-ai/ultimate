@@ -170,6 +170,7 @@ export function stepStalledFinding(
     cause: `step "${step}" printed nothing and used under ${String(IDLE_CPU_SHARE * 100)}% of a CPU for ${String(Math.round(stall.quietMs / 1000))} s (its idle limit is ${String(stall.idleMs)} ms) while its deadline had not passed, so it was stopped and ${String(expiry.killed.length)} process(es) it had started were killed${lastLineClause(report.last)}${on}${stoppedClause(report)}`,
     fix: stoppedFix({
       ...(report.files === undefined ? {} : { files: report.files }),
+      ...(report.partial === undefined ? {} : { partial: report.partial }),
       running: stuck,
       rerun,
       longer,

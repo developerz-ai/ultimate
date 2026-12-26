@@ -194,8 +194,8 @@ describe('a window that holds no row sends what the read selects', () => {
     await registry.deliver(changed('delete', post('p1'), null));
     await registry.deliver(changed('insert', null, post('p2')));
     expect(shown(ws.frames)).toEqual({ ids: ['p2'], columns: SELECTED });
-    // The subscribe's and the insert's: a delete is answered by its id.
-    expect(reads).toBe(2);
+    // The subscribe's, and one for each change.
+    expect(reads).toBe(3);
   });
 
   test('an update of a row it holds, in columns the read selects and in one it does not', async () => {

@@ -187,17 +187,13 @@ describe('a fact no key can name', () => {
     );
   });
 
-  test('a small fact that renders to a huge one is given up on, not written out', () => {
-    // 60 objects, each under two keys of the next: 2^60 leaves once written as text.
-    let doubled: unknown = { id: 'x' };
-    for (let level = 0; level < 60; level += 1) doubled = { left: doubled, right: doubled };
-    expect(keyOf({ tree: doubled })).toBeUndefined();
+  test('a fact that renders to a huge text is given up on, not written out', () => {
     const long = 'x'.repeat(MAX_RENDERED_FACTS / 4);
     expect(keyOf({ notes: [long, long, long, long] })).toBeUndefined();
     expect(keyOf({ list: hole(4_000_000_000) })).toBeUndefined();
     // Over all facts together, since one key is made of them.
     expect(keyOf({ a: [long, long], b: [long, long] })).toBeUndefined();
-    expect(warned.map((fields) => fields['fact'])).toEqual(['tree', 'notes', 'list', 'b']);
+    expect(warned.map((fields) => fields['fact'])).toEqual(['notes', 'list', 'b']);
     expect(String(warned[0]?.['cause'])).toContain(String(MAX_RENDERED_FACTS));
   });
 
@@ -223,10 +219,9 @@ describe('a fact no key can name', () => {
     ['an object', () => ({}), (inner: unknown) => ({ a: inner, b: inner })],
     ['a Map', () => new Map(), (inner: unknown) => new Map([[inner, inner]])],
   ])(
-    '%s held twice at each of 60 levels has no key, though its leaves are empty',
+    '%s held twice at each of 60 levels is written once a level, not 2^60 times',
     (_k, leaf, wrap) => {
-      expect(keyOf({ tree: wrapped(60, leaf(), wrap) })).toBeUndefined();
-      expect(keyOf({ tree: wrapped(4, leaf(), wrap) })).toBeString();
+      expect(keyOf({ tree: wrapped(60, leaf(), wrap) })).toBeString();
     },
   );
 
@@ -238,5 +233,35 @@ describe('a fact no key can name', () => {
   test('one value held twice is not a cycle', () => {
     const shared = { id: 'x' };
     expect(keyOf({ a: shared, b: [shared, shared] })).toBeString();
+  });
+
+  test('one object held twice is not two that are alike: a rule can tell, so the key does', () => {
+    const one = { id: 'x' };
+    const like = (): object => ({ id: 'x' });
+    type Facts = Readonly<Record<string, unknown>>;
+    const facts: readonly (readonly [Facts, Facts])[] = [
+      [{ pair: [one, one] }, { pair: [one, like()] }],
+      [
+        { own: one, all: new Set([one]) },
+        { own: one, all: new Set([like()]) },
+      ],
+      [
+        { own: one, by: new Map([[one, 1]]) },
+        { own: one, by: new Map([[like(), 1]]) },
+      ],
+      [
+        { a: { of: one }, b: one },
+        { a: { of: one }, b: like() },
+      ],
+      // Which of two alike it is, is a difference too.
+      [
+        ((two) => ({ all: [one, two, one] }))(like()),
+        ((two) => ({ all: [one, two, two] }))(like()),
+      ],
+    ];
+    for (const [shared, apart] of facts) expect(keyOf(shared)).not.toBe(keyOf(apart));
+    // Two actors resolved alike have one key, whichever objects theirs are.
+    const resolved = (): Facts => ((own) => ({ own, all: new Set([own]) }))(like());
+    expect(keyOf(resolved())).toBe(keyOf(resolved()));
   });
 });

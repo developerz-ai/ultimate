@@ -12,11 +12,12 @@ import { raceDeadline } from './verify-deadline';
 import { clipTail, isBunTest } from './verify-failed-runs';
 import type { StoppedExpiry, StoppedRun } from './verify-stalled';
 import { stoppedOutput } from './verify-stalled';
-import type { FileOutcome, TestRunOutput } from './verify-stalled-files';
+import type { TestRunOutput } from './verify-stalled-files';
 import { fileOutcomes } from './verify-stalled-files';
 import type { PrintedRun } from './verify-stalled-output';
 import { writeStoppedOutput } from './verify-stalled-output';
 import type { LastLine, StoppedReport } from './verify-stalled-progress';
+import { shownPath } from './verify-stalled-progress';
 import { redactedRun, redactedText } from './verify-stalled-redact';
 import type { VerifyStepName } from './verify-step';
 import type { FileSelecting } from './verify-tests';
@@ -130,22 +131,29 @@ const LISTING_MS = 5_000;
 const isSuite = (step: string): step is TestType =>
   (TEST_TYPES as readonly string[]).includes(step);
 
-/** The suite's files as they got on; `undefined` for a step that is none, or that can name none. */
+/** The suite's files as they got on; nothing for a step that is none, or that can name none. */
 async function outcomesOf(
   selecting: FileSelecting,
   step: VerifyStepName,
   runs: readonly TestRunOutput[],
-): Promise<readonly FileOutcome[] | undefined> {
-  if (!isSuite(step)) return undefined;
+): Promise<Pick<StoppedReport, 'files' | 'partial'>> {
+  if (!isSuite(step)) return {};
   // A tree that cannot be listed leaves the files its runs were handed, which are named in each argv.
   const listed = await raceDeadline(stepTestFiles(selecting, step), LISTING_MS).catch(
     () => ({ timedOut: true }) as const,
   );
+  const suite = listed.timedOut ? [] : listed.value;
   const files = fileOutcomes(
-    listed.timedOut ? [] : listed.value,
+    suite,
     runs.filter((run) => isBunTest(run.command)),
   );
-  return files.length === 0 ? undefined : files;
+  if (files.length === 0) return {};
+  return {
+    files: files.map((file) => ({ ...file, path: shownPath(file.path) })),
+    // Each file of the suite is in `files`: more of them are the runs' own, all of them where the
+    // suite could not be listed.
+    ...(files.length > suite.length ? { partial: true } : {}),
+  };
 }
 
 export interface StoppedStep {
@@ -184,7 +192,7 @@ export async function stopStep(input: {
   }
   // The guard's own list stays whole, whatever it was handed past the record.
   const expiry = { ...expired, inFlight: [...cut, ...waiting.map((run) => shownRun(run))] };
-  const files = await outcomesOf(
+  const outcomes = await outcomesOf(
     input.selecting,
     input.step,
     runs.map((run) => run.test),
@@ -199,7 +207,7 @@ export async function stopStep(input: {
     expiry,
     report: {
       ...(last === undefined ? {} : { last: last() }),
-      ...(files === undefined ? {} : { files }),
+      ...outcomes,
       ...(output === undefined ? {} : { output }),
     },
   };

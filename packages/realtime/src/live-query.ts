@@ -310,11 +310,11 @@ export class LiveQueryRegistry {
         back,
         now,
       );
-      return this.#seat(entry, args, resumed, version);
+      if (resumed !== null) return this.#seat(entry, args, resumed, version);
     }
 
-    // A page of another node's: what it missed cannot be told from its cursor, so it is sent the rows
-    // held here, and no read is made or charged. Not rows from before those it has: then it is read.
+    // Of another node, or ahead of what is retained: nobody can tell what the page missed, so it is
+    // sent the rows held here, and no read is made or charged. Not rows older than its own: then it is.
     const kept = back !== undefined && reaches(entry, back.lsn);
     if (!kept) await pay();
     const from = kept ? standing(entry) : await this.#fill(entry);

@@ -195,6 +195,7 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     // `JSON.stringify` drops each of these, or writes `null` or `{}` for it, without a word.
     ['a function inside', { a: () => 1 }],
     ['a symbol inside', { a: Symbol('x') }],
+    ['a value whose toJSON answers nothing', { a: { toJSON: () => undefined } }],
     ['no number', { a: Number.NaN }],
     ['no finite number', [Number.POSITIVE_INFINITY]],
     ['an item nobody set', [undefined]],

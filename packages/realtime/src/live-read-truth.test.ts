@@ -422,7 +422,7 @@ describe('a read that is ahead of the change that asked for it', () => {
 });
 
 describe('what a change costs', () => {
-  test('a delete reads nothing: it names an id and no value', async () => {
+  test('a delete is one read, and none where the window does not hold the row', async () => {
     table = [note('a'), note('b')];
     const { registry } = nodeOf(VIEWS['a mask'] ?? expect.unreachable());
     const page = new Page(registry, 'alice');
@@ -430,7 +430,33 @@ describe('what a change costs', () => {
     const before = reads;
     await registry.deliver(write('delete', note('a')));
     expect(patchesOf(page.take())).toEqual([expect.objectContaining({ op: 'delete', id: 'a' })]);
-    expect(reads).toBe(before);
+    expect(reads).toBe(before + 1);
+    await registry.deliver(write('delete', note('a')));
+    expect(reads).toBe(before + 1);
+  });
+
+  test('those that leave together are one read as well', async () => {
+    table = [...'abcdefgh'].map((id) => note(id));
+    const { registry } = nodeOf(VIEWS['a mask'] ?? expect.unreachable());
+    const page = new Page(registry, 'alice');
+    await page.open();
+    const before = reads;
+    const gone = [...'abcdef'].map((id) => write('delete', note(id)));
+    await Promise.all(gone.map((change) => registry.deliver(change)));
+    page.take();
+    expect(page.rows.map((row) => row.id)).toEqual(['g', 'h']);
+    expect(reads).toBe(before + 1);
+  });
+
+  test('a row that leaves changes what the read says of those that stay', async () => {
+    table = [note('a'), note('b')];
+    const { registry, http } = nodeOf(({ id, rank }) => ({ id, rank, of: table.length }));
+    const page = new Page(registry, 'alice');
+    await page.open();
+    await registry.deliver(write('delete', note('b')));
+    page.take();
+    expect(page.rows).toEqual([expect.objectContaining({ id: 'a', of: 1 })]);
+    expect(page.rows).toEqual(await http());
   });
 
   test('a row that leaves a full window brings the next one, on that change', async () => {

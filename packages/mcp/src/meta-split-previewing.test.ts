@@ -157,6 +157,27 @@ test('every hook runs as the caller, whoever the request around it is', async ()
   expect(new Set(seen)).toEqual(new Set([`previewing ${id}`, `stricter ${id}`, `miss ${id}`]));
 });
 
+test('every hook is asked of the options it is declared on: one may be a method of them', async () => {
+  const seen: string[] = [];
+  const mcp = server({
+    fields: { reason: { description: 'why' } },
+    stricter() {
+      seen.push(`stricter ${Object.keys(this.fields ?? {}).join()}`);
+      return false;
+    },
+    previewing() {
+      seen.push(`previewing ${Object.keys(this.fields ?? {}).join()}`);
+    },
+    miss() {
+      seen.push(`miss ${Object.keys(this.fields ?? {}).join()}`);
+    },
+  });
+  await via(mcp, { action: 'query', params: { sql: 'select' } });
+  await via(mcp, { action: 'update', params: { sql: 'select' } }, 'write_resource');
+  await via(mcp, { action: 'nowhere' });
+  expect(new Set(seen)).toEqual(new Set(['previewing reason', 'stricter reason', 'miss reason']));
+});
+
 describe('a call the hook refuses', () => {
   test('gets the refusal in place of the preview and of the confirmation prompt', async () => {
     const params = { sql: 'truncate' };

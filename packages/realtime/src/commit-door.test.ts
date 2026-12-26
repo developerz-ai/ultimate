@@ -187,17 +187,53 @@ describe('a commit that is not seen in time', () => {
     expect(said).toEqual([]);
   });
 
-  test('a database that never answers has two questions of this node’s out, however long it is', async () => {
+  test('a database that never answers is asked twice a minute, however long it is', async () => {
     const { door, step, answerWith, passed, questions } = world();
     answerWith(() => new Promise<never>(() => undefined));
     void door.arrive(change('7'));
-    await step(10 * 60_000);
+    await step(59_000);
     expect(questions()).toBe(2);
+    await step(9 * 60_000);
+    expect(questions()).toBeLessThanOrEqual(20);
+    const before = questions();
     // Those that come are held no longer for it.
     void door.arrive(change('8'));
     await step(COMMIT_HOLD_MS);
     expect(passed).toEqual(['7', '8']);
-    expect(questions()).toBe(2);
+    expect(questions() - before).toBeLessThanOrEqual(1);
+  });
+
+  test('and is heard once it is back, though none of those it was asked is ever over', async () => {
+    const { door, step, commit, answerWith, late, armed, questions } = world();
+    const hung: ((seen: SeenCommits) => void)[] = [];
+    answerWith(() => new Promise((answer) => hung.push(answer)));
+    void door.arrive(change('7'));
+    await step(30_000);
+    expect(hung).toHaveLength(2);
+    answerWith(undefined);
+    commit('7');
+    await step(35_000);
+    expect(late).toEqual([['orders']]);
+    expect(armed()).toBe(0);
+    // One given up for good takes no place back when it is over after all.
+    for (const answer of hung) answer(NONE);
+    await step(0);
+    void door.arrive(change('8'));
+    await step(0);
+    expect(questions()).toBe(4);
+  });
+
+  test('one that is over after its place was given away decides nothing', async () => {
+    const { door, step, answerWith, late, questions } = world();
+    const hung: ((seen: SeenCommits) => void)[] = [];
+    answerWith(() => new Promise((answer) => hung.push(answer)));
+    void door.arrive(change('7'));
+    await step(61_000);
+    expect(questions()).toBe(3);
+    hung[0]?.(Object.assign(() => true, { over: () => true }));
+    await step(COMMIT_HOLD_MS);
+    expect(late).toEqual([]);
+    expect(questions()).toBe(3);
   });
 
   test('and is asked again once one of them is over', async () => {

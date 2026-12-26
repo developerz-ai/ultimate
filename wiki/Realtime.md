@@ -369,7 +369,7 @@ Solid signal patch — fine-grained, no re-render of the list
 | WAL decode | `replicator` (1 per DB) | ordered by LSN, at-least-once. A stream that ends is restarted by the same process from the last LSN it published, on a jittered backoff; `replicator.running` is `false` until it is back |
 | fanout | NATS | subject = table + tenant (`x.change.<table>.<org>`, under the app's own prefix); no per-socket state on the bus |
 | matcher | `sync` | a change to a table no open window reads costs one lookup |
-| read | `sync` | one per window that moved, however many sockets show it. It waits until it would hold the change's commit, one second at most, and is made once more when a commit is visible only later. A node starts eight at a time and a query has four out; none for a row that leaves a window that is not full (`As of 2026-12`) |
+| read | `sync` | one per window that moved, however many sockets show it. It waits until it would hold the change's commit, one second at most, and is made once more when a commit is visible only later. A node starts eight at a time and a query has four out (`As of 2026-12`) |
 | socket | `sync` (stateless, no sticky sessions) | client re-subscribes anywhere; scales on connection count |
 | authz | `policy` on the `query` | evaluated at subscribe **and** re-checked on row delivery — a row that fails the policy is dropped, never sent |
 

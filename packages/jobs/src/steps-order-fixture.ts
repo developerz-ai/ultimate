@@ -140,12 +140,22 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
     });
   }
 
-  // A stored timeout has nothing to parse, and waits its turn like any answer, a sleep's before it too.
+  // A stored timeout has nothing to parse, and waits its turn like any answer: a sleep's before it too,
+  // and an event's whose schema takes its time.
+  const slow: StandardSchemaV1<unknown, unknown> = {
+    '~standard': {
+      version: 1,
+      vendor: 'test',
+      validate: (value) => time.flush(5).then(() => ({ value })),
+    },
+  };
   for (const [before, listed] of [
     ['quote', 'the wait'],
     ['quote', 'the quote'],
     ['sleep', 'the wait'],
     ['sleep', 'the sleep'],
+    ['event', 'the wait'],
+    ['event', 'the event'],
   ] as const) {
     test(`${label}: a wait that timed out after a ${before} does not beat it on a replay, ${listed} first`, async () => {
       const run = await flow(async ({ step }, effects) => {
@@ -153,10 +163,12 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
           step
             .waitForEvent('answer', 'answered', { schema: t.object({}), timeout: '1h' })
             .then(() => 'timed out');
-        const other = () =>
-          (before === 'sleep' ? step.sleep('sleep', '1h') : step.run('quote', onRecord)).then(
-            () => before,
-          );
+        const others = {
+          sleep: () => step.sleep('sleep', '1h'),
+          quote: () => step.run('quote', onRecord),
+          event: () => step.waitForEvent('event', 'other', { schema: slow }),
+        };
+        const other = () => others[before]().then(() => before);
         effects.push(
           await Promise.race(listed === 'the wait' ? [answer(), other()] : [other(), answer()]),
         );

@@ -188,17 +188,52 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
     expect(rows[0]?.created_at.toISOString()).toBe('2024-05-05T00:00:00.000Z');
   });
 
+  /** One run of a seed whose natural key holds a NULL. */
+  const everywhere = async (price: number) => {
+    const seed = defineSeed('seed_live_null_key', async ({ upsert }) => {
+      await upsert(regions, { by: ['region', 'code'] }, { region: null, code: 'pro', price });
+    });
+    return (await seed.run({ driver: postgresDriver() })).metrics;
+  };
+
   test('a changed row whose natural key holds a NULL is updated, never inserted again', async () => {
-    const run = async (price: number) => {
-      const seed = defineSeed('seed_live_null_key', async ({ upsert }) => {
-        await upsert(regions, { by: ['region', 'code'] }, { region: null, code: 'pro', price });
-      });
-      return (await seed.run({ driver: postgresDriver() })).metrics;
-    };
-    expect(await run(100)).toEqual({ inserted: 1, updated: 0, skipped: 0 });
-    expect(await run(200)).toEqual({ inserted: 0, updated: 1, skipped: 0 });
-    expect(await run(200)).toEqual({ inserted: 0, updated: 0, skipped: 1 });
+    expect(await everywhere(100)).toEqual({ inserted: 1, updated: 0, skipped: 0 });
+    expect(await everywhere(200)).toEqual({ inserted: 0, updated: 1, skipped: 0 });
+    expect(await everywhere(200)).toEqual({ inserted: 0, updated: 0, skipped: 1 });
     expect(await countOf('seed_live_regions')).toBe(1);
+  });
+
+  test('two first runs at once leave one row for a key that holds a NULL', async () => {
+    const written = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    // `x db seed` runs each seed in a transaction: the row is there, and no other session sees it.
+    const first = withTransaction(async () => {
+      const metrics = await everywhere(100);
+      written.resolve();
+      await release.promise;
+      return metrics;
+    });
+    await Promise.race([written.promise, first]);
+    let settled = false;
+    const second = everywhere(200).finally(() => {
+      settled = true;
+    });
+    const parked = async (): Promise<boolean> =>
+      (
+        await client.query(
+          raw(
+            `select from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database())`,
+          ),
+        )
+      ).length > 0;
+    // real-clock: Postgres queues the lock, in another process
+    while (!settled && !(await parked())) await Bun.sleep(10);
+    release.resolve();
+    expect(await first).toEqual({ inserted: 1, updated: 0, skipped: 0 });
+    expect(await second).toEqual({ inserted: 0, updated: 1, skipped: 0 });
+    expect(await client.query(raw('select price from "seed_live_regions"'))).toEqual([
+      { price: 200 },
+    ]);
   });
 
   test('a key another tenant holds is skipped by the dry run, as the real run skips it', async () => {

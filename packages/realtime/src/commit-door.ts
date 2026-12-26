@@ -6,6 +6,7 @@
 import type { SeenCommits } from '@ultimat3/query';
 import type { ChangeEvent } from './changefeed';
 import type { DependencyFailures } from './failure-report';
+import { LOST_READ_MS } from './read-places';
 import { policyDelay, type ReconnectBackoff, type Scheduler } from './thundering-herd';
 
 /** Between two questions while a commit is not seen yet. */
@@ -20,7 +21,10 @@ export const COMMIT_HOLD_MS = 1_000;
 /** A question unanswered for this long is asked anew: its connection may be gone. */
 const ASK_DEADLINE_MS = 5_000;
 
-/** Questions out at once, given up ones among them: each is a connection until it is over. */
+/**
+ * Questions out at once, given up ones among them: each is a connection until it is over. One that never
+ * is counts for `LOST_READ_MS`, as a read does, and what it says later is not heard.
+ */
 const MAX_OUT = 2;
 
 /** What a change no window reads waits before it is asked about: a busy log table is one question. */
@@ -76,7 +80,8 @@ export class CommitDoor {
   #seen: SeenCommits = Object.assign(() => false, { over: () => false });
   /** The question waited for. One given up may still be out. */
   #question: Promise<void> | undefined;
-  #out = 0;
+  /** The questions out, by number, and when each was asked. */
+  readonly #out = new Map<number, number>();
   #asked = 0;
   /** The newest question that was answered: `#seen` is its answer, and no older one's after it. */
   #heard = 0;
@@ -142,19 +147,22 @@ export class CommitDoor {
 
   /** Until the database answered, or the first in line has waited long enough. */
   async #ask(): Promise<void> {
-    if (this.#question === undefined && this.#out < MAX_OUT) this.#question = this.#begin();
+    const lost = this.#deps.now() - LOST_READ_MS;
+    for (const [asked, at] of this.#out) if (at <= lost) this.#out.delete(asked);
+    if (this.#question === undefined && this.#out.size < MAX_OUT) this.#question = this.#begin();
     if (this.#question !== undefined) await this.#orAfter(this.#question, this.#left());
   }
 
   #begin(): Promise<void> {
     this.#asked += 1;
-    this.#out += 1;
     const asked = this.#asked;
+    this.#out.set(asked, this.#deps.now());
     const answer = async (): Promise<void> => {
       try {
         // No database left to ask: nothing to wait for.
         const seen =
           (await this.#deps.reader()?.()) ?? Object.assign(() => true, { over: () => true });
+        if (!this.#out.delete(asked)) return;
         if (asked > this.#heard) {
           this.#heard = asked;
           this.#seen = seen;
@@ -162,11 +170,11 @@ export class CommitDoor {
         if (this.#unanswered) this.#deps.failures.passed();
         this.#unanswered = false;
       } catch (error) {
+        if (!this.#out.delete(asked)) return;
         // Asked again until it answers, and said once.
         if (!this.#unanswered) this.#deps.failures.failed(error);
         this.#unanswered = true;
       }
-      this.#out -= 1;
     };
     return this.#orAfter(answer(), ASK_DEADLINE_MS).then(() => {
       this.#question = undefined;

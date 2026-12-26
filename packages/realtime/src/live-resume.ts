@@ -19,6 +19,7 @@ import { netPatches } from './net-patches';
 import type { QueryEntry } from './query-window';
 import type { Subscriber, SubscriberGate } from './subscriber-gate';
 import type { Frame } from './sync-protocol';
+import { stateOf } from './window-version';
 
 export interface ResumeOntoDeps {
   readonly source: ResumeSource;
@@ -35,7 +36,9 @@ export interface ResumeOntoDeps {
  * The frame a resuming subscriber needs and the cursor it is seated under. The caller has already
  * established that `cursor` names THIS window — a cursor is client data, and one minted for another
  * window is a cold start, never a replay of a ring this window does not own — and that it carries
- * a `sig` minted for this cursor and this subscriber (`CursorTrust.admits`).
+ * a `sig` minted for this cursor and this subscriber (`CursorTrust.admits`). `null` when what is
+ * retained does not end at the rows held: a read moved them and has told nobody yet, so how the page
+ * comes to them nobody can say, and it is sent them whole.
  */
 export async function resumeOnto(
   deps: ResumeOntoDeps,
@@ -43,7 +46,8 @@ export async function resumeOnto(
   who: Subscriber,
   cursor: LiveCursor,
   now: number,
-): Promise<{ readonly cursor: LiveCursor; readonly frame: Frame }> {
+): Promise<{ readonly cursor: LiveCursor; readonly frame: Frame } | null> {
+  const { retained } = stateOf(entry);
   const resumed = await resumeFrom(cursor, {
     source: deps.source,
     ...(deps.budget ? { budget: deps.budget } : {}),
@@ -63,6 +67,7 @@ export async function resumeOnto(
   // conditional on purpose: a restart storm resumes onto entries that already hold a live
   // window, and re-reading per resuming subscriber is the cost a delta resume exists to skip.
   if (entry.lsn === '') await deps.fill();
+  else if (stateOf(entry).version !== retained) return null;
   // The live entry on purpose: a resume runs outside the lane, so the window under it may
   // have moved on — always forwards, and a row whose grant was revoked in the meantime is
   // one this pass must refuse rather than replay from the state it had at the cursor's lsn.

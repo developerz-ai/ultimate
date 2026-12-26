@@ -11,8 +11,7 @@ import { logger } from './logger';
 export const ACTOR_FACT_UNRENDERED = 'actor.fact_unrendered';
 
 /**
- * The most text an actor's facts may render to, in characters. Past it they have no key: an object
- * held under two keys is written twice, so a few dozen of them nested would never finish. A list of
+ * The most text an actor's facts may render to, in characters. Past it they have no key. A list of
  * 10,000 ids is a third of it.
  */
 export const MAX_RENDERED_FACTS = 1_048_576;
@@ -62,7 +61,7 @@ export const actorAuthority = (actor: Actor): string | undefined => {
   const names = [...factNames(actor)].sort();
   if (names.length === 0) return grantAuthority(actor);
   const rendered: string[] = [];
-  const walk: Walk = { open: new Set(), left: MAX_RENDERED_FACTS };
+  const walk: Walk = { open: new Set(), seen: new Map(), left: MAX_RENDERED_FACTS };
   for (const name of names) {
     const own = Object.getOwnPropertyDescriptor(facts, name);
     const text = own !== undefined && 'value' in own ? render(own.value, walk) : undefined;
@@ -76,9 +75,10 @@ export const actorAuthority = (actor: Actor): string | undefined => {
   return JSON.stringify([...grantsOf(actor), keyedFingerprint(rendered.join(), 'actor.facts')]);
 };
 
-/** The objects above the one being rendered, and the characters still allowed. */
+/** The objects above the one being rendered, every one met so far, and the characters still allowed. */
 interface Walk {
   readonly open: Set<object>;
+  readonly seen: Map<object, number>;
   left: number;
 }
 
@@ -94,6 +94,11 @@ const render = (value: unknown, walk: Walk): string | undefined => {
     return paid(walk, value === undefined ? 'undefined' : canonicalJson(value));
   }
   if (walk.open.has(value)) return undefined;
+  // Written once and then by its number: a rule tells one object held twice from two alike, with
+  // `===` or by asking a `Set` for it.
+  const met = walk.seen.get(value);
+  if (met !== undefined) return paid(walk, `Same(${met})`);
+  walk.seen.set(value, walk.seen.size);
   // Paid before the descent, an empty one too, and its depth with it: a chain of lists is at the
   // bound some 1,400 levels down, long before the stack ends.
   if (!pay(walk, BRACKETS + walk.open.size)) return undefined;

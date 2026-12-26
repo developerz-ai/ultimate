@@ -230,7 +230,7 @@ An offline-first app can take 21.0.0's mode back, explicitly: `pwa.offline.perso
 own copy in a per-principal partition that only the offline path reads (never answered online,
 never precached — one declaring `offline: 'precache'` lands in the partition too, `As of 2026-10-02`;
 it got a `precache` rule and was never kept). The first answer for another member removes the pages
-kept for the one before, whether or not its own copy succeeds. Declare it only with a sign-out that clears it — `clear-pages` below, or
+kept for the one before, whether or not its own copy succeeds. Whose pages the device keeps is noted beside them, so it holds after the browser has stopped and started the worker; without that note offline shows the offline document. Declare it only with a sign-out that clears it — `clear-pages` below, or
 `signOutHeaders()`' `Clear-Site-Data`. `examples/dummy` does, for its offline feed.
 
 | Message | Sent by | Worker does |

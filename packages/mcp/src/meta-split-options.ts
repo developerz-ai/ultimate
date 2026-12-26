@@ -216,16 +216,17 @@ export function fieldsOf(
 
 /**
  * Ask the hook, as the caller it is about: it may ask `useContext()`, as the tool does that runs in
- * their name, and the request around both can be somebody else's. Anything but the literal `false` demands the stricter door: a hook that forgets
- * to answer must not be the one that lets a call through the lighter one.
+ * their name, and the request around both can be somebody else's. Anything but the literal `false`
+ * demands the stricter door: a hook that forgets to answer must not be the one that lets a call
+ * through the lighter one.
  */
 export async function demandsStricter(
   split: McpSplitOptions | undefined,
   call: McpSplitCall,
 ): Promise<boolean> {
   if (split?.stricter === undefined) return false;
-  const { stricter } = split;
-  return (await asCallerContext(call.caller.actor, () => stricter(call))) !== false;
+  // Asked of `split`, as the other two hooks are: an app may write its own as a method.
+  return (await asCallerContext(call.caller.actor, () => split.stricter?.(call))) !== false;
 }
 
 /** What a hook threw, boxed: a thrown `undefined` is still a refusal, never "it returned". */

@@ -6,7 +6,7 @@ import { stepTimeoutFinding } from './verify-stalled';
 import type { FileOutcome } from './verify-stalled-files';
 import { stepStalledFinding } from './verify-stalled-idle';
 import type { StoppedReport } from './verify-stalled-progress';
-import { NAMED_IN_FIX } from './verify-stalled-progress';
+import { NAMED_IN_FIX, stoppedFix } from './verify-stalled-progress';
 
 const passed = (count: number, from = 0): readonly FileOutcome[] =>
   Array.from({ length: count }, (_, at) => ({
@@ -132,6 +132,15 @@ describe('the fix', () => {
     );
     expect(finding({ files: passed(3) }, []).fix).toStartWith(
       'x verify --only e2e --json   # every file had finished and the run did not exit; if it ',
+    );
+  });
+
+  test('names no file when the name of one that was running is cut', () => {
+    const say = { rerun: 'x verify --only e2e --json', longer: 'a longer limit' };
+    const running = ['src/a-[redacted].test.ts', 'src/b.test.ts'];
+    expect(stoppedFix({ ...say, running })).toStartWith('x verify --only e2e --json   # ');
+    expect(stoppedFix({ ...say, running: running.slice(1) })).toStartWith(
+      'bun test ./src/b.test.ts   # ',
     );
   });
 

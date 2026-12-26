@@ -282,6 +282,9 @@ describe('what bun reported is read as it was printed, and shown cut', () => {
       await Bun.sleep(100);
       return { ...result, code: 1, ok: false, stderr };
     };
+    // On disk as well: the suite is listed from there.
+    for (const arg of settled ? [...done, ...command] : command)
+      if (arg.startsWith('./')) await Bun.write(join(root, arg), '');
     const guard = guardStep(runner, `unit@${crypto.randomUUID()}`, {});
     const record = recordRuns(guard.runner);
     if (settled) await record.runner(done, { cwd: root });
@@ -315,10 +318,48 @@ describe('what bun reported is read as it was printed, and shown cut', () => {
     expect(report.files).toEqual([
       { path: 'b.test.ts', status: 'finished', verdict: 'failed' },
       { path: 'c.test.ts', status: 'interrupted' },
-      { path: 'postgres-done.test.ts', status: 'finished', verdict: 'passed' },
-      { path: 'postgres.test.ts', status: 'finished', verdict: 'passed' },
+      { path: '[redacted]-done.test.ts', status: 'finished', verdict: 'passed' },
+      { path: '[redacted].test.ts', status: 'finished', verdict: 'passed' },
     ]);
     expect(stop.fix).toStartWith('bun test ./c.test.ts   # ');
+    expect(stop.meta).toMatchObject({ fileInventoryComplete: true });
+  });
+
+  test('a file with a credential in its name is shown cut, and the fix is the whole step', async () => {
+    // The other one only reads like a rule's text: no value of this process is in it.
+    const plain = 'src/Basic Auth2.test.ts';
+    const { stop } = await told(
+      ['bun', 'test', '--parallel=2', './src/as-postgres.test.ts', `./${plain}`],
+      `\nsrc/as-postgres.test.ts:\n(pass) one\n\n${plain}:\n(pass) one\n`,
+      true,
+    );
+    expect(JSON.stringify(stop)).not.toContain(PASSWORD);
+    expect(stop.meta?.['fileOutcomes']).toEqual([
+      { path: '[redacted]-done.test.ts', status: 'finished', verdict: 'passed' },
+      { path: plain, status: 'unknown' },
+      { path: 'src/as-[redacted].test.ts', status: 'unknown' },
+    ]);
+    expect(stop.fix).toStartWith(
+      'x verify --only unit --json   # 2 of 3 file(s) have no verdict and a name among them is cut, so the whole step',
+    );
+    const hung = await told(
+      ['bun', 'test', './src/as-postgres.test.ts', `./${plain}`],
+      '\nsrc/as-postgres.test.ts:\n',
+    );
+    expect(JSON.stringify(hung.stop)).not.toContain(PASSWORD);
+    expect(hung.stop.cause).toContain(
+      'still running when it was stopped: ./src/as-[redacted].test.ts',
+    );
+  });
+
+  test('a run handed a file the suite does not list leaves the inventory incomplete', async () => {
+    const { stop } = await told(
+      ['bun', 'test', './a.test.ts', 'unlisted.test.ts'],
+      '\na.test.ts:\n(pass) one\n\nunlisted.test.ts:\n',
+    );
+    expect(stop.meta).toMatchObject({ fileInventoryComplete: false });
+    // What else is missing from the list nobody knows, so no command is said to be all of it.
+    expect(stop.fix).toStartWith('x verify --only unit --json   # ');
   });
 
   test('a name known only from the text is shown cut, and no command is made of it', async () => {

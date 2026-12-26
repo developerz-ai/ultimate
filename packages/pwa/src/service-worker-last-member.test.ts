@@ -1,89 +1,9 @@
 // `personalPages: 'last-member'` on a device two members share: whose page offline shows. It is the
 // member who ANSWERED last, however the copy of that answer ends. The mode's other rules are in
-// `service-worker-pages.test.ts`.
+// `service-worker-pages.test.ts`, and what of it outlives the worker in `service-worker-member-note.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
-import type { ServiceWorkerConfig } from './service-worker';
-import { generateServiceWorker } from './service-worker';
-import { config, swHarness } from './service-worker-harness-fixture';
-import type { PwaRoute } from './strategies';
-
-const lastMember: ServiceWorkerConfig = {
-  ...config,
-  offline: { ...config.offline, personalPages: 'last-member' },
-};
-const routes: readonly PwaRoute[] = [
-  { path: '/feed', surface: 'app', mode: 'stream', offline: 'runtime' },
-  { path: '/about', surface: 'site', mode: 'isr', offline: 'runtime' },
-  { path: '/news', surface: 'site', mode: 'ssr', offline: 'runtime' },
-];
-
-/** A body whose first part has arrived, and whose end is the test's to choose. */
-function openBody(): { readonly body: ReadableStream<Uint8Array>; end(): void; fail(): void } {
-  let control: ReadableStreamDefaultController<Uint8Array> | undefined;
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      control = controller;
-      controller.enqueue(new TextEncoder().encode('first chunk'));
-    },
-  });
-  return {
-    body,
-    end: () => control?.close(),
-    fail: () => control?.error(new TypeError('the connection was lost')),
-  };
-}
-
-/** Every step the harness has is a promise, so a count of turns is all of them, on any runner. */
-const turns = async (): Promise<void> => {
-  for (let turn = 0; turn < 10; turn += 1) await new Promise<void>((done) => setTimeout(done, 0));
-};
-
-const pageOf = (member: string, body: BodyInit, headers: Record<string, string> = {}): Response =>
-  new Response(body, {
-    headers: { 'cache-control': 'private, no-store', 'x-ultimate-scope': member, ...headers },
-  });
-
-/** A device with ana's `/feed` on it, and what any page answers next. */
-async function sharedDevice() {
-  const sw = swHarness();
-  sw.load(generateServiceWorker(routes, lastMember, 'build-1').source);
-  await sw.install();
-  const answer = async (path: string, page: () => Response | Promise<Response>): Promise<void> => {
-    sw.answerWith((request) =>
-      new URL(request.url).pathname === path ? Promise.resolve(page()) : undefined,
-    );
-    await sw.respond(path);
-    await turns();
-  };
-  /** A request on its way, and its answer whenever the test says. */
-  const askLate = async (path: string) => {
-    let arrive: (page: Response) => void = () => {};
-    sw.answerWith(
-      () =>
-        new Promise<Response>((resolve) => {
-          arrive = resolve;
-        }),
-    );
-    const late = sw.respond(path);
-    await turns();
-    return { late, arrive };
-  };
-  const offline = async (path: string): Promise<string> => {
-    sw.goOffline();
-    const shown = sw.respond(path, true).then((response) => response.text());
-    await turns();
-    // Past the longest an offline reader waits for a copy still being made.
-    sw.advance(2_000);
-    const text = await shown;
-    sw.goOnline();
-    return text;
-  };
-  const partitions = (): string[] => [...sw.caches.keys()].filter((name) => name.includes('~'));
-  await answer('/feed', () => pageOf('ana', 'the feed of ana'));
-  expect(await offline('/feed')).toBe('the feed of ana');
-  return { sw, answer, askLate, offline, partitions };
-}
+import { openBody, pageOf, sharedDevice, turns } from './service-worker-last-member-fixture';
 
 describe("personalPages: 'last-member', on a device two members share", () => {
   test('the next member’s first page is lost on its way: the one before is gone all the same', async () => {
@@ -104,9 +24,9 @@ describe("personalPages: 'last-member', on a device two members share", () => {
     expect(partitions().filter((name) => name.endsWith('~ana'))).toEqual([]);
   });
 
-  test('a worker the browser stopped and started knows no member, and the first answer names one', async () => {
-    const { sw, answer, offline, partitions } = await sharedDevice();
-    sw.load(generateServiceWorker(routes, lastMember, 'build-1').source);
+  test('a worker the browser stopped and started goes by the first answer it hears', async () => {
+    const { start, answer, offline, partitions } = await sharedDevice();
+    start();
     expect(await offline('/feed')).toBe('the feed of ana');
     await answer('/about', () => pageOf('ben', openBody().body));
     expect(await offline('/feed')).toBe('bytes for /offline');

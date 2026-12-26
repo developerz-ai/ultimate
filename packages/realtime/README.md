@@ -874,8 +874,8 @@ made it — a key already queued collapses as always, and nothing queued is ever
   Reading a timeout as "you may no longer see this" is an outage published as a permission change.
 - **A change says that a window moved; the read says what is in it** (`As of 2026-12`). The change
   carries the row as it is stored, and `sql` may leave a column out, mask, shorten or compute it, on
-  every row or on some, and nothing in a `LiveQuery` tells. So `matcherFor(live)` answers a row that
-  leaves by its id, and `reread` for any other move (`matcher-bridge.ts`). The window is read in its
+  every row or on some, and nothing in a `LiveQuery` tells, nor that a row which leaves changes none of
+  those that stay. So `matcherFor(live)` answers `reread` for any move (`matcher-bridge.ts`). The window is read in its
   lane (`live-reread.ts`) and what moved between the two reads goes out as patches
   (`window-diff.ts`): deletes, then inserts and updates by ascending index, a moved row as one delete
   and one insert, and so is one that lost a column, since no update says that. A page drops such a column

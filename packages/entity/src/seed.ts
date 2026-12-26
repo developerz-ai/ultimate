@@ -11,7 +11,13 @@ import { memoryDriver } from './database';
 import { type EntityCore, SOFT_DELETE_COLUMN } from './entity';
 import { EntityError } from './errors';
 import type { Tx } from './repo';
-import { holdsNullKey, keyNeverHeld, MAX_KEY_READS, updateByNullKey } from './seed-null-key';
+import {
+  holdsNullKey,
+  keyNeverHeld,
+  MAX_KEY_READS,
+  nullKeyTurns,
+  updateByNullKey,
+} from './seed-null-key';
 import type { Predicate } from './tenancy';
 import { stampedColumns, touch } from './touch';
 import type { ColumnMap, Insertable, RowPatch } from './types';
@@ -116,8 +122,9 @@ export interface SeedContext {
    * answer can be `'skipped'`, then writes with a single `on conflict … do update`, which is what
    * settles the race between two containers booting at once — the read is for the report, never
    * for the decision. A NULL in the key is the exception: `on conflict` never matches one, so a
-   * row already stored is written by its primary key while it still holds that key
-   * (`seed-null-key.ts`), and two containers that both insert the FIRST such row leave two. On an
+   * row already stored is written by its primary key while it still holds that key, and the first
+   * one is inserted under the table's seed lock (`seed-null-key.ts`), which settles that race on
+   * every driver that has `lockKey`. On an
    * `appendOnly` entity the write is `on conflict do nothing`: an absent row is appended, and a
    * stored row the seed would CHANGE is refused (`X_ENTITY_APPEND_ONLY`).
    */
@@ -304,13 +311,20 @@ export const defineSeed = (
       const contextFor = (tx: Tx | undefined): SeedContext => {
         // The in-memory driver undoes through the `tx` a write is handed; Postgres finds the open
         // transaction itself and ignores it.
-        const undo = tx === undefined ? {} : { tx };
-        /** One read of the key and the write it asks for; `undefined` when the row went in between. */
+        const undoIn = (open: Tx | undefined) => (open === undefined ? {} : { tx: open });
+        const undo = undoIn(tx);
+        const inTurn = nullKeyTurns();
+        /**
+         * One read of the key and the write it asks for; `undefined` when the row went in between.
+         * `alone` is the transaction that holds the lock of `nullKeyTurns`.
+         */
         const upsertOnce = async <Row, C extends ColumnMap>(
           entity: EntityCore<Row, C>,
           key: SeedKey<Row>,
           values: Insertable<C>,
+          alone?: Tx,
         ): Promise<SeedWrite | undefined> => {
+          const undo = undoIn(alone ?? tx);
           const row = entity.$parse(values);
           const repo = driver.repo(entity);
           const where = Object.fromEntries(
@@ -342,6 +356,12 @@ export const defineSeed = (
             compared.every((property) => sameCell(cellOf(stored, property), cellOf(row, property)))
           ) {
             return 'skipped';
+          }
+          if (stored === undefined && alone === undefined && holdsNullKey(row, key.by)) {
+            const write = inTurn(entity, repo, where, undo, (held) =>
+              upsertOnce(entity, key, values, held),
+            );
+            if (write !== undefined) return write;
           }
           if (stored === undefined && entity.$appendOnly) {
             // An appendOnly table refuses `do update` outright, even with nothing to update; a

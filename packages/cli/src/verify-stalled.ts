@@ -13,6 +13,7 @@ import type { StoppedFacts, StoppedReport } from './verify-stalled-progress';
 import {
   isRooted,
   named,
+  shownPath,
   stoppedClause,
   stoppedFacts,
   stoppedFix,
@@ -109,7 +110,8 @@ export function stalledRun(run: StoppedRun): StalledRun | undefined {
     }).flatMap((file) => (file.status === 'interrupted' ? [file.path] : [])),
   );
   // As the caller handed each in, so the `fix:` reruns the very argument the run was given.
-  return { ...read, stuck: files.filter((file) => cut.has(normalPath(file))), ...age };
+  const stuck = files.filter((file) => cut.has(normalPath(file))).map(shownPath);
+  return { ...read, stuck, ...age };
 }
 
 /** By the name it is shown with: only the text says it. */
@@ -273,6 +275,7 @@ export const stepTimeoutFinding = (
         : `${wider}   # it outgrew the time this run has at this width, so run it wider; ${longer}`
       : stoppedFix({
           ...(report.files === undefined ? {} : { files: report.files }),
+          ...(report.partial === undefined ? {} : { partial: report.partial }),
           running: stuck,
           rerun,
           longer,

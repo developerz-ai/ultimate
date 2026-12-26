@@ -154,11 +154,12 @@ export function patchFromChange(change: ChangeEvent): RowPatch | null {
  * swapping the matcher — or adopting an external protocol's, per the risk register — touches this
  * function only.
  *
- * It decides WHETHER the window moved, and answers a row that leaves by its id. The row that enters
- * or changes is the read's to say: a `ChangeEvent` carries what is stored, and `sql` may mask,
- * shorten or compute any of it, or leave it out of some rows, and nothing in a `LiveQuery` tells.
- * `projection` is for a caller that knows better: its read hands these columns on as they are
- * stored, in every row, so a patch may be cut from the change. `query({ live: true })` passes none.
+ * It decides WHETHER the window moved. What its rows are then is the read's to say: a `ChangeEvent`
+ * carries what is stored, and `sql` may mask, shorten or compute any of it, or leave it out of some
+ * rows, and nothing in a `LiveQuery` tells. Nor that a row which leaves changes none of those that
+ * stay: each may say how many there are. `projection` is for a caller that knows better: its read
+ * hands these columns on as they are stored, in every row, so a patch may be cut from the change.
+ * `query({ live: true })` passes none.
  */
 export function matcherFor(live: LiveQuery, projection?: () => Projection): IncrementalMatcher {
   return {
@@ -183,7 +184,7 @@ export function matcherFor(live: LiveQuery, projection?: () => Projection): Incr
 
 /**
  * The columns a result set carries as they are stored. `undefined` means nobody vouched for any, and
- * then no row is sent out of a change: the window is read (`BridgeResult.reread`).
+ * then nothing is told out of a change: the window is read (`BridgeResult.reread`).
  */
 export type Projection = ReadonlySet<string> | undefined;
 
@@ -218,10 +219,8 @@ export function toBridgeResult(
   change: ChangeEvent,
   projection?: Projection,
 ): BridgeResult {
-  if (projection === undefined && patches.some((patch) => patch.kind !== 'remove')) {
-    return { patches: [], refill: true, reread: true };
-  }
-  const columns: ReadonlySet<string> = projection ?? new Set();
+  if (patches.length === 0) return NO_CHANGE;
+  if (projection === undefined) return { patches: [], refill: true, reread: true };
   const out: RowPatch[] = [];
   let refill = false;
   for (const patch of patches) {
@@ -230,7 +229,7 @@ export function toBridgeResult(
         out.push({
           op: 'insert',
           id: patch.row.id,
-          row: narrowRow(patch.row, columns),
+          row: narrowRow(patch.row, projection),
           lsn: change.lsn,
           index: patch.position,
         });
@@ -241,7 +240,7 @@ export function toBridgeResult(
           id: patch.row.id,
           row: narrowRow(
             { id: patch.row.id, ...changedColumns(change.before, patch.row) },
-            columns,
+            projection,
           ),
           lsn: change.lsn,
           index: patch.position,

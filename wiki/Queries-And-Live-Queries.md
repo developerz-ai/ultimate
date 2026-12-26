@@ -331,10 +331,9 @@ shows it says what the same read says over HTTP. Which rows it shows can differ 
 | A change | Reads |
 |---|---|
 | adds a row to a window, changes one in it or moves it | one: the query as declared, up to its `.limit()`. One per window, which is one `(query, input)` per org, on each `sync` node that has it open, however many screens show it |
-| takes a row out of a window that is not full | none: the patch is the row's id |
-| takes a row out of a full window | one, for the row that takes its place |
+| takes a row out of a window | one: for the row that takes its place in a full one, and for what the rows that stay say, a count of them for example |
 | cannot move the window: another table, another tenant, a row its `.where()` leaves out or that sorts past the end of a full window | none |
-| moves a row to another tenant | none where the table is on `REPLICA IDENTITY FULL`; else one for each window that shows a row of that `id` |
+| moves a row to another tenant | one for each window that shows a row of that `id` |
 | arrives with others, in one tick or while a read runs | one for all of them |
 | moves many windows | one each. A `sync` node starts eight at a time and a query has four out; one that runs for over a second no longer counts among the eight |
 

@@ -25,7 +25,8 @@ const writesNothing = (part: object): boolean => {
 /**
  * What `JSON.stringify` drops, or writes as `null` or `{}`, without a word: the operand would ask for
  * another value than the caller named. A KEY holding `undefined` is none of these: no JSON has that
- * key, and an insert leaves it out too.
+ * key, and an insert leaves it out too. A key whose value's `toJSON` answers `undefined` is one: the
+ * caller did name a value there (`textOf`, which still has the holder).
  */
 const isLost = (part: unknown, listed: boolean): boolean =>
   typeof part === 'function' ||
@@ -44,9 +45,11 @@ const textOf = (value: unknown, whole = false): string | undefined => {
     const part = unboxed(given);
     if (!storable(key) || (typeof part === 'string' && !storable(part))) held = false;
     if (whole && isLost(part, Array.isArray(this))) held = false;
-    // `toJSON` has made `null` of an invalid date by now; its holder still has the date.
+    // `toJSON` has made `null` of an invalid date by now, or nothing at all of another value; the
+    // holder still has what the caller wrote.
     const before = (this as Readonly<Record<string, unknown>>)[key];
     if (whole && part === null && before instanceof Date) held = false;
+    if (whole && part === undefined && before !== undefined) held = false;
     return part;
   };
   try {

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { basename, join } from 'node:path';
 import { HeavyLedgerUnavailableError } from './heavy-errors';
-import { isHeld, prepareLedger, publishRevised } from './heavy-files';
+import { isHeld, joinQueue, prepareLedger, publishRevised } from './heavy-files';
 import { flockBinding } from './heavy-flock';
 import { readLedger, reserve } from './heavy-ledger';
 
@@ -129,5 +129,19 @@ describe.skipIf(NO_FLOCK)('publishRevised', () => {
     });
     expect(readdirSync(join(dir, 'revised'))).toEqual([]);
     next.release();
+  });
+});
+
+describe.skipIf(NO_FLOCK)('joinQueue', () => {
+  test('takes away the file of a joiner without a place, and no other', async () => {
+    const dir = scratch();
+    prepareLedger(dir);
+    // A shrink's document on its way, whose owner would find nothing to rename.
+    for (const name of ['tmp-join-7-a', 'tmp-7-b']) writeFileSync(join(dir, name), '{}');
+    const entry = { pid: 1, mb: 1, label: 'next', cwd: '/w', at: 1 };
+    const ticket = await joinQueue(dir, 'main', entry, await tryLock());
+    expect(readdirSync(dir).filter((one) => one.startsWith('tmp-'))).toEqual(['tmp-7-b']);
+    expect(readdirSync(join(dir, 'queue'))).toEqual([ticket?.name ?? '']);
+    ticket?.release();
   });
 });

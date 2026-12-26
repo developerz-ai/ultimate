@@ -29,6 +29,17 @@ const plans = entity('seed_null_plans', {
   indexes: [{ on: ['region', 'code'], unique: true }],
 });
 
+/** The same key in a table of a tenant's own. */
+const owned = entity('seed_null_owned', {
+  columns: {
+    id: uuid().primaryKey(),
+    orgId: uuid().tenant(),
+    region: text({ max: 10 }).nullable(),
+    price: integer(),
+  },
+  indexes: [{ on: ['orgId', 'region'], unique: true }],
+});
+
 /** The same key on a table that locks its rows: an upsert there is refused, whatever the key holds. */
 const locked = entity('seed_null_locked', {
   columns: {
@@ -46,14 +57,16 @@ const client = pgliteClient();
 beforeAll(async () => {
   setDbClient(client);
   const migration = generateMigration({
-    entities: [plans.$describe(), locked.$describe()],
+    entities: [plans.$describe(), owned.$describe(), locked.$describe()],
     name: 'seed null key',
     now: new Date('2026-12-25T00:00:00.000Z'),
   });
   for (const statement of statementsOf(migration.up)) await client.execute(raw(statement));
 }, PGLITE_BOOT_MS);
 
-beforeEach(() => client.execute(raw('truncate seed_null_plans, seed_null_locked')));
+beforeEach(() =>
+  client.execute(raw('truncate seed_null_plans, seed_null_owned, seed_null_locked')),
+);
 
 afterAll(async () => {
   setDbClient(undefined);
@@ -182,6 +195,81 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     };
     await db.plans.update(now?.id ?? '', { price: 100 });
     expect(await racedBy(replaced)).toBe('updated');
+    expect(await shown()).toEqual(['null/pro=200']);
+  });
+
+  test('a first row that another run inserts after the read is updated, never joined by a second', async () => {
+    const other = () => db.plans.insert({ region: null, code: 'pro', price: 100 });
+    expect(await racedBy(other)).toBe('updated');
+    expect(await shown()).toEqual(['null/pro=200']);
+  });
+
+  test('a seed that upserts its rows all at once holds one lock at a time, its own transaction or not', async () => {
+    const codes = Array.from({ length: 12 }, (_, at) => `c${at}`);
+    let open = 0;
+    let most = 0;
+    let taken = 0;
+    const counted: Driver = {
+      ...driver,
+      repo: (target) => {
+        const repo = driver.repo(target);
+        return {
+          ...repo,
+          lockKey: async (key, work, options) => {
+            open += 1;
+            taken += 1;
+            most = Math.max(most, open);
+            try {
+              if (repo.lockKey === undefined) return expect.unreachable('both drivers lock');
+              return await repo.lockKey(key, work, options);
+            } finally {
+              open -= 1;
+            }
+          },
+        };
+      },
+    };
+    const seed = defineSeed('plans at once', async ({ upsert }) => {
+      await Promise.all(
+        codes.map((code) =>
+          upsert(plans, { by: ['region', 'code'] }, { region: null, code, price: 1 }),
+        ),
+      );
+    });
+    for (const dryRun of [true, false]) {
+      expect((await seed.run({ driver: counted, dryRun })).metrics.inserted).toBe(codes.length);
+    }
+    expect([taken, most]).toEqual([2 * codes.length, 1]);
+    // What is stored is read without a lock.
+    expect((await seed.run({ driver: counted })).metrics.skipped).toBe(codes.length);
+    expect(taken).toBe(2 * codes.length);
+  });
+
+  test('a tenant`s row is found and written by the tenant its key names, with no actor to name one', async () => {
+    const orgs = ['a', 'b'].map((last) => `00000000-0000-7000-8000-00000000000${last}`);
+    const run = async (price: number) => {
+      const seed = defineSeed('owned', async ({ upsert }) => {
+        for (const orgId of orgs) {
+          await upsert(owned, { by: ['orgId', 'region'] }, { orgId, region: null, price });
+        }
+      });
+      return (await seed.run({ driver })).metrics;
+    };
+    expect(await run(1)).toEqual({ inserted: 2, updated: 0, skipped: 0 });
+    expect(await run(2)).toEqual({ inserted: 0, updated: 2, skipped: 0 });
+  });
+
+  test('a driver that has no locks writes as it did', async () => {
+    const calm = driver;
+    driver = {
+      ...calm,
+      repo: (target) => {
+        const { lockKey: _none, ...rest } = calm.repo(target);
+        return rest;
+      },
+    };
+    expect([await seeded(null, 100), await seeded(null, 200)]).toEqual(['inserted', 'updated']);
+    driver = calm;
     expect(await shown()).toEqual(['null/pro=200']);
   });
 

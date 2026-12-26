@@ -50,7 +50,8 @@ export class NavigationRequest extends SwRequest {
 
 /**
  * Keyed by absolute URL, exactly as `Cache` is with `ignoreSearch` at its default `false`, and a
- * stored `Vary` is honoured: a hit has to ask with the headers the copy was stored under.
+ * stored `Vary` is honoured: a hit has to ask with the headers the copy was stored under. So one URL
+ * holds a copy per variant, told apart in the key's fragment: `…/about#accept-language=fr`.
  */
 export class StubCache {
   readonly entries = new Map<string, Response>();
@@ -71,23 +72,27 @@ export class StubCache {
     return typeof request === 'string' ? new URL(request, SW_ORIGIN).href : request.url;
   }
 
+  /** The key of the first copy that answers this request, which is also what a `put` replaces. */
+  #held(request: Request | string, ignoreVary = false): string | undefined {
+    const url = this.#key(request);
+    const asked = headersOf(request);
+    for (const [key, held] of this.entries) {
+      if (key !== url && !key.startsWith(`${url}#`)) continue;
+      const stored = this.#askedWith.get(key) ?? new Headers();
+      if (ignoreVary || varyOf(held).every((name) => asked.get(name) === stored.get(name))) {
+        return key;
+      }
+    }
+    return undefined;
+  }
+
   async match(
     request: Request | string,
     options: { readonly ignoreVary?: boolean } = {},
   ): Promise<Response | undefined> {
-    const key = this.#key(request);
-    const held = this.entries.get(key);
-    if (held === undefined) return undefined;
-    if (options.ignoreVary !== true) {
-      const asked = headersOf(request);
-      const stored = this.#askedWith.get(key) ?? new Headers();
-      const names = (held.headers.get('vary') ?? '').split(',').map((name) => name.trim());
-      if (names.some((name) => name !== '' && asked.get(name) !== stored.get(name))) {
-        return undefined;
-      }
-    }
+    const key = this.#held(request, options.ignoreVary);
     // A clone, as the real `Cache` hands out: one stored entry answers many requests.
-    return held.clone();
+    return key === undefined ? undefined : this.entries.get(key)?.clone();
   }
 
   /** Reads the WHOLE body before it resolves, as the real `Cache.put` does. */
@@ -95,23 +100,39 @@ export class StubCache {
     const bytes = await response.arrayBuffer();
     // Delete, then set: the real `put` drops the matching entry and appends the new one, so a
     // re-stored URL moves to the END of `keys()` — the order the pages cache's eviction reads.
-    this.entries.delete(this.#key(request));
-    this.#askedWith.set(this.#key(request), headersOf(request));
-    if (response.redirected) this.redirected.add(this.#key(request));
-    else this.redirected.delete(this.#key(request));
+    this.#drop(request);
+    const asked = headersOf(request);
+    const variant = varyOf(response).filter((name) => asked.has(name));
+    const key = [this.#key(request), variant.map((name) => `${name}=${asked.get(name)}`).join('&')]
+      .filter((part) => part !== '')
+      .join('#');
+    this.#askedWith.set(key, asked);
+    if (response.redirected) this.redirected.add(key);
+    else this.redirected.delete(key);
     this.entries.set(
-      this.#key(request),
+      key,
       new Response(bytes, { status: response.status, headers: response.headers }),
     );
   }
 
-  async delete(request: Request | string): Promise<boolean> {
-    return this.entries.delete(this.#key(request));
+  /** Every copy that answers this request. Another variant of the page stays. */
+  #drop(request: Request | string): boolean {
+    let dropped = false;
+    for (let key = this.#held(request); key !== undefined; key = this.#held(request)) {
+      dropped = this.entries.delete(key);
+    }
+    return dropped;
   }
 
-  /** Insertion order, oldest first, as the real `Cache.keys()` answers. */
+  async delete(request: Request | string): Promise<boolean> {
+    return this.#drop(request);
+  }
+
+  /** Insertion order, oldest first, as the real `Cache.keys()` answers: each as it was asked. */
   async keys(): Promise<Request[]> {
-    return [...this.entries.keys()].map((url) => new Request(url));
+    return [...this.entries.keys()].map(
+      (key) => new Request(key.replace(/#.*$/, ''), { headers: this.#askedWith.get(key) ?? {} }),
+    );
   }
 
   /** All-or-nothing, like the real one: a non-ok response rejects the whole install. */
@@ -127,6 +148,9 @@ export class StubCache {
 
 const headersOf = (request: Request | string): Headers =>
   typeof request === 'string' ? new Headers() : request.headers;
+
+const varyOf = (response: Response): readonly string[] =>
+  response.headers.get('vary')?.match(/[^\s,]+/g) ?? [];
 
 /** What the server says: nothing for its own page, or a promise, rejected when nobody answers. */
 type Answer = (request: Request) => Response | undefined | Promise<Response>;
@@ -260,8 +284,10 @@ export function swHarness() {
     answerWith: (fn: Answer): void => {
       respond = fn;
     },
-    load(source: string): void {
+    /** `realm` stands in for more of the worker's globals, where a test looks at what it keeps. */
+    load(source: string, realm: Readonly<Record<string, unknown>> = {}): void {
       const names = ['self', 'caches', 'fetch', 'Request', 'Date', 'setTimeout'];
+      names.push(...Object.keys(realm));
       const factory = new Function(...names, source) as (
         scope: typeof self,
         storage: typeof cacheStorage,
@@ -269,8 +295,10 @@ export function swHarness() {
         request: typeof SwRequest,
         date: { now(): number },
         timer: typeof setTimer,
+        ...more: readonly unknown[]
       ) => void;
-      factory(self, cacheStorage, fetcher, SwRequest, { now: () => now }, setTimer);
+      const clock = { now: () => now };
+      factory(self, cacheStorage, fetcher, SwRequest, clock, setTimer, ...Object.values(realm));
     },
     openWindows(...urls: string[]): void {
       windows.push(...urls);

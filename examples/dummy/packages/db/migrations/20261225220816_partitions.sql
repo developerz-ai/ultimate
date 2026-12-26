@@ -10,7 +10,7 @@ declare
   registered jsonb := '{"quota_alerts":{"kind":"date","unit":"month","ahead":3,"keep_ms":34560000000}}'::jsonb -> parent;
   caller text := coalesce(nullif(current_setting('role'), 'none'), session_user::text);
   parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean; past boolean;
-  step interval; head timestamp; low timestamp; high timestamp; cut timestamp;
+  step interval; head timestamp; low timestamp; high timestamp; cut timestamp; ends timestamp;
   part text; part_oid oid; child record;
   created text[] := '{}'; dropped text[] := '{}'; expired jsonb := '[]'; opened jsonb := '[]';
 begin
@@ -127,7 +127,8 @@ begin
       execute format('lock table only %I.%I in access exclusive mode', home, parent);
       continue when to_regclass(format('%I.%I', home, child.name)) is distinct from child.id;
       execute format('lock table only %I.%I in access exclusive mode', home, child.name);
-      select h.inhdetachpending into pending from pg_class c
+      select h.inhdetachpending, case when c.relispartition then (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp
+        else substring(obj_description(c.oid, 'pg_class') from '^ultimate:partition-retiring until ([-0-9:. ]+)$')::timestamp end into pending, ends from pg_class c
         left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
         where c.oid = child.id and c.oid = to_regclass(format('%I.%I', home, child.name))
         and c.relowner = parent_owner and (h.inhrelid is not null or not c.relispartition) and case when c.relispartition then (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp
@@ -139,10 +140,10 @@ begin
       else
         execute format('select exists (select from %I.%I where %I >= %L)', home, child.name,
           (select a.attname from pg_partitioned_table p join pg_attribute a on a.attrelid = p.partrelid and a.attnum = p.partattrs[0]
-            where p.partrelid = parent_oid), child.until) into past;
+            where p.partrelid = parent_oid), ends) into past;
         if past then
           raise exception 'ultimate_partitions: % was marked to be dropped with its range up to %, and holds rows from then on, so it is kept. As its owner: %',
-            child.name, child.until, format('comment on table %I.%I is null', home, child.name)
+            child.name, ends, format('comment on table %I.%I is null', home, child.name)
             using errcode = '55000', hint = 'it is then a table of its own, to attach again or to look at';
         end if;
       end if;

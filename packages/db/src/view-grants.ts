@@ -37,7 +37,8 @@ end $grants$;`;
  * Whose each view is, what is set on it, and every right on it and on its columns: whose, and whether it may be handed
  * on. A `grant` waits for no lock on a relation, so a revoke that changes nothing comes first: one
  * of another session then waits for this transaction and fails, where it would have been given to a
- * view that is dropped a moment later. A right that somebody but the owner handed on ends the
+ * view that is dropped a moment later. It also writes out the owner's default rights, which the catalog
+ * holds as a NULL that `aclexplode` reads as none. A right that somebody but the owner handed on ends the
  * migration: only that role can give it again. As the owner's it would stay when what it hangs on is
  * revoked.
  */

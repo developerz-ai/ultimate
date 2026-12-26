@@ -100,6 +100,38 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
     },
   );
 
+  // Its `relacl` is null then, and says nothing of the rights that its owner has.
+  test.each(['view', 'materialized view'])(
+    'a %s that nobody granted anything on is still its owner`s to read, whoever rebuilds it',
+    async (kind) => {
+      const { tool } = database;
+      const superuser = database.as();
+      const owner = database.as(tool);
+      const create = `create ${kind} rebuilt as select 1 as one`;
+      const rights = (): Promise<unknown> =>
+        superuser.one(
+          raw(
+            `select pg_get_userbyid(relowner)::text as owner, coalesce(relacl, acldefault('r', relowner))::text as acl from pg_class where relname = 'rebuilt'`,
+          ),
+        );
+      await run(superuser, `grant create on schema public to ${tool}`);
+      await run(owner, create);
+      const before = await rights();
+      for (const by of [superuser, owner]) {
+        await run(
+          by,
+          keepViewGrantsSql(['rebuilt']),
+          `drop ${kind} rebuilt`,
+          create,
+          giveViewGrantsSql(['rebuilt']),
+        );
+        expect(await owner.query(raw('select one from rebuilt'))).toEqual([{ one: 1 }]);
+        expect(await rights()).toEqual(before);
+      }
+      await run(superuser, `drop ${kind} rebuilt`, `revoke create on schema public from ${tool}`);
+    },
+  );
+
   test('a materialized view of an owner that a policy binds holds that owner`s rows, and so does one over it', async () => {
     const { serving, tool } = database;
     const superuser = database.as();

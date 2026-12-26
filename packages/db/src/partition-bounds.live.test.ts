@@ -7,7 +7,7 @@ import type { DbClient, PostgresClient, ReservableClient } from './client';
 import { DbError } from './errors';
 import { monthPartition, partitionsOf } from './generate-partition-fixture';
 import { maintainPartitions } from './generate-partition-run';
-import { partitionSetupSql } from './partition-function';
+import { partitionSetupSql, retiringComment } from './partition-function';
 import {
   openPartitionDatabase,
   type PartitionDatabase,
@@ -248,6 +248,31 @@ describe.skipIf(!hasPostgres)('live · postgres · a partition is what its bound
     expect(await rows()).toEqual([{ kind: 'x' }]);
     await run(migrator, `drop table ${table}`);
   });
+
+  test.each(runs)(
+    '%s keeps the rows past the end of a mark that was corrected while it waited',
+    async (_, by) => {
+      const table = month(-9);
+      /** The mark for a range up to the month `to`, as the owner's run writes one. */
+      const marked = (to: number): string =>
+        `comment on table ${table} is '${retiringComment(start(to).slice(0, 19).replace('T', ' '))}'`;
+      await run(
+        migrator,
+        partition(-9, -9, -6),
+        `insert into events (id, at, kind, org_id) values (gen_random_uuid(), '${start(-7)}', 'x', gen_random_uuid())`,
+        `alter table events detach partition ${table}`,
+        marked(-6),
+      );
+      // The row is inside the range of the mark that was listed, and past the one that is there.
+      const outcome = await startedWhileHeld(database, [marked(-8)], () => maintain(by()));
+      expect(outcome).toBeInstanceOf(DbError);
+      expect(String(outcome instanceof Error ? outcome.cause : '')).toContain(
+        `range up to ${start(-8).slice(0, 10)}`,
+      );
+      expect(await migrator.query(raw(`select kind from ${table}`))).toEqual([{ kind: 'x' }]);
+      await run(migrator, `drop table ${table}`);
+    },
+  );
 
   test('a session`s own DateStyle and TimeZone move no bound', async () => {
     const session = database.as(database.owner);

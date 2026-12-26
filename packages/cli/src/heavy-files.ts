@@ -202,15 +202,8 @@ export function readEntry(path: string): LedgerEntry | undefined {
   }
 }
 
-/** Created under a temp name, locked, THEN renamed in: no live entry is ever visible unlocked. */
-export function createEntry(
-  root: string,
-  sub: string,
-  name: string,
-  entry: LedgerEntry,
-  lock: TryLock,
-) {
-  const temp = join(root, `tmp-${name}`);
+/** Whole and locked under its temp name, THEN renamed in: no live entry is ever visible unlocked. */
+function lockedTemp(temp: string, entry: LedgerEntry, lock: TryLock): number | undefined {
   const fd = openSync(temp, 'wx');
   if (!lock(fd)) {
     closeSync(fd);
@@ -218,8 +211,26 @@ export function createEntry(
     return undefined;
   }
   writeSync(fd, JSON.stringify(entry));
+  return fd;
+}
+
+export function createEntry(
+  root: string,
+  sub: string,
+  name: string,
+  entry: LedgerEntry,
+  lock: TryLock,
+): Held | undefined {
+  const temp = join(root, `tmp-${name}`);
+  const fd = lockedTemp(temp, entry, lock);
+  if (fd === undefined) return undefined;
+  renameSync(temp, join(root, sub, name));
+  return heldEntry(root, sub, name, fd, lock);
+}
+
+/** The entry `name`, once it is there, by the descriptor that holds its lock. */
+function heldEntry(root: string, sub: string, name: string, fd: number, lock: TryLock): Held {
   const path = join(root, sub, name);
-  renameSync(temp, path);
   return {
     path,
     fd,
@@ -335,15 +346,47 @@ function ticketName(queue: string): string {
   return `${String(Math.max(Date.now(), newest + 1)).padStart(STAMP_DIGITS, '0')}-${unique()}`;
 }
 
+/** A joiner's file until it has a place. `tmp-`, so one whose joiner died is swept with the rest. */
+const UNPLACED = 'tmp-join-';
+
+/**
+ * One try at a place in `line`. Only the rename gives one, and the name it gives is as old as the look
+ * at who is there: so each joiner takes away every other file without a place before it looks. Whoever
+ * was paused between its own look and its rename finds nothing to rename, and has been passed: of two
+ * joiners, one sees the other in the line or has its file taken.
+ */
+function takePlace(
+  root: string,
+  line: LedgerLine,
+  entry: LedgerEntry,
+  lock: TryLock,
+): (Held & { readonly name: string }) | 'passed' | undefined {
+  const own = `${UNPLACED}${unique()}`;
+  const fd = lockedTemp(join(root, own), entry, lock);
+  if (fd === undefined) return undefined;
+  for (const other of readdirSync(root)) {
+    if (other.startsWith(UNPLACED) && other !== own) unlinkQuiet(join(root, other));
+  }
+  const name = ticketName(join(root, QUEUES[line]));
+  try {
+    renameSync(join(root, own), join(root, QUEUES[line], name));
+  } catch (error) {
+    closeSync(fd);
+    if (codeOf(error) !== 'ENOENT') throw error;
+    return 'passed';
+  }
+  return { ...heldEntry(root, QUEUES[line], name, fd, lock), name };
+}
+
 /** Between two looks at a lock that is held for one file's making. */
 const JOIN_POLL_MS = 5;
 /** What a join waits for that lock: past it, whoever has it was stopped and is not about to join. */
 const JOIN_LIMIT_MS = 1_000;
 
 /**
- * Stand in `line`. The place is chosen and shown under one lock: whoever paused between the two would
- * show an earlier place than one already seen, and pass it. The lock keeps an order and guards no
- * memory, so past the limit the place is taken without it: nobody waits for a stopped process.
+ * Stand in `line`. The lock lets one join at a time, so that nobody has its file taken but for a
+ * reason. It guards neither memory nor the order (`takePlace` keeps that), so past the limit the place
+ * is taken without it: nobody waits for a stopped process.
  */
 export async function joinQueue(
   root: string,
@@ -359,9 +402,12 @@ export async function joinQueue(
     joining = tryLockPath(path, entry.label, tryLock);
   }
   try {
-    const name = ticketName(join(root, QUEUES[line]));
-    const ticket = createEntry(root, QUEUES[line], name, entry, tryLock);
-    return ticket === undefined ? undefined : { ...ticket, name };
+    for (;;) {
+      const ticket = takePlace(root, line, entry, tryLock);
+      if (ticket !== 'passed') return ticket;
+      // Apart from whoever else goes without the lock, or they take each other's file again.
+      await Bun.sleep(Math.random() * JOIN_POLL_MS);
+    }
   } finally {
     joining?.release();
   }

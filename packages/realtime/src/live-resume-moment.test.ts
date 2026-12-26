@@ -28,8 +28,8 @@ const everybody: QueryPolicy = {
 beforeEach(() => resetQueries());
 
 /** One node over a table of its own, whose reads and whose slow reader wait until they are let go. */
-function world() {
-  let table: readonly LiveRow[] = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+function world(by: 'id' | 'rank' = 'id', seen?: ReadonlySet<string>) {
+  let table: readonly LiveRow[] = ['a', 'b', 'c'].map((id, rank) => ({ id, rank }));
   let position = 1;
   let reading: Promise<void> | undefined;
   let judging: Promise<void> | undefined;
@@ -42,7 +42,7 @@ function world() {
       live: true,
       sql: () =>
         from('orders', async () => [...table])
-          .orderBy('id')
+          .orderBy(by)
           .limit(50),
     }),
   );
@@ -57,6 +57,7 @@ function world() {
     },
     visible: async (asked) => {
       if (asked.actor?.id === 'slow') await judging;
+      if (asked.actor?.id === 'some' && seen?.has(asked.row.id) !== true) return false;
       return definition.visible(asked);
     },
   });
@@ -68,12 +69,14 @@ function world() {
   ) => {
     let { rows } = held;
     const orders: string[] = [];
+    const kinds: string[] = [];
     sockets += 1;
     const ws: WsLike = {
       send: (data) => {
         const frame = decode(data);
         if (frame.type === 'snapshot') rows = frame.rows;
         if (frame.type === 'patch') rows = applyPatches(rows, frame.patches);
+        kinds.push(frame.type);
         orders.push(rows.map((row) => row.id).join(''));
         return data.length;
       },
@@ -93,6 +96,7 @@ function world() {
       shown: () => rows.map((row) => row.id),
       /** What it showed after each frame. */
       orders,
+      kinds,
       leave: () => {
         const last = registry.subscription(id, 'one')?.cursor;
         registry.unsubscribeSocket(id);
@@ -121,6 +125,18 @@ function world() {
       const facts = { txid: String(position), orgId: null, at, write: null };
       const after = op === 'delete' ? null : before;
       return { table: 'orders', op, before, after, lsn: formatLsn(position), ...facts };
+    },
+    /** The whole table replaced, told of as a write of one of its rows. */
+    become: (next: readonly LiveRow[]): ChangeEvent => {
+      position += 1;
+      const gone = table.find((row) => !next.some(({ id }) => id === row.id));
+      table = next;
+      const [after = null] = next;
+      const at = systemClock.now().getTime();
+      const facts = { txid: String(position), orgId: null, at, write: null, table: 'orders' };
+      return after === null
+        ? { ...facts, op: 'delete', before: gone ?? null, after, lsn: formatLsn(position) }
+        : { ...facts, op: 'insert', before: null, after, lsn: formatLsn(position) };
     },
     holdReads: () => {
       const { until, go } = held();
@@ -214,6 +230,68 @@ test('a page that comes back shows no row out of place, at whichever moment of a
   }
   expect(wrong).toEqual([]);
 });
+
+/** `mulberry32`: the same windows on every run, and a seed to name the one that failed. */
+const random = (seed: number) => {
+  let state = seed;
+  return (below: number): number => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * below);
+  };
+};
+
+test.each(['staff', 'some'])(
+  'after any changes, at any moment of a read, it shows windows there were and ends on the last (%s)',
+  async (who) => {
+    let replayed = 0;
+    for (let seed = 0; seed < 600; seed += 1) {
+      const next = random(seed);
+      const some = new Set([...'abcdef'].filter(() => next(3) > 0));
+      const at = world('rank', some);
+      const tableOf = (): readonly LiveRow[] => {
+        const ids = [...'abcdef'].filter(() => next(4) > 0);
+        for (let i = ids.length - 1; i > 0; i -= 1) {
+          const other = next(i + 1);
+          [ids[i], ids[other]] = [ids[other] ?? '', ids[i] ?? ''];
+        }
+        return ids.map((id, rank) => ({ id, rank }));
+      };
+      const shownOf = (table: readonly LiveRow[]): string =>
+        table
+          .map((row) => row.id)
+          .filter((id) => who === 'staff' || some.has(id))
+          .join('');
+      const tables = Array.from({ length: 3 + next(4) }, tableOf);
+      const beside = await at.page();
+      await at.registry.deliver(at.become(tables[0] ?? []));
+      const held = (await at.page(undefined, who)).leave();
+      for (const table of tables.slice(1, -1)) await at.registry.deliver(at.become(table));
+      const read = at.holdReads();
+      const last = tables.at(-1) ?? [];
+      const working = at.registry.deliver(at.become(last));
+      await turns(1);
+      const moment = next(60) - 20;
+      if (moment >= 0) read();
+      await microtasks(moment);
+      const coming = at.page(held, who);
+      await microtasks(-moment);
+      read();
+      const back = await coming;
+      await working;
+      await turns(3);
+      const were = new Set(tables.map(shownOf));
+      const said = `seed ${String(seed)}, moment ${String(moment)}`;
+      for (const order of back.orders) expect(were, said).toContain(order);
+      expect(back.shown().join(''), said).toBe(shownOf(last));
+      expect(beside.shown().join(''), said).toBe(last.map((row) => row.id).join(''));
+      if (back.kinds[0] === 'patch') replayed += 1;
+    }
+    // Most come while nothing is untold, and are sent what they missed as patches.
+    expect(replayed).toBeGreaterThan(300);
+  },
+);
 
 test.each(['at once', 'after the next change'])(
   'a page that comes back %s is told what a read moved while nobody was on the window',

@@ -7,6 +7,7 @@ import { quoteArg } from './shell-quote';
 import type { FileOutcome } from './verify-stalled-files';
 import type { KeptOutput } from './verify-stalled-output';
 import { STOPPED_OUTPUT_DIR } from './verify-stalled-output';
+import { redactedText } from './verify-stalled-redact';
 
 /** The step's files added up. A `type`: it rides in `Finding.meta`. */
 export type FileCounts = {
@@ -41,6 +42,15 @@ export function countFiles(files: readonly FileOutcome[]): FileCounts {
   };
 }
 
+/**
+ * A test file's path as a finding may show it: cut where a secret this process knows by its value is
+ * in it, and else as it is. A rule that goes by the words around a value alone (`Basic …`) reads no path.
+ */
+export function shownPath(path: string): string {
+  const shown = redactedText(path);
+  return shown === redactedText(path, {}) ? path : shown;
+}
+
 /** How many paths a `cause:` spells out; the rest are in `meta`. */
 export const NAMED_IN_CAUSE = 5;
 
@@ -72,6 +82,8 @@ export type StoppedFacts = {
   readonly fileOutcomes?: readonly FileOutcome[];
   /** `fileOutcomes` added up. */
   readonly fileCounts?: FileCounts;
+  /** Whether `fileOutcomes` is the whole suite. False: it could not be listed, or a run was handed more. */
+  readonly fileInventoryComplete?: boolean;
   /** The file with what the step printed, relative to its root: the middle of it only up to a size. */
   readonly outputFile?: string;
 };
@@ -85,12 +97,21 @@ export interface LastLine {
 export interface StoppedReport {
   /** Absent when they had printed nothing. */
   readonly last?: LastLine;
+  /** Each path as it may be shown (`shownPath`). */
   readonly files?: readonly FileOutcome[];
+  /** `files` may not be all of the suite. */
+  readonly partial?: boolean;
   readonly output?: KeptOutput;
 }
 
-export const stoppedFacts = ({ files, output }: StoppedReport): StoppedFacts => ({
-  ...(files === undefined ? {} : { fileOutcomes: files, fileCounts: countFiles(files) }),
+export const stoppedFacts = ({ files, partial, output }: StoppedReport): StoppedFacts => ({
+  ...(files === undefined
+    ? {}
+    : {
+        fileOutcomes: files,
+        fileCounts: countFiles(files),
+        fileInventoryComplete: partial !== true,
+      }),
   ...(output === undefined || !('path' in output) ? {} : { outputFile: output.path }),
 });
 
@@ -126,13 +147,15 @@ export const aloneCommand = (paths: readonly string[]): string =>
  */
 export function stoppedFix(input: {
   readonly files?: readonly FileOutcome[];
+  readonly partial?: boolean;
   readonly running: readonly string[];
   readonly rerun: string;
   readonly longer: string;
 }): string {
   const { files, rerun, longer } = input;
-  // A name that was cut is no file to run.
-  const running = input.running.filter((path) => !path.includes(REDACTED));
+  // A name that was cut is no file to run, and the others without it are not all there is to run.
+  const isCut = (path: string): boolean => path.includes(REDACTED);
+  const running = input.running.some(isCut) ? [] : input.running;
   if (files === undefined) {
     return running.length > 0
       ? `${aloneCommand(running)}   # what had not finished, alone; the whole step: ${rerun}; ${longer}`
@@ -144,6 +167,12 @@ export function stoppedFix(input: {
   const already = failed === 0 ? '' : `; ${String(failed)} other file(s) had failed`;
   if (open.length === 0) {
     return `${rerun}   # every file had finished and the run did not exit${already}; ${longer}`;
+  }
+  if (input.partial === true) {
+    return `${rerun}   # not every file of the step is known, so the whole step${already}; ${longer}`;
+  }
+  if (paths.some(isCut)) {
+    return `${rerun}   # ${String(open.length)} of ${String(files.length)} file(s) have no verdict and a name among them is cut, so the whole step${already}; ${longer}`;
   }
   if (failed === 0 && open.every((file) => file.status === 'interrupted')) {
     const rest =

@@ -319,6 +319,7 @@ describe('contains and contained-by on json(): the operand is read as JSON', () 
     ['no number', { k: Number.NaN }],
     ['a Map', new Map([['k', 'v']])],
     ['a bigint', { k: 1n }],
+    ['a value whose toJSON answers nothing', { k: { toJSON: () => undefined } }],
   ])(
     '%s is refused by both: dropped, it left {}, which every object contains',
     async (_, value) => {

@@ -8,6 +8,7 @@ import {
   bridgeChange,
   canAffect,
   type IncrementalMatcher,
+  NO_CHANGE,
   narrowRow,
   normalizePatch,
   patchFromChange,
@@ -170,7 +171,7 @@ describe('a patch carries the result set\u2019s columns, never the table\u2019s'
   });
 
   // Nothing read yet is not the same as "the result set has no columns", and not "all of them" either.
-  test('an unknown projection sends no row: the window is read, on this change', () => {
+  test('an unknown projection tells nothing: the window is read, on this change', () => {
     const reread = { patches: [], refill: true, reread: true } as const;
     const inserted = changeOf('insert', after);
     expect(toBridgeResult([{ kind: 'add', position: 0, row: after }], inserted)).toEqual(reread);
@@ -182,11 +183,14 @@ describe('a patch carries the result set\u2019s columns, never the table\u2019s'
       { kind: 'refill', from: 1 },
     ] as const;
     expect(toBridgeResult(left, inserted)).toEqual(reread);
-    // What names no column needs none known.
-    expect(toBridgeResult([{ kind: 'remove', position: 0, id: 'p1' }], inserted)).toEqual({
+    // Nor that a row leaves: those that stay may say something else for it.
+    const removed = [{ kind: 'remove', position: 0, id: 'p1' }] as const;
+    expect(toBridgeResult(removed, inserted)).toEqual(reread);
+    expect(toBridgeResult(removed, inserted, projection)).toEqual({
       patches: [{ op: 'delete', id: 'p1', row: null, lsn: inserted.lsn, index: 0 }],
       refill: false,
     });
+    expect(toBridgeResult([], inserted)).toEqual(NO_CHANGE);
   });
 
   test('projectionOf reads the shape off the window, and answers nothing for an empty one', () => {

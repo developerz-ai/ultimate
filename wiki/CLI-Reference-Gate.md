@@ -289,6 +289,11 @@ The `fix:` runs the interrupted file alone when every other file had finished wi
 it names each file without a verdict, or the whole step when they are more than ten or no file had
 finished. A step whose batches were still finishing is told to run wider, as before.
 
+It names the whole step in two more cases. `meta.fileInventoryComplete` is `false`: the suite could not
+be listed in time, or a run was handed a file that is not in it, so `meta.fileOutcomes` may lack some. Or
+the path of a file it would name holds the value of a credential this process has in its environment:
+that part of the path is shown as `[redacted]`, and a cut name runs nothing.
+
 Everything the step printed is in the file the cause ends on, `meta.outputFile`:
 `.x/verify-stopped/<step>-<run>.log`. Credentials are cut from it and from the output shown below the
 finding. It holds 4,000,000 characters, the first and the last of a longer output, and the newest ten
