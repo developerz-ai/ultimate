@@ -202,6 +202,8 @@ describe('a sharded unit step', () => {
     const merged = mergeParts(parts, floor, ['unit'], { riders });
     expect(merged.ok).toBe(true);
     expect(merged.steps?.[0]?.output).toContain('100.0% of lines');
+    // The numbers, where a run that was not split has them.
+    expect(merged.data).toMatchObject({ coverage: { unit: { lines: 100, funcs: 100, files: 2 } } });
 
     // The floor one shard would have failed alone is failed by the merge when a shard is absent
     // from the fold — a split cannot skip the floor by saying nothing.
@@ -218,6 +220,24 @@ describe('a sharded unit step', () => {
     expect(red.steps?.[0]?.findings.map((finding) => finding.code)).toEqual([
       'X_COVERAGE_BELOW_FLOOR',
     ]);
+  });
+
+  test('a shard that never arrived is the one finding: no coverage is judged without it', async () => {
+    await floorFile({ coverage: { lines: 95, funcs: 95 } });
+    const { part } = await shardPart(1, 2);
+    const floor = {
+      steps: ['unit'],
+      problems: [],
+      coverage: { lines: 95, funcs: 95, exclude: [] },
+    };
+    const riders = await coverageRiders([part], root, floor);
+    expect(riders).toEqual({});
+    const merged = mergeParts([part], floor, ['unit'], { riders });
+    expect(merged.ok).toBe(false);
+    expect(merged.steps?.[0]?.findings.map((finding) => finding.code)).toEqual([
+      'X_VERIFY_MERGE_INCOMPLETE',
+    ]);
+    expect(merged.data).not.toHaveProperty('coverage');
   });
 
   test('no floor stated is the merge’s finding too', async () => {

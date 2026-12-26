@@ -38,6 +38,7 @@ import { readPartStep } from './verify-part-step';
 import { corpusHash } from './verify-shard';
 import { judgeSkips } from './verify-skip-ceiling';
 import { ranNothingReason, skipLines } from './verify-skip-reason';
+import type { CoverageNumbers } from './verify-step';
 import { GATE_COMMAND, VERIFY_STEP_NAMES } from './verify-step';
 import { isStrict, judgeUnrun, skipWhy } from './verify-strict';
 import { verifySummary } from './verify-summary';
@@ -69,9 +70,17 @@ export interface VerifyPart {
   readonly skipReasons?: Readonly<Record<string, string>>;
 }
 
-/** Findings a step earns from the parts TOGETHER, which no one part could raise. */
+/** What a step earns from the parts TOGETHER, which no one part could say. */
 export type MergeRiders = Readonly<
-  Record<string, { readonly findings: readonly Finding[]; readonly output?: string }>
+  Record<
+    string,
+    {
+      readonly findings: readonly Finding[];
+      readonly output?: string;
+      /** The numbers of the whole step: `data.coverage.<step>`, as a run that was not split has them. */
+      readonly measured?: CoverageNumbers;
+    }
+  >
 >;
 
 export interface MergeOptions {
@@ -197,8 +206,9 @@ const COVERED_STEP = 'unit';
  * An app's coverage floor over a SHARDED `unit` step, judged once on the fold of every shard —
  * the finding no shard could raise alone. Nothing when the step was not split (the whole run
  * judged itself), when a shard is red (a failed slice wrote no lcov, and its own finding is the
- * one to read), or outside an app. Shards that carry no facts at all fold to an empty map, which
- * is 0% and a red gate: a split can never skip the floor by saying nothing.
+ * one to read) or never arrived (that gap is the finding; the number of a part of the suite would
+ * blame the tests), or outside an app. Shards that did arrive and carry no facts at all fold to an
+ * empty map, which is 0% and a red gate: a split can never skip the floor by saying nothing.
  */
 export async function coverageRiders(
   parts: readonly VerifyPart[],
@@ -212,12 +222,32 @@ export async function coverageRiders(
       .map((step) => ({ step, coverage: part.coverage?.[COVERED_STEP] })),
   );
   if (shards.length === 0 || shards.some((shard) => !shard.step.ok)) return {};
+  if (shardsOf(shards.map((shard) => shard.step)).missing.length > 0) return {};
   const folded = mergeCoverage(
     shards.flatMap((shard) => (shard.coverage === undefined ? [] : [shard.coverage])),
   );
   const verdict = await judgeCoverage(root, folded, floor?.coverage);
-  return { [COVERED_STEP]: { findings: verdict.findings, output: verdict.output } };
+  const { lines, funcs, files } = verdict.measure;
+  return {
+    [COVERED_STEP]: {
+      findings: verdict.findings,
+      output: verdict.output,
+      measured: { lines, funcs, files },
+    },
+  };
 }
+
+/** The split a step's shards claim: of how many, how often each arrived, and which never did. */
+const shardsOf = (steps: readonly PartStep[]) => {
+  const total = Math.max(...steps.map((step) => step.shard?.total ?? 0));
+  const seen = new Map<number, number>();
+  for (const step of steps) {
+    const index = step.shard?.index ?? 0;
+    seen.set(index, (seen.get(index) ?? 0) + 1);
+  }
+  const missing = Array.from({ length: total }, (_, i) => i + 1).filter((i) => !seen.has(i));
+  return { total, seen, missing };
+};
 
 const sumCounts = (steps: readonly PartStep[]): TestCounts | undefined => {
   const counted = steps.filter((step) => step.tests !== undefined);
@@ -308,13 +338,7 @@ function mergeStep(
         ),
       );
     }
-    const total = Math.max(...sharded.map((entry) => entry.step.shard?.total ?? 0));
-    const seen = new Map<number, number>();
-    for (const entry of sharded) {
-      const index = entry.step.shard?.index ?? 0;
-      seen.set(index, (seen.get(index) ?? 0) + 1);
-    }
-    const missing = Array.from({ length: total }, (_, i) => i + 1).filter((i) => !seen.has(i));
+    const { total, seen, missing } = shardsOf(sharded.map((entry) => entry.step));
     const doubled = [...seen].filter(([, count]) => count > 1).map(([index]) => index);
     if (missing.length > 0) {
       gaps.push(
@@ -448,6 +472,9 @@ export function mergeParts(
   const summary = verifySummary({ results: steps, failed, skipped, totalMs: durationMs });
   const unrun = foldSkipReasons(steps, parts, floor);
   const lines = skipLines(unrun.reasons, unrun.unwaived, new Set(failed));
+  const measured = Object.entries(options.riders ?? {}).flatMap(([name, rider]) =>
+    rider.measured === undefined ? [] : [[name, { ...rider.measured }] as const],
+  );
   return {
     ok,
     command: 'verify',
@@ -460,6 +487,7 @@ export function mergeParts(
       skipped,
       durationMs,
       merged: { parts: parts.map((part) => part.file) },
+      ...(measured.length === 0 ? {} : { coverage: Object.fromEntries(measured) }),
       ...(Object.keys(unrun.reasons).length === 0 ? {} : { skipReasons: unrun.reasons }),
       ...(unrun.unwaived.length === 0 ? {} : { unwaived: unrun.unwaived }),
     },
