@@ -52,7 +52,7 @@ async function stopped(
   for (const [name, source] of Object.entries(quick)) await Bun.write(join(root, name), source);
   const marks = hang.map((name) => join(root, `${name}.running`));
   for (const [at, name] of hang.entries()) {
-    const source = `${IMPORT}import { writeFileSync } from 'node:fs';\ntest('hangs', async () => { writeFileSync(${JSON.stringify(marks[at])}, ''); await Bun.sleep(600_000); }, 600_000);\n`;
+    const source = `${IMPORT}import { writeFileSync } from 'node:fs';\ntest('before', () => {});\ntest('hangs', async () => { writeFileSync(${JSON.stringify(marks[at])}, ''); await Bun.sleep(600_000); }, 600_000);\n`;
     await Bun.write(join(root, name), source);
   }
   const guard = guardStep(exec, `unit@${crypto.randomUUID()}`, {});

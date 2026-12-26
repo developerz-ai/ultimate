@@ -137,6 +137,13 @@ describe('a serial run', () => {
     );
   });
 
+  test('a run that printed no file at all does not say that none had started', () => {
+    // `onlyFailures` in `bunfig.toml`: two files had passed and the third hung, to the line.
+    expect(said(runOutcomes(serial(ABCD, 'bun test v1.5.0 (9749a871a)\n')))).toEqual(
+      ABCD.map((file) => `${file} unknown`),
+    );
+  });
+
   test('output cut in the middle of a line claims nothing for it', () => {
     const cuts = ['\n(pass) tw', '\n\nb.te', '\n\nb.test.ts', '\n(fai'];
     for (const cut of cuts) {
@@ -305,6 +312,40 @@ describe('a parallel run', () => {
     ]);
   });
 
+  test('of a file that crashed the closing line counts one, whatever it had printed', () => {
+    // A file that passes one test and hangs in the next, and one that does not load, to the line.
+    const text = [
+      pass('a.test.ts'),
+      '\nb.test.ts:\n# Unhandled error between tests',
+      '\nd.test.ts:\n(pass) before [0.02ms]\n(fail) red [0.19ms]\n(skip) later',
+      stop('d.test.ts'),
+      '\n 1 pass\n 2 fail\n 1 error\nRan 3 tests across 4 files. [378.00ms]',
+    ].join('\n');
+    expect(said(runOutcomes(parallel(ABCD, text, ['d.test.ts'])))).toEqual([
+      'a.test.ts finished/passed',
+      'b.test.ts finished/failed',
+      'c.test.ts finished/none',
+      'd.test.ts interrupted/failed',
+    ]);
+  });
+
+  test('a reporter that prints failures alone does not say which files had started', () => {
+    // `onlyFailures` in `bunfig.toml`: the first had passed. One file red besides, or none.
+    const cut = `${stop('c.test.ts')}\n${stop('d.test.ts')}`;
+    const red = '\nb.test.ts:\n(fail) x [0.14ms]\n';
+    for (const [text, b] of [
+      [`${cut}\n\n 2 pass\n 2 fail\nRan 4 tests across 4 files. [389.00ms]`, 'unknown'],
+      [`${red}${cut}`, 'finished/failed'],
+    ] as const) {
+      expect(said(runOutcomes(parallel(ABCD, text, ['c.test.ts', 'd.test.ts'])))).toEqual([
+        'a.test.ts unknown',
+        `b.test.ts ${b}`,
+        'c.test.ts interrupted',
+        'd.test.ts interrupted',
+      ]);
+    }
+  });
+
   test('a file bun gave up for want of a worker never started, though the closing line counts it', () => {
     // To the line, as bun 1.5.0 answers when the workers it starts again are killed too.
     const text = [
@@ -361,6 +402,30 @@ describe('a parallel run', () => {
 });
 
 describe('fileOutcomes', () => {
+  test('a file that failed in one run stays failed, whatever a later one says of it', () => {
+    const ended = (text: string): TestRunOutput => serial(['a.test.ts'], text, false);
+    const red = ended('\na.test.ts:\n(fail) one [1ms]\n\n 1 fail\nRan 1 test across 1 file. [2ms]');
+    const green = ended(`${pass('a.test.ts')}\n\n 1 pass\nRan 1 test across 1 file. [2ms]`);
+    const cut = serial(['b.test.ts', 'a.test.ts'], '\nb.test.ts:\n');
+    for (const runs of [
+      [red, green],
+      [green, red],
+      [red, cut],
+    ]) {
+      expect(said(fileOutcomes(['a.test.ts'], runs))[0]).toBe('a.test.ts finished/failed');
+    }
+  });
+
+  test('a run that was handed a filter may have been in any file it was not told of', () => {
+    const filtered = { command: ['bun', 'test', '.live.test.'], text: '', stopped: true };
+    const listed = serial(['a.test.ts'], pass('a.test.ts'), false);
+    expect(said(fileOutcomes(ABCD.slice(0, 2), [filtered]))).toEqual([
+      'a.test.ts unknown',
+      'b.test.ts unknown',
+    ]);
+    expect(said(fileOutcomes(ABCD.slice(0, 2), [listed, filtered]))[1]).toBe('b.test.ts unknown');
+  });
+
   test('is every file of the step once: a batch not started yet is in it too', () => {
     const done = {
       ...parallel(['./a.test.ts'], `${pass('a.test.ts')}\n\nRan 1 test across 1 file. [1.00ms]`),

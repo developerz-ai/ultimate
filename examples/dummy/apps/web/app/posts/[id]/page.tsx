@@ -128,7 +128,9 @@ export const config = defineRoute({
   // `params` is what lets the build weigh this route) — why: the like control −1,821 B, only the
   // helpers it uses are bundled, and the chunk it shares with the other islands −532 B (57,757 →
   // 57,225); the page boot +298 B, the client router +23 B. Lowered 235kb → 231.5kb.
-  budget: { js: '231.5kb', params: { id: seedId('post:tenancy') } },
+  // measured: 237,189 B (2026-12-26, the same way) — why: +622 B of page boot, 138 of them so that a
+  // column one live query lets go of leaves the screens of the others too. Raised 231.5kb → 231.7kb.
+  budget: { js: '231.7kb', params: { id: seedId('post:tenancy') } },
   /**
    * The org is required input, not an optional filter: `postRead` decides on it, and a
    * tenant-columned read that names no org is `X_TENANCY_UNSCOPED`. It comes off the actor rather

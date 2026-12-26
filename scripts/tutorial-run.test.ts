@@ -91,6 +91,20 @@ describe('runTutorials', () => {
     expect(divergence(plain, { code: 2, output: 'boom', cwd: '/' })).toContain('exited 2');
   });
 
+  test('a gate that went red is told by its red steps and their first cause, not by its last lines', () => {
+    const page = '```bash\nbun run verify\n```\n```text\n✓ 20 of 21 steps passed in …ms\n```';
+    const step = tutorialSteps('wiki/T.md', page)[0];
+    if (step === undefined) return expect.unreachable('the fixture has one bash fence');
+    const output =
+      '✗ e2e 9.1s\n    cause: no browser\n✓ policy 0.0s\n✓ manifest 0.6s\n✗ 1 of 21 steps failed';
+    expect(divergence(step, { code: 1, output, cwd: '/' })).toEndWith(
+      'ended with 1 and printed ✗ e2e 9.1s | ✗ 1 of 21 steps failed, its first cause: no browser',
+    );
+    expect(divergence(step, { code: 0, output: '✓ a\n✓ b', cwd: '/' })).toEndWith(
+      'printed ✓ a | ✓ b',
+    );
+  });
+
   test('an answer the page shows whole is held whole, its … spans aside', () => {
     const page = '```bash\ncurl a\n```\n```json\n{"id":"…","title":"Hello"}\n```';
     const step = tutorialSteps('wiki/T.md', page)[0];

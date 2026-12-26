@@ -152,8 +152,12 @@ export function divergence(step: TutorialStep, ran: StepRun): string | undefined
   const printed = summaryLines(ran.output);
   const missing = step.expected.filter((line) => !matchesSummary(line, printed));
   if (missing.length > 0) {
-    const shown = printed.length === 0 ? 'no ✓/✗ line' : printed.slice(-3).join(' | ');
-    return `the page shows "${missing[0]}", and the run printed ${shown}`;
+    // What went red says more than what came last: a gate goes on to its last step all the same.
+    const red = printed.filter((line) => line.startsWith('✗'));
+    const cause = /^\s*cause:\s*(.+)$/m.exec(ran.output)?.[1]?.slice(0, 400);
+    const lines = (red.length === 0 ? printed.slice(-3) : red.slice(0, 3)).join(' | ');
+    const shown = printed.length === 0 ? 'no ✓/✗ line' : lines;
+    return `the page shows "${missing[0]}", and the run ended with ${String(ran.code)} and printed ${shown}${cause === undefined ? '' : `, its first cause: ${cause}`}`;
   }
   if (step.answer !== undefined && !matchesSummary(step.answer, [ran.output.trim()])) {
     return `the page shows it answering ${step.answer}, and it answered ${ran.output.trim() || 'nothing'}`;

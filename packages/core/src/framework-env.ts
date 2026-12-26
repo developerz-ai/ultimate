@@ -72,6 +72,7 @@ export const FRAMEWORK_ENV: readonly FrameworkEnvName[] = [
     'cli',
     'CI',
     'GITHUB_SHA',
+    'GITHUB_REF',
     'GITHUB_BASE_REF',
     'GITHUB_EVENT_NAME',
     'GITHUB_EVENT_PATH',
