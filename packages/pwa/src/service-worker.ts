@@ -200,6 +200,7 @@ const PRECACHE=${JSON.stringify(cacheNamespace(buildId, 'precache'))};
 const RUNTIME=${JSON.stringify(cacheNamespace(buildId, 'runtime'))};
 const PAGES=${JSON.stringify(cacheNamespace(buildId, 'pages'))};
 const PAGES_PREFIX=${JSON.stringify(PAGES_CACHE_PREFIX)};
+const PRECACHE_PREFIX='x-precache-';
 const RETAINED=${JSON.stringify(retainedCaches(retained))};
 const NEVER_CACHE=${JSON.stringify(neverCache)};
 const BUILD_HEADER=${JSON.stringify(BUILD_ID_HEADER)};
