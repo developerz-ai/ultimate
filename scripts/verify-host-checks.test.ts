@@ -240,6 +240,8 @@ const PLANTED: Readonly<Record<string, string>> = {
   [ERROR_REFERENCE]: '# Error codes\n\n| `X_GHOST` | means |\n',
   'packages/core/src/render.ts': `export function f(value: unknown) {\n  return new E({ cause: \`bad $${'{'}value}\`, fix: 'x' });\n}\n`,
   'packages/core/src/thrown.test.ts': "test('x', () => {\n  throw new Error('bare');\n});\n",
+  'packages/core/src/span.test.ts':
+    "test('duration', () => { const started = Date.now(); expect(Date.now() - started).toBeLessThan(2000); });\n",
   // manifest: a broken wiki table, a stale chart, an unpublished workspace, an unseen test file.
   'wiki/Bad.md': '| a | b |\n|---|---|\n| 1 | 2 | 3 |\n',
   'packages/core/package.json': '{ "name": "@ultimat3/core", "version": "1.3.0" }\n',
@@ -296,7 +298,12 @@ describe('the real host checks, serial and side by side, on one planted tree', (
     [
       'errors',
       ERROR_CHECKS,
-      ['X_ERROR_CODE_UNDOCUMENTED', 'X_ERROR_CODE_UNREGISTERED', 'X_ERROR_RENDER_UNSAFE'],
+      [
+        'X_ERROR_CODE_UNDOCUMENTED',
+        'X_ERROR_CODE_UNREGISTERED',
+        'X_ERROR_RENDER_UNSAFE',
+        'X_TEST_FROZEN_CLOCK_SPAN',
+      ],
     ],
     [
       'manifest',
