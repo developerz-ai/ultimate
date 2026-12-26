@@ -32,6 +32,13 @@ describe('which commits a read begun now would hold', () => {
     expect(seenIn('')('740')).toBe(true);
   });
 
+  test('and it says from which on none had begun, and before which all are over', () => {
+    const { from, next } = seenIn('740:750:740,748');
+    expect([from, next]).toEqual([740n, 750n]);
+    // One nobody can read is behind no other and ahead of none.
+    expect([seenIn('').from, seenIn('').next]).toEqual([undefined, undefined]);
+  });
+
   test('is asked of the database this process reads, and of none where there is none', async () => {
     expect(commitReader()).toBeUndefined();
     const client = recordingClient().on('pg_current_snapshot', { rows: [{ snapshot: '5:9:5' }] });

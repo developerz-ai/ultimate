@@ -84,7 +84,7 @@ whatever its bearer token was issued.
 | `queue.depth` | pending, running and failed counts per queue | `dev:read` |
 | `manifest.read` | the generated `x.manifest.json` as text | `dev:read` |
 | `errors.explain` | `X_*` → cause, fix, docs | `dev:read` |
-| `docs.search` | `x docs` as a tool: the installed docs ranked for a question, a topic or a symbol; `limit` 1–20, default 5 (`As of 31.22`). A wiki page over 24,000 characters is its opening and the topic of each section (`truncated`, `sections`); a section is always whole (`As of 33.4`) | `dev:read` |
+| `docs.search` | `x docs` as a tool: the installed docs ranked for a question, a topic or a symbol; `limit` 1–20, default 5 (`As of 31.22`). A wiki page over 24,000 characters is its opening and the topic of each section (`truncated`, `sections`); what a longer opening has left stands first among them, `wiki.<Page>#opening-2` and on, and a section is always whole (`As of 33.4`) | `dev:read` |
 | `verify.narrow` | `{ file }` → the steps `x verify --changed` selects for that one file and the narrowest commands that run them; runs nothing (`As of 31.22`) | `dev:read` |
 | `db.query` | ONE read-only SQL statement; `limit` defaults to 100 rows, maximum 1000 | `db:read` |
 | `db.explain` | the plan of ONE `SELECT`/`WITH … SELECT` as `EXPLAIN (FORMAT JSON)`; `analyze: true` executes it inside `db.query`'s SELECT-only role, read-only transaction and 5 s timeout. A production database is refused, as `x explain` refuses it (`As of 31.22`) | `db:read` |

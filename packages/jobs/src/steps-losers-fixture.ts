@@ -199,6 +199,15 @@ export function stepsThatLose(label: string, harness: EndingsHarness): void {
   for (const [what, end, outcome] of [
     ['a sleep', ({ step }: JobRunArgs<object>) => step.sleep('one', '1h'), 'suspended'],
     [
+      'a sleep beside an answer it holds back',
+      ({ step }: JobRunArgs<object>) =>
+        Promise.all([
+          step.run('receipt', () => time.flush(2)),
+          time.flush(6).then(() => step.sleep('one', '1h')),
+        ]),
+      'suspended',
+    ],
+    [
       'a failure',
       ({ step }: JobRunArgs<object>) =>
         step.run('bad', () => {
@@ -224,39 +233,59 @@ export function stepsThatLose(label: string, harness: EndingsHarness): void {
     });
   }
 
-  // On the first attempt too: it ended, was recorded, and only waits for a slower record before it.
-  test(`${label}: nor does a failure beat a step that ended before it, its answer held back`, async () => {
-    const landed = gate();
-    const fail = gate();
-    const slow = gate();
-    const run = await flow(async ({ step }, effects) => {
-      const race = Promise.race([
-        step.run('bad', async () => {
-          await fail.opened;
-          throw new CarrierDown();
-        }),
-        step.run('good', () => time.flush(2).then(() => 'good')),
-      ]);
-      const [won] = await Promise.all([race, step.run('slow', () => 0)]);
-      effects.push(won);
-      await step.sleep('one', '1h');
+  // On the first attempt too: it ended, was recorded, and only waits for a slower record before it. The
+  // next replay gives that answer whatever happens now, so however slow, the failure does not go first.
+  for (const [what, slowMs, caught] of [
+    ['', 0, false],
+    [', for seconds', 5_000, false],
+    [', for seconds, and the body catches the failure', 5_000, true],
+  ] as const) {
+    test(`${label}: nor does a failure beat a step that ended before it, its answer held back${what}`, async () => {
+      const landed = gate();
+      const slower = gate();
+      const fail = gate();
+      const slow = gate();
+      const run = await flow(async ({ step }, effects) => {
+        const race = Promise.race([
+          step.run('bad', async () => {
+            await fail.opened;
+            throw new CarrierDown();
+          }),
+          step
+            .run('good', () => time.flush(2).then(() => 'good'))
+            .then((answer) => Promise.resolve(answer)),
+        ]);
+        const answer = caught ? race.catch(() => 'bad') : race;
+        const [won] = await Promise.all([
+          answer,
+          step.run('slow', () => 0),
+          step.run('slower', () => time.flush(5)),
+        ]);
+        effects.push(won);
+        await step.sleep('one', '1h');
+      });
+      const { steps } = run.driver;
+      const { put } = steps;
+      steps.put = async (record, fence) => {
+        if (record.name === 'slow') await slow.opened;
+        if (record.name === 'slower') await slower.opened;
+        await put.call(steps, record, fence);
+        if (record.name === 'good') landed.open();
+      };
+      const first = await run.attempt();
+      await landed.opened;
+      await run.idle(first.watched);
+      fail.open();
+      await run.idle(first.watched);
+      await run.pass(slowMs, 100);
+      slow.open();
+      await run.idle(first.watched);
+      slower.open();
+      await until(() => first.watched.ended !== undefined);
+      expect([(await first.done).outcome, run.effects]).toEqual(['suspended', ['good']]);
+      await run.elapse(HOUR + MINUTE);
+      expect((await (await run.attempt()).done).outcome).toBe('completed');
+      expect(run.effects).toEqual(['good', 'good']);
     });
-    const { steps } = run.driver;
-    const { put } = steps;
-    steps.put = async (record, fence) => {
-      if (record.name === 'slow') await slow.opened;
-      await put.call(steps, record, fence);
-      if (record.name === 'good') landed.open();
-    };
-    const first = await run.attempt();
-    await landed.opened;
-    fail.open();
-    await run.idle(first.watched);
-    slow.open();
-    await until(() => first.watched.ended !== undefined);
-    expect([(await first.done).outcome, run.effects]).toEqual(['suspended', ['good']]);
-    await run.elapse(HOUR + MINUTE);
-    expect((await (await run.attempt()).done).outcome).toBe('completed');
-    expect(run.effects).toEqual(['good', 'good']);
-  });
+  }
 }

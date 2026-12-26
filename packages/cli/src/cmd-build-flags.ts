@@ -49,8 +49,11 @@ const UNREAD_BECAUSE: Readonly<Record<TargetScopedFlag, string>> = {
  * printed a green build: `--out dist` on `docker` and `--tag` on `binary` read as if they landed.
  */
 export function refuseUnreadFlags(args: ParsedArgs, target: BuildTarget): void {
+  const reads = (flag: TargetScopedFlag) => TARGET_FLAGS.get(target)?.includes(flag) === true;
+  // First where the target takes it: the target's own refusal has a fix that builds an image.
+  if (recordsLastmod(args) && reads(RECORD_FLAG)) refuseBesideRecord(args);
   for (const flag of TARGET_SCOPED_FLAGS) {
-    if (!args.flags.has(flag) || TARGET_FLAGS.get(target)?.includes(flag) === true) continue;
+    if (!args.flags.has(flag) || reads(flag)) continue;
     throw new BadFlagError({
       flag,
       command: 'build',
@@ -61,7 +64,10 @@ export function refuseUnreadFlags(args: ParsedArgs, target: BuildTarget): void {
       fix: `x build --target ${quoteArg(target)}`,
     });
   }
-  if (!recordsLastmod(args)) return;
+}
+
+/** `--record-lastmod` writes one file, so it reads no flag of a build. */
+function refuseBesideRecord(args: ParsedArgs): void {
   for (const flag of TARGET_SCOPED_FLAGS) {
     if (flag === RECORD_FLAG || !args.flags.has(flag)) continue;
     throw new BadFlagError({

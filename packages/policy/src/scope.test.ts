@@ -233,6 +233,14 @@ describe('a scope under or() or not()', () => {
     expect(String(warned[1]?.['cause'])).toContain('"archive"');
   });
 
+  test('is said of every clause that drops one, whichever of them is met first', () => {
+    const [either, neither] = [or(visible(), allow<unknown, Post>('also')), not(visible())];
+    const composed = and(either, rule(), neither);
+    policyScope(composed, member(), 'feed');
+    policyScope(composed, admin(), 'feed');
+    expect(warned.map((each) => each['rule'])).toEqual([either.label, neither.label]);
+  });
+
   test('is not said when the whole rule is scoped, or when no clause is', () => {
     const whole = scoped(or(visible(), allow<unknown, Post>('also')), () => []);
     policyScope(whole, member());

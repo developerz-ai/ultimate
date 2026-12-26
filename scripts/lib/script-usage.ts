@@ -23,8 +23,11 @@ export interface ScriptUsage {
   readonly raw: boolean;
 }
 
-/** A word that is one shell word as written, the only kind a refusal repeats. */
-export const INERT = /^[\w./:@,=+-]+$/;
+/**
+ * A word that is one shell word as written, the only kind a refusal repeats. A `~` after a letter or
+ * a digit is a git revision's (`HEAD~1`); anywhere else a shell may read a home directory in it.
+ */
+export const INERT = /^(?:[\w./:@,=+-]|(?<=\w)~)+$/;
 
 const READER = /\bflag(String|List|Bool)\(\s*(?:[^,()]|\([^()]*\))*,\s*'([a-z][\w-]*)'/g;
 const RAW_READ = /\bflags\s*\.(?:get|has)\(\s*'([a-z][\w-]*)'/g;

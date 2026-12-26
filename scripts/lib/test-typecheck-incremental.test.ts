@@ -4,7 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 // why: Bun creates no symlink and lists no directory; the fixture borrows this checkout's compiler.
-import { mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { tempTrees } from '../../packages/testing/src/temp-tree';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './run';
 import { runTestTypecheck, TESTS_BUILD_INFO, TESTS_TSCONFIG } from './test-typecheck';
@@ -79,6 +79,33 @@ describe('live process · the second run answers what a first run would', () => 
       await write(TESTS_BUILD_INFO, damage);
       expect(await files(), damage).toEqual(['packages/b/src/b.test.ts:1']);
     }
+    await write('packages/b/src/b.test.ts', 'export const b: string = "b";\n');
+  });
+
+  // The cache saves time. Where it cannot be read, written or put back, the answer is still the
+  // compiler's: it was lost with the copy, or with the rename after the compile.
+  test('a cache that cannot be written costs a full check, never the verdict', async () => {
+    await write('packages/b/src/b.test.ts', 'export const b: string = 4;\n');
+    const wrong = ['packages/b/src/b.test.ts:1'];
+    const shared = `${root}/${TESTS_BUILD_INFO}`;
+    const dir = cacheDir();
+    if (process.getuid?.() !== 0) {
+      expect(await files()).toEqual(wrong);
+      chmodSync(dir, 0o555);
+      try {
+        expect(await files(), 'a read-only directory').toEqual(wrong);
+      } finally {
+        chmodSync(dir, 0o755);
+      }
+    }
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(`${shared}/held`, { recursive: true });
+    expect(await files(), 'its name taken by a directory').toEqual(wrong);
+    expect(readdirSync(dir)).toEqual([shared.split('/').at(-1) ?? '']);
+    rmSync(dir, { recursive: true, force: true });
+    await Bun.write(dir, 'a file where the directory belongs');
+    expect(await files(), 'no directory to be had').toEqual(wrong);
+    rmSync(dir);
     await write('packages/b/src/b.test.ts', 'export const b: string = "b";\n');
   });
 

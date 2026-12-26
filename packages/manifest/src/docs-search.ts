@@ -23,11 +23,36 @@ const byTopic = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const RATIONALE = /^\s*(why|should|when should)\b/i;
 
 /**
- * A question that is a command line, `x g sign-in` or `bunx x db seed`. Its words are too few to rank
- * by (`x` and `g` are one letter), so it is looked for as it is written: the page that says to run it.
+ * A question that is a command line, `x g sign-in` or `bunx x g route offline`, up to its first flag.
+ * Its words are too few to rank by (`x` and `g` are one letter), so it is looked for as it is
+ * written: the page that says to run it.
  */
-const COMMAND = /^\s*(?:bunx\s+)?(x\s+[a-z][a-z:-]*(?:\s+[a-z][a-z:-]*)?)(?:\s+-|\s*$)/;
+const COMMAND = /^\s*(?:bunx\s+)?x((?:\s+[a-z][a-z0-9:-]*)+)(?:\s+-|\s*$)/;
 const COMMAND_BONUS = 6;
+
+/** One way a page may say the command, and what saying it is worth. */
+interface CommandForm {
+  readonly said: RegExp;
+  readonly bonus: number;
+}
+
+/**
+ * The command whole, then without its last words: `x g route offline` is answered by the page that
+ * gives `x g route <path>`. Never fewer than two words, which half the pages say. Each ends where an
+ * argument ends: `x db seed` is not in `x db seeder`, nor in `max db seed`.
+ */
+function commandForms(query: string): readonly CommandForm[] {
+  const words = COMMAND.exec(joinSignIn(query))?.[1]?.trim().split(/\s+/) ?? [];
+  const forms: CommandForm[] = [];
+  for (let kept = words.length; kept >= Math.min(2, words.length) && kept > 0; kept -= 1) {
+    const text = ['x', ...words.slice(0, kept)].join(' ');
+    forms.push({
+      said: new RegExp(`(?<![\\w-])${text}(?!\\w|[:-]\\w)`),
+      bonus: (COMMAND_BONUS * kept) / words.length,
+    });
+  }
+  return forms;
+}
 
 export interface DocHit {
   readonly entry: DocEntry;
@@ -95,7 +120,8 @@ function prepare(entry: DocEntry): Prepared {
     topicStems: tokenize(entry.topic).map(stem),
     packageStem: stem(entry.package.split('/').at(-1)?.toLowerCase() ?? ''),
     titleLower: joinSignIn(entry.title).toLowerCase(),
-    textLower: joinSignIn(entry.text).toLowerCase(),
+    // One blank wherever the prose wraps: a command is looked for across a line's end.
+    textLower: joinSignIn(entry.text).toLowerCase().replaceAll(/\s+/g, ' '),
   };
   PREPARED.set(entry, prepared);
   return prepared;
@@ -127,7 +153,7 @@ function scoreEntry(
   entry: DocEntry,
   tokens: readonly string[],
   rationale: boolean,
-  command: string | undefined,
+  command: readonly CommandForm[],
 ): DocHit | undefined {
   const { symbolsLower, topicStems, packageStem, titleLower, textLower } = prepare(entry);
   const matched: string[] = [];
@@ -178,7 +204,7 @@ function scoreEntry(
   }
   score += Math.min(textScore, MAX_TEXT_SCORE);
   if (score === 0) return undefined;
-  if (command !== undefined && textLower.includes(command)) score += COMMAND_BONUS;
+  score += command.find((form) => form.said.test(textLower))?.bonus ?? 0;
   return {
     entry,
     score: score + (rationale && entry.kind === 'guide' ? RATIONALE_BONUS : 0),
@@ -213,7 +239,7 @@ export function searchDocs(
   const tokens = tokenize(query);
   if (tokens.length === 0) return [];
   const rationale = RATIONALE.test(query);
-  const command = COMMAND.exec(joinSignIn(query))?.[1]?.replaceAll(/\s+/g, ' ');
+  const command = commandForms(query);
   const required = Math.ceil(tokens.length * COVERAGE);
   const hits: DocHit[] = [];
   for (const entry of entries) {

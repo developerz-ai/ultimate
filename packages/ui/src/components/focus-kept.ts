@@ -5,9 +5,9 @@
 
 import type { SolidRuntime } from '../theme/solid-adapter';
 
-/** Focusable now: a disabled control refuses it and says nothing. */
+/** Focusable now: a disabled control, by a fieldset around it too, refuses it and says nothing. */
 export const firstEnabled = (within: HTMLElement): HTMLElement | null =>
-  within.querySelector('a[href], button:not([disabled])');
+  within.querySelector('a[href], button:not(:disabled)');
 
 /**
  * `changes` is what the update reads. Its run comes before the page is touched, so who holds the
@@ -30,7 +30,7 @@ export function keepFocus<E extends HTMLElement>(
       const within = root();
       if (held === null || within === undefined) return;
       if (held.isConnected && !held.matches(':disabled')) return;
-      next(within, held)?.focus();
+      rt.untrack(() => next(within, held))?.focus();
     },
   );
 }

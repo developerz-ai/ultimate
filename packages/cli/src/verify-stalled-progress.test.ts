@@ -154,6 +154,14 @@ describe('the fix', () => {
   });
 });
 
+test('a file that holds the start and the end is not said to hold everything', () => {
+  const path = '.x/verify-stopped/e.log';
+  expect(finding({ output: { path } }).cause).toEndWith(`; everything it printed: ${path}`);
+  const { cause, meta } = finding({ output: { path, clipped: true } });
+  expect(cause).toEndWith(`; the start and the end of what it printed: ${path}`);
+  expect(meta?.['outputFile']).toBe(path);
+});
+
 test('output that could not be kept is said, with the reason', () => {
   const { cause, meta } = finding({ output: { notKept: 'EACCES: permission denied' } });
   expect(cause).toEndWith(

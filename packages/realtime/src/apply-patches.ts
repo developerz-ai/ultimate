@@ -42,6 +42,8 @@ export function applyPatches(
 ): readonly LiveRow[] {
   const values = new Map<string, LiveRow>(rows.map((row) => [row.id, row]));
   for (const patch of patches) {
+    // Gone with its values: one that comes back in the same list is sent whole, and is only that.
+    if (patch.op === 'delete') values.delete(patch.id);
     if (patch.op === 'delete' || patch.row === null) continue;
     values.set(patch.id, mergeRow(values.get(patch.id), patch.id, patch.row));
   }

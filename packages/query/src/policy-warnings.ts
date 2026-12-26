@@ -18,6 +18,7 @@ import type { AnyQuery } from './query';
 export const ROW_RULE_UNASKED = 'query.policy.row_unasked';
 export const SCOPE_NODES_UNREAD = 'query.policy.scope_unread';
 export const ROW_COLUMN_UNSELECTED = 'query.policy.column_unselected';
+export const LIVE_SCOPE_AFTER_CUT = 'query.policy.live_scope_after_cut';
 export const ROW_RULE_THREW = 'query.policy.rule_threw';
 
 /** The most a line says of one query: a rule may compute the column it reads, out of the row. */
@@ -72,6 +73,22 @@ export function warnScopeUnread(query: string, relation: string): void {
   });
 }
 
+/**
+ * A subscriber's scope left out rows of a live window that its `.limit()` had cut. The window is shared,
+ * so it is cut before any scope, and over HTTP the scope comes first: that subscriber may be shown fewer
+ * rows than the same read answers.
+ */
+export function warnScopeAfterCut(query: string, policy: QueryPolicy, limit: number): void {
+  if (!isNews(LIVE_SCOPE_AFTER_CUT, query)) return;
+  logger.warn(LIVE_SCOPE_AFTER_CUT, {
+    query,
+    rule: policy.label,
+    limit,
+    cause: `query "${query}" is live and its policy is scoped: one window of ${limit} rows is read for every subscriber, and each is shown the rows of it their scope admits, so one whose rows come after those ${limit} is shown fewer than the same read answers over HTTP`,
+    fix: `sql: ({ ownerId }) => <the chain>.where({ ownerId })   # in query "${query}": take the column its scope compares from the input, and refuse another reader's in its policy: each then has a window of their own — or read it paged: ${query}.page(input, { first })`,
+  });
+}
+
 /** A rule read a column of a row that carries none, and decided on `undefined`. */
 export function warnColumnUnselected(query: string, rule: string, column: string): void {
   if (!isNews(ROW_COLUMN_UNSELECTED, query, column)) return;
@@ -96,6 +113,9 @@ const SAY_AGAIN_MS = 10 * 60_000;
 /** Rows left out since the line was last written, by query, rule and code or class. */
 const leftOut = new Map<string, { said: number; rows: number }>();
 
+/** Every other kind a query's rules throw, counted as one once `MAX_DETAILS` are told apart. */
+const ANY_OTHER = 'any other';
+
 /**
  * A rule threw on one row, which was left out: reported per query, rule and code or class, for the
  * row it is met on first, and again while it goes on, with how many were left out since. Never by the
@@ -108,10 +128,10 @@ export function reportRowRuleThrew(
   nowMs: number = systemClock.monotonic(),
 ): void {
   const kind = `${rule} ${kindOf(met.error)}`;
-  const key = `${query} ${kind}`;
-  if (isNews(ROW_RULE_THREW, query, kind)) leftOut.set(key, { said: -Infinity, rows: 0 });
-  const count = leftOut.get(key);
-  if (count === undefined) return;
+  const known = leftOut.has(`${query} ${kind}`) || isNews(ROW_RULE_THREW, query, kind);
+  const key = `${query} ${known ? kind : ANY_OTHER}`;
+  const count = leftOut.get(key) ?? { said: -Infinity, rows: 0 };
+  leftOut.set(key, count);
   count.rows += 1;
   if (nowMs - count.said < SAY_AGAIN_MS) return;
   const { rows } = count;

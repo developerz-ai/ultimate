@@ -56,6 +56,7 @@ function Page() {
       <Popover open={panel()} onOpenChange={setPanel} label="Filters"
         trigger={(control) => <button type="button" id="filters" aria-expanded={control['aria-expanded']} onClick={() => setPanel(!panel())}>Filters</button>}>
         <button type="button" id="edit" onClick={() => setEdit(true)}>Edit</button>
+        <button type="button" id="ask" commandfor="beside" command="show-modal">Delete</button>
         <SearchableSelect name="zone" aria-label="Zone" options={[{ value: 'utc', label: 'UTC' }, { value: 'cet', label: 'CET' }]} />
         <Menu label="More" open={menu()} onOpenChange={setMenu}
           trigger={() => <button type="button" id="more" onClick={() => setMenu(!menu())}>More</button>}
@@ -65,6 +66,8 @@ function Page() {
           trigger="Clear" onConfirm={() => Promise.resolve(undefined)} />
         <Dialog open={edit()} title="Edit" onClose={() => setEdit(false)}><p id="edit-body">Edit</p></Dialog>
       </Popover>
+      <ConfirmDialog id="beside" title="Delete it?" consequence="It is gone." confirmLabel="Delete"
+        trigger="Delete" onConfirm={() => Promise.resolve(undefined)} />
       <button type="button" id="open-dialog" onClick={() => setDialog(true)}>Upload</button>
       <Dialog open={dialog()} title="Upload" onClose={unlessBusy(setDialog)} class="busy-dialog">
         <input id="dialog-name" aria-label="Name" /><input type="file" id="dialog-file" aria-label="File" />
@@ -195,6 +198,26 @@ describe.skipIf(chrome === undefined && !required)('open layers in a browser', (
     );
   }
 
+  test(
+    'a ConfirmDialog opened over a Popover it is not in has the keys: Tab, and the first Escape',
+    async () => {
+      const BESIDE = `document.getElementById('beside').open`;
+      const at = `[...document.querySelectorAll('#beside button')].indexOf(document.activeElement)`;
+      await click('#filters');
+      await click('#ask');
+      // Cancel first, then the confirming button.
+      expect(await read(`[${POPOVER}, ${BESIDE}, ${at}]`)).toEqual([true, true, 0]);
+      await press('Tab');
+      expect(await read(at)).toBe(1);
+      await press('Escape');
+      expect(await read(`[${POPOVER}, ${BESIDE}]`)).toEqual([true, false]);
+      await press('Escape');
+      expect(await read(POPOVER)).toBe(false);
+      expect(await read('document.activeElement.id')).toBe('filters');
+    },
+    STEP_MS * 2,
+  );
+
   for (const kind of ['dialog', 'drawer'] as const) {
     const OPEN = `document.querySelector('.busy-${kind}').open`;
 
@@ -205,13 +228,14 @@ describe.skipIf(chrome === undefined && !required)('open layers in a browser', (
         await click(`#open-${kind}`);
         await click(`#${kind}-name`);
         for (const key of ['a', 'b']) await press(key);
-        for (let time = 0; time < 3; time += 1) {
+        const asked = Number(await read('window.__asked'));
+        for (let time = 1; time <= 3; time += 1) {
           await press('Escape');
           expect(
             await read(
-              `[${OPEN}, document.activeElement.id, document.getElementById('${kind}-name').value]`,
+              `[${OPEN}, document.activeElement.id, document.getElementById('${kind}-name').value, window.__asked]`,
             ),
-          ).toEqual([true, `${kind}-name`, 'ab']);
+          ).toEqual([true, `${kind}-name`, 'ab', asked + time]);
         }
         // Done: it closes on one Escape, and opens again.
         await page().evaluate('window.__busy = false');
@@ -219,6 +243,8 @@ describe.skipIf(chrome === undefined && !required)('open layers in a browser', (
         expect(await read(`[${OPEN}, document.activeElement.id]`)).toEqual([false, `open-${kind}`]);
         await click(`#open-${kind}`);
         expect(await read(OPEN)).toBe(true);
+        await press('Escape');
+        expect(await read(OPEN)).toBe(false);
       },
       STEP_MS * 2,
     );
@@ -226,6 +252,8 @@ describe.skipIf(chrome === undefined && !required)('open layers in a browser', (
     test(
       `a file picker dismissed in a ${kind} leaves it open`,
       async () => {
+        await page().evaluate('window.__busy = false');
+        await click(`#open-${kind}`);
         const asked = await read('window.__asked');
         // What the HTML spec has the input fire: no driver can press Cancel in the system's window.
         await page().evaluate(

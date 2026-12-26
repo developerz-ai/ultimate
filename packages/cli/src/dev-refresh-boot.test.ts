@@ -78,8 +78,23 @@ test(
   async () => {
     const before = (await page('/hello')).from;
     const stream = (await fetch(server.url + REFRESH_EVENTS_PATH)).body?.getReader();
-    const heard = async (): Promise<string> =>
-      new TextDecoder().decode((await stream?.read())?.value).split('\n')[1] ?? '';
+    const decoder = new TextDecoder();
+    let kept = '';
+    /** The next `page` event's data line, whatever chunks it came in and however many beats before. */
+    const heard = async (): Promise<string> => {
+      for (;;) {
+        const end = kept.indexOf('\n\n');
+        if (end >= 0) {
+          const [event, data = ''] = kept.slice(0, end).split('\n');
+          kept = kept.slice(end + 2);
+          if (event === 'event: page') return data;
+          continue;
+        }
+        const read = await stream?.read();
+        if (read === undefined || read.done) return expect.unreachable('the stream ended');
+        kept += decoder.decode(read.value, { stream: true });
+      }
+    };
     expect(await heard()).toContain(before);
 
     const quiet = await save('apps/web/app/hello/page.test.ts', '// nothing a page shows\n');

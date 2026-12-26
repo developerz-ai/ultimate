@@ -29,10 +29,11 @@ export interface E2eSession {
    */
   sockets(): readonly string[];
   /**
-   * Every request those realms sent, `METHOD url`, in order, each once; every hop of a redirect is
-   * one. A page's request that its service worker answers is a line whether or not it went further,
-   * and a `fetch` the worker makes for it is the worker's own line. Not in it: a service worker's
-   * own script, what a worker started by a worker sends, and what a dedicated worker or a
+   * Every request those realms sent, `METHOD url`, each once; every hop of a redirect is one. In
+   * the order first reported: one realm's own is the order it sent them, between two it is no
+   * proof. A page's request that its service worker answers is a line whether or not it went
+   * further, and a `fetch` the worker makes for it is the worker's own line. Not in it: a service
+   * worker's own script, what a worker started by a worker sends, and what a dedicated worker or a
    * cross-site frame sent before it was watched.
    */
   requests(): readonly string[];

@@ -2,7 +2,7 @@
 // parameter once the list is long enough to spend the statement's bind budget on its own.
 
 import { join, type SqlFragment, sql } from '@ultimat3/db';
-import { jsonOperands } from './json-operand';
+import { jsonOperand } from './json-operand';
 import { arrayLiteral } from './pg-row';
 import { bindsAsArray } from './predicate-operand';
 import type { ColumnKind } from './types';
@@ -18,9 +18,12 @@ export const NEVER = sql`1 = 0`;
  */
 export const jsonBind = (text: string): SqlFragment => sql`${text}::text::jsonb`;
 
-/** One operand's binds: itself, or every text a `jsonb` one asks for (`json-operand.ts`). */
-const bindsOf = (kind: ColumnKind | undefined, each: unknown): readonly SqlFragment[] =>
-  kind === 'jsonb' ? jsonOperands(each).map(jsonBind) : [sql`${each}`];
+/** An operand's one bind; none for a `json()` one nothing holds, which `operandFor` has refused. */
+const bindsOf = (kind: ColumnKind | undefined, each: unknown): readonly SqlFragment[] => {
+  if (kind !== 'jsonb') return [sql`${each}`];
+  const text = jsonOperand(each);
+  return text === undefined ? [] : [jsonBind(text)];
+};
 
 /**
  * `in` reads a LIST or nothing. A scalar used to be wrapped into a one-element list, which matched

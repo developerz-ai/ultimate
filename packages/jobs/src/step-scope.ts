@@ -17,8 +17,15 @@ interface JobScope {
   readonly over: AbortSignal | undefined;
   /** `StepRunner.answered` of the attempt. */
   readonly answered: (() => Promise<void>) | undefined;
-  /** Whoever holds something for the steps started here, each as its steps still running. */
-  readonly holders: readonly Set<Promise<void>>[];
+  /** Whoever holds something for the steps started here. */
+  readonly holders: readonly Holder[];
+}
+
+interface Holder {
+  /** Its steps still running. */
+  readonly steps: Set<Promise<void>>;
+  /** What it was called for failed, and what it held went back: a branch may still go on. */
+  over: boolean;
 }
 
 const scope = asyncContext<JobScope>('a job run');
@@ -115,16 +122,23 @@ export const bodyFailed = (): boolean => {
   return attempt !== undefined && failures.has(attempt);
 };
 
+/**
+ * Whether something held around this branch has gone back, the call it was held for having failed: a
+ * step started now would run beside the next holder's.
+ */
+export const heldNoMore = (): boolean =>
+  scope.get()?.holders.some((holder) => holder.over) === true;
+
 /** Run one durable step, known until it settles to whoever holds something around it. */
 export async function asStep<T>(work: () => Promise<T>): Promise<T> {
   const holders = scope.get()?.holders ?? [];
   if (holders.length === 0) return work();
   const { promise: ended, resolve: over } = Promise.withResolvers<void>();
-  for (const steps of holders) steps.add(ended);
+  for (const { steps } of holders) steps.add(ended);
   try {
     return await work();
   } finally {
-    for (const steps of holders) steps.delete(ended);
+    for (const { steps } of holders) steps.delete(ended);
     over();
   }
 }
@@ -155,16 +169,21 @@ export async function holdingForSteps<T>(
   letGo: () => Promise<void>,
 ): Promise<T> {
   const at = scope.get();
-  const steps = new Set<Promise<void>>();
+  const holder: Holder = { steps: new Set(), over: false };
+  const { steps } = holder;
   let kept = false;
   try {
     return await (at === undefined
       ? body()
-      : scope.run({ ...at, holders: [...at.holders, steps] }, body));
+      : scope.run({ ...at, holders: [...at.holders, holder] }, body));
   } catch (error) {
     kept = steps.size > 0;
+    holder.over = !kept;
     if (kept) {
-      const release = (): void => void letGo();
+      const release = (): void => {
+        holder.over = true;
+        void letGo();
+      };
       void (async () => {
         // A branch that goes on to its next step does so within the turn.
         for (; steps.size > 0; await loopTurn()) await Promise.all(steps);

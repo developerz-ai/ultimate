@@ -16,10 +16,17 @@ const browser = async () => {
     attach: (sessionId: string, targetId: string, type = 'service_worker') =>
       emit('Target.attachedToTarget', { sessionId, targetInfo: { type, targetId } }),
     detach: (sessionId: string) => emit('Target.detachedFromTarget', { sessionId }),
-    sends: (sessionId: string, requestId: string, path: string) =>
+    /** `redirectedAt`: a hop, with the time Chrome gives the redirect it follows; `null`: with none. */
+    sends: (sessionId: string, requestId: string, path: string, redirectedAt?: number | null) =>
       emit(
         'Network.requestWillBeSent',
-        { requestId, request: { method: 'GET', url: `http://app.test${path}` } },
+        {
+          requestId,
+          request: { method: 'GET', url: `http://app.test${path}` },
+          ...(redirectedAt === undefined
+            ? {}
+            : { redirectResponse: { status: 302, responseTime: redirectedAt ?? undefined } }),
+        },
         sessionId,
       ),
     opens: (sessionId: string, requestId: string, path: string) =>
@@ -87,11 +94,28 @@ describe('the session’s network log', () => {
     attach('by-browser', 'sw');
     attach('by-page', 'sw');
 
-    // Chrome keeps one request id over all the hops.
-    for (const path of ['/login', '/login', '/home']) sends('by-page', '7.1', path);
-    for (const path of ['/login', '/login', '/home']) sends('by-browser', '7.1', path);
+    // Chrome keeps one request id over all the hops, and every session gives a hop the same time.
+    for (const session of ['by-page', 'by-browser']) {
+      sends(session, '7.1', '/login');
+      sends(session, '7.1', '/login', 1_000.5);
+      sends(session, '7.1', '/home', 1_001.5);
+    }
 
     expect(session.requests()).toEqual(lines('/login', '/login', '/home'));
+  });
+
+  test('hops whose redirect has no time are told apart by how often each session reports them', async () => {
+    const { session, attach, sends } = await browser();
+    attach('by-browser', 'sw');
+    attach('by-page', 'sw');
+
+    for (const from of ['by-page', 'by-browser']) {
+      sends(from, '7.1', '/login');
+      sends(from, '7.1', '/login', null);
+      sends(from, '7.1', '/login', null);
+    }
+
+    expect(session.requests()).toEqual(lines('/login', '/login', '/login'));
   });
 
   test('two targets are two senders, even under one request id', async () => {
@@ -143,10 +167,35 @@ describe('the session’s network log', () => {
       attach('by-page', 'sw');
       // The page's session has its network domain on between the two hops of one request.
       sends('by-browser', '7.1', '/login');
-      sends('by-page', '7.1', '/home');
+      sends('by-page', '7.1', '/home', 1_000.5);
       detach('by-browser');
 
       expect(session.requests()).toEqual(lines('/login', '/home'));
+    });
+
+    // What the page's session never saw is no copy it owes: each hop back to one address is its own.
+    test('a hop to the same address, seen by the other one alone, is not taken for a copy', async () => {
+      const { session, attach, detach, sends } = await browser();
+      attach('by-browser', 'sw');
+      attach('by-page', 'sw');
+      sends('by-browser', '7.1', '/login');
+      sends('by-browser', '7.1', '/login', 1_000.5);
+      detach('by-browser');
+      sends('by-page', '7.1', '/login', 1_001.5);
+
+      expect(session.requests()).toEqual(lines('/login', '/login', '/login'));
+    });
+
+    test('nor is one whose redirect has no time, nor the next like it', async () => {
+      const { session, attach, detach, sends } = await browser();
+      attach('by-browser', 'sw');
+      attach('by-page', 'sw');
+      sends('by-browser', '7.1', '/login');
+      detach('by-browser');
+      sends('by-page', '7.1', '/login', null);
+      sends('by-page', '7.1', '/login', null);
+
+      expect(session.requests()).toEqual(lines('/login', '/login', '/login'));
     });
   });
 
@@ -157,7 +206,7 @@ describe('the session’s network log', () => {
     sends('by-page', '7.1', '/login');
     sends('by-browser', '7.1', '/login');
     // A second hop, to the same address, under the same id: only one session lives to report it.
-    sends('by-browser', '7.1', '/login');
+    sends('by-browser', '7.1', '/login', 1_000.5);
     detach('by-page');
 
     expect(session.requests()).toEqual(lines('/login', '/login'));

@@ -126,6 +126,27 @@ describe.skipIf(process.platform === 'win32')('contract-diff · one commit in CI
     expect(await afterFix(dir, (await told(dir)).fix)).toEqual(SEEN);
   });
 
+  test('a pull request that commits no manifest, its base not fetched', async () => {
+    const from = await origin('main', published);
+    await git(from, 'checkout', '-qb', 'feature');
+    await git(from, 'rm', '-q', MANIFEST_FILENAME);
+    await commit(from, undefined, 'feature');
+    const dir = await checkout(from, 'feature');
+    // As a workflow that builds it: on disk, so the step runs, and in no commit here.
+    await writeAppManifest(dir, broken);
+    const env = { ...CI, GITHUB_BASE_REF: 'main' };
+    const { cause, fix } = await told(dir, broken, env);
+    expect(cause).toContain(`${MANIFEST_FILENAME} is not committed at HEAD`);
+    expect(cause).not.toContain('compared with itself');
+    const ran = await exec(['sh', '-c', fix], { cwd: dir, env: TEMP_TREE_GIT_ENV });
+    expect(ran.ok).toBe(true);
+    const after = await contractDiffOutcome(dir, exec, broken, env);
+    expect([after.ok, after.findings.map((one) => one.cause)]).toEqual([
+      false,
+      [expect.stringContaining('/about')],
+    ]);
+  });
+
   test('printed, a green step says it whole and not as a count', async () => {
     const dir = await checkout(await origin('main', published, broken), 'main');
     const { outcome } = await told(dir);

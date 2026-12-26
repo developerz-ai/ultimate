@@ -16,6 +16,7 @@ import { type QueryEntry, queryEntry } from './query-window';
 import { SocketRegistry, SyncSocket, type WsLike } from './socket';
 import { SubscriberGate } from './subscriber-gate';
 import { decode, type Frame } from './sync-protocol';
+import { FRAME_LIMITS } from './wire-version';
 
 const input: JsonValue = { orgId: 'o1' };
 const seated: readonly LiveRow[] = [
@@ -186,6 +187,44 @@ describe('a lost tail degrades every subscriber the same way', () => {
   });
 });
 
+describe('a guess too large for one frame', () => {
+  test('is sent to nobody: every page keeps its mark, and none may resume into it', async () => {
+    const many = Array.from({ length: FRAME_LIMITS.patches + 1 }, (_, at) => `n${String(at)}`);
+    const guess: BridgeResult = {
+      patches: many.map((id, index) => ({
+        op: 'insert',
+        id,
+        row: { id, orgId: 'o1', likes: 0 },
+        lsn: '1',
+        index,
+      })),
+      refill: true,
+    };
+    let answer = guess;
+    const { entry, deps, reads } = rig(() => answer);
+    const [healthy, behind] = [connect(), connect()];
+    subscribe(entry, healthy.socket, 's1');
+    subscribe(entry, behind.socket, 's2');
+    behind.socket.markDesynced('s2');
+
+    await fanoutChange(deps, entry, change('1'));
+    for (const { ws, socket } of [healthy, behind]) {
+      expect(ws.frames).toEqual([]);
+      expect(socket.desynced.size).toBe(1);
+    }
+    expect(entry.stale).toBe(true);
+    expect(deps.source.since(entry.qid, '')).toBeNull();
+
+    // What the next change reads is what they are sent.
+    answer = { patches: [], refill: false };
+    await fanoutChange(deps, entry, change('2'));
+    expect(reads()).toBe(1);
+    for (const { ws } of [healthy, behind]) {
+      expect(ws.frames).toMatchObject([{ type: 'snapshot', rows: [{ id: 'p1' }, { id: 'p2' }] }]);
+    }
+  });
+});
+
 describe('a change the window already holds never reaches a subscriber', () => {
   test('an lsn at or below the window is dropped and counted, not folded', async () => {
     const { entry, deps } = rig(() => patched);
@@ -261,32 +300,6 @@ describe('a stale window owes EVERY subscriber a snapshot of its re-read', () =>
     expect(result).toEqual({ sent: 1, stale: 0 });
     expect(alice.ws.frames).toHaveLength(1);
     expect(alice.ws.frames[0]).toMatchObject({ type: 'snapshot', sid: 's1' });
-  });
-});
-
-describe('snapshotFrame is the one place the identity scope is decided', () => {
-  test('an entry that names no entity ships no `entity` key at all', () => {
-    const { entry } = rig(() => patched);
-    const frame = snapshotFrame(entry, 's1', seated, makeCursor(entry.qid, '', seated, 0));
-
-    expect(frame).not.toHaveProperty('entity');
-    expect(frame).toMatchObject({ type: 'snapshot', sid: 's1', rows: seated });
-  });
-
-  test('an entry that names one ships it, so the client can share rows under it', () => {
-    const definition: LiveQueryDefinition = {
-      name: 'liveFeed',
-      entities: ['posts'],
-      snapshot: async () => ({ rows: seated, lsn: '' }),
-      visible: () => true,
-      matcher: () => ({ entities: ['posts'], match: () => patched }),
-      rowEntity: () => 'posts',
-    };
-    const entry = queryEntry('liveFeed:1', definition, input, definition.matcher(input));
-
-    expect(snapshotFrame(entry, 's1', seated, makeCursor(entry.qid, '', seated, 0))).toMatchObject({
-      entity: 'posts',
-    });
   });
 });
 

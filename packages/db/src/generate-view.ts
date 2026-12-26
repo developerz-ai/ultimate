@@ -8,6 +8,7 @@ import type { Plan } from './foreign-key-plan';
 import { createIndex } from './index-ddl';
 import type { SchemaDescription, ViewDescription } from './introspect';
 import { declaredIndexes } from './invariant-ddl';
+import { referencesColumn } from './retype-dependents';
 import { identifier } from './sql';
 
 /** Tables first, views second — the partition every arm of `generateMigration` reads. */
@@ -45,20 +46,60 @@ export function viewDescriptionOf(entity: EntityDescriptionLike): ViewDescriptio
 const drop = (view: ViewDescription): string =>
   `drop ${view.materialized === true ? 'materialized view' : 'view'} if exists ${identifier(view.name).text};`;
 
-const same = (left: readonly ViewDescription[], right: readonly ViewDescription[]): boolean =>
-  left.length === right.length &&
-  left.every((view, at) => JSON.stringify(view) === JSON.stringify(right[at]));
+/**
+ * The table a statement of this migration retypes, drops, or drops or renames a column of: a retype
+ * is `0A000` under a view and a dropped column or table is `2BP01`. A renamed column breaks none,
+ * and leaves a `select *` view answering the old name. `undefined`: no view compiled against the
+ * table can tell. The words are the ones `generate.ts` itself writes, so this reads its own output
+ * and never an author's SQL.
+ */
+export function viewSourceTouched(statement: string): string | undefined {
+  const [, table, how = ''] = /^alter table "((?:[^"]|"")+)" (.*)$/ms.exec(statement) ?? [];
+  if (/\balter column\b.*\btype\b|\b(?:drop|rename) column\b/.test(how)) {
+    return table?.replaceAll('""', '"');
+  }
+  return /^drop table "((?:[^"]|"")+)"/m.exec(statement)?.[1]?.replaceAll('""', '"');
+}
 
 /**
- * Whether the table statements of this migration can break a view compiled against them: a
- * retype is `0A000` under a view and a dropped column or table is `2BP01`. A renamed column breaks
- * none, and leaves a `select *` view answering the old name. The words are the ones `generate.ts`
- * itself writes, so this reads its own output and never an author's SQL.
+ * The views to rebuild: each one whose own statements moved, each that names a table `tableUp`
+ * touches, and each that names one of those, as it was recorded or as it is declared. A view depends
+ * on a relation only by naming it, so a name anywhere in its SQL counts and none is missed. The rest
+ * stay as they are, with whatever was granted on them: `drop view` takes a grant with it.
  */
-export const touchesViewSources = (up: readonly string[]): boolean =>
-  up.some((statement) =>
-    /\balter column\b.*\btype\b|\b(?:drop|rename) column\b|^drop table\b/.test(statement),
-  );
+function rebuilt(
+  wanted: readonly ViewDescription[],
+  recorded: readonly ViewDescription[],
+  tableUp: readonly string[],
+): ReadonlySet<string> {
+  const names = (views: readonly ViewDescription[]): readonly string[] => views.map((v) => v.name);
+  const all = [...recorded, ...wanted];
+  const kept = names(recorded).filter((name) => names(wanted).includes(name));
+  // Declared in another order: which reads which may have turned round, so none is left standing.
+  if (
+    kept.join('\n') !==
+    names(wanted)
+      .filter((name) => kept.includes(name))
+      .join('\n')
+  ) {
+    return new Set(names(all));
+  }
+  const textOf = (views: readonly ViewDescription[], name: string): string =>
+    JSON.stringify(views.find((view) => view.name === name) ?? null);
+  const moved = names(all).filter((name) => textOf(recorded, name) !== textOf(wanted, name));
+  const touched = new Set(moved);
+  const sources = tableUp.flatMap((statement) => viewSourceTouched(statement) ?? []);
+  for (let from = [...moved, ...sources]; from.length > 0; ) {
+    const next = all.filter(
+      (view) =>
+        !touched.has(view.name) &&
+        view.create.some((sql) => from.some((name) => referencesColumn(sql, name))),
+    );
+    for (const view of next) touched.add(view.name);
+    from = names(next).slice();
+  }
+  return touched;
+}
 
 /** What a view rebuild contributes: drops ahead of every table statement, creates after them. */
 export interface ViewPlan {
@@ -67,12 +108,10 @@ export interface ViewPlan {
 }
 
 /**
- * Every recorded view is dropped (last declared first) and every declared one created (in
- * declaration order — a view reading another view is declared after it) whenever the list moved
- * or the tables under it did. Whole, never one view: which views read which is in their SQL, and
- * a rebuild of the one that changed would leave its dependents compiled against the old one —
- * `X_MIGRATION_VIEW_DEPENDS` is what that looks like at deploy. A materialized view comes back
- * populated, so a rebuild costs one refresh, and nothing at all when nothing moved.
+ * Every view this migration can reach (`rebuilt`) is dropped, last declared first, and created again
+ * in declaration order: a view reading another view is declared after it, and one left standing over
+ * a rebuilt one is what `X_MIGRATION_VIEW_DEPENDS` looks like at deploy. A materialized view comes
+ * back populated, so a rebuild costs one refresh, and nothing at all when nothing moved.
  */
 export function viewPlan(
   views: readonly EntityDescriptionLike[],
@@ -83,14 +122,13 @@ export function viewPlan(
   const recorded = current.views ?? [];
   const before: Plan = { up: [], down: [] };
   const after: Plan = { up: [], down: [] };
-  if (same(wanted, recorded) && !(recorded.length > 0 && touchesViewSources(tableUp))) {
-    return { before, after };
-  }
-  for (const view of [...recorded].reverse()) before.up.push(drop(view));
+  const touched = rebuilt(wanted, recorded, tableUp);
+  const old = recorded.filter((view) => touched.has(view.name));
+  for (const view of [...old].reverse()) before.up.push(drop(view));
   // `down` is reversed whole by the caller, so it is written backwards here: what comes out is
   // every recorded view recreated in its own order, after every table is back.
-  before.down.push(...recorded.flatMap((view) => view.create).reverse());
-  for (const view of wanted) {
+  before.down.push(...old.flatMap((view) => view.create).reverse());
+  for (const view of wanted.filter((each) => touched.has(each.name))) {
     after.up.push(...view.create);
     after.down.push(drop(view));
   }

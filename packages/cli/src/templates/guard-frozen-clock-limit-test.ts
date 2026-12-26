@@ -25,10 +25,13 @@ unitTest('so is the difference put into an error message', () => {
   expect(check(START + message)).toHaveLength(1);
 });
 
-unitTest('an exact value, a date in the past and a file on the real clock are right', () => {
+unitTest('an exact value, a date in the past and a test on the real clock are right', () => {
   expect(check(\`\${START}expect(Date.now() - started).toBe(4000);\`)).toEqual([]);
   expect(check('const yesterday = new Date(Date.now() - DAY_MS);')).toEqual([]);
   const limit = 'expect(Date.now() - started).toBeLessThan(2_000);';
-  expect(check(\`using _real = realClock();\\n\${START}\${limit}\`)).toEqual([]);
+  const real = \`test('a', () => {\\nusing _real = realClock();\\n\${START}\${limit}\\n});\\n\`;
+  expect(check(real)).toEqual([]);
+  // And only there: the next test is on the frozen clock again.
+  expect(check(\`\${real}test('b', () => {\\n\${START}\${limit}\\n});\`)).toHaveLength(1);
 });
 `;

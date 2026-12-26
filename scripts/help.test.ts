@@ -63,6 +63,9 @@ describe('live tree · which script is for what', () => {
 
   test('a code finds the script that raises it', async () => {
     expect(await commands('X_TEST_VANISHED')).toContain('bun run scripts/vanished-tests.ts');
+    // `X_PREFLIGHT_BASE_MISSING` is a code; the start of one is not.
+    expect(await commands('X_PREFLIGHT_BASE_MISSING')).not.toEqual([]);
+    expect(await commands('X_PREFLIGHT_BASE_MISS')).toEqual([]);
   });
 
   test('a script that writes by default is listed in the form that reports', async () => {

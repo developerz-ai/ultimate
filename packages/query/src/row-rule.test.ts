@@ -122,9 +122,11 @@ afterAll(() => restoreTiers?.());
 describe('a live read asks its row rule on every surface', () => {
   test.each(['server', 'http', 'mcp'] as const)('%s serves the admitted rows', async (surface) => {
     expect(ids(await runQuery(drafts(), {}, { ctx: ctxFor('me'), surface }))).toEqual(MINE);
-    // The admission first, with no row, then once per row.
+    // The admission first, with no row, then every row in turn. The first it refuses and the first it
+    // admits are read once more, for the columns the rule wants and the row lacks.
     expect(asked[0]).toBeNull();
-    expect(asked.slice(1)).toEqual(ids(ROWS));
+    expect([...new Set(asked.slice(1))]).toEqual(ids(ROWS));
+    expect(asked.length).toBe(1 + LIMIT + 2);
   });
 
   test('a source handed out — what the MCP tool of a single read executes — does too', async () => {
@@ -188,6 +190,39 @@ describe('a page of a live read', () => {
       expect(pages.flatMap((page) => ids(page.rows))).toEqual(MINE);
       expect(pages.length).toBe(Math.ceil(MINE.length / first));
     }
+  });
+
+  test('what is left of its limit is all a page serves, whatever came into the read since', async () => {
+    const mine = (id: string, rank: number): Draft => ({ id, ownerId: 'me', rank });
+    let stored = Array.from({ length: 12 }, (_, at) => mine(`d${pad(at)}`, at));
+    const target = drafts({
+      sql: () =>
+        from<Draft>('drafts', () => stored)
+          .orderBy('rank')
+          .limit(10),
+    });
+    const page = await paginate(target, {}, { first: 9, ctx: ctxFor('me') });
+    expect(ids(page.rows)).toHaveLength(9);
+    // A row the caller was served is deleted, so two are now after the cursor and within the limit.
+    stored = stored.slice(1);
+    const rest = { first: 5, after: page.nextCursor ?? '', ctx: ctxFor('me') };
+    const last = await paginate(target, {}, rest);
+    expect(ids(last.rows)).toEqual(['d009']);
+    expect(last.hasMore).toBe(false);
+  });
+
+  test('asks its rule about the rows it serves and the next, not about the read each time', async () => {
+    const target = drafts({
+      policy: can<unknown, Draft>('post:read', ({ row }) => {
+        asked.push(row?.id ?? null);
+        return row === null || row.rank >= 0;
+      }),
+    });
+    const pages = await walk(target, 1);
+    expect(pages.flatMap((page) => ids(page.rows))).toEqual(ids(ROWS));
+    // Each page: the admission, its row, the one that says another page follows, and one look at the
+    // columns the rule reads.
+    expect(asked.length).toBeLessThanOrEqual(LIMIT * 4);
   });
 
   test('its cursor names a served row and counts served rows, never a refused one', async () => {

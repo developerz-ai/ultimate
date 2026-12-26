@@ -54,11 +54,13 @@ export function stepsLeftBehind(
     );
     const first = await run.attempt();
     await until(async () => (await run.step('login')) === 'failed:1');
-    await run.idle(first.watched);
+    await run.over(first);
     expect(first.watched.ended).toBeUndefined();
     run.drain();
-    // Before the hand-back, with time for the answer to come back.
-    await run.endsWithin(first, HAND_BACK_MS - 100);
+    // At half of what the drain leaves it, and then as long as the store takes: a commit is slower than
+    // the reads that time is paced by.
+    await run.pass(HAND_BACK_MS / 2 + 100, 50);
+    await until(() => first.watched.ended !== undefined);
     await run.handBack();
     const { state, attempt, lastError } = await run.row();
     return { logins, settled, state, attempt, lastError, outcome: (await first.done).outcome };
@@ -101,9 +103,10 @@ export function stepsLeftBehind(
     });
     const first = await run.attempt();
     await until(async () => (await run.step('ship')) === 'failed:1');
-    await run.idle(first.watched);
+    await run.over(first);
     run.drain();
-    await run.endsWithin(first, HAND_BACK_MS / 2);
+    await run.pass(HAND_BACK_MS / 2 - 100, 50);
+    await until(() => first.watched.ended !== undefined);
     expect([(await first.done).outcome, (await run.row()).attempt]).toEqual(['retried', 1]);
     await run.elapse(MINUTE);
     expect((await (await run.attempt()).done).outcome).toBe('completed');
@@ -133,7 +136,7 @@ export function stepsLeftBehind(
       );
       const first = await run.attempt();
       await until(async () => (await run.step('validate')) === 'failed:1');
-      await run.idle(first.watched);
+      await run.over(first);
       expect((await run.row()).state).toBe('running');
       reserve.open();
       await first.done;
@@ -203,7 +206,7 @@ export function stepsLeftBehind(
     );
     const first = await run.attempt();
     await until(async () => (await run.step('fetch')) === 'failed:1');
-    await run.idle(first.watched);
+    await run.over(first);
     await run.pass(LEASE_MS - 1_000, 1_000);
     const before = first.watched.ended?.outcome;
     await run.endsWithin(first, 5_000);
@@ -295,7 +298,7 @@ export function stepsLeftBehind(
     );
     const first = await run.attempt();
     await until(async () => (await run.step('park')) !== undefined);
-    await run.idle(first.watched);
+    await run.over(first);
     charge.open();
     return { run, execution: await first.done };
   };
@@ -354,7 +357,7 @@ export function stepsLeftBehind(
       });
       const first = await run.attempt();
       await until(async () => (await run.step('park')) !== undefined);
-      await run.idle(first.watched);
+      await run.over(first);
       run.drain();
       charge.open();
       await first.done;
@@ -415,7 +418,7 @@ export function stepsLeftBehind(
       );
       const first = await run.attempt();
       await until(async () => (await run.step('approval')) !== undefined);
-      await run.idle(first.watched);
+      await run.over(first);
       charge.open();
       await until(() => finds > 2);
       await run.pass(MINUTE, 1_000);

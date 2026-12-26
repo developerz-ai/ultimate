@@ -75,6 +75,7 @@ async function weigh() {
   return {
     bytes: new Map((await readBuildStats(root))?.routes.map((row) => [row.path, row.jsBytes])),
     reasons: reasons.map((one) => `${one.path}: ${one.reason}`),
+    codes: reasons.map((one) => one.code),
   };
 }
 
@@ -88,7 +89,9 @@ describe('two routes sharing an island in two forms', () => {
     const forms = await buildIslands(root);
     const formOf = (name: string): string => forms.resolverFor(pageOf(name))(BELL);
     expect(formOf('feed')).not.toBe(formOf('about'));
-    expect([...bytes.values()].every((size) => size > 30_000)).toBe(true);
+    expect([...bytes.keys()].sort()).toEqual(['/about', '/feed']);
+    expect(bytes.get('/feed')).toBeGreaterThan(30_000);
+    expect(bytes.get('/about')).toBeGreaterThan(30_000);
     expect(reasons).toEqual([]);
   }, 60_000);
 
@@ -105,9 +108,19 @@ describe('two routes sharing an island in two forms', () => {
   }, 60_000);
 });
 
-test('an island no build has is not a weight: the render that shows it refuses it by name', async () => {
-  await page('about', [BELL, './never-written.island.tsx'], '60kb', [BELL]);
+const GONE = './never-written.island.tsx';
+
+test('an island no build has is not a weight where the page leaves it out', async () => {
+  await page('about', [BELL, GONE], '60kb', [BELL]);
   const { bytes, reasons } = await weigh();
   expect(bytes.get('/about')).toBeGreaterThan(30_000);
   expect(reasons).toEqual([]);
+}, 60_000);
+
+test('an island no build has is refused by name by the render that shows it', async () => {
+  await page('about', [BELL, GONE], '60kb');
+  const { bytes, reasons, codes } = await weigh();
+  expect(codes).toEqual(['X_ISLAND_INVALID']);
+  expect(reasons[0]).toContain('never-written.island.tsx');
+  expect(bytes.has('/about')).toBe(false);
 }, 60_000);

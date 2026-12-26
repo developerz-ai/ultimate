@@ -1,15 +1,16 @@
 // `x g route <path>` — a URL, its render mode, its metadata, its offline strategy and its budget.
 //
 // Two generated tests, because the gate types a test by its filename: `page.test.ts` pins metadata
-// presence and the budget declaration on the `unit` step, `page.e2e.test.ts` pins the offline
-// fallback on the `e2e` step. A route with no title is an SEO regression and a route with no
-// fallback is a blank screen on a train.
+// presence and the budget declaration on the `unit` step, `page.e2e.test.ts` pins what
+// the page is with no network on the `e2e` step (`route-e2e.ts`). A route with no title is an SEO
+// regression and a route with no fallback is a blank screen on a train.
 
 import { catalogJson } from './catalog-json';
 import { sortedImports } from './imports';
 import { catalogPath, resolveLocales } from './locales';
 import type { GeneratedFile } from './naming';
 import { kebab, pascal, titleKey } from './naming';
+import { routeE2eTest } from './route-e2e';
 
 export type Surface = 'site' | 'app';
 
@@ -253,31 +254,6 @@ ${BUDGET_DECLARED}
 });
 `;
 
-/**
- * The offline assertion, in its own file — and that is the whole point of the split. The gate
- * types a test by its FILENAME, so an `e2eTest` living in `page.test.ts` was classified as a UNIT
- * test and could never reach the `e2e` step no matter what drove it. `page.e2e.test.ts` is the
- * name the `e2e` step selects on.
- */
-const routeE2eTest = (
-  path: string,
-): string => `// /${path} on a train: the offline fallback, asserted against the BUILT output. Its own file
-// because the gate types a test by its FILENAME — an e2eTest in page.test.ts is a unit test.
-import { e2eTest, expect } from '@ultimat3/testing';
-
-// Runs under the \`e2e\` step, against the BUILT output. Without a registered browser driver
-// \`e2eTest\` reports itself skipped, naming the command that builds what it would drive.
-e2eTest('/${path} renders offline', async ({ page, offline }) => {
-  await page.goto('/${sampleUrl(path)}');
-  // \`offline()\` cuts the service worker's network too, so the reload is answered from its cache
-  // or not at all — which needs the worker in control of this page before the cut.
-  await page.waitForServiceWorker();
-  await offline();
-  await page.reload();
-  expect(await page.title()).not.toBe('');
-});
-`;
-
 const catalogSource = (path: string): string =>
   catalogJson({
     [titleKey(path)]: pascal(path.split('/').at(-1) ?? 'Page'),
@@ -309,7 +285,15 @@ export function routeFiles(rawPath: string, options: RouteOptions): readonly Gen
       path: `${dir}/page.test.ts`,
       contents: routeTest(options.surface, path, options.catalogModule),
     },
-    { path: `${dir}/page.e2e.test.ts`, contents: routeE2eTest(path) },
+    {
+      path: `${dir}/page.e2e.test.ts`,
+      contents: routeE2eTest({
+        surface: options.surface,
+        path,
+        url: sampleUrl(path),
+        catalogModule: options.catalogModule,
+      }),
+    },
     ...locales.map((locale) => ({
       path: catalogPath(locale),
       contents: catalogSource(path),

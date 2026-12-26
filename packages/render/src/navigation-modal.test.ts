@@ -198,13 +198,17 @@ describe('closing', () => {
     const { win } = open();
     click(win, 'to-m');
     await settle();
+    const form = modal(win)?.querySelector('form') as FakeForm;
+    form.fields = [['name', 'half a sentence']];
     // An `<input type="file">` fires `cancel` too, and that one bubbles up to the dialog.
     const event = new Event('cancel', { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'target', { value: h('input', { type: 'file' }) });
     modal(win)?.dispatchEvent(event);
     await settle();
     expect(event.defaultPrevented).toBe(false);
-    expect(modal(win)).not.toBeNull();
+    // The form typed in, neither emptied nor another one in its place.
+    expect(modal(win)?.querySelector('form') === form).toBe(true);
+    expect(form.fields).toEqual([['name', 'half a sentence']]);
     expect(win.location.href).toBe('https://app.test/a#/m');
   });
 

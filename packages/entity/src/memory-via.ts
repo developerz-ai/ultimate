@@ -5,7 +5,7 @@
 
 import { valueAt } from './cursor';
 import { type EntityCore, SOFT_DELETE_COLUMN } from './entity';
-import { matchesPredicate } from './memory-match';
+import { rowMatcher } from './memory-match';
 import type { MemoryTables } from './memory-same-tenant';
 import { isGroup, orMembers, predicateNodeInvalid, viaValue } from './predicate-node';
 import { viaTarget } from './predicate-screen';
@@ -57,9 +57,10 @@ const resolveLevel = (
     // A target this driver holds no repository for has no rows — as an empty table answers.
     const rows = scans.get(tables)?.get(target.$name)?.() ?? [];
     const values: unknown[] = [];
+    const matches = rowMatcher(target, inner);
     for (const row of rows) {
       if (isDeleted(target, row)) continue;
-      if (!inner.every((each) => matchesPredicate(target, row, each))) continue;
+      if (!matches(row)) continue;
       values.push(valueAt(row, hop.target));
     }
     // NULL never matches `in (select …)`; dropped so `in`'s own null rule cannot reintroduce it.

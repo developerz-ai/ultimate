@@ -146,6 +146,13 @@ describe('unit · llm judge', () => {
     ['0.8 because it cites the source', 0],
     ['-0.4', 0],
     ['1.01', 0],
+    // Rounded to a `number` first, this one was in range.
+    ['1.00000000000000001', 0],
+    ['1.', 0],
+    ['.', 0],
+    ['01.10', 0],
+    ['00.5', 0.5],
+    ['1.000', 1],
     ['Infinity', 0],
     ['0x1', 0],
     ['0,8', 0],

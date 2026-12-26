@@ -11,6 +11,7 @@ import type { EntityError } from './errors';
 import { postgresDriver } from './pg-driver';
 import { clearRegistry } from './registry';
 import { defineSeed, type SeedWrite } from './seed';
+import { MAX_KEY_READS } from './seed-null-key';
 
 const PGLITE_BOOT_MS = 30_000;
 
@@ -125,6 +126,84 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     await seeded(null, 200);
     const prices = (await stored()).map((row) => `${row.region}/${row.code}=${row.price}`).sort();
     expect(prices).toEqual(['eu/pro=1', 'null/free=0', 'null/pro=200']);
+  });
+
+  /** `driver`, with `between` run once: after the seed's read of the key and before its write. */
+  const racing = (between: () => Promise<unknown>): Driver => {
+    let raced = false;
+    const calm = driver;
+    return {
+      ...calm,
+      repo: (target) => {
+        const repo = calm.repo(target);
+        return {
+          ...repo,
+          findMany: async (args) => {
+            const found = await repo.findMany(args);
+            if (!raced) {
+              raced = true;
+              await between();
+            }
+            return found;
+          },
+        };
+      },
+    };
+  };
+
+  const racedBy = async (between: () => Promise<unknown>): Promise<SeedWrite | undefined> => {
+    const calm = driver;
+    driver = racing(between);
+    try {
+      return await seeded(null, 200);
+    } finally {
+      driver = calm;
+    }
+  };
+
+  const shown = async () =>
+    (await stored()).map((row) => `${row.region}/${row.code}=${row.price}`).sort();
+
+  test('a row given another key between the read and the write is another row: it keeps its price', async () => {
+    const plan = await db.plans.insert({ region: null, code: 'pro', price: 100 });
+    expect(await racedBy(() => db.plans.update(plan.id, { region: 'eu' }))).toBe('inserted');
+    expect(await shown()).toEqual(['eu/pro=100', 'null/pro=200']);
+  });
+
+  test('a row deleted in between is inserted, and one put in its place is updated', async () => {
+    const plan = await db.plans.insert({ region: null, code: 'pro', price: 100 });
+    expect(await racedBy(() => db.plans.delete(plan.id))).toBe('inserted');
+    expect(await shown()).toEqual(['null/pro=200']);
+
+    const [now] = await stored();
+    const replaced = async () => {
+      await db.plans.delete(now?.id ?? '');
+      await db.plans.insert({ region: null, code: 'pro', price: 7 });
+    };
+    await db.plans.update(now?.id ?? '', { price: 100 });
+    expect(await racedBy(replaced)).toBe('updated');
+    expect(await shown()).toEqual(['null/pro=200']);
+  });
+
+  test('a key whose row is gone before every write is a retryable refusal, never a second row', async () => {
+    await seeded(null, 100);
+    const calm = driver;
+    let writes = 0;
+    driver = {
+      ...calm,
+      repo: (target) => ({
+        ...calm.repo(target),
+        updateWhere: async () => {
+          writes += 1;
+          return 0;
+        },
+      }),
+    };
+    const refusal = (await seeded(null, 200).catch((error: unknown) => error)) as EntityError;
+    driver = calm;
+    expect(refusal.code).toBe('X_DB_SERIALIZATION_FAILURE');
+    expect(writes).toBe(MAX_KEY_READS);
+    expect(await shown()).toEqual(['null/pro=100']);
   });
 
   test('a dry run reports the update and keeps none of it', async () => {

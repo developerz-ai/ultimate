@@ -142,7 +142,7 @@ describe('stalledOutput', () => {
       'a.test.ts:',
     );
     const long = stalledOutput(
-      expiry({ inFlight: [{ command: PARALLEL, output: `${'x'.repeat(9_000)}END` }] }),
+      expiry({ inFlight: [{ command: PARALLEL, output: `${'x '.repeat(4_500)}END` }] }),
     );
     expect(long).toHaveLength(4_001);
     expect(long).toEndWith('END');
@@ -164,7 +164,7 @@ describe('stalledOutput', () => {
     const out = stalledOutput(
       expiry({
         failed: settled([red]),
-        inFlight: [{ command: PARALLEL, output: `${'k'.repeat(9_000)}END` }],
+        inFlight: [{ command: PARALLEL, output: `${'k '.repeat(4_500)}END` }],
       }),
     );
     expect(out).toContain('(fail) two');
@@ -175,7 +175,7 @@ describe('stalledOutput', () => {
     const short = stalledOutput(
       expiry({
         failed: settled(['(fail) two']),
-        inFlight: [{ command: PARALLEL, output: 'k'.repeat(9_000) }],
+        inFlight: [{ command: PARALLEL, output: 'k '.repeat(4_500) }],
       }),
     );
     expect(short).toStartWith('(fail) two\n…');

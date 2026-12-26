@@ -22,6 +22,8 @@ import { routeDescriptor } from './route-descriptor-fixture';
 const styles = styleBundleOf([
   { surface: 'site', css: 'h1{color:rgb(1, 2, 3)}' },
   { surface: 'app', css: 'h1{color:rgb(4, 5, 6)}' },
+  // `/later`'s own, or the one `/first` had the worker keep would stand in for it.
+  { surface: 'shared', css: 'h1{color:rgb(7, 8, 9)}' },
 ]);
 
 const artifacts = serviceWorkerArtifacts({
@@ -52,7 +54,7 @@ const artifacts = serviceWorkerArtifacts({
 });
 if (artifacts === undefined) expect.unreachable('an installable app with a fallback got no worker');
 
-const documentOn = (surface: 'site' | 'app', title: string): Response =>
+const documentOn = (surface: 'site' | 'app' | 'shared', title: string): Response =>
   new Response(
     `<!doctype html><html lang="en"><head><title>${title}</title>` +
       `<link rel="stylesheet" href="${styles.hrefFor(surface) ?? ''}">` +
@@ -70,7 +72,8 @@ const server = Bun.serve({
     if (path === SERVICE_WORKER_PATH) return asset(artifacts.source, 'text/javascript');
     if (path === SW_REGISTER_PATH) return asset(artifacts.register, 'text/javascript');
     if (path === '/offline') return documentOn('site', 'offline');
-    if (path === '/first' || path === '/later') return documentOn('app', path.slice(1));
+    if (path === '/first') return documentOn('app', 'first');
+    if (path === '/later') return documentOn('shared', 'later');
     const sheet = styles.chunkAt(path);
     // Asked again each time, where a build answers `immutable`: the browser's own cache would hide a
     // sheet the worker did not keep, until the day the browser drops it.
@@ -95,6 +98,23 @@ const shown = (): Promise<unknown> =>
     const heading = document.querySelector('h1');
     return heading === null ? null : [heading.textContent, getComputedStyle(heading).color];
   });
+
+/** Whether the worker holds the stylesheet a surface's documents link, in any cache. */
+const kept = async (surface: 'app' | 'shared'): Promise<unknown> => {
+  const href = styles.hrefFor(surface);
+  if (href === undefined) expect.unreachable(`${surface} has no stylesheet`);
+  return browser?.page.evaluate(
+    `caches.match(${JSON.stringify(href)}).then((hit) => hit !== undefined)`,
+  );
+};
+/** Waits until it does: a copy is made behind the answer. One never made runs out of turns here. */
+const untilKept = async (surface: 'app' | 'shared'): Promise<unknown> => {
+  for (let turn = 0; turn < 100 && (await kept(surface)) !== true; turn += 1) {
+    // real-clock: the worker runs in Chrome's process, and tells no page that it has finished
+    await Bun.sleep(50);
+  }
+  return kept(surface);
+};
 
 const offline = async (path: string): Promise<unknown> => {
   await browser?.page.offline?.(true);
@@ -122,25 +142,19 @@ describe.skipIf(chrome === undefined && !required)('a stylesheet the precache le
 
   // In this order: `/first` has been opened once, before the worker, and nothing else has.
   test('is there for the page that installed the worker', async () => {
-    const sheet = styles.hrefFor('app') ?? '';
-    expect(artifacts.precache.entries.map((entry) => entry.url)).not.toContain(sheet);
+    const precached = artifacts.precache.entries.map((entry) => entry.url);
+    expect(precached).not.toContain(styles.hrefFor('app') ?? '');
     // The worker fetches it after it has activated, for as long as nobody waits: a network cut in
-    // between is a page kept without it. A worker that never does so runs out of turns here.
-    const kept = (): Promise<unknown> =>
-      page.evaluate(() =>
-        caches.match(document.querySelector('link')?.href ?? '').then((hit) => hit !== undefined),
-      );
-    for (let turn = 0; turn < 100 && (await kept()) !== true; turn += 1) {
-      // real-clock: the worker runs in Chrome's process, and tells no page that it has finished
-      await Bun.sleep(50);
-    }
-    expect(await kept()).toBe(true);
+    // between is a page kept without it.
+    expect(await untilKept('app')).toBe(true);
     expect(await offline('/first')).toEqual(['first', 'rgb(4, 5, 6)']);
   }, 45_000);
 
   test('is there for a page opened since, and the offline document has its own', async () => {
     expect(await offline('/later')).toEqual(['offline', 'rgb(1, 2, 3)']);
+    expect(await kept('shared')).toBe(false);
     await page.goto('/later');
-    expect(await offline('/later')).toEqual(['later', 'rgb(4, 5, 6)']);
+    expect(await untilKept('shared')).toBe(true);
+    expect(await offline('/later')).toEqual(['later', 'rgb(7, 8, 9)']);
   }, 45_000);
 });

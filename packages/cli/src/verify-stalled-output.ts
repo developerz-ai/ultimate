@@ -26,13 +26,15 @@ export interface PrintedRun {
 }
 
 /** Where the output is, relative to the step's root, or why it is not there. */
-export type KeptOutput = { readonly path: string } | { readonly notKept: string };
+export type KeptOutput =
+  /** `clipped`: it was larger than one file holds, and the middle of it is not there. */
+  { readonly path: string; readonly clipped?: true } | { readonly notKept: string };
 
 /** `text` within `chars`: its start and its end, whole lines, and between them how much went. */
 export function clipMiddle(text: string, chars: number): string {
   if (text.length <= chars) return text;
   const half = Math.floor(chars / 2);
-  // Whole lines only: half of one could hold half of a credential, which no rule would know.
+  // Whole lines only: half of one reads as something the step never printed.
   const head = text.slice(0, text.lastIndexOf('\n', half) + 1);
   const from = text.indexOf('\n', text.length - half);
   const tail = from < 0 ? '' : text.slice(from + 1);
@@ -55,11 +57,12 @@ export async function keepStoppedOutput(input: {
   const text = input.runs
     .map((run) => `$ ${redactedArgv(run.command)}   # ${run.ended}\n${run.text.trimEnd()}\n`)
     .join('\n');
+  // Before the middle goes: a credential of many lines cut in two leaves halves that no rule knows.
+  const cut = redactedOutput(text);
   const name = `${input.step}-${input.runId}.log`;
   const dir = join(input.root, STOPPED_OUTPUT_DIR);
   try {
-    const kept = redactedOutput(clipMiddle(text, STOPPED_OUTPUT_CHARS));
-    await Bun.write(join(dir, name), kept);
+    await Bun.write(join(dir, name), clipMiddle(cut, STOPPED_OUTPUT_CHARS));
   } catch (error) {
     return { notKept: renderThrowable(error) };
   }
@@ -69,5 +72,6 @@ export async function keepStoppedOutput(input: {
     keepPrevious: STOPPED_OUTPUT_KEPT - 1,
     matches: (one) => NAME.test(one),
   });
-  return { path: `${STOPPED_OUTPUT_DIR}/${name}` };
+  const path = `${STOPPED_OUTPUT_DIR}/${name}`;
+  return cut.length > STOPPED_OUTPUT_CHARS ? { path, clipped: true } : { path };
 }

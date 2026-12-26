@@ -3,179 +3,9 @@
 // `x dev` in `dev-refresh.e2e.test.ts`; the clock and the failures are this file's.
 
 import { describe, expect, test } from 'bun:test';
-import {
-  REFRESH_BEAT_MS,
-  REFRESH_EVENTS_PATH,
-  REFRESH_SCRIPT_PATH,
-  refreshScript,
-} from './dev-refresh-script';
+import { REFRESH_BEAT_MS, REFRESH_EVENTS_PATH, REFRESH_SCRIPT_PATH } from './dev-refresh-script';
+import { field, Home, settled, tab } from './dev-refresh-tab-fixture';
 import { REFRESH_MESSAGES } from './messages-refresh';
-
-type Listener = (event: Record<string, unknown>) => void;
-
-class Doors {
-  readonly #doors = new Map<string, Listener[]>();
-  readonly addEventListener = (type: string, listener: Listener): void => {
-    this.#doors.set(type, [...(this.#doors.get(type) ?? []), listener]);
-  };
-  fire(type: string, event: Record<string, unknown> = {}): void {
-    for (const listener of this.#doors.get(type) ?? []) listener(event);
-  }
-}
-
-class FakeStream extends Doors {
-  closed = false;
-  onerror: () => void = () => undefined;
-  constructor(readonly url: string) {
-    super();
-  }
-  close(): void {
-    this.closed = true;
-  }
-  page(generation: string, ready = true): void {
-    this.fire('page', { data: JSON.stringify({ generation, ready }) });
-  }
-}
-
-interface Node {
-  textContent: string;
-  readonly children: Node[];
-  isConnected: boolean;
-  click(): void;
-}
-
-/** One tab. `kept` is its `sessionStorage`, handed to the tab a reload makes. */
-function tab(
-  options: {
-    readonly hidden?: boolean;
-    readonly kept?: Map<string, string>;
-    readonly answer?: () => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
-  } = {},
-) {
-  const streams: FakeStream[] = [];
-  const timers = new Map<number, { readonly at: number; readonly run: () => void }>();
-  const kept = options.kept ?? new Map<string, string>();
-  const asked: string[] = [];
-  const page = new Doors();
-  const documentDoors = new Doors();
-  let now = 1_000;
-  let ids = 0;
-  let reloads = 0;
-  const every: { readonly ms: number; readonly run: () => void }[] = [];
-  const body: Node[] = [];
-  const node = (): Node => {
-    const doors = new Doors();
-    const made: Record<string, unknown> & Node = {
-      style: {},
-      textContent: '',
-      children: [],
-      isConnected: false,
-      setAttribute: () => undefined,
-      addEventListener: doors.addEventListener,
-      append: (...more: Node[]) => made.children.push(...more),
-      get firstChild(): Node | undefined {
-        return made.children[0];
-      },
-      click: () => doors.fire('click'),
-    };
-    return made;
-  };
-  const document = {
-    hidden: options.hidden === true,
-    currentScript: { dataset: { generation: 'boot.1' } },
-    addEventListener: documentDoors.addEventListener,
-    createElement: node,
-    querySelector: () => null,
-    body: {
-      append: (made: Node) => {
-        made.isConnected = true;
-        body.push(made);
-      },
-    },
-  };
-  const scope: Readonly<Record<string, unknown>> = {
-    window: {},
-    document,
-    location: {
-      href: 'http://localhost:3000/posts',
-      pathname: '/posts',
-      search: '',
-      reload: () => {
-        reloads += 1;
-      },
-    },
-    sessionStorage: {
-      getItem: (key: string) => kept.get(key) ?? null,
-      setItem: (key: string, value: string) => kept.set(key, value),
-    },
-    addEventListener: page.addEventListener,
-    EventSource: class extends FakeStream {
-      constructor(url: string) {
-        super(url);
-        streams.push(this);
-      }
-    },
-    fetch: (url: string) => {
-      asked.push(url);
-      return (
-        options.answer?.() ??
-        Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('') })
-      );
-    },
-    Date: { now: () => now },
-    setTimeout: (run: () => void, ms: number) => {
-      ids += 1;
-      timers.set(ids, { at: now + ms, run });
-      return ids;
-    },
-    clearTimeout: (id: number) => timers.delete(id),
-    setInterval: (run: () => void, ms: number) => every.push({ ms, run }),
-  };
-  new Function(...Object.keys(scope), refreshScript())(...Object.values(scope));
-  return {
-    streams,
-    asked,
-    kept,
-    body,
-    document,
-    window: page,
-    shown: documentDoors,
-    reloads: () => reloads,
-    stream: (): FakeStream => streams.at(-1) ?? expect.unreachable('no stream was opened'),
-    /** Time passes: every timer due by then runs, in order; the intervals run once each step. */
-    pass(ms: number): void {
-      const until = now + ms;
-      while (now < until) {
-        now = Math.min(until, now + 500);
-        for (const [id, timer] of [...timers]) {
-          if (timer.at > now) continue;
-          timers.delete(id);
-          timer.run();
-        }
-        for (const beat of every) if (now % beat.ms === 0) beat.run();
-      }
-    },
-    /** The computer slept: the clock moved and nothing ran. */
-    sleep(ms: number): void {
-      now += ms;
-    },
-    type(field: Record<string, unknown>, event: Record<string, unknown> = {}): void {
-      page.fire('input', {
-        isTrusted: true,
-        inputType: 'insertText',
-        composedPath: () => [field],
-        ...event,
-      });
-    },
-  };
-}
-
-/** What `changed` awaits before it reloads. */
-const settled = async (): Promise<void> => {
-  for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
-};
-
-const field = (value: string, defaultValue = '') => ({ value, defaultValue, isConnected: true });
 
 describe('a page from another generation', () => {
   test('refreshes once its own page answers', async () => {
@@ -196,6 +26,25 @@ describe('a page from another generation', () => {
     await settled();
     expect(at.reloads()).toBe(0);
     at.stream().page('boot.3', true);
+    await settled();
+    expect(at.reloads()).toBe(1);
+  });
+
+  test('is not refreshed into a red build that came while its page was being asked for', async () => {
+    const at = tab();
+    at.stream().page('boot.2');
+    at.stream().page('boot.3', false);
+    await settled();
+    expect(at.asked).toHaveLength(1);
+    expect(at.reloads()).toBe(0);
+    at.stream().page('boot.4');
+    await settled();
+    expect(at.reloads()).toBe(1);
+  });
+
+  test('a browser that keeps no site data is refreshed all the same', async () => {
+    const at = tab({ storage: 'blocked' });
+    at.stream().page('boot.2');
     await settled();
     expect(at.reloads()).toBe(1);
   });
@@ -240,6 +89,18 @@ describe('a page the save broke', () => {
     expect(at.reloads()).toBe(1);
   });
 
+  test('says nothing of a build that a newer one has replaced', async () => {
+    const first = Promise.withResolvers<Awaited<ReturnType<ReturnType<typeof broken>>>>();
+    const answers = [first.promise, new Promise<never>(() => undefined)];
+    const at = tab({ answer: () => answers.shift() ?? expect.unreachable('a third question') });
+    at.stream().page('boot.2');
+    at.stream().page('boot.3');
+    first.resolve(await broken('<h1>X_INTERNAL</h1>')());
+    await settled();
+    expect(at.asked).toHaveLength(2);
+    expect(at.body).toEqual([]);
+  });
+
   test('a server that went away before it answered is asked again', async () => {
     let up = false;
     const at = tab({
@@ -281,10 +142,70 @@ describe('typed text', () => {
     expect(at.body).toHaveLength(1);
   });
 
+  test('a prefilled field that was emptied is an edit: a refresh would bring the old text back', async () => {
+    // By the document, by a script, and in an element that has no value of its own.
+    for (const [held, emptied] of [
+      [field('as served', 'as served'), { value: '' }],
+      [field('by a script'), { value: '' }],
+      [
+        { isContentEditable: true, textContent: 'as served', isConnected: true },
+        { textContent: '' },
+      ],
+    ] as const) {
+      const at = tab();
+      at.type(held, { inputType: 'deleteContentBackward' }, emptied);
+      at.stream().page('boot.2');
+      await settled();
+      expect(at.reloads()).toBe(0);
+      expect(at.body).toHaveLength(1);
+    }
+    // Neither event before the key was heard: the served text is the one to compare with.
+    const late = tab();
+    late.type(field('', 'as served'));
+    late.stream().page('boot.2');
+    await settled();
+    expect(late.reloads()).toBe(0);
+  });
+
+  test('a field taken out of the page and put back keeps what was typed in it', async () => {
+    const at = tab();
+    const draft = field('half a sentence');
+    at.type(draft);
+    draft.isConnected = false;
+    at.type(field(''));
+    draft.isConnected = true;
+    at.stream().page('boot.2');
+    await settled();
+    expect(at.reloads()).toBe(0);
+  });
+
+  test('the bar is in the open dialog, and leaves it when that closes or goes', async () => {
+    const at = tab();
+    const [first, second] = [new Home(), new Home()];
+    at.dialogs.push(first);
+    at.type(field('half a sentence'));
+    at.stream().page('boot.2');
+    await settled();
+    expect([first.nodes.length, at.body.length]).toEqual([1, 0]);
+    at.dialogs.length = 0;
+    at.shown.fire('close');
+    expect([first.nodes.length, at.body.length]).toEqual([0, 1]);
+    // One opened over it, and one taken out of the page: no event says either.
+    at.dialogs.push(second);
+    at.pass(REFRESH_BEAT_MS);
+    expect([second.nodes.length, at.body.length]).toEqual([1, 0]);
+    at.dialogs.length = 0;
+    at.pass(REFRESH_BEAT_MS);
+    expect([second.nodes.length, at.body.length]).toEqual([0, 1]);
+    at.body[0]?.children[1]?.click();
+    expect(at.reloads()).toBe(1);
+  });
+
   test('sent, cleared, put back, gone from the page, or set by a script: nothing to lose', async () => {
     const at = tab();
     at.type(field(''));
     at.type(field('as served', 'as served'));
+    at.type(field('by a script'), {}, { value: 'by a script' });
     at.type({ ...field('removed'), isConnected: false });
     at.type(field('by a script'), { isTrusted: false });
     at.type(field('a ticked box'), { inputType: undefined });
@@ -334,6 +255,35 @@ describe('the stream', () => {
     at.pass(REFRESH_BEAT_MS);
     expect(at.streams).toHaveLength(2);
     expect(at.streams[0]?.closed).toBe(true);
+  });
+
+  test('a tab hidden with its stream keeps it, and is refreshed before it is looked at', async () => {
+    const at = tab();
+    at.document.hidden = true;
+    at.shown.fire('visibilitychange');
+    expect(at.stream().closed).toBe(false);
+    // A restart is lived through as in a visible one.
+    at.stream().onerror();
+    at.pass(500);
+    expect(at.streams).toHaveLength(2);
+    at.stream().page('boot.2');
+    await settled();
+    expect(at.reloads()).toBe(1);
+  });
+
+  test('a hidden tab stops asking for a server that is gone, until it is shown', () => {
+    const at = tab();
+    at.document.hidden = true;
+    for (let tries = 0; tries < 120; tries += 1) {
+      at.stream().onerror();
+      at.pass(500);
+    }
+    const asked = at.streams.length;
+    at.pass(3_600_000);
+    expect(at.streams).toHaveLength(asked);
+    at.document.hidden = false;
+    at.shown.fire('visibilitychange');
+    expect(at.streams).toHaveLength(asked + 1);
   });
 
   test('a hidden tab holds none until it is shown', () => {

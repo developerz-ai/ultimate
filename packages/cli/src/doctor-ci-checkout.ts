@@ -10,7 +10,7 @@ import { errorDocsUrl, singleLine } from '@ultimat3/core';
 import { MANIFEST_FILENAME } from '@ultimat3/manifest';
 import { t } from '@ultimat3/schema';
 import type { ShallowGateJob } from './ci-gate-jobs';
-import { shallowGateJobs } from './ci-gate-jobs';
+import { actionRuns, shallowGateJobs } from './ci-gate-jobs';
 import type { Finding } from './output';
 import { posixRelative } from './posix-path';
 import { quoteArg } from './shell-quote';
@@ -45,12 +45,13 @@ const parsed = (text: string): unknown => {
   }
 };
 
-/** The text of each local action the repository holds, by the `uses:` that names it. */
+/** What each local action the repository holds runs, by the `uses:` that names it. */
 async function localActions(repository: string): Promise<ReadonlyMap<string, string>> {
   const actions = new Map<string, string>();
   const glob = new Bun.Glob('.github/**/action.{yml,yaml}');
   for (const path of glob.scanSync({ cwd: repository, dot: true })) {
-    actions.set(`./${dirname(path).replaceAll('\\', '/')}`, await read(join(repository, path)));
+    const action = parsed(await read(join(repository, path)));
+    actions.set(`./${dirname(path).replaceAll('\\', '/')}`, actionRuns(action));
   }
   return actions;
 }

@@ -13,6 +13,7 @@ import type {
 } from './introspect';
 import type { ForkCollision, ForkObjectKind, ForkUnresolvedIndex } from './migration-fork';
 import type { ForkEvent } from './migration-fork-sql';
+import { indexDependsOn } from './retype-dependents';
 import { nameOf, tokensOf } from './rolling';
 
 export interface Fold {
@@ -260,7 +261,7 @@ function dropColumn(table: TableDescription, column: string): TableDescription {
   return {
     ...rest,
     columns: withoutNamed(table.columns, column),
-    indexes: table.indexes.filter((index) => !index.columns.includes(column)),
+    indexes: table.indexes.filter((index) => !indexDependsOn(index, column)),
     foreignKeys: table.foreignKeys.filter((foreign) => !foreign.columns.includes(column)),
     // Absent, never `[]`: what `snapshotOf` writes for a table with none.
     ...(held.length === 0 ? {} : { checks: held }),

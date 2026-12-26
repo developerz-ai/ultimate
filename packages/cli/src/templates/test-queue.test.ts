@@ -18,7 +18,25 @@ import { QUEUE_INSTALLED } from './test-queue';
 
 const SLICE = 'apps/web/app/invoice';
 const JOB = 'import { reindexInvoice } from';
+/**
+ * Ahead of the row's lookup, where an action takes an id: the contract draws ids no row has, so its
+ * runs end at the lookup, and an enqueue below one was reached by the unit test alone.
+ */
+const ENQUEUE_FIRST = 'await reindexInvoice.enqueue({ id: input.id, orgId: input.orgId });\n    ';
 const NOT_WRITTEN = /throw new NotImplementedError\(\{[\s\S]*?\}\);/;
+
+/** Every suite the cases below run over an enqueue. */
+const EXERCISED = [
+  'actions/create-invoice.test.ts',
+  'actions/create-invoice.contract.test.ts',
+  'actions/archive-invoice.test.ts',
+  'actions/archive-invoice.contract.test.ts',
+  'service.test.ts',
+  'actions/ship-invoice.test.ts',
+  'actions/ship-invoice.contract.test.ts',
+  'actions/rename-invoice.test.ts',
+  'actions/rename-invoice.contract.test.ts',
+] as const;
 
 let root = '';
 
@@ -121,9 +139,7 @@ describe('unit · the first enqueue leaves the generated tests green', () => {
     await edit(
       archive,
       'return service.archive(input.id, ctx.now());',
-      `const row = await service.archive(input.id, ctx.now());
-    await reindexInvoice.enqueue({ id: row.id, orgId: row.orgId });
-    return row;`,
+      `${ENQUEUE_FIRST}return service.archive(input.id, ctx.now());`,
     );
     const actions = ['create-invoice', 'archive-invoice'].flatMap((name) => [
       `actions/${name}.test.ts`,
@@ -155,11 +171,8 @@ describe('unit · the first enqueue leaves the generated tests green', () => {
   ] as const) {
     test(`as the work of a written ${kind}`, async () => {
       const source = `${SLICE}/actions/${name}.ts`;
-      await edit(
-        source,
-        NOT_WRITTEN,
-        'await reindexInvoice.enqueue({ id: row.id, orgId: row.orgId });\n    return row;',
-      );
+      await edit(source, 'const row = ', `${ENQUEUE_FIRST}const row = `);
+      await edit(source, NOT_WRITTEN, 'return row;');
       await edit(
         source,
         "import * as repo from '../repo';",
@@ -178,10 +191,16 @@ describe('unit · the first enqueue leaves the generated tests green', () => {
     }, 60_000);
   }
 
-  test('and without the queue each of them is red, so the four above can fail', async () => {
-    for (const path of ['actions/create-invoice.test.ts', 'service.test.ts']) {
+  // One at a time, the queue put back after each: every suite above reaches the enqueue it was given.
+  test.each(EXERCISED)(
+    'and without the queue %s is red',
+    async (path) => {
+      const written = await read(`${SLICE}/${path}`);
       await edit(`${SLICE}/${path}`, QUEUE_INSTALLED, '');
-      expect(await suites(path)).toContain('X_DRIVER_UNAVAILABLE');
-    }
-  }, 60_000);
+      const answer = await suites(path);
+      await write(`${SLICE}/${path}`, written);
+      expect(answer).toContain('X_DRIVER_UNAVAILABLE');
+    },
+    60_000,
+  );
 });

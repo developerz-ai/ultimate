@@ -89,7 +89,8 @@ describe('CommandPalette under a real Solid runtime', () => {
   // Focus never leaves the field, so nothing else brings the row into a list longer than its box.
   test('an arrow scrolls the row it reached into sight; a pointer scrolls nothing', () => {
     setSolidRuntime(runtimeOf(solid));
-    const items = ['a', 'b', 'c'].map((id) => ({ id, label: id, hint: '' }));
+    const listOf = (...ids: string[]) => ids.map((id) => ({ id, label: id, hint: '' }));
+    const [items, setItems] = solid.createSignal(listOf('a', 'b', 'c'));
     const [active, setActive] = solid.createSignal('a');
     const scrolled: string[] = [];
     let dispose = noop;
@@ -99,8 +100,10 @@ describe('CommandPalette under a real Solid runtime', () => {
       nodes = nodesOf(
         CommandPalette({
           ...base,
-          items,
           open: true,
+          get items() {
+            return items();
+          },
           get activeId() {
             return active();
           },
@@ -121,7 +124,17 @@ describe('CommandPalette under a real Solid runtime', () => {
     expect([active(), scrolled]).toEqual(['b', []]);
     fire(one(byTag(nodes, 'input'), '<input>'), 'onKeyDown', { key: 'ArrowDown' });
     solid.flush();
-    expect([active(), scrolled]).toEqual(['c', [`[id="${rows[2]?.props['id']}"]`]]);
+    const third = `[id="${rows[2]?.props['id']}"]`;
+    expect([active(), scrolled]).toEqual(['c', [third]]);
+    // Other results, and the row Enter runs is the third again: drawn anew, it may be out of sight.
+    setItems(listOf('x', 'y', 'c'));
+    solid.flush();
+    expect(scrolled).toEqual([third, third]);
+    // The pointer picked the row since: a list that changes under it scrolls nothing away.
+    fire(rows[1] as (typeof rows)[number], 'onMouseMove', {});
+    setItems(listOf('b', 'y'));
+    solid.flush();
+    expect(scrolled).toHaveLength(2);
     dispose();
   });
 

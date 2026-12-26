@@ -127,6 +127,18 @@ export const ownedObjectsSql = (homes: string): string => `with owned as (
         or (h.classid = 'pg_type'::regclass and h.objid in (c.castsource, c.casttarget))) e`;
 
 /**
+ * Whether `role` (an alias of `pg_roles`) is one the app serves with: `x_app`, or a role that may
+ * INSERT, by a grant to it or to a role it is in, into a table of `homes` that is under a policy or
+ * the framework's own. The one answer for the migration that stops at what it owns and for the doctor.
+ */
+export const servesSql = (role: string, homes: string): string =>
+  `(${role}.rolname = '${APP_ROLE}' or exists (select from pg_class c, aclexplode(c.relacl) a
+        where c.relnamespace in (select n.oid from pg_namespace n where n.nspname = any (${homes}))
+        and c.relkind in ('r', 'p') and (c.relrowsecurity or left(c.relname, 2) = 'x_')
+        and a.privilege_type = 'INSERT' and a.grantee <> 0 and a.grantee <> c.relowner
+        and pg_has_role(${role}.oid, a.grantee, 'MEMBER')))`;
+
+/**
  * CREATE on each schema of the migrator's path, taken from PUBLIC and from `x_app`. A migration names
  * its functions and operators by name alone, so whoever may add objects beside them has a say in what
  * the migrator runs. Every role holds it on a server upgraded from Postgres 14.
@@ -137,9 +149,7 @@ export const ownedObjectsSql = (homes: string): string => `with owned as (
  * gets it by name. Its path is narrowed first, for `partitionLockdownSql`'s reason.
  *
  * Before that, and whoever may create there, it looks at what is in those schemas already. A serving
- * role is to own nothing in them: `x_app`, or a role that may INSERT by a grant of its own, or
- * of a role it is in, into a table under a policy or one of the framework's. What one does own ends
- * the migration here, before its first change (`servingRoleOwns` is what the operator reads). What
+ * role (`servesSql`) is to own nothing in them. What one does own ends the migration here, before its first change (`servingRoleOwns` is what the operator reads). What
  * another role made there through PUBLIC is only named, in a WARNING.
  */
 export const SCHEMA_LOCKDOWN_SQL = `do $schema$
@@ -159,11 +169,7 @@ begin
     string_agg(format('%s %s (%I)', o.kind, o.name, o.rolname), ', ' order by o.rank, o.name)
       filter (where not o.serves and o.through_public)
     into held, others from (select w.*, r.rolname,
-      r.rolname = '${APP_ROLE}' or exists (select from pg_class c, aclexplode(c.relacl) a
-        where c.relnamespace in (select n.oid from pg_namespace n where n.nspname = any (homes))
-        and c.relkind in ('r', 'p') and (c.relrowsecurity or left(c.relname, 2) = 'x_')
-        and a.privilege_type = 'INSERT' and a.grantee <> 0 and a.grantee <> c.relowner
-        and pg_has_role(w.owner, a.grantee, 'MEMBER')) as serves,
+      ${servesSql('r', 'homes')} as serves,
       exists (select from pg_namespace n, aclexplode(n.nspacl) a where n.oid = w.inside
         and a.privilege_type = 'CREATE' and a.grantee = 0
         and not pg_has_role(w.owner, n.nspowner, 'MEMBER')) as through_public

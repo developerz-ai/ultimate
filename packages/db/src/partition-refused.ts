@@ -2,8 +2,9 @@
 // that ends it. Postgres answers `permission denied for schema public`, which names neither the
 // function an older release wrote nor the grant the operator has still to give.
 
-import { renderFixShellArg, renderThrowable } from '@ultimat3/core';
+import { renderFixShellArg, renderThrowable, stringField } from '@ultimat3/core';
 import type { DbClient } from './client';
+import { psqlCommand } from './dependent-view';
 import type { EntityDescriptionLike, PartitionDescriptionLike } from './entity-shape';
 import { DbError } from './errors';
 import { partitionKind } from './generate-partition';
@@ -11,10 +12,11 @@ import { embeddedDev } from './migrate-dev-fix';
 import {
   PARTITION_BACKFILL_REFUSED,
   PARTITION_INSERT_REFUSED,
+  PARTITION_LEFT_OPEN,
   PARTITION_SIGNATURE,
   PARTITION_UNREGISTERED,
 } from './partition-function';
-import { sql } from './sql';
+import { identifier, sql } from './sql';
 import { sqlState } from './sqlstate';
 
 const INSUFFICIENT_PRIVILEGE = '42501';
@@ -57,6 +59,39 @@ function backfillRefused(
   });
 }
 
+/**
+ * Partitions with no row security of their own, which the function may not alter: a role that may
+ * read one by name reads every tenant's rows in it. `open` is the function's own list of them.
+ */
+export function partitionsLeftOpen(table: string, open: unknown, sourceError?: unknown): DbError {
+  const parts = (Array.isArray(open) ? open : []).flatMap((each: unknown) => {
+    const { name, owner } = (each ?? {}) as { readonly name?: unknown; readonly owner?: unknown };
+    return typeof name === 'string' && typeof owner === 'string' ? [{ name, owner }] : [];
+  });
+  const give = parts.map(
+    (part) => `alter table ${part.name} owner to ${identifier(part.owner).text}`,
+  );
+  return new DbError({
+    code: 'X_DB_ROW_SECURITY_DRIFT',
+    cause: `${parts.map((part) => part.name).join(', ')} ${PARTITION_LEFT_OPEN} "${table}": another role owns it, so partition maintenance may not close it to a statement that names it${sourceError === undefined ? '. The partitions that were due are made' : ''}`,
+    fix: `${psqlCommand(give.join('; '))}   # as a superuser, or the owner of each that is in the new owner's role; the next partitions() run closes them`,
+    meta: { table, open: parts.length },
+    ...(sourceError === undefined ? {} : { sourceError }),
+  });
+}
+
+/** The function's own refusal of the same, to the table's owner: from a run, or from a migration. */
+export function partitionsOpenIn(error: unknown): DbError | undefined {
+  if (!(error instanceof DbError)) return undefined;
+  const message = stringField(error.sourceError, 'message') ?? '';
+  const table = / a partition of (.*) may be read past /.exec(message)?.[1];
+  if (table === undefined || !message.includes(PARTITION_LEFT_OPEN)) return undefined;
+  const detail = stringField(error.sourceError, 'detail');
+  return detail === undefined
+    ? undefined
+    : partitionsLeftOpen(table, JSON.parse(detail) as unknown, error.sourceError);
+}
+
 /** The error to throw for `error`: itself, unless the role or the function is what refused. */
 export async function partitionRoleRefused(
   client: DbClient,
@@ -77,6 +112,8 @@ export async function partitionRoleRefused(
     });
   }
   if (refusedAs !== INSUFFICIENT_PRIVILEGE) return error;
+  const open = partitionsOpenIn(error);
+  if (open !== undefined) return open;
   if (partition !== undefined && from !== undefined) {
     if (renderThrowable(error).includes(PARTITION_BACKFILL_REFUSED)) {
       return backfillRefused(entity, partition, from, error);

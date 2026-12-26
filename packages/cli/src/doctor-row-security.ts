@@ -10,8 +10,8 @@ import {
   endOfLiteral,
   errorDocsUrl,
   maskLiterals,
-  renderFixShellArg,
   resolveRole,
+  singleLine,
   stripComments,
 } from '@ultimat3/core';
 import {
@@ -28,7 +28,7 @@ import { loadApp } from './app-load';
 import type { Finding } from './output';
 import { findingFrom } from './output';
 import { rowSecurityDeclared } from './row-security-boot';
-
+import { quoteArg } from './shell-quote';
 import { eachSourceFile } from './source-files';
 
 /**
@@ -80,12 +80,14 @@ export interface RowSecurityOffFact {
 /** A schema of the serving role's path it may create in. */
 interface SchemaOpening {
   readonly schema: string;
+  /** As SQL spells it, and so are the two names below. */
+  readonly spelled: string;
   readonly role: string;
   /** The schema's owner: the one role the revoke works for. */
   readonly owner: string;
-  /** Who holds the right for it, `PUBLIC` apart: the role itself, or a role it is a member of. */
-  readonly holder: string;
-  /** The owner of a table under a policy; `null` where the schema holds none. */
+  /** Every holder the role has the right from: PUBLIC, itself, each role it is a member of. */
+  readonly holders: string;
+  /** Who owns the tables under a policy, here or else anywhere; `null` where there is none. */
   readonly migrator: string | null;
 }
 
@@ -104,12 +106,13 @@ async function schemaOpenings(
   try {
     await assertRowSecurityBinds(client);
     const rows = await client.query<SchemaOpening>(sql`
-      select n.nspname::text as schema, current_user::text as role,
+      select n.nspname::text as schema, quote_ident(n.nspname) as spelled, current_user::text as role,
         pg_get_userbyid(n.nspowner)::text as owner,
-        coalesce((select min(r.rolname::text) from aclexplode(n.nspacl) a join pg_roles r on r.oid = a.grantee
-          where a.privilege_type = 'CREATE' and pg_has_role(r.oid, 'USAGE')), current_user::text) as holder,
-        (select min(pg_get_userbyid(c.relowner)::text) from pg_class c
-          where c.relnamespace = n.oid and c.relrowsecurity) as migrator
+        (select string_agg(distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end, ', ')
+          from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE'
+          and case when a.grantee = 0 then true else pg_has_role(a.grantee, 'USAGE') end) as holders,
+        (select quote_ident(pg_get_userbyid(c.relowner)) from pg_class c where c.relrowsecurity
+          order by c.relnamespace = n.oid desc, 1 limit 1) as migrator
       from pg_namespace n where n.nspname = any (current_schemas(false))
       and has_schema_privilege(n.oid, 'CREATE') order by 1`);
     const findings = rows.map(openingFinding);
@@ -130,14 +133,19 @@ async function schemaOpenings(
 }
 
 function openingFinding(opening: SchemaOpening): Finding {
-  const schema = renderFixShellArg(opening.schema, '<the schema>');
-  const holder = renderFixShellArg(opening.holder, '<the serving role>');
-  const migrator = renderFixShellArg(opening.migrator ?? '', '<the migrator>');
-  const owner = renderFixShellArg(opening.owner, "the schema's owner");
+  const { spelled, holders, migrator } = opening;
+  const grant = `grant create on schema ${spelled} to `;
+  const revoke = `revoke create on schema ${spelled} from ${holders}`;
+  // Its own right first: a migrator may have had it through PUBLIC alone.
+  const statement = migrator === null ? revoke : `${grant}${migrator}; ${revoke}`;
+  const unknown =
+    migrator === null
+      ? `a role that migrates and owns no schema needs ${grant}that role first; `
+      : '';
   return {
     code: 'X_DB_ROW_SECURITY_BYPASSED',
     cause: `database.rowSecurity is on and the serving role ${JSON.stringify(opening.role)} may create in schema ${JSON.stringify(opening.schema)}, where migrations work, and a role that serves is to make nothing there`,
-    fix: `psql "$DATABASE_URL" -c 'grant create on schema "${schema}" to "${migrator}"; revoke create on schema "${schema}" from public, "${holder}"'   # DATABASE_URL as ${owner}, which owns the schema; another tool that creates there needs a grant of its own first`,
+    fix: `psql "$DATABASE_URL" -c ${quoteArg(statement)}   # DATABASE_URL as ${singleLine(opening.owner)}, which owns the schema; ${unknown}another tool that creates there needs a grant of its own first`,
     docs: errorDocsUrl('X_DB_ROW_SECURITY_BYPASSED'),
     at: APP_CONFIG_FILE,
   };

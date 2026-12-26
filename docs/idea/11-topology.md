@@ -27,21 +27,21 @@ Rules that keep this honest:
 
 - No role holds durable state. Everything survivable is in Postgres, NATS, or object storage.
 - `sync` and `web` are interchangeable from the load balancer's perspective except for protocol.
-- Only `migrate` **exits non-zero with a typed error** when its lock is held (`X_MIGRATE_CONCURRENT`), and `x dev --role replicator` refuses (`X_REPLICATOR_SLOT_HELD`). A `scheduler` or `replicator` container that does not hold its lease or lock stays up as a standby — unready, retrying — rather than running degraded or double-delivering.
+- Only `migrate` **exits non-zero with a typed error** when its lock is held (`X_MIGRATE_CONCURRENT`), and `x dev --role replicator` refuses (`X_REPLICATOR_SLOT_HELD`). A `scheduler` or `replicator` container that does not hold its lease or lock stays up as a standby and keeps asking, rather than running degraded or double-delivering. The replicator's `/readyz` is 503 meanwhile, the scheduler's is not.
 - Any role can be co-located in one process for dev ([`13-dx.md`](./13-dx.md)) — role isolation is simulated, not skipped.
 
 ## Health endpoints
 
-**`web` and `sync` are the only roles that serve them**, `As of 2026-08-22`, and both do on every
-replica: they are the two that construct an HTTP server. `worker`, `scheduler` and `replicator` open
-the metrics listener alone and are probed on `/metrics`.
+**Every serving role answers both**, `As of 2026-11`: `web` and `sync` on their HTTP server, `worker`,
+`scheduler` and `replicator` on the one listener they open, `METRICS_PORT` (default 9090), with the
+verdict alone.
 
 | Endpoint | Answers | 503 when | Consumer |
 |---|---|---|---|
 | `/healthz` | "is this process alive?" | the lifecycle is `stopped`; the readiness checks are ignored on purpose | liveness probe → restart |
 | `/readyz` | "should traffic come here?" | starting, **draining**, stopped, or a registered check answers `failing` | readiness probe → remove from rotation |
 
-At most two checks are registered — `database` always, `transport` only when the transport can report a connection (NATS can; the in-process bus cannot), so `registered` is `1` under `x dev` and `2` on a NATS-backed node — and **no per-role check exists**. This table claimed five, including a `scheduler` standby reporting not-ready, and none of them was ever wired.
+At most two checks are registered — `database` always, `transport` only when the transport can report a connection (NATS can; the in-process bus cannot), so `registered` is `1` under `x dev` and `2` on a NATS-backed node — and one per-role check beside them: `replicator`, failing while its stream is down (`As of 2026-10-02`). A `scheduler` standby answers as the leader does.
 
 Both return `{ state, ready, role }` to everyone and `{ ...HealthReport, role }` — adding `uptimeMs`, `inflight`, `buildId`, `checks` as a **map** of name → `ok`/`failing`, and `registered` — to a peer `configureHttp({ healthDetailPeers })` lists (default `['loopback']`, `As of 2026-10`: the endpoints answer outside the pipeline, unauthenticated). The status code is the same for both. Never a bare `200 OK` with no body. `registered: 0` is the state the pair could not otherwise express: an empty registry is still ready, so a 200 there means no more than "the socket is bound" ([`13-topology-runtime.md`](../architecture/13-topology-runtime.md#healthz-vs-readyz)).
 
@@ -101,7 +101,7 @@ Result: a rolling restart is invisible to users and produces a wide, flat load c
 
 Measured, not assumed, `As of 2026-08`: **50,000 sockets on one `sync` node, survived a `SIGKILL` restart** — all 50,000 reconnected, 49,981 of them had received a channel patch inside the window, p50 54.0s / p90 105.5s — reachability, not consistency — and 156,851 connect attempts shed by the `AcceptBudget` before reaching any query path. Delivery is a separate run at 10,000 clients: 1,666,882 patches, 0 observed sequence gaps (a lower bound — a hole is only visible between two frames one connection received) ([`14-roadmap.md`](./14-roadmap.md#closed-the-50k-socket-forced-restart-benchmark)). That run was one node over `InProcessTransport`; NATS fanout was not in the path.
 
-**Hundreds of thousands of concurrent subscribers per node remains a target**, not a result — 50k is the number this repo can show. What the measurement does settle is the shape of the cost: recovery is bounded by admission control, not by the matcher, so "realtime by default" is not the line item that decides your infra bill. That run subscribes to a channel and to no live query: what a live query adds is a read of each window a change moves ([connection arithmetic](../ops/04-datastores.md#connection-arithmetic)).
+**Hundreds of thousands of concurrent subscribers per node remains a target**, not a result — 50k is the number this repo can show. What the measurement settles is the shape of a channel reconnect: admission control bounds it. The run registers no live query and has no database ([`15-risks.md`](./15-risks.md)), so it says nothing about what live queries cost when they reconnect. Their steady state is another cost, a read of each window a change moves ([connection arithmetic](../ops/04-datastores.md#connection-arithmetic)).
 
 Caveats, stated: this is per-node capacity, not free. Live-query matching and fanout cost CPU on each `sync` node, a change that moves a window costs that node one read of it (`As of 2026-12`), and memory per subscriber grows with subscribed-result size. `As of 2026-08`, long-running Bun processes are less battle-proven than Node's, and sustained-load memory profiling over hours — as opposed to one restart benchmark — has still not been done ([`15-risks.md`](./15-risks.md)).
 

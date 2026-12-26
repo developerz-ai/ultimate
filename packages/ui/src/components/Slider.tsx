@@ -47,10 +47,11 @@ export function Slider(props: SliderProps): JSX.Element {
       setValue(Number(input.value));
     },
   );
+  // The thumb's own answer: the first value may lie outside the bounds of now.
   onFormReset(
     rt,
     () => input,
-    () => setValue(first),
+    () => () => setValue(Number(input?.value)),
   );
   const text = (): string => (props.format === undefined ? String(value()) : props.format(value()));
 

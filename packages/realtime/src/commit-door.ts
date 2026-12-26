@@ -20,6 +20,9 @@ export const COMMIT_HOLD_MS = 1_000;
 /** A question unanswered for this long is asked anew: its connection may be gone. */
 const ASK_DEADLINE_MS = 5_000;
 
+/** Questions out at once, given up ones among them: each is a connection until it is over. */
+const MAX_OUT = 2;
+
 /** What a change no window reads waits before it is asked about: a busy log table is one question. */
 const UNREAD_WAIT_MS = 50;
 
@@ -52,8 +55,18 @@ export class CommitDoor {
   #waiting: Waiting[] = [];
   /** Transactions that were not seen in time, and the tables they wrote. */
   readonly #late = new Map<string, Set<string>>();
+  /**
+   * The tables of late transactions past that many. The first answer after them cannot say which it
+   * shows, so they are told of then, and again by one that comes after all that had begun by that time.
+   */
+  #more: { readonly tables: Set<string>; readonly since: number; by?: SeenCommits } | undefined;
   #seen: SeenCommits = () => false;
+  /** The question waited for. One given up may still be out. */
   #question: Promise<void> | undefined;
+  #out = 0;
+  #asked = 0;
+  /** The newest question that was answered: `#seen` is its answer, and no older one's after it. */
+  #heard = 0;
   #unanswered = false;
   #open = false;
   #urgent = false;
@@ -83,7 +96,7 @@ export class CommitDoor {
 
   async #untilSeen(): Promise<void> {
     this.#open = true;
-    for (let tries = 0; this.#waiting.length > 0 || this.#late.size > 0; ) {
+    for (let tries = 0; this.#waiting.length > 0 || this.#late.size > 0 || this.#more; ) {
       const pause = tries > 0 ? policyDelay(ASK_AGAIN, tries) : this.#urgent ? 0 : UNREAD_WAIT_MS;
       const wait = Math.min(pause, this.#left());
       // One that came meanwhile is asked about at once: only those asked before have been refused.
@@ -114,17 +127,23 @@ export class CommitDoor {
     });
   }
 
-  /** Until the database answered, or the first in line has waited long enough. One question at once. */
+  /** Until the database answered, or the first in line has waited long enough. */
   async #ask(): Promise<void> {
-    const asked = this.#question ?? this.#begin();
-    this.#question = asked;
-    await this.#orAfter(asked, this.#left());
+    if (this.#question === undefined && this.#out < MAX_OUT) this.#question = this.#begin();
+    if (this.#question !== undefined) await this.#orAfter(this.#question, this.#left());
   }
 
   #begin(): Promise<void> {
+    this.#asked += 1;
+    this.#out += 1;
+    const asked = this.#asked;
     const answer = async (): Promise<void> => {
       try {
-        this.#seen = (await this.#deps.reader()?.()) ?? (() => true);
+        const seen = (await this.#deps.reader()?.()) ?? (() => true);
+        if (asked > this.#heard) {
+          this.#heard = asked;
+          this.#seen = seen;
+        }
         if (this.#unanswered) this.#deps.failures.passed();
         this.#unanswered = false;
       } catch (error) {
@@ -132,6 +151,7 @@ export class CommitDoor {
         if (!this.#unanswered) this.#deps.failures.failed(error);
         this.#unanswered = true;
       }
+      this.#out -= 1;
     };
     return this.#orAfter(answer(), ASK_DEADLINE_MS).then(() => {
       this.#question = undefined;
@@ -167,14 +187,29 @@ export class CommitDoor {
       this.#late.delete(txid);
       for (const table of wrote) tables.add(table);
     }
+    for (const table of this.#moreSeen()) tables.add(table);
     if (tables.size > 0) this.#deps.late(tables);
     return through.length > 0 || tables.size > 0;
   }
 
+  /** The tables of the late ones not kept by name, when this answer may or does show them. */
+  #moreSeen(): Iterable<string> {
+    const more = this.#more;
+    if (more === undefined || this.#heard === more.since) return [];
+    if (more.by === undefined) {
+      more.by = this.#seen;
+      return more.tables;
+    }
+    if ((this.#seen.from ?? 0n) < (more.by.next ?? 0n)) return [];
+    this.#more = undefined;
+    return more.tables;
+  }
+
   #noteLate({ txid, table }: ChangeEvent): void {
-    // Full, the database answers nobody: what it held back is over by the time it does.
-    const known = this.#late.has(txid) || this.#late.size < MAX_LATE;
-    const under = known ? txid : ([...this.#late.keys()].at(-1) ?? txid);
-    this.#late.set(under, (this.#late.get(under) ?? new Set()).add(table));
+    const wrote = this.#late.get(txid);
+    if (wrote !== undefined) wrote.add(table);
+    else if (this.#late.size < MAX_LATE) this.#late.set(txid, new Set([table]));
+    // Anew each time: what was heard so far was heard before this one was late.
+    else this.#more = { tables: (this.#more?.tables ?? new Set()).add(table), since: this.#heard };
   }
 }

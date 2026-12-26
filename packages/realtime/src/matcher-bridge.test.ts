@@ -232,10 +232,39 @@ describe('a row that moves to another tenant', () => {
     expect(bridgeChange(of('o1'), always, moved, window)?.patches).toEqual([
       { op: 'delete', id: 'p1', row: null, lsn: formatLsn(9) },
     ]);
-    // Not one that never held it, nor a third tenant's, nor where the feed cannot say.
+    // Not one that never held it, nor a third tenant's.
     expect(bridgeChange(of('o1'), always, moved, [])).toBeNull();
     expect(bridgeChange(of('o3'), always, moved, window)).toBeNull();
-    expect(bridgeChange(of('o1'), always, { ...moved, before: null }, window)).toBeNull();
+  });
+
+  test('where the feed does not carry the row as it was, a window that holds it is read again', () => {
+    const reread = { patches: [], refill: true, reread: true } as const;
+    for (const image of [null, { id: 'p1' }] as const) {
+      const untold = { ...moved, before: image };
+      expect(bridgeChange(of('o1'), always, untold, window)).toEqual(reread);
+      expect(bridgeChange(of('o1'), always, untold, [])).toBeNull();
+      // To no tenant at all is out of this one too.
+      const adrift = { ...untold, after: { ...before, orgId: null }, orgId: null };
+      expect(bridgeChange(of('o1'), always, adrift, window)).toEqual(reread);
+    }
+    const adrift = { ...moved, after: { ...before, orgId: null }, orgId: null };
+    expect(bridgeChange(of('o1'), always, adrift, window)?.patches).toMatchObject([
+      { op: 'delete', id: 'p1' },
+    ]);
+  });
+
+  test('a table keyed by its tenant says so of every move: another tenant’s row of that id is not this one', () => {
+    entity('bridge_keyed_moves', {
+      columns: { orgId: uuid(), id: uuid(), title: text() },
+      primaryKey: ['orgId', 'id'],
+    });
+    const keyed = { ...of('o1'), entities: ['bridge_keyed_moves'] };
+    const theirs = { ...moved, table: 'bridge_keyed_moves', before: null };
+    expect(bridgeChange(keyed, always, theirs, window)).toBeNull();
+    const key = { id: 'p1', orgId: 'o1' };
+    expect(bridgeChange(keyed, always, { ...theirs, before: key }, window)?.patches).toMatchObject([
+      { op: 'delete', id: 'p1' },
+    ]);
   });
 
   test('is a change like any other to the one it went to', () => {

@@ -42,9 +42,27 @@ const shown = (file: string, cwd: string): string =>
 export const e2eFileCommand = (file: string, { cwd, env }: Place = here()): string =>
   `${runner(env)} test e2e --filter ${filterArg(shown(file, cwd))}`;
 
-/** Whether one of `args` is `file` itself: not its directory, nor a part of its name. */
-export const namesFile = (args: readonly string[], file: string, cwd: string): boolean =>
-  args.some((arg) => resolve(cwd, arg) === file || file.endsWith(`/${arg}`));
+/** The flags whose value, in the argument after them, may well be a test file's name. */
+const NAME_VALUED: readonly string[] = ['-t', '--test-name-pattern', '--path-ignore-patterns'];
+
+/** One space for any run of them, as a name with spaces is found again from its pieces. */
+const oneSpaced = (path: string): string => path.replaceAll(/\s+/g, ' ');
+
+/**
+ * Whether one of `args` is `file` itself: not its directory, nor a part of its name, nor what a flag
+ * was given. A `file` with spaces in its path is looked for in neighbours put together again as
+ * well: off `ps` (macOS) its name arrives in pieces (`psCmdline`).
+ */
+export function namesFile(args: readonly string[], file: string, cwd: string): boolean {
+  const asked = args.filter((_, at) => !NAME_VALUED.includes(args[at - 1] ?? ''));
+  const wanted = oneSpaced(file);
+  const pieces = wanted.split(' ').length;
+  return asked.some((_, from) =>
+    Array.from({ length: pieces }, (_unused, more) =>
+      asked.slice(from, from + more + 1).join(' '),
+    ).some((name) => oneSpaced(resolve(cwd, name)) === wanted || wanted.endsWith(`/${name}`)),
+  );
+}
 
 interface CommandLine {
   readonly pid: number;

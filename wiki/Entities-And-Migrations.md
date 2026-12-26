@@ -1666,7 +1666,7 @@ export const postTotals = entity('post_totals', {
 |---|---|
 | `columns` | the view's output columns, by physical name; `primaryKey` is the read identity, no constraint |
 | `x db gen` | emits `create [materialized] view` after every table; a materialized view's indexes with it |
-| A change | the query, an index, `materialized`, or a retype/drop under it: every recorded view is dropped before the table statements and every declared one recreated after — declare a view after a view it reads |
+| A change | a view is rebuilt, dropped before the table statements and created after them, when its own query, index or `materialized` changed, when the migration drops, retypes or renames a column of a table it reads or drops that table, and when it reads a view that is rebuilt. All of them when you declare them in another order. The others stay as they are. A rebuilt one loses what was granted on it by hand: grant it again. Declare a view after a view it reads |
 | Refused at declaration | a blank query, a second statement, `appendOnly`, a `.sealed()` column, an index on a plain view |
 | Refresh | `refreshView()` — a job ([Jobs and workflows](Jobs-And-Workflows#rollups-and-materialized-views)) |
 | Drift, source | the snapshot records each view's statements; `x verify`'s `drift` step compares them to the entities, so a view declared and never generated, changed since, or recorded and no longer declared is `X_DB_SCHEMA_UNMIGRATED` / `X_DB_SCHEMA_UNDECLARED` naming `view "<name>"` — one code per direction, as for a table |
@@ -1709,7 +1709,7 @@ of 2026-11:
 | Pre-deploy | `ROLE=migrate` container | run-once hook, same image; waits on the session-pinned migration lock while another version's migration is in flight, then applies. The wait is bounded at 60s (`As of 2026-08`) — past that it exits non-zero with `X_MIGRATE_CONCURRENT` instead of hanging the rollout |
 | Test template | automatic | migrate + seed once into `ultimate_test_template`, then clone per worker |
 
-Prod ordering is fixed: `ROLE=migrate` completes, then `web` / `sync` / `worker` / `scheduler` roll. A generated migration is forward-compatible with the previous release, so a rolling restart never serves a request against a schema it cannot read: a column drop takes two releases through `retired: ['<c>']` (refused otherwise, `X_MIGRATION_ROLLING_UNSAFE`), a rename is `.column('<old name>')` and no migration ([Renaming a column](Migrations-And-Backfills#renaming-a-column)), and a key or CHECK on a live table is added without stopping writes → [Migrations And Backfills](Migrations-And-Backfills). See [Deployment](Deployment).
+Prod ordering is fixed: `ROLE=migrate` completes, then `web` / `sync` / `worker` / `scheduler` roll. A migration generated without `--rolling-unsafe` is forward-compatible with the previous release, so a rolling restart never serves a request against a schema it cannot read: a column drop takes two releases through `retired: ['<c>']` (refused otherwise, `X_MIGRATION_ROLLING_UNSAFE`), a rename is `.column('<old name>')` and no migration ([Renaming a column](Migrations-And-Backfills#renaming-a-column)), and a key or CHECK on a live table is added without stopping writes → [Migrations And Backfills](Migrations-And-Backfills). See [Deployment](Deployment).
 
 ## Custom drivers
 

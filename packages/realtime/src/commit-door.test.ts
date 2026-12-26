@@ -180,6 +180,75 @@ describe('a commit that is not seen in time', () => {
     expect(said).toEqual([]);
   });
 
+  test('a database that never answers has two questions of this node’s out, however long it is', async () => {
+    const { door, step, answerWith, passed, questions } = world();
+    answerWith(() => new Promise<never>(() => undefined));
+    void door.arrive(change('7'));
+    await step(10 * 60_000);
+    expect(questions()).toBe(2);
+    // Those that come are held no longer for it.
+    void door.arrive(change('8'));
+    await step(COMMIT_HOLD_MS);
+    expect(passed).toEqual(['7', '8']);
+    expect(questions()).toBe(2);
+  });
+
+  test('and is asked again once one of them is over', async () => {
+    const { door, step, commit, answerWith, late, questions } = world();
+    const hung: ((seen: SeenCommits) => void)[] = [];
+    answerWith(() => new Promise((answer) => hung.push(answer)));
+    void door.arrive(change('7'));
+    await step(60_000);
+    commit('7');
+    answerWith(undefined);
+    hung[1]?.(() => false);
+    await step(COMMIT_HOLD_MS);
+    expect(questions()).toBe(3);
+    expect(late).toEqual([['orders']]);
+  });
+
+  test('an answer that comes after a newer one takes nothing back', async () => {
+    const { door, step, commit, answerWith, passed, questions } = world();
+    let late: ((seen: SeenCommits) => void) | undefined;
+    answerWith(() => new Promise((answer) => (late = answer)));
+    void door.arrive(change('7'));
+    await step(4_000);
+    commit('7', '8');
+    answerWith(undefined);
+    await step(4_000);
+    expect(questions()).toBe(2);
+    late?.(() => false);
+    await step(0);
+    void door.arrive(change('8'));
+    expect(passed).toEqual(['7', '8']);
+    expect(questions()).toBe(2);
+  });
+
+  test('more of them than are kept by name are told of until every one is seen', async () => {
+    const { door, step, answerWith, late, armed } = world({ read: () => true });
+    answerWith(() => new Promise<never>(() => undefined));
+    const kept = 10_000;
+    for (let txid = 1; txid <= kept; txid += 1) void door.arrive(change(String(txid)));
+    void door.arrive(change(String(kept + 1), 'notes'));
+    await step(COMMIT_HOLD_MS);
+    // The database answers again, and the last commit of all is not one of those it shows.
+    const upTo = (last: number, next: number) => async () =>
+      Object.assign((txid: string) => Number(txid) <= last, {
+        from: BigInt(last + 1),
+        next: BigInt(next),
+      });
+    answerWith(upTo(kept, kept + 2));
+    await step(10_000);
+    expect(late[0]).toContain('orders');
+    late.length = 0;
+    await step(10_000);
+    expect(late).toEqual([]);
+    answerWith(upTo(kept + 1, kept + 2));
+    await step(1_000);
+    expect(late).toEqual([['notes']]);
+    expect(armed()).toBe(0);
+  });
+
   test('a database that refuses is asked again, and said once until it answers', async () => {
     const { door, step, commit, answerWith, passed, said } = world();
     answerWith(() => Promise.reject(new TypeError('no connection')));

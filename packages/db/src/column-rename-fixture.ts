@@ -6,6 +6,7 @@ import { expect } from 'bun:test';
 import type { DbClient } from './client';
 import { checkDrift, declaredSchema } from './drift';
 import type { ColumnDescriptionLike, EntityDescriptionLike } from './entity-shape';
+import { DbError } from './errors';
 import { type GeneratedMigration, generateMigration } from './generate';
 import type { RowSecurityOption } from './generate-row-security';
 import { introspectSchema, type SchemaDescription } from './introspect';
@@ -36,12 +37,16 @@ const other = `'${OTHER}'`;
 
 const say = (client: DbClient, statement: string): Promise<unknown> =>
   client.execute(raw(statement));
-const refused = async (client: DbClient, statement: string): Promise<void> => {
+/** Refused by `why` and nothing else: the SQLSTATE, and the constraint where the server names one. */
+const refused = async (client: DbClient, statement: string, why: string): Promise<void> => {
   const outcome = await say(client, statement).then(
     () => 'accepted',
-    () => 'refused',
+    (error: unknown) => {
+      const { sqlState, constraint } = error instanceof DbError ? (error.meta ?? {}) : {};
+      return [sqlState, constraint].filter((each) => each !== undefined).join(' ');
+    },
   );
-  expect(`${statement}: ${outcome}`).toBe(`${statement}: refused`);
+  expect(`${statement}: ${outcome}`).toBe(`${statement}: ${why}`);
 };
 
 const posts = (columns: readonly ColumnDescriptionLike[], extra = {}): EntityDescriptionLike =>
@@ -54,7 +59,8 @@ export const RENAMES: Readonly<Record<string, RenameCase>> = {
     entities: (c) => [posts([textColumn(c, required)])],
     rows: [`insert into posts values (${id}, 'Hello'), (${other}, 'Second')`],
     read: 'select id, {c} as value from posts order by id',
-    after: (client) => refused(client, `insert into posts (id) values (gen_random_uuid())`),
+    after: (client) =>
+      refused(client, `insert into posts (id) values (gen_random_uuid())`, '23502'),
   },
   'a default, its own CHECK, an invariant and every kind of index over it': {
     from: 'state',
@@ -93,9 +99,21 @@ export const RENAMES: Readonly<Record<string, RenameCase>> = {
     rows: [`insert into posts values (${id}, default, 'a'), (${other}, 'live', 'b')`],
     read: 'select id, {c} as value from posts order by id',
     after: async (client) => {
-      await refused(client, `insert into posts values (gen_random_uuid(), 'gone', 'c')`);
-      await refused(client, `insert into posts values (gen_random_uuid(), 'live', null)`);
-      await refused(client, `insert into posts values (gen_random_uuid(), 'live', 'b')`);
+      await refused(
+        client,
+        `insert into posts values (gen_random_uuid(), 'gone', 'c')`,
+        '23514 posts_status_check',
+      );
+      await refused(
+        client,
+        `insert into posts values (gen_random_uuid(), 'live', null)`,
+        '23514 posts_slugged_check',
+      );
+      await refused(
+        client,
+        `insert into posts values (gen_random_uuid(), 'live', 'b')`,
+        '23505 posts_slug_status_key',
+      );
     },
   },
   'a unique column another table references': {
@@ -111,7 +129,12 @@ export const RENAMES: Readonly<Record<string, RenameCase>> = {
     ],
     rows: [`insert into posts values (${id}, 'a')`, `insert into comments values (${other}, 'a')`],
     read: 'select {c} as value, (select count(*)::int from comments) as held from posts',
-    after: (client) => refused(client, `insert into comments values (gen_random_uuid(), 'z')`),
+    after: (client) =>
+      refused(
+        client,
+        `insert into comments values (gen_random_uuid(), 'z')`,
+        '23503 comments_post_slug_fkey',
+      ),
   },
   'a foreign key and the counter that follows it': {
     from: 'post_id',
@@ -219,7 +242,11 @@ export const RENAMES: Readonly<Record<string, RenameCase>> = {
     ],
     read: 'select p.{c} as value, c.{c} as also from posts p join comments c on c.post_id = p.id',
     after: (client) =>
-      refused(client, `insert into comments values (gen_random_uuid(), ${id}, ${id})`),
+      refused(
+        client,
+        `insert into comments values (gen_random_uuid(), ${id}, ${id})`,
+        '23503 comments_post_id_tenant_fkey',
+      ),
   },
   'the column a same-tenant key clears when its target goes': {
     from: 'post_id',

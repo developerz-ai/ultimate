@@ -58,8 +58,8 @@ Tier 4. Imports `@ultimat3/core`, `schema`, `i18n`, `money`, `time` (each in `pa
 - **The framework ships the mapping and no copy table.** `FormIssue.message` is never user-facing; `messageFor` is required and the app's, keyed on `FormIssue.rule` + `params`; no `ui.form.*` key. Full rule: `docs/history/ui.md`
 - **`issuesFromRejection` parses the cause line** (no issue list on the wire): `docs/history/ui.md`.
 - **`VirtualList` pins the row at its box's edge by DOM position, re-pins on every move of its drawn range, and bounds itself under a cap** (`ui-virtual-list.e2e.test.ts`). Full rule: `docs/history/ui.md#moved-out-for-plan-101s-motion-slice`
-- **A control's `value` and `checked` are `followed()`, never bound** (`field-state.ts`): Solid writes a bound one again when an attribute beside it changes. One that can leave under a key takes `keepFocus()` (`focus-kept.ts`).
-- **One Escape closes one layer** (`open-layers.ts`, one stack per document): `Popover` and `Menu` through `openLayer`, `Dialog` and `Drawer` through `modalDialog`. A component's own `document` `keydown` or `showModal()` fails `open-layers.test.ts`.
+- **A control's `value` and `checked` are `followed()`, never bound** (`field-state.ts`): Solid writes a bound one again when an attribute beside it changes. One that can leave under a key takes `keepFocus()` (`focus-kept.ts`). A form's `reset` goes through `resetListener`: a page may cancel it.
+- **One Escape closes one layer** (`open-layers.ts`, one stack per document): `Popover` and `Menu` through `openLayer`, `Dialog` and `Drawer` through `modalDialog`. A modal on no stack (`ConfirmDialog`, the router's) has the keys, Tab too (`modal-over.ts`). A component's own `document` `keydown` or `showModal()` fails `open-layers.test.ts`.
 - **A picker's native input is the value**; its calendar mounts from an effect on `(pointer: fine)`. A window's `timeZone` is required. `NativePopover` is the scriptless one (platform `popover`), `Popover` the controlled one. A `Popover` or `Menu` trigger is built once (getters): a rebuilt one is the node the trap hands focus back to (`ui-a11y-roles.e2e.test.ts`).
 - **A drop is a request, and one effect places the rows** (`drag/sort-controller.ts`, `sort-surface.tsx`): `onMove` decides, the preview holds until it settles, a rejection restores. Rows move between lists through `placeRows` in ONE effect — Solid's per-list reconcile `remove()`d a card the destination had just taken (`ui-drag.e2e.test.ts`).
 - **Viewers never write HTML** (`viewers-no-html.test.ts`): text → tree → elements; links only http/https/mailto/relative; languages are passed, never imported by a viewer (`ui-barrel-bytes.test.ts`).
@@ -109,15 +109,15 @@ Tier 4. Imports `@ultimat3/core`, `schema`, `i18n`, `money`, `time` (each in `pa
 | `src/form/use-form.ts` | the Solid shell: the same binding with its state in a signal |
 | `src/form/form-values.ts` | `FormData` → the nested object the action's input schema declares |
 | `src/form/field-binding.test.ts` | the WIRING, end to end: a rejection reaching `aria-invalid` and `aria-describedby` on the control it named |
-| `src/sass-probe-fixture.ts` | TEST-ONLY: what Sass EMITS. `sass` is resolved from `packages/render`'s directory — never an import of render, never a second copy. `compileSheets(dir)` compiles every `*.module.scss` in one Sass run, keyed by file name: a test reading every sheet uses it, never `compileScssFile` per sheet |
+| `src/sass-probe-fixture.ts` | TEST-ONLY: what Sass EMITS. `sass` is resolved from `packages/render`'s directory — never an import of render, never a second copy. `compileSheets(dir)` compiles every `*.module.scss` in one Sass run, keyed by file name, for a test reading every sheet |
 | `src/components/button-classes.ts` | a button's look: `Button` (no `href`), `<Link appearance="button">`, a toast's action (`toaster-bundle.test.ts`) |
-| `src/fake-dom-fixture.ts` | TEST-ONLY: a DOM where a disabled control refuses focus. Never exported from `index.ts` |
-| `scripts/ui-barrel-bytes.test.ts` (repo root) | the build error behind the three claims above: the setter's byte ceiling, barrel-vs-deep-path parity, and the theme-toggle island's retained-module list — the last two read off the `minify: false` banners, never a byte allowance |
+| `src/fake-dom-fixture.ts` | TEST-ONLY: a DOM where a disabled control refuses focus |
+| `scripts/ui-barrel-bytes.test.ts` (repo root) | the build error behind the three claims above: the setter's byte ceiling, barrel-vs-deep-path parity, and the theme-toggle island's retained-module list |
 | `src/components/style-classes.test.ts` | the build error behind "every `styles['x']` a component names is declared in its own `.module.scss`" — under `bun test` a `.module.scss` import resolves to the file PATH, so no render can catch a dead class |
 
 ## Assumed peer contracts
 
-`@ultimat3/money` → `formatMoney(amount, locale, options?)`; `@ultimat3/time` → `formatDateTime(at, { locale, zone, style?, dateStyle?, timeStyle?, hour12? })`, `formatDate` for `timeStyle: 'none'`. Each is a `format` prop's default (`money-view.ts`, `date-time-view.ts`): a changed signature is one line.
+`@ultimat3/money` → `formatMoney(amount, locale, options?)`; `@ultimat3/time` → `formatDateTime(at, { locale, zone, style?, dateStyle?, timeStyle?, hour12? })`, `formatDate` for `timeStyle: 'none'`. Each is a `format` prop's default (`money-view.ts`, `date-time-view.ts`): one line each.
 
 ## Commands
 

@@ -80,7 +80,8 @@ const runPs: PsProbe = (argv) => {
 /**
  * This process's arguments from `ps`, NUL-joined as `/proc/self/cmdline` spells them, or `null`
  * when `ps` is missing (spawning it throws), slow or answers nothing. Split on whitespace: an
- * argument holding a space splits too, which no `--timeout` value does.
+ * argument holding a space splits too, which no `--timeout` value does, and whose pieces
+ * `namesFile` (`e2e-named-file.ts`) puts together again.
  */
 export function psCmdline(pid: number = process.pid, probe: PsProbe = runPs): string | null {
   let ran: ReturnType<PsProbe>;

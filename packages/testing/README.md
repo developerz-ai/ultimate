@@ -371,7 +371,7 @@ there is no flag on the fixture and no code to silence.
 | `contractTest` | OpenAPI diff vs the committed spec, MCP exposure | `contract` |
 | `liveTest` | exactly what each subscriber receives | `live` |
 | `jobTest` | step sequence, retries, idempotency | `job` |
-| `e2eTest` | a browser driver; with none registered it SKIPS, its name saying the command that runs it. A `bun test` that NAMED the file and ran no test in it is red ([Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#one-e2e-file-by-name)); a gate step that ran nothing is reported SKIPPED, never passed; with `e2e` in `x.verify.json` it is red — `X_VERIFY_E2E_BROWSER_MISSING`, whose fix installs a browser, when this machine has none. `hasE2eDriver()` says which state a harness is in. Every one audits the page's accessibility tree; the only exception is `{ a11y: { allow: [{ role, selector, because }] } }` ([Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#the-accessibility-audit)) | `e2e` |
+| `e2eTest` | a browser driver; with none registered it SKIPS, its name saying the command that runs it. A `bun test` that NAMED the file and ran no test in it is red, except on Windows, where a run cannot read its own command line ([Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#one-e2e-file-by-name)); a gate step that ran nothing is reported SKIPPED, never passed; with `e2e` in `x.verify.json` it is red — `X_VERIFY_E2E_BROWSER_MISSING`, whose fix installs a browser, when this machine has none. `hasE2eDriver()` says which state a harness is in. Every one audits the page's accessibility tree; the only exception is `{ a11y: { allow: [{ role, selector, because }] } }` ([Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#the-accessibility-audit)) | `e2e` |
 | `evalTest` | LLM output scoring against a threshold. No cases, or a threshold or a score that is no number, judges nothing: [a warning](#a-warning-on-a-green-test), red from the next major | `eval` |
 
 Each takes an optional `{ timeoutMs }` after the body — `unitTest(name, body, { timeoutMs: 30_000 })`,
@@ -1424,8 +1424,9 @@ times out never takes a deployed app down with it (`e2e-app-supervisor.ts`).
 Cost: one context, one tab and one cold first navigation per file.
 
 `session.requests()` (`METHOD url`) and `session.sockets()` hold one line per request and per socket,
-in the order sent, from pages and from dedicated, shared and service workers, however many tabs are
-open. What they leave out, and how to count since an act: the wiki's
+from pages and from dedicated, shared and service workers, however many tabs are open. The order is
+the one Chrome first reported them in: each page's or worker's own is the order it sent them, and
+between two of them it proves nothing. What they leave out, and how to count since an act: the wiki's
 [Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#counting-what-the-e2e-browser-sent).
 
 ## The one assertion that waits

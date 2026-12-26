@@ -14,7 +14,7 @@ declare
   parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean;
   step interval; head timestamp; low timestamp; high timestamp; cut timestamp;
   part text; part_oid oid; child record;
-  created text[] := '{}'; dropped text[] := '{}'; expired jsonb := '[]';
+  created text[] := '{}'; dropped text[] := '{}'; expired jsonb := '[]'; opened jsonb := '[]';
 begin
   select c.oid, c.relowner, c.relrowsecurity into parent_oid, parent_owner, guarded
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -73,18 +73,27 @@ begin
     low := low + step;
   end loop;
   if guarded then
-    for child in select n.nspname, c.relname from pg_inherits h
-      join pg_class c on c.oid = h.inhrelid join pg_namespace n on n.oid = c.relnamespace
-      where h.inhparent = parent_oid and c.relowner = parent_owner and c.relkind in ('r', 'p')
-      and not (c.relrowsecurity and c.relforcerowsecurity) order by c.relname loop
-      execute format('lock table only %I.%I in access exclusive mode', home, parent);
-      execute format('alter table %I.%I enable row level security, force row level security', child.nspname, child.relname);
+    for child in with recursive tree as (select h.inhrelid from pg_inherits h where h.inhparent = parent_oid
+        union select h.inhrelid from pg_inherits h join tree on h.inhparent = tree.inhrelid)
+      select c.oid::regclass as name, c.relkind in ('r', 'p') and pg_has_role(current_user, c.relowner, 'USAGE') as closes
+      from tree join pg_class c on c.oid = tree.inhrelid
+      where not (c.relrowsecurity and c.relforcerowsecurity) order by c.relname loop
+      if child.closes then
+        execute format('lock table only %I.%I in access exclusive mode', home, parent);
+        execute format('alter table %s enable row level security, force row level security', child.name);
+      else
+        opened := opened || jsonb_build_object('name', child.name::text, 'owner', pg_get_userbyid(parent_owner));
+      end if;
     end loop;
+    if owns and opened <> '[]' then
+      raise exception 'ultimate_partitions: a partition of % may be read past the policy of its table, and % may not alter it', parent, current_user
+        using errcode = '42501', detail = opened::text, hint = 'give it to the owner of the table, as its own owner or a superuser';
+    end if;
   end if;
   if keep_ms is not null then
     cut := (case when owns then instant else least(instant, now()) end at time zone 'UTC')
       - make_interval(secs => keep_ms / 1000.0);
-    for child in select c.relname::text as name, case when h.inhrelid is null then 'detached'
+    for child in select c.oid as id, c.relname::text as name, case when h.inhrelid is null then 'detached'
       when h.inhdetachpending then 'pending' else 'attached' end as state
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
@@ -99,10 +108,15 @@ begin
         continue;
       end if;
       execute format('lock table only %I.%I in access exclusive mode', home, parent);
-      continue when to_regclass(format('%I.%I', home, child.name)) is null;
-      select h.inhdetachpending into pending from pg_inherits h
-        where h.inhrelid = to_regclass(format('%I.%I', home, child.name)) and h.inhparent = parent_oid;
-      if found then
+      continue when to_regclass(format('%I.%I', home, child.name)) is distinct from child.id;
+      execute format('lock table only %I.%I in access exclusive mode', home, child.name);
+      select h.inhdetachpending into pending from pg_class c
+        left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
+        where c.oid = child.id and c.oid = to_regclass(format('%I.%I', home, child.name))
+        and c.relowner = parent_owner and (h.inhrelid is not null or (not c.relispartition and
+          obj_description(c.oid, 'pg_class') = 'ultimate:partition-retiring'));
+      continue when not found;
+      if pending is not null then
         execute format('alter table %I.%I detach partition %I.%I', home, parent, home, child.name)
           || case when pending then ' finalize' else '' end;
       end if;
@@ -111,5 +125,6 @@ begin
       exit;
     end loop;
   end if;
-  return jsonb_build_object('created', to_jsonb(created), 'expired', expired, 'dropped', to_jsonb(dropped));
+  return jsonb_build_object('created', to_jsonb(created), 'expired', expired, 'dropped', to_jsonb(dropped))
+    || case when opened = '[]' then '{}' else jsonb_build_object('open', opened) end;
 end $function$;

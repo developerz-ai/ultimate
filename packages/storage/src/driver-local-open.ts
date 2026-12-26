@@ -1,6 +1,6 @@
-// Single responsibility: the local disk's PINNED read — the file opened and its revision checked
-// against the etag, at the call and again at the first pull, so the bytes streamed are that
-// revision's or the read refuses.
+// Single responsibility: the local disk's streamed reads — the file opened at the call and again at
+// the first pull, so a refusal is coded wherever it comes. A PINNED one has its revision checked
+// against the etag both times: the bytes streamed are that revision's or the read refuses.
 
 // why: Bun has no handle API — `Bun.file(path)` reopens the path at every read, which is the race
 // this file exists to close, and `Bun.file(fd)` has no positioned read nor a close.
@@ -14,10 +14,13 @@ import { type ByteRange, streamedRange } from './range';
 /** What one pull reads: big enough to amortise a syscall, small enough to never matter. */
 const CHUNK_BYTES = 256 * 1024;
 
-export interface PinnedRead {
+interface ObjectFile {
   readonly root: string;
   readonly key: string;
   readonly disk: string;
+}
+
+export interface PinnedRead extends ObjectFile {
   readonly etag: string;
   readonly range?: ByteRange | undefined;
 }
@@ -31,9 +34,26 @@ const closeQuietly = async (handle: FileHandle | undefined): Promise<void> => {
   }
 };
 
+const openFile = ({ root, key, disk }: ObjectFile): Promise<FileHandle> =>
+  open(`${root}/${key}`, 'r').catch(refusedRead(root, key, disk));
+
 /** Nothing when the object's file opens for reading; the coded reason when it does not. */
-export async function assertOpens(root: string, key: string, disk: string): Promise<void> {
-  await closeQuietly(await open(`${root}/${key}`, 'r').catch(refusedRead(root, key, disk)));
+export async function assertOpens(file: ObjectFile): Promise<void> {
+  await closeQuietly(await openFile(file));
+}
+
+/**
+ * The object at `key` whatever its revision, bytes `[first, end)`; all of it where neither is given.
+ * Opened NOW and closed again, or a file nobody may read answered with a stream and refused with a
+ * bare `EACCES` once the headers had left.
+ */
+export async function streamCurrent(
+  file: ObjectFile,
+  first = 0,
+  end = Number.POSITIVE_INFINITY,
+): Promise<ReadableStream<Uint8Array>> {
+  await assertOpens(file);
+  return streamOf(file, () => openFile(file), first, end);
 }
 
 /**
@@ -44,7 +64,7 @@ export async function assertOpens(root: string, key: string, disk: string): Prom
  */
 async function openChecked(read: PinnedRead): Promise<{ handle: FileHandle; size: number }> {
   const { root, key, disk, etag } = read;
-  const handle = await open(`${root}/${key}`, 'r').catch(refusedRead(root, key, disk));
+  const handle = await openFile(read);
   try {
     const entry = await headObject(root, key, () => etagOfFile(root, key, disk));
     if (entry === undefined) throw objectNotFound(disk, key);
@@ -71,11 +91,12 @@ export async function streamPinned(read: PinnedRead): Promise<ReadableStream<Uin
     range === undefined ? [0, size - 1] : streamedRange('local', key, range, size);
   // The same etag is the same bytes, so the same size: the etag check is the whole proof.
   const reopen = async (): Promise<FileHandle> => (await openChecked(read)).handle;
-  return streamOf(reopen, first, last + 1);
+  return streamOf(read, reopen, first, last + 1);
 }
 
 /** `[first, end)` off one handle opened at the first pull, closed on the last byte, a cancel or a failure. */
 function streamOf(
+  { root, key, disk }: ObjectFile,
   opener: () => Promise<FileHandle>,
   first: number,
   end: number,
@@ -97,7 +118,9 @@ function streamOf(
           }
           handle ??= await opener();
           const buffer = new Uint8Array(want);
-          const { bytesRead } = await handle.read(buffer, 0, want, position);
+          const { bytesRead } = await handle
+            .read(buffer, 0, want, position)
+            .catch(refusedRead(root, key, disk));
           if (bytesRead === 0) {
             await close();
             return controller.close();

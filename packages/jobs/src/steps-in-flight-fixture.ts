@@ -51,7 +51,7 @@ export function stepsInFlight(label: string, harness: EndingsHarness): void {
     const first = await run.attempt();
     // The other one has its outcome on the record, and the charge is still on the wire.
     await until(async () => (await run.step('other')) !== undefined);
-    await run.idle(first.watched);
+    await run.over(first);
     expect(first.watched.ended).toBeUndefined();
     vendor.open();
     const { outcome } = await first.done;
@@ -99,7 +99,7 @@ export function stepsInFlight(label: string, harness: EndingsHarness): void {
     });
     const first = await run.attempt();
     await until(async () => (await run.step('pause')) !== undefined);
-    await run.idle(first.watched);
+    await run.over(first);
     vendor.open();
     const parked = await first.done;
     expect(parked.outcome).toBe('suspended');
@@ -128,7 +128,7 @@ export function stepsInFlight(label: string, harness: EndingsHarness): void {
     });
     const first = await run.attempt();
     await until(async () => (await run.step('pause')) !== undefined);
-    await run.idle(first.watched);
+    await run.over(first);
     vendor.open();
     const execution = await first.done;
     expect([execution.outcome, await run.step('charge')]).toEqual(['suspended', 'failed:1']);
@@ -168,7 +168,7 @@ export function stepsInFlight(label: string, harness: EndingsHarness): void {
     const first = await run.attempt();
     await asked.opened;
     await until(async () => (await run.step('cooling-off')) !== undefined);
-    await run.idle(first.watched);
+    await run.over(first);
     answer.open();
     const parked = await first.done;
     expect(await run.step('approval')).toBe('waiting:1');
@@ -296,7 +296,7 @@ export function stepsInFlight(label: string, harness: EndingsHarness): void {
     };
     const first = await run.attempt();
     await until(async () => (await run.step('pause')) !== undefined);
-    await run.idle(first.watched);
+    await run.over(first);
     await run.pass((timeout ?? LEASE_MS) - 1_000, 1_000);
     const before = first.watched.ended?.outcome;
     // Past the bound, and what the store took before the wait began.

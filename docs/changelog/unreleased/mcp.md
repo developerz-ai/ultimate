@@ -5,3 +5,4 @@
 ### Fixed
 
 - `@ultimat3/mcp`: a route that asks an MCP server in its own process can keep a tool's failure one event in the monitor. It had only the JSON-RPC answer, so it raised a new error, and the same failure was counted twice, the second time with the route's stack. `mcpThrown(answer)` gives it what the tool threw: `const failed = mcpThrown(answer); if (failed !== undefined) throw failed.error;`. The answer itself is unchanged, and a client in another process gets what it always did. It gives nothing when raising the error would tell an HTTP client more than the answer said (#1993).
+- `@ultimat3/mcp`: a per-caller catalog that fails is reported to the monitor when a client asks for `tools/list`, as it was for `tools/call`. It was a log line only, so a server that listed no tools for anyone raised no alarm.

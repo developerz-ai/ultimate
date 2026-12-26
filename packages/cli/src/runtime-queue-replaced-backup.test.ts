@@ -28,13 +28,14 @@ afterEach(async () => {
   await trees.dispose();
 });
 
-/** `cp` over what is there: every file keeps its number, and PGlite's lock file is in no backup. */
-const copyOver = (from: string, to: string, flags = '-r'): void => {
-  const { exitCode, stderr } = Bun.spawnSync(['cp', flags, `${from}/.`, to], {
-    timeout: 60_000,
-  });
-  expect([exitCode, stderr.toString()]).toEqual([0, '']);
+/** `[0, '']` when it copied. Synchronous: one case copies in the very turn a statement ends. */
+const cp = (from: string, to: string, flags = '-r') => {
+  const { exitCode, stderr } = Bun.spawnSync(['cp', flags, from, to], { timeout: 60_000 });
+  return [exitCode, stderr.toString()] as const;
 };
+/** `cp` over what is there: every file keeps its number, and PGlite's lock file is in no backup. */
+const copyOver = (from: string, to: string, flags = '-r'): void =>
+  expect(cp(`${from}/.`, to, flags)).toEqual([0, '']);
 
 // Made once: an `initdb` is most of what a case costs, and none is judged here. Every case is about
 // what happens to a database that was there, closed, before it opened it.
@@ -107,14 +108,14 @@ describe.skipIf(!FLOCK)('unit · a backup is copied over the directory while it 
 
   // The statement events come in the turn a statement ends, so the copy lands exactly there.
   test.each([
-    { what: 'the backup', file: '', after: 'checkpoint' },
+    { what: 'the backup', file: '/.', after: 'checkpoint' },
     { what: 'its control file alone', file: '/global/pg_control', after: 'checkpoint' },
     {
       what: 'its control file alone',
       file: '/global/pg_control',
       after: 'pg_control_checkpoint',
     },
-    { what: 'the backup', file: '', after: 'pg_current_wal_insert_lsn' },
+    { what: 'the backup', file: '/.', after: 'pg_current_wal_insert_lsn' },
     {
       what: 'its control file alone',
       file: '/global/pg_control',
@@ -125,19 +126,19 @@ describe.skipIf(!FLOCK)('unit · a backup is copied over the directory while it 
     async ({ file, after }) => {
       const { dataDir, backup, client } = await backedUp('closed');
       await work(client);
-      let landed = 0;
+      // Judged below, never in the subscriber: what one throws does not reach the test.
+      const landed: ReturnType<typeof cp>[] = [];
+      const to = file === '/.' ? dataDir : `${dataDir}${file}`;
       const off = subscribe('db.statement', ({ payload }) => {
-        if (landed > 0 || !payload.text.includes(after)) return;
-        landed += 1;
-        if (file === '') copyOver(backup, dataDir);
-        else Bun.spawnSync(['cp', `${backup}${file}`, `${dataDir}${file}`], { timeout: 60_000 });
+        if (landed.length > 0 || !payload.text.includes(after)) return;
+        landed.push(cp(`${backup}${file}`, to));
       });
       try {
         await client.execute(raw('checkpoint'));
       } finally {
         off();
       }
-      expect(landed).toBe(1);
+      expect(landed).toEqual([[0, '']]);
       expect(await dataDirWanted(dataDir)).toBe(true);
       await client.close();
     },

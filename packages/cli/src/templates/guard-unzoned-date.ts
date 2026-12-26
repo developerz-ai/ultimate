@@ -57,6 +57,37 @@ const ZONED_ARGS = "(currentLocale(), { timeZone: 'UTC' })";
 const WITH_IMPORT =
   "with import { currentLocale } from '@ultimat3/i18n' (in an island: the locale its page passes it) — then: x verify --only boundaries";
 
+const THEN = 'Then: x verify --only boundaries';
+
+/** Whether a call passes a second argument: a comma of its own, and something after it. */
+const passesOptions = (args: string): boolean => {
+  let depth = 0;
+  let comma = false;
+  for (const char of args) {
+    if (comma && char.trim() !== '') return true;
+    if ('([{'.includes(char)) depth += 1;
+    else if (')]}'.includes(char)) depth -= 1;
+    else if (char === ',' && depth === 0) comma = true;
+  }
+  return false;
+};
+
+/**
+ * The zone, added to what the call already passes: a call written over it would lose a locale the
+ * reader chose, or a 24-hour clock. \`undefined\` for a call that passes nothing.
+ */
+const zoneFor = (args: string, called: string, path: string): string | undefined => {
+  if (args.trim() === '') return undefined;
+  const code = passesOptions(args)
+    ? \`timeZone: 'UTC',   // into the options \${called} is passed in \${path}\`
+    : \`{ timeZone: 'UTC' }   // after the locale \${called} is passed in \${path}\`;
+  const number =
+    called === 'toLocaleString'
+      ? '. A NUMBER has no zone: new Intl.NumberFormat(…).format(n), with the arguments it has'
+      : '';
+  return \`\${code}, or the IANA zone it is meant in\${number}. \${THEN}\`;
+};
+
 export interface SourceFile {
   /** App-root-relative POSIX path, so the finding names the file an author opens. */
   readonly path: string;
@@ -118,11 +149,12 @@ export function unzonedDates(files: readonly SourceFile[]): readonly Finding[] {
         code: CODE,
         cause: \`\${file.path}:\${line} calls \${match[0].trim()}) with no timeZone — it formats in whatever zone the process happens to run in, so one row reads as two different days across two containers\`,
         fix:
-          zoned !== undefined
+          zoneFor(args, called, file.path) ??
+          (zoned !== undefined
             ? \`\${called}() has no zone option — in \${file.path} call \${zoned}\${ZONED_ARGS} instead, \${WITH_IMPORT}\`
             : bare
               ? \`in \${file.path}: a Date → pass an explicit IANA zone, toLocaleString\${ZONED_ARGS}; a NUMBER → new Intl.NumberFormat(currentLocale()).format(…) around it instead, \${WITH_IMPORT}\`
-              : \`pass an explicit IANA zone in \${file.path}: \${called}\${ZONED_ARGS}, \${WITH_IMPORT}\`,
+              : \`pass an explicit IANA zone in \${file.path}: \${called}\${ZONED_ARGS}, \${WITH_IMPORT}\`),
         at: \`\${file.path}:\${line}\`,
       });
     }

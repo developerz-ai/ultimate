@@ -323,8 +323,10 @@ A non-live query has none of these constraints — it is just a read.
 say: a column may be left out, masked (`nick: '***'`), shortened or computed, on every row or on some.
 Nothing in a `sql` tells the framework that it hands rows on as they are, so **every live query** is
 answered the same way: the change decides *that* a window moved, a read of the window says *what* is in
-it now, and what moved goes out as patches with the rows that read returned. The live screen says what
-the same read says over HTTP.
+it now, and what moved goes out as patches with the rows that read returned. Of a row that a live screen
+shows it says what the same read says over HTTP. Which rows it shows can differ in one case: under a
+`scoped()` policy the window's `.limit()` is cut before anyone's scope
+([below](#a-scoped-policy-narrows-the-read)).
 
 | A change | Reads |
 |---|---|
@@ -332,8 +334,9 @@ the same read says over HTTP.
 | takes a row out of a window that is not full | none: the patch is the row's id |
 | takes a row out of a full window | one, for the row that takes its place |
 | cannot move the window: another table, another tenant, a row its `.where()` leaves out or that sorts past the end of a full window | none |
+| moves a row to another tenant | none where the table is on `REPLICA IDENTITY FULL`; else one for each window that shows a row of that `id` |
 | arrives with others, in one tick or while a read runs | one for all of them |
-| moves many windows | one each, eight at a time per `sync` node and four per query |
+| moves many windows | one each. A `sync` node starts eight at a time and a query has four out; one that runs for over a second no longer counts among the eight |
 
 Measured with Postgres on the same machine and a window of 50 rows: a change that 1,000 open screens
 show took 9 ms, 100 such changes in one tick took one read, and a change that moved 200 windows of one
@@ -347,7 +350,7 @@ read:
 | the change is told before other sessions see its commit, as behind a synchronous standby | it waits until a read would hold the commit, one second at most; a commit seen later than that has its windows read once more. The node asks `select pg_current_snapshot()`, once for all the changes that wait |
 | another page opens the window and its read already holds a write whose change is still to come | the pages that are open are sent it too, as patches |
 | the read fails | it is made again after 0.1 s, then at most about a second apart for as long as it fails; many windows owed at once are asked for more slowly |
-| the read does not answer | it is given up after 10 s and made again. It holds one of its own query's four places, and no other query's |
+| the read does not answer | it is given up after 10 s, cancelled in the database and made again. Until then it holds one of its own query's four places, and for its first second one of the node's eight as well: eight that hang at once hold up another query's reads for that second |
 | a page moves to another `sync` node | it is sent the window whole; that node reads it only if nobody there has it open |
 
 The reads go to the primary, whatever `sql` asks for: a standby may not have the write yet.
@@ -357,7 +360,7 @@ The reads go to the primary, whatever `sql` asks for: a standby may not have the
 | give a live `sql` the index its `.where()` and `.orderBy()` ask for | it runs once a change, not once a visit |
 | put what its subscribers share in `.where()`: the room, the channel, the run | a change elsewhere then reads nothing |
 | read the database in it, not a cache | an answer cached before the change is what would be sent |
-| to take a value back from open screens, return `null` or a mask for it | a column left out of a row is not blanked where it is already shown, by a patch or by a refetch |
+| to take a value back everywhere, return `null` or a mask for it | a column a live query leaves out of a row leaves the screens that show it, unless another live query on the page still shows it. A refetch over HTTP blanks nothing it leaves out |
 
 ## A sealed column never rides on a row
 
@@ -386,7 +389,7 @@ Policy is not a subscribe-time gate that then trusts the stream.
 |---|---|
 | Subscribe | `policy` evaluated against `{ input, actor }`. Denied → `X_FORBIDDEN`, no subscription created |
 | Initial snapshot | every row filtered through the same policy |
-| The same query over HTTP, MCP, on the server or by `.page()` | every row filtered through the same policy, `As of 2026-12`: one query serves one set of rows, whichever way it is read |
+| The same query over HTTP, MCP, on the server or by `.page()` | every row filtered through the same policy, `As of 2026-12`. The rows are the same ones unless the policy is `scoped()` and the window full: a page then goes on to rows past the live window's `.limit()` |
 | Each incremental patch | re-checked per row. A row that fails is **dropped, never sent** |
 | The rule throws | on a row: that row is dropped. On more rows than it lets through, or with an error that is no row's: the subscribe is refused with it, and a screen already open keeps its rows until the rule answers again ([which errors are a row's](Policies-And-Authz#where-a-policy-is-evaluated)) |
 | Actor change (role revoked, org left) | the subscription re-evaluates; rows that no longer pass are delivered as `delete` ops |
@@ -399,7 +402,8 @@ One authz system. A live query cannot become a second door into your data — th
 
 **What a page of a live query is.** Cut from the whole read (its `.limit()` rows) after the rule was
 asked, so a page is full while admitted rows are left, `nextCursor` names a row that was served, and
-the last page says `hasMore: false`. It costs one whole read per page. A rule that decides without
+the last page says `hasMore: false`. It costs one whole read per page, and the rule is asked about the
+rows of the page. A rule that decides without
 reading `row` is asked once and costs nothing per row or per page, and its read keeps the
 `cache.scope` it declares; one that reads it is cached per actor.
 
@@ -420,7 +424,7 @@ visible ones gets a short page.
 | the rule still runs on every row returned; a row it refuses is dropped, never served | a scope wider than its rule costs rows, never leaks them (`read-scope.test.ts`) |
 | the read's cache key is the actor's, whatever `cache.scope` says | the rows are that actor's |
 | a `sql` that returns a hand-written `SqlSource`, not `from()` | `X_QUERY_SCOPE_UNCOMPOSABLE` (500) on the call — never served unscoped |
-| the shared live window a sync node reads per org | built with no scope, and each subscriber's conditions are asked of each row, then the rule: at the first snapshot, on every change (a row that leaves the scope is removed from that screen, one that enters it arrives) and after a re-auth (`As of 2026-12`). The window's `.limit()` is cut before anyone's scope, so a live screen can hold fewer rows than `.page()` answers |
+| the shared live window a sync node reads per org | built with no scope, and each subscriber's conditions are asked of each row, then the rule: at the first snapshot, on every change (a row that leaves the scope is removed from that screen, one that enters it arrives) and after a re-auth (`As of 2026-12`). The window's `.limit()` is cut before anyone's scope, so a live screen can hold fewer rows than `.page()` answers, or none; that is logged once per query, `query.policy.live_scope_after_cut`. To give each reader a full window, take the column the scope compares into the query's input and filter by it in `sql` |
 | a condition on a column the rows do not carry | `X_QUERY_COLUMN_UNSELECTED`, on the call and at subscribe |
 | a condition on a whole `money()`, an `arrayOf()` or `bytes()` column, or the order of a `json()` one | a page has the database's answer, and `X_INVARIANT_VIOLATED` for a whole money, which is two columns there. On a live query the subscriber it holds for is refused, `X_QUERY_SCOPE_UNCOMPOSABLE` at subscribe: each row is judged in memory. `is-null` and `is-not-null` are answered on both |
 | a build with `sourceFor(…, { unenforced })` | no scope: there is no admitted actor to scope by |

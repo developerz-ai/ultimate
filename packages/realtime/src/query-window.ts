@@ -364,9 +364,9 @@ function usableDeadline(declared: number | undefined): number {
 /**
  * Publishes the in-flight read, and clears it as it settles — the share is per read, not a cache.
  *
- * The deadline frees the SLOT. It cannot cancel the read — nothing here can, and pretending
- * otherwise would be a second, false promise — so the abandoned read runs to completion with
- * nobody listening, and the next caller issues its own instead of joining a corpse.
+ * The deadline frees the SLOT, so the next caller issues its own read instead of joining a corpse, and
+ * tells the read that nobody waits for it (`SnapshotArgs.signal`). A statement ends by it; a read that
+ * does not is still out, and is counted as one until it is over (`read-places.ts`).
  */
 function startRead(entry: QueryEntry, phase: LiveReadPhase): PendingRead {
   // Cleared here rather than when the read lands: the read about to be issued is the one that
@@ -392,8 +392,7 @@ function startRead(entry: QueryEntry, phase: LiveReadPhase): PendingRead {
       expired.abort(late);
     }, afterMs);
   });
-  // Raced where it runs, so a read given up gives its place back, and here, for one still in line.
-  const read = readSnapshot(entry, phase, deadline, expired.signal);
+  const read = readSnapshot(entry, phase, expired.signal);
 
   const reading: PendingRead = {
     generation: entry.generation,
@@ -430,20 +429,17 @@ function startRead(entry: QueryEntry, phase: LiveReadPhase): PendingRead {
 async function readSnapshot(
   entry: QueryEntry,
   phase: LiveReadPhase,
-  deadline: Promise<never>,
   signal: AbortSignal,
 ): Promise<SnapshotResult> {
   const { input, tenant, traceparent } = entry;
   const read = async (): Promise<SnapshotResult> =>
-    await Promise.race([
-      entry.definition.snapshot({ input, tenant, traceparent, phase }),
-      deadline,
-    ]);
+    await entry.definition.snapshot({ input, tenant, traceparent, phase, signal });
   try {
     const { places } = stateOf(entry);
     return await (places?.run(entry.definition, phase, signal, read) ?? read());
   } catch (error) {
-    entry.stale = true;
+    // Given up, it was marked then, and what was read since may have answered it.
+    if (!signal.aborted) entry.stale = true;
     throw error;
   }
 }

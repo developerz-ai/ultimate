@@ -1,6 +1,6 @@
 ### Added
 
-- `@ultimat3/cli`: `x g sign-in --password` writes the first person who can sign in, a development seed (`packages/db/seeds/sign-in.ts`), and ends with the lines still to paste, in order, down to the address and the password to type. It ended at the number of files, and every try on the page it had written was a 401, since nobody had an account. The seed refuses production; the wiki's Auth page has the seed for the first person there.
+- `@ultimat3/cli`: `x g sign-in --password` writes the first person who can sign in, a development seed (`packages/db/seeds/sign-in.ts`), and ends with the lines still to paste, in order, down to the address and the password to type; an `x dev` that was running is started again on its own port. It ended at the number of files, and every try on the page it had written was a 401, since nobody had an account. The seed refuses production; the wiki's Auth page has the seed for the first person there.
 - `@ultimat3/cli`: `x docs` answers a question about signing in: `sign-in` and `log in` are read as one word, and a question that is a command line (`x g sign-in`, `x tasks run`) is answered by the page that says to run it. The wiki has a heading for the sign-in page and one for the first user.
 
 ### Changed
@@ -15,7 +15,7 @@
 
 - `@ultimat3/cli`: the tests `x g resource`, `x g action` and `x g mutator` write stay green when you add the first `.enqueue()`: each installs a queue in memory. They failed with `X_DRIVER_UNAVAILABLE`.
 - `@ultimat3/cli`: `x routes`, `x manifest` and `x doctor` name a page that lies outside `site/` and `app/`, with the command that moves it, as `x dev` does. They said nothing. It is a warning: none of them turns red.
-- `@ultimat3/cli`: the fixes the shipped guards print for `X_UNZONED_DATE` and `X_UNDECLARED_ENV` compile as printed: `currentLocale()` with its import, and the relative import of `app.config`. Each left an undefined name.
+- `@ultimat3/cli`: the fixes the shipped guards print for `X_UNZONED_DATE` and `X_UNDECLARED_ENV` compile as printed: `currentLocale()` with its import, and the relative import of `app.config`. Each left an undefined name. For a call that passes a locale or options the fix is the zone to add to them; it named a call to write over it, and a 24-hour clock was lost.
 - `@ultimat3/ui`: `ErrorState` shows the `x` command of a fix as you can run it (`bunx x …`), like the terminal.
 - `@ultimat3/cli`: the warning `x dev` prints about its development viewer no longer says "because this app has no sign-in page yet" in an app that has one. `x upgrade` changes that sentence in your `authenticator.ts`, unless you worded it yourself.
 - `@ultimat3/cli`: `x i18n check` no longer lists keys as unused that a mounted admin or a framework component draws, and a new app has none left over.

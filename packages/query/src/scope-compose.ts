@@ -8,6 +8,7 @@ import { compoundIn, kindsOf } from './column-kinds';
 import { QueryScopeUncomposableError } from './errors';
 import type { QueryPolicy, QuerySubject, QuerySurface } from './policy-gate';
 import { queryRowAdmitted } from './policy-gate';
+import { warnScopeAfterCut } from './policy-warnings';
 import { RowTally } from './row-tally';
 import { conjuncts, filterOf, isTree } from './scope-tree';
 import type { Filter, QueryShape, SeekKey } from './shape';
@@ -108,12 +109,16 @@ export const readRelation = (name: string): ReadRelation => ({
  * composes as filters, by the filters' own check. The window is built with no subject, so this is
  * where the socket is narrowed as HTTP is. Asked per row and never kept: a scope may name the time.
  * Refused for what `assertLiveScope` refuses, and for a column the row lacks, as the composed read does.
+ *
+ * `cutAt` is the `.limit()` a read of the window was cut at. The cut comes before any scope there, so a
+ * row out of this one may stand in the place of one within it: said once per query.
  */
 export function inLiveScope(
   policy: QueryPolicy,
   subject: ScopeSubject,
   row: object,
   relation: ReadRelation,
+  cutAt?: number,
 ): boolean {
   const conditions = liveConditions(policy, subject, relation);
   assertCarries(
@@ -121,7 +126,9 @@ export function inLiveScope(
     row,
     conditions.map((condition) => condition.column),
   );
-  return matchesFilters(row, conditions, relation.kindOf);
+  const within = matchesFilters(row, conditions, relation.kindOf);
+  if (!within && cutAt !== undefined) warnScopeAfterCut(subject.query, policy, cutAt);
+  return within;
 }
 
 const liveConditions = (

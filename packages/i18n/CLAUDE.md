@@ -47,7 +47,10 @@ Imported by every package that renders a string.
   A new framework string goes into all four catalogs (`framework-locales.test.ts`).
 - **The base layer merges UNDER whatever `registerCatalog` seated, never over it**, so an app's
   override of a framework key survives every later install and the install is idempotent by
-  construction rather than by a module flag `resetCatalogs()` would go stale against.
+  construction rather than by a module flag `resetCatalogs()` would go stale against. `context.ts`
+  keeps the app's strings apart (`own`) and rebuilds a locale from its layers (`seat`): merged into
+  what stood there, a farther layer hid a nearer one that came later. A test that registers a base
+  layer puts the layers back with `holdBaseCatalogs()`; `resetCatalogs()` keeps them.
   `registerBaseCatalog` is **framework packages only** — `@ultimat3/mail` calls it for `mail.*`,
   which had the identical defect and the identical fix. It is not a second app path: everything
   installed there loses to `registerCatalog` on the same key, so the strongest thing an app could

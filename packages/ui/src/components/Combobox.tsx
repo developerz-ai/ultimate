@@ -16,7 +16,7 @@ import type { ComboboxOption } from './combobox-filter';
 import { filterOptions, nativeSuggestions } from './combobox-filter';
 import { comboboxKeys } from './combobox-keys';
 import { comboboxList } from './combobox-list';
-import { onFormReset } from './field-state';
+import { backTo, onFormReset } from './field-state';
 import { Icon } from './Icon';
 import { makeRoomForList } from './list-room';
 import { thunk } from './thunk';
@@ -116,11 +116,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
     },
   );
   // Unheard, the next attribute written brings the old text back.
-  onFormReset(
-    rt,
-    () => input,
-    () => setText(first),
-  );
+  onFormReset(rt, () => input, backTo(rt, text, setText, first));
   rt.createEffect(
     () => props.value ?? '',
     (value) => {

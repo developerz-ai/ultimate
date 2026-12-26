@@ -191,7 +191,7 @@ const recordOpen = (text: string, call: RegExpMatchArray): number | undefined =>
 
 /** \`app.config.ts\` as the file at \`path\` imports it: one level up per directory it sits in. */
 const configFrom = (path: string): string =>
-  \`\${'../'.repeat(path.split('/').length - 1)}app.config\`;
+  \`\${'../'.repeat(path.split('/').length - 1) || './'}app.config\`;
 
 /** A \`defineEnv(\` record in app source naming a key \`envSchema\` does not: invisible to \`x env\`. */
 const recordFindings = (file: SourceFile, declared: ReadonlySet<string>): readonly Finding[] => {
@@ -206,7 +206,7 @@ const recordFindings = (file: SourceFile, declared: ReadonlySet<string>): readon
       findings.push({
         code: CODE,
         cause: \`\${file.path}:\${lineOf(text, call.index)} hands defineEnv a record declaring \${name}, which envSchema in app.config.ts does not — x env check, x env example, x secrets and x deploy never ask for it\`,
-        fix: \`add \${name}: { type: 'string', description: '…' } to envSchema in app.config.ts, then in \${file.path} import { envSchema } from '\${configFrom(file.path)}' and hand defineEnv envSchema.\${name}, then: x env example\`,
+        fix: \`add \${name}: { type: 'string', description: '…' } to envSchema in app.config.ts, then in \${file.path} import { envSchema } from '\${configFrom(file.path)}' and write \${name}: envSchema.\${name} in the record, then: x env example\`,
         at: file.path,
       });
     }
@@ -269,6 +269,10 @@ unitTest('a read of an undeclared name is refused, and the fix is the declaratio
   expect(findings).toHaveLength(1);
   expect(findings[0]?.code).toBe('${CODE}');
   expect(findings[0]?.fix).toContain('SENTRY_KEY: {');
+  // The import it names is the one that file needs, at the app's own root too.
+  expect(findings[0]?.fix).toContain("from '../../../../app.config'");
+  const root = undeclaredEnv([{ path: 'seed.ts', source: 'Bun.env.SENTRY_KEY;' }], CONFIG);
+  expect(root[0]?.fix).toContain("from './app.config'");
   expect(undeclaredEnv(file("Bun.env['SENTRY_KEY'];"), CONFIG)).toHaveLength(1);
 });
 

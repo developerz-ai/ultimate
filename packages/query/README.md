@@ -278,7 +278,7 @@ forgetting the policy, and the reason is what tells the next reader which of the
 | `sealed-shape.ts` | a live read may not filter or order on a `.sealed()` column — refused at subscribe |
 | `live-collation.ts` | a live read ordered by a declared text column not `collate('C')` — refused at subscribe, `X_LIVE_ORDER_COLLATION` |
 | `scope-compose.ts` | a `scoped()` policy's predicate composed into the read before the page is cut; the rule per row, for a scoped and for a `live: true` read; `assertLiveScope` and `inLiveScope`, a live subscriber's half |
-| `policy-warnings.ts` | what a read says, once, about a policy it could not apply as written: `query.policy.row_unasked`, `.scope_unread`, `.column_unselected`, `.rule_threw` |
+| `policy-warnings.ts` | what a read says, once, about a policy it could not apply as written: `query.policy.row_unasked`, `.scope_unread`, `.column_unselected`, `.live_scope_after_cut`, `.rule_threw` |
 | `row-tally.ts` | what a rule did about the rows of one read: which error is a row's, when the read fails with it, and that a short answer is not kept |
 | `cache-lease.ts` | `ttlMs` / `negativeTtlMs` of one tier read |
 | `page-window.ts` | the rows one page serves and where the next resumes — from the rows the source read; a bounded refill past rows a rule dropped |
@@ -380,26 +380,32 @@ every projection because `@ultimat3/entity` answers it as a server-only (non-enu
   about every row, so nothing is asked again and the read keeps its declared `cache.scope`. One that
   reads it is cached per actor, as a scoped read is.
 - A page is cut from the whole read, its `.limit()` rows, after the rule: full while admitted rows are
-  left, a cursor that names a served row and counts served rows. One whole read per page.
+  left, a cursor that names a served row and counts served rows, and never more than is left of the
+  `.limit()`. One whole read per page, whose rule is asked about the rows of the page and the next one.
 - A query that is neither live nor scoped hands its rule no row, and serves what `sql` returns. A rule
   that reads `row` there is logged once per query: `query.policy.row_unasked`, with the edit.
 - `assertLiveScope(policy, { actor, query }, relation)` refuses a live subscriber whose scope is an
   `or`/`via` tree, or compares a whole money, an array or bytes, which no comparison in memory answers;
   `@ultimat3/realtime`'s gate calls it after `guardQuery`, per subscriber. A scope of other conditions
   is asked of each row of the shared window: `inLiveScope(policy, { actor, query }, row, relation)`, the
-  check `from()` runs over a filter, with `readRelation(name)` for the declared column kinds.
+  check `from()` runs over a filter, with `readRelation(name)` for the declared column kinds. That window is
+  cut at its `.limit()` before anyone's scope; handed that limit as `cutAt`, it logs a row out of scope there,
+  `query.policy.live_scope_after_cut`, once per query.
 - `queryRowAdmitted(policy, { actor, input, ctx, query, row }, surface)` is the one question about a row,
-  asked here and by the live gate. A rule that throws an error about the row did not admit it: the row is
+  asked here and by the live gate, about the object the read returned. A rule that throws an error about the row did not admit it: the row is
   left out, the others are served, and the error is reported per query, rule and code or class
   (`query.policy.rule_threw`, with the `id` of the row it is met on first), and again every ten minutes
   while it goes on, with how many `rows` were left out. Which errors those are is a closed
   list, `isAboutRow` in `row-tally.ts`; any other fails the read. So does a rule that threw on more
   rows than it let through: `RowTally`, the optional last argument, is how a caller that reads several rows
-  hears it. An answer a row was left out of is served and stored nowhere, the request memo included.
+  hears it. An answer a row was left out of is served and stored nowhere, the request memo included, and over HTTP
+  it is `no-store` with no `ETag`.
 - `commitReader()` asks the database which commits a read begun now would hold (`seen-commits.ts`): the
   change stream tells of one before other sessions see it, and a `sync` node reads because of it.
 - A rule that reads a column the rows do not carry decides on `undefined`: `query.policy.column_unselected`
-  names the query and the column once. Select it, or ask with `'hidden' in row`.
+  names the query and the column once. Select it, or ask with `'hidden' in row`. It is found by running
+  the rule once more over a stand-in, for the first row of a read it admits, refuses and throws on; what
+  it says of the stand-in decides nothing and is no `policy.decision`.
 
 ## A scoped policy narrows the read before the page is cut
 

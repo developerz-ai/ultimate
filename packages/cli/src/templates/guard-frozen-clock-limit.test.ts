@@ -135,11 +135,49 @@ describe('unit · frozen-clock-limit · what is right', () => {
     );
   });
 
+  // One name, two bindings: the last one written was taken for both.
+  test('a name is what it is bound to where it is read', () => {
+    const limit = 'expect(Date.now() - started).toBeLessThan(5);';
+    for (const inner of ['{ const started = 0; }', 'run(() => { let started; started = 0; });']) {
+      expect(found(`${inner}\n${limit}`)).toEqual(LIMIT);
+      expect(found(inner.replace('}', `${limit} }`))).toEqual([]);
+    }
+    // Bound in a block that has ended: another one of that name is not it.
+    expect(found(`{ const started = Date.now(); }\n${limit}`, '')).toEqual([]);
+    expect(found(`test('b', () => { ${limit} });`)).toEqual(LIMIT);
+    // Written, not declared, in there: the outer one moved.
+    expect(found(`{ started = performance.now(); }\n${limit}`)).toEqual([]);
+  });
+
+  test('a real clock is real in its own scope, and nowhere else in the file', () => {
+    const body = 'const t = Date.now();\nexpect(Date.now() - t).toBeLessThan(5);';
+    const real = `test('a', async () => {\nusing _real = realClock();\n${body}\nrun(() => { ${body} });\n});`;
+    const frozen = `test('b', () => {\n${body}\n});`;
+    expect(found(real, '')).toEqual([]);
+    expect(found(`${real}\n${frozen}`, '')).toEqual(['limit Date.now() - t']);
+    expect(found(`${frozen}\n${real}`, '')).toEqual(['limit Date.now() - t']);
+    // Held by the file, or by a hook: which tests it covers is not said in the text.
+    for (const held of [
+      'using _real = realClock();',
+      'beforeAll(() => { realClock(); });',
+      'beforeAll(() => { clock = realClock(); });',
+      'beforeAll(() => { restoreDeterminism(); });',
+    ]) {
+      expect(found(`${held}\n${frozen}`, '')).toEqual([]);
+    }
+  });
+
   test('a call that takes the difference, and what runs in the browser', () => {
     expect(found('expect(rows.filter(() => old(Date.now() - started))).toBeLessThan(5);')).toEqual(
       [],
     );
-    expect(found('await page.evaluate(() => Date.now() - started < 5);')).toEqual([]);
+    for (const call of ['page', 'locator.first()', '(await tab())']) {
+      expect(found(`await ${call}.evaluate(() => Date.now() - started < 5);`)).toEqual([]);
+    }
+    // A function of the test's own runs on the test's clock, whatever it is called.
+    expect(
+      found('evaluate(() => expect(Date.now() - started).toBeLessThan(5));', undefined),
+    ).toEqual(LIMIT);
   });
 
   test('text: a comment, a string, a pattern and the words of a template', () => {
@@ -147,6 +185,13 @@ describe('unit · frozen-clock-limit · what is right', () => {
     expect(found("const a = 'Date.now() - started < 5';")).toEqual([]);
     expect(found('const a = `Date.now() - started < 5`;')).toEqual([]);
     expect(found('const a = /Date.now() - started < 5/;')).toEqual([]);
+    for (const word of ['return', 'typeof', 'case', 'await', 'throw']) {
+      expect(found(`${word} /Date.now() - started < 5/;`)).toEqual([]);
+    }
+    // A name that only ends in one divides.
+    expect(
+      found('const rate = myreturn / 2;\nexpect(Date.now() - started < 5 / 1).toBe(true);'),
+    ).toEqual(LIMIT);
   });
 });
 
@@ -196,6 +241,9 @@ describe('unit · frozen-clock-limit · the scanner', () => {
       'a.',
       'Date.now() - ',
       '((Date.now()-t)',
+      '{const t = 0;',
+      '{using _ = realClock();',
+      'return /',
     ]) {
       frozenElapsed(`const t = Date.now();${piece.repeat(40_000)}`);
     }

@@ -205,10 +205,13 @@ describe.skipIf(process.platform !== 'linux')('unit · test weights · how old t
   });
 
   test('three weeks are fine, and past them the step is red with the command that measures anew', async () => {
-    expect((await asked(20)).code).toBe(0);
-    const { code, out } = await asked(23);
+    const minute = 1 / (24 * 60);
+    expect((await asked(21 - minute)).code).toBe(0);
+    // By the second, not by whole days: 21 days and 23 hours passed as 21.
+    const { code, out } = await asked(21 + minute);
     expect(code).toBe(1);
-    expect(out).toContain('::error title=Test weights are 23 days old::');
+    expect((await asked(22)).code).toBe(1);
+    expect(out).toContain('::error title=Test weights are over 21 days old::');
     expect(out).toContain('fix: gh run download <run-id> -R developerz-ai/ultimate -p');
     expect(out).toContain('bun run scripts/test-weights.ts .x/ci-run/*');
   });

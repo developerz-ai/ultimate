@@ -7,14 +7,14 @@
 // measured in Chrome 159, which of them reports a request first changes from one request to the
 // next, so a request only the others had reported when the chosen one detached would be lost.
 
-import { stringField } from '@ultimat3/core';
+import { isJsonObject, stringField } from '@ultimat3/core';
 import type { CdpConnection } from '@ultimat3/scraping/cdp';
 import { isNetworkProbe } from './cdp-network-probe';
 
 export interface NetworkLog {
-  /** Every WebSocket url, in the order they were opened. */
+  /** Every WebSocket url, in the order first reported: one target's as it opened them. */
   sockets(): readonly string[];
-  /** Every request, `METHOD url`, in the order they were sent. */
+  /** Every request, `METHOD url`, in the order first reported: one target's as it sent them. */
   requests(): readonly string[];
 }
 
@@ -24,9 +24,22 @@ interface Watcher {
   readonly owed: Map<string, number>;
 }
 
+/**
+ * Which hop of a redirect a report is of, `''` for none. A hop back to the same address has the id
+ * and the line of the one before it, and the time its redirect was answered: measured in Chrome 159,
+ * that time is one per hop, and the same from every session.
+ */
+const hopOf = (params: Readonly<Record<string, unknown>>): string => {
+  const redirect = params['redirectResponse'];
+  if (!isJsonObject(redirect)) return '';
+  const at = redirect['responseTime'];
+  return `redirected ${typeof at === 'number' ? String(at) : ''} `;
+};
+
 /** Listens from the call on: made before the first target attaches, it knows every session. */
 export function networkLog(connection: CdpConnection): NetworkLog {
-  const watchers = new Map<string, Watcher>(); // sessionId → what it watches
+  const watchers = new Map<string, Watcher>(); // by session id
+  const byTarget = new Map<string, Set<Watcher>>();
   const sockets: string[] = [];
   const requests: string[] = [];
 
@@ -40,9 +53,8 @@ export function networkLog(connection: CdpConnection): NetworkLog {
       else own.owed.set(report, copies - 1);
       return false;
     }
-    for (const other of watchers.values()) {
-      if (other === own || other.targetId !== own.targetId) continue;
-      other.owed.set(report, (other.owed.get(report) ?? 0) + 1);
+    for (const other of byTarget.get(own.targetId) ?? []) {
+      if (other !== own) other.owed.set(report, (other.owed.get(report) ?? 0) + 1);
     }
     return true;
   };
@@ -51,12 +63,19 @@ export function networkLog(connection: CdpConnection): NetworkLog {
     const session = stringField(params, 'sessionId');
     const targetId = stringField(params['targetInfo'], 'targetId');
     if (session === undefined || targetId === undefined) return;
-    watchers.set(session, { targetId, owed: new Map() });
+    const watcher: Watcher = { targetId, owed: new Map() };
+    watchers.set(session, watcher);
+    byTarget.set(targetId, (byTarget.get(targetId) ?? new Set()).add(watcher));
   });
   // What it still owed goes with it. What it reported stays owed by the others.
   connection.on('Target.detachedFromTarget', (params) => {
     const session = stringField(params, 'sessionId');
-    if (session !== undefined) watchers.delete(session);
+    const watcher = session === undefined ? undefined : watchers.get(session);
+    if (session === undefined || watcher === undefined) return;
+    watchers.delete(session);
+    const left = byTarget.get(watcher.targetId);
+    left?.delete(watcher);
+    if (left?.size === 0) byTarget.delete(watcher.targetId);
   });
   connection.on('Network.webSocketCreated', (params, session) => {
     const url = stringField(params, 'url') ?? '';
@@ -67,8 +86,9 @@ export function networkLog(connection: CdpConnection): NetworkLog {
     // The switch's own proof, not the app's traffic: a test that counts requests never sees it.
     if (isNetworkProbe(url)) return;
     const line = `${stringField(params['request'], 'method') ?? '?'} ${url}`;
-    // The line beside the id: a redirect keeps its id over every hop, and each hop is a request.
-    if (isNew(session, `${stringField(params, 'requestId') ?? ''} ${line}`)) requests.push(line);
+    // The hop and the line beside the id: a redirect keeps its id, and each hop is a request.
+    const report = `${stringField(params, 'requestId') ?? ''} ${hopOf(params)}${line}`;
+    if (isNew(session, report)) requests.push(line);
   });
 
   return { sockets: () => [...sockets], requests: () => [...requests] };

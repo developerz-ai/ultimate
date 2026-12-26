@@ -9,7 +9,7 @@ import { report } from './log';
 import { insideRoot, toPosix } from './posix-path';
 import { repoRoot } from './run';
 import { ScriptError } from './script-error';
-import type { ScriptUsage } from './script-usage';
+import type { FlagKind, ScriptUsage } from './script-usage';
 import { headerSentence, headerText, INERT, misuseOf, spelledFlags, usageOf } from './script-usage';
 
 export interface ScriptArgs {
@@ -137,23 +137,39 @@ export const refuseValue = (argv: readonly string[], name: string, value: string
     ),
   );
 
-/** One flag with two values: a map keeps the last, and `--only a --only b` ran `b` alone. */
-export interface GivenTwice {
-  readonly name: string;
-  readonly first: string;
-  readonly last: string | boolean;
+/** One time a flag was typed: where, over how many words, and with what. */
+export interface Given {
+  readonly at: number;
+  readonly words: 1 | 2;
+  readonly value: string | boolean;
 }
 
-/** Refused, with the first one cut from the command: the run it would have been anyway, said. */
-function refuseTwice(argv: readonly string[], { name, first, last }: GivenTwice): never {
-  const glued = argv.indexOf(`--${name}=${first}`);
-  const at = glued === -1 ? argv.indexOf(`--${name}`) : glued;
-  const words = argv.filter((_, index) => index !== at && (glued !== -1 || index !== at + 1));
+/**
+ * One flag with several values: a map keeps the last, and `--only a --only b` ran `b` alone. The
+ * command handed back keeps one of them, cut by place and never by spelling: the last, or for a flag
+ * that means nothing bare the last with a value.
+ */
+function refuseRepeated(
+  argv: readonly string[],
+  name: string,
+  all: readonly Given[],
+  kind: FlagKind | undefined,
+): never {
+  const valued = all.findLast((one) => typeof one.value === 'string');
+  const keep = (kind === 'value' ? valued : undefined) ?? all.at(-1);
+  const cut = new Set(
+    all.filter((one) => one !== keep).flatMap(({ at, words }) => [at, at + words - 1]),
+  );
+  const values = all.map(({ value }) => (typeof value === 'string' ? shownValue(value) : 'bare'));
+  const times = all.length === 2 ? 'twice' : `${String(all.length)} times`;
   return refuse(
     argv,
     badFlag(
-      `--${shownValue(name)} was given twice (${shownValue(first)}, then ${shownValue(String(last))}), and only the last one would count`,
-      commandOf(words, '--help'),
+      `--${shownValue(name)} was given ${times} (${values.join(', then ')}), and only the last one would count`,
+      commandOf(
+        argv.filter((_, index) => !cut.has(index)),
+        '--help',
+      ),
     ),
   );
 }
@@ -209,7 +225,7 @@ const declared = (known: KnownFlags): ScriptUsage['flags'] =>
 export function judgeArgv(
   args: ScriptArgs,
   known: KnownFlags | undefined,
-  twice?: GivenTwice,
+  given: ReadonlyMap<string, readonly Given[]>,
 ): void {
   const { argv, flags, positionals } = args;
   if (positionals.length === 0 && [...flags.keys()].every((name) => name === 'json')) return;
@@ -225,8 +241,16 @@ export function judgeArgv(
   if (source !== undefined && help) reportHelp(source, usage, args.json);
   const unknown = unknownFlags(flags.keys(), known?.names ?? []);
   if (known?.refuse !== undefined && unknown.length > 0) refuse(argv, known.refuse(unknown, flags));
-  if (twice !== undefined && !usage.raw) refuseTwice(argv, twice);
-  const misuse = misuseOf(usage, args);
+  for (const [name, all] of given) {
+    if (usage.raw || new Set(all.map((one) => one.value)).size < 2) continue;
+    // A switch given a value is its reader's to refuse: that fix says ON or OFF.
+    const kind = usage.flags.find((flag) => flag.name === name)?.kind;
+    if (kind !== 'boolean' || all.at(-1)?.value === true) refuseRepeated(argv, name, all, kind);
+  }
+  // Bare once is bare, whatever the map kept after it.
+  const bare = [...given].filter(([, all]) => all.some((one) => one.value === true));
+  const judged = new Map([...flags, ...bare.map(([name]) => [name, true] as const)]);
+  const misuse = misuseOf(usage, { flags: judged, positionals });
   if (misuse === undefined) return;
   const { from, to } = misuse.rename ?? { from: '', to: '' };
   const renamed = argv.map((word) =>

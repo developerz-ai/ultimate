@@ -71,7 +71,7 @@ export type StoppedFacts = {
   readonly fileOutcomes?: readonly FileOutcome[];
   /** `fileOutcomes` added up. */
   readonly fileCounts?: FileCounts;
-  /** The file with everything the step printed, relative to its root. */
+  /** The file with what the step printed, relative to its root: the middle of it only up to a size. */
   readonly outputFile?: string;
 };
 
@@ -92,7 +92,7 @@ export const stoppedClause = ({ files, output }: StoppedReport): string => {
     output === undefined
       ? ''
       : 'path' in output
-        ? `; everything it printed: ${output.path}`
+        ? `; ${output.clipped === true ? 'the start and the end of what' : 'everything'} it printed: ${output.path}`
         : `; what it printed could not be kept under ${STOPPED_OUTPUT_DIR}: ${output.notKept}`;
   return `${files === undefined ? '' : progressClause(files)}${kept}`;
 };

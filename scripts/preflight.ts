@@ -14,6 +14,8 @@
 
 // why: Bun.file answers for files alone, and a path may name a directory.
 import { existsSync } from 'node:fs';
+// why: Bun ships no path primitive, and `packages/./cli` is `packages/cli`.
+import { posix } from 'node:path';
 import { renderFixShellArg } from '../packages/core/src/error-render';
 import { trimTrailingSlashes } from '../packages/core/src/trailing-slashes';
 import { parseScriptArgs } from './lib/args';
@@ -72,15 +74,13 @@ const refused = (base: string | undefined, finding: Finding): Preflight => ({
 });
 
 /**
- * A path as the diff spells it: `./packages/cli/` and `/repo/packages/cli` are `packages/cli`, and
- * the root itself, `.` or in full, is `''`.
+ * A path as the diff spells it: `./packages/cli/`, `packages/./cli` and `/repo/packages/cli` are
+ * `packages/cli`, and the root itself, `.` or in full, is `''`. One outside the root keeps its `..`.
  */
-const asChanged = (root: string, path: string): string =>
-  trimTrailingSlashes(
-    (insideRoot(root, `${toPosix(path)}/`) ?? toPosix(path))
-      .replace(/^(?:\.\/)+/, '')
-      .replace(/^\.$/, ''),
-  );
+const asChanged = (root: string, path: string): string => {
+  const plain = posix.normalize(`${toPosix(path)}/`);
+  return trimTrailingSlashes((insideRoot(root, plain) ?? plain).replace(/^\.\/$/, ''));
+};
 
 const under = (path: string, prefix: string): boolean =>
   prefix === '' || path === prefix || path.startsWith(`${prefix}/`);
@@ -102,7 +102,9 @@ export async function preflight(
   const whole = await changedSinceBase(root);
   const named = scope.map((path) => asChanged(root, path));
   const unchanged = named.filter((prefix) => !whole.changed.some((path) => under(path, prefix)));
-  const nowhere = unchanged.filter((path) => !existsSync(`${root}/${path}`));
+  const nowhere = unchanged.filter(
+    (path) => path.split('/')[0] === '..' || !existsSync(`${root}/${path}`),
+  );
   if (whole.base !== undefined && nowhere.length > 0) {
     return refused(whole.base, {
       code: 'X_CLI_BAD_FLAG',

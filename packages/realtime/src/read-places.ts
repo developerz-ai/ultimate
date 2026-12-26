@@ -19,11 +19,59 @@ export const REREAD_WIDTH = 8;
  */
 export const QUERY_READ_WIDTH = 4;
 
+/**
+ * Reads one query may have out beside those, given up at their deadline and not over yet: one lost with
+ * its connection is made again on another, and a database that answers none is not asked for ever.
+ */
+export const GIVEN_UP_WIDTH = 2;
+
 /** Past this a read is slow, and holds a place of its own query alone. */
 const SLOW_READ_MS = 1_000;
 
 /** No bound on who waits: a window waits with one read, and its deadline takes it out of the line. */
 const maxQueued = Number.MAX_SAFE_INTEGER;
+
+interface QueryPlaces {
+  readonly places: FlightGate;
+  /** Reads out that hold no place any more. */
+  givenUp: number;
+  /** Those given up that keep theirs, as too many were: each lets go once one of the others is over. */
+  readonly kept: Set<() => void>;
+}
+
+/** Until `reading` settled, or was given up while few enough of its query's are. */
+function overOrGivenUp(
+  mine: QueryPlaces,
+  reading: Promise<unknown>,
+  signal: AbortSignal,
+): Promise<void> {
+  return new Promise((resolve) => {
+    let placeless = false;
+    const letGo = (): void => {
+      placeless = true;
+      mine.givenUp += 1;
+      resolve();
+    };
+    const giveUp = (): void => {
+      if (mine.givenUp < GIVEN_UP_WIDTH) letGo();
+      else mine.kept.add(letGo);
+    };
+    const over = (): void => {
+      signal.removeEventListener('abort', giveUp);
+      mine.kept.delete(letGo);
+      resolve();
+      if (!placeless) return;
+      mine.givenUp -= 1;
+      const [next] = mine.kept;
+      if (next === undefined) return;
+      mine.kept.delete(next);
+      next();
+    };
+    reading.then(over, over);
+    if (signal.aborted) giveUp();
+    else signal.addEventListener('abort', giveUp, { once: true });
+  });
+}
 
 export class ReadPlaces {
   readonly #node = flightGate(
@@ -31,7 +79,7 @@ export class ReadPlaces {
     { subject: 'live window reads' },
   );
   /** By definition, which is one object per query and node. */
-  readonly #queries = new WeakMap<object, FlightGate>();
+  readonly #queries = new WeakMap<object, QueryPlaces>();
   readonly #schedule: Scheduler;
 
   constructor(schedule: Scheduler) {
@@ -40,35 +88,46 @@ export class ReadPlaces {
 
   /**
    * `read` in a place of its query's, and in one of the node's unless a subscriber asked: that one is
-   * charged for its read, and waits for nobody else's change. `signal` leaves the line.
+   * charged for its read, and waits for nobody else's change. `signal` leaves the line, and gives a read
+   * up that runs: it keeps its place then until it is over, but for `GIVEN_UP_WIDTH` of them.
    */
-  run<T>(
+  async run<T>(
     query: object,
     phase: LiveReadPhase,
     signal: AbortSignal,
     read: () => Promise<T>,
   ): Promise<T> {
-    return this.#placesOf(query).run(async () => {
-      if (phase === 'snapshot') return await read();
-      const begun = await this.#node.run(async () => {
-        const reading = read();
-        await this.#answeredOrSlow(reading);
-        // Wrapped: a promise handed back is awaited, and the place is given back before it answers.
-        return { reading };
-      }, signal);
-      return await begun.reading;
+    const mine = this.#placesOf(query);
+    // Wrapped: a promise handed on is awaited, and each place is given back at a moment of its own.
+    const begun = Promise.withResolvers<{ readonly reading: Promise<T> }>();
+    const placed = mine.places.run(async () => {
+      const begin = async () => ({ reading: read() });
+      const { reading } =
+        phase === 'snapshot'
+          ? await begin()
+          : await this.#node.run(async () => {
+              const first = await begin();
+              await this.#answeredOrSlow(first.reading);
+              return first;
+            }, signal);
+      begun.resolve({ reading });
+      await overOrGivenUp(mine, reading, signal);
     }, signal);
+    placed.catch(begun.reject);
+    const { reading } = await begun.promise;
+    return await reading;
   }
 
-  #placesOf(query: object): FlightGate {
+  #placesOf(query: object): QueryPlaces {
     const held = this.#queries.get(query);
     if (held !== undefined) return held;
     const places = flightGate(
       { maxConcurrent: QUERY_READ_WIDTH, maxQueued },
       { subject: 'reads of one live query' },
     );
-    this.#queries.set(query, places);
-    return places;
+    const mine: QueryPlaces = { places, givenUp: 0, kept: new Set() };
+    this.#queries.set(query, mine);
+    return mine;
   }
 
   #answeredOrSlow(reading: Promise<unknown>): Promise<void> {

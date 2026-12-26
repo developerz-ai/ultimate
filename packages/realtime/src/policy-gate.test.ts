@@ -58,7 +58,7 @@ describe('visibleWithPolicy', () => {
 
     await expect(visible({ actor: null, row, input })).resolves.toBe(true);
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.row).toEqual(row);
+    expect(seen[0]?.row).toBe(row);
     expect(seen[0]?.input).toEqual(input);
   });
 

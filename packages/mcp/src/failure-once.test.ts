@@ -199,17 +199,35 @@ describe('a tool that fails once', () => {
     expect(mcpThrown(await inRequest(() => asked(declined)))).toBeUndefined();
   });
 
-  test('a catalog that cannot be resolved is raised as itself, by tools/list and tools/call', async () => {
+  // `tools/list` wrote a log line and told the monitor nothing: a route that raised it was the
+  // first to report it, as a failure of its own.
+  test('a catalog that cannot be resolved is one event of the server’s, by either method', async () => {
     const catalog = raising(new TypeError(INTERNAL));
     const { server } = defineAppMcp({ include: 'exposed', catalog });
     for (const method of ['tools/list', 'tools/call']) {
       const body = { ...callOf('any'), method };
+      monitor.reset();
       const failed = mcpThrown(await inRequest(() => ask(server, body)));
       expect(failed?.error).toMatchObject({ code: 'X_MCP_CATALOG_UNRESOLVED' });
+      expect(operations()).toEqual([`mcp ${method}`]);
+      expect(monitor.events[0]?.scope.actorId).toBe('a1');
       monitor.reset();
       await get(async () => answerOrRaise(await ask(server, body)));
-      expect(monitor.events).toHaveLength(1);
+      expect(operations()).toEqual([`mcp ${method}`]);
     }
+  });
+
+  test('a catalog cut short by the caller who hung up is nobody’s failure', async () => {
+    const gone = new AbortController();
+    const catalog = async () => {
+      gone.abort();
+      return raising(new DOMException('The connection was closed.', 'AbortError'))();
+    };
+    const { server } = defineAppMcp({ include: 'exposed', catalog });
+    await runWithContext(ctxOf({ requestId: 'req-1', signal: gone.signal }), () =>
+      ask(server, { ...callOf('any'), method: 'tools/list' }),
+    );
+    expect(operations()).toEqual([]);
   });
 
   test('declared by an app, whose handler throws under its own policy', async () => {
@@ -231,6 +249,25 @@ describe('a tool that fails once', () => {
     );
     expect(operations()).toEqual([OVER_MCP]);
     expect(monitor.events[0]?.error).toBe(thrown);
+  });
+
+  test('arguments the schema refuses are no throw; a caller refused before they are judged is one', async () => {
+    definePermissions(['report:export']);
+    const { server } = defineAppMcp({
+      tools: {
+        export: {
+          description: 'Writes a report.',
+          input: t.object({ id: t.string }),
+          policy: 'report:export',
+          handle: () => ({ ok: true }),
+        },
+      },
+    });
+    const allowed = agentActor({ id: 'a1', orgId: 'o1', permissions: ['report:export'] });
+    const refusedFor = async (actor: McpCaller['actor']) =>
+      mcpThrown(await inRequest(() => server.handle(callOf('export'), { ...caller, actor })));
+    expect(await refusedFor(allowed)).toBeUndefined();
+    expect((await refusedFor(caller.actor))?.error).toMatchObject({ code: 'X_FORBIDDEN' });
   });
 });
 

@@ -198,7 +198,7 @@ reappearing there is a failing test.
 |---|---|
 | `policy.ts` | `can`/`canActor`/`allow`/`deny`/`and`/`or`/`not` + decision recording, and `policyPermissions` |
 | `non-answer.ts` | the denial of a predicate that answered nothing: marked, and warned about once per rule |
-| `scope.ts` | `scoped(policy, scope)` / `policyScope` — the rule's SQL projection: a `ScopeNode` tree (condition, `or`, `and`, `via`) in entity's `PredicateNode` shape restated structurally (same tier), frozen at every depth. Not tenancy. `and()` joins its clauses' (`conjoined`), `or`/`not` carry none and `policyScope` warns once per rule (`policy.scope_discarded`; refusing it is a major's) |
+| `scope.ts` | `scoped(policy, scope)` / `policyScope` — the rule's SQL projection: a `ScopeNode` tree (condition, `or`, `and`, `via`) in entity's `PredicateNode` shape restated structurally (same tier), frozen at every depth. Not tenancy. `and()` joins its clauses' (`conjoined`), `or`/`not` carry none and `policyScope` warns once per such clause (`policy.scope_discarded`; refusing it is a major's) |
 | `scope-fix.ts` | `scopedFix(rule)`: the `scoped(…)` line a warning prints, with `[]` for whoever a clause admits to every row by its permission (`markGrant`) |
 | `policy-anonymous.ts` | `admitsAnonymous` — the one question a SURFACE asks of a built tree, apart from the file that builds them |
 | `evaluate.ts` | the single entry point; builds the trace, emits the one decision event. `evaluateEach` is it once per row — no batch shortcut |

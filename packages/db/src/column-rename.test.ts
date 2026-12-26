@@ -423,6 +423,34 @@ describe('unit · the older refusals beside it', () => {
     expect(drop(tableOf('posts', [textColumn('title')]))).not.toContain('.nullable()');
   });
 
+  test('a key column keeps its type and leaves the key before it is optional', () => {
+    const keyed = (key: string): EntityDescriptionLike => ({
+      ...tableOf('posts', [uuidColumn('legacy_id')]),
+      primaryKey: [key],
+    });
+    const { cause, fix = '' } = refused({
+      before: [keyed('legacy_id')],
+      after: [posts()],
+      name: 'x',
+    });
+    expect(cause).toContain('it is in the primary key');
+    expect(fix).not.toContain('text()');
+    const steps = [
+      '.primaryKey()',
+      'the uuid column it was',
+      '.nullable()',
+      "retired: ['legacy_id']",
+    ];
+    const at = steps.map((step) => fix.indexOf(step));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    // The same path from the refusal of `retired`, which prints no type of its own either.
+    const retiring = { ...posts(), retired: ['legacy_id'] };
+    expect(refused({ before: [keyed('legacy_id')], after: [retiring], name: 'x' }).fix).toStartWith(
+      '.primaryKey()',
+    );
+  });
+
   test('a rename written by hand is not answered with a drop', () => {
     const judged = (sql: string): string => {
       const [first] = rollingUnsafeStatements(sql);

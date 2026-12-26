@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { StepExpiry } from './verify-deadline';
-import { stepTimeoutFinding } from './verify-stalled';
+import { stalledOutput, stepTimeoutFinding } from './verify-stalled';
 import { stepStalledFinding } from './verify-stalled-idle';
 import { redactedArgv, redactedText, shownCommandLine } from './verify-stalled-redact';
 
@@ -112,6 +112,30 @@ describe('unit · a stopped step’s finding repeats no credential', () => {
       'x verify',
     );
     expect(JSON.stringify(finding)).not.toContain('argv-secret-1');
+  });
+
+  test('its output: a credential the shown tail would have started in', () => {
+    const body = Array.from({ length: 2_000 }, (_, at) => `body-${String(at)}`);
+    const quoted = `PRIVATE_KEY="${body.join('\n')}"\nthe end`;
+    // A word of 17,000 characters, of which only the last could be in the shown tail.
+    const word = `API_KEY=${body.join('-')}\nthe end`;
+    for (const output of [quoted, word]) {
+      expect(output.length).toBeGreaterThan(16_000);
+      const shown = stalledOutput({ killed: [], inFlight: [{ command: ['bun', 'x.ts'], output }] });
+      expect(shown).not.toContain('body-');
+      expect(shown).toEndWith('\nthe end');
+    }
+  });
+
+  test('its last line, when the kept end of the output began in the middle of a credential', () => {
+    const secret = Array.from({ length: 600 }, (_, at) => `part${String(at)}`).join('-');
+    const lastLine = `API_KEY=${secret} refused`.slice(-2_048);
+    const inFlight = [{ command: ['bun', 'x.ts'], output: `dial\nAPI_KEY=${secret} refused\n` }];
+    const stall = { idleMs: 1_000, quietMs: 1_200, lastLine };
+    const { cause, meta } = stepStalledFinding('unit', stall, { killed: [], inFlight }, 'x verify');
+    expect(JSON.stringify([cause, meta])).not.toContain('part');
+    expect(cause).toContain('the last line printed was "[');
+    expect(cause).toContain(' refused"');
   });
 
   test('the stuck file is one rooted argv word, the same rule as the timeout’s', () => {

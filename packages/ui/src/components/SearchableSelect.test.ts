@@ -279,6 +279,40 @@ describe('SearchableSelect under a real Solid runtime', () => {
     view.dispose();
   });
 
+  test('a reset somebody cancelled keeps the pick, and tells the caller so', async () => {
+    const seen: unknown[] = [];
+    const [value, setValue] = solid.createSignal('Europe/Berlin');
+    const view = await mount({
+      name: 'tz',
+      options: ZONES,
+      get value() {
+        return value();
+      },
+      onChange: (next: string) => {
+        seen.push(next);
+        setValue(next);
+      },
+    });
+    await Promise.resolve();
+    act(view.combobox(), 'onInput', { currentTarget: { value: 'york' } });
+    act(view.combobox(), 'onKeyDown', keydown('Enter'));
+    seen.length = 0;
+    view.form.dispatch('reset', { defaultPrevented: true });
+    solid.flush();
+    expect([posted(view.nodes()), seen]).toEqual([[['tz', 'America/New_York']], []]);
+
+    // Cancelled by a listener that comes after this one: the pick is given back.
+    const event = { defaultPrevented: false };
+    view.form.dispatch('reset', event);
+    solid.flush();
+    event.defaultPrevented = true;
+    await new Promise((done) => setTimeout(done, 0));
+    solid.flush();
+    expect(posted(view.nodes())).toEqual([['tz', 'America/New_York']]);
+    expect(seen.at(-1)).toBe('America/New_York');
+    view.dispose();
+  });
+
   test('required with nothing chosen refuses the submit, however much was typed', async () => {
     const view = await mount({ name: 'tz', options: ZONES, required: true });
     await Promise.resolve();

@@ -27,6 +27,6 @@ export async function keptWords(input: {
   });
   if (kept === undefined) return '';
   return 'path' in kept
-    ? `; everything it printed: ${kept.path}`
+    ? `; ${kept.clipped === true ? 'the start and the end of what' : 'everything'} it printed: ${kept.path}`
     : `; what it printed could not be kept: ${kept.notKept}`;
 }

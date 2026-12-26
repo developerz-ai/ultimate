@@ -369,7 +369,7 @@ Solid signal patch — fine-grained, no re-render of the list
 | WAL decode | `replicator` (1 per DB) | ordered by LSN, at-least-once. A stream that ends is restarted by the same process from the last LSN it published, on a jittered backoff; `replicator.running` is `false` until it is back |
 | fanout | NATS | subject = table + tenant (`x.change.<table>.<org>`, under the app's own prefix); no per-socket state on the bus |
 | matcher | `sync` | a change to a table no open window reads costs one lookup |
-| read | `sync` | one per window that moved, however many sockets show it, eight at once per node and four per query, made once it would hold the change's commit; none for a row that leaves a window that is not full (`As of 2026-12`) |
+| read | `sync` | one per window that moved, however many sockets show it. It waits until it would hold the change's commit, one second at most, and is made once more when a commit is visible only later. A node starts eight at a time and a query has four out; none for a row that leaves a window that is not full (`As of 2026-12`) |
 | socket | `sync` (stateless, no sticky sessions) | client re-subscribes anywhere; scales on connection count |
 | authz | `policy` on the `query` | evaluated at subscribe **and** re-checked on row delivery — a row that fails the policy is dropped, never sent |
 
@@ -752,7 +752,7 @@ A dead TCP connection that was never closed fires no `close` event. Only the cli
 
 | # | Mitigation | Detail |
 |---|---|---|
-| 1 | **Prototype before locking topology** | the reconnect benchmark: 50k sockets, forced `sync` restart, recovery time and DB load. **Measured `As of 2026-08`** — the numbers are below, and both results are committed |
+| 1 | **Prototype before locking topology** | the reconnect benchmark: 50k sockets, forced `sync` restart and recovery time. **Measured `As of 2026-08`** — the numbers are below, and both results are committed |
 | 2 | **Bounded per-query change buffer** | each `sync` node keeps a ring of recent patches per query hash. Reconnect to the same node within the window = delta replay from the buffer, zero DB work |
 | 3 | **Snapshot fallback, not WAL replay** | outside the window the client gets a fresh snapshot at a current LSN. Cost is one bounded query, never history traversal |
 | 4 | **Jittered reconnect-with-backoff, server-directed** | draining `sync` nodes send a `reconnect` frame with a per-client delay so clients redistribute instead of stampeding. the page socket arms **one** timer per closed socket: the node's assigned delay when there is one, otherwise `browserBackoff`, which is base 500 ms, factor 2, `equal` jitter, **capped at 4 s** (`BROWSER_RECONNECT_MAX_MS`, `thundering-herd.ts`). It was the server-side `defaultBackoff`'s 30 s until 21.0.0: after a deploy that left the returning node, and its `update-available`, unreached for 27 s. `equal` keeps a floor, so a SIGKILLed node's herd redials across a 2–4 s window rather than at once, and the `AcceptBudget` sheds the excess before any query runs. `useConnection().reconnectAt` renders the wait. The committed benchmark runs predate the cap |
@@ -796,7 +796,7 @@ Per client, the **first channel patch received on the reconnected socket**: reco
 | Time to first patch, p90 | **105.5s** |
 | Time to first patch, p99 | 127.8s |
 | Time to first patch, max | **145.7s** |
-| Connect attempts shed before any query path | **156,851** — the DB-load proxy: none of them reached a query or snapshot |
+| Connect attempts shed at the door | **156,851**. DB load was not measured: the bench server has no database and no live query |
 | New server accepting | 2.3s after the kill |
 
 **The timings are unchanged and still stand.** Only the name was wrong: this metric was published as "time-to-consistent" until 2026-08, and it never measured consistency. The harness recorded each client's last-seen sequence number and read it nowhere, so a patch the node dropped was invisible to it by construction. Nothing here is retracted — a number that timed reachability is now called reachability.
@@ -812,7 +812,7 @@ Every client counts **observed sequence gaps** in the probe stream it received, 
 | Observed sequence gaps | **0** — 0 gap events, 0 missing frames, 0 duplicates, 0 publisher rewinds, 0 malformed |
 | Clients that observed a gap | **0 / 10,000** |
 | Time to first patch, p50 / p90 / max | 10.9s / 22.3s / 43.5s |
-| Connect attempts shed before any query path | 33,424 |
+| Connect attempts shed at the door | 33,424 |
 
 **Zero observed gaps is a lower bound on loss, not a proof of zero loss.** The counter can only see a hole with a received frame on each side of it, so three losses are invisible to it by construction:
 

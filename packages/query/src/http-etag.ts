@@ -26,7 +26,8 @@ function etagOf(authority: string, target: string, body: ArrayBuffer): string {
 /**
  * The answer with its validator, or the bodiless 304 when the caller already holds it. Called with
  * the response `runQuery` produced, so the policy and the rate limit have already run: a 304 is
- * still a read of that person's rows. Only a 200 carries one — a refusal is never revalidated.
+ * still a read of that person's rows. Only a 200 carries one — a refusal is never revalidated, and an
+ * answer a row was left out of (`row-tally.ts`) is not handed here: no store keeps that one.
  */
 export async function withValidator(
   request: UltimateRequest,

@@ -8,7 +8,7 @@ import type { ErrorAudience } from '@ultimat3/core';
 import { fixFor, isJsonObject, logger, spellFix, stringField } from '@ultimat3/core';
 import type { McpCatalogNameSource } from './catalog-errors';
 import { McpCatalogToolDuplicateError, McpCatalogUnresolvedError } from './catalog-errors';
-import { answerFor } from './failure-report';
+import { answerFor, callerLeft, reportServerFault } from './failure-report';
 import { asFrameworkError, forAudience } from './framework-error';
 import type { McpSplitOptions } from './meta-split-options';
 import type { McpResourceGroups, McpSurfaceOption } from './meta-surface';
@@ -81,13 +81,19 @@ export async function viewOf(
 
 /**
  * `tools/list` when the catalog cannot be served: one `-32603` with `{ code, cause, fix }` attached
- * — a 5xx, so a `'caller'` audience reads the hidden cause. `tools/call` renders it as a result.
+ * — a 5xx, so a `'caller'` audience reads the hidden cause. `tools/call` renders it as a result, and
+ * its audit reports it; a list has no audit line, so it is reported here.
  */
 export function catalogRefusal(
   id: JsonRpcId,
   error: McpCatalogToolDuplicateError | McpCatalogUnresolvedError,
   audience: ErrorAudience,
+  caller: McpCaller,
 ): JsonRpcResponse {
+  // The resolver's own throw is asked: the wrapper's code would hide that the caller hung up.
+  if (!callerLeft(error.sourceError)) {
+    reportServerFault({ error }, { method: 'tools/list', caller, code: error.code, subject: {} });
+  }
   // Always framework-shaped — these are our own classes; the fallback only satisfies the type.
   const shown = forAudience(
     asFrameworkError(error) ?? {
@@ -105,7 +111,7 @@ export function catalogRefusal(
     fix,
     ...(shown.docs === undefined ? {} : { docs: shown.docs }),
   });
-  return answerFor(told, error, { named: true });
+  return answerFor(told, error);
 }
 
 export interface CatalogBoot {

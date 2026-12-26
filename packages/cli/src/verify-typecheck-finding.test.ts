@@ -14,6 +14,9 @@ const NO_POLICY = `apps/web/app/post/actions/no-policy.ts(3,32): error TS2769: N
 const NO_KEY = `apps/web/app/post/missing-key.ts(3,45): error TS2345: Argument of type '"app.post.nope"' is not assignable to parameter of type '"admin.posts.field.archivedAt" | "admin.posts.field.createdAt" | ... 71 more ... | "site.home.title"'.
 `;
 
+/** The file that error is in: the key opens at the third line's 45th column, as tsc counts it. */
+const KEY_FILE = `import { t } from './t';\n\n${'export const title = () => t('.padStart(44)}'app.post.nope');\n`;
+
 describe('unit · the finding of a red typecheck', () => {
   test('counts the errors and quotes the first, from its last line where the first says nothing', () => {
     const { cause, fix } = typecheckFinding(`${NO_POLICY}${NO_KEY}`);
@@ -37,11 +40,30 @@ describe('unit · the finding of a red typecheck', () => {
   });
 
   test('a t() key no catalog has names the command that says which file lacks it', () => {
-    const { cause, fix } = typecheckFinding(NO_KEY);
+    const { cause, fix } = typecheckFinding(NO_KEY, false, () => KEY_FILE);
     expect(cause).toContain('"app.post.nope"');
     expect(fix).toStartWith('x i18n check   # ');
     expect(fix).toContain('apps/web/app/post/missing-key.ts:3');
     expect(fix).toEndWith('then: x verify --only typecheck');
+  });
+
+  // `db.primary` for `db.replica` is refused in the very words a missing key is. Only the call says
+  // which it was, so it is read where the compiler points.
+  test('a dotted word refused by any other function stays an edit at its place', () => {
+    const at = (source: string, line: number, column: number): string =>
+      typecheckFinding(
+        `a.ts(${String(line)},${String(column)}): error TS2345: Argument of type '"posts.raed"' is not assignable to parameter of type '"posts.read" | "posts.write"'.`,
+        false,
+        () => source,
+      ).fix;
+    for (const call of ["can('posts.raed')", "at('posts.raed')", "format('posts.raed')"])
+      expect(at(call, 1, call.indexOf("'") + 1), call).toStartWith('edit a.ts:1 — ');
+    for (const call of ["t('posts.raed')", "i18n.t('posts.raed')", "blocks.heading('posts.raed')"])
+      expect(at(call, 1, call.indexOf("'") + 1), call).toStartWith('x i18n check   # ');
+    // As Biome breaks a long call.
+    expect(at("const x = t(\r\n  'posts.raed',\r\n);", 2, 3)).toStartWith('x i18n check   # ');
+    // A file that cannot be read says nothing about the call.
+    expect(typecheckFinding(NO_KEY).fix).toStartWith('edit apps/web/app/post/missing-key.ts:3 — ');
   });
 
   test('a string that is no key of a catalog stays an edit', () => {
@@ -59,6 +81,14 @@ describe('unit · the finding of a red typecheck', () => {
     expect(config.cause).toBe("1 type error: Cannot read file '/app/tsconfig.json'.");
     expect(config.fix).toStartWith('x verify --only typecheck --json');
     expect(typecheckFinding('').cause).toBe('tsc failed and printed no error');
+    // The cause and the fix are about one error: the edit was of a later file nobody had quoted.
+    const both = typecheckFinding(
+      `error TS5083: Cannot read file '/app/tsconfig.json'.\n${NO_KEY}`,
+    );
+    expect(both.cause).toStartWith(
+      "2 type errors, the first: Cannot read file '/app/tsconfig.json'",
+    );
+    expect(both.fix).toStartWith('x verify --only typecheck --json');
   });
 
   test('a TS6305 another finding answers is neither counted nor quoted', () => {

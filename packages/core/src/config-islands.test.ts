@@ -9,7 +9,6 @@ describe('islands — default, merge and refusal', () => {
       sharedChunks: false,
       vendorSolid: false,
       vendorSolidAuto: true,
-      minChunkSize: 0,
     });
   });
 
@@ -34,7 +33,6 @@ describe('islands — default, merge and refusal', () => {
       sharedChunks: true,
       vendorSolid: false,
       vendorSolidAuto: true,
-      minChunkSize: 0,
     } as const;
     expect(config.islands).toEqual(auto);
     expect(defineConfig(config).islands).toEqual(auto);
@@ -44,7 +42,7 @@ describe('islands — default, merge and refusal', () => {
   });
 
   test('an app’s own `false` is not the default’s, and outlives a layer nobody chose in', () => {
-    const own = { sharedChunks: false, vendorSolid: false, minChunkSize: 0 };
+    const own = { sharedChunks: false, vendorSolid: false };
     const said = defineConfig({ name: 'app', islands: { vendorSolid: false } });
     expect(said.islands).toEqual(own);
     expect(defineConfig(said).islands).toEqual(own);
@@ -55,7 +53,7 @@ describe('islands — default, merge and refusal', () => {
 
   test('vendorSolid: merged per layer, refused when not a boolean', () => {
     const on = defineConfig({ name: 'app', islands: { vendorSolid: true } }, { islands: {} });
-    expect(on.islands).toEqual({ sharedChunks: false, vendorSolid: true, minChunkSize: 0 });
+    expect(on.islands).toEqual({ sharedChunks: false, vendorSolid: true });
     const off = defineConfig(
       { name: 'app', islands: { vendorSolid: true } },
       { islands: { vendorSolid: false } },
@@ -70,11 +68,18 @@ describe('islands — default, merge and refusal', () => {
     expect(cause).toContain('islands.vendorSolid must be true or false, not');
   });
 
-  test('minChunkSize: 0 by default, and the last layer that said it wins', () => {
-    expect(defineConfig({ name: 'app' }).islands.minChunkSize).toBe(0);
+  test('minChunkSize: absent when nobody said it, and the last layer that did wins', () => {
+    const unsaid = defineConfig({ name: 'app' });
+    expect(unsaid.islands).not.toHaveProperty('minChunkSize');
     const on = defineConfig({ name: 'app', islands: { minChunkSize: 16_384 } }, { islands: {} });
     expect(on.islands.minChunkSize).toBe(16_384);
     expect(defineConfig(on).islands).toEqual(on.islands);
+    // A resolved layer that never said it leaves it, in either order; an explicit 0 turns it off.
+    expect(defineConfig(on, unsaid).islands.minChunkSize).toBe(16_384);
+    expect(defineConfig(unsaid, on).islands.minChunkSize).toBe(16_384);
+    const zero = defineConfig({ name: 'app', islands: { minChunkSize: 0 } });
+    expect(zero.islands.minChunkSize).toBe(0);
+    expect(defineConfig(on, zero).islands.minChunkSize).toBe(0);
     expect(defineConfig(on, { islands: { minChunkSize: 0 } }).islands.minChunkSize).toBe(0);
   });
 

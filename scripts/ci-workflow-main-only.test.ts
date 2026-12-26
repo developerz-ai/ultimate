@@ -58,7 +58,13 @@ describe('unit · workflows · nothing checks main alone', () => {
 
   // One group for every push to main let a second merge end the first one's run: its verdict was
   // `cancelled`, and a red the second merge happened to mend was never seen (ci.yml, `concurrency`).
+  // And only its FIRST attempt: a re-run of an older one joined the group as its newest member and
+  // cancelled the run of the commit at the head of the branch.
   test('no push to main ends the run of another: only a pull request`s newer push does', async () => {
+    const answers = (cancel: string, event: string) =>
+      ['1', '2'].map((attempt) =>
+        evaluateIf(cancel, { 'github.event_name': event, 'github.run_attempt': attempt }),
+      );
     const checked: string[] = [];
     for (const file of files) {
       const on = await triggersOf(file);
@@ -67,9 +73,10 @@ describe('unit · workflows · nothing checks main alone', () => {
       expect(text(group), file).toEndWith(
         expr("github.event_name == 'pull_request' && github.ref || github.sha"),
       );
-      expect(text(cancel), file).toStartWith(
-        expr("github.event_name == 'pull_request'").replace(/ \}\}$/, ''),
-      );
+      // Evaluated whole: a prefix says nothing of what an `||` after it lets through.
+      expect(answers(text(cancel), 'pull_request'), file).toEqual([true, false]);
+      for (const event of ['push', 'schedule', 'workflow_dispatch'])
+        expect(answers(text(cancel), event), `${file} on ${event}`).toEqual([false, false]);
       checked.push(file);
     }
     expect(checked).toContain('workflow-lint.yml');

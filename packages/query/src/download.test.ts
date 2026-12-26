@@ -302,6 +302,27 @@ describe('a URL is minted for the input it re-parses to', () => {
     expect(handled).toBe(false);
   });
 
+  test('so is one that every value of can be written, and that reads back as another', async () => {
+    const judged: unknown[] = [];
+    const target = query({
+      input: t.object({ runId: t.uuid, track: t.union(t.string, t.array(t.string)) }),
+      policy: can<{ track: string | readonly string[] }>('recording:read', ({ input }) => {
+        judged.push(input.track);
+        return Array.isArray(input.track);
+      }),
+      download: {
+        async handle() {
+          return { body: BYTES, contentType: 'video/mp4', filename: 'run.mp4' };
+        },
+      },
+    }).named('runTracks');
+    const ctx = { ctx: ctxOf({ actor: viewer() }) };
+    // A list of one is the text of its item in a URL.
+    expect(await codeOf(() => target.url({ runId: RUN, track: ['a'] }, ctx))).toBe('X_FORBIDDEN');
+    expect(judged).toEqual([['a'], 'a']);
+    expect((await target.url({ runId: RUN, track: ['a', 'b'] }, ctx)).url).toContain('track=b');
+  });
+
   test('the URL still binds its input: a member added to it is refused', async () => {
     const target = filtered();
     const server = httpServer({

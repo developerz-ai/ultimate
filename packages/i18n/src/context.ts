@@ -182,7 +182,10 @@ export function currentDirection(): Direction {
   return directionOf(currentLocale());
 }
 
+/** What a locale answers with: the base layers in its language, the app's own strings on top. */
 const registry = new Map<Locale, Catalog>();
+/** The app's own strings alone, so a base layer that arrives later is ranked under them afresh. */
+const own = new Map<Locale, Catalog>();
 const translators = new Map<string, Translator>();
 
 /**
@@ -282,38 +285,38 @@ function baseFor(locale: Locale): Catalog | undefined {
 }
 
 /**
- * Base UNDER app, never over it — `mergeCatalogs` takes the later argument, so the registered
- * catalog goes second and an app's override of `errors.notFound.title` survives every install.
- * Merging rather than skipping an occupied locale is what makes this order-independent: a base
- * registered after an app's `defineCatalogs()` still lands, and a repeat is a no-op because the
- * app's value already won the same key.
+ * Base UNDER app, never over it — `mergeCatalogs` takes the later argument, so the app's own
+ * catalog goes second and its override of `errors.notFound.title` survives every install. Built
+ * from the two each time, never merged into what stood there: a farther layer's string was already
+ * in it, and hid the nearer layer that came later.
+ */
+function seat(locale: Locale): void {
+  const layers = [baseFor(locale), own.get(locale)].filter((layer) => layer !== undefined);
+  registry.set(locale, mergeCatalogs(...layers));
+  translators.delete(translatorKey(locale));
+}
+
+/**
+ * Every seated locale rebuilt, so a base registered after an app's `defineCatalogs()` still lands.
  *
  * Only `DEFAULT_LOCALE` is seated on its own. Every other shipped language (`ro`, `es`, `pt-BR`)
  * lands under a locale the APP registered, never beside it: seated alone, `ro` would be in
  * `registeredLocales()` — the app's manifest — of an app that never offered Romanian.
  */
 function installBase(): void {
-  const seated = new Set<Locale>(registry.keys());
+  const seated = new Set<Locale>(own.keys());
   if (base.has(DEFAULT_LOCALE)) seated.add(DEFAULT_LOCALE);
-  for (const locale of seated) {
-    const layer = baseFor(locale);
-    if (layer === undefined) continue;
-    const existing = registry.get(locale);
-    registry.set(locale, existing === undefined ? layer : mergeCatalogs(layer, existing));
-    translators.delete(translatorKey(locale));
-  }
+  for (const locale of seated) seat(locale);
 }
 
 /**
  * Register a locale's catalog. App strings arrive here and override the base layer for the same
- * key, because the merge takes the argument last.
+ * key, and an earlier registration of the locale. It stands on the framework's strings in its
+ * language, so `ro` gets the shipped `ui.*` in Romanian rather than `⟦ui.dismiss⟧`.
  */
 export function registerCatalog(locale: Locale, catalog: Catalog): void {
-  // A first registration stands on the framework's strings in its language, so `ro` gets the
-  // shipped `ui.*` in Romanian rather than `⟦ui.dismiss⟧`.
-  const existing = registry.get(locale) ?? baseFor(locale);
-  registry.set(locale, existing === undefined ? catalog : mergeCatalogs(existing, catalog));
-  translators.delete(translatorKey(locale));
+  own.set(locale, mergeCatalogs(own.get(locale) ?? {}, catalog));
+  seat(locale);
 }
 
 export function registeredLocales(): Locale[] {
@@ -372,7 +375,21 @@ export function resetLocaleConfig(): void {
  * reset rendered `⟦errors.notFound.title⟧` for a string no app owns.
  */
 export function resetCatalogs(): void {
+  own.clear();
   registry.clear();
   translators.clear();
   installBase();
+}
+
+/**
+ * Test seam for a suite that registers a base layer, which `resetCatalogs` keeps: the layers as
+ * they stand now, put back, with every app catalog dropped, by the function this answers.
+ */
+export function holdBaseCatalogs(): () => void {
+  const held = [...base];
+  return () => {
+    base.clear();
+    for (const [locale, catalog] of held) base.set(locale, catalog);
+    resetCatalogs();
+  };
 }

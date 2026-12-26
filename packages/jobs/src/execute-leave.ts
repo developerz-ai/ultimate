@@ -14,6 +14,7 @@ import { failureForRow } from './retry-classification';
 import type { StepRunner } from './steps';
 import type { LeftBehind } from './steps-in-flight';
 import type { StepSuspension } from './steps-suspension';
+import { within } from './watched-wait';
 
 export interface LeaveAttemptOptions {
   readonly driver: JobDriver;
@@ -141,7 +142,7 @@ export function leaveAttempt(options: LeaveAttemptOptions): LeaveAttempt {
       // `park: true` is the suspension itself — the row leaves the ready bucket — and
       // `countsAsAttempt: false` only says not to burn an attempt on it. A limiter shed passes the
       // second and not the first: it is a job still waiting, and it belongs in `queue_depth`.
-      options.landed(
+      const parked = options.landed(
         await driver.nack(claimed.id, {
           ...options.by(),
           delayMs: Math.max(0, resumeAt - at),
@@ -153,6 +154,17 @@ export function leaveAttempt(options: LeaveAttemptOptions): LeaveAttempt {
         }),
         'suspended',
       );
+      if (parked && resumeAt > at) {
+        const asked = left.parked().catch((error: unknown) =>
+          logger.warn('jobs.event.park-wake-failed', {
+            job: handle.name,
+            jobId: claimed.id,
+            error: renderThrowable(error),
+          }),
+        );
+        // The backstop poll is the guarantee: a bus that does not answer keeps no slot past a lease.
+        await within(asked, recordMs);
+      }
       return options.settle({
         outcome: 'suspended',
         jobId: claimed.id,

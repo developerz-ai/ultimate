@@ -51,7 +51,7 @@ export function thrownResponse(
     const meta = toProblem(error).meta;
     if (meta === undefined) {
       const told = { content: [{ type: 'text', text }], isError: true };
-      return answerFor(resultResponse(id, told), error, { named: true });
+      return answerFor(resultResponse(id, told), error);
     }
     const structured = { code: framework.code, meta };
     const told = {
@@ -62,11 +62,11 @@ export function thrownResponse(
       structuredContent: structured,
       isError: true,
     };
-    return answerFor(resultResponse(id, told), error, { named: true });
+    return answerFor(resultResponse(id, told), error);
   }
   audit.toolCall({ tool: name, outcome: 'failed', caller }, { error });
   const told = errorResponse(id, INTERNAL_ERROR, `tool "${name}" failed unexpectedly`);
-  return answerFor(told, error, { named: false });
+  return answerFor(told, error);
 }
 
 /** What the tool's `admit` threw for this caller, or `undefined` when it let them through. */

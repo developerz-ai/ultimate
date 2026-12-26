@@ -140,14 +140,17 @@ afterAll(() => {
 const mountOne = (file: string): Promise<MountedIsland> =>
   mountIsland({ build: buildIslands, root: app?.path ?? expect.unreachable('no app'), file });
 
+interface Setters {
+  set(name: string, next: string | boolean | undefined): void;
+}
+const setters = (): Setters => Reflect.get(globalThis, '__state') as Setters;
+
 /** One control's life, as `[shown, default]` after each step. */
 const lifeOf = (mounted: MountedIsland, name: string): unknown => {
   const spec = CASES[name] ?? expect.unreachable(name);
   const node =
     mounted.find(`[data-case="${name}"] ${spec.selector}`) ?? expect.unreachable(`no ${name}`);
-  const { set } = Reflect.get(globalThis, '__state') as {
-    set(name: string, next: string | boolean | undefined): void;
-  };
+  const { set } = setters();
   const ticks = typeof spec.first === 'boolean';
   const chosen = (): string | undefined =>
     mounted
@@ -209,7 +212,16 @@ describe('unit · a control follows its prop and keeps its first value as the de
   });
 
   test('a slider says where its thumb is, whoever moved it', () => {
-    expect(mounted?.text('[data-case="Slider"] output')).toBe('70');
+    const island = mounted ?? expect.unreachable('not mounted');
+    const says = (): string => island.text('[data-case="Slider"] output');
+    setters().set('Slider', '55');
+    island.flush();
+    expect(says()).toBe('55');
+    const thumb = island.find('[data-case="Slider"] input') ?? expect.unreachable('no slider');
+    thumb.value = '30';
+    island.fire(thumb, 'input');
+    island.flush();
+    expect(says()).toBe('30');
   });
 });
 

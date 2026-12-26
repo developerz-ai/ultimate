@@ -66,7 +66,7 @@ export async function resumeOnto(
   // The live entry on purpose: a resume runs outside the lane, so the window under it may
   // have moved on — always forwards, and a row whose grant was revoked in the meantime is
   // one this pass must refuse rather than replay from the state it had at the cursor's lsn.
-  const net = netPatches(resumed.patches, entry.rows);
+  const net = netPatches(resumed.patches, entry.rows, entry.rowKey);
   const patches = await deps.gate.filterPatches(entry, who, net, new Set(cursor.ids));
   // Advanced over the FILTERED list, never over `resumed.cursor` — which `resumeFrom` built
   // by advancing across the retained window, and that window is PRE-POLICY. Seated as it

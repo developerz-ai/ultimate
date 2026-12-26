@@ -153,10 +153,10 @@ function failed(
       fix: spellFix(fixFor(framework, on.audience)),
       ...(framework.docs === undefined ? {} : { docs: framework.docs }),
     });
-    return answerFor(told, error, { named: true });
+    return answerFor(told, error);
   }
   // No internals: a provider's own message names a path, a query or a host the caller has no
   // business seeing, exactly as a failing tool's does. The audit line keeps it.
   on.audit.resourceRead({ uri, outcome: 'failed', caller }, { error });
-  return answerFor(errorResponse(id, INTERNAL_ERROR, message), error, { named: false });
+  return answerFor(errorResponse(id, INTERNAL_ERROR, message), error);
 }

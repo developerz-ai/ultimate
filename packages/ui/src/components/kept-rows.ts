@@ -29,7 +29,7 @@ interface Cell<Row, Node> {
  * same object under a key returns the same node and runs nothing; a new object under a kept key
  * returns the same node and sets its signal, so only the cells reading it redraw; a vanished key
  * disposes its row. Disposing the owner disposes every row. Two rows under one key are refused with
- * `refuse`; without it the second is told apart by its place, and neither is the other's node.
+ * `refuse`; without it the second is the key's second, and neither is the other's node.
  */
 export function keptRows<Row, Node>(
   runtime: KeyedRowsRuntime,
@@ -37,19 +37,21 @@ export function keptRows<Row, Node>(
   build: (row: Accessor<Row>, key: string) => Node,
   refuse?: (key: string) => Error,
 ): (rows: readonly Row[]) => Node[] {
-  const cells = new Map<string, Cell<Row, Node>>();
+  /** A key's cells, one for each row under it, in the order the rows stand in. */
+  const cells = new Map<string, Cell<Row, Node>[]>();
   // A scope of the rows' own, made here and linked to the body: rows are built under it from the
   // computation that maps them. Under the body's owner itself they would land on an ANCESTOR of
   // that computation, which Solid 2 reports (`RUN_WITH_ANCESTOR_OWNER`) — such children shift
   // their place among the body's, and with it the ids hydration matches.
   const owner = runtime.createRoot(() => runtime.getOwner());
   runtime.onCleanup(() => {
-    for (const cell of cells.values()) cell.dispose();
+    for (const cell of [...cells.values()].flat()) cell.dispose();
     cells.clear();
   });
 
-  const cellFor = (row: Row, key: string): Cell<Row, Node> => {
-    const kept = cells.get(key);
+  const cellFor = (row: Row, key: string, nth: number): Cell<Row, Node> => {
+    const twins = cells.get(key) ?? [];
+    const kept = twins[nth];
     if (kept !== undefined) {
       if (kept.row !== row) {
         kept.row = row;
@@ -81,26 +83,24 @@ export function keptRows<Row, Node>(
         }
       }),
     );
-    cells.set(key, made);
+    twins[nth] = made;
+    cells.set(key, twins);
     return made;
   };
 
   return (rows) => {
-    const seen = new Set<string>();
-    const nodes = rows.map((row, index) => {
-      let key = keyOf(row);
-      if (seen.has(key)) {
-        if (refuse !== undefined) throw refuse(key);
-        key = `${key}\0${index}`;
-      }
-      seen.add(key);
-      return cellFor(row, key).node;
+    const seen = new Map<string, number>();
+    const nodes = rows.map((row) => {
+      const key = keyOf(row);
+      const nth = seen.get(key) ?? 0;
+      if (nth > 0 && refuse !== undefined) throw refuse(key);
+      seen.set(key, nth + 1);
+      return cellFor(row, key, nth).node;
     });
-    for (const [key, cell] of cells) {
-      if (!seen.has(key)) {
-        cell.dispose();
-        cells.delete(key);
-      }
+    for (const [key, twins] of cells) {
+      const listed = seen.get(key) ?? 0;
+      for (const cell of twins.splice(listed)) cell.dispose();
+      if (listed === 0) cells.delete(key);
     }
     return nodes;
   };

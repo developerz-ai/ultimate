@@ -15,6 +15,9 @@
 
 import type { GeneratedFile, NameSet } from './naming';
 
+/** The development viewer's cookie, by the app's name: `x g route`'s offline test browses with it too. */
+export const devRoleCookie = (app: string): string => `${app}_dev_role`;
+
 const devActor = (
   app: NameSet,
 ): string => `// Who a browser with NO session is under \`x dev\`: a viewer named by a cookie.
@@ -32,7 +35,7 @@ import { DEMO_ORG_ID } from '../../shared/demo-org';
 import { roles } from '../../shared/roles';
 
 /** Set it to a role \`apps/web/shared/roles.ts\` declares to browse as that role. */
-export const DEV_ROLE_COOKIE = '${app.kebab}_dev_role';
+export const DEV_ROLE_COOKIE = '${devRoleCookie(app.kebab)}';
 
 /** With NO cookie: the one that can open every scaffolded route, including \`/admin\`. */
 export const DEFAULT_DEV_ROLE = 'admin';

@@ -3,10 +3,10 @@
 // configs exclude — and attribute each diagnostic to the package whose tests it belongs to.
 // No new dependency: the repo's own `typescript` devDependency is the compiler.
 
-// why: Bun copies, renames and removes no file without a shell.
-import { copyFile, rename, rm } from 'node:fs/promises';
+// why: Bun makes no directory, and copies, renames and removes no file, without a shell.
+import { copyFile, mkdir, rename, rm } from 'node:fs/promises';
 // why: Bun ships no path joiner.
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { localBin } from './local-bin';
 import { LONG_RUN_TIMEOUT_MS, run } from './run';
 
@@ -75,23 +75,41 @@ export interface TestTypecheckRun {
   readonly failure: string | undefined;
 }
 
+interface BuildInfo {
+  /** What the compiler is told of it. */
+  readonly flags: readonly string[];
+  readonly close: (keep: boolean) => Promise<void>;
+}
+
+/** No cache to be had: the compiler checks everything and keeps nothing. */
+const NO_BUILD_INFO: BuildInfo = { flags: [], close: async () => undefined };
+
 /**
  * The compiler's own copy of the cache, handed back whole: agents share a checkout, and two runs
  * writing one file would leave a torn one. The last to finish wins; either is a true record of a
  * tree that was. `keep` false drops it: a killed compiler's is half a record.
+ *
+ * It saves time and decides nothing, so a place it cannot be written to (a read-only directory, a
+ * full disk) costs that time again, before the compile and after it, and never the answer.
  */
-async function privateBuildInfo(root: string): Promise<{
-  readonly path: string;
-  readonly close: (keep: boolean) => Promise<void>;
-}> {
+async function privateBuildInfo(root: string): Promise<BuildInfo> {
   const shared = join(root, TESTS_BUILD_INFO);
   const path = `${shared}.${String(process.pid)}-${crypto.randomUUID()}`;
-  if (await Bun.file(shared).exists()) await copyFile(shared, path);
+  const drop = (): Promise<void> => rm(path, { force: true }).catch(() => undefined);
+  try {
+    await mkdir(dirname(shared), { recursive: true });
+    if (await Bun.file(shared).exists()) await copyFile(shared, path);
+    // Empty, it is a full check too, and asks now whether the compiler could write it at all.
+    else await Bun.write(path, '');
+  } catch {
+    await drop();
+    return NO_BUILD_INFO;
+  }
   return {
-    path,
+    flags: ['--incremental', '--tsBuildInfoFile', path],
     close: async (keep) => {
-      if (keep && (await Bun.file(path).exists())) await rename(path, shared);
-      else await rm(path, { force: true });
+      if (keep) await rename(path, shared).catch(drop);
+      else await drop();
     },
   };
 }
@@ -105,10 +123,9 @@ async function privateBuildInfo(root: string): Promise<{
  */
 export async function runTestTypecheck(root: string): Promise<TestTypecheckRun> {
   const info = await privateBuildInfo(root);
-  const incremental = ['--incremental', '--tsBuildInfoFile', info.path];
   // A compiler over every test file in the tree: the long deadline, never the git-sized default.
   const result = await run(
-    [localBin(root, 'tsc'), '--noEmit', ...incremental, '-p', join(root, TESTS_TSCONFIG)],
+    [localBin(root, 'tsc'), '--noEmit', ...info.flags, '-p', join(root, TESTS_TSCONFIG)],
     { cwd: root, timeoutMs: LONG_RUN_TIMEOUT_MS },
   ).catch((cause: unknown) => ({
     // A compiler that will not SPAWN — no `bun install` yet — throws out of `Bun.spawn`, and an

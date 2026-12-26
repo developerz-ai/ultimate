@@ -418,7 +418,7 @@ export class QueryScopeUncomposableError extends UltimateError {
         reason === 'live'
           ? `${name}.page(input, { first })   # read it paged, not live — or scope its policy with conditions only: an or/via tree is served by a statement, never by the matcher`
           : reason === 'compound'
-            ? `policy: scoped(rule, (actor) => [{ column: '<one value>', op: 'eq', value: … }])   # in query "${name}": a column that holds one value in place of ${column} — or, for an array, read it paged: ${name}.page(input, { first })`
+            ? `policy: scoped(rule, (actor) => [{ column: 'ownerId', op: 'eq', value: actor?.id }])   // in query "${name}": a column that holds one value in place of ${column} — or, for an array, read it paged: ${name}.page(input, { first })`
             : `sql: (input) => from<Row>('<table>', (window) => repo.window(window))  # in query "${name}": the provider applies window.nodes with .andWhereNode(node) — or drop scoped() from its policy`,
     });
   }

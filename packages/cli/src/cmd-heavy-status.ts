@@ -153,7 +153,8 @@ export async function heavyStatus(ctx: CommandContext): Promise<CommandResult> {
   const plan = await planOrRefusal(ctx.env, suiteKey(ctx.cwd, 'unit', isolate));
   const view = state.on ? readLedger(state.dir, state.tryLock) : NO_LINE;
   const line = state.on ? state.short : undefined;
-  const shortView = state.on && line !== undefined ? readLedger(line.dir, state.tryLock) : NO_LINE;
+  const shortView =
+    state.on && line !== undefined ? readLedger(state.dir, state.tryLock, 'short') : NO_LINE;
   const waiting = new Set([...view.queue, ...shortView.queue].map((entry) => entry.pid));
   const capacityMb = state.on ? state.capacityMb : 0;
   const main = await lineReport(view, waiting, capacityMb, coreText, ctx);

@@ -35,6 +35,7 @@ const broken = buildManifest({
   app: { name: 'fixture', version: '1.0.0' },
   routes: [route('/posts')],
 });
+const manifestless = buildManifest({ app: { name: 'fixture', version: '1.0.0' }, routes: [] });
 const DAMAGED = '<<<<<<< ours\n';
 const SEEN = expect.stringMatching(/^X_MANIFEST_BREAKING .*\/about/);
 
@@ -123,13 +124,28 @@ describe('contract-diff · a push of several commits', () => {
     expect([after.findings, after.warnings]).toEqual([[], [SEEN]]);
   });
 
-  test('a start a force push took off the branch is said in the output: no checkout holds it', async () => {
-    await commit(published, 'published');
+  test('a start a force push took off the branch is told, and its fix brings that commit', async () => {
+    await commit(manifestless, 'the first');
+    const before = await commit(published, 'published');
+    // The page is gone two commits before the new tip: `HEAD^1` has no more of it than HEAD.
+    await git(origin, 'reset', '-q', '--hard', 'HEAD^1');
     await commit(broken, 'the break');
+    await commit(broken, 'a readme');
     const dir = await clone();
-    const outcome = await contractDiffOutcome(dir, exec, broken, await pushEnv('a'.repeat(40)));
-    expect([outcome.findings, outcome.warnings]).toEqual([[], [SEEN]]);
-    expect(outcome.output).toContain('aaaaaaaaaaaa, which is not in this checkout');
+    const env = await pushEnv(before);
+    const outcome = await contractDiffOutcome(dir, exec, broken, env);
+    expect([outcome.ok, outcome.warnings]).toEqual([true, undefined]);
+    const [finding, ...more] = outcome.findings;
+    expect(more).toEqual([]);
+    expect(finding?.cause).toStartWith('not judged as a whole: ');
+    expect(finding?.cause).toContain(`${before.slice(0, 12)}, which is not in this checkout`);
+    expect(outcome.output).toContain(`${before.slice(0, 12)}, which is not in this checkout`);
+    // The whole history is here: no depth reaches a commit that is on no branch.
+    expect(finding?.fix).not.toContain('--deepen');
+    const ran = await exec(['sh', '-c', finding?.fix ?? ''], { cwd: dir, env: TEMP_TREE_GIT_ENV });
+    expect([ran.ok, ran.ok ? '' : ran.stderr]).toEqual([true, '']);
+    const after = await contractDiffOutcome(dir, exec, broken, env);
+    expect([after.findings, after.warnings]).toEqual([[], [SEEN]]);
   });
 
   test('one commit deep, the finding of a checkout with nothing to compare is the only one', async () => {

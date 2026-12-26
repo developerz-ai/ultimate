@@ -152,6 +152,30 @@ describe('docs.search never hands an agent a whole long page', () => {
     expect(page?.sections).toContain('wiki.Upgrading#28x--2900-entry-by-entry');
   });
 
+  // Its opening is over the limit itself, and what was cut from it was under no name at all.
+  test('the rest of a long opening is on the list too, and the parts are the opening', async () => {
+    const [page] = await ask('Upgrading');
+    const rest = page?.sections?.filter((topic) => topic.includes('#opening-')) ?? [];
+    expect(rest[0]).toBe('wiki.Upgrading#opening-2');
+    const parts = [page?.text ?? ''];
+    for (const topic of rest) {
+      const [part, ...others] = await ask(topic);
+      expect(others).toEqual([]);
+      expect(part?.topic).toBe(topic);
+      expect(part?.text.length).toBeLessThanOrEqual(WIKI_PAGE_LIMIT);
+      parts.push(part?.text ?? '');
+    }
+    const whole = await Bun.file(join(import.meta.dir, '../../../wiki/Upgrading.md')).text();
+    expect(whole).toStartWith(`${parts.join('\n')}\n`);
+    expect(whole.slice(parts.join('\n').length).trimStart()).toStartWith('## ');
+  });
+
+  test('a part that is not there is a miss, not the page again', async () => {
+    const [none] = await ask('wiki.Upgrading#opening-99');
+    expect(none?.topic).not.toBe('wiki.Upgrading#opening-99');
+    expect(none?.truncated).toBeUndefined();
+  });
+
   test('a name it lists, handed back, is that section whole, however long', async () => {
     const [page] = await ask('Upgrading');
     const named = page?.sections?.find((topic) => topic.endsWith('#28x--2900-entry-by-entry'));

@@ -42,15 +42,19 @@ export function guardQuery(
 const PROBED: ReadonlySet<string> = new Set(['then', 'toJSON']);
 
 /**
- * `row` as the rule is handed it: the same row, and a read of a column it does not carry is said once
- * per query and column (`warnColumnUnselected`). A plain row alone: a class instance may hold private
- * fields, which only the instance itself can be asked for. `'hidden' in row` asks first, and is no read.
+ * Says which columns the rule reads that `row` does not carry, once per query and column
+ * (`warnColumnUnselected`): the rule is run once more, over a stand-in that hears its reads. What it
+ * makes of the stand-in is dropped, and is no decision (`run`, not `guardPrimitive`): a rule may know a
+ * row by the object, so only the row itself is ever decided about.
+ *
+ * A plain row alone: a class instance may hold private fields, which only the instance itself can be
+ * asked for. `'hidden' in row` asks first, and is no read.
  */
-function askedOf(query: string, policy: QueryPolicy, row: unknown): unknown {
-  if (typeof row !== 'object' || row === null) return row;
+function sayUnselected(policy: QueryPolicy, { query, input, actor, row, ctx }: QuerySubject): void {
+  if (typeof row !== 'object' || row === null) return;
   const kind: unknown = Object.getPrototypeOf(row);
-  if (kind !== Object.prototype && kind !== null) return row;
-  return new Proxy(row, {
+  if (kind !== Object.prototype && kind !== null) return;
+  const heard = new Proxy(row, {
     get(target, column) {
       if (typeof column === 'string' && !(column in target) && !PROBED.has(column)) {
         warnColumnUnselected(query, policy.label, column);
@@ -58,6 +62,11 @@ function askedOf(query: string, policy: QueryPolicy, row: unknown): unknown {
       return Reflect.get(target, column);
     },
   });
+  try {
+    policy.run({ input, actor, row: heard, ctx });
+  } catch {
+    // The rule's answer about the row itself is the one that counts, and it was given already.
+  }
 }
 
 /**
@@ -97,30 +106,21 @@ export function queryRowAdmitted(
   tally?: RowTally,
 ): boolean {
   const { query: name, ...rest } = subject;
-  const admits = (row: unknown): boolean => {
-    const refused = guardPrimitive(
-      'query',
-      policy,
-      { stage: 'input', name, ...rest, row },
-      surface,
-    );
-    tally?.answered(refused === undefined);
-    return refused === undefined;
-  };
+  let admitted = false;
+  let news: boolean;
   try {
-    return admits(askedOf(name, policy, subject.row));
-  } catch {
-    // Perhaps thrown by what `askedOf` hands over (`structuredClone` takes no proxy), so the row
-    // itself is asked before anything is said about it.
-  }
-  try {
-    return admits(subject.row);
+    const refused = guardPrimitive('query', policy, { stage: 'input', name, ...rest }, surface);
+    admitted = refused === undefined;
+    news = tally?.answered(admitted) ?? false;
   } catch (error) {
     if (!isAboutRow(error)) throw error;
-    tally?.threw(error);
+    news = tally?.threw(error) ?? false;
     reportRowRuleThrew(name, policy.label, { row: subject.row, error, surface });
-    return false;
   }
+  // For the first row of each answer in a read: a rule reads every column of an `and` for the row it
+  // admits, and every one of an `or` for the row it refuses.
+  if (news) sayUnselected(policy, subject);
+  return admitted;
 }
 
 /** The actor-only half, BEFORE the input parse: refused is 403/401, never `X_INPUT_INVALID`. */

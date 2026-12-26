@@ -23,12 +23,18 @@ const headersIn = (lines: readonly string[], files: ReadonlySet<string>): readon
  * A serial run takes its files in the order it was given them, so a header out of turn is a test's
  * own text, empty line or not. One with no empty line above (the file before it ended on text with
  * no newline) counts once the file after it has begun. Where the turns fit fewer than half of the
- * paths printed, the order is another (`randomize` in `bunfig.toml`) and says nothing.
+ * paths printed, the order is another (`randomize` in `bunfig.toml`) and says nothing. `doubted` are
+ * the paths set apart as a header is that were taken for a test's own text: a shuffled run cut in its
+ * second file prints the same.
  */
 export function serialHeaders(
   lines: readonly string[],
   files: readonly string[],
-): { readonly headers: readonly Header[]; readonly ordered: boolean } {
+): {
+  readonly headers: readonly Header[];
+  readonly ordered: boolean;
+  readonly doubted: ReadonlySet<string>;
+} {
   const found = headersIn(lines, new Set(files));
   const turn = new Map(files.map((path, at) => [path, at]));
   const headers: Header[] = [];
@@ -41,8 +47,11 @@ export function serialHeaders(
     if (header.alone) headers.push(...doubtful.splice(0));
   }
   const alone = found.filter((header) => header.alone);
-  const ordered = headers.length * 2 >= new Set(alone.map(({ path }) => path)).size;
-  return ordered ? { headers, ordered } : { headers: alone, ordered };
+  const apart = new Set(alone.map(({ path }) => path));
+  const ordered = headers.length * 2 >= apart.size;
+  if (!ordered) return { headers: alone, ordered, doubted: new Set() };
+  for (const { path } of headers) apart.delete(path);
+  return { headers, ordered, doubted: apart };
 }
 
 const MARK = /^\((pass|fail|skip|todo)\) /;

@@ -2,7 +2,7 @@
 // The `.snapshot.json` records that a table is partitioned and not which release's function
 // maintains it, or for which tables, so an outdated one looked right to `x db gen`.
 
-import { PARTITION_FUNCTION } from './partition-function';
+import { PARTITION_FUNCTION, PARTITION_LOCKDOWN } from './partition-function';
 import { statementsOf } from './statement-split';
 
 /** The statement past its leading comments, on `\n` whatever the checkout's line ending is. */
@@ -13,12 +13,20 @@ const bare = (statement: string): string =>
     .trim()
     .replace(/;$/, '');
 
-/** In any spelling Postgres takes: quoted or not, with a schema or not. */
-const CREATES = new RegExp(
-  `^create (?:or replace )?function (?:(?:"[^"]+"|[\\w$]+)\\.)?"?${PARTITION_FUNCTION}"?\\s*\\(`,
-  'i',
-);
-const LOCKS = new RegExp(`^do \\$[\\s\\S]*"${PARTITION_FUNCTION}"`, 'i');
+/** `create function` in any spelling Postgres takes: quoted or not, with a schema or not. */
+const CREATES =
+  /^create (?:or replace )?function (?:(?:"[^"]+"|[\w$]+)\s*\.\s*)?("[^"]+"|[\w$]+)\s*\(/i;
+
+/** Ours, as Postgres names it: an unquoted identifier folds to lower case, a quoted one is kept. */
+function createsIt(statement: string): boolean {
+  const named = CREATES.exec(statement)?.[1];
+  if (named === undefined) return false;
+  return (named.startsWith('"') ? named.slice(1, -1) : named.toLowerCase()) === PARTITION_FUNCTION;
+}
+
+/** The generated block and no other `do`: one that only calls the function is somebody's own. */
+const locksIt = (statement: string): boolean =>
+  /^do\s+\$/i.test(statement) && statement.includes(`<<"${PARTITION_LOCKDOWN}">>`);
 
 /**
  * The last function written and what followed it, in the migrations' apply order. `declaredSchema`
@@ -29,10 +37,10 @@ export function partitionSetupIn(
 ): readonly string[] | undefined {
   let setup: readonly string[] | undefined;
   for (const { up } of migrations) {
-    if (!up.includes(PARTITION_FUNCTION)) continue;
+    if (!up.toLowerCase().includes(PARTITION_FUNCTION)) continue;
     for (const statement of statementsOf(up).map(bare)) {
-      if (CREATES.test(statement)) setup = [`${statement};`];
-      else if (setup !== undefined && LOCKS.test(statement)) setup = [...setup, `${statement};`];
+      if (createsIt(statement)) setup = [`${statement};`];
+      else if (setup !== undefined && locksIt(statement)) setup = [...setup, `${statement};`];
     }
   }
   return setup;

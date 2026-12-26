@@ -156,9 +156,10 @@ describe('a refusal on a local read, as on s3', () => {
   test.skipIf(RUNS_AS_ROOT)('a body refused after its stat() is coded, by copy too', async () => {
     await local.put(KEY, bytesOf('x'));
     await chmod(`${root}/${KEY}`, 0o000);
-    for (const read of [() => local.get(KEY), () => local.copy(KEY, 'org/o9/b.txt')]) {
-      const refused = await catchError(read);
-      expect(codeOf(refused)).toBe('X_STORAGE_READ_FAILED');
+    const reads = localReads(KEY);
+    for (const name of ['get', 'get a range', 'stream', 'stream an etag', 'streamRange', 'copy']) {
+      const refused = await catchError(async () => reads[name]?.());
+      expect([name, codeOf(refused)]).toEqual([name, 'X_STORAGE_READ_FAILED']);
       expect(isUltimateError(refused) ? refused.cause : '').toContain('EACCES');
     }
     // Only the body: the object is still there to every call that does not read it.
@@ -197,6 +198,26 @@ describe('an unreadable file on the local disk', () => {
         /^disk "local" refused to read "org\/o1\/dir": .+/,
       );
       expect(isUltimateError(refused) ? refused.fix : '').toBe(`ls -l ${root}/org/o1/dir`);
+    }
+  });
+
+  test('a stream whose file goes, or closes to it, before the first pull ends with the code', async () => {
+    const started: Record<string, () => Promise<ReadableStream<Uint8Array>>> = {
+      stream: () => local.stream(KEY),
+      streamRange: () => local.streamRange(KEY, [0, 0]),
+    };
+    for (const [name, start] of Object.entries(started)) {
+      await local.put(KEY, bytesOf('xyz'));
+      const gone = await start();
+      await local.delete(KEY);
+      const read = await catchError(() => new Response(gone).text());
+      expect([name, codeOf(read)]).toEqual([name, 'X_STORAGE_NOT_FOUND']);
+      if (RUNS_AS_ROOT) continue;
+      await local.put(KEY, bytesOf('xyz'));
+      const shut = await start();
+      await chmod(`${root}/${KEY}`, 0o000);
+      const refused = await catchError(() => new Response(shut).text());
+      expect([name, codeOf(refused)]).toEqual([name, 'X_STORAGE_READ_FAILED']);
     }
   });
 

@@ -2,7 +2,7 @@
 // handful of flags and must not grow a command tree — that is what `x` is for. What a script does
 // not read is refused as it is parsed (`script-argv.ts`), and `--help` prints its header.
 
-import type { GivenTwice, KnownFlags, ScriptArgs } from './script-argv';
+import type { Given, KnownFlags, ScriptArgs } from './script-argv';
 import { judgeArgv, refuseBoth, refuseValue, unknownFlags } from './script-argv';
 
 export type { KnownFlags, ScriptArgs } from './script-argv';
@@ -24,15 +24,16 @@ export function refuseUnknownFlags(
 export function parseScriptArgs(argv: readonly string[], known?: KnownFlags): ScriptArgs {
   const positionals: string[] = [];
   const flags = new Map<string, string | boolean>();
-  let twice: GivenTwice | undefined;
-  const set = (name: string, last: string | boolean): void => {
-    const first = flags.get(name);
-    if (typeof first === 'string' && first !== last) twice ??= { name, first, last };
-    flags.set(name, last);
+  // Each time a flag was typed, before the map keeps its last value alone.
+  const given = new Map<string, readonly Given[]>();
+  const set = (name: string, one: Given): void => {
+    given.set(name, [...(given.get(name) ?? []), one]);
+    flags.set(name, one.value);
   };
   let index = 0;
   while (index < argv.length) {
     const token = argv[index] ?? '';
+    const at = index;
     index += 1;
     if (!token.startsWith('--')) {
       positionals.push(token);
@@ -41,22 +42,22 @@ export function parseScriptArgs(argv: readonly string[], known?: KnownFlags): Sc
     const body = token.slice(2);
     const eq = body.indexOf('=');
     if (eq !== -1) {
-      set(body.slice(0, eq), body.slice(eq + 1));
+      set(body.slice(0, eq), { at, words: 1, value: body.slice(eq + 1) });
       continue;
     }
     const next = argv[index];
     if (next !== undefined && !next.startsWith('--')) {
-      set(body, next);
+      set(body, { at, words: 2, value: next });
       index += 1;
       continue;
     }
-    set(body, true);
+    set(body, { at, words: 1, value: true });
   }
   // `--json` is boolean in every script, so it is refused here rather than per caller.
   const json = flags.get('json');
   if (typeof json === 'string') refuseValue(argv, 'json', json);
   const args: ScriptArgs = { positionals, flags, json: json === true, argv };
-  judgeArgv(args, known, twice);
+  judgeArgv(args, known, given);
   return args;
 }
 

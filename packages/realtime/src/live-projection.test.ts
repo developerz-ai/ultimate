@@ -124,12 +124,12 @@ async function seated(
   return { ws, socket, frame, subscription };
 }
 
-/** Every row a list of frames put on the wire. */
+/** Every row a list of frames put on the wire, whole or the columns of it that changed. */
 const rowsOf = (frames: readonly Frame[]): readonly LiveRow[] =>
   frames.flatMap((frame) => {
     if (frame.type === 'snapshot') return frame.rows as readonly LiveRow[];
     if (frame.type !== 'patch') return [];
-    return frame.patches.flatMap((patch) => (patch.op === 'insert' ? [patch.row as LiveRow] : []));
+    return frame.patches.flatMap((patch) => (patch.row === null ? [] : [patch.row as LiveRow]));
   });
 const shown = (frames: readonly Frame[]) => ({
   ids: rowsOf(frames).map((row) => row.id),
@@ -196,6 +196,19 @@ describe('a window that holds no row sends what the read selects', () => {
     expect(shown(ws.frames)).toEqual({ ids: ['p2'], columns: SELECTED });
     // The subscribe's and the insert's: a delete is answered by its id.
     expect(reads).toBe(2);
+  });
+
+  test('an update of a row it holds, in columns the read selects and in one it does not', async () => {
+    table = [post('p1')];
+    const registry = registryFor();
+    const { ws } = await seated(registry, 'alice');
+    const written = { ...post('p1', 'bob'), body: 'written anew' };
+    await registry.deliver(changed('update', post('p1'), written));
+    expect(shown(ws.frames)).toEqual({ ids: ['p1'], columns: ['id', 'ownerId'] });
+    // The body alone: there is nothing to say of the row.
+    await registry.deliver(changed('update', written, { ...written, body: 'and again' }));
+    expect(JSON.stringify(ws.frames)).not.toContain('again');
+    expect(shown(ws.frames).columns).not.toContain('body');
   });
 
   test('a truncate over a window that never held a row, then an insert', async () => {

@@ -7,7 +7,7 @@ import { singleLine, stringField } from '@ultimat3/core';
 import type { DbClient } from './client';
 import { psqlCommand } from './dependent-view';
 import { DbError } from './errors';
-import { ownedObjectsSql, SCHEMA_HELD } from './row-security';
+import { ownedObjectsSql, SCHEMA_HELD, servesSql } from './row-security';
 import { identifier, literal, raw, sql } from './sql';
 
 export interface RowSecurityRole {
@@ -156,12 +156,16 @@ export function servingRoleOwns(id: string, error: unknown): DbError | undefined
   return servingRoleOwnsObjects(owned, textOf(migrator) || null, where, error.sourceError);
 }
 
-/** The same refusal, asked as the serving role itself: what `x doctor` reports. */
+/**
+ * The same refusal, asked as the serving role itself: what `x doctor` reports. What a role it is a
+ * member of owns counts too, where that role serves; one that owns the tables under a policy is the
+ * migrator's, whatever it is a member of.
+ */
 export async function assertServingRoleOwnsNothing(client: DbClient): Promise<void> {
   const homes = 'pg_catalog.current_schemas(false)';
   const owned = await client.query<OwnedObject>(
     raw(
-      `select o.kind, o.name, current_user::text as owner from (${ownedObjectsSql(homes)}) o where pg_get_userbyid(o.owner) = current_user order by o.rank, o.name`,
+      `select o.kind, o.name, r.rolname::text as owner from (${ownedObjectsSql(homes)}) o join pg_roles r on r.oid = o.owner where r.rolname = current_user or (pg_has_role(r.oid, 'MEMBER') and ${servesSql('r', homes)} and not exists (select from pg_class t where t.relrowsecurity and t.relowner = r.oid)) order by o.rank, o.name`,
     ),
   );
   if (owned.length === 0) return;

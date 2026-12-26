@@ -33,7 +33,8 @@ class Page {
     ownerDocument: this,
     contains: (control: Control) => this.inside.has(control),
     querySelector: (selector: string) =>
-      selector.includes('button:not([disabled])')
+      // Not `[disabled]`: a fieldset disables the buttons in it, and they carry no attribute.
+      selector.includes('button:not(:disabled)')
         ? ([...this.inside].find((control) => control.isConnected && !control.disabled) ?? null)
         : expect.unreachable(selector),
   };

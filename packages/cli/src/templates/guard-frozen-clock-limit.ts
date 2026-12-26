@@ -29,8 +29,8 @@ const source =
 // where the name was last bound to \`Date.now()\`, a difference of two such names, or a name holding
 // either, under \`toBeLessThan\`, \`not.toBeGreaterThan\`, \`<\`, an \`if (… >\`, or inside an error's
 // text. Right, and never listed: an exact value after \`advanceClock\`, a date in the past.
-// Left alone: a file that calls \`realClock()\` or \`restoreDeterminism()\`, and a callback handed to
-// \`page.evaluate\`, which runs on the browser's clock. Not read: a limit written before the
+// Left alone: the block \`using _ = realClock()\` stands in, a file that takes the real clock any
+// other way, and a callback handed to \`page.evaluate\`, on the browser's clock. Not read: a limit written before the
 // difference (\`5 > took\`), a start kept in a property, a difference a function returns.
 
 import type { Finding, Guard } from '@ultimat3/cli';
@@ -46,19 +46,14 @@ export interface TestFile {
 
 ${SCAN}
 
-/** Hands the wall clock back, for a scope or for good: a difference there is time that passed. */
-const REAL_CLOCK = /(?<![\\w$])(?:realClock|restoreDeterminism)\\s*\\(/;
-
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
 export function frozenClockLimits(files: readonly TestFile[]): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const limits = frozenElapsed(file.source);
-    if (limits.length === 0 || REAL_CLOCK.test(codeOf(file.source))) continue;
     let line = 1;
     let counted = 0;
     let last = 0;
-    for (const { index, text, use } of limits) {
+    for (const { index, text, use } of frozenElapsed(file.source)) {
       // They come in file order, so the lines are counted once, forwards.
       for (; counted < index; counted += 1) if (file.source[counted] === '\\n') line += 1;
       // A limit and the message beside it are one mistake.

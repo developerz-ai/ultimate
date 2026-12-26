@@ -6,7 +6,7 @@ One choice per layer. No alternatives, no adapters, no `driver:` config for thin
 
 | Layer | Decision | Rationale |
 |---|---|---|
-| Runtime | Bun >= 1.3 (target 2.0), **only**. No Node APIs unless via `node:` and unavoidable. | natives replace whole dependency trees; one runtime means one perf profile to reason about |
+| Runtime | Bun, **only** (target 2.0; the floor is under [Versions](#versions)). No Node APIs unless via `node:` and unavoidable. | natives replace whole dependency trees; one runtime means one perf profile to reason about |
 | HTTP | thin layer over `Bun.serve` routes; own the lifecycle for ALS context / tracing / authz | policy must run on every surface — impossible if a third-party router owns the request |
 | DB | **Postgres**, no ORM — the framework owns its SQL | Postgres does queue, pubsub, vectors, logical replication. `entity()` is the one table declaration and `postgresDriver()` emits hand-written parameterised SQL, so an agent reads the statement and self-corrects |
 | Validation | Standard Schema interface; **our dependency-free builtin validators** blessed, exposed as `t` | one schema drives runtime parse + TS type + OpenAPI + MCP tool schema; Standard Schema is the seam, so ArkType/Zod/Valibot swap in behind `configureSchemaProvider()` with a ~40-line adapter you write — none ships |

@@ -228,3 +228,17 @@ test('a page that begins with rows the rule throws on goes on to those it lets t
   const page = await paginate(offers(), {}, { first: 1, ctx: ctxOf({ actor }) });
   expect(ids(page.rows)).toEqual(['y']);
 });
+
+test('a page of a live read asks about the rest where the rows it met say it is the rule', async () => {
+  const target = offers();
+  refuse = byAuthor;
+  // Three broken ones before the two a page of one looks at, in a read that is sound.
+  stored = [...[...'abc'].map(usd), ...[...'uvwxyz'].map(eur)];
+  const page = await paginate(target, {}, { first: 1, ctx: ctxOf({ actor }) });
+  expect(ids(page.rows)).toEqual(['u']);
+  // And in one that is not.
+  stored = [...[...'abcde'].map(usd), eur('y'), eur('z')];
+  await expect(paginate(target, {}, { first: 1, ctx: ctxOf({ actor }) })).rejects.toThrow(
+    TypeError,
+  );
+});

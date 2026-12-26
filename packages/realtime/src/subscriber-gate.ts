@@ -6,7 +6,7 @@
 import type { Actor } from '@ultimat3/core';
 import { RowTally } from '@ultimat3/query';
 import { isPolicyDenial } from './errors';
-import type { JsonValue, LiveRow, RowPatch } from './json';
+import { type JsonObject, type JsonValue, type LiveRow, type RowPatch, sameJson } from './json';
 import type { LiveQueryDefinition } from './live-contract';
 import { narrowRow } from './matcher-bridge';
 
@@ -120,6 +120,13 @@ export interface SubscriberGateOptions {
   readonly onGateFailed?: (event: GateFailed) => void;
 }
 
+/** What one list of patches has had the rule asked about, for one subscriber. */
+interface Asked {
+  readonly tally: RowTally;
+  /** The whole window, once a row of the list was one the rule threw on. */
+  window: boolean;
+}
+
 /** Both counters and the one call that classifies a throw. Owned per registry, never per query. */
 export class SubscriberGate {
   readonly #options: SubscriberGateOptions;
@@ -175,8 +182,9 @@ export class SubscriberGate {
   ): Promise<RowPatch[]> {
     const out: RowPatch[] = [];
     const holding = new Holding(held);
+    const asked: Asked = { tally: new RowTally(), window: false };
     for (const patch of patches) {
-      const allowed = await this.#decide(target, who, patch, holding.has(patch.id), index);
+      const allowed = await this.#decide(target, who, patch, holding.has(patch.id), index, asked);
       if (allowed === null) continue;
       const placed = rebase(allowed, holding, target.rows, index);
       holding.fold(placed);
@@ -192,7 +200,8 @@ export class SubscriberGate {
     patch: RowPatch,
     holds: boolean,
   ): Promise<RowPatch | null> {
-    return await this.#decide(target, who, patch, holds, windowIndex(target.rows));
+    const asked: Asked = { tally: new RowTally(), window: false };
+    return await this.#decide(target, who, patch, holds, windowIndex(target.rows), asked);
   }
 
   async #decide(
@@ -201,6 +210,7 @@ export class SubscriberGate {
     patch: RowPatch,
     holds: boolean,
     index: WindowIndex,
+    asked: Asked,
   ): Promise<RowPatch | null> {
     // A delete carries no row, so there is nothing to put in front of the rule — `holds` IS the
     // decision, the same one the two branches below take for a row a rule has just refused.
@@ -227,9 +237,9 @@ export class SubscriberGate {
     // failed either: the shared window *is* the result set, so a row it does not hold is a row this
     // subscriber is not entitled to keep, and one that holds it is told so.
     if (full === undefined) return holds ? withdrawn(patch) : null;
-    const row: LiveRow = { ...full, ...patch.row, id: patch.id };
-    const tally = new RowTally();
-    if (await this.#visible(target, who, row, 'patch', tally)) {
+    const row = isAsHeld(full, patch.row) ? full : { ...full, ...patch.row, id: patch.id };
+    const { failed } = asked.tally;
+    if (await this.#visible(target, who, row, 'patch', asked.tally)) {
       // An update carries the changed columns only. A subscriber who was never sent this row —
       // denied at its snapshot, admitted by this change — would fold them onto nothing, and its
       // cursor would never record the id, so the row's later delete was withheld from it. It gets
@@ -241,16 +251,20 @@ export class SubscriberGate {
     }
     // The rule threw on the row. If it lets as many others through as it throws on, it is this row,
     // which leaves the screen as it leaves the list over HTTP. If not, the screen stays and is marked.
-    if (tally.undecided !== undefined) await this.#askOthers(target, who, patch.id, tally);
+    if (asked.tally.failed > failed) await this.#askWindow(target, who, asked);
     this.#denied(target.qid, who, patch.id);
     return holds ? withdrawn(patch) : null;
   }
 
-  /** The window's other rows, all of them, as the list asks over HTTP. Raises when it is the rule. */
-  async #askOthers(target: GateTarget, who: Subscriber, id: string, tally: RowTally) {
-    for (const row of target.rows) {
-      if (row.id !== id) await this.#visible(target, who, row, 'patch', tally);
-    }
+  /**
+   * The window's rows, all of them, as the list asks over HTTP. Raises when it is the rule. Once for a
+   * list of patches: the answer is about the window, whichever row it was found out by.
+   */
+  async #askWindow(target: GateTarget, who: Subscriber, asked: Asked): Promise<void> {
+    if (asked.window) return;
+    asked.window = true;
+    const tally = new RowTally();
+    for (const row of target.rows) await this.#visible(target, who, row, 'patch', tally);
     this.#settle(target.qid, who, 'patch', tally);
   }
 
@@ -314,6 +328,10 @@ export class SubscriberGate {
     });
   }
 }
+
+/** Whether the window's row holds what the patch says: then the rule is asked about that very row. */
+const isAsHeld = (held: LiveRow, said: JsonObject): boolean =>
+  held === said || Object.keys(said).every((column) => sameJson(held[column], said[column]));
 
 const actorIdOf = (who: Subscriber): string | null => (who.actor === null ? null : who.actor.id);
 

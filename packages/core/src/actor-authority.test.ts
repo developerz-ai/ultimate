@@ -8,6 +8,7 @@ import {
   ACTOR_FACT_UNRENDERED,
   actorAuthority,
   grantAuthority,
+  MAX_RENDERED_FACTS,
   resetFactWarnings,
 } from './actor-authority';
 import { resetInstrumentation, subscribe } from './instrument';
@@ -15,6 +16,10 @@ import { resetInstrumentation, subscribe } from './instrument';
 /** `ActorFacts` is the app's to declare; this suite declares none, so the map is widened here. */
 const withFactsOf = (facts: Readonly<Record<string, unknown>>, id = 'u1'): Actor =>
   userActor({ id, orgId: 'o1', facts: facts as ActorFactMap });
+
+/** A list of `length` holes, with `item` put at `at`. */
+const hole = (length: number, item?: string, at?: number): unknown[] =>
+  Object.assign([], at === undefined ? { length } : { length, [at]: item });
 
 const keyOf = (facts: Readonly<Record<string, unknown>>): string | undefined =>
   actorAuthority(withFactsOf(facts));
@@ -58,6 +63,11 @@ describe('the facts are part of the key', () => {
     ['a nested row', { member: { id: 'm', role: 'a' } }, { member: { id: 'm', role: 'b' } }],
     ['a Set inside a row', { m: { of: new Set([1]) } }, { m: { of: new Set([2]) } }],
     ['the name of a fact', { team: 'x' }, { guest: 'x' }],
+    // `Object.hasOwn` tells each of these pairs apart, so a rule or a prompt can.
+    ['a hole and an undefined item', { path: hole(1) }, { path: [undefined] }],
+    ['where the hole is', { path: hole(2, 'a', 0) }, { path: hole(2, 'a', 1) }],
+    ['a key holding undefined', { row: { flag: undefined } }, { row: {} }],
+    ['a hole and the word', { path: hole(1) }, { path: ['hole'] }],
   ])('%s tells two actors apart', (_label, left, right) => {
     expect(keyOf(left)).toBeString();
     expect(keyOf(right)).toBeString();
@@ -119,6 +129,11 @@ describe('a fact no key can name', () => {
     ['a subclass of Set', new (class Tags extends Set<string> {})(['a'])],
     ['a cycle', cycle],
     ['one of these, deep', { a: [new Map([['k', new Viewer('pro')]])] }],
+    ['an array with a property of its own', Object.assign(['a'], { total: 9 })],
+    ['a Set with one', Object.assign(new Set(['a']), { total: 9 })],
+    ['a Map with one', Object.assign(new Map([['a', 1]]), { total: 9 })],
+    ['a Date with one', Object.assign(new Date(0), { zone: 'UTC' })],
+    ['an array item read by a getter', Object.defineProperty([], 0, { get: () => 'pro' })],
   ])('%s answers undefined: the caller keeps nothing', (_label, value) => {
     expect(keyOf({ viewer: value })).toBeUndefined();
   });
@@ -143,6 +158,25 @@ describe('a fact no key can name', () => {
     expect(actorAuthority(resolved)).toBe(
       actorAuthority(userActor({ id: 'u1', facts: { teamId: 't1' } as ActorFactMap })),
     );
+  });
+
+  test('a small fact that renders to a huge one is given up on, not written out', () => {
+    // 60 objects, each under two keys of the next: 2^60 leaves once written as text.
+    let doubled: unknown = { id: 'x' };
+    for (let level = 0; level < 60; level += 1) doubled = { left: doubled, right: doubled };
+    expect(keyOf({ tree: doubled })).toBeUndefined();
+    const long = 'x'.repeat(MAX_RENDERED_FACTS / 4);
+    expect(keyOf({ notes: [long, long, long, long] })).toBeUndefined();
+    expect(keyOf({ list: hole(4_000_000_000) })).toBeUndefined();
+    // Over all facts together, since one key is made of them.
+    expect(keyOf({ a: [long, long], b: [long, long] })).toBeUndefined();
+    expect(warned.map((fields) => fields['fact'])).toEqual(['tree', 'notes', 'list', 'b']);
+    expect(String(warned[0]?.['cause'])).toContain(String(MAX_RENDERED_FACTS));
+  });
+
+  test('a long list of ids is well inside the bound', () => {
+    const friends = new Set(Array.from({ length: 10_000 }, () => crypto.randomUUID()));
+    expect(keyOf({ friends })).toBeString();
   });
 
   test('one value held twice is not a cycle', () => {

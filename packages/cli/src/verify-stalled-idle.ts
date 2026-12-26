@@ -13,7 +13,7 @@ import type { CpuEntry, CpuReader } from './verify-stalled-cpu';
 import { cpuSince, readCpuTable, treeCpu } from './verify-stalled-cpu';
 import type { StoppedFacts, StoppedReport } from './verify-stalled-progress';
 import { stoppedClause, stoppedFacts, stoppedFix } from './verify-stalled-progress';
-import { redactedArgv, redactedText } from './verify-stalled-redact';
+import { redactedArgv, redactedOutput, redactedText } from './verify-stalled-redact';
 import type { StoppedStep } from './verify-stalled-stop';
 import type { StepOutcome, VerifyStepName } from './verify-step';
 import { IDLE_TIMEOUT_FIELD } from './verify-step-deadline';
@@ -142,6 +142,18 @@ export type StepStalledMeta = {
   readonly inFlight: readonly StalledRun[];
 } & StoppedFacts;
 
+/**
+ * The last line as a finding may repeat it. It comes from the end of what the children printed, so it
+ * can start inside a credential, or be one line of one: where the whole output, cut of credentials,
+ * no longer has it, that output's own last line is said.
+ */
+function shownLastLine(line: string | undefined, runs: StoppedExpiry['inFlight']) {
+  if (line === undefined) return undefined;
+  const cut = redactedOutput(runs.map((run) => run.output ?? '').join('\n'));
+  const last = lastLineOf(cut);
+  return last === undefined || cut.includes(line) ? redactedText(line) : last;
+}
+
 /** The step that went quiet, on its own line: what it last printed, and what it waited on. */
 export function stepStalledFinding(
   step: VerifyStepName,
@@ -153,8 +165,7 @@ export function stepStalledFinding(
   const runs = expiry.inFlight.flatMap((run) => stalledRun(run) ?? []);
   const stuck = runs.flatMap((run) => run.stuck);
   const waiting = expiry.inFlight[0];
-  // A child's text, cut of credentials before the cause or the meta repeats it.
-  const lastLine = stall.lastLine === undefined ? undefined : redactedText(stall.lastLine);
+  const lastLine = shownLastLine(stall.lastLine, expiry.inFlight);
   const said =
     lastLine === undefined
       ? '; its children had printed nothing at all'

@@ -10,6 +10,13 @@ import { logger } from './logger';
 /** The one log message this writes: a subscriber matches `log.record`'s `message` against it. */
 export const ACTOR_FACT_UNRENDERED = 'actor.fact_unrendered';
 
+/**
+ * The most text an actor's facts may render to, in characters. Past it they have no key: an object
+ * held under two keys is written twice, so a few dozen of them nested would never finish. A list of
+ * 10,000 ids is a third of it.
+ */
+export const MAX_RENDERED_FACTS = 1_048_576;
+
 /** Sorted, de-duplicated: a set, so two orderings of one grant are one key. */
 const grantSet = (values: readonly string[]): readonly string[] => [...new Set(values)].sort();
 
@@ -46,9 +53,10 @@ export const actorAuthority = (actor: Actor): string | undefined => {
   const names = [...factNames(actor)].sort();
   if (names.length === 0) return grantAuthority(actor);
   const rendered: string[] = [];
+  const walk: Walk = { open: new Set(), left: MAX_RENDERED_FACTS };
   for (const name of names) {
     const own = Object.getOwnPropertyDescriptor(facts, name);
-    const text = own !== undefined && 'value' in own ? render(own.value, new Set()) : undefined;
+    const text = own !== undefined && 'value' in own ? render(own.value, walk) : undefined;
     if (text === undefined) {
       // A withheld one is fine where it was resolved: this process was never handed it.
       if (!isWithheldFact(facts, name)) warn(name);
@@ -59,56 +67,83 @@ export const actorAuthority = (actor: Actor): string | undefined => {
   return JSON.stringify([...grantsOf(actor), keyedFingerprint(rendered.join(), 'actor.facts')]);
 };
 
+/** The objects above the one being rendered, and the characters still allowed. */
+interface Walk {
+  readonly open: Set<object>;
+  left: number;
+}
+
 /**
  * The value as text that differs whenever the value does, or `undefined` when part of it has no
- * such text: a function, a class instance (its private state is invisible), a getter, a cycle.
- * Core's `canonicalJson` folds those onto `null` and `{}`, which is why it is asked for leaves only.
+ * such text: a function, a class instance (its private state is invisible), a getter, a cycle, more
+ * than `MAX_RENDERED_FACTS`. Core's `canonicalJson` folds the first onto `null` and `{}`, which is
+ * why it is asked for leaves only.
  */
-const render = (value: unknown, open: Set<object>): string | undefined => {
-  if (value === undefined) return 'undefined';
+const render = (value: unknown, walk: Walk): string | undefined => {
   if (typeof value === 'function' || typeof value === 'symbol') return undefined;
-  if (typeof value !== 'object' || value === null) return canonicalJson(value);
-  if (open.has(value)) return undefined;
-  open.add(value);
-  const text = renderObject(value, open);
-  open.delete(value);
+  if (typeof value !== 'object' || value === null) {
+    return paid(walk, value === undefined ? 'undefined' : canonicalJson(value));
+  }
+  if (walk.open.has(value)) return undefined;
+  walk.open.add(value);
+  const text = renderObject(value, walk);
+  walk.open.delete(value);
   return text;
 };
 
-const renderObject = (value: object, open: Set<object>): string | undefined => {
+/** One piece of text and the separator beside it, or `undefined` when the walk is over its bound. */
+const paid = (walk: Walk, text: string): string | undefined => {
+  walk.left -= text.length + 1;
+  return walk.left < 0 ? undefined : text;
+};
+
+const renderObject = (value: object, walk: Walk): string | undefined => {
   const kind: unknown = Object.getPrototypeOf(value);
-  if (kind === Date.prototype) return canonicalJson(value);
-  if (kind === Array.prototype) return list('Array', [...(value as readonly unknown[])], open);
-  // Sorted once rendered: insertion order is not part of what a Set or a Map holds.
-  if (kind === Set.prototype) return list('Set', [...(value as Set<unknown>)], open, true);
-  if (kind === Map.prototype) return list('Map', [...(value as Map<unknown, unknown>)], open, true);
-  if (kind !== Object.prototype && kind !== null) return undefined;
+  if (kind === Array.prototype) return renderArray(value as readonly unknown[], walk);
+  // The three below hold what they hold in no own key, so one there is a value no text would name.
+  const plain = kind === Object.prototype || kind === null;
+  if (!plain && Reflect.ownKeys(value).length > 0) return undefined;
+  if (kind === Date.prototype) return paid(walk, canonicalJson(value));
+  if (kind === Set.prototype) return unordered('Set', value as Set<unknown>, walk);
+  if (kind === Map.prototype) return unordered('Map', value as Map<unknown, unknown>, walk);
+  if (!plain) return undefined;
   if (Object.getOwnPropertySymbols(value).length > 0) return undefined;
   const members: string[] = [];
   // Own names, enumerable or not: a sealed column of a row is own and hidden, and a rule may read it.
   for (const [name, own] of Object.entries(Object.getOwnPropertyDescriptors(value))) {
-    if (!('value' in own)) return undefined;
-    if (own.value === undefined) continue;
-    const text = render(own.value, open);
+    const key = paid(walk, canonicalJson(name));
+    const text = key !== undefined && 'value' in own ? render(own.value, walk) : undefined;
     if (text === undefined) return undefined;
-    members.push(`${canonicalJson(name)}:${text}`);
+    members.push(`${key}:${text}`);
   }
   return `{${members.sort().join()}}`;
 };
 
-const list = (
-  tag: string,
-  items: readonly unknown[],
-  open: Set<object>,
-  unordered = false,
-): string | undefined => {
+/** By index and never spread, which reads a hole as the `undefined` it is not. */
+const renderArray = (value: readonly unknown[], walk: Walk): string | undefined => {
   const texts: string[] = [];
-  for (const item of items) {
-    const text = render(item, open);
+  // `length` is the one own key an array has beside its items.
+  let others = Reflect.ownKeys(value).length - 1;
+  for (let at = 0; at < value.length; at += 1) {
+    const own = Object.getOwnPropertyDescriptor(value, at);
+    if (own !== undefined) others -= 1;
+    const text =
+      own === undefined ? paid(walk, 'hole') : 'value' in own ? render(own.value, walk) : undefined;
     if (text === undefined) return undefined;
     texts.push(text);
   }
-  return `${tag}(${(unordered ? texts.sort() : texts).join()})`;
+  return others === 0 ? `Array(${texts.join()})` : undefined;
+};
+
+/** Sorted once rendered: insertion order is not part of what a Set or a Map holds. */
+const unordered = (tag: string, items: Iterable<unknown>, walk: Walk): string | undefined => {
+  const texts: string[] = [];
+  for (const item of items) {
+    const text = render(item, walk);
+    if (text === undefined) return undefined;
+    texts.push(text);
+  }
+  return `${tag}(${texts.sort().join()})`;
 };
 
 /** Facts already warned about. Bounded by the facts an app declares. */
@@ -123,7 +158,7 @@ const warn = (fact: string): void => {
   warned.add(fact);
   logger.warn(ACTOR_FACT_UNRENDERED, {
     fact,
-    cause: `the actor fact "${fact}" holds a function, a class instance, a getter or a cycle, which no cache key can name, so no answer is cached for an actor that has it`,
+    cause: `the actor fact "${fact}" holds a function, a class instance, a getter, a cycle, a list with properties of its own or more than ${MAX_RENDERED_FACTS} characters, which no cache key can name, so no answer is cached for an actor that has it`,
     fix: `withFacts(actor, { ${JSON.stringify(fact)}: { id: value.id } })   # where that fact is resolved: a plain object, array, Set, Map, Date or primitive holding what the rules read`,
   });
 };

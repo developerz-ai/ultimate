@@ -86,6 +86,7 @@ const entryTag = (url: string): string => ` data-x-entry="${url}"`;
  * build does not have is left out: the render that shows it refuses it by name (`X_ISLAND_INVALID`).
  */
 function declaredIslands(entry: RouteEntry, islands: IslandBundle): Map<string, string> {
+  if (entry.config.islands.length === 0) return new Map();
   const built = new Set(islands.chunks.map((chunk) => chunk.file));
   const urlOf = islands.resolverFor(entry.file);
   return new Map(

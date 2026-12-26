@@ -87,6 +87,8 @@ export interface SelectionRow<Item> {
 }
 
 export interface SelectionControls<Item> {
+  /** Callback mode now: `onChange` may come and go, a caller that takes no selection for a while. */
+  live(): boolean;
   /** A row's box; `item` is read inside the label, so a new object under the key relabels it. */
   box(item: () => Item, key: string): JSX.Element;
   /** The tick-all box — callback mode only: scripting off it could tick nothing. */
@@ -116,6 +118,9 @@ export function selectionControls<Item>(
   // Each row's box by key, for the keyboard: this list's own boxes, never a nested list's.
   const boxes = new Map<string, HTMLInputElement>();
 
+  // A memo: the caller's object is new with every tick, and what is built for a mode is built again
+  // only when the mode changes, never under the focus of whoever just ticked a box.
+  const live = rt.createMemo((): boolean => selection()?.onChange !== undefined);
   const current = (): RowSelection => selection()?.value ?? NO_SELECTION;
   // Once per list, not once per row: every box and the tick-all box read the same answers.
   const keys = rt.createMemo((): readonly string[] => {
@@ -207,9 +212,7 @@ export function selectionControls<Item>(
   };
 
   const box = (item: () => Item, key: string): JSX.Element => {
-    // Untracked, as it is read once: the caller's object is new with every tick, and a box built
-    // from a tracked read was built again under the focus of whoever had just ticked it.
-    const callbacks = rt.untrack(() => selection()?.onChange !== undefined);
+    const callbacks = live();
     let input: HTMLInputElement | undefined;
     // Followed: without `onChange` the tick is the form's, and a live row renames its own box.
     const checked = followed(
@@ -252,23 +255,32 @@ export function selectionControls<Item>(
     el.indeterminate = state() === 'some';
   };
 
-  const pageBox = (): JSX.Element => (
-    <input
-      type="checkbox"
-      class={styles['box']}
-      aria-label={ui.t(UI_KEYS.selectionPage)}
-      checked={state() === 'all'}
-      // A first page in flight, or an empty one, has nothing to tick.
-      disabled={keys().length === 0}
-      aria-checked={state() === 'some' ? 'mixed' : undefined}
-      data-mixed={state() === 'some' ? 'true' : undefined}
-      ref={(el: HTMLInputElement) => rt.createEffect(state, () => paint(el))}
-      onClick={(event: BoxClickEvent) => {
-        change(togglePage(shown(), keys()));
-        paint(event.currentTarget);
-      }}
-    />
-  );
+  const pageBox = (): JSX.Element => {
+    let box: HTMLInputElement | undefined;
+    // Never from the ref: Solid refuses an effect made in one once the island is up, and stops.
+    rt.createEffect(state, () => {
+      if (box !== undefined) paint(box);
+    });
+    return (
+      <input
+        type="checkbox"
+        class={styles['box']}
+        aria-label={ui.t(UI_KEYS.selectionPage)}
+        checked={state() === 'all'}
+        // A first page in flight, or an empty one, has nothing to tick.
+        disabled={keys().length === 0}
+        aria-checked={state() === 'some' ? 'mixed' : undefined}
+        data-mixed={state() === 'some' ? 'true' : undefined}
+        ref={(el: HTMLInputElement) => {
+          box = el;
+        }}
+        onClick={(event: BoxClickEvent) => {
+          change(togglePage(shown(), keys()));
+          paint(event.currentTarget);
+        }}
+      />
+    );
+  };
 
   /** "All matching" posts under its own name: the same name as a row key's could not be told apart. */
   const matchingOf = (): SelectionMatching | undefined => {
@@ -282,21 +294,18 @@ export function selectionControls<Item>(
    * Read through `selection()` at every use: the bar is built once and a new value updates it.
    * Scripting off it carries no count — the boxes change and nothing could recount them.
    */
-  const bar = (): JSX.Element => {
-    const callbacks = selection()?.onChange !== undefined;
-    return (
-      <BulkBar
-        count={callbacks ? selectedCount(shown(), selection()?.matching?.count ?? 0) : undefined}
-        matching={matchingOf()}
-        allMatching={shown().kind === 'matching'}
-        form={selection()?.form}
-        onAllMatching={callbacks ? allMatching : undefined}
-        onClear={callbacks ? () => change(NO_SELECTION) : undefined}
-      >
-        {selection()?.actions}
-      </BulkBar>
-    );
-  };
+  const bar = (): JSX.Element => (
+    <BulkBar
+      count={live() ? selectedCount(shown(), selection()?.matching?.count ?? 0) : undefined}
+      matching={matchingOf()}
+      allMatching={shown().kind === 'matching'}
+      form={selection()?.form}
+      onAllMatching={live() ? allMatching : undefined}
+      onClear={live() ? () => change(NO_SELECTION) : undefined}
+    >
+      {selection()?.actions}
+    </BulkBar>
+  );
 
   const toggle = (key: string): void => {
     if (!keys().includes(key)) return;
@@ -305,5 +314,5 @@ export function selectionControls<Item>(
     change(toggleKey(shown(), keys(), key));
   };
 
-  return { box, pageBox, bar, toggle };
+  return { live, box, pageBox, bar, toggle };
 }

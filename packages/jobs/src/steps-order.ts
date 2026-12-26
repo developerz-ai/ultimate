@@ -44,8 +44,12 @@ export interface StepOrder {
    * For whatever ends a body, a failure or a park: until the body has the answer of every step completed
    * before it, one whose record is on its way included. At once, it would beat an answer the run had, or
    * will find on its record. Those that ask here leave in the order they came, and never reject.
+   *
+   * A record still on its way is given `LANDS_WITHIN_MS`. A `failure` waits on for an answer that has
+   * landed and is only held back by such a one: the next replay gives it, whatever the body hears now.
+   * A `park` does not: no body acts on one, and that replay finds the answer.
    */
-  settled(): Promise<void>;
+  settled(end: 'failure' | 'park'): Promise<void>;
 }
 
 export function stepOrder(signal: AbortSignal): StepOrder {
@@ -126,7 +130,7 @@ export function stepOrder(signal: AbortSignal): StepOrder {
     pumping = false;
   };
 
-  const everyoneBefore = async (endsAt: number): Promise<void> => {
+  const everyoneBefore = async (kind: 'failure' | 'park', endsAt: number): Promise<void> => {
     // One that ends in this very moment first: a sleep whose time had come before the attempt began.
     await promisesRun();
     const end = entries.length;
@@ -135,13 +139,16 @@ export function stepOrder(signal: AbortSignal): StepOrder {
       if (entry === undefined || entry.index >= end) return false;
       return entry.state !== 'writing' || !signal.aborted;
     };
+    const landed = (): boolean =>
+      kind === 'failure' && !signal.aborted && [...waiting.keys()].some((step) => step.index < end);
     for (let before = -1; before !== given || owed(); ) {
       before = given;
       if (owed()) {
         signal.addEventListener('abort', quiet.changed);
         const inTime = await quiet.until(() => !owed(), endsAt - ambientClock().monotonic());
+        if (!inTime) await quiet.until(() => !landed());
         signal.removeEventListener('abort', quiet.changed);
-        if (!inTime) return;
+        if (!inTime && owed()) return promisesRun();
       }
       // What the body does with the last of them, and what that asks for.
       await promisesRun();
@@ -193,9 +200,9 @@ export function stepOrder(signal: AbortSignal): StepOrder {
         void pump();
       });
     },
-    settled() {
+    settled(end) {
       const endsAt = ambientClock().monotonic() + LANDS_WITHIN_MS;
-      ending = ending.then(() => everyoneBefore(endsAt));
+      ending = ending.then(() => everyoneBefore(end, endsAt));
       return ending;
     },
   };

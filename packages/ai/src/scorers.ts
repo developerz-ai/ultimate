@@ -141,6 +141,11 @@ export function numericTolerance(tolerance: number): Scorer {
 }
 
 /**
+ * A decimal from 0 to 1, told by its digits: as a number, `1.00000000000000001` is 1.
+ */
+const ZERO_TO_ONE = /^(?:0+|0*\.\d+|0*1(?:\.0+)?)$/;
+
+/**
  * A judge's whole reply as its score: a decimal from 0 to 1 and nothing beside it. Anything else is
  * 0, this file's rule for a scorer that measured nothing (`clampScore`): a regression against the
  * baseline, so `X_EVAL_THRESHOLD` names the case. Never the number a reply STARTS with, and never
@@ -148,8 +153,7 @@ export function numericTolerance(tolerance: number): Scorer {
  */
 function judgedScore(reply: string): number {
   const said = reply.trim();
-  const score = /^(?:\d+|\d*\.\d+)$/.test(said) ? Number(said) : Number.NaN;
-  return score <= 1 ? score : 0;
+  return ZERO_TO_ONE.test(said) ? Number(said) : 0;
 }
 
 /**

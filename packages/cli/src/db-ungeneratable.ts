@@ -6,7 +6,7 @@
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
-import { ungeneratableStatements } from '@ultimat3/db';
+import { statementsOf, ungeneratableStatements } from '@ultimat3/db';
 import { MIGRATIONS_DIR, readMigrations } from './migrations';
 import { type Finding, findingFrom } from './output';
 
@@ -42,8 +42,8 @@ function declaredIn(half: string): number | undefined {
   return declared === undefined ? undefined : Number.parseInt(declared, 10);
 }
 
-/** Whether anything but the marker is under `-- down`: alone there, it would pass for a reversal. */
-const reverses = (down: string): boolean => down.replace(MARKER_LINE, '').trim() !== '';
+/** Whether `-- down` holds SQL. A marker with none beside it would pass for a reversal, noted or not. */
+const reverses = (down: string): boolean => statementsOf(down).length > 0;
 
 /**
  * How many hand-written statements a migration admits to. Absent is `0` — a migration that says

@@ -35,6 +35,30 @@ describe('unit · shipped guard · unzoned-date', () => {
     expect(bare[0]?.fix).toContain('Intl.NumberFormat');
   });
 
+  // Replaced by the fix's own call, a 24-hour clock in the reader's language became the process's.
+  test('what the call already passes is kept: the fix is the zone to add', async () => {
+    const fixOf = async (call: string): Promise<string> =>
+      (await findingsFor(`export const t = (at: Date) => ${call};`))[0]?.fix ?? '';
+    for (const call of [
+      "at.toLocaleTimeString('en', { hour12: false })",
+      'at.toLocaleDateString(pick(a, b), options)',
+      "new Intl.DateTimeFormat('en', { timeZoneName: 'short' }).format(at)",
+    ]) {
+      const fix = await fixOf(call);
+      expect(fix).toStartWith("timeZone: 'UTC',   // into the options ");
+      expect(fix).not.toContain('currentLocale');
+    }
+    for (const call of ["at.toLocaleDateString('en')", 'at.toLocaleTimeString(pick(a, b))']) {
+      const fix = await fixOf(call);
+      expect(fix).toStartWith("{ timeZone: 'UTC' }   // after the locale ");
+      expect(fix).not.toContain('currentLocale');
+    }
+    // A number formats with the arguments it has, and no zone among them.
+    expect(await fixOf("count.toLocaleString('en', { style: 'percent' })")).toContain(
+      'new Intl.NumberFormat(',
+    );
+  });
+
   test('a zone written as a key, a shorthand or beside timeZoneName satisfies it', async () => {
     for (const zoned of [
       "export const a = (at: Date) => at.toLocaleString('en', { timeZone: 'UTC' });",

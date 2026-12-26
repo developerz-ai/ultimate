@@ -14,7 +14,7 @@ import {
 } from '@ultimat3/db';
 import { type Database, database, memoryDriver } from './database';
 import { resetJsonTextNotices } from './json-operand';
-import { docs, EQUAL, HELD, NOT_EQUAL, seedDocs } from './json-operand-fixture';
+import { docs, EQUAL, HELD, JSON_TEXT, NOT_EQUAL, seedDocs } from './json-operand-fixture';
 import { postgresDriver } from './pg-driver';
 import { clearRegistry } from './registry';
 
@@ -85,14 +85,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a json() column compared as a
   test('JSON text handed as a string finds what it found before the value itself worked', async () => {
     const warn = spyOn(logger, 'warn').mockImplementation(() => {});
     try {
-      for (const [text, found] of [
-        [JSON.stringify({ a: 1 }), ['object']],
-        ['"draft"', ['text']],
-        ['true', ['true']],
-        ['[1, 2]', ['array']],
-        ['null', ['null']],
-        ['5', ['digits', 'number']],
-      ] as const) {
+      for (const [text, found] of JSON_TEXT) {
         expect(await labels('data', 'eq', text)).toEqual([[...found], [...found]]);
         expect(await labels('data', 'neq', text)).toEqual([without(found), without(found)]);
       }

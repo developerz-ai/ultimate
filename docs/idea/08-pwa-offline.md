@@ -31,7 +31,7 @@ export const config = defineRoute({
 | The placeholders `pwa.offline.image` and `pwa.offline.font` | `app.config.ts` |
 | The offline fallback route | required (see below) |
 
-Excluded always: `api/` responses and every personal route (a policy, a `stream`, a `no-store`/`private` cache — `network-only`, never stored, `As of 22.3.3`). Total precache size is a **warning, not a budget**: past 5 MB `x build --target static` prints it, and the number of files on every build. No `x verify` step fails on either.
+Excluded always: `api/` responses and every personal route (a policy, a `stream`, a `no-store`/`private` cache). By default a personal page is `network-only` and stored nowhere (`As of 22.3.3`). `pwa.offline.personalPages: 'last-member'` keeps the latest member's own copy on the device, for the offline read alone, and is declared only with a sign-out that clears it: `clear-pages`, or `signOutHeaders()` ([the rule](../../wiki/PWA-And-Offline.md)). Total precache size is a **warning, not a budget**: past 5 MB `x build --target static` prints it, and the number of files on every build. No `x verify` step fails on either.
 
 ### Runtime strategy from render mode
 

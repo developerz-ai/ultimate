@@ -36,7 +36,7 @@ import {
 import { listLocalPage } from './driver-local-list';
 import { localPartStore } from './driver-local-multipart';
 import { objectAt, requireObject } from './driver-local-object';
-import { assertOpens, streamPinned } from './driver-local-open';
+import { assertOpens, streamCurrent, streamPinned } from './driver-local-open';
 import {
   etagOfFile,
   headObject,
@@ -309,7 +309,7 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
         const etag = options?.etag;
         if (etag !== undefined) return streamPinned({ root, key: safe, disk: registered, etag });
         await requireObject(root, safe, registered);
-        return Bun.file(filePath(safe)).stream();
+        return streamCurrent({ root, key: safe, disk: registered });
       },
 
       async streamRange(
@@ -325,9 +325,7 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
         }
         const { size } = await requireObject(root, safe, registered);
         const [first, last] = streamedRange(DRIVER_NAME, safe, range, size);
-        return Bun.file(filePath(safe))
-          .slice(first, last + 1)
-          .stream();
+        return streamCurrent({ root, key: safe, disk: registered }, first, last + 1);
       },
 
       /** A real file copy — `Bun.write` from a `BunFile` never routes the bytes through the heap. */
@@ -364,7 +362,7 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
           }).catch(async (error: unknown) => {
             // The source's own refusal, where it is the source that fails: taken mid-copy by another
             // process (the queue is this one's), or never readable. Anything else is the write's.
-            await assertOpens(root, source, registered);
+            await assertOpens({ root, key: source, disk: registered });
             throw error;
           });
           return { ...entry, key: destination, contentType, lastModified };

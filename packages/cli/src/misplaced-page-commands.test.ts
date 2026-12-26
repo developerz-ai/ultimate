@@ -16,6 +16,7 @@ import { probe } from './cmd-doctor-fixture';
 import { manifestCommand } from './cmd-manifest';
 import { routesCommand } from './cmd-routes';
 import type { CliCommand } from './command';
+import { linkOnce } from './link-fixture';
 import type { CommandResult, Finding, JsonValue } from './output';
 import { render } from './output';
 import { parseArgs } from './parse';
@@ -27,8 +28,15 @@ afterEach(() => {
   resetAppLoad();
 });
 
-const PAGE =
-  "import { defineRoute } from '@ultimat3/render';\nexport const config = defineRoute({});\n";
+const PAGE = `import { defineRoute } from '@ultimat3/render';
+
+export const config = defineRoute({
+  render: 'stream',
+  offline: 'runtime',
+  hydrate: 'never',
+  meta: () => ({ title: 'Settings' }),
+});
+`;
 
 const appWith = async (files: Readonly<Record<string, string>>): Promise<string> => {
   const root = trees.make('misplaced-page-');
@@ -71,6 +79,17 @@ describe('unit · a page outside site/ and app/ is named by every command that l
     // Read by a person too, with the move to paste.
     const shown = render(result, false);
     expect(shown).toContain('mv -n apps/web/pages/settings.tsx apps/web/app/settings/page.tsx');
+  });
+
+  // The command each of them prints, run as it is printed: the page is on its URL, and named no more.
+  test('the printed move is the whole repair', async () => {
+    const root = await appWith(MISPLACED);
+    linkOnce(join(import.meta.dir, '../node_modules'), join(root, 'node_modules'));
+    const { fix } = await only(root);
+    await Bun.$`sh -c ${fix.split('   #')[0] ?? ''}`.cwd(root).quiet();
+    const result = await run(routesCommand, root);
+    expect(result.findings).toEqual([]);
+    expect(render(result, false)).toMatch(/\/settings\s+app\s+stream/);
   });
 
   test('it is a warning: neither command turns red over it', async () => {

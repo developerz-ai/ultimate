@@ -69,7 +69,7 @@ export function DatePicker(props: DatePickerProps): JSX.Element {
   onFormReset(
     rt,
     () => input,
-    () => setCurrent(inputDate(value())),
+    () => () => setCurrent(inputDate(input?.value ?? '')),
   );
 
   // After mount, never during render: the first client render equals the server's input.

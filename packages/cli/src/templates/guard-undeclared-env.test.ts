@@ -149,6 +149,8 @@ describe('unit · shipped guard · undeclared-env', () => {
     ]);
     expect(findings[0]?.cause).toContain('PING_TOKEN');
     expect(findings[0]?.fix).toContain("PING_TOKEN: { type: 'string'");
+    // The one entry to write, by its name: `envSchema.PING_TOKEN` alone is no record.
+    expect(findings[0]?.fix).toContain('write PING_TOKEN: envSchema.PING_TOKEN in the record');
     expect(findings[1]?.cause).toContain('HIDDEN_KEY');
     expect(findings[1]?.cause).not.toContain('PLAN');
   });

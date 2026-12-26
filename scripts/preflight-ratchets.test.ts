@@ -5,7 +5,6 @@ import { expect, setDefaultTimeout, test } from 'bun:test';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot, run } from './lib/run';
 import { preflightSteps } from './preflight-plan';
 import { RATCHET_CHECKS } from './preflight-ratchets';
-import { scriptDocument } from './preflight-step';
 
 // Runs real guards over the whole tree, so the file runs on the repo-scan backstop.
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
@@ -30,7 +29,12 @@ test('live process · a ratchet answers the same in the batch as alone', async (
   expect(batch.map((line) => (JSON.parse(line) as { script: string }).script)).toEqual(names);
   for (const [at, name] of names.entries()) {
     const alone = await run(['bun', 'run', `scripts/${name}.ts`, '--json'], { cwd: repoRoot() });
-    expect(scriptDocument(batch[at] ?? ''), name).toEqual(scriptDocument(alone.output));
+    const line = alone.output.split('\n').find((one) => one.startsWith('{"ok":'));
+    // The whole document, not its verdict alone: the batch adds how long it took and nothing else.
+    const { data, ...rest } = JSON.parse(batch[at] ?? '{}') as { data: Record<string, unknown> };
+    const { ms, ...own } = data;
+    expect(typeof ms, name).toBe('number');
+    expect({ ...rest, data: own }, name).toEqual(JSON.parse(line ?? '{}'));
   }
 });
 

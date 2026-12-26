@@ -6,6 +6,7 @@ import { type Actor, ctxOf, userActor } from '@ultimat3/core';
 import { arrayOf, bigint, clearRegistry, entity, money, text, uuid } from '@ultimat3/entity';
 import { from, type QueryPolicy, query, resetQueries, runQuery, t } from '@ultimat3/query';
 import { registerQuery } from '@ultimat3/query/loader';
+import { applyPatches } from './apply-patches';
 import { RingChangeBuffer } from './change-buffer';
 import { type ChangeEvent, formatLsn } from './changefeed';
 import type { JsonValue, LiveRow } from './json';
@@ -354,7 +355,7 @@ describe('a scope of conditions narrows the socket as it narrows HTTP, whatever 
     clearRegistry();
   });
 
-  test('is asked anew of each change, so a scope that names the time moves with it', async () => {
+  test('is asked anew of each row that changes and of a window sent whole, not as time goes by', async () => {
     let least = 0;
     const registry = registryFor({
       ...memberMayRead,
@@ -366,5 +367,13 @@ describe('a scope of conditions narrows the socket as it narrows HTTP, whatever 
     const owned = ROWS[0] as FeedRow;
     await registry.deliver(change({ ...owned, likes: 1 }, owned));
     expect(patchesOf(alice.ws)).toMatchObject([{ op: 'delete', id: 'p1' }]);
+    // Nothing happened to the other row: it is out of the scope by now, and on that screen still.
+    const shown = applyPatches(ROWS, patchesOf(alice.ws));
+    expect(shown.map((row) => row.id)).toEqual(['p2']);
+    // Whoever reads now is given what the scope says now, and so is that page with its next window.
+    expect((await subscribed(registry, 'bob')).ids).toEqual([]);
+    for (const sid of alice.socket.queries.keys()) alice.socket.markDesynced(sid);
+    await registry.repair(alice.socket);
+    expect(alice.ws.frames.at(-1)).toMatchObject({ type: 'snapshot', rows: [] });
   });
 });

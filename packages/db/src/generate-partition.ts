@@ -10,6 +10,7 @@ import { findTable, type SchemaDescription } from './introspect';
 import {
   PARTITION_FUNCTION,
   PARTITION_FUNCTION_RETIRED_SQL,
+  PARTITION_SIGNATURE,
   type PartitionRegistration,
   partitionSetupSql,
 } from './partition-function';
@@ -107,7 +108,8 @@ const registrations = (
  *
  * The function is written again whenever the migrations hold another text than today's: a release
  * that changed it, a partitioned entity added or dropped, a changed `ahead` or `retain`. `down`
- * puts the earlier one back, so rolled-back code does not run under a shorter retention.
+ * puts the earlier one back, so rolled-back code does not run under a shorter retention, or drops
+ * the function with its grants where no migration before this one wrote any.
  *
  * `guarded` are the tables this migration gives their policy. One that has its partitions already
  * is called for as well: the function closes each to a statement that names it.
@@ -140,6 +142,7 @@ export function partitionPlan(
   plan.up.push(PARTITION_FUNCTION_RETIRED_SQL, ...setup, ...calls);
   // `down` is reversed whole, so the earlier function goes in last statement first.
   if (outdated) plan.down.push(...[...written].reverse());
+  else if (written === undefined) plan.down.push(`drop function if exists ${PARTITION_SIGNATURE};`);
 }
 
 /** An existing partitioned table losing `partitionBy`: no in-place statement does it. */

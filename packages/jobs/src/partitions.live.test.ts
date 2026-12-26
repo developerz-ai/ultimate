@@ -1,6 +1,7 @@
 // `partitions()` on a real server: the migration makes this month and next; the job, its clock moved
 // a month at a time, makes the next one ahead each time and drops the partition `retain` expired —
-// and a second run at the same instant changes nothing. Skips unless `TEST_DATABASE_URL`.
+// a second run at the same instant changes nothing, and two that overlap both complete. Skips unless
+// `TEST_DATABASE_URL`.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
@@ -14,6 +15,7 @@ import type { PostgresClient } from '@ultimat3/db';
 import {
   dbExecutor,
   generateMigration,
+  maintainPartitions,
   postgresClient,
   raw,
   setDbClient,
@@ -25,7 +27,7 @@ import { memoryJobDriver } from './driver-memory';
 import { executeJob } from './execute';
 import type { AnyJobHandle } from './job';
 import { resetJobs } from './job';
-import { partitions } from './partitions';
+import { partitionedEntities, partitions } from './partitions';
 import { resetTasks } from './task';
 
 const url = Bun.env['TEST_DATABASE_URL'];
@@ -163,4 +165,49 @@ describe.skipIf(!hasPostgres)('live · postgres · partitions()', () => {
       ],
     });
   });
+
+  // Each does what the other may just have done, so about every second pair has one that fails: a
+  // partition gone or half detached under it. Its next attempt finds the rest, or nothing left.
+  test('two runs that overlap both complete, the one that lost a partition by its retry', async () => {
+    const clock = frozenClock(new Date(monthStart(2).getTime() + 14 * DAY_MS));
+    const retry = { attempts: 5, backoff: 'fixed', delay: 1_000, jitter: 'none' } as const;
+    const refused: string[] = [];
+    const untilCompleted = async (handle: AnyJobHandle): Promise<void> => {
+      const queueClock = frozenClock(clock.now());
+      const driver = memoryJobDriver({ clock: queueClock });
+      const { name, queue } = handle;
+      await driver.enqueue({ name, queue, input: {}, idempotencyKey: name, maxAttempts: 5 });
+      for (;;) {
+        const [claimed] = await driver.claim({
+          queues: [queue],
+          limit: 1,
+          visibilityTimeoutMs: 30_000,
+          workerId: name,
+        });
+        if (claimed === undefined) return expect.unreachable('a run that failed is due again');
+        const ctx = ctxOf({ role: 'worker', actor: userActor({ id: 'worker-1' }) });
+        const execution = await executeJob({ driver, claimed, handle, ctx, clock: queueClock });
+        if (execution.outcome === 'completed') return;
+        expect(execution.outcome).toBe('retried');
+        refused.push(String(execution.error));
+        queueClock.advance(2_000);
+      }
+    };
+    const pair = ['pl.one', 'pl.two'].map(
+      (name) => partitions({ name, clock, retry }) as AnyJobHandle,
+    );
+    const [described] = partitionedEntities();
+    if (described === undefined) return expect.unreachable('pl_events is declared above');
+    for (let round = 0; refused.length === 0; round += 1) {
+      if (round === 40) expect.unreachable('forty pairs and none of them met');
+      await maintainPartitions(client, described, clock.now(), { from: monthStart(-2) });
+      await Promise.all(pair.map(untilCompleted));
+      expect(await children()).toEqual([
+        suffix(monthStart(1)),
+        suffix(monthStart(2)),
+        suffix(monthStart(3)),
+      ]);
+    }
+    expect(refused[0]).toMatch(/pl_events_p\d{8}/);
+  }, 60_000);
 });

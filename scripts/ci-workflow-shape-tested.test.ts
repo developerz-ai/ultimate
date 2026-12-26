@@ -150,8 +150,9 @@ describe('unit · ci.yml · a push a green PR run already tested', () => {
     // A re-run of `verify` tests the same commit, and two artifacts of one name are refused.
     expect(overwrite).toBe(true);
     expect(rest['if-no-files-found']).toBe('error');
-    // Past the 24 h in which a run is reused at all.
-    expect(rest['retention-days']).toBeGreaterThanOrEqual(2);
+    // A run can be re-run for 30 days, and a re-run of one failed job makes it a fresh green one
+    // without another `verify`. With its record gone it would be read by its head's tree.
+    expect(rest['retention-days']).toBeGreaterThan(30);
   });
 
   // Only a push asks, and never a release commit: release.yml reads ci.yml's whole run, so the

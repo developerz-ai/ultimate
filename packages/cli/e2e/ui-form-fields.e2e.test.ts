@@ -72,7 +72,8 @@ const ISLANDS: Readonly<Record<Page, string>> = {
     `const F: any = ${JSON.stringify(FIELDS)};
   const [error, setError] = createSignal<string | undefined>(undefined);
   const [day, setDay] = createSignal('2026-01-30');
-  Object.assign(window, { setError, setDay });
+  const [max, setMax] = createSignal(100);
+  Object.assign(window, { setError, setDay, setMax });
   const bad = () => error() !== undefined;
   return mountOver(el, (root) => render(() => <UI.UiProvider locale="en">
     <UI.Input {...F.title} aria-invalid={bad()} />
@@ -80,7 +81,7 @@ const ISLANDS: Readonly<Record<Page, string>> = {
     <UI.Checkbox {...F.agree} aria-invalid={bad()} />
     <UI.Select {...F.pick} aria-invalid={bad()} />
     <UI.Radio name="tone" legend="Tone" value="a" options={F.pick.options} required={bad()} />
-    <UI.Slider {...F.level} format={(n) => n + ' dB'} />
+    <UI.Slider {...F.level} max={max()} format={(n) => n + ' dB'} />
     <UI.Combobox name="city" value="Bern" options={[{ value: 'Bern' }, { value: 'Oslo' }]} aria-invalid={bad()} />
     <UI.Input name="due" type="date" aria-label="Due" aria-invalid={bad()} />
     <UI.DatePicker name="day" aria-label="Day" value={day()} aria-invalid={bad()} />
@@ -265,6 +266,16 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
     HOOK_TIMEOUT_MS,
   );
 
+  /** Puts each value in as a hand does, and picks the second tone. */
+  const enter = (values: Readonly<Record<string, string>>): Promise<void> =>
+    run(`(() => {
+      for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
+        const el = document.querySelector('[name="' + name + '"]');
+        el.value = value;
+        for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true }));
+      }
+      document.querySelector('[name="tone"][value="b"]').click();
+    })()`);
   const VALUES = `(() => {
     const at = (name) => document.querySelector('[name="' + name + '"]');
     return {
@@ -295,13 +306,7 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
       await mounted();
       expect(await read(`[${VALUES}.title, ${VALUES}.agree]`)).toEqual(['earlystored', false]);
       await page().type('[name="body"]', 'typed');
-      await run(`(() => {
-        const at = (name) => document.querySelector('[name="' + name + '"]');
-        const tell = (el) => ['input', 'change'].forEach((type) => el.dispatchEvent(new Event(type, { bubbles: true })));
-        const set = (name, value) => { at(name).value = value; tell(at(name)); };
-        set('pick', 'b'); set('city', 'Oslo'); set('day', '2026-03-04');
-        document.querySelector('[name="tone"][value="b"]').click();
-      })()`);
+      await enter({ pick: 'b', city: 'Oslo', day: '2026-03-04' });
       await page().focus('[name="level"]');
       // One step each: a value written back under the key took every second one off again.
       await press('ArrowRight', 'ArrowRight', 'ArrowRight');
@@ -325,6 +330,37 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
       // Nothing a control drew beside itself brings the old entry back.
       await run('window.setError(undefined)');
       expect(await read(VALUES)).toEqual(DRAWN);
+      expect(await read('window.__errors')).toEqual([]);
+    },
+    HOOK_TIMEOUT_MS,
+  );
+
+  // A page's own "Discard your changes?", asked by a listener before the fields' or after them.
+  test.each(['before', 'after'] as const)(
+    'a reset cancelled by a listener that comes %s the fields’ own takes nothing away',
+    async (when) => {
+      await visit('fields');
+      const refuse = `document.querySelector('form').addEventListener('reset', (event) => {
+        if (window.__refuse) event.preventDefault();
+      })`;
+      if (when === 'before') await page().evaluate(refuse);
+      await mounted();
+      if (when === 'after') await page().evaluate(refuse);
+      const typed = { title: 'typed', body: 'typed', pick: 'b', city: 'Oslo', day: '2026-03-04' };
+      await enter({ ...typed, level: '40' });
+      await run(`window.__refuse = true; document.querySelector('[name="agree"]').click()`);
+      const entered = { ...typed, agree: false, tone: 'b', level: '40 40 dB' };
+      expect(await read(VALUES)).toEqual(entered);
+      await page().click('button[type="reset"]');
+      await settle();
+      // What is drawn again beside a field shows what the field was left with.
+      await run(`window.setError('refused')`);
+      expect(await read(VALUES)).toEqual(entered);
+      // Not cancelled, and the first level is above the highest one by now.
+      await run('window.__refuse = false; window.setMax(5)');
+      await page().click('button[type="reset"]');
+      await settle();
+      expect(await read(VALUES)).toEqual({ ...DRAWN, level: '5 5 dB' });
       expect(await read('window.__errors')).toEqual([]);
     },
     HOOK_TIMEOUT_MS,

@@ -221,13 +221,17 @@ export async function ratchetResult<S extends { readonly path: string }>(
           .length === 0,
     );
     const lowered = await applyUnpin(root, spec.pinsFile, unpin, counts, spec.pins);
+    const unknown =
+      rowless.length === 0 ? [] : [`${spec.pinsFile} holds no pin named ${rowless.join(', ')}`];
     return {
       ok: true,
       script: spec.script,
       summary:
         lowered.length === 0
-          ? `nothing to lower — ${rowless.length === 0 ? 'every named package is already at what this tree measures' : `${spec.pinsFile} holds no pin named ${rowless.join(', ')}`}`
-          : `lowered ${String(lowered.length)} pin(s): ${lowered.join(', ')}`,
+          ? `nothing to lower — ${unknown[0] ?? 'every named package is already at what this tree measures'}`
+          : [`lowered ${String(lowered.length)} pin(s): ${lowered.join(', ')}`, ...unknown].join(
+              '; ',
+            ),
       findings: [],
     };
   }

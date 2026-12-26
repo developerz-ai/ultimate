@@ -3,25 +3,53 @@
 // order, numbers by amount, an array in its own order. One rule for both drivers.
 
 import { canonicalJson, logger } from '@ultimat3/core';
+import { canonicalDecimal } from './numeric-compare';
 import { asStored, hasNul } from './storable-text';
 
 /** `jsonb` keeps its strings as `text`: no NUL, no half of a surrogate pair. */
 const storable = (text: string): boolean => !hasNul(text) && asStored(text) === text;
 
-/** The value as JSON text, or `undefined` when no `jsonb` holds it. */
-const textOf = (value: unknown): string | undefined => {
+/**
+ * What `JSON.stringify` drops, or writes as `null` or `{}`, without a word: the operand would ask for
+ * another value than the caller named. A KEY holding `undefined` is none of these: no JSON has that
+ * key, and an insert leaves it out too.
+ */
+const isLost = (part: unknown, listed: boolean): boolean =>
+  typeof part === 'function' ||
+  typeof part === 'symbol' ||
+  (typeof part === 'number' && !Number.isFinite(part)) ||
+  (listed && part === undefined) ||
+  (part instanceof Date && Number.isNaN(part.getTime())) ||
+  part instanceof Map ||
+  part instanceof Set;
+
+/**
+ * The value as JSON text, or `undefined` when no `jsonb` holds it. `whole` is an OPERAND's rule:
+ * nothing the caller named may be lost on the way.
+ */
+const textOf = (value: unknown, whole = false): string | undefined => {
   let held = true;
+  // `this` has the part as the caller wrote it: `toJSON` has made `null` of an invalid date by now.
+  const judge = function (this: unknown, key: string, part: unknown): unknown {
+    if (!storable(key) || (typeof part === 'string' && !storable(part))) held = false;
+    const given = (this as Readonly<Record<string, unknown>>)[key];
+    if (whole && isLost(given, Array.isArray(this))) held = false;
+    return part;
+  };
   try {
-    const text = JSON.stringify(value, (key, part: unknown) => {
-      if (!storable(key) || (typeof part === 'string' && !storable(part))) held = false;
-      return part;
-    });
+    const text = JSON.stringify(value, judge);
     return held ? text : undefined;
   } catch {
     // A bigint and a cycle have no JSON: that is the answer, and the caller refuses it.
     return undefined;
   }
 };
+
+/**
+ * An operand as JSON text, for equality and containment alike: `{ a: () => 1 }` is not `{}`, which
+ * every object contains.
+ */
+export const jsonText = (asked: unknown): string | undefined => textOf(asked, true);
 
 /**
  * What a string spells when it is JSON text itself: `{"a":1}` for `'{"a":1}'`. `JSON.stringify(value)`
@@ -39,18 +67,27 @@ const spelledBy = (value: unknown): string | undefined => {
 };
 
 /**
- * Every `jsonb` the operand asks for, as text; none when nothing holds it. One, except for a string
- * that is JSON text (`spelledBy`): it finds the value it spells beside the string itself.
+ * The one `jsonb` an equality operand asks for, as text; `undefined` when nothing holds it. A string
+ * that is JSON text asks for the value it spells and NOT for that very string beside it: a filtered
+ * delete written that way would reach rows it never did.
  */
-export const jsonOperands = (asked: unknown): readonly string[] => {
-  const text = textOf(asked);
-  if (text === undefined) return [];
-  const spelled = spelledBy(asked);
-  return spelled === undefined ? [text] : [text, spelled];
+export const jsonOperand = (asked: unknown): string | undefined =>
+  spelledBy(asked) ?? jsonText(asked);
+
+type SourceReviver = (key: string, part: unknown, at: { readonly source?: string }) => unknown;
+
+/** A number by its digits, as `numeric` holds it: a JS number rounds past 2^53. */
+const tagged: SourceReviver = (_key, part, { source }) => {
+  if (typeof part === 'string') return `s${part}`;
+  if (typeof part !== 'number') return part;
+  const digits = source ?? String(part);
+  return `n${canonicalDecimal(digits) ?? digits}`;
 };
 
 /** One spelling per `jsonb` value: equal keys are what Postgres calls equal. */
-const keyOfText = (text: string): string => canonicalJson(JSON.parse(text));
+const keyOfText = (text: string): string =>
+  // The third argument is ES2025's and in every Bun this package runs on; the ES2023 types lack it.
+  canonicalJson(JSON.parse(text, tagged as (key: string, part: unknown) => unknown));
 
 /** The key of a stored value; `undefined` for one Postgres could not have stored. */
 export const jsonKey = (held: unknown): string | undefined => {
@@ -58,12 +95,16 @@ export const jsonKey = (held: unknown): string | undefined => {
   return text === undefined ? undefined : keyOfText(text);
 };
 
-export const jsonOperandKeys = (asked: unknown): readonly string[] =>
-  jsonOperands(asked).map(keyOfText);
+/** The key of what an operand asks for; `undefined` for one no row equals. */
+export const jsonOperandKey = (asked: unknown): string | undefined => {
+  const text = jsonOperand(asked);
+  return text === undefined ? undefined : keyOfText(text);
+};
 
 export const sameJson = (held: unknown, asked: unknown): boolean => {
-  const key = jsonKey(held);
-  return key !== undefined && jsonOperandKeys(asked).includes(key);
+  const stored = jsonKey(held);
+  const wanted = jsonOperandKey(asked);
+  return stored !== undefined && stored === wanted;
 };
 
 const said = new Set<string>();
@@ -75,8 +116,8 @@ export const sayJsonText = (entity: string, property: string, asked: unknown): v
   said.add(column);
   logger.warn('entity.json.text_operand', {
     column,
-    cause: `a filter on ${column} compares it with a string that is JSON text, which finds the value the text spells and that very string; 34.0.0 finds the string only`,
-    fix: `db.${entity}.andWhere('${property}', 'eq', { a: 1 })   // the value itself, never JSON.stringify(value); nothing to change when the string is what the row holds`,
+    cause: `a filter on ${column} compares it with a string that is JSON text, which finds the value the text spells and not that very string; 34.0.0 finds the string only`,
+    fix: `db.${entity}.andWhere('${property}', 'eq', { a: 1 })   // the value itself, never JSON.stringify(value); a string the row holds, such as '5', is asked for as '"5"' until 34.0.0`,
   });
 };
 

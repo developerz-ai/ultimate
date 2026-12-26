@@ -23,6 +23,11 @@ export interface LeftBehind {
   readonly resumeAt: number | undefined;
   /** The latest one. */
   readonly unheard: UnheardFailure | undefined;
+  /**
+   * The row is parked. An event published while it was being parked found it running and woke nobody:
+   * asked for once more, and the run made due if it is there.
+   */
+  readonly parked: () => Promise<void>;
 }
 
 /** How long an attempt whose body is over may wait. */
@@ -81,8 +86,9 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
         } catch (error) {
           // Either may end the body: what is on the record goes first, or a race that had its answer
           // would wait out the sleep that lost it, and one whose loser fails again would fail.
-          await order.settled();
-          if (isStepSuspension(error)) {
+          const park = isStepSuspension(error);
+          await order.settled(park ? 'park' : 'failure');
+          if (park) {
             parked.add(error);
           } else if (signal.aborted) {
             interrupted = true;
@@ -155,6 +161,11 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
         running: inTime ? [] : [...running.values()],
         resumeAt: wakes.length === 0 ? undefined : Math.min(...wakes),
         unheard,
+        parked: async () => {
+          for (const { arrived, wake } of parked) {
+            if (wake !== undefined && (await arrived?.()) === true) return wake();
+          }
+        },
       };
     },
   };

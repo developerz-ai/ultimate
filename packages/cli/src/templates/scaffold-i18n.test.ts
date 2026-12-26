@@ -83,12 +83,15 @@ describe('unit · the generated app catalog index', () => {
 
   // `x i18n check` listed 13 keys of the other dashboard, and two of an admin home nothing draws, as
   // "never used" in every new app. What the framework reads itself, `cmd-i18n.ts` leaves out too.
+  // Read by the app, never by its tests: a generated test spells the keys of the page it renders, so
+  // the page could stop calling `t()` and the key still counted as used.
   test('no scaffold writes a key none of its own files reads', () => {
     for (const { name, files } of scaffoldVariants()) {
       const catalog = files.find((file) => file.path === 'packages/i18n/catalogs/en.json');
       const keys = Object.keys(loadCatalog(JSON.parse(String(catalog?.contents))));
       const source = files
-        .filter((file) => typeof file.contents === 'string' && /\.tsx?$/.test(file.path))
+        .filter((file) => typeof file.contents === 'string')
+        .filter((file) => /(?<!\.test)\.tsx?$/.test(file.path))
         .map((file) => String(file.contents))
         .join('\n');
       // The framework's to read: the admin's screens, and its components' words in the app's own.

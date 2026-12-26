@@ -23,6 +23,16 @@ const UNZONED = [
   'new Intl.DateTimeFormat().format(at)',
 ] as const;
 
+/** With arguments of its own, which the fix adds the zone to. */
+const HALF_ZONED = [
+  "at.toLocaleTimeString('en', { hour12: false })",
+  "at.toLocaleDateString('en')",
+  "at.toLocaleString('en', { dateStyle: 'short' })",
+  "new Intl.DateTimeFormat('en', { timeZoneName: 'short' }).format(at)",
+] as const;
+
+const RECORD = 'packages/domain/src/analytics/record.ts';
+
 const importIn = (fix: string): string =>
   /import \{ \w+ \} from '[^']+'/.exec(fix)?.[0] ?? expect.unreachable(`no import in: ${fix}`);
 
@@ -38,6 +48,14 @@ const zoned = (broken: string, fix: string): string => {
   return broken.replace(/(?:to\w+String|Intl\.DateTimeFormat)\(\)/, `${call[1]}${call[2]}`);
 };
 
+/** The code a fix opens with, put where its comment says: among the options, or after the locale. */
+const withZone = (broken: string, fix: string): string => {
+  const [code = '', where = ''] = fix.split('   // ');
+  return where.startsWith('into the options')
+    ? broken.replace('{ ', () => `{ ${code} `)
+    : broken.replace("'en'", () => `'en', ${code}`);
+};
+
 describe('contract · a shipped guard’s fix compiles as printed', () => {
   test('in the app it was printed for, every form of both guards', async () => {
     const scaffold = scaffoldFixture();
@@ -50,6 +68,11 @@ describe('contract · a shipped guard’s fix compiles as printed', () => {
       const { fix } = only(await shippedGuardFindings('unzoned-date', { [DATES]: source }));
       dateImport = importIn(fix);
       dates.push(zoned(expression, fix));
+    }
+    for (const expression of HALF_ZONED) {
+      const source = `export const shown = (at: Date): string => ${expression};\n`;
+      const { fix } = only(await shippedGuardFindings('unzoned-date', { [DATES]: source }));
+      dates.push(withZone(expression, fix));
     }
     const fixedDates = `${dateImport};\n\nexport const shown = (at: Date): readonly string[] => [\n${dates
       .map((line) => `  ${line},\n`)
@@ -68,16 +91,28 @@ describe('contract · a shipped guard’s fix compiles as printed', () => {
     const read = /read (env\.\w+)/.exec(fix)?.[1];
     const fixedKey = `${importIn(fix)};\n\nexport const key: string = ${read};\n`;
 
+    const record = `import { defineEnv } from '@ultimat3/core';\n\nexport const own = defineEnv({ ANALYTICS_KEY: { type: 'string' } });\n`;
+    const { fix: keyed } = only(
+      await shippedGuardFindings('undeclared-env', { [CONFIG]: config, [RECORD]: record }),
+    );
+    const entry = /write (\w+: envSchema\.\w+)/.exec(keyed)?.[1] ?? expect.unreachable(keyed);
+    const fixedRecord = `${importIn(keyed)};\n${record.replace(/ANALYTICS_KEY: \{[^}]*\}/, entry)}export const read: string = own.ANALYTICS_KEY;\n`;
+
     // The guards that asked are answered…
     expect(await shippedGuardFindings('unzoned-date', { [DATES]: fixedDates })).toEqual([]);
     expect(
-      await shippedGuardFindings('undeclared-env', { [CONFIG]: fixedConfig, [KEY]: fixedKey }),
+      await shippedGuardFindings('undeclared-env', {
+        [CONFIG]: fixedConfig,
+        [KEY]: fixedKey,
+        [RECORD]: fixedRecord,
+      }),
     ).toEqual([]);
     // …and so is the compiler.
     const files = [
       ...scaffold.map((file) => (file.path === CONFIG ? { ...file, contents: fixedConfig } : file)),
       { path: DATES, contents: fixedDates },
       { path: KEY, contents: fixedKey },
+      { path: RECORD, contents: fixedRecord },
     ];
     const { diagnostics } = await typecheckScaffold({ files });
     expect(formatDiagnostics(diagnostics)).toBe('');

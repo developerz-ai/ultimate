@@ -21,7 +21,8 @@ export interface BuildIslandsOptions {
   readonly sharedChunks?: boolean;
   /**
    * `app.config.ts`'s `islands.minChunkSize`, in source bytes; passed, it overrides the app's. Only
-   * a split build has a chunk to fold: one island built alone is the same files whatever it says.
+   * a split build has a chunk to fold: an island built alone is the same files whatever it says,
+   * unless it defers an `import()`, which is built split.
    */
   readonly minChunkSize?: number;
   /**

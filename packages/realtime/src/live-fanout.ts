@@ -14,6 +14,7 @@ import {
   applyToWindow,
   bridgeChange,
   canAffect,
+  leftTenant,
   type Projection,
   projectionOf,
 } from './matcher-bridge';
@@ -65,7 +66,8 @@ export async function fanoutChange(
   // re-read shows nobody a row, so here that opens every window rather than none (`canAffect`).
   if (change.oversized === true) {
     const { columns: _columns, tenantTables: _tables, ...shape } = entry.shape;
-    return canAffect(shape, change) ? await truncated(deps, entry, change) : { sent: 0, stale: 0 };
+    const moved = canAffect(shape, change) || leftTenant(shape, change, entry.rows) !== false;
+    return moved ? await truncated(deps, entry, change) : { sent: 0, stale: 0 };
   }
   // Screened, not trusted: a frame carrying anything but a digest is refused WHOLE by the decoder,
   // so a malformed label would cost every subscriber this change rather than one page its echo.

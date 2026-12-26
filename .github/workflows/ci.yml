@@ -777,7 +777,9 @@ jobs:
           path: ${{ runner.temp }}/tested-tree.txt
           if-no-files-found: error
           overwrite: true
-          retention-days: 2
+          # Past the 30 days in which a run can be re-run: a re-run of one failed job makes the run a
+          # fresh green one without this job, and with no record it is read by its head's tree.
+          retention-days: 31
 
   # Each tracked app — `examples/dummy` and the deployed `dummy/social-media-clone` — on its own
   # runner: BUILT (`x build --target static`, so `budgets` reads fresh stats and never builds a
@@ -1712,10 +1714,10 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'schedule' }}
         run: |
           measured="$(jq -r .measuredAt scripts/lib/ci/test-weights.json)"
-          days=$((($(date +%s) - $(date -d "$measured" +%s)) / 86400))
-          echo "scripts/lib/ci/test-weights.json was measured $days day(s) ago"
-          if [ "$days" -gt 21 ]; then
-            echo "::error title=Test weights are $days days old::The shards are dealt on what the test files took then, and every file since weighs the median. fix: gh run download <run-id> -R developerz-ai/ultimate -p 'verify-part-unit-*' -p 'test-timings-*' -D .x/ci-run/<run-id>, for each of the ten newest green runs of main that ran the gate, then: bun run scripts/test-weights.ts .x/ci-run/* — and UNIT_SECONDS (scripts/lib/coverage-schedule.ts) from the same runs' packages logs"
+          age=$(($(date +%s) - $(date -d "$measured" +%s)))
+          echo "scripts/lib/ci/test-weights.json was measured $((age / 86400)) d $((age % 86400 / 3600)) h ago"
+          if [ "$age" -gt $((21 * 86400)) ]; then
+            echo "::error title=Test weights are over 21 days old::The shards are dealt on what the test files took then, and every file since weighs the median. fix: gh run download <run-id> -R developerz-ai/ultimate -p 'verify-part-unit-*' -p 'test-timings-*' -D .x/ci-run/<run-id>, for each of the ten newest green runs of main that ran the gate, then: bun run scripts/test-weights.ts .x/ci-run/* — and UNIT_SECONDS (scripts/lib/coverage-schedule.ts) from the same runs' packages logs"
             exit 1
           fi
 

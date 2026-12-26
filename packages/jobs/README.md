@@ -365,7 +365,8 @@ input. The tenant is a fact about the work, so the job declares it.
 | `step.waitForEvent(name, event, { schema, match, timeout })` | suspends until `publishEvent()` matches; answers the payload parsed by the required `schema`. **Needs a stored bus outside development and test:** the in-memory bus (`memoryEventBus()`, `stored: false`) keeps every event in ONE process's heap, so a wait on it fails with `X_DRIVER_UNAVAILABLE` when `isLocal()` is false. A wait that instead parked there would sit to its 24 h timeout and resolve `undefined`, silently, because another process's publish can never reach this heap. Under `isLocal()`, and on any bus with `stored: true`, it parks and resolves as it always has. Install the durable bus as `runtime.ts`'s `eventBus: postgresEventBus({ executor })` (what boot installs over its own `postgresJobDriver`), or pass `events: postgresEventBus({ executor })` to `executeJob()` |
 
 **Steps side by side.** A sleep, a wait or a failure ends the body with the steps beside it still
-running; the row goes back once they are recorded (`execute-leave.ts`, `As of 2026-12-25`):
+running; the row goes back once they are recorded, or once their bound is over (`execute-leave.ts`,
+`As of 2026-12-25`):
 
 | Question | Answer |
 |---|---|
@@ -374,7 +375,7 @@ running; the row goes back once they are recorded (`execute-leave.ts`, `As of 20
 | a step that fails there, its body over by a sleep or a wait | uncounted: its error goes on the row (`x jobs show <id> --json`), `jobs.step.failed-unheard` (warn) names it, and it runs again when the run wakes |
 | past it | the step's signal aborts BEFORE the row goes back, `jobs.step.abandoned` (warn) names it and what cut it, and it runs again when the row is due: under `sleep('30d')` in 30 days, uncounted. A `once` step is `X_STEP_OUTCOME_UNKNOWN`. The bound is for the slowest BRANCH, not the slowest step |
 | a branch's next step | runs beside a sleep; none starts once the body has failed or the row is on its way back |
-| a limiter's place, a `withLock` around them | when one of them fails or sleeps, given back once the others have ended, or with the attempt if that ends first. A function that answers gives it back at once, a `Promise.race` with its loser still running |
+| a limiter's place, a `withLock` around them | when one of them fails or sleeps, given back once the others have ended, or with the attempt if that ends first. A branch that goes on after that starts no further step under it (`X_ABORTED`): end the call with its last branch, `Promise.allSettled`. A function that answers gives it back at once, a `Promise.race` with its loser still running |
 | a `Promise.race` over them | answers on every replay what it answered first: steps on the record are answered in the order they completed, and a failure, a refused `limiter` or `withLock` or a sleep comes after them (`steps-order.ts`). `await` every step: one whose record the store does not answer holds back the ones completed after it. Not so against work that is no step, where the body catches a step's failure (that step runs again), or for a run whose attempts ran on 33.3.0 and on this release |
 | when it wakes | the earliest instant any of its steps parked for. An event published during the wait resumes it at once |
 | a cancel, a lost lease or slot | ends the wait: nothing could be recorded any more. The first record the store refuses closes the attempt, also under a body that catches it |
@@ -427,7 +428,9 @@ installs over its own `postgresJobDriver`: `SQL_EVENT_PUBLISH_WAKE` inserts the 
 statement (a rollback undoes all three; `x_job_steps_waiting_idx` keeps it a seek). A waiting step
 then parks for `WAKING_EVENT_POLL_MS` (15 min) — the backstop and the timeout's clock — instead of
 `DEFAULT_EVENT_POLL_MS` (30 s), and asks `find` once more after writing `waiting`, so an event
-committed in between is not left to the backstop. A declared `eventPoll` wins.
+committed in between is not left to the backstop. Once the row is parked it asks again and, if the event
+is there, wakes the run itself (`EventLookup.wake`): a publish meets a row that is still being parked
+as `running`, and leaves it alone. A declared `eventPoll` wins.
 
 ### Compensation and `once`
 
@@ -1160,9 +1163,10 @@ for about five minutes per attempt, and the next major gives `timeout` a default
 POST on the wire when SIGTERM lands runs until the receiver answers. With a `timeout`, a drained
 request is still torn down at the attempt's deadline — where `executeJob` hands the job on — and
 writes no ledger row. Without one, the only bound is the worker's drain budget (`drain.workerDeadlineMs`,
-else `drain.deadlineMs`, in `app.config.ts`), 25 s by default: past it the worker logs
-`jobs.worker.drain-abandoned` and exits, and the row comes back only when its lease lapses, as a
-COUNTED attempt the receiver may already have processed.
+else `drain.deadlineMs`, in `app.config.ts`), 25 s by default. About a second before that is over the
+row is handed back UNCOUNTED (`jobs.worker.drain-handed-back`) and another worker delivers the event
+again at once, though the receiver may already have processed it. Only a worker that is killed
+outright leaves its row to the lease: it comes back when that lapses, as a counted attempt.
 `timeout: '10s'` against the default budget ends every drained delivery inside it.
 
 ## Inbound webhooks are jobs too
@@ -1363,9 +1367,12 @@ cancel every step write is refused with `X_ABORTED`, a step not started yet does
 as `jobs.timeout.abandoned` — the one way to find a handler that never reads `ctx.signal`.
 
 **SIGTERM fires the same signal, late** (`As of 2026-10-05`). A draining worker stops claiming and
-cancels nothing; `DRAIN_CANCEL_MARGIN_MS` (2 s) before its budget ends, `ctx.signal` aborts with
-`X_DRAINING`, naming the worker and the signal, on every job still running. A step that completes
-after that is still recorded, and none starts. A body that unwinds is **interrupted**, not failed: the job goes
+cancels nothing; `DRAIN_CANCEL_MARGIN_MS` (2 s) before the drain's wait for running work ends, a little
+before the shutdown deadline (`ShutdownReason.inflightUntil`), `ctx.signal` aborts with `X_DRAINING`,
+naming the worker and the signal, on every job still running. The margin is never more than half of
+what is left: 150 ms of a 300 ms budget. A step that completes after that is still recorded, and none
+starts. A body that unwinds is **interrupted**, not failed, unless it parks, which suspends it until its
+wake, or had failed before: that failure is what goes back, counted. Interrupted, the job goes
 straight back to the ready bucket with the attempt uncounted, so `attempts: 1` survives a deploy and
 the worker replacing this one claims it at once. Whatever the body stopped with — the reason back
 from `fetch`, `throwIfAborted`'s `X_ABORTED`, an app's own error for a child the shutdown killed —
@@ -1636,9 +1643,10 @@ inside a hook — one hook doing all of it spends the whole drain
 budget in `accept`, where every other role's "stop taking work" is still queued behind it.
 
 **The `close` hook's wait is bounded by that same budget**, because nothing can kill a handler that
-ignores `ctx.signal`: at the deadline the worker logs `jobs.worker.drain-abandoned`, closes the
-driver and reaches `stopped`, and the job's lease lapses so the queue delivers it again — which is
-what at-least-once already promises. Raise the budget past your slowest job rather than relying on
+ignores `ctx.signal`: its row is handed back uncounted at the cut-off above, and another worker may run
+it beside that body. A hand-back that has not landed by the deadline is `jobs.worker.drain-abandoned`
+(warn): the worker closes the driver and reaches `stopped`, and the row comes back when its lease
+lapses — which is what at-least-once already promises. Raise the budget past your slowest job rather than relying on
 the wait: `drain: { workerDeadlineMs: 600_000 }` in `app.config.ts`, with a kill timer at least as
 long. A `configureLifecycle` call is overwritten by that section at boot. A manual `await worker.stop()` has no budget and waits as long as its jobs take.
 

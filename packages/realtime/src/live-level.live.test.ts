@@ -8,7 +8,15 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ctxOf, userActor } from '@ultimat3/core';
 import { type DbClient, postgresClient, setDbClient, sql } from '@ultimat3/db';
 import { clearRegistry, entity, entityForTable, integer, text } from '@ultimat3/entity';
-import { from, type QueryPolicy, query, resetQueries, t } from '@ultimat3/query';
+import {
+  commitReader,
+  from,
+  type QueryPolicy,
+  query,
+  resetQueries,
+  type SeenCommits,
+  t,
+} from '@ultimat3/query';
 import { registerQuery } from '@ultimat3/query/loader';
 import { applyPatches } from './apply-patches';
 import { RingChangeBuffer } from './change-buffer';
@@ -85,11 +93,28 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
   let registry: LiveQueryRegistry;
   let alone: LiveQueryRegistry;
 
+  let target: Parameters<typeof liveQueryDefinition>[0];
+  /** Told each time a node asked which commits a read would hold, with the answer. */
+  let answered: (seen: SeenCommits) => void = () => undefined;
+
   /** A node: its own registry over the one query. */
-  const node = (target: Parameters<typeof liveQueryDefinition>[0]): LiveQueryRegistry => {
-    const made: LiveQueryRegistry = new LiveQueryRegistry({ source: new RingChangeBuffer() });
+  const node = (readDeadlineMs?: number): LiveQueryRegistry => {
+    const made: LiveQueryRegistry = new LiveQueryRegistry({
+      source: new RingChangeBuffer(),
+      ...(readDeadlineMs === undefined ? {} : { readDeadlineMs }),
+    });
     const ctx = ctxOf({ role: 'sync', buildId: 'b' });
-    return made.register(liveQueryDefinition(target, { ctx, lsn: () => made.lastLsn }));
+    const commits = () => {
+      const read = commitReader();
+      if (read === undefined) return undefined;
+      return async () => {
+        const seen = await read();
+        answered(seen);
+        return seen;
+      };
+    };
+    const definition = liveQueryDefinition(target, { ctx, lsn: () => made.lastLsn });
+    return made.register({ ...definition, commits });
   };
   const run = (text: string): Promise<unknown> => client.query({ text, values: [] });
   const stored = async (room: number): Promise<readonly object[]> =>
@@ -128,7 +153,7 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
     );
     setDbClient(client);
     resetQueries();
-    const target = registerQuery(
+    target = registerQuery(
       'levelNotes',
       query({
         input: t.object({ room: t.number }),
@@ -145,8 +170,8 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
             .limit(50),
       }),
     );
-    registry = node(target);
-    alone = node(target);
+    registry = node();
+    alone = node();
     const options = { url: url ?? '', slot: SLOT, publication: PUBLICATION, entities: [TABLE] };
     feed = postgresChangeFeed({ ...options, statusIntervalMs: 250 });
     await feed.start({
@@ -186,19 +211,25 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
       commit = resolve;
     });
     let told: Promise<number> | undefined;
+    let txid = '';
+    const unseen = new Promise<void>((resolve) => {
+      answered = (seen) => {
+        if (txid !== '' && !seen(txid)) resolve();
+      };
+    });
     const written = writer.begin(async (tx) => {
       await tx.unsafe("insert into x_level_notes values ('r26-9', 26, 'late')");
       const [row] = await tx.unsafe('select pg_current_xact_id()::text as xid');
       // As the stream spells it, which counts in 32 bits.
-      const txid = String(BigInt(row.xid) % 2n ** 32n);
+      txid = String(BigInt(row.xid) % 2n ** 32n);
       const after = { id: 'r26-9', room: 26, body: 'late' };
       const facts = { orgId: null, at: 1_000, write: null, before: null };
       const change = { ...facts, table: TABLE, op: 'insert' as const, after, lsn: formatLsn(1) };
       told = alone.deliver({ ...change, txid });
       await held;
     });
-    // real-clock: a read made too early has had the time to be made
-    await Bun.sleep(60);
+    // The change is at the door, and the database said that no read would hold its commit.
+    await unseen;
     // Nothing a read may claim yet, and nothing shown.
     expect(alone.lastLsn).toBe('');
     expect(page.rows.map((row) => row.id)).not.toContain('r26-9');
@@ -209,5 +240,35 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
     expect(await behind([page])).toEqual([]);
     expect(page.rows.map((row) => row.id)).toContain('r26-9');
     await writer.close();
+  });
+
+  test('a read given up at its deadline is over in the database too', async () => {
+    const other = new Bun.SQL(url ?? '', { max: 1 });
+    const waiting = async (): Promise<number> => {
+      const [row] = await other.unsafe(
+        "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and query like '%from x_level_notes order by id%' and pid <> pg_backend_pid()",
+      );
+      return row.waiting;
+    };
+    const blocker = new Bun.SQL(url ?? '', { max: 1 });
+    const locked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const holding = blocker.begin(async (tx) => {
+      await tx.unsafe('lock table x_level_notes in access exclusive mode');
+      locked.resolve();
+      await release.promise;
+    });
+    await locked.promise;
+    await expect(new Page(node(200), 1).open()).rejects.toBeUltimateError('X_TIMEOUT');
+    let left = await waiting();
+    for (let poll = 0; poll < 50 && left > 0; poll += 1) {
+      // real-clock: the server ends a cancelled statement on its own time
+      await Bun.sleep(20);
+      left = await waiting();
+    }
+    expect(left).toBe(0);
+    release.resolve();
+    await holding;
+    await Promise.all([blocker.close(), other.close()]);
   });
 });

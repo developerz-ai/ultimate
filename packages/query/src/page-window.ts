@@ -44,7 +44,7 @@ export function pageWindow(
   const check = ruleCheckOf(base);
   if (check === null) return plainWindow(base, after, first, left, shape);
   return check.bounded
-    ? windowOfWhole(check, after, first, shape)
+    ? windowOfWhole(check, after, first, left, shape)
     : refilledWindow(check, after, first, left, shape);
 }
 
@@ -78,25 +78,35 @@ async function plainWindow(
 }
 
 /**
- * One page cut from the WHOLE read, the rule already asked about each of its rows. It costs what the
- * read itself costs, which the read's declared `.limit()` bounds, and in return every page is full
- * and the cursor is about served rows alone: it names one, and counts them.
+ * One page cut from the WHOLE read. It costs what the read itself costs, which the read's declared
+ * `.limit()` bounds, and in return every page is full and the cursor is about served rows alone: it
+ * names one, and counts them. The rule is asked about the rows after the cursor until the page is full
+ * and one more is there, and about all of them where it threw on more of those than it let through:
+ * whether that is the rule or a few rows is the whole read's to say.
  */
 async function windowOfWhole(
   check: RuleCheck,
   after: SeekKey | null,
   first: number,
+  left: number,
   shape: QueryShape,
 ): Promise<PageWindow> {
   const { unchecked } = check;
   const whole = await (unchecked.total?.() ?? unchecked).execute();
+  const ahead = inTotalOrder(whole, after, shape);
+  const wanted = Math.min(left, first + 1);
   const tally = new RowTally();
-  const admitted = inTotalOrder(
-    tally.settle(whole.filter((row) => check.admits(row, tally))),
-    after,
-    shape,
-  );
-  const rows = admitted.slice(0, first);
+  const asked = new Set<object>();
+  const admitted: object[] = [];
+  for (const row of ahead) {
+    if (admitted.length === wanted) break;
+    asked.add(row);
+    if (check.admits(row, tally)) admitted.push(row);
+  }
+  if (tally.undecided !== undefined) {
+    for (const row of whole) if (!asked.has(row)) check.admits(row, tally);
+  }
+  const rows = tally.settle(admitted.slice(0, first));
   return {
     rows,
     position: rows[rows.length - 1],
@@ -122,8 +132,9 @@ async function refilledWindow(
   const admitted: number[] = [];
   const tally = new RowTally();
   const page = (unread: boolean): PageWindow => {
-    tally.settle(read);
-    return served(read, admitted, first, unread);
+    const window = served(read, admitted, first, unread);
+    tally.settle(window.rows);
+    return window;
   };
   let from = after;
   let budget = left;

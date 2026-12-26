@@ -3,6 +3,8 @@
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { COVERAGE_GATE_FLAGS } from './coverage-units';
+import { PIN_EDIT_FLAGS } from './pin-edit-main';
+import { RATCHET_FLAGS } from './ratchet';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot, run } from './run';
 import { namedScripts, scriptCalls, takenFlags } from './script-calls';
 import { VERIFY_FLAGS } from './verify-args';
@@ -19,6 +21,11 @@ describe('unit · scriptCalls reads a call and the flags it hands over', () => {
   test('a flag inside a quoted substitution belongs to the command inside it', () => {
     const line = 'bun run scripts/a.ts "$(gh pr view --jq .number)" --json';
     expect(scriptCalls(line)).toEqual([{ script: 'scripts/a.ts', flags: ['json'] }]);
+  });
+
+  test('a single-quoted argument is passed over, and nothing in it is a flag of the call', () => {
+    const line = "bun run scripts/a.ts 'some --value' --chekc";
+    expect(scriptCalls(line)).toEqual([{ script: 'scripts/a.ts', flags: ['chekc'] }]);
   });
 
   test('by package.json name, with the flags that line already passes', () => {
@@ -45,6 +52,10 @@ describe('unit · scriptCalls reads a call and the flags it hands over', () => {
     expect([...takenFlags(source)]).toEqual(['json', 'help', 'write', 'app', 'keep']);
     expect(takenFlags('await ratchetPinMain({})').has('write-pin')).toBe(true);
     expect(takenFlags('await ratchetMain({})').has('write-pin')).toBe(false);
+    // What the two mains declare is what a page may name: one list, read by both.
+    const shared = (call: string) => [...takenFlags(call)].filter((flag) => flag !== 'help');
+    expect(shared('await ratchetMain({})')).toEqual(['json', ...RATCHET_FLAGS.names]);
+    expect(shared('await ratchetPinMain({})')).toEqual(['json', ...PIN_EDIT_FLAGS.names]);
   });
 });
 

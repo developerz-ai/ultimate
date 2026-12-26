@@ -80,8 +80,8 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **The row policy sees the WHOLE row from the shared window.** A patch whose row the window does not
   hold is WITHHELD (not denied, not a failure). A delta resume onto an unread entry fills it first
   (`entry.lsn === ''`).
-- **No row of a declared live query comes out of a change**: the window is read, once a read would
-  hold its commit (`commit-door.ts`), and the difference sent (`live-reread.ts`).
+- **No row of a declared live query comes out of a change**: the window is read once that holds the
+  commit, or at 1 s and again (`commit-door.ts`), what moved sent (`live-reread.ts`).
 - **A window has one VERSION** (`window-version.ts`): `moveRows` alone writes `rows`, and whoever calls
   it tells every page or marks it. What no change will bring is owed (`live-retry.ts`).
 - **A denial is a decision, as is a rule's error about a row; the rest fails** (`isPolicyDenial`): a denied

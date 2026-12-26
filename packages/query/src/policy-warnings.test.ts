@@ -28,6 +28,7 @@ import {
 import { query } from './query';
 import { runQuery } from './read';
 import { registerQuery, resetQueries } from './registry';
+import { RowTally } from './row-tally';
 import type { RowProvider } from './source';
 import { from } from './source';
 
@@ -245,8 +246,10 @@ describe('a rule that reads a column the rows do not carry', () => {
 
   test('is said of a row the live socket asks about too: that gate asks the same question', () => {
     const subject = { actor: ctx().actor, input: {}, ctx: ctx(), query: 'liveNotes' };
+    const tally = new RowTally();
     for (const row of ROWS) {
-      expect(queryRowAdmitted(visibleOnly as QueryPolicy, { ...subject, row }, 'live')).toBe(true);
+      const asked = { ...subject, row };
+      expect(queryRowAdmitted(visibleOnly as QueryPolicy, asked, 'live', tally)).toBe(true);
     }
     expect(warned.map((each) => [each['query'], each['column']])).toEqual([
       ['liveNotes', 'hidden'],
@@ -370,6 +373,24 @@ describe('a row on which the rule throws', () => {
     // Another class of error is another line, and counts for itself.
     reportRowRuleThrew('posts', 'post:read', { ...met, error: new RangeError('x') }, minutes(11));
     expect(warned.map((line) => line['rows'])).toEqual([1, 4, 1]);
+  });
+
+  test('more kinds than are told apart are said all the same, counted as one', () => {
+    const minute = (at: number, kinds: readonly number[]): void => {
+      for (const kind of kinds) {
+        const error = Object.assign(new TypeError('x'), { name: `Kind${String(kind)}` });
+        const met = { row: { id: 'p2' }, error, surface: 'http' } as const;
+        reportRowRuleThrew('posts', 'post:read', met, at * 60_000);
+      }
+    };
+    const all = Array.from({ length: 500 }, (_, kind) => kind);
+    minute(0, all);
+    expect(warned).toHaveLength(21);
+    expect(warned.at(-1)).toMatchObject({ rows: 1 });
+    // The rest of them, and the one that is met now.
+    minute(10, all.slice(-1));
+    expect(warned.map((line) => line['rows']).slice(20)).toEqual([1, 480]);
+    expect(reporter.events).toHaveLength(22);
   });
 
   test('an error with no row in hand is still the caller’s: nothing was decided', async () => {

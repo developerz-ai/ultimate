@@ -80,7 +80,7 @@ export function stepsHeldAround(label: string, harness: EndingsHarness): void {
       );
       const first = await run.attempt();
       await until(async () => (await run.step('bad')) === 'failed:1');
-      await run.idle(first.watched);
+      await run.over(first);
       const during = await codeOf(stranger());
       wire.open();
       expect((await first.done).outcome).toBe('retried');
@@ -104,7 +104,7 @@ export function stepsHeldAround(label: string, harness: EndingsHarness): void {
       );
       const first = await run.attempt();
       await until(async () => (await run.step('bad')) === 'failed:1');
-      await run.idle(first.watched);
+      await run.over(first);
       await run.pass(LEASE_MS, 1_000);
       await run.endsWithin(first, 5_000);
       warn.mockRestore();
@@ -125,6 +125,51 @@ export function stepsHeldAround(label: string, harness: EndingsHarness): void {
       expect((await (await run.attempt()).done).outcome).toBe('completed');
       await letIn(run, stranger);
     });
+  }
+
+  // The body caught the failure and goes on, and so does the branch, after a wait of its own. Its first
+  // step had ended when the other failed, so it went back at once, or was still running.
+  for (const { name, around, stranger } of HOLDERS.slice(1)) {
+    for (const running of [false, true]) {
+      test(`${label}: ${name}, once given back, covers no further step of the branch beside the failed one, ${running ? 'still running then' : 'idle then'}`, async () => {
+        const between = gate();
+        const last = gate();
+        const wire = gate();
+        const fail = gate();
+        const caught = gate();
+        const run = await flow(async (args, effects) => {
+          const { step } = args;
+          const branch = async (): Promise<void> => {
+            await step.run('reserve', () => {
+              effects.push('reserve');
+              return running ? wire.opened : undefined;
+            });
+            await between.opened;
+            await step.run('charge', () => effects.push('charge'));
+          };
+          const bad = () =>
+            step.run('bad', async () => {
+              await fail.opened;
+              throw new CarrierDown();
+            });
+          await around(args, () => Promise.all([branch(), bad()])).catch(caught.open);
+          await step.run('last', () => last.opened);
+        });
+        const first = await run.attempt();
+        const reserved = async () => (await run.step('reserve')) === 'completed:1';
+        if (!running) await until(reserved);
+        fail.open();
+        await caught.opened;
+        wire.open();
+        await until(reserved);
+        await letIn(run, stranger);
+        between.open();
+        await run.idle(first.watched);
+        last.open();
+        expect((await first.done).outcome).toBe('completed');
+        expect([run.effects, await run.step('charge')]).toEqual([['reserve'], undefined]);
+      });
+    }
   }
 
   test(`${label}: a step that wants the lock a sleep was under gets it, and runs once`, async () => {

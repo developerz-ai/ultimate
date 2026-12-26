@@ -148,7 +148,7 @@ describe('a null inside a list is refused when it is sent, never when it is decl
     ).toEqual(['ana', 'null']);
   });
 
-  test('sent, it is a rejection that names the member to declare another way', async () => {
+  test('sent, it is a rejection whose fix is the call that leaves the null out', async () => {
     // It arrived as the text "null": other rows than the same call in process, and no error.
     const sent = wireFor({ owners: [null, 'ana'] });
     const refused = await sent.then(
@@ -158,7 +158,9 @@ describe('a null inside a list is refused when it is sent, never when it is decl
     if (!isUltimateError(refused)) return expect.unreachable(`sent, got ${String(refused)}`);
     expect(refused.code).toBe('X_QUERY_INPUT_UNENCODABLE');
     expect(refused.cause).toContain('owners');
-    expect(refused.fix).toStartWith('owners: t.array(');
+    // The printed edit, run as it stands on the list that was refused.
+    const repaired: unknown = new Function('owners', `return ${refused.fix}`)([null, 'ana']);
+    expect(repaired).toEqual(['ana']);
   });
 
   test('an undefined item is refused as a null is, and either way the call answers a promise', async () => {

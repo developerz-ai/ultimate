@@ -8,12 +8,17 @@
 import { HEAVY_HOLD_ENV } from './heavy-env';
 import { procfsProcesses, psProcesses } from './process-listing';
 
-/** Ends with SIGKILL what runs inside `hold`, and answers how many processes it found. */
-export async function endHolders(hold: string): Promise<number> {
+/** The processes that run inside `hold`. */
+export async function holdersOf(hold: string): Promise<readonly number[]> {
   const marker = `${HEAVY_HOLD_ENV}=${hold}`;
   const processes = (await procfsProcesses(marker)) ?? (await psProcesses());
-  const inside = processes.filter((one) => one.environ.includes(marker));
-  for (const { pid } of inside) {
+  return processes.filter((one) => one.environ.includes(marker)).map((one) => one.pid);
+}
+
+/** Ends them with SIGKILL, and answers how many it found. */
+export async function endHolders(hold: string): Promise<number> {
+  const inside = await holdersOf(hold);
+  for (const pid of inside) {
     try {
       process.kill(pid, 'SIGKILL');
     } catch {

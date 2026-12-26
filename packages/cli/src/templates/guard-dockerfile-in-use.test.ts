@@ -2,7 +2,7 @@
 // from. Driven through both guards as the gate runs them, then over the readers themselves.
 
 import { describe, expect, test } from 'bun:test';
-import { ignoreFileInUse, namedDockerfiles } from './guard-dockerfile-in-use';
+import { builtDockerfiles, ignoreFileInUse } from './guard-dockerfile-in-use';
 import { shippedGuardReport } from './shipped-guard-fixture';
 
 /** A run's one walk, over a map: a glob is matched as Bun matches it. */
@@ -14,7 +14,8 @@ const walkOf = (files: Readonly<Record<string, string>>) => ({
       .map((path) => ({ path, text: files[path] ?? '' })),
 });
 
-const named = (path: string, text: string): readonly string[] => namedDockerfiles([{ path, text }]);
+const named = (path: string, text: string): readonly string[] =>
+  builtDockerfiles([{ path, text }]).named;
 
 /** The reported app: the scaffold's Dockerfile still there, the image built from another folder. */
 const MOVED = {
@@ -121,6 +122,43 @@ describe('unit · the Dockerfile in use · which ignore file is read', () => {
     );
   });
 
+  // The one with no ignore file ships everything: rules held for certain were held for it too.
+  test('a second Dockerfile with no ignore file at all is a doubt, said like any other', async () => {
+    const files = {
+      'docker/Dockerfile': 'FROM a\n',
+      'docker/Dockerfile.dockerignore': 'tools\n',
+      'deploy/web.Dockerfile': 'FROM a\n',
+    };
+    expect(await read(files)).toEqual({
+      path: 'docker/Dockerfile.dockerignore',
+      text: 'tools\n',
+      doubt:
+        ' (judged by docker/Dockerfile.dockerignore: no workflow, compose file or script says whether the image is built from deploy/web.Dockerfile or docker/Dockerfile)',
+    });
+    const both = 'docker build -f docker/Dockerfile .\ndocker build -f deploy/web.Dockerfile .\n';
+    expect((await read({ ...files, 'bin/image.sh': both }))?.doubt).toContain(
+      'the app builds from both deploy/web.Dockerfile and docker/Dockerfile',
+    );
+  });
+
+  // Docker reads the `.dockerignore` of the folder it is handed, and nothing of the app is in there.
+  test('an image built from another folder than the root is not the app’s', async () => {
+    const files = {
+      'docker/Dockerfile': 'FROM a\n',
+      'docker/Dockerfile.dockerignore': 'tools\n',
+      '.dockerignore': 'docs\n',
+      'deploy/Dockerfile': 'FROM nginx\n',
+      'bin/image.sh': 'docker build -f deploy/Dockerfile deploy\n',
+    };
+    expect(await read(files)).toEqual({
+      path: 'docker/Dockerfile.dockerignore',
+      text: 'tools\n',
+      doubt: '',
+    });
+    const { 'docker/Dockerfile': _, 'docker/Dockerfile.dockerignore': __, ...only } = files;
+    expect(await read(only)).toBeUndefined();
+  });
+
   test('two Dockerfiles read by one ignore file leave no doubt about the file', async () => {
     const files = {
       'a.Dockerfile': 'FROM a\n',
@@ -158,6 +196,66 @@ describe('unit · the Dockerfile in use · what names one', () => {
     );
   });
 
+  test('every builder that takes a Dockerfile, however its command is broken over lines', () => {
+    const web = ['deploy/web.Dockerfile'];
+    for (const tool of ['docker image', 'docker buildx', 'podman', 'nerdctl', 'depot', 'buildah']) {
+      expect(named('a.sh', `${tool} build -f deploy/web.Dockerfile .`)).toEqual(web);
+    }
+    // Folded YAML: no backslash, and a flag opens the line.
+    expect(
+      named('a.yml', '- run: >\n    docker build\n    -t app\n    -f deploy/web.Dockerfile\n    .'),
+    ).toEqual(web);
+    const tagged = `docker build -t \${{ inputs.tag || 'app' }} -f deploy/web.Dockerfile .`;
+    expect(named('a.yml', `- run: ${tagged}`)).toEqual(web);
+  });
+
+  test('the context is a folder only where the command says so', () => {
+    const elsewhere = (text: string) => builtDockerfiles([{ path: 'a.sh', text }]).elsewhere;
+    expect(elsewhere('docker build deploy')).toEqual(['deploy/Dockerfile']);
+    expect(elsewhere('docker build -t web -f deploy/web.Dockerfile ./deploy/')).toEqual([
+      'deploy/web.Dockerfile',
+    ]);
+    expect(elsewhere('docker build --file=deploy/web.Dockerfile deploy > log')).toEqual([
+      'deploy/web.Dockerfile',
+    ]);
+    for (const root of [
+      '. -t web',
+      '. > log',
+      '. 2>&1',
+      '-t web "$PWD"',
+      '--push $DIR',
+      '-t web',
+    ]) {
+      expect(elsewhere(`docker build -f deploy/web.Dockerfile ${root}`)).toEqual([]);
+    }
+    // Built both ways, it is the app's.
+    expect(elsewhere('docker build -f d/Dockerfile d\ndocker build -f d/Dockerfile .')).toEqual([]);
+  });
+
+  // Unclosed, an expression was looked for to the end of the file from each place one opened (#1775).
+  test('a long file that closes nothing costs its length, not its square', () => {
+    const from = performance.now();
+    for (const piece of [
+      'docker build ${{ ',
+      '${{',
+      'docker build -f x "',
+      '\n   ',
+      'file: ',
+      '" ',
+    ]) {
+      builtDockerfiles([{ path: 'a.sh', text: piece.repeat(40_000) }]);
+    }
+    expect(performance.now() - from).toBeLessThan(10_000);
+  }, 60_000);
+
+  test('a script on the line of another one is not part of its build', () => {
+    const scripts = {
+      image: 'docker build -f deploy/web.Dockerfile .',
+      has: 'test -f docker/Dockerfile',
+    };
+    expect(named('package.json', JSON.stringify({ scripts }))).toEqual(['deploy/web.Dockerfile']);
+  });
+
   test('a docker build that names none builds the root Dockerfile', () => {
     expect(named('a.yml', '- run: docker build -t app .')).toEqual(['Dockerfile']);
     expect(named('a.sh', 'docker build \\\n  -t app \\\n  -f docker/Dockerfile .')).toEqual([
@@ -169,6 +267,17 @@ describe('unit · the Dockerfile in use · what names one', () => {
     expect(named('a.yml', '# docker build -f docker/Dockerfile .')).toEqual([]);
     expect(named('a.yml', "on:\n  push:\n    paths:\n      - 'docker/Dockerfile'")).toEqual([]);
     expect(named('a.sh', 'docker compose -f docker/docker-compose.prod.yml up -d')).toEqual([]);
+    expect(named('a.sh', 'test -f docker/Dockerfile')).toEqual([]);
+    expect(named('a.yml', '- run: hadolint --file docker/Dockerfile')).toEqual([]);
+    // Beside a build on its own line, before it or after.
+    const build = 'docker build -f deploy/web.Dockerfile .';
+    for (const line of [
+      `test -f docker/Dockerfile && ${build}`,
+      `${build}; test -f docker/Dockerfile`,
+      `${build} | grep -f docker/Dockerfile`,
+    ]) {
+      expect(named('a.sh', line)).toEqual(['deploy/web.Dockerfile']);
+    }
     expect(named('a.sh', '')).toEqual([]);
   });
 });

@@ -8,6 +8,7 @@
 
 import { PARTITION_FUNCTION } from './generate-partition';
 import { isContractBackfill } from './not-null-contract';
+import { PARTITION_LOCKDOWN } from './partition-function';
 import { ROW_SECURITY_POLICY, SCHEMA_LOCKDOWN } from './row-security';
 import { stripSqlNoise } from './sql-noise';
 import { statementExcerpt } from './statement-excerpt';
@@ -128,10 +129,11 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   // maintenance function and the call that makes the first partitions. Absent until 31.3, so an app
   // declaring `partitionBy` had its own generated migration reported by its own `drift` step.
   {
-    name: 'drop function if exists … (retired partition signature)',
+    // The five-argument signature in `up`, today's in the `down` of the migration that brought it.
+    name: 'drop function if exists … (partition function)',
     identifier: PARTITION_FUNCTION,
     pattern:
-      /^drop\s+function\s+if\s+exists\s+""\s*\(\s*text\s*,\s*text\s*,\s*text\s*,\s*integer\s*,\s*bigint\s*,\s*timestamptz\s*\)$/,
+      /^drop\s+function\s+if\s+exists\s+""\s*\(\s*text\s*,\s*text\s*,\s*text\s*,\s*integer\s*,\s*bigint\s*,\s*timestamptz\s*(?:,\s*timestamptz\s*)?\)$/,
   },
   {
     name: 'create or replace function … returns jsonb',
@@ -145,8 +147,8 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
     pattern:
       /^select\s+""\s*\(\s*''\s*,\s*''\s*,\s*''\s*,\s*\d+\s*,\s*null\s*(?:::bigint\s*,\s*now\(\)\s*,\s*null::timestamptz\s*)?\)$/,
   },
-  // Its lockdown (`partitionLockdownSql`): one `do` block, whose first quoted name is the function's.
-  { name: 'do … (partition function lockdown)', identifier: PARTITION_FUNCTION, pattern: /^do$/ },
+  // Its lockdown (`partitionLockdownSql`): one `do` block, known by its quoted label.
+  { name: 'do … (partition function lockdown)', identifier: PARTITION_LOCKDOWN, pattern: /^do$/ },
   // `SCHEMA_LOCKDOWN_SQL` (`row-security.ts`): one `do` block, known by its quoted label.
   { name: 'do … (schema lockdown)', identifier: SCHEMA_LOCKDOWN, pattern: /^do$/ },
   // `database.rowSecurity` (`row-security-plan.ts`): both halves. Absent until 31.3 as well.

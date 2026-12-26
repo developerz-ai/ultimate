@@ -4,6 +4,7 @@
 // lives on the document under one `Symbol.for` key, as `use-hotkeys.ts` does.
 
 import { isComposingKey } from '../composing-key';
+import { modalOver } from '../modal-over';
 
 const SLOT: unique symbol = Symbol.for('ultimate.layers');
 
@@ -24,16 +25,15 @@ export function holdLayer(layer: object = {}): () => void {
 }
 
 /**
- * What the BROWSER holds open and answers Escape for: `NativePopover`, a `Menu` of links, a
- * `ConfirmDialog`. `:is()` takes a selector it does not know for one that matches nothing, where a
- * plain list with one is a `SyntaxError`.
+ * A popover the BROWSER holds open in the layer and answers Escape for: `NativePopover`, a `Menu` of
+ * links. Beside the layer it does not count: it is no nearer to the reader. `:is()` takes a selector
+ * it does not know for one that matches nothing, where a plain one is a `SyntaxError`.
  */
-const PLATFORM_LAYER = ':is(:popover-open, dialog:modal)';
-
-/** `?.()`: a document that is no browser's (a test's) holds no such layer and has no query. */
-const platformLayerIn = (root: Element | undefined): boolean =>
+const popoverIn = (root: Element | undefined): boolean =>
   root !== undefined &&
-  Array.from(document.querySelectorAll?.(PLATFORM_LAYER) ?? []).some((el) => root.contains(el));
+  Array.from(document.querySelectorAll?.(':is(:popover-open)') ?? []).some((el) =>
+    root.contains(el),
+  );
 
 /**
  * `holdLayer` for a layer that Escape closes: call it from the effect that runs on open, with the
@@ -46,9 +46,11 @@ const platformLayerIn = (root: Element | undefined): boolean =>
 export function openLayer(root: () => Element | undefined, close: () => void): () => void {
   const layer = {};
   const letGo = holdLayer(layer);
+  const covered = modalOver();
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event)) return;
-    if ((document as LayerHost)[SLOT]?.at(-1) !== layer || platformLayerIn(root())) return;
+    if ((document as LayerHost)[SLOT]?.at(-1) !== layer) return;
+    if (popoverIn(root()) || covered(root())) return;
     event.preventDefault();
     close();
   };

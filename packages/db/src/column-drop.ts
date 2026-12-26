@@ -12,7 +12,7 @@ import type { ColumnDescription, TableDescription } from './introspect';
 import { migrationIrreversible } from './migration-errors';
 import { migrationNameArg } from './primary-key';
 import { renameInstead } from './rename-answer';
-import { contractsMarkerFor, fillsItself } from './retired';
+import { contractsMarkerFor, standsInTheWay } from './retired';
 import { indexDependsOn } from './retype-dependents';
 import { columnDropNotRetired, columnRebuildNotRetired } from './rolling-errors';
 import { identifier } from './sql';
@@ -56,9 +56,9 @@ function admitted(
       : columnDropNotRetired(
           entity.name,
           entity.table,
-          column.name,
+          column,
           consent.name,
-          fillsItself(column, live),
+          standsInTheWay(column, live),
           instead,
         );
   }

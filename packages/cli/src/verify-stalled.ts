@@ -17,7 +17,7 @@ import {
   stoppedFacts,
   stoppedFix,
 } from './verify-stalled-progress';
-import { redactedArgv, redactedText } from './verify-stalled-redact';
+import { redactedArgv, redactedOutput, redactedText } from './verify-stalled-redact';
 import type { VerifyStepName } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
 import { STEP_TIMEOUT_FIELD } from './verify-step-deadline';
@@ -139,9 +139,6 @@ const oldest = (expiry: StepExpiry): number =>
 /** The share of the output tail the red runs keep when the stopped ones printed too. */
 const SETTLED_SHARE = OUTPUT_TAIL_CHARS / 2;
 
-/** What is searched for credentials: more than is shown, and never all that a suite printed. */
-const REDACTED_TAIL_CHARS = OUTPUT_TAIL_CHARS * 4;
-
 /** A run's output with each of the gate's own worker stops said as one — and nothing else. */
 export const stoppedOutput = (run: InFlightRun): string => {
   const text = run.output ?? '';
@@ -159,16 +156,16 @@ export const stoppedOutput = (run: InFlightRun): string => {
  * The step's output: the tail of what its red runs printed before the deadline, then the tail of
  * what the stopped runs printed — one budget, of which the red ones keep at least half whenever
  * both printed, so a chatty stopped run cannot push an earlier failure's assertion out. Credentials
- * are cut first: a clip that went through one would leave a half that no rule knows.
+ * are cut first, out of all that was printed: a clip that went through one would leave a half that no
+ * rule knows, however far before the shown tail the credential began.
  */
 export function stalledOutput(expiry: StepExpiry): string | undefined {
   const settled = redactedText(expiry.failed?.output ?? '');
-  const stopped = redactedText(
+  const stopped = redactedOutput(
     expiry.inFlight
       .map(stoppedOutput)
       .filter((text) => text !== '')
-      .join('\n')
-      .slice(-REDACTED_TAIL_CHARS),
+      .join('\n'),
   );
   if (settled === '' && stopped === '') return undefined;
   if (stopped === '') return clipTail(settled, OUTPUT_TAIL_CHARS);

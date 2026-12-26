@@ -46,7 +46,7 @@ graph TD
 | change feed | `replicator` | per-table, monotonic LSN, bounded ring buffer | memory ∝ buffer window |
 | fanout | NATS | subject `x.change.<table>.<org>` carries no per-socket state | network ∝ changes × `sync` nodes |
 | matcher | `sync` | a change to a table no open window reads costs one map lookup (`LiveEntries.targets`) | CPU ∝ the node's open windows over that table, not subscribers |
-| read | `sync` (`live-reread.ts`) | a patch holds what the query returned, never the stored row (`As of 2026-12`) | one bounded query per window that moved, per node; 8 at once, 4 per query, once it would hold the commit (`commit-door.ts`) |
+| read | `sync` (`live-reread.ts`) | a patch holds what the query returned, never the stored row (`As of 2026-12`) | one bounded query per window that moved, per node; 8 fresh ones at once, 4 per query (`read-places.ts`). It waits up to 1 s for the commit to be visible (`commit-door.ts`); past that it reads without it, and once more when it is |
 | socket + policy | `sync` (stateless) | a row failing policy is never written to the wire | CPU ∝ delivered rows × subscribers |
 | channels | `sync` (`ChannelHub`) | each node derives a declared channel's records from the change stream it already subscribes to; no write names a channel | a ring of recent frames per open topic |
 | one socket per origin | the browser (`socket-engine.ts` in a `SharedWorker`) | one membership per topic across tabs; frames routed only to ports that want them | one socket per origin and principal |
@@ -163,7 +163,7 @@ Making that affordable:
 
 A dropped row is a metric (`live.rows_denied`), never a client-visible error — telling a client "there is a row you may not see" is itself a leak. `LiveQueryRegistry` counts every drop (`rowsDenied`) and reports each one through `onRowDenied`, carrying the query id, the subscription, the actor and the row id — never the row.
 
-That is a **denial**, and a row the declared rule throws an error about counts as one (`As of 2026-12`): it was not admitted, the others are served, and the error is reported once per query, rule and code or class (`queryRowAdmitted`, `query.policy.rule_threw`). A gate that never reached a decision — a scope function that throws, any other error out of a rule, a rule that threw on every row, an `authorize` whose lookup timed out — is a different fact and gets a different number: `live.gate_failed` (`gateFailures`, reported through `onGateFailed` with the stage, the row id and the error). Reading one as the other publishes an outage as a permission change, which is silent by construction: the rows leave the screen and the drop counter explains why.
+That is a **denial**, and a row the declared rule throws an error about counts as one (`As of 2026-12`): it was not admitted, the others are served, and the error is reported once per query, rule and code or class (`queryRowAdmitted`, `query.policy.rule_threw`). A gate that never reached a decision — a scope function that throws, any other error out of a rule, a rule that threw on more of the rows it was asked about than it let through, an `authorize` whose lookup timed out — is a different fact and gets a different number: `live.gate_failed` (`gateFailures`, reported through `onGateFailed` with the stage, the row id and the error). Reading one as the other publishes an outage as a permission change, which is silent by construction: the rows leave the screen and the drop counter explains why.
 
 | Stage | Denial | Failure |
 |---|---|---|
@@ -305,7 +305,7 @@ server:
   2. authorize(actor, input), then resolve the shape
   3. cursor === null              → snapshot frame
      cursor inside the window     → patch frame, re-filtered per subscriber   (zero DB work)
-     cursor of another node       → snapshot frame, out of the window held here (zero DB work)
+     cursor of another node       → snapshot frame, out of the window (zero DB work if it is open here, else one bounded query)
      cursor outside / over budget → snapshot frame at the current lsn       (one bounded query)
 ```
 

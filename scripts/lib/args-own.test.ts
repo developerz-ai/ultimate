@@ -65,6 +65,32 @@ describe('live process · what nothing reads is refused before anything runs', (
     expect(out).toContain('bun run scripts/vanished-tests.ts --base origin/main');
   });
 
+  test('every time a flag was given is judged, and the fix keeps one of them', async () => {
+    const run = async (...argv: string[]) => {
+      const { code, out } = await ran('scripts/vanished-tests.ts', [...argv, '--json']);
+      expect(code, argv.join(' ')).toBe(1);
+      const [finding] = (answerOf(out) as { findings: { cause: string; fix: string }[] }).findings;
+      return finding ?? expect.unreachable('refused with no finding');
+    };
+    const keeps = (rest: string): string => `bun run scripts/vanished-tests.ts ${rest} --json`;
+    // The bare one was dropped without a word, before the value and after it.
+    expect((await run('--base', '--base', 'HEAD')).fix).toBe(keeps('--base HEAD'));
+    expect((await run('--base', 'HEAD', '--base')).fix).toBe(keeps('--base HEAD'));
+    // Pasted, a fix that cut one of three was refused again.
+    const three = await run('--base', 'HEAD', '--base', 'HEAD~1', '--base', 'HEAD~2');
+    expect(three.fix).toBe(keeps('--base HEAD~2'));
+    expect(three.cause).toContain('3 times (HEAD, then HEAD~1, then HEAD~2)');
+    // The first is cut by its place: spelt the other way, the last one has the same value.
+    expect((await run('--base', 'HEAD', '--base=main', '--base=HEAD')).fix).toBe(
+      keeps('--base=HEAD'),
+    );
+    // A switch is kept bare: with its value it would be refused in its turn.
+    const { code, out } = await ran('scripts/log-levels.ts', ['--explain=no', '--explain']);
+    expect(code).toBe(1);
+    expect(out).toContain('--explain was given twice (no, then bare)');
+    expect(out).toMatch(/bun run scripts\/log-levels\.ts --explain$/m);
+  });
+
   test('a ratchet knows its own three flags and no other', async () => {
     const wrong = await ran('scripts/log-levels.ts', ['--write-pin', 'core']);
     expect(wrong.code).toBe(1);

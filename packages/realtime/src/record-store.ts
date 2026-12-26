@@ -194,6 +194,15 @@ export class RecordStore implements RecordSink {
     return row;
   }
 
+  /** Columns the server shows no more of a record that is here: the one way they leave it while held. */
+  withdraw(type: string, key: string, columns: readonly string[]): void {
+    const rk = recordKey(type, key);
+    const left = { ...this.#synced.get(rk) };
+    for (const column of columns) delete left[column];
+    this.#synced.set(rk, left);
+    this.#touchSynced(rk);
+  }
+
   retain(type: string, key: string): void {
     this.#synced.retain(recordKey(type, key));
   }

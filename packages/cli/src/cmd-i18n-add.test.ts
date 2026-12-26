@@ -26,8 +26,8 @@ describe('unit · x i18n add', () => {
       from: 'en',
       keys: 5,
       path: 'packages/i18n/catalogs/fr.json',
-      // The second half of adding a locale: the index names it, so `x verify --only i18n` is
-      // green immediately instead of red with a fix naming an edit already made (#F4).
+      // The second half of adding a locale: the index names it, so the gate asks for no edit that is
+      // already made. The copied values below are still missing translations to it.
       registered: true,
     });
 

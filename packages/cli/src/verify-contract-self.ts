@@ -32,6 +32,10 @@ export const BASE_FETCH = `git fetch --no-tags --deepen=100 ${DEFAULT_REMOTE} &&
 /** For a push longer than that. Safe on a whole history, which `--unshallow` refuses. */
 export const DEEP_FETCH = `git fetch --no-tags --deepen=1000 ${DEFAULT_REMOTE}`;
 
+/** For a commit a force push took off its branch: a remote gives it by name while it still has it. */
+export const lostTip = (commit: string): string =>
+  `git fetch --no-tags ${DEFAULT_REMOTE} ${commit}   # the commit the force push took off the branch; then the gate again. In a workflow: a step before the gate, with \${{ github.event.before }} for the commit`;
+
 /** A checkout in which nothing but the commit under test could be read, and what is missing in it. */
 export const selfCompared = (missing: string): Unread => ({
   why: `${missing}, so ${OWN}`,

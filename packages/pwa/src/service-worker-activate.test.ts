@@ -105,6 +105,40 @@ describe('the emitted activate block, executed', () => {
     expect((await sw.request(island)).status).toBe(503);
   });
 
+  // The page writes an address any way HTML allows; the rule and `neverCache` are both about paths.
+  test('an asset is known by its path, however the page spells it, and `neverCache` holds for it', async () => {
+    const sw = swHarness();
+    const withAssets = {
+      ...config,
+      offline: { ...config.offline, neverCache: ['/styles/private/'] },
+      runtimeAssets: ['/styles/'],
+    };
+    sw.load(generateServiceWorker(runtimeRoutes, withAssets, 'build-1').source);
+    const hrefs = [
+      `${SW_ORIGIN}/styles/whole.css`,
+      'styles/beside.css',
+      '//app.test/styles/no-scheme.css',
+      '/styles/private/mine.css',
+      `${SW_ORIGIN}/styles/private/whole.css`,
+      'https://cdn.test/styles/other.css',
+      'http://[not-an-address/styles/bad.css',
+      '/styles/last.css',
+    ];
+    sw.answerWith((request) =>
+      new URL(request.url).pathname === '/feed'
+        ? new Response(hrefs.map((href) => `<link rel="stylesheet" href="${href}">`).join(''))
+        : undefined,
+    );
+    sw.openWindows(`${SW_ORIGIN}/feed`);
+    await sw.activate();
+    for (let turn = 0; turn < 50; turn += 1) await settle();
+    const kept = [...sw.caches.values()].flatMap((cache) => [...cache.entries.keys()]);
+    expect(kept.filter((url) => url.includes('.css')).sort()).toEqual(
+      ['beside', 'last', 'no-scheme', 'whole'].map((name) => `${SW_ORIGIN}/styles/${name}.css`),
+    );
+    expect(sw.fetched.some((url) => url.includes('private') || url.includes('cdn'))).toBe(false);
+  });
+
   test('a network-only route, another origin and a window with no URL are left alone', async () => {
     const sw = swHarness();
     sw.load(generateServiceWorker(runtimeRoutes, config, 'build-1').source);
@@ -171,6 +205,78 @@ describe('a streamed response through the worker', () => {
     const done = await withinTurns(sw.activate().then(() => 'activated' as const));
     gate.finish();
     expect(done).toBe('activated');
+  });
+
+  /** `/news` is the page that installed the worker, and its body never ends. */
+  const warmedByAnOpenPage = async (
+    personalPages: 'never' | 'last-member',
+    answer: (path: string) => Response | undefined = () => undefined,
+  ) => {
+    const sw = swHarness();
+    const offline = { ...config.offline, personalPages };
+    sw.load(generateServiceWorker(streamedRoutes, { ...config, offline }, 'build-1').source);
+    await sw.install();
+    const gate = gatedBody();
+    sw.answerWith((request) => {
+      const { pathname } = new URL(request.url);
+      return pathname === '/news' ? new Response(gate.body) : answer(pathname);
+    });
+    sw.openWindows(`${SW_ORIGIN}/news`);
+    await sw.activate();
+    return { sw, gate };
+  };
+  /** A navigation's answer, and `'held'` while there is none. */
+  const navigate = async (sw: ReturnType<typeof swHarness>, path: string): Promise<unknown> => {
+    const answer = sw.respond(path, true).then((response) => response.text());
+    const early = await withinTurns(answer);
+    if (early !== 'held') return early;
+    sw.advance(2_000);
+    return ['held', await withinTurns(answer)];
+  };
+
+  test('offline, a page this device has does not wait for a warm-up whose body never ends', async () => {
+    const { sw, gate } = await warmedByAnOpenPage('never');
+    // Visited while the copy of `/news` is still being made: that one holds up no other.
+    await withinTurns(sw.request('/about'));
+    sw.goOffline();
+    expect(await navigate(sw, '/about')).toBe('bytes for /about');
+    gate.finish();
+  });
+
+  test('and one it does not have waits two seconds, then gets the offline document', async () => {
+    const { sw, gate } = await warmedByAnOpenPage('never');
+    sw.goOffline();
+    expect(await navigate(sw, '/about')).toEqual(['held', 'bytes for /offline']);
+    gate.finish();
+  });
+
+  test('a member’s own copy is found past that warm-up, and never the member’s before', async () => {
+    const open = gatedBody();
+    let member = 'ana';
+    const { sw, gate } = await warmedByAnOpenPage('last-member', (path) =>
+      path === '/feed' || path === '/about'
+        ? new Response(member === 'ana' ? `${path} of ana` : open.body, {
+            headers: { 'x-ultimate-scope': member },
+          })
+        : undefined,
+    );
+    await withinTurns(sw.request('/feed'));
+    for (let turn = 0; turn < 10; turn += 1) await settle();
+    sw.goOffline();
+    expect(await navigate(sw, '/feed')).toEqual(['held', '/feed of ana']);
+    // The next member's first page is still arriving as the network goes: ana's is not theirs.
+    sw.goOnline();
+    member = 'ben';
+    await withinTurns(sw.respond('/about'));
+    sw.goOffline();
+    const answer = sw.respond('/feed', true).then((response) => response.text());
+    for (let wait = 0; wait < 2; wait += 1) {
+      expect(await withinTurns(answer)).toBe('held');
+      sw.advance(2_000);
+    }
+    expect(await withinTurns(answer)).toBe('bytes for /offline');
+    gate.finish();
+    open.finish();
   });
 
   test.each([

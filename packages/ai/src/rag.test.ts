@@ -21,20 +21,52 @@ function unbrokenParagraph(count: number): string {
 }
 
 /**
- * Whether `chunks`, read in order, are the text: each one a verbatim slice of it, each starting no
- * later than the first character not yet covered, and nothing left over but whitespace. Overlap
- * repeats a tail, so the slice that reaches furthest is the one taken.
+ * Whether `chunks`, read in order, are the text: each one a verbatim slice of it that starts after
+ * the slice before it, no later than the first character not yet covered, and ends further on; and
+ * nothing left over but whitespace. A repeated word can put a slice in several places, so every
+ * place it may stand is kept.
  */
 function rebuilds(text: string, chunks: readonly { readonly text: string }[]): boolean {
-  let covered = 0;
+  let places = [{ start: -1, end: 0 }];
   for (const { text: piece } of chunks) {
-    const gap = text.slice(covered).search(/\S/);
-    const at = text.lastIndexOf(piece, gap === -1 ? covered : covered + gap);
-    if (at === -1) return false;
-    covered = Math.max(covered, at + piece.length);
+    const next = new Map<number, { start: number; end: number }>();
+    for (const { start, end } of places) {
+      const gap = text.slice(end).search(/\S/);
+      const latest = gap === -1 ? end : end + gap;
+      let at = text.indexOf(piece, start + 1);
+      while (at !== -1 && at <= latest) {
+        if (at + piece.length > end) next.set(at, { start: at, end: at + piece.length });
+        at = text.indexOf(piece, at + 1);
+      }
+    }
+    if (next.size === 0) return false;
+    places = [...next.values()];
   }
-  return text.slice(covered).trim() === '';
+  return places.some(({ end }) => text.slice(end).trim() === '');
 }
+
+describe('rebuilds(), what the suite below holds a chunk list to', () => {
+  const verdict = (text: string, ...pieces: string[]): boolean =>
+    rebuilds(
+      text,
+      pieces.map((piece) => ({ text: piece })),
+    );
+
+  test('an overlap is the text, and so is a word that is said twice', () => {
+    expect(verdict('alpha beta gamma', 'alpha beta', 'beta gamma')).toBe(true);
+    expect(verdict('a a a b', 'a a', 'a a b')).toBe(true);
+    expect(verdict(' \n ')).toBe(true);
+  });
+
+  test('a chunk that goes back, adds nothing, skips a word or changes one is not', () => {
+    expect(verdict('abc', 'abc', 'a')).toBe(false);
+    expect(verdict('alpha beta', 'alpha beta', 'alpha')).toBe(false);
+    expect(verdict('alpha beta', 'alpha beta', 'alpha beta')).toBe(false);
+    expect(verdict('alpha beta gamma', 'alpha', 'gamma')).toBe(false);
+    expect(verdict('alpha beta', 'alpha')).toBe(false);
+    expect(verdict('$19.99', '$19. 99')).toBe(false);
+  });
+});
 
 describe('chunkDocument() indexes the text it was given', () => {
   // Each lost or gained characters: the sentence split cut at every `.`, `!` and `?`, and the
@@ -116,6 +148,18 @@ describe('chunkDocument() indexes the text it was given', () => {
         expect(piece.text).not.toBe('');
       }
     }
+  });
+
+  test('a blank line ends a paragraph in a CRLF file as in an LF one', () => {
+    // No terminator, so the blank line is the only boundary: missed, the wrap filled the first
+    // paragraph's last chunk with the start of the second.
+    const paragraphs = ['alpha beta', 'gamma delta epsilon zeta'];
+    const chunked = (blank: string) =>
+      chunkDocument({ id: 'd', text: paragraphs.join(blank), size: 8, overlap: 0 }).map(
+        (piece) => piece.text,
+      );
+    expect(chunked('\n\n')).toEqual(paragraphs);
+    expect(chunked('\r\n\r\n')).toEqual(paragraphs);
   });
 
   test('a long run of blanks between two words is neither a chunk nor a stall', () => {

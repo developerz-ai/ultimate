@@ -296,7 +296,7 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
     await run.pass(LEASE_MS + 1_000, 1_000);
     pages.open();
     await until(async () => (await run.step('cooling')) !== undefined);
-    await run.idle(first.watched);
+    await run.over(first);
     expect(first.watched.ended).toBeUndefined();
     vendor.open();
     expect((await first.done).outcome).toBe('suspended');

@@ -79,6 +79,10 @@ const answer = async (request: Request, upgrade: () => boolean): Promise<Respons
     return upgrade() ? undefined : new Response('no upgrade', { status: 400 });
   }
   if (pathname === '/count/moved') return Response.redirect('/count/landed', 302);
+  // Back to itself twice, under one request id: three requests.
+  if (pathname === '/count/again' && arrived.filter((path) => path === pathname).length < 3) {
+    return Response.redirect(pathname, 302);
+  }
   if (pathname === stream[10]) underWay.resolve();
   if (pathname === stream[40]) await tabGone.promise;
   const script = SCRIPTS[pathname];
@@ -104,6 +108,26 @@ const noBrowser =
 
 describe.skipIf(noBrowser)('the network log in a real browser', () => {
   let browser: E2eBrowser | undefined;
+  let first: E2eTab | undefined;
+  let second: E2eTab | undefined;
+
+  /** Two tabs of one origin, its service worker in charge of both, a dedicated worker in the second. */
+  const openTabs = async ({ session, page }: E2eBrowser): Promise<void> => {
+    first = page;
+    await first.goto(`${origin()}/`);
+    await first.evaluate(
+      `navigator.serviceWorker.register('/service.js').then(() => navigator.serviceWorker.ready).then(() => 'ready')`,
+    );
+    second = await session.newTab();
+    await second.goto(`${origin()}/`);
+    // A dedicated worker is attached unpaused: only once one of its requests is in the log is the
+    // next one sure to be. This path is not counted.
+    for (const deadline = performance.now() + 10_000; ; ) {
+      await second.evaluate(ASK.dedicated(['/warm']));
+      if (session.requests().includes(`GET ${origin()}/warm`)) break;
+      if (performance.now() > deadline) expect.unreachable('the dedicated worker is not logged');
+    }
+  };
 
   beforeAll(async () => {
     server = Bun.serve({
@@ -114,7 +138,8 @@ describe.skipIf(noBrowser)('the network log in a real browser', () => {
       websocket: { message: () => undefined },
     });
     browser = await openE2eBrowser();
-  }, E2E_BROWSER_OPEN_MS);
+    await openTabs(browser);
+  }, E2E_BROWSER_OPEN_MS * 2);
 
   afterAll(async () => {
     // A test that failed before its tab closed would leave the held request holding the server.
@@ -149,37 +174,20 @@ describe.skipIf(noBrowser)('the network log in a real browser', () => {
     }
   };
 
-  let first: E2eTab | undefined;
-  let second: E2eTab | undefined;
-
   test(
     'with two tabs open, each worker’s request is one line, as the server counts them',
     async () => {
-      const { session, page } = opened();
-      first = page;
-      await first.goto(`${origin()}/`);
-      await first.evaluate(
-        `navigator.serviceWorker.register('/service.js').then(() => navigator.serviceWorker.ready).then(() => 'ready')`,
-      );
-      second = await session.newTab();
-      await second.goto(`${origin()}/`);
-      // A dedicated worker is attached unpaused: only once one of its requests is in the log is the
-      // next one sure to be. This path is not counted.
-      for (const deadline = performance.now() + 10_000; ; ) {
-        await second.evaluate(ASK.dedicated(['/warm']));
-        if (session.requests().includes(`GET ${origin()}/warm`)) break;
-        if (performance.now() > deadline) expect.unreachable('the dedicated worker is not logged');
-      }
-
-      await second.evaluate(ASK.service(['/count/service-1', '/count/service-2']));
-      await second.evaluate(ASK.shared(['/count/shared-1', '/count/shared-2']));
-      await second.evaluate(ASK.dedicated(['/count/dedicated-1', '/count/dedicated-2']));
+      const tab = second ?? expect.unreachable('the second tab is not open');
+      await tab.evaluate(ASK.service(['/count/service-1', '/count/service-2']));
+      await tab.evaluate(ASK.shared(['/count/shared-1', '/count/shared-2']));
+      await tab.evaluate(ASK.dedicated(['/count/dedicated-1', '/count/dedicated-2']));
       // The same address again is another request, for the server and for the log.
-      await second.evaluate(ASK.service(['/count/service-1', '/count/service-last']));
+      await tab.evaluate(ASK.service(['/count/service-1', '/count/again', '/count/service-last']));
       await names('/count/service-last');
 
       expect(tally(logged())).toEqual(tally(arrived));
       expect(tally(arrived)).toEqual({
+        '/count/again': 3,
         '/count/dedicated-1': 1,
         '/count/dedicated-2': 1,
         '/count/install-1': 1,

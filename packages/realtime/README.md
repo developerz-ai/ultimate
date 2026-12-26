@@ -875,11 +875,14 @@ made it — a key already queued collapses as always, and nothing queued is ever
   leaves by its id, and `reread` for any other move (`matcher-bridge.ts`). The window is read in its
   lane (`live-reread.ts`) and what moved between the two reads goes out as patches
   (`window-diff.ts`): deletes, then inserts and updates by ascending index, a moved row as one delete
-  and one insert. A read may be ahead of the change that asked for it: the window takes the position
+  and one insert, and so is one that lost a column, since no update says that. A page drops such a column
+  unless another of its live queries shows it (`live-rows.ts`). Rows are told apart by record key. A read may be ahead of the change that asked for it: the window takes the position
   the read claims, a change the feed still brings from before it is not read for again
   (`coveredByRead`), and a keyed one sends the `id` of its row, so the page that made the write
-  settles it. `REREAD_WIDTH` (8) reads run at once per node and `QUERY_READ_WIDTH` (4) per query
-  (`read-places.ts`), and each node reads its own windows. Everyone gets a snapshot only from a truncate, an oversized change, a stale window, or more patches
+  settles it. A node starts `REREAD_WIDTH` (8) reads at a time: one that takes over a second gives its place
+  back and runs on, so more may be out. A query has `QUERY_READ_WIDTH` (4) out, slow ones included. A read
+  given up at its deadline is cancelled (`SnapshotArgs.signal`) and keeps its place until it is over, but
+  for two of them (`read-places.ts`). Each node reads its own windows. Everyone gets a snapshot only from a truncate, an oversized change, a stale window, or more patches
   than a frame holds. A projection handed to `matcherFor` is the caller's word that its read returns
   those columns as they are stored, in every row; `query({ live: true })` hands none
   (`live-read-truth.test.ts`, `live-reread.test.ts`, `window-diff.test.ts`).
@@ -895,7 +898,7 @@ made it — a key already queued collapses as always, and nothing queued is ever
   sessions see it, long before behind a synchronous standby. `deliver()` holds a change until
   `LiveQueryDefinition.commits` says a read begun now would hold its `txid`, in order, for at most
   `COMMIT_HOLD_MS` (1 s); past it the change goes on and its table's windows are read once more when the
-  commit is seen. `lastLsn` moves only as a change goes through. A `txid` of `''` is a write that is over.
+  commit is seen. A node has two such questions out at most. `lastLsn` moves only as a change goes through. A `txid` of `''` is a write that is over.
 - **What no change will bring is owed** (`live-retry.ts`): a stale window, a rule that could not be
   asked, a mark set as a page was seated. Paid after ~0.1 s, then backing off to about a second for as
   long as it fails. The sweep is the net under it, not the repair.

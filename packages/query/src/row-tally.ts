@@ -34,16 +34,25 @@ export class RowTally {
   #admitted = 0;
   #failed = 0;
   #first: { readonly error: unknown } | undefined;
+  #refused = 0;
 
-  /** The rule said yes or no to a row. */
-  answered(admitted: boolean): void {
+  /** The rule said yes or no to a row. `true` for the first it said that about. */
+  answered(admitted: boolean): boolean {
     if (admitted) this.#admitted += 1;
+    else this.#refused += 1;
+    return (admitted ? this.#admitted : this.#refused) === 1;
   }
 
-  /** The rule threw an error about a row, which is left out. */
-  threw(error: unknown): void {
+  /** The rule threw an error about a row, which is left out. `true` for the first. */
+  threw(error: unknown): boolean {
     this.#failed += 1;
     this.#first ??= { error };
+    return this.#failed === 1;
+  }
+
+  /** Rows it threw on. */
+  get failed(): number {
+    return this.#failed;
   }
 
   /**
@@ -65,6 +74,9 @@ export class RowTally {
 
 const short = new WeakSet<readonly object[]>();
 
+/** Whether a row the rule threw on was left out of `rows`, an answer or a page as `settle` gave it. */
+export const isShort = (rows: readonly object[]): boolean => short.has(rows);
+
 /** Carries a short answer past every store: none keeps a rejection, and each joiner is handed it. */
 class ShortAnswer extends InternalError {
   constructor(readonly rows: readonly object[]) {
@@ -77,7 +89,7 @@ class ShortAnswer extends InternalError {
 
 /** `rows` for a store to keep, unless a row was left out of them. Inside `readUnkept` alone. */
 export function keepable(rows: readonly object[]): readonly object[] {
-  if (short.has(rows)) throw new ShortAnswer(rows);
+  if (isShort(rows)) throw new ShortAnswer(rows);
   return rows;
 }
 

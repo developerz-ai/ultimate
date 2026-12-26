@@ -11,7 +11,7 @@ Why Ultimate exists, what it locks down, and what it refuses to build. Read [`00
 | [`04-jobs.md`](./04-jobs.md) | Transactional outbox by default, durable steps, idempotency key required by the type. |
 | [`05-caching.md`](./05-caching.md) | Four tiers, one invalidation graph. `invalidates: [tag.post]` reaches memo, LRU, Redis, ISR, and the CDN in one hop. |
 | [`06-surfaces.md`](./06-surfaces.md) | `site/` cannot import `app/` — a build error, because that import is how marketing pages ship charting libraries. |
-| [`07-rendering-seo.md`](./07-rendering-seo.md) | Five render modes; `stream` is the app default. SEO is enforced, not documented. |
+| [`07-rendering-seo.md`](./07-rendering-seo.md) | Four render modes; `stream` is the app default. SEO is enforced, not documented. |
 | [`08-pwa-offline.md`](./08-pwa-offline.md) | `sw.js` is emitted, never hand-edited. Version skew is what actually breaks PWAs. |
 | [`09-ai-first.md`](./09-ai-first.md) | The differentiator: MCP dev server, generated facts, and apps whose own dashboards expose MCP. |
 | [`10-testing.md`](./10-testing.md) | One cloned Postgres database per worker, sealed network, frozen clock. Parallel is opt-in, and says so. |

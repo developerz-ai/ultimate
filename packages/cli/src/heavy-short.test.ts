@@ -19,9 +19,10 @@ import { join } from 'node:path';
 import type { HeavyChild, HeavyRequest } from './heavy';
 import { heavyState, leaseWorkers, withHeavy } from './heavy';
 import { CI_RUNNER_ENV } from './heavy-env';
-import { prepareLedger } from './heavy-files';
+import { liveEntries, prepareLedger } from './heavy-files';
 import { flockBinding } from './heavy-flock';
-import { readLedger } from './heavy-ledger';
+import type { LedgerLine } from './heavy-ledger';
+import { readLedger, unitsThatFit } from './heavy-ledger';
 import {
   ledgerLines,
   MAIN_LINE_FLOOR_MB,
@@ -84,24 +85,21 @@ const lock = async () => {
   return binding.tryLock;
 };
 
-/** Until `count` wait in the line kept in `dir`. */
-async function waiting(dir: string, count: number): Promise<void> {
+/** Until `count` wait in one line of `dir`. */
+async function waiting(dir: string, count: number, line: LedgerLine = 'main'): Promise<void> {
   const tryLock = await lock();
   // real-clock: a ticket is another promise's file, and a poll that never sleeps starves its writer
-  while (readLedger(dir, tryLock).queue.length !== count) await Bun.sleep(5);
+  while (readLedger(dir, tryLock, line).queue.length !== count) await Bun.sleep(5);
 }
 
 describe('the slice', () => {
   test('comes out of the capacity, and the main line keeps its widest ordinary run', () => {
     // 8 cores, 31 GB, no cgroup cap: half of what the kernel reports.
-    expect(ledgerLines('/l', 16_045)).toEqual({
-      capacityMb: 13_549,
-      short: { dir: '/l/short', capacityMb: 2496 },
-    });
+    expect(ledgerLines(16_045)).toEqual({ capacityMb: 13_549, short: { capacityMb: 2496 } });
     const least = MAIN_LINE_FLOOR_MB + SHORT_LINE_MB;
-    expect(ledgerLines('/l', least).capacityMb).toBe(MAIN_LINE_FLOOR_MB);
+    expect(ledgerLines(least).capacityMb).toBe(MAIN_LINE_FLOOR_MB);
     // Too small for a slice: one line with all of it, as before there were two.
-    expect(ledgerLines('/l', least - 1)).toEqual({ capacityMb: least - 1 });
+    expect(ledgerLines(least - 1)).toEqual({ capacityMb: least - 1 });
   });
 
   test('the line without --short is one a shell reads back', () => {
@@ -111,8 +109,15 @@ describe('the slice', () => {
     const line = mainLineCommand([], ['printf', "it's\n\ttwo\\lines"]);
     expect(line).not.toContain('\n');
     const typed = line.replace('x heavy run -- ', '');
-    const pasted = Bun.spawnSync(['bash', '-c', typed], { timeout: 10_000 });
-    expect(pasted.stdout.toString()).toBe("it's\n\ttwo\\lines");
+    // Whichever shell the reader has: dash knows no `$'…'`.
+    for (const shell of ['sh', 'bash']) {
+      const pasted = Bun.spawnSync([shell, '-c', typed], { timeout: 10_000 });
+      expect(pasted.stdout.toString(), shell).toBe("it's\n\ttwo\\lines");
+    }
+    const hostile = '100%s\n$(id) `id` "$HOME" \\n é\u0085';
+    const again = mainLineCommand([], ['printf', '%s', hostile]).replace('x heavy run -- ', '');
+    const read = Bun.spawnSync(['sh', '-c', again], { timeout: 10_000 });
+    expect(read.stdout.toString()).toBe(hostile);
   });
 });
 
@@ -124,7 +129,7 @@ describe.skipIf(NO_FLOCK)('the two lines', () => {
     const head = join_(env, 'head', 2000);
     await waiting(dir, 1);
     const short = join_(env, 'check', SHORT_PLACE_MB, SHORT);
-    expect((await short.started).short).toContain('/short/holds/');
+    expect((await short.started).short).toStartWith(join(dir, 'holds'));
     expect(head.seen.started).toBe(false);
     await Promise.all([short.leave(), gate.leave()]);
     await head.started;
@@ -142,7 +147,7 @@ describe.skipIf(NO_FLOCK)('the two lines', () => {
       join_(env, `check ${String(at)}`, SHORT_PLACE_MB, SHORT),
     );
     await Promise.all(stream.slice(0, SHORT_PLACES).map((one) => one.started));
-    await waiting(join(dir, 'short'), 2);
+    await waiting(dir, 2, 'short');
     await gate.leave();
     // All of its share, at once, beside a short line that is full.
     await head.started;
@@ -164,7 +169,7 @@ describe.skipIf(NO_FLOCK)('the two lines', () => {
     const shorts = Array.from({ length: SHORT_PLACES }, () => join_(env, 'check', 1, SHORT));
     await Promise.all(shorts.map((one) => one.started));
     const fourth = join_(env, 'fourth', 1, SHORT);
-    await waiting(join(dir, 'short'), 1);
+    await waiting(dir, 1, 'short');
     expect(fourth.seen.started).toBe(false);
     await Promise.all([next, ...shorts].map((one) => one.leave()));
     await fourth.started;
@@ -219,7 +224,7 @@ describe.skipIf(NO_FLOCK)('the two lines', () => {
     const hold = (await new Response(child.stdout).text()).trim();
     await child.exited;
     // It held the whole line, and its file is still there to be judged.
-    expect(readdirSync(join(dir, 'short', 'holds'))).toEqual([hold.split('/').at(-1) as string]);
+    expect(readdirSync(join(dir, 'holds'))).toEqual([hold.split('/').at(-1) as string]);
     const next = join_(env, 'next', SHORT_LINE_MB, SHORT);
     await next.started;
     await next.leave();
@@ -246,14 +251,38 @@ describe.skipIf(NO_FLOCK)('a version without a short line, on the same ledger', 
     const first = join_(env, 'fits', SHORT_PLACE_MB, SHORT);
     await first.started;
     const second = join_(env, 'waits', SHORT_PLACE_MB, SHORT);
-    await waiting(join(dir, 'short'), 1);
+    await waiting(dir, 1, 'short');
     expect(second.seen.started).toBe(false);
     leave();
     await second.started;
     await Promise.all([first.leave(), second.leave()]);
   });
 
-  test('its place in the main line stands, and it reads nothing of the short one', async () => {
+  /** Its admission, as 33.x computes it: every live file in `holds/` against the whole capacity. */
+  async function olderFits(dir: string, mb: number): Promise<boolean> {
+    const holds = liveEntries(join(dir, 'holds'), await lock(), false, CAPACITY_MB);
+    const usedMb = holds.reduce((sum, one) => sum + one.entry.mb, 0);
+    const run = { capacityMb: CAPACITY_MB, unitMb: mb, units: 1, minUnits: 1 };
+    return unitsThatFit({ ...run, usedMb }) === 1;
+  }
+
+  test('it counts a short run, and this version’s main line does not', async () => {
+    const { dir, env } = ledger();
+    const short = join_(env, 'check', SHORT_LINE_MB, SHORT);
+    await short.started;
+    // 33.x took all of the capacity here, beside a run it could not see.
+    expect(await olderFits(dir, CAPACITY_MB)).toBe(false);
+    expect(await olderFits(dir, MAIN_MB)).toBe(true);
+    const main = join_(env, 'main', MAIN_MB);
+    await main.started;
+    expect(await olderFits(dir, 1)).toBe(false);
+    expect(readLedger(dir, await lock()).holds.map((one) => one.label)).toEqual(['main']);
+    expect(readLedger(dir, await lock(), 'short').holds.map((one) => one.label)).toEqual(['check']);
+    await Promise.all([short.leave(), main.leave()]);
+    expect(await olderFits(dir, CAPACITY_MB)).toBe(true);
+  });
+
+  test('its place in the main line stands', async () => {
     const { dir, env } = ledger();
     const leaveHold = await older(dir, 'holds', '7-a', MAIN_MB);
     const leaveQueue = await older(dir, 'queue', '001798223482227-7-b', 100);
@@ -268,20 +297,18 @@ describe.skipIf(NO_FLOCK)('a version without a short line, on the same ledger', 
     await next.started;
     const short = join_(env, 'check', SHORT_PLACE_MB, SHORT);
     await short.started;
-    // The files it does read: one hold, of the same five fields under a name of the same shape.
+    // The files it reads: the five fields it knows under names of the shape it knows, and one more
+    // on the short run's, which it drops.
     const holds = readdirSync(join(dir, 'holds'));
-    expect(holds).toHaveLength(1);
-    expect(holds[0]).toMatch(/^\d+-[0-9a-f-]{36}$/);
-    const document = JSON.parse(readFileSync(join(dir, 'holds', holds[0] as string), 'utf8'));
-    expect(Object.keys(document).sort()).toEqual(['at', 'cwd', 'label', 'mb', 'pid']);
-    expect(readdirSync(dir).sort()).toEqual([
-      'gate',
-      'holds',
-      'locks',
-      'queue',
-      'revised',
-      'short',
-    ]);
+    expect(holds).toHaveLength(2);
+    for (const name of holds) expect(name).toMatch(/^\d+-[0-9a-f-]{36}$/);
+    const fields = holds.map((name) =>
+      Object.keys(JSON.parse(readFileSync(join(dir, 'holds', name), 'utf8')))
+        .sort()
+        .join(' '),
+    );
+    expect(fields.sort()).toEqual(['again at cwd label mb pid', 'at cwd label mb pid']);
+    expect(readdirSync(join(dir, 'queue'))).toEqual([]);
     await Promise.all([short.leave(), next.leave()]);
   });
 });
@@ -292,17 +319,17 @@ describe.skipIf(NO_FLOCK)('a wall clock that jumps', () => {
     const clock = spyOn(Date, 'now').mockReturnValue(1_798_223_482_227);
     cleanups.push(() => clock.mockRestore());
     for (const [line, mb, more] of [
-      [dir, MAIN_MB, {}],
-      [join(dir, 'short'), SHORT_LINE_MB, SHORT],
+      ['main', MAIN_MB, {}],
+      ['short', SHORT_LINE_MB, SHORT],
     ] as const) {
       const holder = join_(env, 'holder', mb, more);
       await holder.started;
       const first = join_(env, 'first', mb, more);
-      await waiting(line, 1);
+      await waiting(dir, 1, line);
       clock.mockReturnValue(1_798_223_482_227 - 3_600_000);
       const second = join_(env, 'second', mb, more);
-      await waiting(line, 2);
-      expect(readLedger(line, await lock()).queue.map((one) => one.label)).toEqual([
+      await waiting(dir, 2, line);
+      expect(readLedger(dir, await lock(), line).queue.map((one) => one.label)).toEqual([
         'first',
         'second',
       ]);

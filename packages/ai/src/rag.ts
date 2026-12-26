@@ -96,10 +96,10 @@ export function chunkDocument(input: ChunkInput): readonly Chunk[] {
 }
 
 /**
- * Between two units: a blank line, or whitespace AFTER a sentence's terminator. A `.`, `!` or `?`
+ * Between two units: a blank line, CRLF or LF, or whitespace AFTER a sentence's terminator. A `.`, `!` or `?`
  * with no whitespace behind it ends nothing — it is a price, a version, a host name, an operator.
  */
-const UNIT_GAP = /\n{2,}|(?<=[.!?])\s+/g;
+const UNIT_GAP = /(?:\r?\n){2,}|(?<=[.!?])\s+/g;
 
 function* splitUnits(text: string, size: number): Generator<Span> {
   let start = 0;

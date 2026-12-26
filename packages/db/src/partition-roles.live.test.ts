@@ -2,12 +2,13 @@
 // and a transaction pooler, many callers at once, a function and a table of different owners, and a
 // serving role that may create in the schema. Skips unless `TEST_DATABASE_URL`.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { DbClient } from './client';
-import type { DbError } from './errors';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import type { DbClient, PostgresClient, ReservableClient } from './client';
+import { DbError } from './errors';
 import { generateMigration } from './generate';
 import { monthPartition, partitionedEvents, partitionsOf } from './generate-partition-fixture';
 import { maintainPartitions } from './generate-partition-run';
+import { migrate } from './migrate';
 import { PARTITION_SIGNATURE } from './partition-function';
 import { openPartitionDatabase, type PartitionDatabase } from './partition-live-fixture';
 import {
@@ -18,6 +19,7 @@ import {
   serverNow,
 } from './partition-security-fixture';
 import { raw } from './sql';
+import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
 
 const url = Bun.env['TEST_DATABASE_URL'];
@@ -161,6 +163,174 @@ describe.skipIf(!hasPostgres)('live · postgres · the partition function and it
     } finally {
       await run(database.server, owned(database.owner));
     }
+  });
+
+  describe('a partition another role owns', () => {
+    const other = (): string => `${database.name}_other`;
+    const owned = (to: string) => `alter function ${PARTITION_SIGNATURE} owner to ${to}`;
+    const open = async (): Promise<readonly unknown[]> =>
+      (
+        await migrator.query<{ name: string }>(
+          raw(
+            `select c.relname::text as name from pg_class c where c.relispartition and c.relname like 'events%' and c.relkind in ('r', 'p') and not (c.relrowsecurity and c.relforcerowsecurity) order by 1`,
+          ),
+        )
+      ).map((row) => row.name);
+
+    beforeEach(() =>
+      run(
+        database.server,
+        `create role ${other()}`,
+        `alter table ${month(1)} disable row level security, owner to ${other()}`,
+        `grant select on ${month(1)} to ${database.serving}`,
+      ),
+    );
+    afterEach(async () => {
+      await run(
+        database.server,
+        owned(database.owner),
+        `alter table ${month(1)} owner to ${database.owner}`,
+        `drop role ${other()}`,
+      );
+      await maintainPartitions(migrator, securedEvents, now);
+      expect(await open()).toEqual([]);
+    });
+
+    test('is closed by a function that has the right to', async () => {
+      await run(database.server, owned('current_user'));
+      await maintainPartitions(app, securedEvents, now);
+      expect(await open()).toEqual([]);
+    });
+
+    test('is an error where it has not, once the next partition is there, with the line that ends it', async () => {
+      await run(migrator, `drop table ${month(2)}`);
+      let refusal: unknown;
+      try {
+        await maintainPartitions(app, securedEvents, now);
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal).toMatchObject({
+        code: 'X_DB_ROW_SECURITY_DRIFT',
+        cause: expect.stringContaining(`public.${month(1)}`),
+      });
+      // The rows of the month after next have a partition to go to, whoever owns the other one.
+      expect(await partitionsOf(migrator, 'events')).toContain(month(2));
+      // The same from the owner's run, and from a migration that calls the function.
+      await expect(maintainPartitions(migrator, securedEvents, now)).rejects.toMatchObject({
+        code: 'X_DB_ROW_SECURITY_DRIFT',
+      });
+      const { up } = generateMigration({
+        entities: [securedEvents, securedMetrics],
+        name: 'again',
+        rowSecurity: { enabled: true, tenants: [{ table: 'events', column: 'org_id' }] },
+      });
+      const calls = statementsOf(up).filter((each) => /^select "ultimate_p.*'events'/.test(each));
+      await expect(
+        migrate({
+          migrations: [{ id: '1_again', name: 'again', up: calls.join(';'), down: '' }],
+          client: migrator,
+          appVersion: 'test',
+        }),
+      ).rejects.toMatchObject({ code: 'X_DB_ROW_SECURITY_DRIFT' });
+
+      const line = /^psql "\$DATABASE_URL" -c '([^']+)' {3}# /.exec(
+        refusal instanceof DbError ? refusal.fix : '',
+      )?.[1];
+      await run(database.server, line ?? '');
+      expect(await maintainPartitions(app, securedEvents, now)).toEqual({
+        created: [],
+        dropped: [],
+      });
+      expect(await open()).toEqual([]);
+    });
+  });
+
+  test('a partition that comes due between two calls of one run is reported as made', async () => {
+    // The turn of a month, had from the other end: what was due is gone before the second call.
+    let calls = 0;
+    const turning: ReservableClient = {
+      query: (fragment) => app.query(fragment),
+      one: (fragment) => app.one(fragment),
+      execute: (fragment) => app.execute(fragment),
+      reserve: async () => {
+        calls += 1;
+        if (calls === 2) await run(migrator, `drop table ${month(2)}`);
+        return (app as PostgresClient).reserve();
+      },
+    };
+    expect(await maintainPartitions(turning, securedEvents, now)).toEqual({
+      created: [month(2)],
+      dropped: [],
+    });
+  });
+
+  test('a partition that is partitioned itself has its own partitions closed too', async () => {
+    const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 8, 1));
+    const until = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 9, 1));
+    const [from, to] = [at, until].map((each) => each.toISOString().slice(0, 10));
+    await run(
+      migrator,
+      `create table events_far partition of events for values from ('${from}') to ('${to}') partition by hash (id)`,
+      'create table events_far_all partition of events_far for values with (modulus 1, remainder 0)',
+    );
+    await maintainPartitions(app, securedEvents, now);
+    const closed = await migrator.one(
+      raw(
+        `select bool_and(relrowsecurity and relforcerowsecurity) as closed, count(*)::int as n from pg_class where relname like 'events_far%' and relkind in ('r', 'p')`,
+      ),
+    );
+    expect(closed).toEqual({ closed: true, n: 2 });
+    await run(migrator, 'drop table events_far');
+  });
+
+  describe('a table that took an expired partition`s name while the run waited', () => {
+    /** One transaction that holds the partition, then puts a table of its own under the name. */
+    const swapWhile = async (
+      client: () => Promise<unknown>,
+    ): Promise<{ readonly outcome: unknown; readonly name: string }> => {
+      const name = month(-4);
+      await maintainPartitions(migrator, securedEvents, now, { from: back(4) });
+      await run(migrator, ...[-1, -2, -3].map((offset) => `drop table ${month(offset)}`));
+      const swapper = database.as(database.owner);
+      await run(swapper, 'begin', `drop table ${name}`, `create table ${name} (kept text)`);
+      await run(swapper, `insert into ${name} values ('mine')`);
+      const running = client().catch((error: unknown) => error);
+      const waiting = async (): Promise<boolean> =>
+        (
+          await database.server.one<{ n: number }>(
+            raw(
+              `select count(*)::int as n from pg_locks l join pg_database d on d.oid = l.database where d.datname = '${database.name}' and not l.granted`,
+            ),
+          )
+        )?.n === 1;
+      const limit = performance.now() + 4000;
+      while (!(await waiting())) {
+        if (performance.now() > limit) return expect.unreachable('the run never waited');
+        await Bun.sleep(10); // real-clock: Postgres queues the lock, in another process
+      }
+      await run(swapper, 'commit');
+      return { outcome: await running, name };
+    };
+    const kept = (name: string): Promise<unknown> =>
+      migrator.query(
+        raw(`select kept, obj_description('${name}'::regclass) as comment from ${name}`),
+      );
+
+    test('is not dropped by the function', async () => {
+      const { outcome, name } = await swapWhile(() => maintainPartitions(app, securedEvents, now));
+      expect(outcome).toEqual({ created: [], dropped: [] });
+      expect(await kept(name)).toEqual([{ kept: 'mine', comment: null }]);
+      await run(migrator, `drop table ${name}`);
+    });
+
+    test('is neither marked nor dropped by the owner`s run, nor by the one after it', async () => {
+      const { name } = await swapWhile(() => maintainPartitions(migrator, securedEvents, now));
+      expect(await kept(name)).toEqual([{ kept: 'mine', comment: null }]);
+      expect((await maintainPartitions(migrator, securedEvents, now)).dropped).toEqual([]);
+      expect(await kept(name)).toEqual([{ kept: 'mine', comment: null }]);
+      await run(migrator, `drop table ${name}`);
+    });
   });
 
   describe('a serving role that may create in the schema', () => {

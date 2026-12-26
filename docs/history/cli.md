@@ -1821,16 +1821,18 @@ The two new rows in full, as wave 4b wrote them:
 | stdout / stderr | `write-line.ts`'s `writeLine` / `writeErrorLine` — synchronous fd writes, never `process.stdout.write` (truncates at the pipe buffer before `process.exit`). A `CommandResult` with `stream: 'stderr'` goes to fd 2 (`x mcp serve --transport stdio`) |
 | Missing input | `MissingPositionalError` (its `example` is a real invocation); a bare subcommand is refused unless the spec DECLARES `defaultSubcommand` (`MissingSubcommandError`); `--help` short-circuits both |
 
-## The machine ledger's short line is a second ledger (#1948, 2026-12-25)
+## The machine ledger's short line is a share of its own (#1948, 2026-12-25)
 
 **Why a share of its own, and not "small runs may pass".** Passing needs a rule for when the head has
 waited too long, and any such rule is a delay of the head. A share the main line never had cannot
 delay it.
 
-**Why files under `short/`, not entries in `holds/`.** An older version on the same machine would
-count those against its own head, and a constant stream of them could starve a request near the whole
-capacity. The price: an older version may still fill the whole capacity, so a short run also counts
-what the main line holds past its share (`besideShort`, `packages/cli/src/heavy-short.ts`).
+**Why its reservations lie in `holds/`, each marked, and its queue apart (`queue-short/`).** An older
+version on the same machine counts every file in `holds/`, so it waits for a short run as for any other
+and the two never give out the same memory. Under a folder of their own it did not see them. The price:
+an older run that asks for more than the main line's share can wait behind short runs for as long as
+they keep coming. The other way round, an older version may fill the whole capacity, so a short run also
+counts what the main line holds past its share (`takenInShort`, `packages/cli/src/heavy-short.ts`).
 
 **Not done.** A memory cap on a short run: `--mb` is a claim, as everywhere in the ledger. Runs that
 go to the short line by themselves: `worker-peaks/` holds memory, no times.

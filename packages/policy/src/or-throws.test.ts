@@ -1,17 +1,15 @@
 // `or()` holds when one clause holds, whichever of them is written first and whatever another throws.
 
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { evaluate } from './evaluate';
-import { clearPermissions, definePermissions } from './permissions';
+import { definePermissions } from './permissions';
 import type { Policy } from './policy';
 import { can, deny, not, or } from './policy';
+import { isolateRegistries } from './registry-fixture';
 import { testActor } from './test-kit';
 
-beforeEach(() => {
-  clearPermissions();
-  definePermissions(['post:read', 'post:admin'] as const);
-});
-afterAll(() => clearPermissions());
+isolateRegistries();
+beforeEach(() => definePermissions(['post:read', 'post:admin'] as const));
 
 const reader = testActor('r', { permissions: ['post:read'] }).actor;
 const admin = testActor('a', { permissions: ['post:read', 'post:admin'] }).actor;
@@ -44,6 +42,16 @@ describe('a clause of or() that throws', () => {
     ]) {
       expect(() => allowed(policy, reader)).toThrow(broken);
     }
+  });
+
+  test('is the first of them that is raised, where two throw', () => {
+    const second = new RangeError('nor has the next clause');
+    const alsoBroken = can('post:read', () => {
+      throw second;
+    });
+    expect(() => allowed(or(byAuthor(), alsoBroken), reader)).toThrow(broken);
+    expect(() => allowed(or(alsoBroken, byAuthor()), reader)).toThrow(second);
+    expect(() => allowed(or(deny('closed'), byAuthor(), alsoBroken), reader)).toThrow(broken);
   });
 
   test('is not turned into a yes by not(): one that admits is refused, one that cannot say raises', () => {

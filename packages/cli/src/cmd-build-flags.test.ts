@@ -72,6 +72,9 @@ test('a flag the target reads is not refused', async () => {
 test.each([
   ['tag', ['--tag', 'app:1']],
   ['preflight', ['--no-preflight']],
+  // Read by no image build either: the fix still writes the record, and builds no image.
+  ['out', ['--out', 'dist']],
+  ['platform', ['--target', 'docker', '--platform', 'linux-x64']],
 ])('--record-lastmod refuses --%s before anything is spawned', async (flag, extra) => {
   const { thrown, ran } = await refusal(['build', '--record-lastmod', ...extra]);
   expect(thrown).toBeUltimateError('X_CLI_BAD_FLAG');

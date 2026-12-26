@@ -33,12 +33,14 @@ export interface SnapshotResult<R extends LiveRow = LiveRow> {
  * frame — raw, so an invalid one is ignored where it is parsed (`@ultimat3/query`'s
  * `traceLiveRead`), never refused. `phase` says why the read runs: a subscribe asked for it, or a
  * change made the window re-read. Both optional: a definition that traces nothing ignores them.
+ * `signal` aborts when the read's deadline is over and nobody waits for its rows any more.
  */
 export interface SnapshotArgs {
   readonly input: JsonValue;
   readonly tenant: string | null;
   readonly traceparent?: string | null | undefined;
   readonly phase?: LiveReadPhase | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface LiveQueryDefinition<R extends LiveRow = LiveRow> {

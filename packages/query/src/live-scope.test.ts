@@ -149,10 +149,47 @@ describe('a condition admits the same rows composed and asked of a row', () => {
       },
     );
 
+    test('and the printed edit is the code it says, with a value that is one', () => {
+      const policy = scoped(can('post:read'), () => [{ column: 'price', op: 'eq', value: price }]);
+      const fix = ((): string => {
+        try {
+          assertLiveScope(policy, subject, goods);
+        } catch (error) {
+          if (error instanceof QueryScopeUncomposableError) return error.fix;
+        }
+        return expect.unreachable('a condition on a whole money is refused');
+      })();
+      const build = new Function('scoped', 'rule', `return ({ ${fix}\n }).policy`);
+      const pasted = build(scoped, can('post:read')) as ReturnType<typeof can>;
+      expect(() => assertLiveScope(pasted, subject, goods)).not.toThrow();
+      expect(pasted.scope?.(reader)).toEqual([{ column: 'ownerId', op: 'eq', value: 'me' }]);
+    });
+
     test('with no relation to ask, a value that holds several is refused all the same', () => {
       const policy = scoped(can('post:read'), () => [{ column: 'price', op: 'eq', value: price }]);
       expect(() => assertLiveScope(policy, subject)).toThrow(QueryScopeUncomposableError);
     });
+  });
+
+  test('the descriptor of a live read asks by the declared kinds, as its window does', async () => {
+    const good = { id: 'a', price: null, tags: null, meta: { colour: 'red' } };
+    const live = async (condition: ScopeNode<typeof good>) => {
+      resetQueries();
+      const target = query({
+        input: t.object({}),
+        policy: scoped(can<unknown, typeof good>('post:read'), () => [condition]),
+        live: true,
+        sql: () => from('live_scope_goods', [good]).orderBy('id').limit(10),
+      });
+      const ctx = ctxOf({ actor: reader });
+      const made = await registerQuery('goods', target).live({}, { ctx, enforce: false });
+      return made.authorize({ actor: reader, input: {}, ctx, query: 'goods' });
+    };
+    await live({ column: 'meta', op: 'eq', value: { colour: 'red' } });
+    // A plain number: only the column's kind says that nothing compares with it.
+    await expect(live({ column: 'price', op: 'neq', value: 100 })).rejects.toThrow(
+      'compares price',
+    );
   });
 
   test('a policy with no scope leaves every row in', () => {

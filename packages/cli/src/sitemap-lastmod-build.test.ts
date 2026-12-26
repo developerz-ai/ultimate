@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { clearRoutes } from '@ultimat3/render';
 import type { TempTree } from '@ultimat3/testing';
 import { tempTree } from '@ultimat3/testing';
+import { loadApp } from './app-load';
 import { REQUIRED_BUN } from './app-root';
 import { buildCommand } from './cmd-build';
 import type { CommandContext } from './command';
@@ -21,6 +22,7 @@ import { SPECS } from './registry';
 import { workspaceRoot } from './scaffold-typecheck-fixture';
 import { siteSeo } from './site-seo';
 import { LASTMOD_RECORD, lastmodOf, resetLastmodCache } from './sitemap-lastmod';
+import { gitAt, writeLastmodRecord } from './sitemap-lastmod-build';
 import { imageRules } from './templates/guard-dockerignore-rules';
 import { names } from './templates/naming';
 import { containerFiles } from './templates/scaffold-container';
@@ -90,6 +92,13 @@ export const config = defineConfig({ name: 'dated', seo: { sitemap: { lastmod: '
   await commit(SECOND, PRICES, page('Prices'));
 };
 
+/** What an image holds of a tree: no install, no history. */
+const copied = (from: string, image: string): Promise<void> =>
+  cp(from, image, {
+    recursive: true,
+    filter: (path) => !/[/\\](node_modules|\.git)$/.test(path),
+  });
+
 /** `x build`, whose `docker build` copies the context as the Dockerfile's `COPY . .` does. */
 const build = async (
   image: string,
@@ -103,10 +112,7 @@ const build = async (
     if (argv[0] !== 'docker') return exec(argv, { ...options, env: tree.gitEnv });
     const done = { command: argv, stdout: '', stderr: '', durationMs: 1 };
     if (daemon === 'down') return { ...done, code: 1, ok: false };
-    await cp(from, image, {
-      recursive: true,
-      filter: (path) => !/[/\\](node_modules|\.git)$/.test(path),
-    });
+    await copied(from, image);
     return { ...done, code: 0, ok: true };
   };
   const context: CommandContext = {
@@ -137,6 +143,20 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
     }
     // The record was the image's: nothing of it is left to commit.
     expect(await git(root, FIRST, 'status', '--porcelain')).toBe('');
+  });
+
+  test('a page committed while it is being dated has no date, never the one before', async () => {
+    await app('git');
+    await loadApp(root);
+    const asked = gitAt(root, (argv, options) => exec(argv, { ...options, env: tree.gitEnv }));
+    await writeLastmodRecord(root, async (argv) => {
+      const said = await asked(argv);
+      if (argv.includes(HOME)) await commit(SECOND, HOME, page('Home, again'));
+      return said;
+    });
+    const image = join(tree.path, 'image');
+    await copied(root, image);
+    expect(datesIn(image)).toEqual([undefined, SECOND]);
   });
 
   test('a failed build leaves no record behind', async () => {

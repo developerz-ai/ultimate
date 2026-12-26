@@ -15,6 +15,10 @@ export interface FrozenElapsed {
 
 /** What a `/` opens a pattern after; after a name, a `)` or a `}` it divides. */
 const BEFORE_PATTERN = /[(,=:[!&|?{;+*%~^>]/;
+/** The words no value ends in, so a `/` after one opens a pattern too: `return /x/`. */
+const WORD_BEFORE =
+  /(?<![\w$.])(?:return|typeof|instanceof|case|in|of|do|else|void|delete|throw|new|await|yield)\s*$/;
+const WORD_BEFORE_MAX = 40;
 const PATTERN = /^\/(?![/*>])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\//;
 /** The longest pattern read, so a line full of `/` that closes none costs no more than its length. */
 const PATTERN_MAX = 200;
@@ -56,10 +60,11 @@ export function codeOf(text: string): string {
       blankTo(end === -1 ? text.length : next === '/' ? end : end + 2);
       continue;
     }
-    const pattern =
-      ch === '/' && BEFORE_PATTERN.test(before)
-        ? PATTERN.exec(text.slice(i, i + PATTERN_MAX))?.[0]
-        : undefined;
+    const opens =
+      ch === '/' &&
+      (BEFORE_PATTERN.test(before) ||
+        WORD_BEFORE.test(text.slice(Math.max(0, i - WORD_BEFORE_MAX), i)));
+    const pattern = opens ? PATTERN.exec(text.slice(i, i + PATTERN_MAX))?.[0] : undefined;
     if (pattern !== undefined) blankTo(i + pattern.length);
     else if (ch === '`') template(i + 1);
     else if (ch === "'" || ch === '"') {
@@ -100,8 +105,14 @@ const UPPER = /\s*\.\s*(?:toBeLessThan(?:OrEqual)?|not\s*\.\s*toBeGreaterThan(?:
 /** A bracket that hands its value on as it is: a grouping, a rounding, a cast. */
 const THROUGH = /^(?:Math\.\w+|Number|String)?$/;
 const MESSAGE = /(?:^|\.)(?:unreachable|fail)$|Error$/;
-/** Its callback runs in the browser, whose clock nothing froze. */
-const BROWSER = /(?:^|\.)evaluate\w*$/;
+/** Its callback runs in the browser, whose clock nothing froze: a method, `page.evaluate(`. */
+const BROWSER = /\.evaluate\w*$/;
+/** Hands the wall clock back, for a scope or for good: a difference there is time that passed. */
+const REAL_CLOCK = /(?:^|\.)(?:realClock|restoreDeterminism)$/;
+/** The callee alone, between `using _real =` and its `(`: the block it stands in ends it. */
+const CALLEE = /^[\w$.\s]*$/;
+/** What declares a name for its block alone; any other `=` writes the one that is there. */
+const DECLARES = /^(?:const|let|using)$/;
 /** What may stand between `took =` and the difference it holds. */
 const WRAPPED = /^(?:[\s(]|Math\s*\.\s*\w+)*$/;
 const WRAPPED_MAX = 60;
@@ -113,8 +124,14 @@ interface Frame {
   /** The `expect(` whose value it is. */
   readonly expects: { held?: Omit<FrozenElapsed, 'use'> } | undefined;
   readonly message: boolean;
-  readonly browser: boolean;
+  /** The clock is a real one in here: the browser's, or `realClock()`'s from its line on. */
+  live: boolean;
+  /** For a `{`: what the names it declares were outside of it, put back at its `}`. */
+  readonly outside: Map<string, Held | undefined>;
 }
+
+/** What a name holds: a `Date.now()`, or a difference of two. */
+type Held = 'instant' | 'elapsed';
 
 const sticky = (pattern: RegExp, text: string, at: number): RegExpExecArray | null => {
   pattern.lastIndex = at;
@@ -129,19 +146,25 @@ function framed(bracket: string, name: string, outer: Frame | undefined): Frame 
     call: through ? (outer?.call ?? '') : name,
     expects: through ? outer?.expects : name === 'expect' ? {} : undefined,
     message: own ? MESSAGE.test(name) : (outer?.message ?? false),
-    browser: BROWSER.test(name) || (outer?.browser ?? false),
+    live: BROWSER.test(name) || (outer?.live ?? false),
+    outside: new Map(),
   };
 }
 
-/** Every upper limit on a frozen difference, and every error message that states one, in file order. */
+/**
+ * Every upper limit on a frozen difference, and every error message that states one, in file order.
+ * None where the file, or a hook in it, takes the real clock: which tests it covers is not in the text.
+ */
 export function frozenElapsed(source: string): readonly FrozenElapsed[] {
   if (!READS_CLOCK.test(source)) return [];
   const code = codeOf(source);
   const found: FrozenElapsed[] = [];
-  const held = new Map<string, 'instant' | 'elapsed'>();
-  const frames: { readonly frame: Frame; readonly own: boolean }[] = [];
+  const held = new Map<string, Held>();
+  const frames: { readonly frame: Frame; readonly own: boolean; readonly block: boolean }[] = [];
+  /** The open `{` alone, innermost last: where a declared name lives. */
+  const blocks: Frame[] = [];
   let word = { name: '', end: 0 };
-  let binding = { name: '', from: -1 };
+  let binding = { name: '', from: -1, using: false };
   for (const match of code.matchAll(EVENT)) {
     const at = match.index;
     const [text, dot, name] = match;
@@ -151,8 +174,23 @@ export function frozenElapsed(source: string): readonly FrozenElapsed[] {
       const top = frames.at(-1)?.frame;
       if ('([{'.includes(text)) {
         const called = text === '(' && beside ? word.name : '';
-        frames.push({ frame: framed(text, called, top), own: called === 'expect' });
-      } else if (frames.pop()?.own === true) {
+        if (REAL_CLOCK.test(called)) {
+          const scope = binding.using ? blocks.at(-1) : undefined;
+          if (scope === undefined || !CALLEE.test(code.slice(binding.from, at))) return [];
+          scope.live = true;
+        }
+        const frame = framed(text, called, top);
+        frames.push({ frame, own: called === 'expect', block: text === '{' });
+        if (text === '{') blocks.push(frame);
+        continue;
+      }
+      const closed = frames.pop();
+      if (closed?.block === true) {
+        for (const [bound, was] of blocks.pop()?.outside ?? []) {
+          if (was === undefined) held.delete(bound);
+          else held.set(bound, was);
+        }
+      } else if (closed?.own === true) {
         const value = top?.expects?.held;
         if (value !== undefined && sticky(UPPER, code, end)) found.push({ ...value, use: 'limit' });
       }
@@ -162,10 +200,16 @@ export function frozenElapsed(source: string): readonly FrozenElapsed[] {
       word = { name: `${beside ? word.name : ''}.${name}`, end };
       continue;
     }
+    const declared = beside && DECLARES.test(word.name) ? word.name : undefined;
     word = { name: text, end };
+    if (name !== undefined && declared !== undefined) {
+      const outside = blocks.at(-1)?.outside;
+      if (outside?.has(name) === false) outside.set(name, held.get(name));
+      held.delete(name);
+    }
     if (name !== undefined && sticky(BINDS, code, end)) {
       held.delete(name);
-      binding = { name, from: BINDS.lastIndex };
+      binding = { name, from: BINDS.lastIndex, using: declared === 'using' };
       continue;
     }
     const kind = name === undefined ? 'instant' : held.get(name);
@@ -181,7 +225,7 @@ export function frozenElapsed(source: string): readonly FrozenElapsed[] {
       end = MINUS.lastIndex;
     }
     const frame = frames.at(-1)?.frame;
-    if (frame?.browser === true) continue;
+    if (frame?.live === true) continue;
     const value = { index: at, text: code.slice(at, end).replaceAll(/\s+/g, ' ') };
     const compared = sticky(COMPARED, code, end)?.[1];
     const bound = at - binding.from <= WRAPPED_MAX && WRAPPED.test(code.slice(binding.from, at));

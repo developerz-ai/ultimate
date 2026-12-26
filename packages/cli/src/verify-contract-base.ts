@@ -10,7 +10,7 @@ import type { Runner } from './exec';
 import { msg } from './messages';
 import { pushStart } from './verify-contract-push';
 import type { Unread } from './verify-contract-self';
-import { asStep, DEEP_FETCH, selfCompared } from './verify-contract-self';
+import { asStep, DEEP_FETCH, lostTip, selfCompared } from './verify-contract-self';
 import { inCi } from './verify-skip-ceiling';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -104,9 +104,10 @@ async function pushed(repo: Checkout, env: Env): Promise<PublishedBaseline> {
   const before = await previous(repo);
   const why = `this push started from ${short}, which is not in this checkout, so only its last commit was compared`;
   const notice = `${before.notice}\n${why}`;
-  // A whole history without it is a force push: no edit of the workflow brings the commit back.
-  if (before.unread !== undefined || !(await repo.shallow())) return { ...before, notice };
-  return { ...before, notice, unread: { why, fix: asStep(DEEP_FETCH) } };
+  if (before.unread !== undefined) return { ...before, notice };
+  // A whole history without it is a force push: no depth reaches the old tip, only its own name.
+  const fix = (await repo.shallow()) ? asStep(DEEP_FETCH) : lostTip(from);
+  return { ...before, notice, unread: { why, fix } };
 }
 
 /**

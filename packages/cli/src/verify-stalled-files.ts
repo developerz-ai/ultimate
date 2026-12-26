@@ -92,17 +92,22 @@ const open = (path: string, status: FileOutcome['status'], lines?: readonly stri
     : { path, status };
 
 /** Bun's last line, `Ran 4 tests across 3 files.`: how many files it got through. */
-const CLOSING = /^Ran \d+ tests? across (\d+) files?\./;
+const CLOSING = /^Ran (\d+) tests? across (\d+) files?\./;
+interface Closing {
+  readonly tests: number;
+  readonly files: number;
+}
 /** Of a stopped run only when it counts every file: a test can print a run's closing line too. */
-function closingOf(lines: readonly string[], files: number, stopped: boolean): number | undefined {
-  const count = CLOSING.exec(lines.findLast((line) => line !== '') ?? '')?.[1];
-  return count === undefined || (stopped && Number(count) < files) ? undefined : Number(count);
+function closingOf(lines: readonly string[], files: number, stopped: boolean): Closing | undefined {
+  const said = CLOSING.exec(lines.findLast((line) => line !== '') ?? '');
+  if (said === null || (stopped && Number(said[2]) < files)) return undefined;
+  return { tests: Number(said[1]), files: Number(said[2]) };
 }
 
 interface ReadRun {
   readonly files: readonly string[];
   readonly lines: readonly string[];
-  readonly closing: number | undefined;
+  readonly closing: Closing | undefined;
 }
 
 /**
@@ -111,15 +116,22 @@ interface ReadRun {
  */
 const silent = ({ files, closing }: ReadRun, printed: ReadonlyMap<string, unknown>) => {
   const quiet = files.filter((path) => !printed.has(path));
-  const over = closing !== undefined && closing - printed.size >= quiet.length;
+  const over = closing !== undefined && closing.files - printed.size >= quiet.length;
   return (path: string): FileOutcome =>
     over ? finished(path, 'none') : { path, status: 'never_started' };
 };
 
-/** A serial run prints a file's header when the file STARTS: the last one is where it was. */
-function serialOutcomes(run: ReadRun, stopped: boolean): readonly FileOutcome[] {
-  const { headers, ordered } = serialHeaders(run.lines, run.files);
-  const sections = sectionsOf(run.lines, headers);
+/**
+ * A serial run prints a file's header when the file STARTS: the last one is where it was. A run that
+ * a test started prints a closing line too, of as many files perhaps. A stopped run's own comes when
+ * each file has its header, and counts the tests that were printed.
+ */
+function serialOutcomes(read: ReadRun, stopped: boolean): readonly FileOutcome[] {
+  const { headers, ordered, doubted } = serialHeaders(read.lines, read.files);
+  const sections = sectionsOf(read.lines, headers);
+  const tests = read.lines.filter((line) => markOf(line) !== undefined).length;
+  const own = !stopped || (sections.size === read.files.length && read.closing?.tests === tests);
+  const run = own ? read : { ...read, closing: undefined };
   const last = run.closing === undefined ? headers.at(-1)?.path : undefined;
   const marks = new Set(run.lines.map(markOf));
   // A reporter set to print failures alone (`bunfig.toml`): its last header is the last failure.
@@ -128,7 +140,10 @@ function serialOutcomes(run: ReadRun, stopped: boolean): readonly FileOutcome[] 
   const unprinted = silent(run, sections);
   return run.files.map((path) => {
     const lines = sections.get(path);
-    if (lines === undefined) return failuresOnly ? { path, status: 'unknown' } : unprinted(path);
+    if (lines === undefined) {
+      const doubt = failuresOnly || (stopped && doubted.has(path));
+      return doubt ? { path, status: 'unknown' } : unprinted(path);
+    }
     if (path !== last || failuresOnly) return finished(path, verdictOf(path, lines));
     // A process that ended by itself and printed no summary died in this file.
     return stopped ? open(path, 'interrupted', lines) : finished(path, 'failed');

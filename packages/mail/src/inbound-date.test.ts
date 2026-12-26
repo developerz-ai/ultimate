@@ -1,5 +1,5 @@
-// The `Date:` header is one instant whatever zone the server runs in: RFC 5322 §4.3 reads a missing
-// zone as `-0000`, and `new Date()` read it as the host's own.
+// The `Date:` header is one instant whatever zone the server runs in. RFC 5322 §3.3 requires a zone;
+// one that is missing is read as UTC here, where `new Date()` read it as the host's own.
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import { inboundDate } from './inbound-date';
@@ -34,8 +34,10 @@ describe.each(['UTC', 'America/New_York', 'Pacific/Kiritimati'])('on a server in
     // A comment is no zone, and this one contradicts nothing the header says.
     'Sun, 09 Aug 2026 12:34:56 (CEST)',
     'Sun, 09 Aug 2026 12:34:56 (sent (from) the office)',
+    'Sun, 09 Aug 2026 12:34:56 (a \\( that opens nothing)',
     '2026-08-09 12:34:56',
     '2026-08-09T12:34:56',
+    '2026-08-09t12:34:56',
     // `date` and `asctime()`, the year last.
     'Sun Aug  9 12:34:56 2026',
   ])('%p names no zone and is read as UTC', (value) => {
@@ -45,6 +47,9 @@ describe.each(['UTC', 'America/New_York', 'Pacific/Kiritimati'])('on a server in
   test.each([
     ['Sun, 09 Aug 2026 12:34:56 +0200', '2026-08-09T10:34:56.000Z'],
     ['Sun, 09 Aug 2026 12:34:56 +0200 (CEST)', '2026-08-09T10:34:56.000Z'],
+    ['Sun, 09 Aug 2026 12:34:56 +0200 (sent \\) today)', '2026-08-09T10:34:56.000Z'],
+    ['Sun, 09 Aug 2026 12:34:56 +0200 (ends in \\\\)', '2026-08-09T10:34:56.000Z'],
+    ['2026-08-09t12:34:56+02:00', '2026-08-09T10:34:56.000Z'],
     ['Sun, 09 Aug 2026 12:34:56 +02:00', '2026-08-09T10:34:56.000Z'],
     ['Sun, 09 Aug 2026 12:34:56 -0530', '2026-08-09T18:04:56.000Z'],
     ['Sun, 09 Aug 2026 12:34:56 GMT', NOON],
@@ -58,7 +63,7 @@ describe.each(['UTC', 'America/New_York', 'Pacific/Kiritimati'])('on a server in
     expect(readIn(zone, value)).toBe(instant);
   });
 
-  test.each(['Sun, 09 Aug 2026 12:34:56 CEST', 'not a date', 'at 12:34', ''])(
+  test.each(['Sun, 09 Aug 2026 12:34:56 CEST', 'not a date', 'at 12:34', '', '(never closed \\'])(
     '%p is no instant',
     (value) => {
       expect(readIn(zone, value)).toBeUndefined();

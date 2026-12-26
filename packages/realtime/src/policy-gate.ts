@@ -14,6 +14,7 @@ import { type Actor, anonymousActor, type Ctx, ctxOf, isUltimateError } from '@u
 import {
   assertLiveScope,
   guardQuery,
+  guardQueryBeforeInput,
   inLiveScope,
   type QueryPolicy,
   type QuerySubject,
@@ -28,10 +29,22 @@ export interface GateOptions {
   readonly query: string;
   readonly ctx: Ctx;
   /**
+   * The input a client sent as the query parses it, which is what its rule reads over HTTP: defaults
+   * filled in, values coerced. Omitted, a gate of an app's own hands the rule the input as sent.
+   */
+  readonly parse?: (input: JsonValue) => unknown;
+  /**
    * What the window over this input reads: a scope's conditions compare by its declared kinds.
    * Omitted, as by a gate of an app's own, two values compare by what they are.
    */
-  readonly relation?: (input: JsonValue) => ReadRelation | Promise<ReadRelation>;
+  readonly window?: (input: JsonValue) => GateWindow | Promise<GateWindow>;
+}
+
+/** The shared window a scope is asked over. */
+export interface GateWindow {
+  readonly relation: ReadRelation;
+  /** Its `.limit()`, once a read filled it: rows of this subscriber's may then be past its end. */
+  readonly cutAt?: number | undefined;
 }
 
 /**
@@ -45,16 +58,24 @@ export function authorizeWithPolicy(
   options: GateOptions,
 ): (args: { actor: Actor | null; input: JsonValue }) => Promise<void> {
   return async (args) => {
+    // In the order HTTP asks: who may not subscribe whatever they send is told that, and nothing of
+    // what the query takes.
+    const { row: _none, input: _sent, ...asker } = subjectOf(options, args.actor, args.input, null);
+    guardQueryBeforeInput(policy, asker, 'live');
+    const input = await parsedInput(options, args.input);
     // No row exists yet at subscribe time; `null` says so rather than leaving the predicate
     // to infer it from an absent field.
-    const subject = subjectOf(options, args.actor, args.input, null);
+    const subject = { ...asker, input, row: null };
     guardQuery(policy, subject, 'live');
     // After the rule: what the window reads is worked out for nobody who may not subscribe to it.
     if (policy.scope !== undefined) {
-      assertLiveScope(policy, subject, await options.relation?.(args.input));
+      assertLiveScope(policy, subject, (await options.window?.(args.input))?.relation);
     }
   };
 }
+
+const parsedInput = async (options: GateOptions, sent: JsonValue): Promise<unknown> =>
+  options.parse === undefined ? sent : await options.parse(sent);
 
 /** Whether an `authorize` refused the actor's SCOPE: no denial, and no failure that will pass. */
 export const isScopeRefusal = (error: unknown): boolean =>
@@ -69,11 +90,11 @@ export const isScopeRefusal = (error: unknown): boolean =>
 function rowInScope(
   policy: QueryPolicy,
   subject: Pick<QuerySubject, 'query' | 'actor'>,
-  row: LiveRow,
-  relation: ReadRelation,
+  row: object,
+  { relation, cutAt }: GateWindow,
 ): boolean {
   try {
-    return inLiveScope(policy, subject, row, relation);
+    return inLiveScope(policy, subject, row, relation, cutAt);
   } catch (error) {
     // The app's own scope function may throw too, and that is a failure to report, not an answer.
     if (isScopeRefusal(error)) return false;
@@ -97,22 +118,21 @@ export function visibleWithPolicy<R extends LiveRow = LiveRow>(
  * The same gate with `subscriber-gate.ts`'s `tally`, which reads off it whether the rule answered about
  * any row. A row out of scope is not on it: the same read over HTTP never returns that one.
  */
-export function talliedRowGate<R extends LiveRow = LiveRow>(
+export function talliedRowGate<R extends object = LiveRow>(
   policy: QueryPolicy,
   options: GateOptions,
 ): (args: { actor: Actor | null; row: R; input: JsonValue; tally?: RowTally }) => Promise<boolean> {
-  const undeclared: ReadRelation = {
-    name: options.query,
-    kindOf: () => undefined,
-    isCompound: () => false,
+  const undeclared: GateWindow = {
+    relation: { name: options.query, kindOf: () => undefined, isCompound: () => false },
   };
   return async (args) => {
     if (policy.scope !== undefined) {
-      const relation = (await options.relation?.(args.input)) ?? undeclared;
+      const window = (await options.window?.(args.input)) ?? undeclared;
       const subject = { query: options.query, actor: args.actor };
-      if (!rowInScope(policy, subject, args.row, relation)) return false;
+      if (!rowInScope(policy, subject, args.row, window)) return false;
     }
-    const subject = subjectOf(options, args.actor, args.input, args.row);
+    const input = await parsedInput(options, args.input);
+    const subject = subjectOf(options, args.actor, input, args.row);
     return queryRowAdmitted(policy, { ...subject, row: args.row }, 'live', args.tally);
   };
 }

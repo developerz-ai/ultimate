@@ -283,7 +283,7 @@ step was to run, a serial run and a `--parallel` one alike, and `meta.fileCounts
 | `finished` | ran to its end, with its `verdict`: `passed`, `failed`, `skipped` (it ran none of its tests) or `none` (it printed no test) |
 | `interrupted` | was running. `verdict: "failed"` when a test in it had failed by then |
 | `never_started` | had printed nothing. Under `--parallel` a file with no test in it prints nothing either, and reads as this unless the rest of the run had finished |
-| `unknown` | its run did not say: under `--parallel` on Windows, or when `bun` was killed before it named what its workers held |
+| `unknown` | its run did not say: under `--parallel` on Windows, when `bun` was killed before it named what its workers held or, in a serial run, when its name was printed out of turn or the run prints failures alone |
 
 The `fix:` runs the interrupted file alone when every other file had finished without a failure. If not,
 it names each file without a verdict, or the whole step when they are more than ten or no file had

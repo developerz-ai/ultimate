@@ -39,6 +39,12 @@ export const PARTITION_INSERT_REFUSED = 'only for a role with insert on table';
 /** What it says to a role that asks for partitions of the past: they are its owner's to make. */
 export const PARTITION_BACKFILL_REFUSED = 'partitions before the current one are for the owner of';
 
+/** What it says to the table's owner of a partition it may not close (`partitionsLeftOpen`). */
+export const PARTITION_LEFT_OPEN = 'may be read past the policy of its table';
+
+/** The label of `partitionLockdownSql`: what says, in a migration's text, that it is this block. */
+export const PARTITION_LOCKDOWN = 'ultimate_partitions_lockdown';
+
 const NAME = identifier(PARTITION_FUNCTION).text;
 
 /** The argument types, as `revoke`, `grant`, `alter function` and `to_regprocedure` name them. */
@@ -87,11 +93,17 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
  * function's own `search_path` (`partitionLockdownSql`), is read off it by the first expression to
  * run, and is taken off the path by the second. A partition of a table with row security gets it
  * enabled and forced with no policy: a read through the table never asks a partition's, and one
- * that names the partition finds nothing. The table is locked before the partition, the order every
- * query takes them in, so closing the ones an older release made deadlocks nobody. It is locked before
- * a partition is made or retired too, and the catalog asked again: of two runs at once, one works and
- * the other finds it done. What has a partition's name and is none is an error, since the rows of its
- * period would have nowhere to go.
+ * that names the partition finds nothing. That holds for a partition of a partition, and for one
+ * another role owns where the function may alter it. Where it may not, the table's owner gets an
+ * error, and any other role the partition's name in `open`: the next partition is made first, and
+ * `maintainPartitions` fails after it.
+ *
+ * The table is locked before the partition, the order every query takes them in, so closing the ones
+ * an older release made deadlocks nobody. It is locked before a partition is made or retired too, and
+ * the catalog asked again: of two runs at once, one works and the other finds it done. What is
+ * dropped is judged again under its own lock, by its OID, and never by its name alone: the name may
+ * be another table's by then. What has a partition's name and is none is an error, since the rows of
+ * its period would have nowhere to go.
  */
 export const partitionFunctionSql = (tables: readonly PartitionRegistration[]): string =>
   `create or replace function ${NAME}(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamptz default now(), since timestamptz default null) returns jsonb language plpgsql as $partitions$
@@ -103,7 +115,7 @@ declare
   parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean;
   step interval; head timestamp; low timestamp; high timestamp; cut timestamp;
   part text; part_oid oid; child record;
-  created text[] := '{}'; dropped text[] := '{}'; expired jsonb := '[]';
+  created text[] := '{}'; dropped text[] := '{}'; expired jsonb := '[]'; opened jsonb := '[]';
 begin
   select c.oid, c.relowner, c.relrowsecurity into parent_oid, parent_owner, guarded
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -162,18 +174,27 @@ begin
     low := low + step;
   end loop;
   if guarded then
-    for child in select n.nspname, c.relname from pg_inherits h
-      join pg_class c on c.oid = h.inhrelid join pg_namespace n on n.oid = c.relnamespace
-      where h.inhparent = parent_oid and c.relowner = parent_owner and c.relkind in ('r', 'p')
-      and not (c.relrowsecurity and c.relforcerowsecurity) order by c.relname loop
-      execute format('lock table only %I.%I in access exclusive mode', home, parent);
-      execute format('alter table %I.%I enable row level security, force row level security', child.nspname, child.relname);
+    for child in with recursive tree as (select h.inhrelid from pg_inherits h where h.inhparent = parent_oid
+        union select h.inhrelid from pg_inherits h join tree on h.inhparent = tree.inhrelid)
+      select c.oid::regclass as name, c.relkind in ('r', 'p') and pg_has_role(current_user, c.relowner, 'USAGE') as closes
+      from tree join pg_class c on c.oid = tree.inhrelid
+      where not (c.relrowsecurity and c.relforcerowsecurity) order by c.relname loop
+      if child.closes then
+        execute format('lock table only %I.%I in access exclusive mode', home, parent);
+        execute format('alter table %s enable row level security, force row level security', child.name);
+      else
+        opened := opened || jsonb_build_object('name', child.name::text, 'owner', pg_get_userbyid(parent_owner));
+      end if;
     end loop;
+    if owns and opened <> '[]' then
+      raise exception '${PARTITION_FUNCTION}: a partition of % ${PARTITION_LEFT_OPEN}, and % may not alter it', parent, current_user
+        using errcode = '42501', detail = opened::text, hint = 'give it to the owner of the table, as its own owner or a superuser';
+    end if;
   end if;
   if keep_ms is not null then
     cut := (case when owns then instant else least(instant, now()) end at time zone 'UTC')
       - make_interval(secs => keep_ms / 1000.0);
-    for child in select c.relname::text as name, case when h.inhrelid is null then 'detached'
+    for child in select c.oid as id, c.relname::text as name, case when h.inhrelid is null then 'detached'
       when h.inhdetachpending then 'pending' else 'attached' end as state
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
@@ -188,10 +209,15 @@ begin
         continue;
       end if;
       execute format('lock table only %I.%I in access exclusive mode', home, parent);
-      continue when to_regclass(format('%I.%I', home, child.name)) is null;
-      select h.inhdetachpending into pending from pg_inherits h
-        where h.inhrelid = to_regclass(format('%I.%I', home, child.name)) and h.inhparent = parent_oid;
-      if found then
+      continue when to_regclass(format('%I.%I', home, child.name)) is distinct from child.id;
+      execute format('lock table only %I.%I in access exclusive mode', home, child.name);
+      select h.inhdetachpending into pending from pg_class c
+        left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
+        where c.oid = child.id and c.oid = to_regclass(format('%I.%I', home, child.name))
+        and c.relowner = parent_owner and (h.inhrelid is not null or (not c.relispartition and
+          obj_description(c.oid, 'pg_class') = '${RETIRING_COMMENT}'));
+      continue when not found;
+      if pending is not null then
         execute format('alter table %I.%I detach partition %I.%I', home, parent, home, child.name)
           || case when pending then ' finalize' else '' end;
       end if;
@@ -200,15 +226,17 @@ begin
       exit;
     end loop;
   end if;
-  return jsonb_build_object('created', to_jsonb(created), 'expired', expired, 'dropped', to_jsonb(dropped));
+  return jsonb_build_object('created', to_jsonb(created), 'expired', expired, 'dropped', to_jsonb(dropped))
+    || case when opened = '[]' then '{}' else jsonb_build_object('open', opened) end;
 end $partitions$;`;
 
 /**
  * What makes the function safe to hand out, in one statement and in this order: `execute` taken
  * from `public`, then the owner's rights with the pinned path, then `execute` for each role that
- * may INSERT into a registered table — the role whose inserts fail when the partitions run out,
- * whatever the operator named it — and for `x_app`, which on the engines whose roles are ours gets
- * its table grants only at boot. Until it has run, the function is an ordinary one.
+ * may INSERT into a registered table, or into some of its columns: the function's own question, so
+ * a role it would serve is never one that may not call it. Whatever the operator named it, that is
+ * the role whose inserts fail when the partitions run out. `x_app` gets it too: on the engines whose
+ * roles are ours its table grants come only at boot. Until it has run, the function is an ordinary one.
  *
  * It runs as the migrator, on the migrator's own `search_path`: that is read, then narrowed to
  * `pg_catalog` before the first call and put back after the last: on a server upgraded from Postgres
@@ -216,6 +244,7 @@ end $partitions$;`;
  */
 export const partitionLockdownSql = (tables: readonly PartitionRegistration[]): string =>
   `do $partitions$
+<<"${PARTITION_LOCKDOWN}">>
 declare
   home text := pg_catalog.current_schema();
   path text := pg_catalog.current_setting('search_path');
@@ -226,10 +255,10 @@ begin
   execute format('revoke all on function %s from public', fn);
   execute format('alter function %s security definer set search_path = pg_catalog, %I, pg_temp', fn, home);
   for writer in select r.rolname from pg_roles r where r.rolname = '${APP_ROLE}' or exists (
-    select from pg_class c join pg_namespace n on n.oid = c.relnamespace, aclexplode(c.relacl) a
-    where n.nspname = home and c.relkind = 'p'
+    select from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = home and c.relkind = 'p' and not r.rolsuper and r.rolname !~ '^pg_'
     and c.relname in (select jsonb_object_keys(${registryLiteral(tables)}))
-    and a.grantee = r.oid and a.grantee <> c.relowner and a.privilege_type = 'INSERT') loop
+    and r.oid <> c.relowner and has_any_column_privilege(r.oid, c.oid, 'INSERT')) loop
     execute format('grant execute on function %s to %I', fn, writer.rolname);
   end loop;
   perform set_config('search_path', path, true);

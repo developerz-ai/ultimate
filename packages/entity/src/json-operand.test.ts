@@ -8,7 +8,7 @@ import { generateMigration, pgliteClient, raw, setDbClient, statementsOf } from 
 import { type Database, type Driver, database, memoryDriver } from './database';
 import type { EntityError } from './errors';
 import { resetJsonTextNotices } from './json-operand';
-import { docs, EQUAL, HELD, idOf, NOT_EQUAL, seedDocs } from './json-operand-fixture';
+import { docs, EQUAL, HELD, idOf, JSON_TEXT, NOT_EQUAL, seedDocs } from './json-operand-fixture';
 import { postgresDriver } from './pg-driver';
 import { clearRegistry } from './registry';
 
@@ -87,25 +87,42 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
 
   test('a filter, a count and a filtered write read the same rows', async () => {
     expect(await db.docs.where({ data: { a: 1 } }).count()).toBe(1);
-    expect(await db.docs.andWhere('data', 'eq', { a: 1 }).updateAll({ label: 'object' })).toBe(1);
-    expect((await db.docs.where({ data: { a: 1 } }).one())?.id).toBe(idOf(0));
+    expect(await db.docs.andWhere('data', 'eq', { a: 1 }).updateAll({ label: 'written' })).toBe(1);
+    try {
+      const row = await db.docs.where({ data: { a: 1 } }).one();
+      expect([row?.id, row?.label]).toEqual([idOf(0), 'written']);
+      expect(await db.docs.where({ label: 'written' }).count()).toBe(1);
+    } finally {
+      await db.docs.where({ data: { a: 1 } }).updateAll({ label: 'object' });
+    }
   });
 
-  test('JSON text handed as a string still finds the value it spells, and says it once', async () => {
+  test('JSON text handed as a string finds the value it spells, and says it once', async () => {
     const warn = spyOn(logger, 'warn').mockImplementation(() => {});
     try {
-      expect(await labels('data', 'eq', JSON.stringify({ a: 1 }))).toEqual(['object']);
-      expect(await labels('data', 'eq', '"draft"')).toEqual(['text']);
-      // `"5"` is a string a row may hold and the text of a number another one does: both.
-      expect(await labels('data', 'in', ['5'])).toEqual(['digits', 'number']);
-      expect(await labels('data', 'neq', '5')).toHaveLength(HELD.length - 2);
-      // The one way to ask for the JSON `null` of a NOT NULL column.
-      expect(await labels('data', 'eq', 'null')).toEqual(['null']);
+      for (const [text, found] of JSON_TEXT) {
+        expect([text, await labels('data', 'eq', text)]).toEqual([text, [...found]]);
+        expect([text, await labels('data', 'in', [text])]).toEqual([text, [...found]]);
+        const others = HELD.map(([label]) => label).filter((label) => !found.includes(label));
+        expect([text, await labels('data', 'neq', text)]).toEqual([text, others.sort()]);
+      }
       const said = warn.mock.calls.filter(([message]) => message === 'entity.json.text_operand');
       expect(said).toHaveLength(1);
       expect(said[0]?.[1]).toMatchObject({ column: 'json_operand_docs.data' });
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  test('a delete written with JSON text leaves the row that holds that very string', async () => {
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+    const five = await db.docs.where({ label: 'number' }).one();
+    try {
+      expect(await db.docs.andWhere('data', 'eq', '5').deleteAll()).toBe(1);
+      expect(await db.docs.where({ label: 'digits' }).count()).toBe(1);
+    } finally {
+      warn.mockRestore();
+      if (five !== null) await db.docs.insert(five);
     }
   });
 
@@ -126,6 +143,16 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     ['a bigint', 5n],
     ['a bigint inside', { a: 5n }],
     ['a function', () => 1],
+    // `JSON.stringify` drops each of these, or writes `null` or `{}` for it, without a word.
+    ['a function inside', { a: () => 1 }],
+    ['a symbol inside', { a: Symbol('x') }],
+    ['no number', { a: Number.NaN }],
+    ['no finite number', [Number.POSITIVE_INFINITY]],
+    ['an item nobody set', [undefined]],
+    ['a hole', Object.assign([], { length: 1 })],
+    ['a date that is none', { at: new Date(Number.NaN) }],
+    ['a Map', new Map([['a', 1]])],
+    ['a Set inside', { a: new Set([1]) }],
     ['a cycle', cycle],
     ['a NUL', 'a\u0000b'],
     ['a NUL in a key', { 'a\u0000': 1 }],

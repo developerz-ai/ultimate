@@ -20,7 +20,7 @@ import {
   UNWINDING_STEP,
 } from './errors-saga';
 import { drainedBy } from './execute-ctx';
-import { bodyFailed, bodyReturned } from './step-scope';
+import { bodyFailed, bodyReturned, heldNoMore } from './step-scope';
 import type { EventLookup, StepApi, StepRunOptions } from './steps-api';
 import { DEFAULT_EVENT_POLL_MS, WAKING_EVENT_POLL_MS } from './steps-api';
 import type { RunnerCore } from './steps-core';
@@ -305,11 +305,13 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
    * Why no EFFECT may begin: `halted`, or the worker's drain told the run to stop. What is on the
    * wire then is recorded still, but the row goes back within a second whatever the body does, and
    * the next worker ran the same step beside one begun here. A sleep or a wait has nothing to lose:
-   * it still parks, which spares that worker the work in between.
+   * it still parks, which spares that worker the work in between. Nor under a lock that has gone back.
    */
   const unstartable = (name: string): UnwindReached | JobAbortedError | undefined =>
     halted(name) ??
-    (drainedBy(runSignal) ? new JobAbortedError({ job: jobName, step: name }) : undefined);
+    (drainedBy(runSignal) || heldNoMore()
+      ? new JobAbortedError({ job: jobName, step: name, uncovered: heldNoMore() })
+      : undefined);
 
   const core: RunnerCore = {
     runId,
@@ -329,7 +331,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
       if (open && hydrated?.get(name)?.error === undefined) {
         // Its replays first, and a turn of the loop: a body that did not await this step has returned
         // by then, and is judged by what it did await.
-        await order.settled();
+        await order.settled('park');
         await loopTurn();
         if (!bodyReturned()) refused = true;
       }
@@ -464,7 +466,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     usedNames: () => [...used],
     replayedNames: () => [...replayed],
     leave: inFlight.leave,
-    answered: order.settled,
+    answered: () => order.settled('failure'),
     known: () =>
       hydrated === undefined
         ? undefined

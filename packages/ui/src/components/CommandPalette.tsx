@@ -92,6 +92,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
     },
   );
   rt.createEffect(
+    // Runs for other results under the same index too: an effect runs when what it READ is written.
     () => (props.open && listed() ? activeIndex() : -1),
     (index) => {
       if (index < 0 || !pointerStill) return;
@@ -103,6 +104,16 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
   const onKeyDown = (event: KeyboardEvent): void => {
     pointerStill = true;
     props.onFilterKeyDown(event);
+  };
+
+  /** The runs, each with the place of its first row in the whole list. */
+  const runs = () => {
+    let next = 0;
+    return groupItems(props.items).map((run) => {
+      const first = next;
+      next += run.items.length;
+      return { ...run, first };
+    });
   };
 
   const row = (item: CommandPaletteItem, index: number): JSX.Element => (
@@ -187,12 +198,11 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
             aria-label={props.labels.filterLabel}
             class={styles['list']}
           >
-            {groupItems(props.items).map((run, index, runs) => {
+            {runs().map((run, index) => {
               const groupId = `${base}-group-${index}`;
-              const first = runs.slice(0, index).reduce((count, r) => count + r.items.length, 0);
               const rows = (): JSX.Element => (
                 <ul role="presentation" class={styles['run']}>
-                  {run.items.map((item, at) => row(item, first + at))}
+                  {run.items.map((item, at) => row(item, run.first + at))}
                 </ul>
               );
               return run.group === undefined ? (

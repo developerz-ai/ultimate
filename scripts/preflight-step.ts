@@ -138,10 +138,13 @@ export async function runStep(
   return { name: step.name, ok: document.ok, ms: result.durationMs, findings };
 }
 
+/** Steps run alone at a time, when the batch did not answer for them. */
+const ALONE_AT_ONCE = 4;
+
 /**
  * The cheap ratchets, answered by one process that reads the tree once. A step it gave no verdict
  * for (a crash, a module mid-edit, a kill, a red with no finding) is run alone, as every one of them
- * used to be: the batch saves time and is never the reason a check did not run.
+ * used to be: the batch saves time and is never the reason a check did not run. Told in plan order.
  */
 export async function runCheap(
   root: string,
@@ -152,21 +155,23 @@ export async function runCheap(
   const batch = cheapBatch(steps.map((step) => step.name));
   const { output } = await runner(batch.command, { cwd: root, timeoutMs: batch.timeoutMs });
   const documents = output.split('\n').filter(isDocument).map(documentOf);
+  const inBatch = ({ name }: PreflightStep): StepResult | undefined => {
+    const found = documents.find((document) => document?.script === name);
+    if (found === undefined || (!found.ok && found.findings.length === 0)) return undefined;
+    const { ok, findings, ms } = found;
+    return { name, ok, ms: typeof ms === 'number' ? ms : 0, findings };
+  };
+  const missing = steps.filter((step) => inBatch(step) === undefined);
+  const alone = new Map<PreflightStep, Promise<StepResult>>();
   const results: StepResult[] = [];
   for (const step of steps) {
-    const found = documents.find((document) => document?.script === step.name);
-    results.push(
-      settle(
-        found === undefined || (!found.ok && found.findings.length === 0)
-          ? await runStep(root, step, runner)
-          : {
-              name: step.name,
-              ok: found.ok,
-              ms: typeof found.ms === 'number' ? found.ms : 0,
-              findings: found.findings,
-            },
-      ),
-    );
+    if (missing.includes(step) && !alone.has(step)) {
+      const group = missing.slice(alone.size, alone.size + ALONE_AT_ONCE);
+      for (const one of group) alone.set(one, runStep(root, one, runner));
+      // The whole group before the next one starts, whichever of them is told first.
+      await Promise.all(alone.values());
+    }
+    results.push(settle(inBatch(step) ?? (await (alone.get(step) ?? runStep(root, step, runner)))));
   }
   return results;
 }

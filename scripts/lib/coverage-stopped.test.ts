@@ -4,6 +4,7 @@
 import { afterAll, expect, test } from 'bun:test';
 import { join } from 'node:path'; // why: Bun exposes no path-join primitive.
 import { tempTrees } from '@ultimat3/testing';
+import { STOPPED_OUTPUT_CHARS } from '../../packages/cli/src/verify-stalled-output';
 import { keptWords } from './coverage-stopped';
 
 const trees = tempTrees();
@@ -26,6 +27,19 @@ test('unit · a stopped unit`s output is kept whole and named, a cut unit`s part
   const kept = await Bun.file(join(root, path)).text();
   expect(kept).toStartWith('$ bun test --coverage ./a.test.ts   # stopped after 450000 ms\n');
   expect(kept).toContain('(pass) first\n(pass) last');
+});
+
+test('unit · output larger than one file holds is said to be its start and its end', async () => {
+  const root = trees.make('coverage-stopped-');
+  const words = await stopped(
+    root,
+    `first\n${'(pass) a\n'.repeat(STOPPED_OUTPUT_CHARS / 8)}last\n`,
+  );
+  const [, path = ''] = /^; the start and the end of what it printed: (\S+)$/.exec(words) ?? [];
+  const kept = await Bun.file(join(root, path)).text();
+  expect(kept.length).toBeLessThan(STOPPED_OUTPUT_CHARS + 1_000);
+  expect(kept).toContain('\nfirst\n');
+  expect(kept).toContain('\nlast');
 });
 
 test('unit · a unit that printed nothing leaves no file and no words', async () => {

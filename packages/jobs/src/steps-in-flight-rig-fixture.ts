@@ -86,6 +86,7 @@ export function inFlightRig(harness: EndingsHarness) {
       return did;
     };
     const effects: string[] = [];
+    let bodyOver = gate();
     const handle = job<object>({
       name: 'flow',
       tenant: () => ORG,
@@ -93,7 +94,11 @@ export function inFlightRig(harness: EndingsHarness) {
       idempotencyKey: () => 'k',
       retry: { attempts: 3, backoff: 'fixed', delay: 1_000, jitter: 'none' },
       ...declared,
-      run: (args) => run(args, effects),
+      run: (args) => {
+        const body = run(args, effects);
+        body.then(bodyOver.open, bodyOver.open);
+        return body;
+      },
     }) as unknown as AnyJobHandle;
     const { id, runId } = await driver.enqueue({
       name: 'flow',
@@ -127,6 +132,16 @@ export function inFlightRig(harness: EndingsHarness) {
         await pass(step, step);
       }
       return watched;
+    };
+
+    /**
+     * The attempt either ended or had every chance to: what a body over beside a running step
+     * does next, with no timer moved.
+     */
+    const idle = async (watched: Watched): Promise<void> => {
+      for (let turns = 0; turns < 60 && watched.ended === undefined; turns += 1) {
+        await time.flush(1);
+      }
     };
 
     return {
@@ -167,6 +182,8 @@ export function inFlightRig(harness: EndingsHarness) {
         const worker = new AbortController();
         held = { claimed, worker };
         const watched: Watched = {};
+        bodyOver = gate();
+        const { opened } = bodyOver;
         const done = executeJob({
           driver,
           claimed,
@@ -179,7 +196,15 @@ export function inFlightRig(harness: EndingsHarness) {
           return execution;
         });
         done.catch(() => undefined);
-        return { done, watched };
+        return { done, watched, bodyOver: opened };
+      },
+      /**
+       * The body is over, and the attempt had every chance to end with it. A step's record says less: it
+       * is there for others before the server's answer is with the attempt.
+       */
+      over: async (first: { readonly bodyOver: Promise<void>; readonly watched: Watched }) => {
+        await first.bodyOver;
+        await idle(first.watched);
       },
       /** The worker's drain cut-off: the body is told to stop, its row goes back `HAND_BACK_MS` on. */
       drain: () =>
@@ -197,15 +222,7 @@ export function inFlightRig(harness: EndingsHarness) {
       /** How the attempt ended, with no more than `limitMs` gone by. */
       endsWithin: ({ done }: { readonly done: Promise<JobExecution> }, limitMs: number) =>
         settlesWithin(done, limitMs),
-      /**
-       * The attempt either ended or had every chance to: what a body over beside a running step
-       * does next, with no timer moved.
-       */
-      idle: async (watched: Watched) => {
-        for (let turns = 0; turns < 60 && watched.ended === undefined; turns += 1) {
-          await time.flush(1);
-        }
-      },
+      idle,
     };
   };
 

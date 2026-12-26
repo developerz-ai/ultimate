@@ -49,11 +49,11 @@ export const signInSeed = defineSeed('${SIGN_IN_SEED}', async ({ id, metrics }) 
 
 const seedTest =
   (): string => `// The seeded person signs in with the address and the password the seed names, as a member of the
-// demo org, and a second run writes nobody.
+// demo org, a second run writes nobody, and production never runs it.
 import { defineAuth, login, postgresAuthAdapter } from '@ultimat3/auth';
 import { migratedDatabase } from '@ultimat3/cli';
 import { setDbClient } from '@ultimat3/db';
-import { seedId } from '@ultimat3/entity';
+import { seedId, seedTiersFor } from '@ultimat3/entity';
 import { afterAll, beforeAll, expect, reusableDatabase, unitTest } from '@ultimat3/testing';
 import { SIGN_IN_EMAIL, SIGN_IN_PASSWORD, signInSeed } from './sign-in';
 
@@ -69,6 +69,11 @@ unitTest('the seeded person can sign in, and a second run writes nobody', async 
 
   const again = await signInSeed.run();
   expect(again.metrics).toEqual({ inserted: 0, updated: 0, skipped: 1 });
+});
+
+// The password is in the repository: what keeps it out of production is the seed's tier.
+unitTest('production does not run this seed', () => {
+  expect(seedTiersFor('production')).not.toContain(signInSeed.tier);
 });
 `;
 

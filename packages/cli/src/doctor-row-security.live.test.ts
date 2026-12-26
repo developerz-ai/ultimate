@@ -79,6 +79,12 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
         `alter table posts force row level security`,
         `alter table posts owner to ${migrator}`,
         `grant create on schema public to public`,
+        // The right three times over: a revoke that leaves one of them changes nothing.
+        ...['a', 'b'].flatMap((group) => [
+          `create role ${name}_${group}`,
+          `grant ${name}_${group} to ${ROLE}`,
+          `grant create on schema public to ${name}_${group}`,
+        ]),
       ]) {
         await server.execute(raw(statement));
       }
@@ -97,7 +103,7 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
           open?.fix ?? '',
         )?.[1];
       expect(line).toBe(
-        `grant create on schema "public" to "${migrator}"; revoke create on schema "public" from public, "${ROLE}"`,
+        `grant create on schema public to ${migrator}; revoke create on schema public from public, ${name}_a, ${name}_b`,
       );
       // The superuser's exemption is the other finding, and the bigger one: never both.
       expect(await warned(at.toString())).toEqual([]);
@@ -119,10 +125,37 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
       );
       await server.execute(raw('drop function matches(char, char)'));
       expect(await warned()).toEqual([]);
+
+      // What a group owns that the login is in, and that the migration would stop at.
+      await server.execute(raw(`create function shared() returns int language sql as 'select 1'`));
+      await server.execute(raw(`alter function shared() owner to ${name}_a`));
+      expect(await warned()).toEqual([]);
+      await server.execute(raw(`grant insert on posts to ${name}_a`));
+      const [group] = await warned();
+      expect(group?.cause).toContain(`"${name}_a" owns function public.shared()`);
+      expect(group?.fix).toContain(`alter function public.shared() owner to "${migrator}"`);
+      await server.execute(raw('drop function shared()'));
+
+      // A schema of its path that holds no table under a policy: the migrator is known all the same.
+      await server.execute(raw('create schema aside'));
+      await server.execute(raw('grant create, usage on schema aside to public'));
+      await server.execute(
+        raw(`alter role ${ROLE} in database ${name} set search_path = aside, public`),
+      );
+      expect((await warned())[0]?.fix).toContain(
+        `'grant create on schema aside to ${migrator}; revoke`,
+      );
+      // And where nothing says who it is, the command names nobody it cannot know.
+      await server.execute(raw('alter table posts disable row level security'));
+      const fix = (await warned())[0]?.fix ?? '';
+      expect(fix).toStartWith(
+        `psql "$DATABASE_URL" -c 'revoke create on schema aside from public'   # `,
+      );
+      expect(fix).toContain('grant create on schema aside to that role first');
     } finally {
       await server?.close();
       await admin.execute(raw(`drop database if exists ${name} with (force)`));
-      await admin.execute(raw(`drop role if exists ${migrator}`));
+      await admin.execute(raw(`drop role if exists ${migrator}, ${name}_a, ${name}_b`));
       await admin.close();
     }
   });

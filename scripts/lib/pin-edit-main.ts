@@ -45,7 +45,7 @@ export async function writePins<S extends { readonly path: string }>(
 }
 
 /** A ratchet's two flags and the draft's. A bare `--write-pin` has its own refusal, below. */
-const PIN_EDIT_FLAGS = {
+export const PIN_EDIT_FLAGS = {
   names: [...RATCHET_FLAGS.names, 'write-pin'],
   values: RATCHET_FLAGS.values,
 } satisfies KnownFlags;

@@ -1,7 +1,7 @@
 // Who a read that does not answer may hold up: its own query, and nobody else.
 
 import { describe, expect, test } from 'bun:test';
-import { QUERY_READ_WIDTH, REREAD_WIDTH, ReadPlaces } from './read-places';
+import { GIVEN_UP_WIDTH, QUERY_READ_WIDTH, REREAD_WIDTH, ReadPlaces } from './read-places';
 import type { Scheduler } from './thundering-herd';
 import { turns } from './turns-fixture';
 
@@ -82,6 +82,44 @@ describe('the places of a node', () => {
     );
     await expect(failed).rejects.toThrow('no connection');
     expect(time.armed()).toBe(0);
+  });
+
+  test('one given up while it runs gives its place back, but for more than a few still out', async () => {
+    const places = new ReadPlaces(timers().schedule);
+    const query = {};
+    const over: (() => void)[] = [];
+    let begun = 0;
+    const read = (signal: AbortSignal) =>
+      places
+        .run(query, 'snapshot', signal, () => {
+          begun += 1;
+          return new Promise<void>((resolve) => over.push(resolve));
+        })
+        .catch(() => undefined);
+    const given = Array.from({ length: 20 }, () => new AbortController());
+    for (const each of given) void read(each.signal);
+    await turns(1);
+    expect(begun).toBe(QUERY_READ_WIDTH);
+    // Each is given up as soon as it runs, and none of them ends.
+    for (const each of given) {
+      each.abort(new RangeError('late'));
+      await turns(1);
+    }
+    for (let at = 0; at < 20; at += 1) void read(signal);
+    await turns(1);
+    expect(begun).toBe(QUERY_READ_WIDTH + GIVEN_UP_WIDTH);
+    // One that ends makes room for one, whether it held a place or not.
+    over[0]?.();
+    await turns(1);
+    expect(begun).toBe(QUERY_READ_WIDTH + GIVEN_UP_WIDTH + 1);
+    over[3]?.();
+    await turns(1);
+    expect(begun).toBe(QUERY_READ_WIDTH + GIVEN_UP_WIDTH + 2);
+    for (let at = 0; at < over.length; at += 1) {
+      over[at]?.();
+      await turns(1);
+    }
+    expect(begun).toBe(QUERY_READ_WIDTH + GIVEN_UP_WIDTH + 20);
   });
 
   test('one given up while it waits leaves the line, and never runs', async () => {

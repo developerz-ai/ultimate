@@ -54,6 +54,18 @@ describe('keepStoppedOutput', () => {
     expect(kept).not.toMatch(/line-secret-2|sk-live-123/);
   });
 
+  test('a credential of many lines is cut before the middle goes, not half of it after', async () => {
+    const body = Array.from({ length: 400 }, (_, at) => `key-line-${String(at)}`).join('\n');
+    const filler = 'said\n'.repeat(STOPPED_OUTPUT_CHARS / 10);
+    // Its first lines are in the half that stays, the rest and its closing quote are not.
+    const text = `${filler.slice(0, -200)}PRIVATE_KEY="${body}"\n${filler}${filler}the end`;
+    const input = { root, step: 'e2e', runId: '0a1b2c3d', runs: [run(text)] };
+    expect(await keepStoppedOutput(input)).toMatchObject({ clipped: true });
+    const kept = await read(`${STOPPED_OUTPUT_DIR}/e2e-0a1b2c3d.log`);
+    expect(kept).not.toContain('key-line-');
+    expect(kept).toEndWith('the end\n');
+  });
+
   test('a step whose children printed nothing leaves no file', async () => {
     const input = { root, step: 'lint', runId: '0a1b2c3d' };
     expect(await keepStoppedOutput({ ...input, runs: [] })).toBeUndefined();

@@ -39,33 +39,78 @@ const isRecord = (value: JsonValue): value is { readonly [key: string]: JsonValu
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const WHOLE_PAGE = /^wiki\.[^#]+$/;
 
+/** How the rest of a long opening is named: `wiki.Upgrading#opening-2`, and on. */
+const OPENING_PART = /^((?:wiki\.)?[^#\s]+)#opening-(\d+)$/;
+
 /**
- * A long page as its opening and the topic of every section, each of which this tool answers WHOLE:
- * nothing is out of reach, and a section is never cut (`docs-section.ts`: an upgrade needs all of it).
+ * An opening in parts an agent can be handed, each of whole lines. One line over the limit by itself
+ * is cut where the limit falls, so every part moves on.
  */
-function openedPage(match: JsonValue): JsonValue {
-  if (!isRecord(match)) return match;
+function openingParts(opening: string): readonly string[] {
+  const parts: string[] = [];
+  let from = 0;
+  while (opening.length - from > WIKI_PAGE_LIMIT) {
+    // One character over the limit, so a line that ends exactly on it is kept whole.
+    const line = opening.lastIndexOf('\n', from + WIKI_PAGE_LIMIT);
+    const cut = line > from ? line : from + WIKI_PAGE_LIMIT;
+    parts.push(opening.slice(from, cut));
+    from = line > from ? cut + 1 : cut;
+  }
+  return [...parts, opening.slice(from)];
+}
+
+/** A page too long to hand over at once: its opening, in parts, and the topic of every section. */
+interface LongPage {
+  readonly match: { readonly [key: string]: JsonValue };
+  readonly topic: string;
+  readonly parts: readonly string[];
+  readonly sections: readonly string[];
+}
+
+function longPage(match: JsonValue): LongPage | undefined {
+  if (!isRecord(match)) return undefined;
   const { topic, text } = match;
-  if (typeof topic !== 'string' || typeof text !== 'string') return match;
-  if (text.length <= WIKI_PAGE_LIMIT || !WHOLE_PAGE.test(topic)) return match;
-  const sections = wikiHeadings(text).filter(({ level }) => level === 2 || level === 3);
-  const opening = text.split('\n').slice(0, sections[0]?.line).join('\n').trimEnd();
-  // One character over the limit, so a line that ends exactly on it is kept whole.
-  const cut = opening.length > WIKI_PAGE_LIMIT ? opening.lastIndexOf('\n', WIKI_PAGE_LIMIT) : -1;
+  if (typeof topic !== 'string' || typeof text !== 'string') return undefined;
+  if (text.length <= WIKI_PAGE_LIMIT || !WHOLE_PAGE.test(topic)) return undefined;
+  const headings = wikiHeadings(text).filter(({ level }) => level === 2 || level === 3);
+  const opening = text.split('\n').slice(0, headings[0]?.line).join('\n').trimEnd();
   return {
-    ...match,
-    text: cut > 0 ? opening.slice(0, cut) : opening.slice(0, WIKI_PAGE_LIMIT),
-    truncated: true,
-    sections: sections.map(({ anchor }) => `${topic}#${anchor}`),
+    match,
+    topic,
+    parts: openingParts(opening),
+    sections: headings.map(({ anchor }) => `${topic}#${anchor}`),
   };
 }
 
-/** `x docs`' answer with every long page opened; anything else goes through as it is. */
-function forAgent(data: JsonValue | undefined): JsonValue {
-  if (data === undefined || !isRecord(data)) return data ?? null;
-  const { matches } = data;
-  return Array.isArray(matches) ? { ...data, matches: matches.map(openedPage) } : data;
+const partTopic = (topic: string, part: number): string => `${topic}#opening-${String(part)}`;
+
+/**
+ * A long page as its opening and the topic of every section, each of which this tool answers WHOLE:
+ * nothing is out of reach, and a section is never cut (`docs-section.ts`: an upgrade needs all of
+ * it). What an opening over the limit has left stands first among them.
+ */
+function openedPage(match: JsonValue): JsonValue {
+  const page = longPage(match);
+  if (page === undefined) return match;
+  const { topic, parts, sections } = page;
+  return {
+    ...page.match,
+    text: parts[0] ?? '',
+    truncated: true,
+    sections: [...parts.slice(1).map((_, index) => partTopic(topic, index + 2)), ...sections],
+  };
 }
+
+const matchesOf = (data: JsonValue | undefined): readonly JsonValue[] => {
+  const matches = data !== undefined && isRecord(data) ? data['matches'] : undefined;
+  return Array.isArray(matches) ? matches : [];
+};
+
+/** `x docs`' answer with every long page opened; anything else goes through as it is. */
+const forAgent = (data: JsonValue | undefined): JsonValue =>
+  data !== undefined && isRecord(data) && Array.isArray(data['matches'])
+    ? { ...data, matches: matchesOf(data).map(openedPage) }
+    : (data ?? null);
 
 /**
  * `x docs <query> --limit <n> --json`, run in this process. The args are built, never parsed:
@@ -76,22 +121,41 @@ export async function searchDocs(
   query: string,
   limit: number,
 ): Promise<unknown> {
-  const args: ParsedArgs = {
-    command: 'docs',
-    subcommand: undefined,
-    positionals: [query],
-    flags: new Map([['limit', String(limit)]]),
-    json: true,
-    help: false,
-    passthrough: [],
+  const ask = (positional: string) => {
+    const args: ParsedArgs = {
+      command: 'docs',
+      subcommand: undefined,
+      positionals: [positional],
+      flags: new Map([['limit', String(limit)]]),
+      json: true,
+      help: false,
+      passthrough: [],
+    };
+    return docsCommand.run({
+      args,
+      cwd: ctx.root,
+      env: ctx.env,
+      runner: ctx.runner,
+      bunVersion: Bun.version,
+    });
   };
-  const result = await docsCommand.run({
-    args,
-    cwd: ctx.root,
-    env: ctx.env,
-    runner: ctx.runner,
-    bunVersion: Bun.version,
-  });
+  const [, name, number] = OPENING_PART.exec(query) ?? [];
+  if (name !== undefined) {
+    const result = await ask(name);
+    const page = longPage(matchesOf(result.data)[0] ?? null);
+    const text = page?.parts[Number(number) - 1];
+    if (page !== undefined && text !== undefined && result.data !== undefined) {
+      const match = { ...page.match, topic: partTopic(page.topic, Number(number)), text };
+      return {
+        ok: true,
+        summary: result.summary,
+        data: { matches: [match], suggestions: [], query },
+        findings: [],
+      };
+    }
+  }
+  // A part that is not there goes the way of a stale anchor: the nearest topics.
+  const result = await ask(query);
   return {
     ok: result.ok,
     summary: result.summary,

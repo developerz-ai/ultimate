@@ -262,6 +262,36 @@ describe('the cheap ratchets, in one process', () => {
     expect(steps.map((step) => step.name)).toEqual(own.map((step) => step.name));
   });
 
+  // A batch killed at its deadline answers for none of them: one after another they took as long as
+  // all twelve together, and preflight had always run four at a time.
+  test('those it did not answer for run four at a time, and are told in plan order', async () => {
+    let running = 0;
+    let most = 0;
+    const told: string[] = [];
+    const steps = await runCheap(
+      '/',
+      own,
+      async (command) => {
+        if (command.includes('scripts/preflight-ratchets.ts')) return result(document('test-slow'));
+        running += 1;
+        most = Math.max(most, running);
+        // The later in the plan, the sooner it ends.
+        const at = own.findIndex((step) => command.includes(`scripts/${step.name}.ts`));
+        for (let turn = own.length - at; turn > 0; turn -= 1) await Promise.resolve();
+        running -= 1;
+        return result('{"ok":true,"findings":[]}');
+      },
+      (step) => {
+        told.push(step.name);
+        return step;
+      },
+    );
+    expect(most).toBe(4);
+    expect(told).toEqual(own.map((step) => step.name));
+    expect(steps.map((step) => step.name)).toEqual(told);
+    expect(steps.every((step) => step.ok)).toBe(true);
+  });
+
   test('a document that is red and names nothing is not believed either', async () => {
     const steps = await runCheap('/', own, async (command) =>
       command.includes('scripts/preflight-ratchets.ts')
@@ -332,7 +362,16 @@ describe('preflight, over a real diff', () => {
     const dir = await repo();
     await Bun.write(`${dir}/packages/cli/src/a.ts`, '2;\n');
     const quiet: StepRunner = async () => result('{"ok":true,"findings":[]}');
-    for (const path of ['./packages/cli', `${dir}/packages/cli/`, './packages/cli/src/a.ts'])
+    // A dot inside the path named a directory that exists and no path the diff has.
+    for (const path of [
+      './packages/cli',
+      `${dir}/packages/cli/`,
+      './packages/cli/src/a.ts',
+      'packages/./cli',
+      'packages//cli',
+      'packages/core/../cli',
+      `${dir}/packages/./cli`,
+    ])
       expect((await preflight(dir, quiet, [path])).touched, path).toEqual(['cli']);
   });
 
@@ -357,6 +396,9 @@ describe('preflight, over a real diff', () => {
     expect(refused.ours.map((finding) => finding.code)).toEqual(['X_CLI_BAD_FLAG']);
     expect(refused.ours[0]?.cause).toContain('packages/cii');
     expect(refused.ours[0]?.cause).not.toContain('packages/cli,');
+    // A place outside the checkout exists, and nothing here can have changed under it.
+    const outside = await preflight(dir, never, ['packages/../..']);
+    expect(outside.ours.map((finding) => finding.code)).toEqual(['X_CLI_BAD_FLAG']);
   });
 
   test('a deleted path still narrows the diff, and an unchanged one is said to be', async () => {

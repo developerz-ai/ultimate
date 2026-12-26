@@ -265,19 +265,22 @@ async function warm(href){
   // The plain offline document, never pageOffline: that one waits for THIS warm-up to finish.
   try{
     const page=await fn(req,cacheName(rule.c),()=>offlineFallback(req),(p)=>copies.push(p));
-    if(page.ok&&ours(page))await keepNamed(await page.text());
+    if(page.ok&&ours(page))await keepNamed(await page.text(),url);
   }catch(e){}
   await Promise.all(copies);
 }
 // And what that page was loaded with, its stylesheet first of all: it arrived before the worker did
 // too, and a page answered offline without it has no style. Each by the asset rule it falls under,
 // one at a time; the browser's own cache usually has the bytes. Not an island (data-x-entry): it is
-// kept when it is asked for, and one that waits to be seen or pressed may never be.
-async function keepNamed(html){
+// kept when it is asked for, and one that waits to be seen or pressed may never be. Judged by its
+// path, as the fetch handler judges it, however the page spells the address.
+async function keepNamed(html,page){
   for(const u of new Set([...html.matchAll(/ (?:href|src|content)="([^"]+)"/g)].map((m)=>m[1]))){
-    const rule=ROUTE_RULES.find((r)=>r.a&&new RegExp(r.p).test(u));
+    let url;try{url=new URL(u,page)}catch(e){continue}
+    if(url.origin!==page.origin||NEVER_CACHE.some((p)=>url.pathname.startsWith(p)))continue;
+    const rule=ROUTE_RULES.find((r)=>r.a&&new RegExp(r.p).test(url.pathname));
     if(!rule)continue;
-    const req=new Request(u);const copies=[];
+    const req=new Request(url.href);const copies=[];
     if(PRECACHED_ASSETS.has(req.url))continue;
     try{await STRATEGIES[rule.s](req,cacheName(rule.c),undefined,(p)=>copies.push(p))}catch(e){}
     await Promise.all(copies);

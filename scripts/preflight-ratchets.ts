@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 // The cheap ratchets `bun run preflight` runs, in ONE process: each answers the document its own
-// command answers under `--json`, one line each, as it settles. Twelve processes each read and
-// masked the whole tree for themselves, 33 CPU-seconds a preflight; the corpus and its masks are
-// kept per process, so here they are read once.
+// command answers under `--json`, one line each, as it settles. `data.ms`, how long it took, is all
+// that is added. Twelve processes each read and masked the whole tree for themselves, 33 CPU-seconds
+// a preflight; the corpus and its masks are kept per process, so here they are read once.
 //
 //   bun run scripts/preflight-ratchets.ts [<name>…]   # default: all of them
 //
@@ -56,7 +56,8 @@ if (import.meta.main) {
       const { check } = await load();
       const result = await check(root);
       const ms = Math.round(performance.now() - started);
-      writeOut(`${render({ ...result, script: name, data: { ms } }, true)}\n`);
+      const data = typeof result.data === 'object' ? { ...result.data, ms } : { ms };
+      writeOut(`${render({ ...result, script: name, data }, true)}\n`);
     } catch (error) {
       // No line for this one: its own process says what is wrong, with the finding a person reads.
       console.error(`${name}:`, error);

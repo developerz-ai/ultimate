@@ -36,7 +36,7 @@ export const heavySpec: CommandSpec = {
       name: 'short',
       type: 'boolean',
       summary:
-        'the line of its own for work under 60 seconds: stopped there with X_HEAVY_NOT_SHORT, exit 124 (default --mb: 832)',
+        'the line of its own for work under 60 seconds; a run that gets a place there is stopped after them with X_HEAVY_NOT_SHORT, exit 124 (default --mb: 832)',
       subcommands: ['run'],
     },
   ],

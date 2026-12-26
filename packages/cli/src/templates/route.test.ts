@@ -135,6 +135,43 @@ describe('unit · the offline assertion lands where the e2e step can find it', (
     expect(contentsOf('blog', 'page.e2e.test.ts')).toContain('e2eTest(');
   });
 
+  const e2eOf = (path: string, surface: 'site' | 'app', catalogModule?: string): string =>
+    String(
+      routeFiles(path, {
+        surface,
+        ...(catalogModule === undefined ? {} : { catalogModule }),
+      }).find((file) => file.path.endsWith('page.e2e.test.ts'))?.contents,
+    );
+
+  // The offline document has a title of its own: "some title" was green over a page never kept.
+  test('a site/ page is itself again offline, as nobody; an app/ page never is', () => {
+    const site = e2eOf('pricing', 'site', '@notes/i18n');
+    expect(site).toContain('  await page.reload();\n');
+    // By the worker: the browser's own cache answered the reload of a page declared network-only.
+    expect(site).toContain('expect(await page.evaluate(kept)).toBe(true);\n  await offline();');
+    expect(site).toContain('expect(await page.evaluate(heading)).toBe(opened);');
+    // The cookie the scaffold's own dev viewer reads.
+    const [, cookie] = /cookieStore\.set\('(\w+)', 'nobody'\)/.exec(site) ?? [];
+    expect(cookie).toBe('notes_dev_role');
+    // An app with no `@<app>/i18n` has no such viewer to name.
+    expect(e2eOf('pricing', 'site')).not.toContain('cookieStore');
+
+    const app = e2eOf('feed', 'app', '@notes/i18n');
+    expect(app).toContain('expect(shown).not.toBe(opened);');
+    expect(app).not.toContain('cookieStore');
+    for (const source of [site, app]) expect(source).not.toContain('page.title()');
+  });
+
+  // The path is in the line, so a title of any length wraps some path: this one leaves it 40 columns.
+  test('the test keeps its one line for a long path', () => {
+    const path = 'settings/notifications/[channel]/digest';
+    for (const surface of ['site', 'app'] as const) {
+      const [line = ''] = /^e2eTest\(.*$/m.exec(e2eOf(path, surface)) ?? [];
+      expect(line).toEndWith(' => {');
+      expect(line.length).toBeLessThanOrEqual(100);
+    }
+  });
+
   test('the offline reload waits for the service worker to take control first', () => {
     // `offline()` cuts the network for EVERY realm, the worker's included, so the reload is served
     // by the worker's cache or by nothing. Going offline before the worker controlled the page was

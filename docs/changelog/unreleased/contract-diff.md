@@ -9,5 +9,5 @@
 
 ### Fixed
 
-- `@ultimat3/cli`: in CI, `contract-diff` compares a push to the default branch with the commit the push started from. It compared the last commit of the push with the one before it, so a break in an earlier one was never seen. A push whose start the checkout does not reach is told so and compared as before, and a manifest there that cannot be read is a finding, where it was silence. Both leave the step green (#1977).
+- `@ultimat3/cli`: in CI, `contract-diff` compares a push to the default branch with the commit the push started from. It compared the last commit of the push with the one before it, so a break in an earlier one was never seen. A push whose start the checkout does not reach is told so and compared as before, a force push too, with the `git fetch` that brings the commit it took off the branch; and a manifest there that cannot be read is a finding, where it was silence. Both leave the step green (#1977).
 - Wiki, Upgrading: the 33.3.0 row on CI that checks out one commit has the line for a workflow that runs the gate on `push` as well, and says to leave the step's `if:` out in a job with no matrix (#1969).

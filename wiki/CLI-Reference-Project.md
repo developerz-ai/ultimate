@@ -130,9 +130,9 @@ first render does not answer for its whole ttl. A save that will not import is a
 and the last page that did import stays up. The replaced instances are collected — nothing is kept
 per save ([`app-reload-graph.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/cli/src/app-reload-graph.ts)).
 
-**The open tab refreshes itself, `As of 2026-12`.** Once the new code is served, every page `x dev`
-rendered before it is refreshed: after a reload and after a restart, in the tab in front and in the
-ones behind it. The terminal's line ends with `, 1 open tab(s) told to refresh`.
+**The open tab refreshes itself, `As of 2026-12`.** Once the new code is served, a page `x dev`
+rendered before it is refreshed, after a reload and after a restart. The three tabs looked at last are
+told at once, any other when it is shown, and one with text you typed asks first. The terminal's line ends with `, 1 open tab(s) told to refresh`.
 
 | Case | The tab |
 |---|---|
@@ -140,8 +140,8 @@ ones behind it. The terminal's line ends with `, 1 open tab(s) told to refresh`.
 | the save broke this page | shows the error overlay, and refreshes with the repair |
 | the save took this page away, and the app's own `errors/404.html` answers | stays, with a line on it naming the status. A tab already on that file is refreshed by hand: it carries no script |
 | somebody typed text in it that is not sent | asks first: "This page changed", with a Refresh button |
-| the save was to a `*.test.ts(x)` or `*.spec.ts(x)` file alone | stays |
-| the server restarts, or is stopped and started by hand | asks twice a second for a minute, then every 5 s, and refreshes when it answers |
+| the save was to a `*.test.ts(x)` or `*.spec.ts(x)` file alone | stays, unless that save turned the build red or green |
+| the server restarts, or is stopped and started by hand | asks twice a second for a minute, then every 5 s, and refreshes when it answers. A hidden tab stops asking after that minute, until it is shown |
 | more than three tabs | the three looked at last are told at once, the others when they are shown. One stream per tab would use up the six connections a browser opens to a host |
 
 It is one event stream, `GET /_x/refresh`, and the script `/_x/refresh.js` in the page's head, both

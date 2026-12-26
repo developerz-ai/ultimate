@@ -67,28 +67,57 @@ export function heldPick(
       pick(next);
     }),
   );
-  onFormReset(rt, control, () => pick(first));
+  onFormReset(rt, control, backTo(rt, now, pick, first));
   return { now, first: () => first, pick };
 }
 
 type FormControl = Pick<HTMLInputElement, 'form'>;
 
+/** What a component does at a form reset; the answer is what it does once the reset is over. */
+export type FormReset = () => (cancelled: boolean) => void;
+
+/**
+ * What is BOUND to a control is `first` again at once: written later, it would take back a value
+ * given in the same breath as the reset. Cancelled after all, it is what it was.
+ */
+export const backTo =
+  <T>(rt: SolidRuntime, now: () => T, set: (next: T) => void, first: T): FormReset =>
+  () => {
+    const held = rt.untrack(now);
+    set(first);
+    return (cancelled) => {
+      if (cancelled && rt.untrack(now) === first) set(held);
+    };
+  };
+
+/**
+ * The event comes BEFORE the browser puts the first values back, and any listener still to come may
+ * cancel it: whether one did, and what the control holds then, is known a task later.
+ */
+export const resetListener =
+  (reset: FormReset) =>
+  (event: Event): void => {
+    if (event.defaultPrevented) return;
+    const over = reset();
+    setTimeout(() => over(event.defaultPrevented));
+  };
+
 /**
  * A form reset says nothing to its controls, so what a component drew beside one — a slider's
- * number, a calendar's day — is told here. It runs BEFORE the browser puts the first value back:
- * read the control's `defaultValue`, never its value.
+ * number, a calendar's day — is told here.
  */
 export function onFormReset(
   rt: SolidRuntime,
   control: () => FormControl | undefined,
-  reset: () => void,
+  reset: FormReset,
 ): void {
+  const heard = resetListener(reset);
   rt.createEffect(
     () => undefined,
     () => {
       const form = control()?.form;
-      form?.addEventListener('reset', reset);
-      return () => form?.removeEventListener('reset', reset);
+      form?.addEventListener('reset', heard);
+      return () => form?.removeEventListener('reset', heard);
     },
   );
 }

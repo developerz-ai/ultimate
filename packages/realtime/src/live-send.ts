@@ -40,11 +40,12 @@ export async function sendMoved(
   if (patches.length === 0 && !guessed) {
     return { sent: await resnapshotAll(deps, entry, named), stale: 0 };
   }
-  // A frame past the decoder's ceiling is refused whole, and so many rows are a window by themselves.
+  // A frame past the decoder's ceiling is refused whole, and so many rows are a window by themselves:
+  // none may resume over them, and each page is sent the window, unless that is a guess.
   if (patches.length > FRAME_LIMITS.patches) {
     floorHere(deps.source, entry);
     markAll(entry);
-    return { sent: await resnapshotAll(deps, entry, named), stale: 0 };
+    return { sent: guessed ? 0 : await resnapshotAll(deps, entry, named), stale: 0 };
   }
   if (retained) {
     for (const patch of patches) deps.source.append(entry.qid, retain(patch, writes([patch])[0]));

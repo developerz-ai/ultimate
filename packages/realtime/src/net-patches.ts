@@ -3,30 +3,33 @@
 // and the last: so every row is told once, as it ended, at its place among the last.
 
 import type { LiveRow, RowPatch } from './json';
+import { recordOf, type WindowDiffOptions } from './window-diff';
 
 /**
  * `patches` over a window that ended as `rows`, in the order one diff of the two would have
  * (`diffWindows`): what left first, then what came or changed by ascending place. A row that left and
- * came back is both. The writes behind a row are each still named, by an `update` that says no more;
+ * came back is both, and a row is one record whatever its `id`, as in that diff. The writes behind a row are each still named, by an `update` that says no more;
  * of one that is gone, the last.
  */
 export function netPatches(
   patches: readonly RowPatch[],
   rows: readonly LiveRow[],
+  rowKey: WindowDiffOptions['rowKey'],
 ): readonly RowPatch[] {
-  const places = new Map(rows.map((row, index) => [row.id, index]));
+  const places = new Map(rows.map((row, index) => [recordOf(row, rowKey), index]));
   const byRow = new Map<string, RowPatch[]>();
   for (const patch of patches) {
-    const of = byRow.get(patch.id);
-    if (of === undefined) byRow.set(patch.id, [patch]);
+    const record = patch.key ?? patch.id;
+    const of = byRow.get(record);
+    if (of === undefined) byRow.set(record, [patch]);
     else of.push(patch);
   }
   const gone: RowPatch[] = [];
   const here: { readonly index: number; readonly patches: readonly RowPatch[] }[] = [];
-  for (const [id, of] of byRow) {
+  for (const [record, of] of byRow) {
     const last = of.at(-1);
     if (last === undefined) continue;
-    const index = places.get(id);
+    const index = places.get(record);
     const { write: _write, index: _index, ...rest } = last;
     const left: RowPatch = { ...rest, op: 'delete', row: null };
     if (index === undefined) {

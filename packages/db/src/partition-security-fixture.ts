@@ -452,6 +452,20 @@ export const PARTITION_PROOFS: Readonly<Record<string, Proof>> = {
       )?.may;
     // A role Postgres ships, so it holds exactly what `public` does.
     expect(await may('pg_monitor')).toBe(false);
+    // A new role that may fill some columns alone: the function serves it, so it may call it.
+    const writer = `${await roleOf(await seat.app())}_col`;
+    await run(await seat.server(), `create role ${writer}`);
+    try {
+      const migrator = await seat.migrator();
+      await run(migrator, `grant insert (id, at) on events to ${writer}`);
+      expect(await may(writer)).toBe(false);
+      await run(migrator, ...(partitionSetupIn([{ up: securedMigration() }]) ?? []));
+      expect(await may(writer)).toBe(true);
+      expect(await may('pg_monitor')).toBe(false);
+    } finally {
+      await run(await seat.server(), `drop owned by ${writer}`, `drop role ${writer}`);
+    }
+    await seat.migrator();
     const app = await roleOf(await seat.app());
     await seat.migrator();
     expect(await may(app)).toBe(true);

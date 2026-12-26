@@ -3,17 +3,16 @@
 // admits against what is left, so no stream of short runs can take from its head. The slice, the
 // limit and their measurements live here; `heavy-short-run.ts` enforces the limit.
 //
-// On disk it is a second ledger in `short/`, of the same shape. A version without a short line reads
-// neither it nor any difference in the main line's files, and may fill the whole capacity: a short
-// run counts what the main line holds past its share, and waits for it (`besideShort`).
+// On disk it is a queue of its own; its reservations stand among the others, each marked as short. A
+// version without a short line reads them as any other and waits for them. It may fill the whole
+// capacity in its turn: a short run counts what the main line holds past its share (`takenInShort`).
 
-// why: Bun ships no path-join primitive.
-import { join } from 'node:path';
 import { LOCAL_CORE_CAP } from './heavy-cores';
 import { HeavyNotShortError } from './heavy-errors';
-import { liveEntries } from './heavy-files';
-import type { TryLock } from './heavy-flock';
-import type { Beside, ReserveInput } from './heavy-ledger';
+import type { LedgerEntry } from './heavy-files';
+import { isShort } from './heavy-files';
+import type { ReserveInput, Taken } from './heavy-ledger';
+import { sumMb } from './heavy-ledger';
 import { TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from './heavy-weights';
 import { quoteArg } from './shell-quote';
 
@@ -52,7 +51,6 @@ export interface ShortRequest {
 }
 
 export interface ShortLine {
-  readonly dir: string;
   readonly capacityMb: number;
 }
 
@@ -63,21 +61,22 @@ export interface LedgerLines {
 }
 
 /** `capacityMb` as the lines share it. */
-export const ledgerLines = (dir: string, capacityMb: number): LedgerLines =>
+export const ledgerLines = (capacityMb: number): LedgerLines =>
   capacityMb < MAIN_LINE_FLOOR_MB + SHORT_LINE_MB
     ? { capacityMb }
-    : {
-        capacityMb: capacityMb - SHORT_LINE_MB,
-        short: { dir: join(dir, 'short'), capacityMb: SHORT_LINE_MB },
-      };
+    : { capacityMb: capacityMb - SHORT_LINE_MB, short: { capacityMb: SHORT_LINE_MB } };
 
-/** What the main line holds past its share: an older version's admission, or a run too big for it. */
-const besideShort = (dir: string, mainMb: number, tryLock: TryLock): Beside => {
-  // A hold that does not parse is charged everything, as the main line's own admission does.
-  const holds = liveEntries(join(dir, 'holds'), tryLock, false, mainMb + SHORT_LINE_MB);
-  const mb = holds.reduce((sum, one) => sum + one.entry.mb, 0) - mainMb;
-  return mb > 0 ? { mb, holds: holds.map((one) => one.entry) } : { mb: 0, holds: [] };
-};
+/** The short runs, and what the main line holds past its share: an older version's, or one too big. */
+const takenInShort =
+  (mainMb: number) =>
+  (holds: readonly LedgerEntry[]): Taken => {
+    const short = holds.filter(isShort);
+    const main = holds.filter((one) => !isShort(one));
+    const past = sumMb(main) - mainMb;
+    return past > 0
+      ? { usedMb: sumMb(short) + past, holds: [...short, ...main] }
+      : { usedMb: sumMb(short), holds: short };
+  };
 
 /**
  * What a short run of `mb` asks its line for: whole places, all at once, so the line never holds more
@@ -87,15 +86,13 @@ const besideShort = (dir: string, mainMb: number, tryLock: TryLock): Beside => {
  */
 export function shortReservation(
   input: {
-    readonly dir: string;
     readonly mainMb: number;
     readonly line: ShortLine;
     readonly label: string;
     readonly mb: number;
-    readonly tryLock: TryLock;
   } & ShortRequest,
-): Pick<ReserveInput, 'dir' | 'capacityMb' | 'unitMb' | 'units' | 'minUnits' | 'beside' | 'again'> {
-  const { again, dir, label, line, mainMb, mb, tryLock } = input;
+): Pick<ReserveInput, 'capacityMb' | 'unitMb' | 'units' | 'minUnits' | 'short'> {
+  const { again, label, line, mainMb, mb } = input;
   if (mb > line.capacityMb) {
     throw new HeavyNotShortError({
       label,
@@ -105,21 +102,32 @@ export function shortReservation(
   }
   const units = Math.ceil(mb / SHORT_PLACE_MB);
   return {
-    dir: line.dir,
     capacityMb: line.capacityMb,
     unitMb: SHORT_PLACE_MB,
     units,
     minUnits: units,
-    beside: () => besideShort(dir, mainMb, tryLock),
-    again,
+    short: {
+      again,
+      taken: takenInShort(mainMb),
+      unreadableMb: mainMb + line.capacityMb,
+    },
   };
 }
 
-/** A word of the command line as a shell reads it back; one with a line break needs `$'…'`. */
+const utf8 = new TextEncoder();
+
+/** What `printf` or the quotes would read as something else, and every control character, by its bytes. */
+const octal = (text: string): string =>
+  text.replace(/[\\%'\p{Cc}]/gu, (one) =>
+    Array.from(utf8.encode(one), (byte) => `\\${byte.toString(8).padStart(3, '0')}`).join(''),
+  );
+
+/**
+ * A word of the command line as a shell reads it back, on one line. `$'…'` is no answer for one with
+ * a line break: dash prints it. `$(…)` drops line breaks at the very end; a script runs the same.
+ */
 const quoteWord = (word: string): string =>
-  /\p{Cc}/u.test(word)
-    ? `$'${word.replace(/[\\']/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')}'`
-    : quoteArg(word);
+  /\p{Cc}/u.test(word) ? `"$(printf '${octal(word)}')"` : quoteArg(word);
 
 /** The line a run was started with, less `--short`. */
 export const mainLineCommand = (flags: readonly string[], command: readonly string[]): string =>

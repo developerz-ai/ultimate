@@ -7,10 +7,12 @@
 
 import type { OutageLog } from '@ultimat3/core';
 import {
+  describeErrorCode,
   failureFields,
   type LogFields,
   outageLog,
   reportError,
+  singleLine,
   stringField,
   tryUseContext,
 } from '@ultimat3/core';
@@ -44,7 +46,7 @@ function isServerFault(error: unknown, code: string | undefined): boolean {
 
 export interface FaultPlace {
   /** The JSON-RPC method: a monitor's facet, so never a name a caller sent. */
-  readonly method: 'tools/call' | 'resources/read' | 'prompts/get';
+  readonly method: 'tools/call' | 'tools/list' | 'resources/read' | 'prompts/get';
   readonly caller: McpCaller;
   /** The `X_*` code the throw was read as, when it was. */
   readonly code?: string | undefined;
@@ -69,17 +71,40 @@ export function reportServerFault({ error }: Thrown, place: FaultPlace): void {
 const answered = new WeakMap<JsonRpcResponse, Thrown>();
 
 /**
- * `answer` is what a caller is told of `error`: keep the two together for `mcpThrown`. `named`: the
- * answer says the error's code, and its cause by the rule `@ultimat3/http` has too. One that says
- * neither keeps the error only when HTTP would not name it either (`X_INTERNAL`), or raising it
- * would tell a client more than the answer did: a library's error whose code the app gave a status.
+ * Whether the HTTP problem a route makes of `error` says only what `answer` said, or what HTTP says
+ * of any error with that code. Every member of the document is compared, so one HTTP adds later is
+ * withheld until an answer carries it. Not `retry`: when to ask again is no word of what happened.
  */
-export function answerFor(
-  answer: JsonRpcResponse,
-  error: unknown,
-  { named }: { readonly named: boolean },
-): JsonRpcResponse {
-  if (named || toProblem(error).code === 'X_INTERNAL') answered.set(answer, { error });
+function toldAlready(answer: JsonRpcResponse, error: unknown): boolean {
+  const { retry: _when, ...served } = toProblem(error);
+  // Not the whole answer: its `id` and the name in its `message` are the client's own words, and one
+  // that guessed a code would be told it was right.
+  const said = JSON.stringify(answer.result ?? answer.error?.data ?? null);
+  // On one line, as an answer's text has it: a foreign error's words may stand on several.
+  const holds = (value: unknown): boolean =>
+    typeof value === 'string'
+      ? said.includes(JSON.stringify(singleLine(value)).slice(1, -1))
+      : said.includes(JSON.stringify(value));
+  const named = holds(served.code);
+  if (!named && served.code !== 'X_INTERNAL') return false;
+  const { title } = describeErrorCode(served.code);
+  const ofTheCode = new Map(Object.entries(toProblem({ code: served.code, title })));
+  return Object.entries(served).every(
+    ([member, value]) =>
+      value === undefined ||
+      value === ofTheCode.get(member) ||
+      holds(value) ||
+      // An answer that names the code gave its audience's `fix`; HTTP's is that, or the caller's own.
+      (named && member === 'fix'),
+  );
+}
+
+/**
+ * `answer` is what a caller is told of `error`: keep the two together for `mcpThrown`, unless
+ * raising the error would tell a client of the route what the answer withheld.
+ */
+export function answerFor(answer: JsonRpcResponse, error: unknown): JsonRpcResponse {
+  if (toldAlready(answer, error)) answered.set(answer, { error });
   return answer;
 }
 
@@ -97,7 +122,7 @@ export function sameAnswer(answer: JsonRpcResponse, next: JsonRpcResponse): Json
  * made from the answer is a second one.
  *
  * `undefined` when there is nothing to raise: the call worked, the refusal was the server's own (a
- * hidden tool, a missing scope, invalid arguments), the answer came from another process or is a
+ * hidden tool, a missing scope, arguments the schema refuses), the answer came from another process or is a
  * copy, or raising it would tell an HTTP client more than the answer does. Refuse in your own words then.
  */
 export function mcpThrown(answer: JsonRpcResponse | null): Thrown | undefined {

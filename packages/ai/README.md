@@ -198,8 +198,11 @@ declare function debit(cost: unknown): void;
 
 for await (const chunk of ai.stream({ messages, maxTokens: 64_000 })) {
   if (chunk.type === 'text') process.stdout.write(chunk.text);
-  if (chunk.type === 'tool-call') await runLlmToolCall(tools, chunk.call, actor);
-  if (chunk.type === 'done') debit(chunk.result.cost);   // real usage, not the estimate
+  if (chunk.type !== 'done') continue;
+  debit(chunk.result.cost);   // real usage, not the estimate
+  // Here and not at the `tool-call` chunk: a refusal may still follow that one.
+  if (chunk.result.stopReason === 'refusal') break;
+  for (const call of chunk.result.toolCalls) await runLlmToolCall(tools, call, actor);
 }
 ```
 
@@ -1233,7 +1236,8 @@ nothing there either. The backfill path and a single-tenant app opt in by name:
 
 A chunk is a slice of your text: in order, the chunks are the text unchanged, less only the
 whitespace at a chunk's edge. A `.`, `!` or `?` ends a sentence only with whitespace behind it, so
-`$19.99`, a version and a link stay whole. Until 2026-12 they were indexed as `$19. 99` and
+`$19.99`, a version and a link are not split at their dots. A word longer than `size`, a long link
+among them, is still cut to fit. Until 2026-12 they were indexed as `$19. 99` and
 `docs. example. com`. **Chunks stored before keep that text until their document is indexed again**:
 one `indexDocument({ store, embedder, document })` per document, with the id it has. It replaces the
 old chunks and prunes what is left over.

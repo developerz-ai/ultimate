@@ -226,14 +226,16 @@ export function waitForEventStep(core: RunnerCore) {
       ...(floor === undefined ? {} : { output: waitFloor(floor) }),
     });
     // A waking bus wakes only the runs it finds `waiting`, so an event committed between the first
-    // `find` and the write above woke nobody. Asked once more: one that commits after THIS read
-    // meets a `running` row, which the wake leaves alone, and is the backstop poll's.
+    // `find` and the write above woke nobody. Asked once more, and again once the row is parked
+    // (`execute-leave.ts`): one that commits in between meets a `running` row, which the wake leaves
+    // alone. The backstop poll's on a bus with no `wake` of its own.
     if (core.events?.wakes !== true) {
       throw new StepSuspension({ step: name, resumeAt, reason: 'event' });
     }
     const late = await search();
     if (late !== undefined) return consume(late);
     const arrived = async (): Promise<boolean> => (await search()) !== undefined;
-    throw new StepSuspension({ step: name, resumeAt, reason: 'event', arrived });
+    const wake = core.events.wake?.bind(core.events, event, correlationKey);
+    throw new StepSuspension({ step: name, resumeAt, reason: 'event', arrived, wake });
   };
 }

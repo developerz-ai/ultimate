@@ -138,8 +138,8 @@ any rule with no `†` and no other named long form is at [`docs/history/jobs.md
 - **`step.run` hydrates from ONE `store.list(runId)`**; `claimName` reads a Set. †
 - **`step.waitForEvent` on a bus with `stored === false` is REFUSED outside `isLocal()`** with
   `X_DRIVER_UNAVAILABLE` (`steps-wait.ts`): parked, it times out unsaid. †
-- **A row goes back only once the steps its body left running are recorded** (`execute-leave.ts`):
-  a park within `timeout`, a failure one lease; none STARTS past a throw or cut-off. †
+- **A row goes back once the steps its body left running are recorded, or cut at their bound**:
+  a park `timeout`, a failure one lease (`execute-leave.ts`); none STARTS past a throw. †
 
 ## Rules — long form
 

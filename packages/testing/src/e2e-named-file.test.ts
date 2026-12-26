@@ -12,7 +12,11 @@ import {
   runArguments,
   TEST_COUNTED_ENV,
 } from './e2e-named-file';
+import { psCmdline } from './preload-timeout';
 import { tempTree } from './temp-tree';
+
+/** No process there can read another's command line, so a run cannot tell what it was asked for. */
+const WINDOWS = process.platform === 'win32';
 
 describe('the command that runs one e2e file', () => {
   const at = (file: string, env = {}) => e2eFileCommand(`/app/${file}`, { cwd: '/app', env });
@@ -65,8 +69,46 @@ describe('whether the command line names a file', () => {
     ['another file', ['./e2e/two.e2e.test.ts']],
     ['a file of that name elsewhere', ['./web/one.e2e.test.ts']],
     ['a flag', ['--path-ignore-patterns=e2e/one.e2e.test.ts']],
+    ['the value of a flag', ['--path-ignore-patterns', 'e2e/one.e2e.test.ts']],
+    ['the name of a test', ['--test-name-pattern', 'one.e2e.test.ts']],
+    ['the name of a test, in short', ['-t', 'one.e2e.test.ts', './unit.test.ts']],
   ])('%s does not', (_what, args) => {
     expect(namesFile(['bun', 'test', ...args], file, '/app')).toBe(false);
+  });
+
+  test('the file does beside such a flag, and after one that takes no value', () => {
+    for (const args of [
+      ['-t', 'one.e2e.test.ts', './e2e/one.e2e.test.ts'],
+      ['--parallel', './e2e/one.e2e.test.ts'],
+    ]) {
+      expect(namesFile(['bun', 'test', ...args], file, '/app')).toBe(true);
+    }
+  });
+
+  // macOS and the BSDs: `ps` prints the arguments with a space between them, quoted nowhere.
+  describe('a name with spaces, off a ps line', () => {
+    const spaced = '/app/e2e/sign in/my first page.e2e.test.ts';
+    const line = (text: string) =>
+      runArguments({
+        pid: 2,
+        ppid: 1,
+        read: (pid) => psCmdline(pid, () => ({ success: true, stdout: `bun test ${text}\n` })),
+      });
+
+    test.each([
+      './e2e/sign in/my first page.e2e.test.ts',
+      '--parallel /app/e2e/sign in/my first page.e2e.test.ts ./unit.test.ts',
+      './unit.test.ts my first page.e2e.test.ts',
+    ])('%s names it', (text) => {
+      expect(namesFile(line(text), spaced, '/app')).toBe(true);
+    });
+
+    test.each(['./e2e/sign in', 'page.e2e.test.ts', './e2e/sign up/my first page.e2e.test.ts'])(
+      '%s does not',
+      (text) => {
+        expect(namesFile(line(text), spaced, '/app')).toBe(false);
+      },
+    );
   });
 });
 
@@ -120,6 +162,7 @@ describe('a real bun test with no browser driver', () => {
     'e2e/mixed.e2e.test.ts': `${TYPES}e2eTest('paints', ${NEVER});\nunitTest('adds', () => {});\n`,
     // The author's own skip, for the author's own reason.
     'e2e/author.e2e.test.ts': `import { test } from 'bun:test';\ntest.skip('later', () => {});\n`,
+    'e2e/sign in.e2e.test.ts': `${TYPES}e2eTest('paints', ${NEVER});\n`,
     'unit.test.ts': `${TYPES}unitTest('adds', () => {});\n`,
   };
 
@@ -142,8 +185,9 @@ describe('a real bun test with no browser driver', () => {
     return { code, stderr };
   };
 
-  test.each([
+  test.skipIf(WINDOWS).each([
     ['one file', ['./e2e/one.e2e.test.ts'], ['e2e/one.e2e.test.ts']],
+    ['a file with a space in its name', ['./e2e/sign in.e2e.test.ts'], ['e2e/sign in.e2e.test.ts']],
     [
       'a file whose tests stand in a describe',
       ['./e2e/nested.e2e.test.ts'],
@@ -180,12 +224,24 @@ describe('a real bun test with no browser driver', () => {
     ['its directory', ['./e2e/']],
     ['a file in which another test ran', ['./e2e/mixed.e2e.test.ts']],
     ['a file whose author skipped its tests', ['./e2e/author.e2e.test.ts']],
+    ['a run in which its name is only the value of a flag', ['-t', 'one.e2e.test.ts', 'e2e/one']],
   ])(
     '%s goes on saying skip',
     async (_what, args) => {
       const { code, stderr } = await run(args);
       expect({ code, stderr }).toMatchObject({ code: 0 });
       expect(stderr).toMatch(/^ [1-9]\d* skip$/m);
+      expect(stderr).not.toContain('X_TEST_FIXTURE_UNAVAILABLE');
+    },
+    90_000,
+  );
+
+  test.if(WINDOWS)(
+    'naming a file on Windows goes on saying skip, with the command',
+    async () => {
+      const { code, stderr } = await run(['./e2e/one.e2e.test.ts']);
+      expect({ code, stderr }).toMatchObject({ code: 0 });
+      expect(stderr).toContain('bunx x test e2e --filter e2e/one.e2e.test.ts');
       expect(stderr).not.toContain('X_TEST_FIXTURE_UNAVAILABLE');
     },
     90_000,

@@ -94,7 +94,7 @@ export async function heavyState(env: HeavyEnv): Promise<HeavyState> {
   }
   const dir = explicitDir ?? defaultLedgerDir();
   requireOwnDir(dir);
-  return { on: true, dir, tryLock: binding.tryLock, ...ledgerLines(dir, capacityMb) };
+  return { on: true, dir, tryLock: binding.tryLock, ...ledgerLines(capacityMb) };
 }
 
 async function admission(env: HeavyEnv): Promise<HeavyState> {
@@ -192,6 +192,7 @@ export function reservationFor(
   const { label, cwd, maxWaitMs, unitMb } = request;
   const { capacityMb, dir, short, tryLock } = state;
   const common = {
+    dir,
     tryLock,
     label,
     cwd,
@@ -201,21 +202,12 @@ export function reservationFor(
     const { again } = request.short;
     return {
       ...common,
-      ...shortReservation({
-        dir,
-        mainMb: capacityMb,
-        line: short,
-        label,
-        mb: unitMb,
-        tryLock,
-        again,
-      }),
+      ...shortReservation({ mainMb: capacityMb, line: short, label, mb: unitMb, again }),
       onWait: (wait) => writeErrorLine(waitLine(`${label} (${SHORT_LINE})`, wait)),
     };
   }
   return {
     ...common,
-    dir,
     capacityMb,
     unitMb,
     ...(request.baseMb === undefined ? {} : { baseMb: request.baseMb }),

@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { rowSecurityDifferences } from './drift-row-security';
 import type { ColumnDescriptionLike, EntityDescriptionLike } from './entity-shape';
 import { generateMigration } from './generate';
-import { touchesViewSources } from './generate-view';
+import { viewSourceTouched } from './generate-view';
 import type { SchemaDescription } from './introspect';
 import { pgliteClient } from './pglite';
 import { parseSnapshot } from './snapshot-parse';
@@ -143,6 +143,34 @@ describe('embedded · pglite · x db gen emits views', () => {
     PGLITE_BOOT_MS,
   );
 
+  test(
+    'a view that reads nothing this migration touches stays, and what was granted on it',
+    async () => {
+      const other: EntityDescriptionLike = { ...likes(), name: 'gv_other', table: 'gv_other' };
+      const calm = view('gv_calm', 'select id from gv_other');
+      const first = step([likes(), other, TOTALS, TOP, calm]);
+      await apply(first.up);
+      await client.execute(raw('create role gv_reader'));
+      await client.execute(raw('grant select on gv_calm to gv_reader'));
+      const second = step([likes('bigint'), other, TOTALS, TOP, calm], first.snapshot);
+      expect(second.up).toContain('drop view if exists "gv_top";');
+      expect(second.up).not.toContain('gv_calm');
+      expect(second.down).not.toContain('gv_calm');
+      await apply(second.up);
+      const [held] = await client.query(
+        raw(`select has_table_privilege('gv_reader', 'gv_calm', 'select') as reads`),
+      );
+      expect(held).toEqual({ reads: true });
+      await apply(second.down);
+      await client.execute(raw('drop owned by gv_reader'));
+      await client.execute(raw('drop role gv_reader'));
+      // Declared the other way round, every one is built again: which reads which may have turned.
+      expect(step([likes(), other, calm, TOTALS, TOP], first.snapshot).up).toContain('gv_calm');
+      await apply(first.down);
+    },
+    PGLITE_BOOT_MS,
+  );
+
   test('a view removed from the entities is dropped, and no table arm ever sees one', () => {
     const recorded = step([likes(), TOTALS]).snapshot;
     const gone = step([likes()], recorded);
@@ -152,15 +180,16 @@ describe('embedded · pglite · x db gen emits views', () => {
   });
 });
 
-describe('touchesViewSources', () => {
+describe('viewSourceTouched', () => {
   test.each([
-    ['alter table "t" alter column "c" type bigint using "c"::bigint;', true],
-    ['alter table "t" drop column "c";', true],
-    ['drop table "t";', true],
-    ['alter table "t" add column "c" text;', false],
-    ['create index "i" on "t" ("c");', false],
-  ])('%s → %p', (statement, touches) => {
-    expect(touchesViewSources([statement])).toBe(touches);
+    ['alter table "t" alter column "c" type bigint using "c"::bigint;', 't'],
+    ['-- a marker\nalter table "t" drop column "c";', 't'],
+    ['alter table "a ""b"" c" rename column "c" to "d";', 'a "b" c'],
+    ['drop table "t";', 't'],
+    ['alter table "t" add column "c" text;', undefined],
+    ['create index "i" on "t" ("c");', undefined],
+  ])('%s → %p', (statement, table) => {
+    expect(viewSourceTouched(statement)).toBe(table);
   });
 });
 

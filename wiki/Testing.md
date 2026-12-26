@@ -517,7 +517,7 @@ await invitee.close();
 
 ## Counting what the e2e browser sent
 
-`As of 2026-12`. `session.requests()` answers every request as `METHOD url` and `session.sockets()` every WebSocket url, in the order sent, from pages and from dedicated, shared and service workers. Both logs run for the whole browser, across files: read them from a mark.
+`As of 2026-12`. `session.requests()` answers every request as `METHOD url` and `session.sockets()` every WebSocket url, from pages and from dedicated, shared and service workers, in the order Chrome first reported them: one page's or worker's own is the order it sent them, and between two of them it proves nothing. Both logs run for the whole browser, across files: read them from a mark.
 
 ```ts
 import { e2eBaseUrl, e2eBrowser, expect } from '@ultimat3/testing';
@@ -1362,8 +1362,8 @@ coverage floor counts that suite alone, so a body only a typed suite reaches is 
 | `x g query` | the SQL's bound, total order and direction; the read through `.as()` — no grant refused, an empty org reads empty, stored rows read back newest first and never another org's — a read through the slice's `<Feature>View` answers exactly its keys, no `orgId` — the read costing one `statements` count however many rows it answers | `--live`: the declaration in `.live.test.ts` |
 | `x g job` · `x g task` | the body under `runJobs`: which steps one run takes, what it answers, and how it ends | `job`: key, tenant, retry policy, enqueue dedupe |
 | `x g backfill` | one whole pass over rows in two tenants; the projection replayed | `job`: durable name, dedupe |
-| `x g route` | the page rendered (`renderRoute`): heading, metadata, mode, budget, islands | `e2e`: the offline fallback |
-| `x g resource` | every row above for its slice, plus `page.test.ts`: the page rendered as the request's actor — the org's rows newest first beside the form island, the empty state, a member of another org reading none of them, the refusal rendered inside the page, and the list sorted and paged by link; `page-db.test.ts` asks the same sort and pages of the app's migrated database (`migratedDatabase` + `setDbClient`), the read's SQL path | `e2e`: the offline fallback |
+| `x g route` | the page rendered (`renderRoute`): heading, metadata, mode, budget, islands | `e2e`: what it is with no network, the page itself on `site/`, the offline document on `app/` |
+| `x g resource` | every row above for its slice, plus `page.test.ts`: the page rendered as the request's actor — the org's rows newest first beside the form island, the empty state, a member of another org reading none of them, the refusal rendered inside the page, and the list sorted and paged by link; `page-db.test.ts` asks the same sort and pages of the app's migrated database (`migratedDatabase` + `setDbClient`), the read's SQL path | `e2e`: the offline document |
 | `x g island` | a `describeIslandState` block per state the `.island.states.ts` declares | — |
 | `llm` prompt | — | `eval`: an evals file (missing evals fails `x verify`) |
 

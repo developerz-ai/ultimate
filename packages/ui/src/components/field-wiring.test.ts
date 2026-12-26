@@ -20,6 +20,7 @@ import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import { BulkBar } from './BulkBar';
 import { Calendar } from './Calendar';
 import { Checkbox } from './Checkbox';
+import { Combobox } from './Combobox';
 import { DataTable } from './DataTable';
 import { DatePicker } from './DatePicker';
 import { DateRangePicker } from './DateRangePicker';
@@ -54,7 +55,17 @@ const draw = (
   props: object,
   attach: (nodes: readonly RenderNode[]) => void = () => {},
 ) => {
-  setSolidRuntime(runtimeOf(solid));
+  /** Each signal's reader, in the order the component makes them: what it draws from. */
+  const signals: (() => unknown)[] = [];
+  const runtime = runtimeOf(solid);
+  setSolidRuntime({
+    ...runtime,
+    createSignal: (value, options) => {
+      const pair = runtime.createSignal(value, options);
+      signals.push(pair[0]);
+      return pair;
+    },
+  });
   let output: unknown;
   let owner: ReturnType<Solid['getOwner']> = null;
   solid.createRoot((dispose) => {
@@ -64,10 +75,20 @@ const draw = (
     attach(nodesOf(output));
   });
   solid.flush();
-  return { nodes: (): RenderNode[] => solid.runWithOwner(owner, () => nodesOf(output)) };
+  return { nodes: (): RenderNode[] => solid.runWithOwner(owner, () => nodesOf(output)), signals };
 };
 const act = (change: () => void): void => {
   change();
+  solid.flush();
+};
+/** A form reset as a browser runs it: the event, then its own part unless cancelled, then a task. */
+const reset = async (form: FakeElement, browser?: () => void): Promise<void> => {
+  const event = { defaultPrevented: false };
+  act(() => form.dispatch('reset', event));
+  // A listener that comes after the component's.
+  if (browser === undefined) event.defaultPrevented = true;
+  browser?.();
+  await new Promise((done) => setTimeout(done, 0));
   solid.flush();
 };
 
@@ -216,7 +237,7 @@ describe('a pick is heard from the element itself, and its form is asked once', 
 });
 
 describe('what is drawn beside a field follows it', () => {
-  test('a slider: a given value moves the thumb, a new bound alone does not', () => {
+  test('a slider: a given value moves the thumb, a new bound alone does not', async () => {
     const form = new FakeElement('form');
     const el = element({ form, value: '10' });
     const [value, setValue] = solid.createSignal(10);
@@ -231,18 +252,60 @@ describe('what is drawn beside a field follows it', () => {
         return max();
       },
     };
-    draw(Slider, live, (all) => attachRef(one(byTag(all, 'input'), 'input'), el));
+    const { signals } = draw(Slider, live, (all) =>
+      attachRef(one(byTag(all, 'input'), 'input'), el),
+    );
+    const [says] = signals;
     act(() => setValue(70));
     expect(el.value).toBe('70');
     el.value = '40';
     act(() => setMax(50));
-    expect([el.value, resets(form)]).toEqual(['40', 1]);
-    act(() => form.dispatch('reset', {}));
-    // The browser puts the first value back itself: nothing here writes over it.
-    expect(el.value).toBe('40');
+    expect([el.value, says?.(), resets(form)]).toEqual(['40', 40, 1]);
+    // Cancelled: the thumb stayed, and so does the number beside it.
+    await reset(form);
+    expect([el.value, says?.()]).toEqual(['40', 40]);
+    // The browser puts 10 back itself, inside the bounds of now.
+    act(() => setMax(5));
+    await reset(form, () => {
+      el.value = '5';
+    });
+    expect([el.value, says?.()]).toEqual(['5', 5]);
   });
 
-  test('a range picker’s calendar: one end given, the other typed, then a reset', () => {
+  test('a combobox: a reset gives its first text back, one cancelled leaves what was typed', async () => {
+    const form = new FakeElement('form');
+    const { nodes, signals } = draw(Combobox, { options: [], value: 'Bern' }, (all) =>
+      attachRef(one(byTag(all, 'input'), 'input'), element({ form })),
+    );
+    // Its signals, in order: mounted, open, active, text.
+    const text = signals[3];
+    const field = one(byTag(nodes(), 'input'), 'input');
+    act(() => fire(field, 'onInput', { currentTarget: { value: 'Oslo' } }));
+    await reset(form);
+    expect(text?.()).toBe('Oslo');
+    await reset(form, () => {});
+    expect(text?.()).toBe('Bern');
+  });
+
+  test('a date picker’s calendar has the day its field holds after a reset', async () => {
+    const form = new FakeElement('form');
+    const el = element({ form, value: '2026-01-30' });
+    const { nodes, signals } = draw(DatePicker, { name: 'd', value: '2026-01-30' }, (all) =>
+      attachRef(one(byTag(all, 'input'), 'input'), el),
+    );
+    // Its signals, in order: enhanced, open, current.
+    const day = signals[2];
+    el.value = '2026-03-04';
+    act(() => fire(one(byTag(nodes(), 'input'), 'input'), 'onChange', { currentTarget: el }));
+    await reset(form);
+    expect(day?.()).toBe('2026-03-04');
+    await reset(form, () => {
+      el.value = '2026-01-30';
+    });
+    expect(day?.()).toBe('2026-01-30');
+  });
+
+  test('a range picker’s calendar: one end given, the other typed, then a reset', async () => {
     const form = new FakeElement('form');
     const ends = [element({ form, value: '2026-01-01' }), element({ value: '2026-01-09' })];
     const seen: unknown[] = [];
@@ -268,7 +331,9 @@ describe('what is drawn beside a field follows it', () => {
     act(() => setFrom('2026-01-05'));
     expect(ends[0]?.value).toBe('2026-01-05');
     typeTo('2026-01-20');
-    act(() => form.dispatch('reset', {}));
+    await reset(form, () => {
+      Object.assign(ends[0] ?? {}, { value: '2026-01-01' });
+    });
     typeTo('2026-01-21');
     expect(seen).toEqual([
       { from: '2026-01-05', to: '2026-01-20' },
@@ -293,7 +358,7 @@ describe('who takes the focus when its holder left', () => {
     const hit = { count: 0, focus: () => (hit.count += 1), ...extra };
     return hit;
   };
-  const ENABLED = 'a[href], button:not([disabled])';
+  const ENABLED = 'a[href], button:not(:disabled)';
 
   test('a calendar: the day moved to, and the tab stop when that one cannot be picked', () => {
     const day = target({ dataset: { date: '2026-02-01' }, matches: () => true });

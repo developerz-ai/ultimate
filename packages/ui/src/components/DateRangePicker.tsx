@@ -67,6 +67,15 @@ export function DateRangePicker(props: DateRangePickerProps): JSX.Element {
   const range = (): DateRange => picked() ?? given();
   let fromInput: HTMLInputElement | undefined;
   let toInput: HTMLInputElement | undefined;
+  /** From the inputs, not the props: the other end may hold what the reader typed. */
+  const fromInputs = (): void => {
+    setRange(
+      orderedRange({
+        from: inputDate(fromInput?.value ?? ''),
+        to: inputDate(toInput?.value ?? ''),
+      }),
+    );
+  };
   const follow = (end: 'from' | 'to'): (() => string) =>
     followed(
       () => props[end] ?? '',
@@ -74,20 +83,14 @@ export function DateRangePicker(props: DateRangePickerProps): JSX.Element {
         const input = end === 'from' ? fromInput : toInput;
         if (input === undefined) return;
         if (input.value !== next) input.value = next;
-        // From the inputs, not the props: the other end may hold what the reader typed.
-        setRange(
-          orderedRange({
-            from: inputDate(fromInput?.value ?? ''),
-            to: inputDate(toInput?.value ?? ''),
-          }),
-        );
+        fromInputs();
       },
     );
   const first = { from: follow('from'), to: follow('to') };
   onFormReset(
     rt,
     () => fromInput,
-    () => setRange(orderedRange({ from: inputDate(first.from()), to: inputDate(first.to()) })),
+    () => fromInputs,
   );
 
   rt.createEffect(

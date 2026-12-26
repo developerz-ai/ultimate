@@ -21,7 +21,7 @@ export interface GateSources {
   readonly scripts: Readonly<Record<string, string>>;
   /** The app's directory, from the repository's root: `.` for the root itself. */
   readonly app: string;
-  /** Text of a local action (`./.github/actions/setup`), or undefined when there is none. */
+  /** What a local action (`./.github/actions/setup`) runs, or undefined when there is none. */
   readonly action: (uses: string) => string | undefined;
 }
 
@@ -31,8 +31,22 @@ const fields = (value: unknown): Fields =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Fields) : {};
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
-/** Shell text as commands: continued lines joined, comments out. */
-const shell = (run: string): string => run.replace(/\\\r?\n/g, ' ').replace(/(^|\s)#[^\n]*/g, '$1');
+/** The steps of a composite action as one shell text; empty for an action of any other kind. */
+export const actionRuns = (action: unknown): string => {
+  const { steps } = fields(fields(action)['runs']);
+  return (Array.isArray(steps) ? steps : []).map((step) => text(fields(step)['run'])).join('\n');
+};
+
+/** What a line prints is no command, unless a command in it writes that. */
+const PRINTS =
+  /(^|[\n;&|({]|\b(?:then|do|else)\s)\s*(?:echo|printf)\s(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\n;&|'"])*/g;
+
+/** Shell text as commands: continued lines joined, comments and printed text out. */
+const shell = (run: string): string =>
+  run
+    .replace(/\\\r?\n/g, ' ')
+    .replace(/(^|\s)#[^\n]*/g, '$1')
+    .replace(PRINTS, (all, head: string) => (/\$\(|`/.test(all) ? all : head));
 
 /** `x verify`, however the binary is reached, and what it is handed up to the next command. */
 const GATE = /(?:^|[\s;&|("'/])(?:x|@ultimat3\/cli)\s+(?:--\s+)?verify(?![\w-])([^\n;&|]*)/g;
@@ -65,13 +79,43 @@ function comparesContract(args: string, job: Fields): boolean {
   return typeof matrix !== 'object' || JSON.stringify(job).includes('contract-diff');
 }
 
-/** A `git fetch`, a pull, or the base named by hand: all this can ask of a shell line. */
+/**
+ * A `git fetch`, a pull, or the base named by hand. The two words may stand apart: `x new`'s own
+ * step calls git through a function of its own (`authed fetch`).
+ */
 const FETCHES = /(?:^|\s)(?:fetch|pull)(?=\s|$)|\bupdate-ref\s/;
-const fetches = (step: Fields, sources: GateSources): boolean => {
-  const uses = text(step['uses']);
-  const run = uses.startsWith('./') ? sources.action(uses) : text(step['run']);
-  return run !== undefined && /\bgit\b/.test(run) && FETCHES.test(shell(run));
+const fetching = (run: string): boolean => /\bgit\b/.test(run) && FETCHES.test(run);
+/** A line that names a folder of its own, which may be any. */
+const MOVES = /(?:^|[\s;&|(])cd\s|\s-C\s|--git-dir\b|\bGIT_DIR=/;
+
+/** Where `at` is inside the folder `root`, both from the workspace; undefined when it is not. */
+const inside = (root: string, at: string): string | undefined => {
+  const path = posix.relative(root, at);
+  return path === '..' || path.startsWith('../') ? undefined : path || '.';
 };
+
+/** Whether `step`, run in `at`, fetches in the checkout at `root`. In doubt it does. */
+function fetches(step: Fields, at: string, root: string, sources: GateSources): boolean {
+  const uses = text(step['uses']);
+  if (uses.startsWith('./')) return fetching(shell(sources.action(uses) ?? ''));
+  const run = shell(text(step['run']));
+  if (!fetching(run)) return false;
+  return at.includes('$') || inside(root, at) !== undefined || MOVES.test(run);
+}
+
+const VALUE = 'matrix\\.[\\w.-]+';
+const WORD = "'[a-z_][^']*'";
+/** What is false without a matrix, whose every value is then empty. */
+const FALSE = new RegExp(
+  `^(?:${VALUE}|(?:contains|startsWith|endsWith)\\(\\s*${VALUE}\\s*,\\s*${WORD}\\s*\\)|${VALUE}\\s*==\\s*${WORD})$`,
+  'i',
+);
+/** Whether an `if:` cannot hold in a job without a matrix: each way through it needs a value. */
+const needsMatrix = (condition: string): boolean =>
+  condition
+    .replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1')
+    .split('||')
+    .every((way) => way.split('&&').some((term) => FALSE.test(term.trim())));
 
 const directory = (holder: Fields): unknown =>
   fields(fields(holder['defaults'])['run'])['working-directory'];
@@ -97,28 +141,39 @@ export function shallowGateJobs(
   return Object.entries(fields(file['jobs'])).flatMap(([name, value]) => {
     const job = fields(value);
     const steps = (Array.isArray(job['steps']) ? job['steps'] : []).map(fields);
-    const gate = steps.findIndex((step) => {
-      const at = step['working-directory'] ?? directory(job) ?? directory(file) ?? '.';
+    const at = (step: Fields): string =>
+      text(step['working-directory'] ?? directory(job) ?? directory(file)) || '.';
+    const path = (checkout: Fields): string => text(fields(checkout['with'])['path']) || '.';
+    /** The checkout a step stands in: the last one above it, of this repository, that holds it. */
+    const under = (step: Fields, index: number): number =>
+      steps.findLastIndex(
+        (one, above) =>
+          above < index &&
+          text(one['uses']).startsWith('actions/checkout@') &&
+          fields(one['with'])['repository'] === undefined &&
+          inside(path(one), at(step)) !== undefined,
+      );
+    const gate = steps.findIndex((step, index) => {
+      const own = steps[under(step, index)];
       return (
-        posix.normalize(text(at)).replace(/\/$/, '') === sources.app &&
+        own !== undefined &&
+        inside(path(own), at(step)) === sources.app &&
         gateRuns(text(step['run']), sources.scripts).some((args) => comparesContract(args, job))
       );
     });
-    const before = steps.slice(0, gate + 1);
-    const checkout = before.findLast(
-      (step) =>
-        text(step['uses']).startsWith('actions/checkout@') &&
-        fields(step['with'])['repository'] === undefined,
-    );
+    const from = under(steps[gate] ?? {}, gate);
+    const checkout = steps[from];
     if (gate === -1 || checkout === undefined) return [];
     const depth = depthOf(checkout);
     // Two commits hold the one before a push. A pull request's base has no name in any depth.
     if (depth === undefined || depth === 0 || (depth > 1 && !gatesPulls(file['on']))) return [];
-    const fetching = before.filter((step) => fetches(step, sources));
+    const brought = steps
+      .slice(from + 1, gate + 1)
+      .filter((step) => fetches(step, at(step), path(checkout), sources));
     const never = (step: Fields): boolean =>
-      /\bmatrix\./.test(text(step['if'])) && fields(job['strategy'])['matrix'] === undefined;
-    if (fetching.some((step) => !never(step))) return [];
+      fields(job['strategy'])['matrix'] === undefined && needsMatrix(text(step['if']));
+    if (brought.some((step) => !never(step))) return [];
     const kept = fields(checkout['with'])['persist-credentials'];
-    return [{ job: name, depth, credential: String(kept) === 'false', dead: fetching.length > 0 }];
+    return [{ job: name, depth, credential: String(kept) === 'false', dead: brought.length > 0 }];
   });
 }

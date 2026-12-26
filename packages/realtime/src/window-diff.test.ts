@@ -31,9 +31,9 @@ const random = (seed: number) => {
 const windowOf = (next: () => number): LiveRow[] =>
   [...'abcdefghij']
     .filter(() => next() < 0.6)
-    .map((id) => ({ id, likes: Math.floor(next() * 3), at: next() }))
+    .map((id) => ({ id, likes: Math.floor(next() * 3), at: next(), nick: next() < 0.5 }))
     .sort((left, right) => left.at - right.at)
-    .map(({ id, likes }) => row(id, likes));
+    .map(({ id, likes, nick }) => ({ ...row(id, likes), ...(nick ? { nick: `n-${id}` } : {}) }));
 
 describe('the patches between two reads of a window', () => {
   test('two equal reads have none', () => {
@@ -68,6 +68,32 @@ describe('the patches between two reads of a window', () => {
       ['update', 'c', 'org:c'],
       ['insert', 'd', 'org:d'],
     ]);
+  });
+
+  test('a row whose record key changed is another record: the old key goes, the new one comes', () => {
+    const rowKey = (one: LiveRow): string => `${String(one['org'])}:${one.id}`;
+    const [was, is] = [
+      { id: 'a', org: 'o1' },
+      { id: 'a', org: 'o2' },
+    ];
+    expect(diff([was, row('b')], [is, row('b')], { rowKey })).toEqual([
+      { op: 'delete', id: 'a', row: null, lsn, key: 'o1:a' },
+      { op: 'insert', id: 'a', row: is, lsn, index: 0, key: 'o2:a' },
+    ]);
+  });
+
+  test('a row that lost a column is sent whole in its place: an update has no word for that', () => {
+    const was = { id: 'a', likes: 1, nick: 'shown' };
+    const is = { id: 'a', likes: 2 };
+    const patches = diff([was, row('b')], [is, row('b')]);
+    expect(patches).toEqual([
+      { op: 'delete', id: 'a', row: null, lsn },
+      { op: 'insert', id: 'a', row: is, lsn, index: 0 },
+    ]);
+    expect(applyPatches([was, row('b')], patches)).toEqual([is, row('b')]);
+    // One it gained, or that holds nothing now, an update does say.
+    expect(said(diff([is], [was]))).toEqual([['update', 'a', 0]]);
+    expect(said(diff([was], [{ ...was, nick: null }]))).toEqual([['update', 'a', 0]]);
   });
 
   test('folded onto the first read they are the second, whatever moved', () => {

@@ -5,7 +5,7 @@
 // matcher. A change touching no registered query costs one predicate check in total.
 
 import { type LiveQuery, match, type Patch } from '@ultimat3/query';
-import { tenantColumnOfTable, tenantIn } from './change-tenant';
+import { isKeyedByTenant, tenantColumnOfTable, tenantIn } from './change-tenant';
 import type { ChangeEvent } from './changefeed';
 import {
   changedColumns,
@@ -74,15 +74,36 @@ export function canAffect(shape: SubscriptionShape, change: ChangeEvent): boolea
   return true;
 }
 
+/** The rows' ids, made once per window as it stands: this is asked of every change to every tenant. */
+const idsOf = new WeakMap<readonly LiveRow[], ReadonlySet<string>>();
+
+function holds(rows: readonly LiveRow[], id: string): boolean {
+  let ids = idsOf.get(rows);
+  if (ids === undefined) {
+    ids = new Set(rows.map((row) => row.id));
+    idsOf.set(rows, ids);
+  }
+  return ids.has(id);
+}
+
 /**
- * `change` as the window's own tenant meets it: a row that went to another one is a row deleted
- * here, whatever it holds by now. Known only where the feed carries the row as it was.
+ * Whether an update took a row out of the window's tenant: it is another's now, or no tenant's.
+ * `perhaps` where the feed does not say whose it was and the window holds a row of that id. Under the
+ * default replica identity the old row is not in the stream, unless a column of the key changed: a table
+ * keyed by its tenant therefore says so of every move, and an update that does not is no move.
  */
-function asMetIn(orgId: string | null, change: ChangeEvent): ChangeEvent {
-  if (orgId === null || change.op !== 'update' || change.before === null) return change;
-  if (change.orgId === null || change.orgId === orgId) return change;
-  const was = tenantIn(tenantColumnOfTable(change.table), change.before);
-  return was === orgId ? { ...change, op: 'delete', after: null, orgId } : change;
+export function leftTenant(
+  { orgId, entities }: SubscriptionShape,
+  { table, op, orgId: now, before, after }: ChangeEvent,
+  rows: readonly LiveRow[],
+): boolean | 'perhaps' {
+  if (orgId === null || op !== 'update' || now === orgId || !entities.includes(table)) return false;
+  const column = tenantColumnOfTable(table);
+  if (column === null) return false;
+  if (before !== null && before[column] !== undefined) return tenantIn(column, before) === orgId;
+  if (isKeyedByTenant(table)) return false;
+  const held = [before, after].some((row) => row !== null && holds(rows, row.id));
+  return held && 'perhaps';
 }
 
 /** Pre-filter, then match. Returns `null` for "skip this subscription" — the common case. */
@@ -92,7 +113,12 @@ export function bridgeChange(
   told: ChangeEvent,
   rows: readonly LiveRow[],
 ): BridgeResult | null {
-  const change = asMetIn(shape.orgId, told);
+  const left = leftTenant(shape, told, rows);
+  if (left === 'perhaps') return { patches: [], refill: true, reread: true };
+  // Whatever the row holds by now, here it is a row deleted.
+  const change: ChangeEvent = left
+    ? { ...told, op: 'delete', after: null, orgId: shape.orgId }
+    : told;
   if (!canAffect(shape, change)) return null;
   const result = heldDeletesOnly(incremental.match(change, rows), rows);
   return result.patches.length === 0 && !result.refill ? null : result;
@@ -104,9 +130,7 @@ export function bridgeChange(
  * (`canAffect`): a window holds its own tenant's rows alone, so another tenant's ids never leave.
  */
 function heldDeletesOnly(result: BridgeResult, rows: readonly LiveRow[]): BridgeResult {
-  if (!result.patches.some((patch) => patch.op === 'delete')) return result;
-  const held = new Set(rows.map((row) => row.id));
-  const patches = result.patches.filter((patch) => patch.op !== 'delete' || held.has(patch.id));
+  const patches = result.patches.filter((patch) => patch.op !== 'delete' || holds(rows, patch.id));
   return patches.length === result.patches.length ? result : { ...result, patches };
 }
 

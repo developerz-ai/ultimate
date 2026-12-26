@@ -115,6 +115,23 @@ describe('unit · the ungeneratable rail', () => {
     expect((await checkUngeneratableMigrations(root))[0]?.code).toBe('X_MIGRATION_UNGENERATABLE');
   });
 
+  test('a comment under `-- down` reverses nothing, so the marker beside it counts no more', async () => {
+    const noted = `-- 0001_init\n${HANDWRITTEN}\n\n-- down\n-- the trigger stays\n`;
+    const root = await appWith({ '0001_init.sql': noted });
+    const write = (sql: string) => Bun.write(join(root, MIGRATIONS_DIR, '0001_init.sql'), sql);
+    // The line is not offered alone, and put there it clears nothing.
+    expect((await checkUngeneratableMigrations(root))[0]?.fix).toContain(
+      'the SQL that reverses it',
+    );
+    await write(underDown(noted, ungeneratableMarker(1)));
+    const [finding] = await checkUngeneratableMigrations(root);
+    expect(finding?.fix).toContain('the SQL that reverses it');
+    // What the fix does ask for, at the end of this very file.
+    const undo = 'drop trigger posts_audit on "posts";';
+    await write(`${noted}-- down\n${ungeneratableMarker(1)}\n${undo}\n`);
+    expect(await checkUngeneratableMigrations(root)).toEqual([]);
+  });
+
   test('the cause carries the count, so a rewrite reads differently from a typo', async () => {
     const root = await appWith({ '0001_init.sql': `-- 0001_init\n${ENUM}\n${HANDWRITTEN}\n` });
 

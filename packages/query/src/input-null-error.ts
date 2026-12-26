@@ -10,7 +10,7 @@ export class QueryInputNullItemError extends UltimateError {
       code: 'X_QUERY_INPUT_UNENCODABLE',
       // Short on purpose, as the pinned path's refusal is: this class rides the browser client.
       cause: `${key} holds null or undefined inside its list, which a query string cannot carry`,
-      fix: `${key}: t.array(t.string)   // in the read's input: no t.nullable() or t.optional() item`,
+      fix: `${key}.filter((item) => item != null)   // the list that is sent`,
     });
   }
 }

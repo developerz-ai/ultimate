@@ -1,12 +1,13 @@
 // The edit a read prints for a rule whose scope is missing is pasted as it is: whoever sees every
 // row by the rule must see every row by the scope, whether a role or a permission says so.
 
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { actorHas } from './grant-index';
-import { clearPermissions, definePermissions } from './permissions';
+import { definePermissions } from './permissions';
 import type { Policy } from './policy';
 import { allow, and, can, canActor, not, or } from './policy';
-import { clearRoles, defineRoles } from './roles';
+import { isolateRegistries } from './registry-fixture';
+import { defineRoles } from './roles';
 import { type PolicyScope, policyScope, scoped } from './scope';
 import { scopedFix } from './scope-fix';
 import { testActor } from './test-kit';
@@ -15,15 +16,10 @@ interface Post {
   readonly ownerId: string;
 }
 
+isolateRegistries();
 beforeEach(() => {
-  clearPermissions();
-  clearRoles();
   definePermissions(['post:read', 'post:admin', 'post:audit', 'org:open'] as const);
   defineRoles({ admin: { grants: ['post:admin', 'post:read'] } });
-});
-afterAll(() => {
-  clearPermissions();
-  clearRoles();
 });
 
 const own = (): Policy<unknown, Post> =>
@@ -66,6 +62,29 @@ describe('the printed scope', () => {
     expect(scope(byPermission)).toMatchObject(NARROWED);
     const both = testActor('b', { permissions: ['org:open', 'post:admin'] }).actor;
     expect(scope(both)).toEqual([]);
+  });
+
+  test('is every row for whoever a clause scoped to every row admits', () => {
+    const every = () => [];
+    const scope = pasted(or(own(), scoped(can<unknown, Post>('post:admin'), every)));
+    for (const actor of [byPermission, byRole]) expect(scope(actor)).toEqual([]);
+    for (const actor of [reader, null]) expect(scope(actor)).toMatchObject(NARROWED);
+  });
+
+  test('and for nobody a clause’s own scope narrows: that is not for this edit to undo', () => {
+    const narrowed = (rule: Policy<unknown, Post>) =>
+      scoped(rule, (actor) => [{ column: 'ownerId', op: 'eq', value: actor?.id }]);
+    const admin = () => can<unknown, Post>('post:admin');
+    for (const rule of [or(own(), narrowed(admin())), or(own(), narrowed(or(own(), admin())))]) {
+      expect(scopedFix(rule)).toContain("actorHas(actor, '<permission>')");
+    }
+  });
+
+  test('nor for one whose scope cannot be asked with nobody in hand: that line is printed in a read', () => {
+    const asks = scoped(can<unknown, Post>('post:admin'), (...of) => [
+      { column: 'ownerId', op: 'eq', value: (of[0] as { id: string }).id },
+    ]);
+    expect(scopedFix(or(own(), asks))).toContain("actorHas(actor, '<permission>')");
   });
 
   test.each([

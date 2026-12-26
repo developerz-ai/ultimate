@@ -62,7 +62,7 @@ async function shell(env: Record<string, string>, script: string, limitMs: numbe
   }
 }
 
-const holdsIn = (dir: string): string[] => readdirSync(join(dir, 'short', 'holds'));
+const holdsIn = (dir: string): string[] => readdirSync(join(dir, 'holds'));
 
 /** Until none of them runs. The test's own deadline is the bound. */
 async function gone(all: readonly number[]): Promise<void> {
@@ -103,6 +103,33 @@ describe.skipIf(NO_FLOCK)('a short run', () => {
     expect(run.printed).toHaveLength(3);
     // Ended before the caller was answered, and so before the place was given back.
     expect(run.printed.map(Number).filter(isProcessRunning)).toEqual([]);
+  }, 30_000);
+
+  test.each([
+    ['in its group', 'sleep 60 & echo $!; exit 3'],
+    // `bun` gives it a session of its own: only the run's environment finds it.
+    [
+      'in a session of its own',
+      `bun -e 'console.log(Bun.spawn(["sleep","60"],{detached:true,stdio:["ignore","ignore","ignore"]}).pid); process.exit(3)'`,
+    ],
+  ])(
+    'what the command leaves running %s is stopped before its place is given back',
+    async (_where, script) => {
+      const { dir, env } = ledger();
+      const run = await shell(env, script, 60_000);
+      // The command's own answer: it kept the limit, and what it left is no reason to refuse it.
+      expect(run).toMatchObject({ code: 3, stopped: false });
+      expect(run.printed.map(Number).filter(isProcessRunning)).toEqual([]);
+      expect(holdsIn(dir)).toEqual([]);
+    },
+    30_000,
+  );
+
+  test('what is about to end by itself may: a pipe’s last lines are written', async () => {
+    const { env } = ledger();
+    // The reader of a process substitution, as a shell leaves it behind.
+    const run = await shell(env, '{ trap "exit" TERM; sleep 0.2; echo last; } & exit 0', 60_000);
+    expect(run).toMatchObject({ code: 0, stopped: false, printed: ['last'] });
   }, 30_000);
 
   test('the wall clock neither ends a run nor extends one', async () => {

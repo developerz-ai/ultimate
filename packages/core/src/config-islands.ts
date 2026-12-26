@@ -35,7 +35,7 @@ export interface IslandsConfig {
   readonly vendorSolid: boolean;
   /** Set when no layer said `vendorSolid`: the build decides per route. Never written by an app. */
   readonly vendorSolidAuto?: true;
-  /** `defineConfig` always sets it. Optional, or every value of this type written before it breaks. */
+  /** Absent when no layer said, which is 0: set here, it would read as a later layer's own 0. */
   readonly minChunkSize?: number;
 }
 
@@ -65,7 +65,7 @@ interface IslandsLayer {
 export function mergeIslands(layers: readonly IslandsLayer[]): IslandsSection {
   let sharedChunks = false;
   let vendorSolid: boolean | undefined;
-  let minChunkSize = 0;
+  let minChunkSize: number | undefined;
   for (const layer of layers) {
     const said = layer.islands?.sharedChunks;
     if (said !== undefined) sharedChunks = said;
@@ -75,10 +75,12 @@ export function mergeIslands(layers: readonly IslandsLayer[]): IslandsSection {
     if (size !== undefined) minChunkSize = size;
   }
   return {
-    islands:
-      vendorSolid === undefined
-        ? { sharedChunks, vendorSolid: false, vendorSolidAuto: true, minChunkSize }
-        : { sharedChunks, vendorSolid, minChunkSize },
+    islands: {
+      sharedChunks,
+      vendorSolid: vendorSolid ?? false,
+      ...(vendorSolid === undefined ? { vendorSolidAuto: true } : {}),
+      ...(minChunkSize === undefined ? {} : { minChunkSize }),
+    },
   };
 }
 
@@ -91,6 +93,7 @@ export function islandsIssues(config: IslandsSection, issues: string[]): void {
       issues.push(`islands.${key} must be true or false, not ${describeValue(said)}`);
     }
   }
-  const size = countIssue('islands.minChunkSize', config.islands.minChunkSize, 0);
-  if (size !== undefined) issues.push(size);
+  const size: unknown = config.islands.minChunkSize;
+  const issue = size === undefined ? undefined : countIssue('islands.minChunkSize', size, 0);
+  if (issue !== undefined) issues.push(issue);
 }

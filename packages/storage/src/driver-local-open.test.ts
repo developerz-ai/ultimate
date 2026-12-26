@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory API and no recursive remove; the local disk needs a real root.
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 // why: Bun exposes no `tmpdir()`; `node:os` is the only way to ask the platform for it.
 import { tmpdir } from 'node:os';
 import type { StorageDriver } from './driver';
@@ -23,6 +23,49 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
+});
+
+describe('an unpinned local read', () => {
+  // Three chunks and a bit: every boundary of the pull loop, and the end nobody was told.
+  const big = Uint8Array.from({ length: 3 * 256 * 1024 + 17 }, (_, at) => at % 251);
+  const read = async (body: ReadableStream<Uint8Array>) =>
+    Buffer.from(await new Response(body).arrayBuffer());
+
+  test('streams the whole object, any window of it, and an empty one', async () => {
+    await disk.put(KEY, big);
+    expect((await read(await disk.stream(KEY))).equals(big)).toBe(true);
+    const chunk = 256 * 1024;
+    for (const [first, last] of [
+      [0, 0],
+      [chunk - 1, chunk],
+      [10, 2 * chunk + 3],
+      [big.length - 1, big.length - 1],
+    ] as const) {
+      const part = await read(await disk.streamRange(KEY, [first, last]));
+      expect(part.equals(big.subarray(first, last + 1))).toBe(true);
+    }
+    await disk.put(KEY, new Uint8Array());
+    expect(await read(await disk.stream(KEY))).toHaveLength(0);
+  });
+
+  const LINUX = process.platform === 'linux';
+  test.skipIf(!LINUX)(
+    'a stream nobody reads holds no file open, and a cancelled one lets go',
+    async () => {
+      await disk.put(KEY, big);
+      const open = async (): Promise<number> =>
+        (await readdir('/proc/self/fd', { encoding: 'utf8' })).length;
+      const before = await open();
+      const unread = await Promise.all(Array.from({ length: 20 }, () => disk.stream(KEY)));
+      expect(await open()).toBeLessThan(before + 20);
+      for (const body of unread) {
+        const reader = body.getReader();
+        await reader.read();
+        await reader.cancel();
+      }
+      expect(await open()).toBeLessThan(before + 20);
+    },
+  );
 });
 
 describe('a pinned local read', () => {

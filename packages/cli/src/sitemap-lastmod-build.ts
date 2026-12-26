@@ -87,9 +87,12 @@ export async function writeLastmodRecord(root: string, git: Git): Promise<Record
         const source = Bun.file(join(root, file));
         // A mounted page names no file of the app's.
         if (!(await source.exists())) return;
+        // Before the date is asked for: a page committed in between then has none in the image, whose
+        // bytes are others, where the older date with the newer bytes would have been taken.
+        const revision = revisionOf(await source.bytes());
         const lastmod = isoOf((await git(gitDateArgs(file))) ?? '');
         if (lastmod === undefined) undated.push(file);
-        else pages.push({ file, lastmod, revision: revisionOf(await source.bytes()) });
+        else pages.push({ file, lastmod, revision });
       }),
     );
   }

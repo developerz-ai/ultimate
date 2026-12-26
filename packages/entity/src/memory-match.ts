@@ -23,7 +23,7 @@ import { isNullish as isNull } from './is-null';
 import { holdsJsonNull } from './json-null';
 import { sameJson } from './json-operand';
 import { likeMatches } from './like';
-import { inListOf } from './memory-in-list';
+import { inListOf, type PassLists } from './memory-in-list';
 import { DECIMAL_TEXT, numericOrder } from './numeric-compare';
 import { operatorUnknown } from './operator';
 import { orMembers, predicateNodeInvalid } from './predicate-node';
@@ -175,6 +175,25 @@ export const matchesPredicate = <Row>(
   entity: EntityCore<Row>,
   row: unknown,
   asked: Predicate,
+): boolean => judged(entity, row, asked, undefined);
+
+/**
+ * Every predicate of `where`, asked of the rows of one synchronous pass: what a read filters with.
+ * An `in` list is read once for the pass. Build it where the pass begins, never keep it past one.
+ */
+export const rowMatcher = <Row>(
+  entity: EntityCore<Row>,
+  where: readonly Predicate[],
+): ((row: unknown) => boolean) => {
+  const pass: PassLists = new Map();
+  return (row) => where.every((predicate) => judged(entity, row, predicate, pass));
+};
+
+const judged = <Row>(
+  entity: EntityCore<Row>,
+  row: unknown,
+  asked: Predicate,
+  pass: PassLists | undefined,
 ): boolean => {
   // BEFORE anything is read off the row. A full-text match has no in-memory meaning — see
   // `searchInMemory` — and `valueAt(row, '$search')` would answer `undefined`, which every
@@ -182,10 +201,10 @@ export const matchesPredicate = <Row>(
   if (asked.op === 'matches') throw searchInMemory(entity.$name);
   // A group holds when any member does; no member is no row, as Postgres' `1 = 0` answers.
   if (asked.op === 'or') {
-    return orMembers(asked).some((member) => matchesPredicate(entity, row, member));
+    return orMembers(asked).some((member) => judged(entity, row, member, pass));
   }
   if (asked.op === 'and') {
-    return orMembers(asked).every((member) => matchesPredicate(entity, row, member));
+    return orMembers(asked).every((member) => judged(entity, row, member, pass));
   }
   // A hop needs the target's rows, which one row does not carry: the memory driver resolves it to
   // an `in` list first (`memory-via.ts`), and a store held in process cannot answer one at all.
@@ -224,9 +243,8 @@ export const matchesPredicate = <Row>(
   // inside the list is asked as `is null` beside the list there, for the same reason. The list is
   // read once and not once per row (`memory-in-list.ts`), its refusals included.
   if (asked.op === 'in' && Array.isArray(asked.value)) {
-    const list = inListOf(entity, asked, asked.value, { kind, elementKind }, () =>
-      listOf(operandFor(entity, asked).value),
-    );
+    const operands = () => listOf(operandFor(entity, asked).value);
+    const list = inListOf(entity, asked, asked.value, { kind, elementKind }, operands, pass);
     return list.holds({ value: actual, isNull: rowIsNull }, equals);
   }
   // The operand in the one form `pg-sql.ts` binds too, or the refusal it raises

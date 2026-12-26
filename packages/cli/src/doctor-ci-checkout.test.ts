@@ -135,6 +135,11 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
       ['- run: |', '    # git fetch origin main', '    bunx x verify'],
       {},
     ],
+    [
+      'a line that prints a fetch',
+      ["- run: echo 'git fetch origin main'; printf '%s' \"git pull\"", '- run: bunx x verify'],
+      {},
+    ],
   ])('%s', async (_name, gate, scripts) => {
     await app(tree.path, scripts);
     expect(await asked(workflow(['- uses: actions/checkout@v5', ...gate]))).toHaveLength(1);
@@ -151,6 +156,54 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
     expect(warning?.cause).toContain('no matrix');
     const matrix = `    strategy:\n      matrix: ${expression('fromJSON(inputs.parts)')}\n`;
     expect(await asked(workflow(steps, 'push', matrix))).toEqual([]);
+  });
+
+  test('a condition is dead only where every way through it needs a matrix value', async () => {
+    const under = (condition: string): Promise<readonly Finding[]> =>
+      asked(
+        workflow([
+          '- uses: actions/checkout@v5',
+          `- if: ${condition}`,
+          '  run: git fetch --unshallow origin main',
+          '- run: bun run verify',
+        ]),
+      );
+    const only = "contains(matrix.only, 'contract-diff')";
+    for (const dead of [
+      'matrix.fetch',
+      "matrix.part == 'gate'",
+      expression(`!cancelled() && ${only}`),
+      `${only} || matrix.fetch`,
+    ]) {
+      expect((await under(dead))[0]?.cause).toContain('no matrix');
+    }
+    // No matrix makes each of these true, or leaves it to the run.
+    for (const live of [
+      `github.event_name == 'push' || ${only}`,
+      "matrix.part != 'lint'",
+      expression('!matrix.skip'),
+      "matrix.part == ''",
+    ]) {
+      expect(await under(live)).toEqual([]);
+    }
+  });
+
+  test('a fetch counts in the checkout the gate runs in, and nowhere else', async () => {
+    const own = ['- uses: actions/checkout@v5', '  with: { path: app }'];
+    const gate = ['- working-directory: app', '  run: bun run verify'];
+    const fetched = '- run: git fetch origin main';
+    // Above the checkout, and beside it.
+    const above = [STEPS[0] ?? '', fetched, ...own, ...gate];
+    const beside = [STEPS[0] ?? '', ...own, fetched, ...gate];
+    for (const steps of [above, beside]) {
+      expect((await asked(workflow(steps)))[0]?.cause).toContain('checks out one commit');
+    }
+    const inside = [...own, '- working-directory: app', '  run: git fetch origin main', ...gate];
+    expect(await asked(workflow(inside))).toEqual([]);
+    // Where the line itself says another folder, it may be the one.
+    for (const run of ['git -C app fetch origin main', 'cd app && git fetch origin main']) {
+      expect(await asked(workflow([...own, `- run: ${run}`, ...gate]))).toEqual([]);
+    }
   });
 
   test('two commits serve a push and not a pull request, which has no base branch by name', async () => {
@@ -233,6 +286,15 @@ describe('x doctor · a workflow with nothing to say about', () => {
         '- run: bun run verify',
       ],
     ],
+    ['a line that prints the gate', ['- uses: actions/checkout@v5', "- run: echo 'bunx x verify'"]],
+    [
+      'a fetch behind options and another command',
+      [
+        '- uses: actions/checkout@v5',
+        '- run: timeout 60 git -c protocol.version=2 -C . fetch origin main',
+        '- run: bun run verify',
+      ],
+    ],
   ])('%s', async (_name, steps) => {
     expect(await asked(workflow(steps))).toEqual([]);
   });
@@ -274,34 +336,44 @@ const built = (...urls: readonly string[]) =>
 describe.skipIf(process.platform === 'win32')(
   'x doctor · its line, run as a runner runs it',
   () => {
-    /** A repository, and what `actions/checkout` leaves of one ref of it at depth 1. */
-    const checkout = async (ref: string, as: string): Promise<string> => {
+    /**
+     * A repository, and what `actions/checkout` leaves of one ref of it at depth 1. `pushed` is a
+     * push of two commits with the break in the first, and the event file GitHub leaves of it.
+     */
+    const checkout = async (ref: string, as: string, pushed: boolean) => {
       const origin = join(tree.path, 'origin');
       await git(tree.path, 'init', '-q', '-b', 'trunk', origin);
-      const commit = async (...urls: readonly string[]) => {
+      const commit = async (message: string, ...urls: readonly string[]): Promise<string> => {
         await writeAppManifest(origin, built(...urls));
+        await Bun.write(join(origin, 'message.txt'), message);
         await git(origin, 'add', '-A');
-        await git(origin, '-c', 'commit.gpgsign=false', 'commit', '-qm', 'work');
+        await git(origin, '-c', 'commit.gpgsign=false', 'commit', '-qm', message);
+        return (await git(origin, 'rev-parse', 'HEAD')).trim();
       };
-      await commit('/posts', '/about');
+      const start = await commit('published', '/posts', '/about');
       if (ref !== 'trunk') await git(origin, 'checkout', '-qb', ref);
-      await commit('/posts');
+      await commit('the break', '/posts');
+      const event = join(tree.path, 'event.json');
+      if (pushed) {
+        await commit('a readme', '/posts');
+        await Bun.write(event, JSON.stringify({ ref: `refs/heads/${ref}`, before: start }));
+      }
       const dir = join(tree.path, 'runner');
       await git(tree.path, 'init', '-q', dir);
       await git(dir, 'remote', 'add', 'origin', `file://${origin}`);
       await git(dir, 'fetch', '-q', '--no-tags', '--depth=1', 'origin', `+refs/heads/${ref}:${as}`);
       await git(dir, 'checkout', '-q', '--detach', as);
-      return dir;
+      return { dir, env: pushed ? { GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: event } : {} };
     };
 
     test.each([
-      ['a push, line alone', 'trunk', 'refs/remotes/origin/trunk', workflow(), {}],
+      ['a push, line alone', 'trunk', 'refs/remotes/origin/trunk', workflow(), undefined],
       [
         'a push, with the job token',
         'trunk',
         'refs/remotes/origin/trunk',
         scaffolded.replace(CONTRACT_BASE_STEP, ''),
-        {},
+        undefined,
       ],
       [
         'a pull request',
@@ -310,12 +382,12 @@ describe.skipIf(process.platform === 'win32')(
         workflow(STEPS, 'pull_request'),
         { GITHUB_BASE_REF: 'trunk' },
       ],
-    ])('%s: the break is seen after it', async (_name, ref, as, text, event) => {
+    ])('%s: the break is seen after it', async (_name, ref, as, text, pull) => {
       const [step] = Bun.YAML.parse(stepOf(await asked(text))) as [
         { readonly run: string; readonly env?: Readonly<Record<string, string>> },
       ];
-      const dir = await checkout(ref, as);
-      const env = { CI: 'true', ...event };
+      const { dir, env: event } = await checkout(ref, as, pull === undefined);
+      const env = { CI: 'true', ...event, ...pull };
       const before = await contractDiffOutcome(dir, exec, built('/posts'), env);
       expect(before.findings[0]?.cause).toStartWith('not judged, nothing was compared');
       const ran = await exec(['bash', '-eo', 'pipefail', '-c', step.run], {

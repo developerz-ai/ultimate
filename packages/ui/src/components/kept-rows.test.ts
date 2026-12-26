@@ -16,6 +16,62 @@ interface Option {
   readonly label: string;
 }
 
+test('three rows are three nodes, also when a key looks like the name made up for a twin', () => {
+  solid.createRoot((dispose) => {
+    const rows = keptRows(
+      runtimeOf(solid),
+      (option: Option) => option.value,
+      (option, key) => ({ key, label: () => option().label }),
+    );
+    // Every spelling a second or a third `a` was, or might be, told apart by.
+    for (const other of ['a\u00001', 'a\u00002', 'a\u00003']) {
+      for (const values of [
+        ['a', other, 'a'],
+        ['a', 'a', other],
+        [other, 'a', 'a'],
+      ]) {
+        const nodes = rows(values.map((value, at) => ({ value, label: String(at) })));
+        solid.flush();
+        expect(new Set(nodes).size).toBe(3);
+        expect(nodes.map((node) => node.label())).toEqual(['0', '1', '2']);
+        // And each is built with the key it was given.
+        expect(nodes.map((node) => node.key)).toEqual(values);
+      }
+    }
+    dispose();
+  });
+});
+
+test('a row put in above leaves the twins their nodes; one twin less disposes one', () => {
+  solid.createRoot((dispose) => {
+    const gone: string[] = [];
+    const rows = keptRows(
+      runtimeOf(solid),
+      (option: Option) => option.value,
+      (option) => {
+        const { label } = option();
+        solid.onCleanup(() => gone.push(label));
+        return { label };
+      },
+    );
+    const [one, two] = rows([
+      { value: 'a', label: 'one' },
+      { value: 'a', label: 'two' },
+    ]);
+    const moved = rows([
+      { value: 'b', label: 'new' },
+      { value: 'a', label: 'one' },
+      { value: 'a', label: 'two' },
+    ]);
+    solid.flush();
+    expect([moved[1] === one, moved[2] === two, gone]).toEqual([true, true, []]);
+    rows([{ value: 'a', label: 'one' }]);
+    solid.flush();
+    expect(gone.sort()).toEqual(['new', 'two']);
+    dispose();
+  });
+});
+
 test('a twin has a node of its own, and each keeps its node while both are listed', () => {
   solid.createRoot((dispose) => {
     const rows = keptRows(

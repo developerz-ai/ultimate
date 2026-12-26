@@ -235,6 +235,12 @@ grant create on schema public to <migrator>;
 revoke create on schema public from public;
 ```
 
+A right given by name outlives both, the migration's revoke and this one: it may be another tool's. An
+app role that has one, or is in a role that has one, loses it by a revoke of its own, from each holder:
+`revoke create on schema public from <app>, <group>;`. `x doctor` prints that line with every holder in it.
+Then ask as the app role, with its own `DATABASE_URL`:
+`psql "$DATABASE_URL" -c "select has_schema_privilege('public', 'CREATE')"` has to answer `f`.
+
 That same migration stops before its first change, `X_DB_ROW_SECURITY_BYPASSED`, when a serving role owns
 a table, a function or anything else there. **Another tool's role is a serving one when it may `insert`
 into a table under a policy or an `x_*` one**, by its own grant or through a role it is in:

@@ -1,7 +1,7 @@
 // `partitions()`: the maintenance every `entity({ partitionBy })` needs — partitions created ahead,
 // expired ones dropped — as a FACTORY over `job()` plus a `.schedule` `task()` (default daily), never
-// a ninth primitive. The work is `@ultimat3/db`'s `maintainPartitions`, judged at THIS job's clock; for
-// a worker that owns nothing (`database.rowSecurity`) the database's own function does the DDL.
+// a ninth primitive. The work is `@ultimat3/db`'s `maintainPartitions`, judged at THIS job's clock.
+// A worker that owns nothing (`database.rowSecurity`) asks the database's function: its clock decides.
 
 import type { Clock } from '@ultimat3/core';
 import { assert, liveClock } from '@ultimat3/core';
@@ -29,7 +29,11 @@ export interface PartitionsDefinition {
   readonly cron?: string;
   /** Default `'UTC'`: partition bounds are UTC, so the schedule is too. */
   readonly tz?: string;
-  /** The instant partitions are judged at — the framework clock, so a test can move it. */
+  /**
+   * The instant partitions are judged at — the framework clock, so a test can move it. That holds for
+   * the table's owner. For any other role the database creates by its own `now()` and retires by the
+   * earlier of the two: a clock moved ahead changes nothing, one moved back keeps partitions longer.
+   */
   readonly clock?: Clock;
   readonly queue?: string;
   readonly retry?: RetryPolicy;

@@ -4,7 +4,7 @@
 
 import type { EntityCore } from './entity';
 import { isNullish as isNull } from './is-null';
-import { jsonOperandKeys } from './json-operand';
+import { jsonOperandKey } from './json-operand';
 import type { Predicate } from './tenancy';
 import { type KeyedColumn, valueKey } from './value-key';
 
@@ -21,11 +21,10 @@ const fileList = (column: KeyedColumn, list: readonly unknown[]): InList => {
   const keys = new Set<string>();
   const others: unknown[] = [];
   for (const each of present) {
-    // A `json()` operand may ask for two values (`json-operand.ts`), any other for one.
-    for (const key of column.kind === 'jsonb' ? jsonOperandKeys(each) : [valueKey(column, each)]) {
-      if (key === undefined) others.push(each);
-      else keys.add(key);
-    }
+    // A `json()` operand is not read as a row's value is: text spells a value (`json-operand.ts`).
+    const key = column.kind === 'jsonb' ? jsonOperandKey(each) : valueKey(column, each);
+    if (key === undefined) others.push(each);
+    else keys.add(key);
   }
   const namesNull = present.length < list.length;
   return {
@@ -38,6 +37,12 @@ const fileList = (column: KeyedColumn, list: readonly unknown[]): InList => {
   };
 };
 
+/**
+ * The lists of ONE pass over rows, by the predicate asked. The pass is synchronous, so no list
+ * changes under it, and a row costs one lookup however long the list is.
+ */
+export type PassLists = Map<Predicate, InList>;
+
 interface Filed {
   readonly entity: unknown;
   /** The list as it was filed, to tell whether the caller has changed it since. */
@@ -45,7 +50,10 @@ interface Filed {
   readonly list: InList;
 }
 
-/** By the predicate asked: a scan asks the same one of every row, and ends within its own tick. */
+/**
+ * For a caller who judges row by row with no pass to name (`matchesPredicate`): by the predicate
+ * asked, within one tick, and compared with the caller's list each time, since it may change.
+ */
 const filed = new WeakMap<Predicate, Filed>();
 
 const sameItems = (left: readonly unknown[], right: readonly unknown[]): boolean => {
@@ -55,7 +63,7 @@ const sameItems = (left: readonly unknown[], right: readonly unknown[]): boolean
 };
 
 /**
- * The list of `asked`, filed by the first row of a scan and reused by the rest of it. `operands`
+ * The list of `asked`, filed by the first row of a pass and reused by the rest of it. `operands`
  * answers the list as the drivers read it (`operandFor`) and is asked only when it is filed.
  */
 export const inListOf = <Row>(
@@ -64,7 +72,13 @@ export const inListOf = <Row>(
   given: readonly unknown[],
   column: KeyedColumn,
   operands: () => readonly unknown[],
+  pass: PassLists | undefined,
 ): InList => {
+  if (pass !== undefined) {
+    const read = pass.get(asked) ?? fileList(column, operands());
+    pass.set(asked, read);
+    return read;
+  }
   const known = filed.get(asked);
   if (known !== undefined && known.entity === entity && sameItems(known.from, given)) {
     return known.list;

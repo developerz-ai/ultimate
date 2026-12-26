@@ -167,8 +167,12 @@ export function swHarness() {
   let maxInFlight = 0;
   let slow = false;
   let offline = false;
-  /** The worker's clock, which a test moves. It never moves by itself. */
+  /** The worker's clock, which a test moves. It never moves by itself, and neither do its timers. */
   let now = Date.UTC(2026, 11, 24, 10);
+  let timers: { readonly at: number; readonly run: () => void }[] = [];
+  const setTimer = (run: () => void, ms: number): void => {
+    timers.push({ at: now + ms, run });
+  };
   let respond: Answer | undefined;
   const fetcher = async (request: Request | string): Promise<Response> => {
     // A worker resolves a bare string against its own scope, so the stub must too — otherwise an
@@ -249,19 +253,24 @@ export function swHarness() {
     },
     advance: (ms: number): void => {
       now += ms;
+      const due = timers.filter((timer) => timer.at <= now);
+      timers = timers.filter((timer) => timer.at > now);
+      for (const timer of due) timer.run();
     },
     answerWith: (fn: Answer): void => {
       respond = fn;
     },
     load(source: string): void {
-      const factory = new Function('self', 'caches', 'fetch', 'Request', 'Date', source) as (
+      const names = ['self', 'caches', 'fetch', 'Request', 'Date', 'setTimeout'];
+      const factory = new Function(...names, source) as (
         scope: typeof self,
         storage: typeof cacheStorage,
         fetcher: (request: Request | string) => Promise<Response>,
         request: typeof SwRequest,
         date: { now(): number },
+        timer: typeof setTimer,
       ) => void;
-      factory(self, cacheStorage, fetcher, SwRequest, { now: () => now });
+      factory(self, cacheStorage, fetcher, SwRequest, { now: () => now }, setTimer);
     },
     openWindows(...urls: string[]): void {
       windows.push(...urls);

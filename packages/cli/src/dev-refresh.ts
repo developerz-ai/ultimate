@@ -95,7 +95,10 @@ export function devRefresh(input: {
   const tell = (what: Uint8Array): void => {
     for (const tab of tabs) tab.enqueue(what);
   };
-  const beat = setInterval(() => tell(frame('beat', '')), REFRESH_BEAT_MS);
+  /** Room for one: a tab that has not read the last thing it was sent would queue these for good. */
+  const beat = setInterval(() => {
+    for (const tab of tabs) if ((tab.desiredSize ?? 0) > 0) tab.enqueue(frame('beat', ''));
+  }, REFRESH_BEAT_MS);
   beat.unref();
 
   const close = (): void => {

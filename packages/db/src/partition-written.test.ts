@@ -18,7 +18,9 @@ import { partitionSetupIn, sameSetup } from './partition-written';
 import { pgliteClient } from './pglite';
 import { APP_ROLE, assumeRole, ensureRowSecurityRoles, MIGRATOR_ROLE } from './row-security-roles';
 import { sidecarHash, snapshotChange, snapshotStates } from './snapshot-change';
+import { raw } from './sql';
 import { statementsOf } from './statement-split';
+import { ungeneratableStatements } from './ungeneratable';
 
 const PGLITE_BOOT_MS = 60_000;
 const SHIPPED = join(
@@ -126,9 +128,45 @@ describe('partitionSetupIn', () => {
     const own = 'CREATE FUNCTION public.ultimate_partitions(parent text) returns int as $$ $$';
     expect(partitionSetupIn([{ up: first.up }, { up: `-- mine\n${own};` }])).toEqual([`${own};`]);
     expect(partitionSetupIn([{ up: own }, { up: first.up }])).toHaveLength(2);
+    // Postgres folds an unquoted name to lower case and keeps a quoted one: another function.
+    const upper =
+      'CREATE OR REPLACE FUNCTION ULTIMATE_PARTITIONS(parent text) returns int as $$ $$';
+    expect(partitionSetupIn([{ up: first.up }, { up: `${upper};` }])).toEqual([`${upper};`]);
+    const quoted = upper.replace('ULTIMATE_PARTITIONS', '"ULTIMATE_PARTITIONS"');
+    expect(partitionSetupIn([{ up: first.up }, { up: `${quoted};` }])).toHaveLength(2);
     expect(partitionSetupIn([{ up: 'select 1; -- ultimate_partitions' }])).toBeUndefined();
     expect(partitionSetupIn([])).toBeUndefined();
   });
+
+  test('a `do` block of the author`s that calls the function is not taken for the lockdown', () => {
+    const own = `do $partitions$ begin perform "ultimate_partitions"('events', 'timestamptz', 'month', 2, null); insert into events select * from old_events; end $partitions$;`;
+    const setup = partitionSetupIn([{ up: first.up }, { up: own }]);
+    expect(setup).toEqual(partitionSetupIn([{ up: first.up }]));
+    // Nor is it something `x db gen` would write again: a squash has to keep it by hand.
+    expect(ungeneratableStatements(own)).toHaveLength(1);
+    expect(ungeneratableStatements(first.up)).toEqual([]);
+  });
+
+  test(
+    'the first migration with a partitioned table takes its function back, grants and all',
+    async () => {
+      const client = pgliteClient();
+      try {
+        await ensureRowSecurityRoles(client);
+        await assumeRole(client, MIGRATOR_ROLE);
+        const left = async (): Promise<unknown> =>
+          client.query(raw(`select proname from pg_proc where proname = 'ultimate_partitions'`));
+        await applyScript(client, first.up);
+        expect(await left()).toHaveLength(1);
+        await applyScript(client, first.down);
+        expect(await left()).toEqual([]);
+        await applyScript(client, first.up);
+      } finally {
+        await client.close();
+      }
+    },
+    PGLITE_BOOT_MS,
+  );
 
   test('a changed `retain` or `ahead` writes the function again, and `down` the earlier one', () => {
     const setup = partitionSetupIn([{ up: first.up }]);

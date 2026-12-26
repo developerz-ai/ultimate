@@ -67,7 +67,7 @@ describe('openLayer', () => {
     expect(closed).toEqual([]);
   });
 
-  test('what the browser holds open inside the layer closes first; beside it, it does not count', () => {
+  test('a popover the browser holds open in the layer closes first; beside it, it does not count', () => {
     const native = new FakeElement('div');
     const root = new FakeElement('div').append(native);
     const asked: string[] = [];
@@ -75,15 +75,37 @@ describe('openLayer', () => {
     Object.assign(dom.document, {
       querySelectorAll: (selector: string) => {
         asked.push(selector);
-        return shown;
+        return selector.includes(':popover-open') ? shown : [];
       },
     });
     open('popover', root);
     expect(pressEscape()).toBe(false);
     expect(closed).toEqual([]);
-    // Forgiving, or a browser without one of the two pseudo-classes throws on every Escape.
-    expect(asked).toEqual([':is(:popover-open, dialog:modal)']);
+    // Forgiving, or a browser without one of the pseudo-classes throws on every Escape.
+    expect(asked.every((selector) => /^:is\(.+\)$/.test(selector))).toBe(true);
     shown = [new FakeElement('div')];
+    expect(pressEscape()).toBe(true);
+    expect(closed).toEqual(['popover']);
+  });
+
+  test('a modal opened since closes first, in the layer or beside it; one from before does not', () => {
+    const inside = new FakeElement('dialog');
+    const root = new FakeElement('div').append(inside);
+    const around = new FakeElement('dialog').append(root);
+    const [before, beside] = [new FakeElement('dialog'), new FakeElement('dialog')];
+    // The dialog around may be shown only after the effect that opens this layer.
+    let shown: FakeElement[] = [before];
+    Object.assign(dom.document, {
+      querySelectorAll: (selector: string) => (selector.includes('dialog:modal') ? shown : []),
+    });
+    open('popover', root);
+    for (const over of [beside, inside]) {
+      shown = [before, around, over];
+      // Not cancelled: the browser closes the dialog on the press only while nobody has.
+      expect(pressEscape()).toBe(false);
+    }
+    expect(closed).toEqual([]);
+    shown = [before, around];
     expect(pressEscape()).toBe(true);
     expect(closed).toEqual(['popover']);
   });
@@ -110,7 +132,7 @@ describe('openLayer', () => {
 
 // A component listening for Escape by itself, or opening a `<dialog>` by itself, is on no stack: the
 // layer around it closes on the same press. `ConfirmDialog` has no effect to stand in one from, it
-// opens with no script, so it is found by asking the browser (`platformLayerIn`).
+// opens with no script, so it is found by asking the browser (`modal-over.ts`).
 test('no component listens to the document’s keys, or opens a modal, past the stack', async () => {
   const past: string[] = [];
   for (const name of new Bun.Glob('*.{ts,tsx}').scanSync(import.meta.dir)) {

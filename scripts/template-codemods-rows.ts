@@ -26,6 +26,9 @@ const CONTRACT_FETCH_WHY =
 const OFFLINE_RUNTIME_WHY =
   "a new page keeps itself at its first visit instead of being fetched ahead by every visitor; an existing app's pages say what they say, and x build --target static prints how many files a first visit fetches";
 
+const OFFLINE_TEST_WHY =
+  "the generated offline test asserts the page itself on site/ and the offline document on app/, where any title passed; an existing app's tests are its own and green as they are, and a stricter one written on upgrade would turn a green app red on a minor";
+
 const PATCH_COMMENT_WHY =
   "a comment only: a patch holds the row as the window's read returned it, where the comment said that the changed row is narrowed. The generated test asserts what it did and is green on either release";
 
@@ -107,6 +110,9 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
     'packages/cli/src/templates/scaffold-site.ts',
     'packages/cli/src/templates/shapes/content-site.ts',
   ].map((template) => ({ template, since: '33.4.0', none: OFFLINE_RUNTIME_WHY })),
+  ...['apps/web/app/posts/page.e2e.test.ts', 'packages/cli/src/templates/route-e2e.ts'].map(
+    (template) => ({ template, since: '33.4.0', none: OFFLINE_TEST_WHY }),
+  ),
   ...[
     'apps/web/app/post/live/post-list.live.test.ts',
     'packages/cli/src/templates/query-tests.ts',

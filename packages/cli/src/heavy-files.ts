@@ -29,9 +29,14 @@ export interface LedgerEntry {
   readonly label: string;
   readonly cwd: string;
   readonly at: number;
-  /** On a short run's hold alone: the command line that runs it in the main line (`heavy-short.ts`). */
+  /**
+   * On a short run's alone, and what marks it as one: the command line that runs it in the main line
+   * (`heavy-short.ts`). A version without a short line drops the field and counts the run as its own.
+   */
   readonly again?: string;
 }
+
+export const isShort = (entry: LedgerEntry): boolean => entry.again !== undefined;
 
 /** An admitted reservation, and the file whose lock it is. */
 export interface LedgerHold extends LedgerEntry {
@@ -65,8 +70,12 @@ function once(run: () => void): () => void {
   };
 }
 
+/** Where the waiters of each line stand. */
+export const QUEUES = { main: 'queue', short: 'queue-short' } as const;
+export type LedgerLine = keyof typeof QUEUES;
+
 export function prepareLedger(dir: string): void {
-  for (const sub of ['queue', 'holds', 'locks', 'revised']) {
+  for (const sub of [...Object.values(QUEUES), 'holds', 'locks', 'revised']) {
     mkdirSync(join(dir, sub), { recursive: true, mode: 0o700 });
   }
 }
@@ -211,14 +220,16 @@ export function createEntry(
   writeSync(fd, JSON.stringify(entry));
   const path = join(root, sub, name);
   renameSync(temp, path);
-  // Unlink before close: the lock must outlast the file, or a sweeper could judge it dead.
   return {
     path,
     fd,
+    // Close, then ask: a process that inherited the descriptor still has the lock, and what it uses
+    // stays counted until it ends. The file is then a dead one's, for the next head to sweep.
     release: once(() => {
+      closeSync(fd);
+      if (isHeld(path, lock)) return;
       unlinkQuiet(join(root, 'revised', name));
       unlinkQuiet(path);
-      closeSync(fd);
     }),
   };
 }
@@ -316,10 +327,39 @@ const STAMP_DIGITS = 15;
  * is waiting already. The wall clock may be set back, and a name from it alone would then pass
  * everybody who joined before the change.
  */
-export function ticketName(dir: string, now: number = Date.now()): string {
-  const newest = readdirSync(join(dir, 'queue')).reduce((latest, name) => {
+function ticketName(queue: string): string {
+  const newest = readdirSync(queue).reduce((latest, name) => {
     const stamp = Number(name.slice(0, STAMP_DIGITS));
     return Number.isSafeInteger(stamp) ? Math.max(latest, stamp) : latest;
   }, 0);
-  return `${String(Math.max(now, newest + 1)).padStart(STAMP_DIGITS, '0')}-${unique()}`;
+  return `${String(Math.max(Date.now(), newest + 1)).padStart(STAMP_DIGITS, '0')}-${unique()}`;
+}
+
+/** Between two looks at a lock that is held for one file's making. */
+const JOIN_POLL_MS = 5;
+
+/**
+ * Stand in `line`. The place is chosen and shown under one lock: whoever paused between the two would
+ * show an earlier place than one already seen, and pass it.
+ */
+export async function joinQueue(
+  root: string,
+  line: LedgerLine,
+  entry: LedgerEntry,
+  tryLock: TryLock,
+): Promise<(Held & { readonly name: string }) | undefined> {
+  const joining = await lockPath(
+    join(root, 'joining'),
+    entry.label,
+    tryLock,
+    undefined,
+    JOIN_POLL_MS,
+  );
+  try {
+    const name = ticketName(join(root, QUEUES[line]));
+    const ticket = createEntry(root, QUEUES[line], name, entry, tryLock);
+    return ticket === undefined ? undefined : { ...ticket, name };
+  } finally {
+    joining.release();
+  }
 }

@@ -8,6 +8,7 @@ import { arrayOf, bigint, bytes, date, decimal, json } from './columns-data';
 import { entity } from './entity';
 import { docs, EQUAL, HELD, NOT_EQUAL } from './json-operand-fixture';
 import { matchesPredicate } from './memory-match';
+import { memoryRepo } from './memory-repo';
 import { clearRegistry } from './registry';
 import type { Predicate } from './tenancy';
 
@@ -180,6 +181,34 @@ describe('a list is read once', () => {
   test('its values are judged as often for 500 rows as for one', () => {
     expect(once).toBeGreaterThan(0);
     expect(readsFor(500)).toBe(once);
+  });
+
+  test('a read of the driver walks it as often over 300 rows as over one', async () => {
+    const visits = async (stored: number): Promise<number> => {
+      const repo = memoryRepo(kinds);
+      await repo.insertAll(
+        Array.from({ length: stored }, (_, at) =>
+          kinds.$parse({
+            id: `00000000-0000-7000-8000-${String(at).padStart(12, '0')}`,
+            seats: at,
+          }),
+        ),
+      );
+      let seen = 0;
+      const list = new Proxy([0, 299, 400], {
+        get: (target, key, receiver) => {
+          if (typeof key === 'string' && /^\d+$/.test(key)) seen += 1;
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      });
+      const where: Predicate[] = [{ column: 'seats', op: 'in', value: list }];
+      const either: Predicate[] = [{ column: '$or', op: 'or', value: where }];
+      const wanted = stored > 299 ? 2 : 1;
+      expect((await repo.findMany({ where, limit: 50 })).rows).toHaveLength(wanted);
+      expect(await repo.count({ where: either })).toBe(wanted);
+      return seen;
+    };
+    expect(await visits(300)).toBe(await visits(1));
   });
 
   test('a list the caller changes between two rows is the changed list', () => {

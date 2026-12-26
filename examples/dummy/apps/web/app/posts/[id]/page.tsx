@@ -126,7 +126,8 @@ export const config = defineRoute({
   // What each earlier raise bought is in this file's `git log`.
   // measured: 236,567 B (2026-12-25; x build --target static; main built the same way: 238,599;
   // `params` is what lets the build weigh this route) — why: the like control −1,821 B, only the
-  // helpers it uses are bundled; the page boot +298 B, the client router +23 B. Lowered 235kb → 231.5kb.
+  // helpers it uses are bundled, and the chunk it shares with the other islands −532 B (57,757 →
+  // 57,225); the page boot +298 B, the client router +23 B. Lowered 235kb → 231.5kb.
   budget: { js: '231.5kb', params: { id: seedId('post:tenancy') } },
   /**
    * The org is required input, not an optional filter: `postRead` decides on it, and a

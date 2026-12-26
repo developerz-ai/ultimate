@@ -31,6 +31,8 @@ export const HELD: readonly (readonly [string, JsonValue])[] = [
   ['deep', { b: { y: [1, { q: null, p: 0.1 }], x: 'é"\\\n' }, a: null }],
   ['big', 1e21],
   ['zero', 0],
+  // The last whole number a JS number tells from its neighbours.
+  ['edge', 9_007_199_254_740_992],
   ['empty', {}],
 ];
 
@@ -49,6 +51,28 @@ export const EQUAL: readonly (readonly [unknown, readonly string[]])[] = [
   [1_000_000_000_000_000_000_000, ['big']],
   [-0, ['zero']],
   [{}, ['empty']],
+];
+
+/**
+ * JSON text handed as a string, and the labels of the rows holding the value it spells: what
+ * Postgres answered while text was the only operand it took. A row holding that very STRING is not
+ * among them, or a filtered delete written then would reach rows it never did.
+ */
+export const JSON_TEXT: readonly (readonly [string, readonly string[]])[] = [
+  [JSON.stringify({ a: 1 }), ['object']],
+  ['"draft"', ['text']],
+  ['true', ['true']],
+  ['[1, 2]', ['array']],
+  // The one way to ask for the JSON `null` of a NOT NULL column.
+  ['null', ['null']],
+  ['5', ['number']],
+  ['0.50e1', ['number']],
+  ['"5"', ['digits']],
+  ['1E21', ['big']],
+  // Its digits, as `numeric` keeps them: a JS number would round the second onto the first.
+  ['9007199254740992', ['edge']],
+  ['9007199254740993', []],
+  ['1e400', []],
 ];
 
 /** The near misses: another order of an array, a missing or extra key, another type. */

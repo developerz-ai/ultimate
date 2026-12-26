@@ -1,19 +1,25 @@
 // Single responsibility: the instant an inbound `Date:` header names, the same on every server.
-// `new Date()` reads a time with no zone in the host's own, so one message had two dates on two
-// hosts; RFC 5322 §4.3 reads it as `-0000`, UTC.
+// RFC 5322 §3.3 asks for a zone, so a header without one is out of spec and the RFC gives it no
+// reading: UTC is this framework's. `new Date()` took the host's own, one message with two dates on
+// two hosts.
 
 /**
  * Ends in a time that no zone follows. `Sun Aug  9 12:34:56 2026`, what `date` prints, holds the year
- * there. The blank or `T` before the hour keeps the minutes of `+02:00` from reading as a time.
+ * there. The blank or `T` before the hour (RFC 3339 allows `t`) keeps the minutes of `+02:00` from reading as a time.
  */
-const ENDS_WITHOUT_ZONE = /(?:^|[\sT])\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s+\d{4})?$/;
+const ENDS_WITHOUT_ZONE = /(?:^|[\sTt])\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s+\d{4})?$/;
 
-/** The value less its `(comments)`, nested ones too: `12:34:56 (CEST)` names no zone. One pass. */
+/**
+ * The value less its `(comments)`, nested ones too: `12:34:56 (CEST)` names no zone. One pass. Inside
+ * one a backslash quotes the next character, so `\)` ends nothing.
+ */
 function withoutComments(value: string): string {
   let depth = 0;
   let kept = '';
-  for (const char of value) {
-    if (char === '(') depth += 1;
+  for (let at = 0; at < value.length; at += 1) {
+    const char = value.charAt(at);
+    if (char === '\\' && depth > 0) at += 1;
+    else if (char === '(') depth += 1;
     else if (char === ')' && depth > 0) depth -= 1;
     else if (depth === 0) kept += char;
   }

@@ -82,8 +82,8 @@ describe('a serial run', () => {
   });
 
   test('another file’s name in a test’s own output starts nothing', () => {
-    // Right under a line of the test, and set apart by an empty line but out of turn.
-    for (const own of ['c.test.ts:', '\nd.test.ts:\n(pass) nested [1ms]', 'b.test.ts:']) {
+    // Right under a line of the test.
+    for (const own of ['c.test.ts:', 'b.test.ts:']) {
       const text = `\na.test.ts:\n(pass) one [1ms]\n${own}\n`;
       expect(said(runOutcomes(serial(ABCD, text)))).toEqual([
         'a.test.ts interrupted',
@@ -101,9 +101,35 @@ describe('a serial run', () => {
     ]);
   });
 
+  test('a name set apart as a header is, out of turn: that file is in doubt', () => {
+    // A test's own text, or a shuffled run that hangs in its second file: the output is the same.
+    for (const own of ['\nd.test.ts:\n(pass) nested [1ms]', '\nd.test.ts:']) {
+      const text = `\na.test.ts:\n(pass) one [1ms]\n${own}\n`;
+      expect(said(runOutcomes(serial(ABCD, text)))).toEqual([
+        'a.test.ts interrupted',
+        'b.test.ts never_started',
+        'c.test.ts never_started',
+        'd.test.ts unknown',
+      ]);
+    }
+  });
+
   test('a closing line a test printed does not end the run', () => {
     const text = '\na.test.ts:\n 1 pass\n 0 fail\nRan 1 test across 1 file. [9.00ms]';
     expect(said(runOutcomes(serial(ABCD, text)))[0]).toBe('a.test.ts interrupted');
+    // Nor one that counts as many files as this run has, or more.
+    for (const files of [4, 9]) {
+      const child = `Ran 4 tests across ${String(files)} files. [9.00ms]`;
+      expect(said(runOutcomes(serial(ABCD, `\na.test.ts:\n 4 pass\n 0 fail\n${child}`)))).toEqual([
+        'a.test.ts interrupted',
+        'b.test.ts never_started',
+        'c.test.ts never_started',
+        'd.test.ts never_started',
+      ]);
+      // In the last file, each header is there: it counts other tests than the run printed.
+      const last = `${ABCD.slice(0, 3).map(pass).join('\n')}\n\nd.test.ts:\n${child}`;
+      expect(said(runOutcomes(serial(ABCD, last)))[3]).toBe('d.test.ts interrupted');
+    }
     // Bun's own counts every file: they all finished, and the process stayed.
     const whole = `${ABCD.map(pass).join('\n')}\n\n 4 pass\n 0 fail\nRan 4 tests across 4 files. [9.00ms]`;
     expect(said(runOutcomes(serial(ABCD, whole)))).toEqual(

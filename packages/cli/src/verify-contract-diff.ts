@@ -33,6 +33,8 @@ export interface CommittedManifest {
 
 const file = MANIFEST_FILENAME;
 
+const NEITHER = `the base of this pull request is not fetched, and ${file} is not committed at HEAD`;
+
 /**
  * The commit whose manifest is published. A pull request in CI (`GITHUB_BASE_REF`) has the
  * rebaselined manifest committed at HEAD, so its baseline is the merge base with the target
@@ -98,6 +100,8 @@ export async function committedAppManifest(
         ? msg('cli.verify.contract.noCommit', { file })
         : msg('cli.verify.contract.uncommitted', { file, rev }),
     ),
+    // `rev` is HEAD here only for want of the base, and the base may well have published one.
+    ...(unread === undefined ? {} : { unread: { ...unread, why: NEITHER } }),
   };
 }
 

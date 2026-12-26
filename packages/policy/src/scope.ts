@@ -7,7 +7,7 @@ import type { Permission } from './permissions';
 import type { Policy, PolicyKind } from './policy';
 import { markPreInput, preInputRun } from './pre-input-brand';
 import type { Actor } from './roles';
-import { scopedFix } from './scope-fix';
+import { keepGrant, scopedFix } from './scope-fix';
 
 /**
  * The comparisons a scope may hand down — the entity chain's `andWhere` operators that compare a
@@ -124,6 +124,7 @@ export const scoped = <I = unknown, R = unknown>(
     scope: scope as PolicyScope,
   };
   whole.add(carrying);
+  keepGrant(policy, carrying);
   // The before-input gate answers for the scoped policy exactly as for the one it wraps.
   return markPreInput(carrying, (args, recorder, depth) =>
     preInputRun(policy, args, recorder, depth),
@@ -182,17 +183,13 @@ export const SCOPE_DISCARDED = 'policy.scope_discarded';
 const carries = (policy: ScopedTree): boolean =>
   policy.scope !== undefined || policy.children.some(carries);
 
-/** The first `or()`/`not()` clause over a scope it cannot hand down, not covered by `scoped()`. */
-const discarding = (policy: ScopedTree): ScopedTree | undefined => {
-  if (whole.has(policy)) return undefined;
+/** Every `or()`/`not()` clause over a scope it cannot hand down, not covered by `scoped()`. */
+const discarding = (policy: ScopedTree): readonly ScopedTree[] => {
+  if (whole.has(policy)) return [];
   if (policy.kind === 'or' || policy.kind === 'not') {
-    return policy.children.some(carries) ? policy : undefined;
+    return policy.children.some(carries) ? [policy] : [];
   }
-  for (const child of policy.children) {
-    const found = discarding(child);
-    if (found !== undefined) return found;
-  }
-  return undefined;
+  return policy.children.flatMap(discarding);
 };
 
 /** Policies already walked, so a read pays for the walk once. */
@@ -215,9 +212,14 @@ export const resetScopeWarnings = (): void => {
 const warnDiscarded = (policy: ScopedTree, reader: string | undefined): void => {
   if (walked.has(policy)) return;
   walked.add(policy);
-  const clause = discarding(policy);
-  if (clause === undefined || warned.has(clause)) return;
-  warned.add(clause);
+  for (const clause of discarding(policy)) {
+    if (warned.has(clause)) continue;
+    warned.add(clause);
+    sayDiscarded(clause, reader);
+  }
+};
+
+const sayDiscarded = (clause: ScopedTree, reader: string | undefined): void => {
   const read = reader === undefined ? 'a read under it' : `the read "${reader}" under it`;
   logger.warn(SCOPE_DISCARDED, {
     rule: clause.label,

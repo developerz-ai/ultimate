@@ -12,6 +12,7 @@ import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import { solid } from '../theme/solid-adapter';
 import { COMBOBOX_LIMIT } from './combobox-filter';
+import { backTo, resetListener } from './field-state';
 import { keepFocus } from './focus-kept';
 import { makeRoomForList } from './list-room';
 import styles from './SearchableSelect.module.scss';
@@ -156,11 +157,18 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   );
   let held = false;
   let form: HTMLFormElement | null = null;
-  const reset = (): void => {
+  // As text: the pick handed back through `value` is another array.
+  const pickBack = backTo(
+    rt,
+    () => JSON.stringify(chosen()),
+    (picks) => commit(JSON.parse(picks) as readonly string[]),
+    JSON.stringify(initial),
+  );
+  const reset = resetListener(() => {
     setQuery(null);
     setOpen(false);
-    commit(initial);
-  };
+    return pickBack();
+  });
   // A required control with nothing chosen refuses the submit; typed text never satisfies it.
   // Written only once `required` was ever asked for: an optional control has no refusal to clear.
   let refuses = false;

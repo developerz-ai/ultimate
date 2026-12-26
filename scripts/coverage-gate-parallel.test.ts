@@ -7,7 +7,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory primitive; the fixture is a real tree a child `bun test` runs.
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
@@ -17,7 +17,10 @@ import { E2E_PATH_GLOBS } from '../packages/cli/src/verify-tests';
 import { testCommand } from './lib/coverage-command';
 import { unitOf } from './lib/coverage-units';
 
-/** Three functions; each test file calls exactly one, and sleeps so the files spread over workers. */
+/**
+ * Three functions; each test file calls exactly one, and ends only once as many files have begun as
+ * there are workers: so every worker has one, and none begins a second before each has its first.
+ */
 const MODULE = [
   'export function f(x: number) {',
   '  // a comment inside f',
@@ -38,10 +41,13 @@ const MODULE = [
 const testFile = (name: string, call: string): string =>
   [
     "import { expect, test } from 'bun:test';",
+    "import { readdirSync } from 'node:fs';",
     `import { ${name} } from './m';`,
     `test('${name}', async () => {`,
     `  console.log('worker', process.pid, '${name}', performance.timeOrigin + performance.now());`,
-    '  await Bun.sleep(300);',
+    "  const begun = process.env['BEGUN'] ?? '';",
+    `  await Bun.write(\`\${begun}/${name}\`, '');`,
+    "  while (readdirSync(begun).length < Number(process.env['WORKERS'])) await Bun.sleep(5);",
     `  expect(${call}).toBeGreaterThan(0);`,
     '});',
   ].join('\n');
@@ -58,17 +64,25 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+let runs = 0;
+
 /** Runs the fixture the way the gate runs a unit of `workers` workers; answers m.ts's record. */
 async function measured(
   workers: number,
-  timings?: string,
+  options: { readonly timings?: string; readonly files?: readonly string[] } = {},
 ): Promise<{ record: unknown; pids: number; order: readonly string[] }> {
-  const out = join(dir, `cov-${String(workers)}${timings === undefined ? '' : '-timed'}`);
-  const argv = testCommand({ ...unitOf('fixture'), test: '.' }, out, workers, { timings });
-  // `--parallel-delay=0` only for the fixture: three 300 ms files would otherwise all fit in the
-  // first worker's start-up window, and the premise would be tested on one process.
-  const forced = workers > 1 ? [...argv.slice(0, -1), '--parallel-delay=0', '.'] : argv;
-  const proc = Bun.spawn([...forced], { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
+  runs += 1;
+  const out = join(dir, `cov-${String(runs)}`);
+  const begun = join(dir, `begun-${String(runs)}`);
+  await mkdir(begun);
+  const argv = testCommand({ ...unitOf('fixture'), test: '.' }, out, workers, options);
+  const paths = argv.length - (options.files?.length ?? 1);
+  // `--parallel-delay=0` only for the fixture: the second worker is wanted at once, not when the
+  // first has been busy for a while.
+  const forced =
+    workers > 1 ? [...argv.slice(0, paths), '--parallel-delay=0', ...argv.slice(paths)] : argv;
+  const env = { ...Bun.env, BEGUN: begun, WORKERS: String(workers) };
+  const proc = Bun.spawn([...forced], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
   const [stdout, stderr] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
@@ -146,7 +160,7 @@ describe("a widened unit reads what one process reads — Bun's merge is by func
     const files = { 'a.test.ts': 1, 'b.test.ts': 5_000, 'c.test.ts': 9_000 };
     await Bun.write(timings, JSON.stringify({ version: 1, files }));
     const plain = await measured(2);
-    const timed = await measured(2, timings);
+    const timed = await measured(2, { timings });
     // By name, a worker begins with `a.test.ts`, whose function is `f`; told the times, it is last.
     expect(plain.order.slice(0, 2)).toContain('f');
     expect(timed.order.at(-1)).toBe('f');
@@ -154,11 +168,15 @@ describe("a widened unit reads what one process reads — Bun's merge is by func
   });
 
   // Bare, a path is a substring filter to `bun test`; the unit's own directory beside it is all of it.
-  test('a part runs the files it was dealt and nothing else of its unit', () => {
+  test('a part runs the files it was dealt and nothing else of its unit', async () => {
     const files = ['packages/cli/src/a.test.ts', 'packages/cli/src/b.test.ts'];
     const argv = testCommand(unitOf('cli'), '/out', 4, { files });
     expect(argv.slice(-2)).toEqual(files.map((file) => `./${file}`));
     expect(argv).not.toContain('./packages/cli');
+    // Run for real beside a third file nobody dealt: `h` is its function, and stays uncalled.
+    const part = await measured(2, { files: ['a.test.ts', 'b.test.ts'] });
+    expect([...part.order].sort()).toEqual(['f', 'g']);
+    expect(part.record).toMatchObject({ funcsFound: 3, funcsHit: 2 });
   });
 
   test('only a widened unit is told: in one process, the order files run in is part of the reading', () => {

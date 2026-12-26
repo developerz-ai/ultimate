@@ -2,6 +2,8 @@
 // the call, and the flags it hands over. A script refuses a flag it does not read
 // (`script-argv.ts`), so a page or a workflow that names one is a command that cannot run.
 
+import { PIN_EDIT_FLAGS } from './pin-edit-main';
+import { RATCHET_FLAGS } from './ratchet';
 import { usageOf } from './script-usage';
 
 export interface ScriptCall {
@@ -16,7 +18,7 @@ export interface ScriptCall {
  * a word closed by a comma, ends the command: what follows is the sentence it stands in.
  */
 const CALL =
-  /\bbun(?: --[\w-]+(?: \.\/\S+)?)* run (?<what>(?:\.\/)?scripts\/[\w/.-]+\.ts|[a-z][\w:-]*)(?<rest>(?:(?:[ \t]|\\\n)+(?:\[[^\]\n]*\]|"[^"\n]*"|<[^>\n]*>|[^\s`'"|;&)<>#[,—]+(?![^\s`'"|;&)<>#[]*,)))*)/g;
+  /\bbun(?: --[\w-]+(?: \.\/\S+)?)* run (?<what>(?:\.\/)?scripts\/[\w/.-]+\.ts|[a-z][\w:-]*)(?<rest>(?:(?:[ \t]|\\\n)+(?:\[[^\]\n]*\]|"[^"\n]*"|'[^'\n]*'|<[^>\n]*>|[^\s`'"|;&)<>#[,—]+(?![^\s`'"|;&)<>#[]*,)))*)/g;
 
 /** The script a `package.json` line runs, with the flags the line itself passes. */
 export function namedScripts(
@@ -33,7 +35,7 @@ export function namedScripts(
 
 /** Not those inside a quoted value: `"$(gh pr view --jq .number)"` is another command's. */
 const flagsIn = (text: string): readonly string[] =>
-  [...text.replace(/"[^"\n]*"/g, '').matchAll(/(?:^|[\s[|(])--([a-z][\w-]*)/g)].map(
+  [...text.replace(/"[^"\n]*"|'[^'\n]*'/g, '').matchAll(/(?:^|[\s[|(])--([a-z][\w-]*)/g)].map(
     (match) => match[1] ?? '',
   );
 
@@ -59,9 +61,9 @@ export function takenFlags(source: string): ReadonlySet<string> {
     [...(match[1] ?? '').matchAll(/'([\w-]+)'/g)].map((name) => name[1] ?? ''),
   );
   const ratchet = /\bratchetMain\(/.test(source)
-    ? ['explain', 'unpin']
+    ? RATCHET_FLAGS.names
     : /\bratchetPinMain\(/.test(source)
-      ? ['explain', 'unpin', 'write-pin']
+      ? PIN_EDIT_FLAGS.names
       : [];
   const read = usageOf(source).flags.map((flag) => flag.name);
   return new Set(['json', 'help', ...read, ...declared, ...ratchet]);

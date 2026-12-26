@@ -4,10 +4,17 @@
 
 import { renderFixShellArg } from '@ultimat3/core';
 import { DbError } from './errors';
+import type { ColumnDescription } from './introspect';
 import { migrationNameArg } from './primary-key';
 import type { RetireAndContract, RollingUnsafeStatement } from './rolling';
 
 const CODE = 'X_MIGRATION_ROLLING_UNSAFE';
+
+const WHY = Object.freeze({
+  none: '',
+  required: '; it is required, so it is made optional one release earlier',
+  key: '; it is in the primary key, so the key moves off it first, and then it is made optional',
+});
 
 /**
  * The path, whole, once. Followed verbatim it ends with the column gone and neither release ever
@@ -22,24 +29,34 @@ function twoReleases(entity: string, column: string): string {
   );
 }
 
-/** The release before the two: the column back in the entity, and optional. */
-function relaxFirst(entity: string, column: string): string {
+/** Why the new release's inserts could not leave a column out, or `null`: the database fills it. */
+export type StandsInTheWay = 'key' | 'required' | null;
+
+/**
+ * The releases before the two: the column back in the entity, of the type it was, and optional. A key
+ * column cannot be optional, so the key moves to another one first.
+ */
+function relaxFirst(entity: string, column: string, type: string, stands: StandsInTheWay): string {
+  if (stands === null) return '';
   const c = renderFixShellArg(column, '<column>');
-  return `${c}: text().nullable()   # back on entity('${renderFixShellArg(entity, '<entity>')}'), as it was declared; then x db gen "relax ${c}", deploy; then `;
+  const on = `entity('${renderFixShellArg(entity, '<entity>')}')`;
+  const move = `.primaryKey()   # on another column of ${on}, with ${c} back in columns and out of the key; then x db gen "move the key off ${c}", deploy; then `;
+  const relax = `${c}: <the ${renderFixShellArg(type, 'same')} column it was>.nullable()   # back on ${on}; then x db gen "relax ${c}", deploy; then `;
+  return stands === 'key' ? `${move}${relax}` : relax;
 }
 
 /**
  * `x db gen`: a column left the entity with no `retired` in between. One the new release's inserts
- * cannot leave out (`fillsItself` false) is relaxed first: said here, because the author who learns
+ * cannot leave out (`stands`) is relaxed first, and out of the key before that: said here, because the author who learns
  * it from `retiredColumnRequired` has already followed one printed line into a second refusal.
  * `instead` is what goes before all of it (`renameInstead`), or nothing.
  */
 export const columnDropNotRetired = (
   entity: string,
   table: string,
-  column: string,
+  { name: column, dataType }: Pick<ColumnDescription, 'name' | 'dataType'>,
   migration: string,
-  fillsItself: boolean,
+  stands: StandsInTheWay,
   instead: string,
 ): DbError =>
   new DbError({
@@ -47,8 +64,8 @@ export const columnDropNotRetired = (
     cause:
       `dropping "${table}"."${column}" in the release that stops declaring it fails every read and ` +
       'insert of the pods still running the previous release, which name it (X_DB_SCHEMA_STALE)' +
-      (fillsItself ? '' : '; it is required, so it is made optional one release earlier'),
-    fix: `${instead}${fillsItself ? '' : relaxFirst(entity, column)}${twoReleases(entity, column)} — one instance that stops before the next starts: x db gen ${migrationNameArg(migration)} --allow-destructive --rolling-unsafe`,
+      WHY[stands ?? 'none'],
+    fix: `${instead}${relaxFirst(entity, column, dataType, stands)}${twoReleases(entity, column)} — one instance that stops before the next starts: x db gen ${migrationNameArg(migration)} --allow-destructive --rolling-unsafe`,
     meta: { table, column },
   });
 
@@ -86,13 +103,18 @@ export const retiredNameUnknown = (entity: string, table: string, column: string
   });
 
 /** The new release omits it from every insert, so the database must be able to fill it. */
-export const retiredColumnRequired = (entity: string, table: string, column: string): DbError =>
+export const retiredColumnRequired = (
+  entity: string,
+  table: string,
+  { name: column, dataType }: Pick<ColumnDescription, 'name' | 'dataType'>,
+  stands: StandsInTheWay,
+): DbError =>
   new DbError({
     code: CODE,
     cause:
       `"${table}"."${column}" is NOT NULL with no default or part of the primary key, so an ` +
       'insert from the release that retires it would fail: that release no longer writes it',
-    fix: `${renderFixShellArg(column, '<column>')}: text().nullable()   # on entity('${renderFixShellArg(entity, '<entity>')}'), then x db gen "relax ${renderFixShellArg(column, '<column>')}", deploy, then retire it`,
+    fix: `${relaxFirst(entity, column, dataType, stands)}retire it`,
     meta: { table, column },
   });
 

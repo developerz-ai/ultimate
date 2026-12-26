@@ -81,9 +81,11 @@ export async function findScripts(
     if (!/import\.meta\.main|parseScriptArgs\(Bun\.argv/.test(source)) continue;
     const said =
       `${file}\n${commands.get(file) ?? ''}\n${headerText(source).join('\n')}`.toLowerCase();
-    // A code is looked for where it is raised, not only where the header speaks of it.
+    // A code is looked for where it is raised, not only where the header speaks of it, and whole: the
+    // start of one is another code's.
+    const codes = new Set(source.match(/\bX_[A-Z0-9_]+/g));
     const says = (word: string): boolean =>
-      word.startsWith('X_') ? source.includes(word) : said.includes(word.toLowerCase());
+      word.startsWith('X_') ? codes.has(word) : said.includes(word.toLowerCase());
     if (!words.every(says)) continue;
     found.push({
       command: reportingForm(commands.get(file) ?? `bun run ${file}`, source),

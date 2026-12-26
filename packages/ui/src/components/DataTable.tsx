@@ -190,7 +190,7 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
     () => props.loading !== true && (props.error === undefined || props.error === null),
   );
   /** The tick-all box: callback mode only, since scripting off it could tick nothing. */
-  const pageBoxShown = selectable && props.selection?.onChange !== undefined;
+  const pageBoxShown = (): boolean => selectable && select.live();
   /** The selection's cell at the inline start of a row; `content` is empty for a placeholder. */
   const selectCell = (content: JSX.Element): JSX.Element => (
     <td role={TABLE_ROLES.cell} class={styles['select']}>
@@ -373,12 +373,12 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
         class={styles['head']}
         // A narrow card list shows the header only when it holds a control — a sort chip or the
         // tick-all box — and hides it otherwise, where a control would be an invisible Tab stop.
-        data-controls={pageBoxShown || props.columns.some(hasSortControl) ? '' : undefined}
+        data-controls={pageBoxShown() || props.columns.some(hasSortControl) ? '' : undefined}
       >
         <tr role={TABLE_ROLES.row}>
           {selectable ? (
             <th scope="col" role={TABLE_ROLES.columnheader} class={styles['select']}>
-              {pageBoxShown ? select.pageBox() : null}
+              {pageBoxShown() ? select.pageBox() : null}
             </th>
           ) : null}
           {props.columns.map((column) => (

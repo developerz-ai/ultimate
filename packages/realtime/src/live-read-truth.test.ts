@@ -38,7 +38,7 @@ let position = 1;
 let reads = 0;
 /** Awaited by every read before it looks at the table, so a test can hold one open. */
 let turnstile: Promise<void> = Promise.resolve();
-/** Every row any read returned: nothing else may ever be on the wire. */
+/** The rows of the newest read: what a frame made of it carries, and nothing else. */
 let returned: Record<string, unknown>[] = [];
 
 const everyone: QueryPolicy = {
@@ -75,7 +75,7 @@ const declare = (view: View, limit = 50) =>
             .sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : 1))
             .slice(0, limit)
             .map(view);
-          returned.push(...rows.map((row) => ({ ...row })));
+          returned = rows.map((row) => ({ ...row }));
           return rows;
         })
           .orderBy('rank')
@@ -187,7 +187,7 @@ const patchesOf = (frames: readonly Frame[]) =>
 const snapshotsOf = (frames: readonly Frame[]) => frames.filter((f) => f.type === 'snapshot');
 const digest = (letter: string): string => letter.repeat(WRITE_DIGEST_LENGTH);
 
-/** Every column of every row in `frames`, held against the rows the reads returned. */
+/** Every column of every row in `frames` that the read they were made of did not return. */
 const unread = (frames: readonly Frame[]): readonly string[] => {
   const rows = frames.flatMap((frame): readonly JsonObject[] =>
     frame.type === 'snapshot'
@@ -216,9 +216,7 @@ beforeEach(() => {
   returned = [];
 });
 
-describe.each(Object.entries(VIEWS))('%s', (name, view) => {
-  const blanks = name !== 'a column left out of some rows';
-
+describe.each(Object.entries(VIEWS))('%s', (_name, view) => {
   test.each([[true], [false]])(
     'is what the socket shows, as over HTTP (positioned %p)',
     async (positioned) => {
@@ -242,9 +240,7 @@ describe.each(Object.entries(VIEWS))('%s', (name, view) => {
         const fresh = page.take();
         expect(unread(fresh)).toEqual([]);
         expect(snapshotsOf(fresh)).toEqual([]);
-        const now = await http();
-        expect(page.rows.map((row) => row.id)).toEqual(now.map((row) => row.id));
-        if (blanks) expect(page.rows).toEqual(now);
+        expect(page.rows).toEqual(await http());
       }
     },
   );

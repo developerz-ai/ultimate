@@ -1,7 +1,7 @@
 // What `x dev` tells the open tabs, asked of the real routes through the real pipeline: when a page
 // is refreshed, when it waits, and that no number of tabs holds more than three connections.
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { drain, resetLifecycle } from '@ultimat3/core';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { E2E_ROOT_ENV } from '@ultimat3/testing';
@@ -14,7 +14,7 @@ import {
   refreshesTabs,
   refreshOutcomeText,
 } from './dev-refresh';
-import { REFRESH_EVENTS_PATH, REFRESH_SCRIPT_PATH } from './dev-refresh-script';
+import { REFRESH_BEAT_MS, REFRESH_EVENTS_PATH, REFRESH_SCRIPT_PATH } from './dev-refresh-script';
 
 const LOCAL = 'http://localhost:3000';
 const PAGE = 'apps/web/app/posts/page.tsx';
@@ -151,6 +151,23 @@ describe('connections', () => {
     expect(await oldest?.next()).toBeUndefined();
     expect(held).toHaveLength(REFRESH_STREAMS);
     expect(of.land(PAGE, []).tabs).toBe(REFRESH_STREAMS);
+  });
+
+  test('a tab that stopped reading has no beats waiting for it, and is told of the next save', async () => {
+    jest.useFakeTimers();
+    try {
+      const of = started();
+      const tab = await open(of);
+      jest.advanceTimersByTime(REFRESH_BEAT_MS * 100);
+      of.land(PAGE, []);
+      expect([(await tab.next())?.event, (await tab.next())?.event]).toEqual(['page', 'page']);
+      // Once it reads again, it hears that the server is there.
+      const beat = tab.next();
+      jest.advanceTimersByTime(REFRESH_BEAT_MS);
+      expect(await beat).toEqual({ event: 'beat', data: '' });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('a tab that left is counted no more', async () => {

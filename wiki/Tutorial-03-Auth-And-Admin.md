@@ -126,7 +126,7 @@ The defaults: a 30-day absolute and a 7-day idle session, cookie `__Host-x_sessi
 x g sign-in --password   # or --oidc <provider>
 ```
 
-The page, the actions behind it, and a seed with a first person who can sign in. The run ends with the lines still to paste; [Auth](Auth#generate-a-sign-in-page-with-an-email-and-a-password-login) says what each part does, and how the first user of a deployed app is made.
+With `--password`: the page, the actions behind it, and a seed with a first person who can sign in, and the run ends with the lines still to paste. With `--oidc` there is no seed and no such line, since the issuer has the accounts. [Auth](Auth#generate-a-sign-in-page-with-an-email-and-a-password-login) says what each part does, and how the first user of a deployed app is made.
 
 Register, log in, resolve — the real flow, against Postgres, with `const auth = appAuth()` and `org` the seeded demo org (`DEMO_ORG_ID` from `apps/web/shared/demo-org.ts`):
 

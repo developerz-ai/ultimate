@@ -2,10 +2,11 @@
 // one a file its owner holds an flock on. A file nobody holds is dead by definition, so a holder or
 // waiter killed by any signal stops counting at that instant and no take-over exists to race.
 //
-//   queue/<time>-<pid>-<id>   a waiter        holds/<pid>-<id>   an admitted reservation
-//   gate                      the admission critical section; only the queue's head takes it
+//   queue/<time>-<pid>-<id>   a waiter        holds/<pid>-<id>   an admitted reservation, of any line
+//   queue-short/…             a waiter of the short line (`heavy-short.ts`), whose holds say so
+//   gate                      the admission critical section; only the head of a queue takes it
+//   joining                   held while a waiter's place is chosen and shown
 //   revised/<pid>-<id>        a shrunk hold's document, renamed in whole; the lock file never moves
-//   short/                    a second ledger of the same shape: the short line (`heavy-short.ts`)
 //
 // A holder hands its locked descriptor to the workload, so the kernel frees a reservation only when
 // the holder AND the workload are gone: killing a wrapper never frees memory its child still uses.
@@ -14,22 +15,26 @@
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { HeavyLedgerUnavailableError, HeavyWaitExpiredError } from './heavy-errors';
-import type { Held, LedgerEntry, LedgerHold, Live } from './heavy-files';
+import type { Held, LedgerEntry, LedgerHold, LedgerLine, Live } from './heavy-files';
 import {
   createEntry,
+  isShort,
+  joinQueue,
   LEDGER_POLL_MS,
   liveEntries,
   lockPath,
   prepareLedger,
   publishRevised,
+  QUEUES,
   sweepTemps,
-  ticketName,
   tryLockPath,
   unique,
 } from './heavy-files';
 import type { TryLock } from './heavy-flock';
 import type { CpuReading } from './heavy-pressure';
 import { cpuAdmission } from './heavy-pressure';
+
+export type { LedgerLine } from './heavy-files';
 
 export interface LedgerView {
   readonly holds: readonly LedgerHold[];
@@ -66,19 +71,35 @@ export interface ReserveInput {
   readonly maxWaitMs?: number;
   /** The CPU reading the head is judged by (`heavy-pressure.ts`); absent, CPU never holds it. */
   readonly cpu?: () => CpuReading;
-  /** What others hold out of this capacity without being in this ledger, read at every check. */
-  readonly beside?: () => Beside;
-  /** Written into the hold: how the run inside it is started in the main line instead. */
-  readonly again?: string;
+  /** The short line's: its own queue, and its own reading of what the holds take from it. */
+  readonly short?: {
+    /** Written into the hold: how the run inside it is started in the main line instead. */
+    readonly again: string;
+    readonly taken: (holds: readonly LedgerEntry[]) => Taken;
+    /** What a hold that does not parse is charged: enough that nothing here fits beside it. */
+    readonly unreadableMb: number;
+  };
   readonly onWait?: (wait: LedgerWait) => void;
 }
 
-export interface Beside {
-  readonly mb: number;
+/** What of the ledger's holds counts against one line. */
+export interface Taken {
+  readonly usedMb: number;
   readonly holds: readonly LedgerEntry[];
 }
 
-const NOTHING_BESIDE: Beside = { mb: 0, holds: [] };
+export const sumMb = (holds: readonly LedgerEntry[]): number =>
+  holds.reduce((sum, one) => sum + one.mb, 0);
+
+/** The main line has a share of its own, so a short run takes nothing from it. */
+const takenInMain = (all: readonly LedgerEntry[]): Taken => {
+  const holds = all.filter((one) => !isShort(one));
+  return { usedMb: sumMb(holds), holds };
+};
+
+/** Past `maxWaitMs`, for a gate that another line's check has: until then nothing was asked. */
+const GATE_BUSY_MS = 1_000;
+const GATE_POLL_MS = 5;
 
 export interface LedgerWait {
   readonly needMb: number;
@@ -91,12 +112,15 @@ export interface LedgerWait {
   readonly cpu?: CpuReading;
 }
 
-export const readLedger = (dir: string, tryLock: TryLock): LedgerView => ({
-  holds: liveEntries(join(dir, 'holds'), tryLock, false).map((one) => ({
-    ...one.entry,
-    file: join(dir, 'holds', one.name),
-  })),
-  queue: liveEntries(join(dir, 'queue'), tryLock, false).map((one) => one.entry),
+export const readLedger = (
+  dir: string,
+  tryLock: TryLock,
+  line: LedgerLine = 'main',
+): LedgerView => ({
+  holds: liveEntries(join(dir, 'holds'), tryLock, false)
+    .filter((one) => isShort(one.entry) === (line === 'short'))
+    .map((one) => ({ ...one.entry, file: join(dir, 'holds', one.name) })),
+  queue: liveEntries(join(dir, QUEUES[line]), tryLock, false).map((one) => one.entry),
 });
 
 /** How many units fit now, or 0 when even `min` does not. Too big for the ledger runs alone. */
@@ -134,20 +158,18 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
     pid: process.pid,
     label: input.label,
     cwd: input.cwd,
-    ...(input.again === undefined ? {} : { again: input.again }),
+    ...(input.short === undefined ? {} : { again: input.short.again }),
   };
-  const taken = (holds: readonly Live[]) => {
-    const beside = input.beside?.() ?? NOTHING_BESIDE;
-    return {
-      usedMb: holds.reduce((sum, one) => sum + one.entry.mb, beside.mb),
-      holds: [...holds.map((one) => one.entry), ...beside.holds],
-    };
-  };
-  const name = ticketName(dir);
-  const ticket = createEntry(
+  const line: LedgerLine = input.short === undefined ? 'main' : 'short';
+  const takenIn = input.short?.taken ?? takenInMain;
+  const unreadableMb = input.short?.unreadableMb ?? capacityMb;
+  const taken = (sweep: boolean): Taken =>
+    takenIn(
+      liveEntries(join(dir, 'holds'), tryLock, sweep, unreadableMb).map((one: Live) => one.entry),
+    );
+  const ticket = await joinQueue(
     dir,
-    'queue',
-    name,
+    line,
     { ...base, mb: baseMb + units * unitMb, at: Date.now() },
     tryLock,
   );
@@ -159,28 +181,31 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
   try {
     for (;;) {
       let cpu: CpuReading | undefined;
-      const queue = liveEntries(join(dir, 'queue'), tryLock, true);
-      const position = queue.findIndex((one) => one.name === name);
+      /** The other line's check has the gate, for as long as it reads a directory. */
+      let gateBusy = false;
+      const queue = liveEntries(join(dir, QUEUES[line]), tryLock, true);
+      const position = queue.findIndex((one) => one.name === ticket.name);
       if (position === -1) throw new HeavyLedgerUnavailableError(`${dir} was removed mid-wait`);
-      let holds = liveEntries(join(dir, 'holds'), tryLock, position === 0, capacityMb);
+      let now = taken(position === 0);
       if (position === 0) {
         const gate = tryLockPath(join(dir, 'gate'), input.label, tryLock);
+        gateBusy = gate === undefined;
         if (gate !== undefined) {
           try {
             sweepTemps(dir, Date.now());
             // Re-read under the gate: an admission may have landed since the read above.
-            holds = liveEntries(join(dir, 'holds'), tryLock, true, capacityMb);
-            const { usedMb } = taken(holds);
+            now = taken(true);
+            const { usedMb } = now;
             const granted = unitsThatFit({ capacityMb, usedMb, unitMb, units, minUnits, baseMb });
             const reading = granted > 0 ? input.cpu?.() : undefined;
-            const now = performance.now();
+            const at = performance.now();
             const verdict = cpuAdmission({
               reading,
-              running: holds.length,
-              blockedMs: cpuBlockedAt === undefined ? 0 : now - cpuBlockedAt,
+              running: now.holds.length,
+              blockedMs: cpuBlockedAt === undefined ? 0 : at - cpuBlockedAt,
             });
             if (granted > 0 && verdict === 'wait') {
-              cpuBlockedAt ??= now;
+              cpuBlockedAt ??= at;
               cpu = reading;
             } else cpuBlockedAt = undefined;
             if (granted > 0 && verdict === 'admit') {
@@ -231,9 +256,8 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
           }
         }
       }
-      const now = taken(holds);
       // Behind the head, the queue is held by whatever holds the head: say CPU when that is it.
-      if (cpu === undefined && position > 0 && holds.length > 0) {
+      if (cpu === undefined && position > 0 && now.holds.length > 0) {
         const reading = input.cpu?.();
         if (reading?.busy === true) cpu = reading;
       }
@@ -252,10 +276,10 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
       }
       const { maxWaitMs } = input;
       const left = (maxWaitMs ?? Number.POSITIVE_INFINITY) - (performance.now() - started);
-      if (maxWaitMs !== undefined && left <= 0) {
+      if (maxWaitMs !== undefined && left <= (gateBusy ? -GATE_BUSY_MS : 0)) {
         throw new HeavyWaitExpiredError({ label: input.label, maxWaitMs, wait });
       }
-      await Bun.sleep(Math.min(pollMs, left));
+      await Bun.sleep(gateBusy ? Math.min(pollMs, GATE_POLL_MS) : Math.min(pollMs, left));
     }
   } finally {
     ticket.release();

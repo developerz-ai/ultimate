@@ -15,7 +15,7 @@ export const REFRESH_BEAT_MS = 5_000;
 const STALE_MS = REFRESH_BEAT_MS * 3;
 /** A restart is seconds long, and the first request that is answered is what the developer waits for. */
 const RETRY_MS = 500;
-/** A minute of those. After it the server was stopped, not restarted, and the tab asks slowly. */
+/** A minute of those. After it the server was stopped, not restarted, and a visible tab asks slowly. */
 const QUICK_TRIES = 120;
 const SLOW_RETRY_MS = 5_000;
 /** A visible tab whose place went to a newer one asks for it back after this. */
@@ -28,28 +28,43 @@ export const refreshTag = (generation: string): string =>
 /**
  * The script. What each part is for:
  * - `changed` asks for the page before it reloads: an answer that could not refresh itself again (the
- *   app's own `404.html`, which carries no script) is not gone to, and the tab waits for the next save;
+ *   app's own `404.html`, which carries no script) is not gone to, and the tab waits for the next save.
+ *   `told` is the last generation heard of, red ones too: an answer for another one is dropped;
  * - the pair in `sessionStorage` stops a second reload for one generation, when a cache answers the
- *   reload with the page from before it;
- * - `typed` holds only what a person typed (`inputType`), so a page nobody wrote in never asks;
- * - a hidden tab opens no stream of its own, and every tab gives its stream back when it is left.
+ *   reload with the page from before it. A browser that blocks site data throws there: the reload
+ *   goes ahead, since a tab that never refreshes is the worse of the two;
+ * - `typed` is each field a person typed in (`inputType`) and what it held before that, so a page
+ *   nobody wrote in never asks and an emptied field does. One taken out of the page stays listed: it
+ *   may be put back, and the list ends with the page, at the next save;
+ * - `place` keeps the bar where it can be clicked: in the open dialog, else in the page. A dialog that
+ *   opens later, or is removed without closing, is found at the next beat;
+ * - a tab opened hidden has no stream until it is shown. One hidden later keeps its own, so a save is
+ *   there before it is looked at, until a newer tab takes its place; it stops asking for a server that
+ *   is gone after the quick tries. A page that is left gives its stream back.
  */
 export const refreshScript = (): string => `(() => {
   if (window.xDevRefresh) return;
   window.xDevRefresh = true;
   const mine = document.currentScript.dataset.generation;
-  const typed = new Set();
+  const typed = new Map();
   let source, timer, bar;
   let heard = 0, failed = 0, resting = false, told = mine;
 
-  const holdsText = (el) => {
-    const text = el.isContentEditable ? el.textContent : el.value;
-    return el.isConnected && !!text && text !== el.defaultValue;
+  const textOf = (el) => el.isContentEditable ? el.textContent : el.value;
+  const written = () => [...typed].some(([el, before]) => el.isConnected && textOf(el) !== before);
+  const wrote = (before) => (event) => {
+    const el = event.composedPath()[0];
+    if (event.isTrusted && event.inputType && !typed.has(el)) typed.set(el, before(el));
   };
-  const written = () => [...typed].some(holdsText);
+
+  const place = () => {
+    if (!bar) return;
+    const home = document.querySelector('dialog:modal') || document.body;
+    if (bar.parentNode !== home) home.append(bar);
+  };
 
   const ask = (text) => {
-    if (!bar || !bar.isConnected) {
+    if (!bar) {
       bar = document.createElement('div');
       bar.lang = 'en';
       bar.setAttribute('role', 'status');
@@ -65,28 +80,29 @@ export const refreshScript = (): string => `(() => {
       button.textContent = ${JSON.stringify(REFRESH_MESSAGES['cli.dev.refresh.button'])};
       button.addEventListener('click', () => location.reload());
       bar.append(document.createElement('span'), button);
-      (document.querySelector('dialog:modal') || document.body).append(bar);
     }
     bar.firstChild.textContent = text;
+    place();
   };
 
   const changed = async (generation) => {
-    told = generation;
     if (written()) return ask(${JSON.stringify(REFRESH_MESSAGES['cli.dev.refresh.typed'])});
+    let status;
     try {
       const page = await fetch(location.href, { headers: { accept: 'text/html' }, cache: 'no-store' });
-      if (!page.ok && !(await page.text()).includes(${JSON.stringify(REFRESH_SCRIPT_PATH)})) {
-        return ask(${JSON.stringify(REFRESH_MESSAGES['cli.dev.refresh.fails'])}.replace('{status}', page.status));
-      }
+      if (!page.ok && !(await page.text()).includes(${JSON.stringify(REFRESH_SCRIPT_PATH)})) status = page.status;
     } catch {
-      told = mine;
+      if (told === generation) told = mine;
       return;
     }
     if (told !== generation) return;
+    if (status) return ask(${JSON.stringify(REFRESH_MESSAGES['cli.dev.refresh.fails'])}.replace('{status}', status));
     if (written()) return ask(${JSON.stringify(REFRESH_MESSAGES['cli.dev.refresh.typed'])});
     const once = generation + ' ' + location.pathname + location.search;
-    if (sessionStorage.getItem('x-dev-refresh') === once) return;
-    sessionStorage.setItem('x-dev-refresh', once);
+    try {
+      if (sessionStorage.getItem('x-dev-refresh') === once) return;
+      sessionStorage.setItem('x-dev-refresh', once);
+    } catch {}
     location.reload();
   };
 
@@ -101,7 +117,9 @@ export const refreshScript = (): string => `(() => {
       heard = Date.now();
       failed = 0;
       const { generation, ready } = JSON.parse(event.data);
-      if (ready && generation !== mine && generation !== told) void changed(generation);
+      if (generation === told) return;
+      told = generation;
+      if (ready && generation !== mine) void changed(generation);
     });
     source.addEventListener('rest', () => {
       source.close();
@@ -111,14 +129,16 @@ export const refreshScript = (): string => `(() => {
     source.onerror = () => {
       source.close();
       failed += 1;
-      timer = setTimeout(connect, failed < ${QUICK_TRIES} ? ${RETRY_MS} : ${SLOW_RETRY_MS});
+      if (failed < ${QUICK_TRIES}) timer = setTimeout(connect, ${RETRY_MS});
+      else if (document.hidden) resting = true;
+      else timer = setTimeout(connect, ${SLOW_RETRY_MS});
     };
   };
   const stale = () => Date.now() - heard > ${STALE_MS};
 
-  addEventListener('input', (event) => {
-    if (event.isTrusted && event.inputType) typed.add(event.composedPath()[0]);
-  }, true);
+  addEventListener('beforeinput', wrote(textOf), true);
+  addEventListener('input', wrote((el) => el.defaultValue || ''), true);
+  document.addEventListener('close', place, true);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && (resting || stale())) connect();
   });
@@ -127,7 +147,10 @@ export const refreshScript = (): string => `(() => {
     if (source) source.close();
   });
   addEventListener('pageshow', (event) => { if (event.persisted) connect(); });
-  setInterval(() => { if (!resting && stale()) connect(); }, ${REFRESH_BEAT_MS});
+  setInterval(() => {
+    place();
+    if (!resting && stale()) connect();
+  }, ${REFRESH_BEAT_MS});
   if (document.hidden) resting = true;
   else connect();
 })();

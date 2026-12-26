@@ -11,7 +11,7 @@ import type { EntityCore } from './entity';
 import { EntityError } from './errors';
 import { instantCrosses, instantMicros } from './instant';
 import { isNullish as isNull } from './is-null';
-import { jsonOperands, sayJsonText } from './json-operand';
+import { jsonOperand, jsonText, sayJsonText } from './json-operand';
 import { danglingEscape, endsInEscape } from './like';
 import { beyondRange, equalsNoValue, INTEGER_TEXT, spelledOperand } from './operand-value';
 import { asStored, hasNul, sayHalfCharacter } from './storable-text';
@@ -198,26 +198,37 @@ const textOperand = <Row>(entity: EntityCore<Row>, predicate: Predicate, value: 
   return stored;
 };
 
+const noJson = <Row>(entity: EntityCore<Row>, predicate: Predicate): EntityError =>
+  refused(
+    entity,
+    predicate,
+    'expected a JSON value: a bigint, a function, a Map, a Set, NaN, an invalid date, an undefined list item, a cycle, or text with a NUL or half a character is in no json() column',
+    `.andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, '${predicate.op}', ${predicate.op === 'in' ? '[{ a: 1 }]' : '{ a: 1 }'})   // a plain object, list, string, finite number or boolean; a bigint as the string or number the row holds`,
+  );
+
 /**
  * A `json()` operand is any value JSON can hold, compared as `jsonb` compares it. One it cannot is
  * refused rather than read as "equals no row": the caller handed a value of another kind, and as a
  * `neq` it would reach every row of a filtered write.
  */
-const jsonOperand = <Row>(
+const equalJson = <Row>(entity: EntityCore<Row>, predicate: Predicate, value: unknown): unknown => {
+  if (jsonOperand(value) === undefined) throw noJson(entity, predicate);
+  sayJsonText(entity.$name, predicate.column, value);
+  return value;
+};
+
+/**
+ * What `@>` and `<@` compare: the operand as the JSON Postgres is sent. Memory read it as written,
+ * so a key holding `undefined` or a `Date` matched no row there and rows in production.
+ */
+const containedJson = <Row>(
   entity: EntityCore<Row>,
   predicate: Predicate,
   value: unknown,
 ): unknown => {
-  if (jsonOperands(value).length === 0) {
-    throw refused(
-      entity,
-      predicate,
-      'expected a JSON value: a bigint, a function, a cycle, or text with a NUL or half a character is in no json() column',
-      `.andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, '${predicate.op}', ${predicate.op === 'in' ? '[{ a: 1 }]' : '{ a: 1 }'})   // a plain object, list, string, number or boolean; a bigint as the string or number the row holds`,
-    );
-  }
-  sayJsonText(entity.$name, predicate.column, value);
-  return value;
+  const text = jsonText(value ?? null);
+  if (text === undefined) throw noJson(entity, predicate);
+  return JSON.parse(text);
 };
 
 const scalarOperand = <Row>(
@@ -231,7 +242,7 @@ const scalarOperand = <Row>(
   if (kind === 'date') return spelledOperand(kind, dateOperand(entity, predicate, value));
   // A range keeps its operand as sent: `jsonb` has an order nobody means, and no rule for it here.
   if (kind === 'jsonb') {
-    return RANGE.has(predicate.op) ? value : jsonOperand(entity, predicate, value);
+    return RANGE.has(predicate.op) ? value : equalJson(entity, predicate, value);
   }
   if (kind === 'integer' || kind === 'bigint') {
     return spelledOperand(kind, integerOperand(entity, predicate, value));
@@ -355,6 +366,9 @@ export const operandFor = <Row>(entity: EntityCore<Row>, predicate: Predicate): 
     }
     if (hasNul(predicate.value)) return noRow(predicate);
     return { ...predicate, value: textOperand(entity, predicate, predicate.value) };
+  }
+  if (kind === 'jsonb' && (predicate.op === 'contains' || predicate.op === 'contained-by')) {
+    return { ...predicate, value: containedJson(entity, predicate, predicate.value) };
   }
   if (!COMPARING.has(predicate.op)) return predicate;
   if (predicate.op === 'in' && Array.isArray(predicate.value)) {

@@ -306,6 +306,33 @@ describe('unit · searchDocs · a question that is a command line', () => {
     }
   });
 
+  const page = (topic: string, text: string): DocEntry =>
+    entry({ topic, title: 'Notes', kind: 'guide', text });
+  /** The best of two pages whose words score alike; the wrong one is first in the alphabet. */
+  const better = (query: string, wrong: string, right: string): string | undefined =>
+    searchDocs([page('wiki.A', wrong), page('wiki.B', right)], query)[0]?.entry.text;
+
+  test('a command of any length is looked for whole, then less its last words', () => {
+    const says = 'run x g route offline, then open it';
+    const apart = 'an offline route and what x g writes';
+    expect(better('x g route offline', apart, says)).toBe(says);
+    // The page that gives the command itself, where none gives this argument.
+    const form = 'x g route <path> writes a page, offline too';
+    expect(better('bunx x g route offline --json', apart, form)).toBe(form);
+    expect(better('x g route offline', form, says)).toBe(says);
+  });
+
+  test('its words end where they end, and wrap where the prose wraps', () => {
+    const says = 'then run x db\n  seed: it is safe to repeat';
+    for (const other of [
+      'x db seeder is a db seed of ours',
+      'x db seed-all is a db seed of ours',
+      'the max db seed is a db seed of ours',
+    ]) {
+      expect(better('x db seed', other, says)).toBe(says);
+    }
+  });
+
   test('a sentence that opens with x is no command, and ranks as it did', () => {
     expect(first('x is what in a sign-in')).toBe('auth.README#oidc-sign-in');
   });

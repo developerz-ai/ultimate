@@ -23,9 +23,9 @@ const random = (seed: number) => {
 const windowOf = (next: () => number): LiveRow[] =>
   [...'abcdefghij']
     .filter(() => next() < 0.6)
-    .map((id) => ({ id, likes: Math.floor(next() * 3), at: next() }))
+    .map((id) => ({ id, likes: Math.floor(next() * 3), at: next(), nick: next() < 0.5 }))
     .sort((left, right) => left.at - right.at)
-    .map(({ id, likes }) => row(id, likes));
+    .map(({ id, likes, nick }) => ({ ...row(id, likes), ...(nick ? { nick: `n-${id}` } : {}) }));
 
 /** The windows one after another, and the patches retained between them. */
 const history = (next: () => number, length: number) => {
@@ -43,7 +43,9 @@ describe('what several changes come to', () => {
   test('is the last window, folded onto the first', () => {
     for (let seed = 0; seed < 500; seed += 1) {
       const { first, last, patches } = history(random(seed), 1 + (seed % 7));
-      expect(applyPatches(first, netPatches(patches, last)), `seed ${String(seed)}`).toEqual(last);
+      expect(applyPatches(first, netPatches(patches, last, null)), `seed ${String(seed)}`).toEqual(
+        last,
+      );
     }
   });
 
@@ -60,11 +62,40 @@ describe('what several changes come to', () => {
       const allowed = await new SubscriberGate({}).filterPatches(
         target,
         who,
-        netPatches(patches, last),
+        netPatches(patches, last, null),
         new Set(held.map(({ id }) => id)),
       );
       expect(applyPatches(held, allowed), `seed ${String(seed)}`).toEqual(mine(last));
     }
+  });
+
+  test('goes by the record key, where a row of the same id is another record by now', () => {
+    const rowKey = (one: LiveRow): string => `${String(one['org'])}:${one.id}`;
+    const windows = [
+      [
+        { id: 'p1', org: 'o1' },
+        { id: 'p2', org: 'o1' },
+      ],
+      [{ id: 'p2', org: 'o1' }],
+      [
+        { id: 'p2', org: 'o1' },
+        { id: 'p1', org: 'o2' },
+      ],
+    ];
+    const patches = [1, 2].flatMap((at) =>
+      diffWindows(windows[at - 1] ?? [], windows[at] ?? [], { lsn: formatLsn(at), rowKey }),
+    );
+    expect(netPatches(patches, windows[2] ?? [], rowKey)).toEqual([
+      { op: 'delete', id: 'p1', row: null, lsn: formatLsn(1), key: 'o1:p1' },
+      {
+        op: 'insert',
+        id: 'p1',
+        row: { id: 'p1', org: 'o2' },
+        lsn: formatLsn(2),
+        index: 1,
+        key: 'o2:p1',
+      },
+    ]);
   });
 
   test('says each row once, and names every write behind one that is there', () => {
@@ -83,7 +114,7 @@ describe('what several changes come to', () => {
       at('delete', 'b', 5, { write: 'w4' }),
     ];
     const last = [{ id: 'z' }, { id: 'a', likes: 1, title: 'x', body: 'as it was' }];
-    expect(netPatches(patches, last)).toEqual([
+    expect(netPatches(patches, last, null)).toEqual([
       { op: 'delete', id: 'b', row: null, lsn: formatLsn(5), write: 'w4' },
       {
         op: 'update',

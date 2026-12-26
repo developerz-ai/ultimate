@@ -1024,12 +1024,15 @@ if (failed !== undefined) throw failed.error;
 
 `undefined` means there is nothing to raise, and the route refuses in its own words:
 
-- the call worked, or the server refused it itself: a hidden tool, a missing scope, invalid arguments;
+- the call worked, or the server refused it itself: a hidden tool, a missing scope, arguments the
+  schema refuses. A policy that refuses the caller whatever the arguments are is asked before the
+  arguments are judged, and that denial is a throw like any other;
 - the answer is a copy or came over the wire. Nothing of the throw is in the answer, so a client in
   another process reads what it always did;
-- a production problem document would tell a client more than the answer did. A 5xx is hidden by the
-  same tables on both. A library's error whose code the app gave a status (`registerErrorStatus`), and
-  a coded throw of a prompt's reader, are not.
+- a production problem document would tell a client more than the answer did. The two are compared,
+  member by member. Withheld so: a refusal's declared `meta` where a resource was read (a tool's answer
+  carries it), the `issues` of a validation, the words of a library's error, a coded throw of a
+  prompt's reader.
 
 A thrown value that is no object (`throw 'text'`) is counted each time it is reported.
 

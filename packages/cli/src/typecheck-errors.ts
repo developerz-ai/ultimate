@@ -1,17 +1,21 @@
 // What `tsc --pretty false` printed, read into the errors it holds: where each one is, and what it
 // says in one line. `verify-typecheck.ts` counts them and quotes the first in its finding.
 
+import { APP_KEY_SHAPES } from './i18n-app-key-shapes';
+
 export interface TypeError {
   /** `apps/web/a.ts`, absent for an error about the project (`error TS5083: Cannot read file …`). */
   readonly file: string | undefined;
   readonly line: string | undefined;
+  /** Counted from 1 in UTF-16 units, as `line` is in lines. */
+  readonly column: string | undefined;
   /** `2345`, as tsc numbers it. */
   readonly code: string;
   /** The compiler's own words, cut to a terminal line: the types it spells out are in the output. */
   readonly text: string;
 }
 
-const HEAD = /^(?:(.+?)\((\d+),\d+\): )?error TS(\d+): (.*)$/;
+const HEAD = /^(?:(.+?)\((\d+),(\d+)\): )?error TS(\d+): (.*)$/;
 
 /** "No overload matches this call": the reason is in the last line under it, never in this one. */
 const NO_OVERLOAD = '2769';
@@ -37,8 +41,8 @@ export function typeErrorsIn(output: string): readonly TypeError[] {
   let open: { readonly head: RegExpExecArray; readonly under: string[] } | undefined;
   const close = (): void => {
     if (open === undefined) return;
-    const [, file, line, code = '', head = ''] = open.head;
-    errors.push({ file, line, code, text: textOf(code, head.trim(), open.under) });
+    const [, file, line, column, code = '', head = ''] = open.head;
+    errors.push({ file, line, column, code, text: textOf(code, head.trim(), open.under) });
     open = undefined;
   };
   for (const line of output.split(/\r?\n/)) {
@@ -53,13 +57,24 @@ export function typeErrorsIn(output: string): readonly TypeError[] {
   return errors;
 }
 
-/**
- * The key a `t()` call was given and no catalog has: a dotted literal refused by a union of dotted
- * literals, which is how `TranslationKey` prints. A guess about one string, so what is printed for
- * it (`x i18n check`) only looks.
- */
+/** A dotted literal refused by a union of dotted literals, which is how `TranslationKey` prints. */
 const MISSING_KEY =
   /^Argument of type '"([\w-]+(?:\.[\w-]+)+)"' is not assignable to parameter of type '"[\w-]+\.[\w.-]+"/;
 
-export const missingKeyIn = (error: TypeError): string | undefined =>
-  error.code === '2345' ? MISSING_KEY.exec(error.text)?.[1] : undefined;
+/** The end of a text that opens a call which looks a key up: the callees `x i18n check` reads. */
+const LOOKUP = new RegExp(
+  `(?:^|[^\\w$])(?:${APP_KEY_SHAPES.callees.map((one) => one.replace(/[$.]/g, '\\$&')).join('|')})\\(\\s*$`,
+);
+
+/**
+ * The key a `t()` call was given and no catalog has. `db.primary` for `db.replica` is refused in the
+ * same words, so the call itself is read: `source` is the file the error is in, or none to be had.
+ */
+export function missingKeyIn(error: TypeError, source: string | undefined): string | undefined {
+  const key = error.code === '2345' ? MISSING_KEY.exec(error.text)?.[1] : undefined;
+  if (key === undefined || source === undefined) return undefined;
+  const at = Number(error.line) - 1;
+  const lines = source.split('\n').slice(0, at + 1);
+  const before = [...lines.slice(0, at), (lines[at] ?? '').slice(0, Number(error.column) - 1)];
+  return LOOKUP.test(before.join('\n')) ? key : undefined;
+}

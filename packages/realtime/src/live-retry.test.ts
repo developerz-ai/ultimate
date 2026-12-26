@@ -8,7 +8,9 @@ import { type ChangeEvent, formatLsn } from './changefeed';
 import type { LiveRow } from './json';
 import type { LiveQueryDefinition } from './live-contract';
 import { LiveQueryRegistry } from './live-query';
-import { REREAD_DEADLINE_MS } from './query-window';
+import { OwedWindows } from './live-retry';
+import { type QueryEntry, REREAD_DEADLINE_MS } from './query-window';
+import { GIVEN_UP_WIDTH, QUERY_READ_WIDTH } from './read-places';
 import { SyncSocket, type WsLike } from './socket';
 import { decode, type Frame } from './sync-protocol';
 import type { Scheduler } from './thundering-herd';
@@ -166,6 +168,26 @@ describe('a window whose read failed', () => {
     expect(page.level()).toBe(true);
   });
 
+  test('is not read again without end while no read of it ever answers', async () => {
+    const { registry, time } = node('orders');
+    const page = await open(registry, 'orders');
+    let answer = (): void => undefined;
+    reading['orders'] = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    void registry.deliver(written('b')).catch(() => undefined);
+    reads = 0;
+    await time.pass(30 * 60_000);
+    // Those a query may have out, and those given up beside them: each is a connection until it is over.
+    expect(reads).toBe(QUERY_READ_WIDTH + GIVEN_UP_WIDTH);
+    // One is over at last, and what the page is owed is read.
+    reading = {};
+    answer();
+    await time.pass(2 * REREAD_DEADLINE_MS);
+    expect(page.level()).toBe(true);
+  });
+
   test('is given up at its deadline, and read on another connection', async () => {
     const { registry, time } = node('orders');
     const page = await open(registry, 'orders');
@@ -189,6 +211,34 @@ describe('a window whose read failed', () => {
     await time.pass(60_000);
     expect(reads).toBe(0);
   });
+});
+
+test('a debt found out while it is paid is paid again after, never beside it', async () => {
+  const time = new Time();
+  const settle: (() => void)[] = [];
+  const said: string[] = [];
+  const owed = new OwedWindows({
+    pay: () => new Promise<void>((resolve) => settle.push(resolve)),
+    failures: { failed: () => said.push('failed'), passed: () => said.push('passed') },
+    schedule: time.schedule,
+  });
+  const entry = {} as QueryEntry;
+  owed.owe(entry);
+  await time.pass(200);
+  expect(settle).toHaveLength(1);
+  owed.owe(entry);
+  owed.owe(entry);
+  await time.pass(10_000);
+  expect(settle).toHaveLength(1);
+  settle[0]?.();
+  await time.pass(1_000);
+  expect(settle).toHaveLength(2);
+  // Still owed for as long as the second is out.
+  expect(owed.size).toBe(1);
+  settle[1]?.();
+  await time.pass(10_000);
+  expect([owed.size, settle.length]).toEqual([0, 2]);
+  expect(said).toEqual(['passed']);
 });
 
 test('a page whose rule could not be asked is asked for again soon', async () => {

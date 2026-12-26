@@ -54,17 +54,22 @@ describe('fix lines', () => {
   // `drain-abandoned` lines sent an operator to an edit that left the next job cut at 25 s again.
   test('no fix: raises the drain budget with a call the boot overwrites', async () => {
     const offenders: string[] = [];
-    let named = 0;
+    const named: Record<string, string> = {};
     for (const name of sources()) {
       for (const [, , body] of (await read(name)).matchAll(FIX_LINE)) {
         if (body === undefined) continue;
         if (body.includes('configureLifecycle(')) offenders.push(`${name}: ${body}`);
-        if (/^drain: \{ (worker)?[dD]eadlineMs: [\d_]+ \}/.test(body)) named += 1;
+        const option = /^drain: \{ (\w+): [\d_]+ \}/.exec(body)?.[1];
+        if (option !== undefined) named[name] = option;
       }
     }
     expect(offenders).toEqual([]);
-    // The worker's, the scheduler's and the relay's: each names the option that is read.
-    expect(named).toBe(3);
+    // Each names the option that is read for its role (`serve-boot.ts`), letter for letter.
+    expect(named).toEqual({
+      'outbox-relay.ts': 'workerDeadlineMs',
+      'scheduler.ts': 'deadlineMs',
+      'worker.ts': 'workerDeadlineMs',
+    });
   });
 
   test('every fix: in this package is non-empty', async () => {

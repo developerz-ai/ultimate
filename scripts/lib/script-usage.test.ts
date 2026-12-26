@@ -2,7 +2,7 @@
 // flag it misses is refused to somebody who typed it right, a flag it invents is silently dropped.
 
 import { describe, expect, test } from 'bun:test';
-import { headerSentence, headerText, misuseOf, usageOf } from './script-usage';
+import { headerSentence, headerText, INERT, misuseOf, usageOf } from './script-usage';
 
 const SCRIPT = [
   '#!/usr/bin/env bun',
@@ -51,6 +51,13 @@ describe('unit · usageOf reads what a script takes off the calls that read it',
     expect(usageOf('const [dir] = args.positionals;').words).toBe(true);
     expect(usageOf('// args.positionals in prose').words).toBe(false);
   });
+});
+
+test('unit · a git revision is one shell word, a home directory is not', () => {
+  for (const word of ['HEAD~1', 'origin/main~2', 'a.ts', '--base=HEAD~1'])
+    expect(INERT.test(word), word).toBe(true);
+  for (const word of ['~', '~/x', 'a=~/x', 'a:~', '~1', 'a b', '$(x)', ''])
+    expect(INERT.test(word), word).toBe(false);
 });
 
 test('unit · a script that reads args.argv reads every occurrence of a flag', () => {

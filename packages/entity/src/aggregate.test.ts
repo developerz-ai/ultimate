@@ -194,21 +194,25 @@ describe('one amount is one unit', () => {
   });
 
   test('the fix for a currency mix is a call that answers, and names every currency to repeat it for', async () => {
-    const db = database({ ledger }, { driver: memoryDriver() });
-    await db.ledger.insertAll([
+    // Under the entity's own name, which is the one a refusal knows.
+    const db = database({ aggregate_test_ledger: ledger }, { driver: memoryDriver() });
+    const books = db.aggregate_test_ledger;
+    await books.insertAll([
       { label: 'a', rate: '1', amount: { minor: 5, currency: 'USD' } },
       { label: 'b', rate: '1', amount: { minor: 7, currency: 'EUR' } },
     ]);
-    const { fix } = (await db.ledger.sum('amount').catch((error: unknown) => error)) as EntityError;
+    const { fix } = (await books.sum('amount').catch((error: unknown) => error)) as EntityError;
     // `countBy('amount.currency')` was offered here, and no count is keyed by half of an amount.
     expect(fix).toBe(
-      "db.aggregate_test_ledger.andWhere('amount.currency', 'eq', 'EUR').sum('amount')   # one currency per call: EUR, USD",
+      "db.aggregate_test_ledger.andWhere('amount.currency', 'eq', 'EUR').sum('amount')   // one currency per call: EUR, USD",
     );
-    // The line as printed: `test-typecheck-gate` compiles this file, so it is held to do both.
-    expect(await db.ledger.andWhere('amount.currency', 'eq', 'EUR').sum('amount')).toEqual({
-      minor: 7,
-      currency: 'EUR',
-    });
+    // The line as printed, comment and all: it runs here, and `test-typecheck-gate` compiles its call.
+    const pasted = new Function('db', `return ${fix}`) as (on: typeof db) => Promise<unknown>;
+    const wanted = { minor: 7, currency: 'EUR' };
+    expect(await pasted(db)).toEqual(wanted);
+    expect(
+      await db.aggregate_test_ledger.andWhere('amount.currency', 'eq', 'EUR').sum('amount'),
+    ).toEqual(wanted);
     await expect(memoryRepo(ledger).countBy('amount.currency')).rejects.toBeUltimateError(
       'X_INVARIANT_VIOLATED',
     );

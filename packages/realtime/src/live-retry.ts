@@ -22,7 +22,9 @@ export interface OwedWindowsDeps {
 
 interface Debt {
   tries: number;
+  /** A payment is to come: scheduled, or once the one running is over. */
   due: boolean;
+  running: boolean;
 }
 
 export class OwedWindows {
@@ -40,26 +42,33 @@ export class OwedWindows {
 
   /** Called as often as it is found out: one payment is scheduled a window, whoever asked. */
   readonly owe = (entry: QueryEntry): void => {
-    const debt = this.#owed.get(entry) ?? { tries: 0, due: false };
+    const debt = this.#owed.get(entry) ?? { tries: 0, due: false, running: false };
     this.#owed.set(entry, debt);
     if (debt.due) return;
     debt.due = true;
+    if (!debt.running) this.#schedule(entry, debt);
+  };
+
+  #schedule(entry: QueryEntry, debt: Debt): void {
     const max = Math.max(RETRY.max, this.#owed.size * CEILING_MS_PER_WINDOW);
     const wait = policyDelay({ ...RETRY, max }, debt.tries + 1);
     this.#deps.schedule(() => void this.#pay(entry, debt), wait);
-  };
+  }
 
   async #pay(entry: QueryEntry, debt: Debt): Promise<void> {
     debt.due = false;
+    debt.running = true;
     debt.tries += 1;
     try {
       await this.#deps.pay(entry);
       if (debt.tries > 1 && !debt.due) this.#deps.failures.passed();
     } catch (error) {
       if (debt.tries === 1) this.#deps.failures.failed(error, { qid: entry.qid });
-      this.owe(entry);
+      debt.due = true;
     }
-    // Owed again while it was paid: the next try is already scheduled, and waits longer.
-    if (!debt.due) this.#owed.delete(entry);
+    debt.running = false;
+    // Owed still, or again since it began: later than the last time.
+    if (debt.due) this.#schedule(entry, debt);
+    else this.#owed.delete(entry);
   }
 }

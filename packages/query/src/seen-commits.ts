@@ -5,7 +5,13 @@
 import { ambientClient, sql, withStatementAttribution } from '@ultimat3/db';
 
 /** Whether a read begun now holds what transaction `txid` committed, as the change stream spells it. */
-export type SeenCommits = (txid: string) => boolean;
+export interface SeenCommits {
+  (txid: string): boolean;
+  /** Every transaction numbered before it is over. Absent where the database did not say. */
+  readonly from?: bigint;
+  /** None numbered from it on had begun. */
+  readonly next?: bigint;
+}
 
 /**
  * Asks the database this process reads. `undefined` when it has none: then nobody can tell, and there
@@ -28,19 +34,20 @@ export function commitReader(): (() => Promise<SeenCommits>) | undefined {
 }
 
 /** `xmin:xmax:running,…`: a commit is seen when it is below `xmax` and is not running any more. */
-const SNAPSHOT = /^\d+:(\d+):([\d,]*)$/;
+const SNAPSHOT = /^(\d+):(\d+):([\d,]*)$/;
 
 /** Exported for its own test. A transaction id nobody can read is nothing to wait for. */
 export function seenIn(snapshot: string): SeenCommits {
-  const [, next, running = ''] = SNAPSHOT.exec(snapshot) ?? [];
-  if (next === undefined) return () => true;
+  const [, from, next, running = ''] = SNAPSHOT.exec(snapshot) ?? [];
+  if (from === undefined || next === undefined) return () => true;
   const xmax = BigInt(next);
   const open = new Set(running.split(',').filter((id) => id !== ''));
-  return (txid) => {
+  const seen = (txid: string): boolean => {
     if (!/^\d{1,20}$/.test(txid)) return true;
     const id = widened(BigInt(txid), xmax);
     return id < xmax && !open.has(String(id));
   };
+  return Object.assign(seen, { from: BigInt(from), next: xmax });
 }
 
 const EPOCH = 2n ** 32n;

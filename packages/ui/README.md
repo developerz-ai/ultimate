@@ -175,8 +175,8 @@ const region = <Toaster store={toasts} label={t('notifications')} />;
 
 Auto-dismiss on a **token** (`short` 4s, `long` 8s, `sticky` never), a three-deep visible cap with
 the rest queued — a queued toast has not started its dwell, because nobody has read it — identical
-messages deduped rather than stacked (never two with an action of their own: each Undo is for its
-own thing), and the countdown held for three independent reasons: pointer over the stack, focus
+messages deduped rather than stacked (two with an action only when label and callback are the same
+too: each Undo is for its own thing), and the countdown held for three independent reasons: pointer over the stack, focus
 inside it, **and `document.hidden`**. The last is the one everybody forgets and the only one that
 loses the message outright: a backgrounded tab spends the whole dwell and the corner is empty when
 the user comes back.
@@ -1084,8 +1084,9 @@ export function CreatePostForm() {
 }
 ```
 
-A refused submit changes the error and nothing else: the text, the caret and the focus stay. Spread
-`control`, or read it inside the control's attributes; destructured in the parameter list, each new
+A refused submit takes nothing that was typed: the text and the caret stay. The focus moves only where
+`Form` is told to send it: to its summary with `error`, or first to the control `invalidField` names
+(`form.firstInvalidField()`). Spread `control`, or read it inside the control's attributes; destructured in the parameter list, each new
 error draws an empty control.
 
 | Rule | Why |

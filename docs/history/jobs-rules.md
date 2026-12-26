@@ -96,7 +96,8 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
 
 ## Steps still running when the body is over
 
-- **A row goes back only once the steps its body left running are recorded** (2026-12-25).
+- **A row goes back once the steps its body left running are recorded, or cut at their bound**
+  (2026-12-25).
   `Promise.all([step.run('charge', fn), step.sleep('1h')])` rejects with the suspension while the
   charge is on the wire. Handed back at that instant, the charge's record was refused, and the next
   attempt charged again; with `once` it was dead-lettered `X_STEP_OUTCOME_UNKNOWN`, nothing having
@@ -128,6 +129,9 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   `withLimiter`'s, a `withLock`. Released as the body threw, three calls were out under
   `concurrency: 1`. The attempt's end releases it whatever the step does, a completed one's too: its own
   signal never aborts, and a hung step kept the lock for the life of the process (`JobScope.over`).
+  Given back, it covers nothing: a branch that waited for something of its own between two steps, under a
+  body that caught the failure, started its next one beside the new holder. It is refused (`Holder.over`).
+  Not after a function that ANSWERED: what it left running still runs, as documented.
 - **The wait is over once nothing could be recorded** (`StepWrites.recordable`): a cancel, a lost
   lease, a lost slot. The store knows up to a heartbeat before the signal: its first
   `X_JOB_LEASE_LOST` closes the attempt, or a body that catches it ran every step that was left.
@@ -140,7 +144,10 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   refused, so nothing says an undo is owed, and the row ends `cancelled` with the charge standing.
 
 - **The run wakes at the earliest instant any of its steps parked for**, and a wait on a waking bus is
-  asked once more after the attempt has waited: a publish wakes only the runs it finds parked.
+  asked once more after the attempt has waited, and again once the row IS parked (`LeftBehind.parked`): a
+  publish wakes only the runs it finds `suspended`, so one that landed beside the nack waited out the
+  15 min backstop. There the run wakes itself, with the statement a commit does (`EventLookup.wake`).
+  One more `find` per park on a waking bus.
 
 ## The order a replay answers in
 
@@ -157,6 +164,9 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   that failed at once on the replay, a `once` one above all, killed jobs that had passed the race: 6 of
   6 on Postgres and Redis, all done on 33.3.0. Those ends leave in the order they came. They wait 500 ms at
   most for a record on its way: past it the attempt's own bounds count, not a `timeout` spent waiting.
+  A FAILURE waits on while an answer that has landed is held back by such a record: that answer wins on
+  the next replay whatever the body hears now, so heard first, the failure cost an attempt, or a body
+  that caught it went the other way. A park does not wait on: nothing acts on one.
 - **An answer waits for the records before it without a bound.** A bound would let it overtake one that
   lands later, and the next replay would differ. The price: a step nobody awaits, its record never
   answered, holds the later ones until the lease is lost or `timeout` fails the job.

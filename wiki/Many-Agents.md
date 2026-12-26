@@ -34,7 +34,7 @@ x heavy status            # who runs, who waits, load, memory
 x heavy status --json
 x heavy run --label suite --mb 4096 -- bun run test   # any command, in any repository
 x heavy run --max-wait 300 -- bun run test            # give up after 5 minutes in the queue
-x heavy run --short -- bunx tsc -p packages/api --noEmit   # under 60 seconds: never behind a gate
+x heavy run --short -- bunx tsc -p packages/api --noEmit   # under 60 seconds: not behind a gate, where there is a short line
 ```
 
 **A waiter needs nothing from you: leave it running, it starts by itself.** It prints one line on stderr saying its position, who holds the memory and that, and again only when that changes, so `--json` output stays one document. Killing a waiter loses its place, so a harness with a short command timeout should run the command in the background. To bound the wait, `x heavy run --max-wait <seconds>` stops with `X_HEAVY_WAIT_EXPIRED` and exit 75, without starting the command; `0` is one attempt.
@@ -45,13 +45,15 @@ x heavy run --short -- bunx tsc -p packages/api --noEmit   # under 60 seconds: n
 
 ## The short line
 
-**A check of seconds goes in with `--short`, and never waits behind a gate.** `x heavy run --short -- <command…>` stands in a line of its own, first come, first served. The capacity is split once, so neither line can take from the other: the head of the main line always has the whole of its share, however many short runs there are. `As of 2026-12-25`.
+**A check of seconds goes in with `--short`, and does not wait behind a gate where the machine has a short line.** `x heavy run --short -- <command…>` stands in a line of its own, first come, first served. Two exceptions: a machine below 8,320 MB of capacity has one line for everything, and an older Ultimate on the same machine may hold the memory of both. The capacity is split once, so neither line can take from the other: the head of the main line always has the whole of its share, however many short runs there are. `As of 2026-12-25`.
 
 | Rule | Detail |
 |---|---|
 | The limit | 60 seconds of running time; the wait is not counted. Then the command and everything it started are stopped (SIGTERM, two seconds, SIGKILL), its memory is free again, and the run ends with `X_HEAVY_NOT_SHORT` and exit 124. The `fix:` is the same line without `--short` |
+| What it leaves running | a command that ends in time keeps its own exit code; what it left in the background has one second to end by itself and is then stopped too. Start a server or a daemon without `--short` |
 | The slice | 2,496 MB, three places of 832 MB. A run takes one place, or as many as `--mb` needs: `--mb 2496` is the whole line, more is refused |
 | Where there is one | from 8,320 MB of capacity, which leaves the main line 5,824 MB: four test workers. With 31 GB of RAM and no cgroup cap the main line keeps 13,549 of 16,045 MB. A 16 GB host has one line, and `--short` is then an ordinary run with no limit |
+| Inside another run | `--short` within a run that has a reservation already uses that one, with no limit of its own |
 | Inside it | a command that itself reserves in the main line (`bun run typecheck`, `x verify`'s `typecheck` and `lint`, `x test` of more than 3 files) is refused at once with `X_HEAVY_NOT_SHORT`: it would hold a place while it waits. What skips the ledger runs |
 | A busy CPU | does not hold it back: at most three short runs start on a saturated machine ([what that costs](#cpu-pressure)) |
 
@@ -65,7 +67,7 @@ Measured in this repository, 8 cores, 31 GB, ten agents at work:
 | `tsc -p .` in `examples/dummy`, from cold | 1,858–2,383 MB | 34–42 s | 3: `--mb 2496` |
 | `biome check` of any part of the tree: it reads all of it | 2,227 MB | 16–44 s | 3: `--mb 2496` |
 
-`x heavy status` shows both lines and how long the oldest waiter of each has stood there: `data.oldestWaitMs`, `data.short.oldestWaitMs`. An older Ultimate on the same machine knows only the main line and may fill the whole capacity; a short run then waits until it fits beside what that one holds.
+`x heavy status` shows both lines and how long the oldest waiter of each has stood there: `data.oldestWaitMs`, `data.short.oldestWaitMs`. An older Ultimate on the same machine knows only the main line: it counts a short run as any other and waits for it, and it may fill the whole capacity, so a short run then waits until it fits beside what that one holds. What it asks for beyond the main line's share gets in only while enough of the short line is free.
 
 ## Merging two features
 

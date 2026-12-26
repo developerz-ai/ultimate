@@ -19,16 +19,25 @@ export function namePatch(
   return { op: 'update', id: row.id, row: { id: row.id }, lsn, index, ...keyOf(row, rowKey) };
 }
 
+/** The record a row is, by name. */
+export const recordOf = (row: LiveRow, rowKey: WindowDiffOptions['rowKey']): string =>
+  rowKey === null ? row.id : rowKey(row);
+
 /** Stamped only where it differs from the `id`, as on every patch. */
 const keyOf = (row: LiveRow, rowKey: WindowDiffOptions['rowKey']): { readonly key?: string } => {
-  const key = rowKey === null ? row.id : rowKey(row);
+  const key = recordOf(row, rowKey);
   return key === row.id ? {} : { key };
 };
+
+/** Whether `after` leaves out a column `before` had: a patch says what a column is now, never that. */
+const lost = (before: LiveRow, after: LiveRow): boolean =>
+  Object.keys(before).some((name) => before[name] !== undefined && after[name] === undefined);
 
 /**
  * Deletes first, then inserts and updates by ascending place, so an insert's `index` is its place in
  * a list that already holds every row before it. A row that moved is a delete and an insert: a held
- * row keeps its place when a patch is folded (`apply-patches.ts`).
+ * row keeps its place when a patch is folded (`apply-patches.ts`). So is one that lost a column, sent
+ * whole where it stood. A row is told from another by its record key, under which a page holds it.
  */
 export function diffWindows(
   before: readonly LiveRow[],
@@ -36,22 +45,26 @@ export function diffWindows(
   options: WindowDiffOptions,
 ): readonly RowPatch[] {
   const { lsn, rowKey } = options;
-  const was = new Map(before.map((row, at) => [row.id, { row, at }]));
-  const stays = inPlace(after.map((row) => was.get(row.id)?.at));
-  const kept = new Set(after.filter((_row, at) => stays.has(at)).map((row) => row.id));
+  const was = new Map(before.map((row, at) => [recordOf(row, rowKey), { row, at }]));
+  const held = after.map((row) => {
+    const same = was.get(recordOf(row, rowKey));
+    return same === undefined || lost(same.row, row) ? undefined : same;
+  });
+  const stays = inPlace(held.map((same) => same?.at));
+  const kept = new Set([...stays].map((index) => held[index]?.row));
 
   const patches: RowPatch[] = [];
   for (const row of before) {
-    if (kept.has(row.id)) continue;
+    if (kept.has(row)) continue;
     patches.push({ op: 'delete', id: row.id, row: null, lsn, ...keyOf(row, rowKey) });
   }
   after.forEach((row, index) => {
-    const held = stays.has(index) ? was.get(row.id) : undefined;
-    if (held === undefined) {
+    const same = stays.has(index) ? held[index] : undefined;
+    if (same === undefined) {
       patches.push({ op: 'insert', id: row.id, row, lsn, index, ...keyOf(row, rowKey) });
       return;
     }
-    const columns = changedColumns(held.row, row);
+    const columns = changedColumns(same.row, row);
     if (Object.keys(columns).length === 0) return;
     const named = namePatch(row, index, options);
     patches.push({ ...named, row: { ...named.row, ...columns } });

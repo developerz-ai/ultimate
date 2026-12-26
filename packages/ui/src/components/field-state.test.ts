@@ -6,7 +6,7 @@ import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import { FakeElement } from '../fake-dom-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
-import { followed, heldPick } from './field-state';
+import { followed, heldPick, resetListener } from './field-state';
 
 let solid: Solid;
 beforeAll(async () => {
@@ -69,6 +69,23 @@ describe('followed', () => {
   });
 });
 
+test('a reset is told once it is over, with whether it was cancelled in the end', async () => {
+  const heard: unknown[] = [];
+  const listener = resetListener(() => {
+    heard.push('reset');
+    return (cancelled) => heard.push(cancelled);
+  });
+  const event = { defaultPrevented: false };
+  listener(event as Event);
+  expect(heard).toEqual(['reset']);
+  await new Promise((done) => setTimeout(done, 0));
+  listener({ defaultPrevented: true } as Event);
+  listener(event as Event);
+  event.defaultPrevented = true;
+  await new Promise((done) => setTimeout(done, 0));
+  expect(heard).toEqual(['reset', false, 'reset', true]);
+});
+
 describe('heldPick', () => {
   const inForm = () => {
     const form = new FakeElement('form');
@@ -94,6 +111,54 @@ describe('heldPick', () => {
     expect(held.now()).toBeUndefined();
     dispose();
     expect(form.listeners.get('reset')?.size ?? 0).toBe(0);
+  });
+
+  /** A reset as a browser sends it: `listeners` in turn on one event, which any may cancel. */
+  const cancelledBy = (at: 'before' | 'after', form: FakeElement, also = (): void => {}): void => {
+    const event = { defaultPrevented: false };
+    const cancel = (): void => {
+      event.defaultPrevented = true;
+      also();
+    };
+    if (at === 'before') cancel();
+    form.dispatch('reset', event);
+    if (at === 'after') cancel();
+    solid.flush();
+  };
+  const over = async (): Promise<void> => {
+    await new Promise((done) => setTimeout(done, 0));
+    solid.flush();
+  };
+
+  test.each(['before', 'after'] as const)(
+    'a reset cancelled %s it is heard here takes no pick',
+    async (at) => {
+      const { form, control } = inForm();
+      const { made: held, dispose } = body(() => heldPick(() => 'a', control));
+      held.pick('b');
+      solid.flush();
+      cancelledBy(at, form);
+      await over();
+      expect(held.now()).toBe('b');
+      dispose();
+    },
+  );
+
+  test('a value given by whoever cancelled the reset, or right after one, stands', async () => {
+    const [value, setValue] = solid.createSignal<string | undefined>('a');
+    const { form, control } = inForm();
+    const { made: held, dispose } = body(() => heldPick(value, control));
+    held.pick('b');
+    solid.flush();
+    cancelledBy('after', form, () => setValue('c'));
+    await over();
+    expect(held.now()).toBe('c');
+    form.dispatch('reset', {});
+    setValue('d');
+    solid.flush();
+    await over();
+    expect(held.now()).toBe('d');
+    dispose();
   });
 
   test('with no runtime the prop is what is drawn: the browser alone holds the pick', () => {
