@@ -309,8 +309,15 @@ server's own business** (`As of 2026-10`): for the caller audience, a thrown 5xx
 `hasPublicCause` does not list (`X_DB_STATEMENT_FAILED` carries the Postgres message and the
 statement) renders a fixed sentence as its `cause` and `x errors explain <code> --json` (or its
 `callerFix`) as its `fix` — in a tool result and in a `resources/read` error's `data` alike, the
-verdict a production problem document gives. The developer audience keeps both. An app's own error takes the
-same two fields, plus `docs` — declared once with `defineError`:
+verdict a production problem document gives. The developer audience keeps both.
+
+**A route that asks the server in its own process** (`server.handle(body, caller)`, `As of 2026-12`) raises
+what `toolErrorOf(answer)` gives, never an error made from the answer: the monitor then counts a server fault
+(a 5xx, or a throw with no code) once, with the tool's stack, and a refusal (a 4xx) not at all, as over HTTP.
+For the caller audience it is a copy that says no more than the answer did, and it is
+`undefined` when no tool threw or the answer came from another process.
+
+An app's own error takes the same two fields, plus `docs` — declared once with `defineError`:
 
 ```ts
 import { defineError } from '@ultimat3/core/page';
