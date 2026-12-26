@@ -46,7 +46,7 @@ import {
 } from './server-voice';
 import { assertTenant, listTenantsTool, tenantStep, withTenantArg } from './tenant';
 import { tenantDoor, tenantsCall } from './tenant-discover';
-import { admitted, thrownResponse } from './tool-thrown';
+import { admitted, thrownResponse, transferToolError } from './tool-thrown';
 import { inputRequiredFor } from './url-elicitation';
 import type { JsonRpcId, JsonRpcRequest, JsonRpcResponse, McpWire, ServerInfo } from './wire';
 import {
@@ -183,7 +183,9 @@ export class McpServer {
         supported: METHODS[era],
       });
     }
-    return era === 'modern' ? stamped(answer, body.method, this.serverInfo) : answer;
+    return era === 'modern'
+      ? transferToolError(answer, stamped(answer, body.method, this.serverInfo))
+      : answer;
   }
 
   /** One method of `METHODS[era]`, answered. */
@@ -211,7 +213,9 @@ export class McpServer {
         return resultResponse(id, { resourceTemplates: [] });
       case 'tools/list': {
         const view = await this.viewFor(caller);
-        if ('error' in view) return catalogRefusal(id, view.error, this.voice.errorAudience);
+        if ('error' in view) {
+          return catalogRefusal(id, view.error, this.voice.errorAudience, caller);
+        }
         return resultResponse(id, { tools: this.listIn(view, caller) });
       }
       case 'tools/call':
@@ -348,7 +352,7 @@ export class McpServer {
             thrownResponse(at, tool, error, who, this.voice.errorAudience, this.audit),
         },
         meta,
-        { id, name, rawArgs, caller: who },
+        { id, name, rawArgs, caller: who, signal },
       );
       if (answered !== undefined) return answered;
     }

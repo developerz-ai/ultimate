@@ -16,6 +16,7 @@ import { captureDeterminism, installDeterminism, restoreCapturedDeterminism } fr
 import { registerFrameworkFixtures } from './framework-fixtures';
 import './matchers';
 import { installTabA11yAudit } from './e2e-a11y-tabs';
+import { installNamedE2eVerdict } from './e2e-named-file';
 import { onFileBoundary } from './file-boundary';
 import { ISOLATED_ENV } from './isolated-plugins';
 import { installModuleMockBoundary } from './module-mock-boundary';
@@ -77,6 +78,10 @@ installModuleMockBoundary();
 // And every browser tab a suite drives itself is audited like an `e2eTest`'s page: its findings
 // fail the test from this one `afterEach`, so no suite has a line to forget (`e2e-a11y-tabs.ts`).
 installTabA11yAudit();
+
+// And a run that names an e2e file and has no browser for it fails: every test of it was skipped, and
+// whoever typed `bun test <file>` reads the exit code, not the counts (`e2e-named-file.ts`).
+installNamedE2eVerdict();
 
 // A shared worker only (an isolated file is a fresh registry anyway): the app's
 // `defineApi({ pathStyle })` evaluates once per worker, in whichever file first imports it, and

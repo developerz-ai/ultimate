@@ -2,10 +2,18 @@
 // what a crash proof reads to say a call out was made INSIDE a step, not between two of them. And
 // whether an attempt's own limiter let its body in, where every doubt reads as started.
 
-import { describe, expect, test } from 'bun:test';
-import { awaitBody, currentStep, inJobRun, keptFromBody } from './step-scope';
+import { describe, expect, spyOn, test } from 'bun:test';
+import {
+  asStep,
+  awaitBody,
+  currentStep,
+  holdingForSteps,
+  inJobRun,
+  keptFromBody,
+} from './step-scope';
 import { stepRunner } from './steps';
 import { memoryStepStore } from './steps-memory';
+import { loopTurn } from './watched-wait';
 
 // A foreign failure handed to the subject: test input, never its verdict.
 const REFUSED = new TypeError('the provider refused');
@@ -61,4 +69,44 @@ describe('keptFromBody', () => {
     late();
     expect(keptFromBody(second, 'charge', 'run-1')).toBe(true);
   });
+});
+
+/** A signal and how many listeners it has now. */
+const listenedTo = () => {
+  const { signal } = new AbortController();
+  const added = spyOn(signal, 'addEventListener');
+  const removed = spyOn(signal, 'removeEventListener');
+  const listeners = (): number => {
+    const gone = new Set<unknown>(removed.mock.calls.map(([, listener]) => listener));
+    return added.mock.calls.filter(([, listener]) => !gone.has(listener)).length;
+  };
+  return { signal, listeners };
+};
+
+// A job that polls under a lock for a day, and catches each refusal, kept every one of them until its end.
+test('what a failed call held for its steps is forgotten once they have ended', async () => {
+  const [end, over] = [listenedTo(), listenedTo()];
+  let given = 0;
+  const kept: number[] = [];
+  await inJobRun(
+    end.signal,
+    async () => {
+      for (let call = 1; call <= 3; call += 1) {
+        const sibling = Promise.withResolvers<void>();
+        const held = holdingForSteps(
+          () => Promise.all([asStep(() => sibling.promise), Promise.reject(REFUSED)]),
+          async () => {
+            given += 1;
+          },
+        );
+        await expect(held).rejects.toBe(REFUSED);
+        kept.push(given, end.listeners(), over.listeners());
+        sibling.resolve();
+        while (given < call) await loopTurn();
+      }
+    },
+    { over: over.signal },
+  );
+  expect(kept).toEqual([0, 1, 1, 1, 1, 1, 2, 1, 1]);
+  expect([given, end.listeners(), over.listeners()]).toEqual([3, 0, 0]);
 });

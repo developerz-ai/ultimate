@@ -69,6 +69,21 @@ const isStringRecord = (value: unknown): value is Readonly<Record<string, string
   !Array.isArray(value) &&
   Object.values(value as Record<string, unknown>).every((entry) => typeof entry === 'string');
 
+/**
+ * The lock a sidecar records, or `undefined` where nobody can say: what is there is no sidecar, or
+ * its lock reads as none this disk writes. For a call that has to honour the lock; `parseSidecar`
+ * drops what it cannot read, and a dropped hold is no hold.
+ */
+export function recordedLock(raw: unknown): ObjectLock | undefined {
+  const sidecar = parseSidecar(raw);
+  if (sidecar === undefined) return undefined;
+  const { retention, legalHold } = raw as Record<string, unknown>;
+  const whole =
+    (retention === undefined || sidecar.retention !== undefined) &&
+    (legalHold === undefined || typeof legalHold === 'boolean');
+  return whole ? lockOfSidecar(sidecar) : undefined;
+}
+
 export function parseSidecar(raw: unknown): Sidecar | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined;
   const record = raw as Record<string, unknown>;

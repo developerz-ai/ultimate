@@ -7,6 +7,7 @@ import type { JobLimiter } from './limiter';
 import { isLimiter } from './limiter';
 import { LimiterDeclarationInvalidError } from './limiter-errors';
 import { limiterGateFor } from './limiter-gate';
+import { askingAround } from './step-scope';
 
 export interface WithLimiterOptions {
   /** Who is spending, as a refusal names it. Default `'withLimiter'`. */
@@ -38,5 +39,7 @@ export async function withLimiter<T>(
       why: 'which limiter() did not build',
     });
   }
-  return limiterGateFor(limiter).spend(options.caller ?? 'withLimiter', async () => fn());
+  return askingAround(() =>
+    limiterGateFor(limiter).spend(options.caller ?? 'withLimiter', async () => fn()),
+  );
 }

@@ -88,7 +88,9 @@ export const CLIENT_OUTBOX_SRC_ATTRIBUTE = 'data-x-outbox';
 /**
  * The client router's request headers (`@ultimat3/render`'s `navigation.ts`), read by
  * `@ultimat3/http`'s navigation gate before any app code runs. `soft` is a visit the router will
- * swap in; `prefetch` is a guess nobody clicked yet — answered only by a route that opted in.
+ * swap in; `refresh` is the page on screen again, which nobody asked for, so an offline service
+ * worker has no page to answer it with; `prefetch` is a guess nobody clicked yet — answered only by a
+ * route that opted in.
  */
 export const CLIENT_NAVIGATION_HEADER = 'x-ultimate-navigation';
 

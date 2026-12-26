@@ -258,9 +258,8 @@ describe('a timed-out job is cancelled, not orphaned', () => {
       ctxOf({ role: 'worker', buildId: 'test', signal: gone.signal }),
     );
 
-    // The step body still runs — only a write can be fenced — but the attempt fails with the
-    // cancellation instead of recording history for a run it no longer owns.
-    expect(ran).toBe(true);
+    // Not started: its record could never land, so the attempt that owns the run would do it again.
+    expect(ran).toBe(false);
     expect(execution.error).toContain('X_ABORTED');
     expect(await harness.driver.steps.get(harness.claimed.runId, 'never')).toBeUndefined();
   });

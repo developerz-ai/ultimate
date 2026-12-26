@@ -8,6 +8,7 @@ import {
   isUltimateError,
   renderCauseValue,
   renderFixShellArg,
+  spellFix,
   stringField,
 } from '@ultimat3/core';
 import { cx } from '../cx';
@@ -51,9 +52,12 @@ export function errorParts(error: unknown): ErrorParts {
       cause: stringField(error, 'cause') ?? renderCauseValue(error),
       // Screened: the code came off a value the app (or a wire) built, and a fix is pasted into a
       // shell. The placeholder is single-quoted so it is inert there, never a `<` redirection.
-      fix:
+      // Spelled for this process's reader, as the terminal spells it: an app has no global `x`, and
+      // the command on the page is the one its author copies. A browser installs no speller.
+      fix: spellFix(
         stringField(error, 'fix') ??
-        `x errors explain ${renderFixShellArg(code, "'<the code above>'")}`,
+          `x errors explain ${renderFixShellArg(code, "'<the code above>'")}`,
+      ),
       docs: stringField(error, 'docs') ?? known.docs,
     };
   }

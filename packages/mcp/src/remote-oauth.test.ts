@@ -99,6 +99,16 @@ describe('mcpOAuthClient', () => {
     expect(sent.length).toBe(before);
   });
 
+  test('the handshake says where a token can be revoked, when the server names an https: URL', async () => {
+    const at = async (revocation_endpoint?: unknown) =>
+      (await vendor({ revocation_endpoint }).oauth.begin(MCP)).handshake;
+    expect(await at(`${ISSUER}/revoke`)).toMatchObject({ revocationEndpoint: `${ISSUER}/revoke` });
+    // It is optional (RFC 8414 §2): a server that names none, or no usable one, still signs people in.
+    for (const none of [undefined, null, 7, '', 'revoke', `http://auth.vendor.test/revoke`]) {
+      expect(await at(none)).not.toHaveProperty('revocationEndpoint');
+    }
+  });
+
   const PROMISED = { authorization_response_iss_parameter_supported: true };
 
   test('a code another authorization server gave out never reaches this one (RFC 9207)', async () => {

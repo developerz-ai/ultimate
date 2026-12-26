@@ -221,9 +221,13 @@ export function serviceWorkerArtifacts(
  * those documents exist — its precache manifest is built from their content hashes. One predicate
  * for both (`offline.fallback === null` is `generateServiceWorker`'s refusal, spent early), so a
  * document can never name a script the export does not carry.
+ *
+ * `async`, not `defer`: module scripts run in one order with the deferred ones, so on a slow line
+ * every island waited a round trip for a file that does nothing before `load`. An async script in
+ * the document still holds that event back, so its listener is never too late.
  */
 export const serviceWorkerHead = (pwa: PwaArtifacts): string | undefined =>
-  pwa.offline.fallback === null ? undefined : `<script src="${SW_REGISTER_PATH}" defer></script>`;
+  pwa.offline.fallback === null ? undefined : `<script src="${SW_REGISTER_PATH}" async></script>`;
 
 /**
  * `pwa.push: true` in a build no Web Push runtime stands behind. A served boot installs one whenever

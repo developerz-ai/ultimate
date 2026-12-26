@@ -6,6 +6,7 @@
 import './stylesheet-scope';
 import { ANONYMOUS_ADMIN_ACTOR, requestActor } from './actor';
 import { type AuditLog, memoryAuditLog } from './audit';
+import { withoutFacts } from './audit-seam';
 import type { AdminActor, AdminAuthz } from './authz';
 import { batchPlan } from './batch';
 import { adminBatchJob } from './batch-job';
@@ -311,7 +312,7 @@ const jobsOverviewNavItem = (): NavItem & { readonly group: string } => ({
 export function defineAdmin(input: DefineAdminInput): AdminApp {
   const basePath = input.basePath ?? '/admin';
   const branding = adminBranding(input.branding ?? {});
-  const audit = input.audit ?? memoryAuditLog();
+  const audit = withoutFacts(input.audit ?? memoryAuditLog());
   // The jobs dashboard is declared for every admin: four resources and their actions, each an
   // ordinary declaration an app could have written — and an app's `resources:` entry for one of
   // them (`x_jobs: { rows }`) overrides it as it would its own.

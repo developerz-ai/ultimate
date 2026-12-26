@@ -64,14 +64,14 @@ describe('a stylesheet that does not load', () => {
     expect(sheets(doc)).toEqual(['/a.css']);
   });
 
-  test('a refresh ends quietly: nothing swapped, nothing reloaded, settled', async () => {
+  test('a refresh ends quietly: nothing swapped, nothing reloaded, its caller told', async () => {
     const { win, doc } = tab(
       { '/a': () => htmlAnswer('page:A2', styled(page('A2'), '/fail.css')) },
       styled(page('A'), '/a.css'),
     );
     const settled = currentRouter()?.refresh();
     await settle();
-    expect(await settled).toBe(true);
+    expect(await settled).toBe('failed');
     expect(win.assigned).toEqual([]);
     expect(doc.title).toBe('A');
     expect(sheets(doc)).toEqual(['/a.css']);

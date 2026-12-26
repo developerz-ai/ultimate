@@ -26,6 +26,8 @@ JSON.stringify({ dsn }); // the value never prints: a Secret redacts by value, a
 | the one lazy `AsyncLocalStorage`, every ambient scope in the framework | `async-context.ts` |
 | request context on that seam | `context.ts` |
 | `Actor` (`user \| service \| agent \| anonymous`) | `actor.ts` |
+| facts known by name alone (a queue's), refused when read: `withheldFacts`; which facts are set: `factNames` | `actor.ts` |
+| who an answer kept past the request is filed under: `actorAuthority` (facts included, `undefined` = keep nothing), `grantAuthority` (without them) | `actor-authority.ts` |
 | whether a permission grant reaches a name — `grantCovers`, `*` and `<prefix>:*` | `actor.ts` |
 | acting as another actor, with an origin and a reason | `impersonate.ts` |
 | is an error worth retrying? one classification per code | `error-retry.ts` |
@@ -778,6 +780,7 @@ release();
 | | |
 |---|---|
 | `reportError(error, { source, severity?, scope? })` | never throws, never awaits. A monitor that is down must not turn one failure into two. An error object is reported once per request, by the first layer that says it. An `error` after a `warning` is reported as well, and so is the same object in another request |
+| `inheritErrorReport(alias, original)` | links two objects by reporting provenance, not by code or message. Reports of the alias use the original diagnostic facts, thrown value and stack; normal client rendering still reads the alias |
 | `ERROR_SOURCES` | `http` `job` `realtime` `cli` `process` — closed. A new surface adds a member, never a string of its own |
 | `ErrorSeverity` | `warning` `error` `fatal`. `warning` is a failure the framework already recovered from — a retry, not a dead letter |
 | `ErrorScope` | `requestId` `traceId` `spanId` `role` `operation` `actorId` `extra`. `operation` is a route **pattern** or a job name, never a concrete path or a row id |
@@ -791,6 +794,14 @@ release();
 | `errorFingerprint(report)` | 16 hex, which reports are one fault: `code`, `source`, `scope.operation`, and for `X_INTERNAL` the top application frame (function and root-relative path, no line). Never `cause`, `meta`, an id or `release`. Total. The LOCAL group (failure capture keys on it), never the monitor's |
 | `monitorFingerprint(report)` | the monitor's grouping, sent as the Sentry envelope's `fingerprint`: `[code]`; `X_INTERNAL` adds the top app frame, `X_CLIENT_ERROR` the operation. A `fingerprint` hook on `sentryErrorReporter` replaces it |
 | `withFailureCapture(primitive, name, statusOf, run)` / `recordFailureFact(fact)` | the 5xx bundle `x repro` replays (`failureCapture` in `app.config.ts`). No store, no buffer. The store is the `failureStore` port: `runtime.ts`'s `failureStore`, installed by the boot through `installFailureStore` on `@ultimat3/core/adapter` (never the barrel). A 5xx is held on the thrown value and stored at `reportError` under its `errorFingerprint`; masked input listed in `masked` |
+
+`As of 2026-12`, `inheritErrorReport(alias, original)` establishes identity only; it is not an
+already-reported marker and does not send a report. The first successful report per request wins,
+whether the original or its alias reaches `reportError` first. A reporter that throws leaves the
+failure eligible for a later report; warning-to-error escalation is unchanged. Linking does not
+alter either object's client-facing fields or grant access to the original through normal error
+rendering. A `sourceError` alone does not establish shared reporting identity: link provenance
+explicitly when a local projection represents the same failure.
 
 `As of 2026-08` four packages call `reportError`, seven call sites in all: `@ultimat3/http`'s
 `stages.ts` (`status >= 500` only), `@ultimat3/jobs`' `executeJob` — the one frame still holding the

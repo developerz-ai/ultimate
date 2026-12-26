@@ -35,16 +35,17 @@ import {
 } from './driver';
 import { listLocalPage } from './driver-local-list';
 import { localPartStore } from './driver-local-multipart';
-import { streamPinned } from './driver-local-open';
+import { objectAt, requireObject } from './driver-local-object';
+import { assertOpens, streamCurrent, streamPinned } from './driver-local-open';
 import {
   etagOfFile,
   headObject,
+  readLock,
   readObjectBytes,
   readObjectRange,
-  readSidecar,
 } from './driver-local-read';
 import { removeIfPresent } from './driver-local-remove';
-import { lockOfSidecar, type Sidecar, sidecarLock } from './driver-local-sidecar';
+import { type Sidecar, sidecarLock } from './driver-local-sidecar';
 import { putLocalStream } from './driver-local-stream';
 import {
   commitObject,
@@ -180,12 +181,9 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
   const measured = (key: string): Promise<StorageListEntry | undefined> =>
     oneAtATime(key, () => headObject(root, key, () => etagOfFile(root, key, registered)));
 
-  /**
-   * The lock the sidecar RECORDS, read whole even when the pair is in doubt: a torn write never
-   * unlocks an object. `undefined` when nothing on disk locks it now.
-   */
+  /** The lock the sidecar RECORDS (`readLock`), or `undefined` when nothing on disk locks it now. */
   const lockAt = async (key: string): Promise<ObjectLock | undefined> => {
-    const lock = lockOfSidecar(await readSidecar(root, key));
+    const lock = await readLock(root, key);
     return isLocked(lock, clock.now()) ? lock : undefined;
   };
   /** Called INSIDE the key's queue, so no writer of this process lands between check and commit. */
@@ -279,10 +277,9 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
         // Queued behind this key's writers: an object is two files, and a read between a put()'s
         // renames is a pair in doubt this process has no need to meet.
         return oneAtATime(safe, async () => {
-          const file = Bun.file(filePath(safe));
-          if (!(await file.exists())) throw objectNotFound(registered, safe);
+          const { size } = await requireObject(root, safe, registered);
           if (range !== undefined) {
-            const served = servedRange(DRIVER_NAME, safe, range, file.size, maxGetBytes);
+            const served = servedRange(DRIVER_NAME, safe, range, size, maxGetBytes);
             const bytes = await readObjectRange(root, safe, registered, served);
             // A doubt is settled by streaming the WHOLE file through the hash, never by buffering it:
             // the range is the only part of this object the read may hold.
@@ -291,7 +288,7 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
             const object = { ...entry, contentType: entry.contentType ?? DEFAULT_CONTENT_TYPE };
             return { object, bytes, range: served };
           }
-          if (file.size > maxGetBytes) throw getTooLarge(DRIVER_NAME, safe, file.size, maxGetBytes);
+          if (size > maxGetBytes) throw getTooLarge(DRIVER_NAME, safe, size, maxGetBytes);
           const bytes = await readObjectBytes(root, safe, registered);
           // Settled against the bytes this read ALREADY holds: hashed only for a sidecar-less object
           // or a pair in doubt, and then exactly once.
@@ -308,9 +305,8 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
         const safe = safeKey(key);
         const etag = options?.etag;
         if (etag !== undefined) return streamPinned({ root, key: safe, disk: registered, etag });
-        const file = Bun.file(filePath(safe));
-        if (!(await file.exists())) throw objectNotFound(registered, safe);
-        return file.stream();
+        await requireObject(root, safe, registered);
+        return streamCurrent({ root, key: safe, disk: registered });
       },
 
       async streamRange(
@@ -324,10 +320,9 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
         if (etag !== undefined) {
           return streamPinned({ root, key: safe, disk: registered, etag, range });
         }
-        const file = Bun.file(filePath(safe));
-        if (!(await file.exists())) throw objectNotFound(registered, safe);
-        const [first, last] = streamedRange(DRIVER_NAME, safe, range, file.size);
-        return file.slice(first, last + 1).stream();
+        const { size } = await requireObject(root, safe, registered);
+        const [first, last] = streamedRange(DRIVER_NAME, safe, range, size);
+        return streamCurrent({ root, key: safe, disk: registered }, first, last + 1);
       },
 
       /** A real file copy — `Bun.write` from a `BunFile` never routes the bytes through the heap. */
@@ -362,9 +357,9 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
             sidecar,
             ifAbsent: options?.ifAbsent,
           }).catch(async (error: unknown) => {
-            // The queue is this process's: another process can still take the source mid-copy.
-            if (!(await Bun.file(filePath(source)).exists()))
-              throw objectNotFound(registered, source);
+            // The source's own refusal, where it is the source that fails: taken mid-copy by another
+            // process (the queue is this one's), or never readable. Anything else is the write's.
+            await assertOpens({ root, key: source, disk: registered });
             throw error;
           });
           return { ...entry, key: destination, contentType, lastModified };
@@ -394,15 +389,15 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
       },
 
       async exists(key: string): Promise<boolean> {
-        return Bun.file(filePath(safeKey(key))).exists();
+        return (await objectAt(root, safeKey(key))) !== undefined;
       },
 
       /** From the sidecar, as recorded — a lapsed retention is still reported, as S3 reports it. */
       async retentionOf(key: string): Promise<ObjectLock> {
         const safe = safeKey(key);
         return oneAtATime(safe, async () => {
-          if (!(await Bun.file(filePath(safe)).exists())) throw objectNotFound(registered, safe);
-          return lockOfSidecar(await readSidecar(root, safe));
+          await requireObject(root, safe, registered);
+          return readLock(root, safe);
         });
       },
 
