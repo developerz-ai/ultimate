@@ -39,7 +39,12 @@ export interface PartitionRun {
   readonly dropped: readonly string[];
 }
 
-type Expired = { readonly name: string; readonly state: 'attached' | 'pending' | 'detached' };
+interface Expired {
+  readonly name: string;
+  /** The function's own, and so its table's. An earlier release's says none, and the path decides. */
+  readonly schema: string | undefined;
+  readonly state: 'attached' | 'pending' | 'detached';
+}
 const RETIREMENT_STATES: readonly string[] = ['attached', 'pending', 'detached'];
 
 const names = (value: unknown): readonly string[] =>
@@ -48,11 +53,17 @@ const names = (value: unknown): readonly string[] =>
 const expiredOf = (value: unknown): readonly Expired[] =>
   (Array.isArray(value) ? value : []).flatMap((each: unknown): Expired[] => {
     if (typeof each !== 'object' || each === null) return [];
-    const { name, state: stage } = each as Record<string, unknown>;
+    const { name, schema, state: stage } = each as Record<string, unknown>;
     return typeof name === 'string' &&
       typeof stage === 'string' &&
       RETIREMENT_STATES.includes(stage)
-      ? [{ name, state: stage as Expired['state'] }]
+      ? [
+          {
+            name,
+            schema: typeof schema === 'string' ? schema : undefined,
+            state: stage as Expired['state'],
+          },
+        ]
       : [];
   });
 
@@ -95,7 +106,8 @@ async function ask(client: DbClient, ms: number, statement: SqlFragment): Promis
 
 /** What a retirement is judged by: the table, and the instant and the span that say what expired. */
 interface Retention {
-  readonly table: string;
+  /** As SQL spells it, with its schema, and so is each partition below. */
+  readonly parent: string;
   /** What it is partitioned by. */
   readonly column: string;
   readonly instant: Date;
@@ -103,7 +115,7 @@ interface Retention {
 }
 
 /**
- * The end of the range of what bears `name`, now that this transaction holds a lock on it, if that
+ * The end of the range of `child`, now that this transaction holds a lock on it, if that
  * has expired: of a partition of the table, or of one that was marked and stands alone. Never by the
  * name, which another table may have taken since: so an older release's function, which goes by the
  * name, is answered here too. With the oid of the table, which the mark is to hold, and which the
@@ -112,30 +124,30 @@ interface Retention {
 async function expiredEnd(
   tx: DbTx,
   by: Retention,
-  name: string,
+  child: string,
   detached: boolean,
 ): Promise<{ readonly until: string; readonly parent: string } | null> {
   await setLocal(tx, { datestyle: 'ISO, YMD', timezone: 'UTC' });
   return tx.one<{ readonly until: string; readonly parent: string }>(sql`
-    select (${raw(RANGE_END)})::text as until, to_regclass(${identifier(by.table).text})::oid::text as parent from pg_class c
-    left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = to_regclass(${identifier(by.table).text})
-    where c.oid = to_regclass(${identifier(name).text})
-    and case when ${detached} then not c.relispartition and ${raw(markedFor(`to_regclass(${literal(identifier(by.table).text).text})`))}
+    select (${raw(RANGE_END)})::text as until, to_regclass(${by.parent})::oid::text as parent from pg_class c
+    left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = to_regclass(${by.parent})
+    where c.oid = to_regclass(${child})
+    and case when ${detached} then not c.relispartition and ${raw(markedFor(`to_regclass(${literal(by.parent).text})`))}
       else h.inhrelid is not null end
     and ${raw(RANGE_END)} <= ${by.instant.toISOString()}::timestamptz at time zone 'UTC'
       - make_interval(secs => ${by.keepMs}::double precision / 1000)`);
 }
 
 /**
- * Does the detached `name` hold a row from `end` on? The mark says what its range was, and between the
+ * Does the detached `child` hold a row from `end` on? The mark says what its range was, and between the
  * two somebody may have hung it in over another. With `constraint_exclusion` the CHECK a concurrent
  * detach leaves answers, and no row is read. Row security must not hide one: an error then.
  */
-async function holdsPast(tx: DbTx, by: Retention, name: string, end: string): Promise<boolean> {
+async function holdsPast(tx: DbTx, by: Retention, child: string, end: string): Promise<boolean> {
   await setLocal(tx, { constraint_exclusion: 'on', row_security: 'off' });
   const row = await tx.one<{ readonly past: boolean }>(
     raw(
-      `select exists (select from ${identifier(name).text} where ${identifier(by.column).text} >= ${literal(end).text}) as past`,
+      `select exists (select from ${child} where ${identifier(by.column).text} >= ${literal(end).text}) as past`,
     ),
   );
   return row?.past !== false;
@@ -151,10 +163,9 @@ async function retire(
   client: DbClient,
   ms: number,
   by: Retention,
-  { name, state }: Expired,
+  child: string,
+  state: Expired['state'],
 ): Promise<boolean> {
-  const parent = identifier(by.table).text;
-  const child = identifier(name).text;
   const gone = async (tx: DbTx): Promise<boolean> =>
     (await tx.one<{ readonly gone: boolean }>(sql`select to_regclass(${child}) is null as gone`))
       ?.gone === true;
@@ -162,7 +173,7 @@ async function retire(
     const marked = await bounded(client, ms, async (tx) => {
       if (await gone(tx)) return false;
       await tx.execute(raw(`lock table only ${child} in share update exclusive mode`));
-      const end = await expiredEnd(tx, by, name, false);
+      const end = await expiredEnd(tx, by, child, false);
       if (end === null) return false;
       const mark = literal(retiringComment(end.until, end.parent)).text;
       await tx.execute(raw(`comment on table ${child} is ${mark}`));
@@ -171,18 +182,18 @@ async function retire(
     if (!marked) return false;
     // `pending`: a detach that was interrupted. Finished, never started again.
     const how = state === 'pending' ? 'finalize' : 'concurrently';
-    await client.execute(raw(`alter table ${parent} detach partition ${child} ${how}`));
+    await client.execute(raw(`alter table ${by.parent} detach partition ${child} ${how}`));
   }
   return bounded(client, ms, async (tx) => {
     if (await gone(tx)) return false;
     await tx.execute(raw(`lock table only ${child} in access exclusive mode`));
-    const end = await expiredEnd(tx, by, name, true);
+    const end = await expiredEnd(tx, by, child, true);
     // No transaction can hold the name between the mark and a concurrent detach: so what this run
     // detached is looked at here, and one that is not the marked one is said.
-    if (end === null && state !== 'detached') throw partitionSwapped(by.table, name);
+    if (end === null && state !== 'detached') throw partitionSwapped(by.parent, child);
     if (end === null) return false;
-    if (await holdsPast(tx, by, name, end.until)) {
-      throw partitionUsedAgain(by.table, name, end.until);
+    if (await holdsPast(tx, by, child, end.until)) {
+      throw partitionUsedAgain(by.parent, child, end.until);
     }
     await tx.execute(raw(`drop table ${child}`));
     return true;
@@ -245,14 +256,14 @@ export async function maintainPartitions(
       dropped.push(...answer.dropped);
       answer = await next(partition);
     }
-    const by = {
-      table: entity.table,
-      column: partition.column,
-      instant,
-      keepMs: Math.trunc(partition.retain.afterMs),
-    };
-    for (const expired of answer.expired) {
-      if (await retire(client, ms, by, expired)) dropped.push(expired.name);
+    const keepMs = Math.trunc(partition.retain.afterMs);
+    for (const { name, schema, state } of answer.expired) {
+      const spelled = (own: string): string =>
+        [...(schema === undefined ? [] : [schema]), own]
+          .map((each) => identifier(each).text)
+          .join('.');
+      const by = { parent: spelled(entity.table), column: partition.column, instant, keepMs };
+      if (await retire(client, ms, by, spelled(name), state)) dropped.push(name);
     }
     return { created, dropped };
   } catch (error) {

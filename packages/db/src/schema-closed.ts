@@ -3,8 +3,10 @@
 // that is open: so it is committed first, and those are waited for. The migration then starts with
 // the same block, whose look at what a serving role owns there has nothing left to miss.
 
+import { singleLine } from '@ultimat3/core';
 import type { DbClient } from './client';
-import { driverError } from './errors';
+import { psqlCommand } from './dependent-view';
+import { DbError, driverError } from './errors';
 import { expectedQueryLoop } from './expected-loop';
 import { setLocal } from './local-settings';
 import { actsAsSql, SCHEMA_LOCKDOWN, servingSql } from './row-security';
@@ -53,6 +55,17 @@ const openTransactionsSql = (homes: string): string => `
     where a.privilege_type = 'CREATE' and (a.grantee = 0 or g.rolname = '${APP_ROLE}')))
   order by l.pid`;
 
+/** No wait ends one, so it is no lock's timeout, which is sent again. `gids` as SQL spells them. */
+function preparedBefore(id: string, gids: readonly string[]): DbError {
+  const [first = ''] = gids;
+  return new DbError({
+    code: 'X_DB_ROW_SECURITY_BYPASSED',
+    cause: `migration "${singleLine(id)}": the prepared transaction ${singleLine(gids.join(', '))} may have made something the migration would run, and nobody can look before it ends`,
+    fix: `${psqlCommand(`commit prepared ${first}`)}   # as its owner, connected to this database; x db migrate then looks at what it made. To undo it instead: ${psqlCommand(`rollback prepared ${first}`)}`,
+    meta: { id, prepared: gids.length },
+  });
+}
+
 /**
  * Each transaction of a serving role that was open when this began, over; or `55P03`, naming them.
  * Listed once the revoke is committed and not before it: one that began in between has the right as
@@ -89,11 +102,10 @@ async function awaitOpenOnes(session: DbClient, step: ClosedSchemaStep): Promise
         raw('select gid from pg_prepared_xacts where database = current_database() order by gid'),
       );
       if (prepared.length > 0) {
-        const names = prepared.map(({ gid }) => literal(gid).text);
-        throw driverError(`migration "${step.id}": close the schema`, {
-          code: SQLSTATE.lockNotAvailable,
-          message: `the prepared transaction ${names.join(', ')} may have made something the migration would run: commit prepared or rollback prepared ends one`,
-        });
+        throw preparedBefore(
+          step.id,
+          prepared.map(({ gid }) => literal(gid).text),
+        );
       }
     },
     { client: session, isolation: 'read committed' },

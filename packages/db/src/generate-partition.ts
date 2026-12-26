@@ -179,7 +179,7 @@ export function partitionPlan(
   ) {
     plan.up.push(EARLIER_KEPT);
   }
-  if (outdated && (written ?? []).length > 0) plan.up.push(PARTITION_HERE_SQL);
+  if ((written ?? []).length > 0) plan.up.push(PARTITION_HERE_SQL);
   plan.up.push(...setup, ...calls);
   // `down` is reversed whole, so the earlier text goes in last statement first. In place: who may
   // execute it stays as this one's lockdown left it.

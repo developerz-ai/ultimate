@@ -19,7 +19,10 @@ const spelled = (words: readonly string[]): string =>
   words.map(nameOf).join(' ').replaceAll('timestamp with time zone', 'timestamptz');
 const OURS: readonly string[] = [spelled(tokensOf(PARTITION_SIGNATURE)), PARTITION_FUNCTION];
 
-/** Whether it drops that very function: by its name alone, or with its argument types. */
+/**
+ * Whether it drops that very function: by its name alone, or with its argument types, in whatever
+ * schema. The one it is in is recorded nowhere, and one written once more is the same function.
+ */
 function drops(statement: string): boolean {
   const words = tokensOf(statement);
   if (
@@ -31,7 +34,7 @@ function drops(statement: string): boolean {
   return itemsOf(words.slice(isWord(words[2], 'if') ? 4 : 2)).some((item) =>
     OURS.includes(
       spelled(item)
-        .replace(/^public \. /, '')
+        .replace(/^.* \. /, '')
         .replace(/(?: cascade| restrict)? ;$/, ''),
     ),
   );

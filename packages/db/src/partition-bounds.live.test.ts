@@ -282,7 +282,9 @@ describe.skipIf(!hasPostgres)('live · postgres · a partition is what its bound
     const refusal = await maintain(swapping).catch((error: unknown) => error);
     expect(refusal).toMatchObject({
       code: 'X_MIGRATION_PARTITION_CHANGE',
-      fix: expect.stringMatching(new RegExp(`^psql "\\$DATABASE_URL" -c '\\\\d "${table}"' `)),
+      fix: expect.stringMatching(
+        new RegExp(`^psql "\\$DATABASE_URL" -c '\\\\d "public"."${table}"' `),
+      ),
     });
     // The line it prints shows the range to attach it for again: the detach leaves it as a CHECK.
     const [kept] = await migrator.query<{ range: string }>(

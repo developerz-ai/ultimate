@@ -3,6 +3,8 @@
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { PGlite } from '@electric-sql/pglite';
+import { psqlCommand } from './dependent-view';
+import { DbError } from './errors';
 import { type PgliteDriver, pgliteClient } from './pglite';
 import { SCHEMA_LOCKDOWN, SCHEMA_LOCKDOWN_SQL } from './row-security';
 import { schemaLockedIn } from './row-security-written';
@@ -38,32 +40,45 @@ describe('embedded · pglite · the block that closes a schema', () => {
     }
   }, 30_000);
 
-  test('a prepared transaction ends it, by its name: no session is left to wait for', async () => {
-    const params = [...PGlite.defaultStartParams, '-c', 'max_prepared_transactions=2'];
-    const other = pgliteClient({ driver: new PGlite({ startParams: params }) as PgliteDriver });
-    const close = (): Promise<void> =>
-      closeSchemaFirst(other, { id: '1_notes', up: SCHEMA_LOCKDOWN_SQL, lockTimeoutMs: 1000 });
-    try {
-      for (const statement of [
-        'create role x_app',
-        'grant create on schema public to x_app',
-        'set role x_app',
-        'begin',
-        `create function planted() returns int language sql as 'select 1'`,
-        `prepare transaction 'it''s mine'`,
-        'reset role',
-      ]) {
-        await other.execute(raw(statement));
-      }
-      await expect(close()).rejects.toMatchObject({
-        code: 'X_DB_LOCK_TIMEOUT',
-        cause: expect.stringContaining(`the prepared transaction 'it''s mine' may have made`),
-      });
-      await other.execute(raw(`rollback prepared 'it''s mine'`));
-      await close();
-    } finally {
-      await other.close();
+  test('one that is prepared while it waits ends it, by its name and with the two ways to end that', async () => {
+    const engine = new PGlite({
+      startParams: [...PGlite.defaultStartParams, '-c', 'max_prepared_transactions=2'],
+    });
+    const other = pgliteClient({ driver: engine as PgliteDriver });
+    for (const statement of [
+      'create role x_app',
+      'grant create on schema public to x_app',
+      'set role x_app',
+      'begin',
+      `create function planted() returns int language sql as 'select 1'`,
+      `prepare transaction 'it''s mine'`,
+      'reset role',
+    ]) {
+      await other.execute(raw(statement));
     }
+    // The engine has one session, so the other's part is played: open, till it is asked about again.
+    let over = false;
+    const query = engine.query.bind(engine) as PgliteDriver['query'];
+    const played: PgliteDriver['query'] = async (text, values) => {
+      if (text.includes('pg_stat_activity')) return { rows: [{ at: '9/9', who: 'x_app (pid 9)' }] };
+      if (text.includes('virtualtransaction = any')) over = true;
+      if (text.includes('pg_prepared_xacts') && !over) return { rows: [] };
+      return query(text, values);
+    };
+    Object.assign(engine, { query: played });
+    const up = SCHEMA_LOCKDOWN_SQL;
+    const refusal = await closeSchemaFirst(other, { id: '1_notes', up, lockTimeoutMs: 1000 }).catch(
+      (error: unknown) => error,
+    );
+    if (!(refusal instanceof DbError)) return expect.unreachable('it was not refused');
+    // Not the code of a wait that a retry may end.
+    expect(refusal.code).toBe('X_DB_ROW_SECURITY_BYPASSED');
+    expect(refusal.cause).toContain(`the prepared transaction 'it''s mine' may have made`);
+    expect(refusal.fix).toStartWith(psqlCommand(`commit prepared 'it''s mine'`));
+    expect(refusal.fix).toContain(psqlCommand(`rollback prepared 'it''s mine'`));
+    await other.execute(raw(`rollback prepared 'it''s mine'`));
+    await closeSchemaFirst(other, { id: '1_notes', up, lockTimeoutMs: 1000 });
+    await other.close();
   }, 30_000);
 
   test('the block itself is sent, whatever stands before it', async () => {

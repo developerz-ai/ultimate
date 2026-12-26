@@ -13,7 +13,7 @@ import { monthPartition } from './generate-partition-fixture';
 import { maintainPartitions } from './generate-partition-run';
 import type { SchemaDescription } from './introspect';
 import type { Migration } from './migrate';
-import { PARTITION_SIGNATURE, partitionSetupSql } from './partition-function';
+import { PARTITION_HERE_SQL, PARTITION_SIGNATURE, partitionSetupSql } from './partition-function';
 import { applyScript, run, securedEvents, serverNow } from './partition-security-fixture';
 import { partitionSetupIn } from './partition-written';
 import { pgliteClient } from './pglite';
@@ -139,9 +139,8 @@ describe('partitionSetupIn', () => {
       `-- ${PARTITION_SIGNATURE}\nselect 1;`,
       'CREATE FUNCTION public.ultimate_maintain_partitions(a int) returns int as $$ $$;',
       'drop function "ULTIMATE_MAINTAIN_PARTITIONS"(text);',
-      // An overload is another function, and so is one of another schema or with a type of its own.
+      // An overload is another function, and so is one with a type of its own.
       'drop routine other(int, text), ultimate_maintain_partitions(text, text);',
-      `drop function audit.${PARTITION_SIGNATURE};`,
       `drop function ${PARTITION_SIGNATURE.replace('(text', '(audit.text')};`,
       // What an earlier release wrote, and what drops it.
       'create or replace function "ultimate_partitions"(parent text) returns int as $$ $$;',
@@ -154,6 +153,8 @@ describe('partitionSetupIn', () => {
 
   test.each([
     `drop function if exists ${PARTITION_SIGNATURE};`,
+    // In whatever schema: nothing tracks where it is, and written once more it is the same one.
+    `drop function "App" . ${PARTITION_SIGNATURE};`,
     'DROP\nFUNCTION public.Ultimate_Maintain_Partitions CASCADE;',
     `drop routine other(int, text), "public" . ${PARTITION_SIGNATURE.replace('timestamptz', 'timestamp with time zone')} restrict;`,
   ])('dropped by a migration it is written again, and `down` drops it: %s', (up) => {
@@ -254,6 +255,9 @@ describe('partitionSetupIn', () => {
     const open = { ...guard([], { tables: [] }).snapshot, partitionSetup: setup };
     const { up, down } = guard(TENANTS.tenants, open);
     expect(up).toContain('select "ultimate_maintain_partitions"(\'events\'');
+    // Its text is the recorded one, and it is written all the same: so where that is, is asked too.
+    expect(up.indexOf(PARTITION_HERE_SQL)).toBeGreaterThanOrEqual(0);
+    expect(up.indexOf(PARTITION_HERE_SQL)).toBeLessThan(up.indexOf(setup?.[0] ?? ''));
     expect(down).toContain(
       '-- each partition of "events" stays closed to a statement that names it',
     );

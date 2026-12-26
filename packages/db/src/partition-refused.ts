@@ -82,23 +82,26 @@ export function partitionsLeftOpen(table: string, open: unknown, sourceError?: u
   });
 }
 
-/** A detached table that was to be dropped, and has rows the range it was marked with cannot hold. */
-export const partitionUsedAgain = (table: string, name: string, end: string): DbError =>
+/**
+ * A detached table that was to be dropped, and has rows the range it was marked with cannot hold.
+ * `parent` and `child` as SQL spells them, with their schema.
+ */
+export const partitionUsedAgain = (parent: string, child: string, end: string): DbError =>
   new DbError({
     code: 'X_MIGRATION_PARTITION_CHANGE',
-    cause: `"${name}" was marked to be dropped as a partition of "${table}" with its range up to ${end} UTC, and holds rows from then on: somebody attached it over another range since, so it is kept, detached`,
-    fix: `${psqlCommand(`comment on table ${identifier(name).text} is null`)}   # as its owner: no run takes it for its own then; attach it again to "${renderFixShellArg(table, '<the table>')}" for the range it is to have`,
-    meta: { table, partition: name },
+    cause: `${child} was marked to be dropped as a partition of ${parent} with its range up to ${end} UTC, and holds rows from then on: somebody attached it over another range since, so it is kept, detached`,
+    fix: `${psqlCommand(`comment on table ${child} is null`)}   # as its owner: no run takes it for its own then; attach it again to ${parent} for the range it is to have`,
+    meta: { table: parent, partition: child },
   });
 
 /** What a detach reached by its name, and is not the partition that was marked a moment before. */
-export const partitionSwapped = (table: string, name: string): DbError => {
-  const look = psqlCommand(`\\d ${identifier(name).text}`);
+export const partitionSwapped = (parent: string, child: string): DbError => {
+  const look = psqlCommand(`\\d ${child}`);
   return new DbError({
     code: 'X_MIGRATION_PARTITION_CHANGE',
-    cause: `"${name}" was marked to be dropped as a partition of "${table}", and what the detach then found under that name has no such mark: somebody put another table there or took the mark off, so it is kept, detached, and its range has no partition`,
-    fix: `${look}   # its constraint has the range it had: as its owner, attach it to "${renderFixShellArg(table, '<the table>')}" for that again`,
-    meta: { table, partition: name },
+    cause: `${child} was marked to be dropped as a partition of ${parent}, and what the detach then found under that name has no such mark: somebody put another table there or took the mark off, so it is kept, detached, and its range has no partition`,
+    fix: `${look}   # its constraint has the range it had: as its owner, attach it to ${parent} for that again`,
+    meta: { table: parent, partition: child },
   });
 };
 

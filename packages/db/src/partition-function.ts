@@ -125,7 +125,7 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
  * owner does not change:
  *
  * - one that holds the table owner's rights could run every statement here itself, so its arguments
- *   are taken as given. It gets the NAMES of the expired partitions and their states (`attached`,
+ *   are taken as given. It gets the NAMES of the expired partitions, their schema and their states (`attached`,
  *   `pending` for a `detach … concurrently` interrupted, `detached` for one that died before its
  *   drop) and retires them without a lock on the parent (`generate-partition-run.ts`);
  * - any other names a table from the list the migration wrote, one it may insert into: `execute` is
@@ -299,7 +299,7 @@ begin
       and (h.inhrelid is not null or not c.relispartition) order by c.relname loop
       continue when coalesce(child.until > cut, true);
       if owns then
-        expired := expired || jsonb_build_object('name', child.name, 'state', child.state);
+        expired := expired || jsonb_build_object('schema', home, 'name', child.name, 'state', child.state);
         continue;
       end if;
       if child.state <> 'detached' then
@@ -375,21 +375,29 @@ export const PARTITION_HERE = 'ultimate_partitions_here';
 export const PARTITION_ELSEWHERE = 'its partitions function is in schema';
 
 /**
- * Ahead of a function that replaces an earlier one: that one is in the schema the migration works in.
- * In another `create or replace` would make a second beside it, which serves no table of the first.
- * One that is gone replaces nothing, and a database made from nothing has it where it was made.
+ * Ahead of a function that is written over a recorded one: that one is in the schema the migration
+ * works in. In another `create or replace` would make a second, which serves no table of the first.
+ * The catalog is asked, since a path may name neither. A schema that has its own goes on whatever the
+ * others hold: test workers share a database with one each, and a second is made in none that way.
+ * Where it is in no schema at all there is nothing to stand beside.
  */
 export const PARTITION_HERE_SQL = `do $partitions$
 <<"${PARTITION_HERE}">>
 declare
   home text := pg_catalog.current_schema();
-  there text := (select n.nspname from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid operator(pg_catalog.=) p.pronamespace
-    where p.oid operator(pg_catalog.=) pg_catalog.to_regprocedure('${PARTITION_SIGNATURE}'));
+  path text := pg_catalog.current_setting('search_path');
+  pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
+  there text;
 begin
-  if there operator(pg_catalog.<>) home then
+  select min(n.nspname::text) into there from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where p.proname = '${PARTITION_FUNCTION}' and left(n.nspname, 3) <> 'pg_'
+    and format('(%s)', oidvectortypes(p.proargtypes)) = '${PARTITION_SIGNATURE.slice(NAME.length).replaceAll('timestamptz', 'timestamp with time zone')}'
+    having not bool_or(n.nspname = home);
+  if there is not null then
     raise exception '${PARTITION_ELSEWHERE} %, and this migration works in %', there, home
-      using errcode = '42P07', detail = pg_catalog.format('alter role %I in database %I set search_path = %I', current_user, pg_catalog.current_database(), there);
+      using errcode = '42P07', detail = format('alter role %I in database %I set search_path = %I', current_user, current_database(), there);
   end if;
+  perform set_config('search_path', path, true);
 end $partitions$;`;
 
 /** Both statements, in apply order: what one migration writes and the next one compares. */

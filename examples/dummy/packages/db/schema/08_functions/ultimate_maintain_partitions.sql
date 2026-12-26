@@ -142,7 +142,7 @@ begin
       and (h.inhrelid is not null or not c.relispartition) order by c.relname loop
       continue when coalesce(child.until > cut, true);
       if owns then
-        expired := expired || jsonb_build_object('name', child.name, 'state', child.state);
+        expired := expired || jsonb_build_object('schema', home, 'name', child.name, 'state', child.state);
         continue;
       end if;
       if child.state <> 'detached' then
