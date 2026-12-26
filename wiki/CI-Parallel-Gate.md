@@ -63,7 +63,8 @@ x verify --only unit --shard 2/4 --json > part-unit-2.json
   (`x.verify.json`) is applied by `merge`, on the counts summed over every shard.
 - An app's coverage floor is not judged by a shard — one slice cannot hold it. The shard is green
   on coverage and carries what it covered in `data.coverage.unit.facts`; `merge` folds every shard and judges
-  once (`X_COVERAGE_BELOW_FLOOR`). Shards that carry nothing fold to 0%, never to a skip.
+  once (`X_COVERAGE_BELOW_FLOOR`). Shards that carry nothing fold to 0%, never to a skip. The merged
+  document has the numbers of a split `unit` step in `data.coverage.unit`.
 - Under `--json` each finished step is one line on stderr (`{"step":"unit","ok":true,"ms":61250}`),
   so a cancelled job's log ends on the last step that finished. Redirect stdout only.
 - A red shard reproduces locally with the same flags.
@@ -83,7 +84,8 @@ answers the gate:
 - and their `files` partition that corpus: a file in two shards, or in none (the union does not
   hash to `corpusHash` — shards split by two rules, one with `--timings` and one without), is named;
 - the zero-tests floor is applied to each sharded step's summed counts;
-- an app's coverage floor is applied to the fold of a sharded `unit` step's `data.coverage.unit.facts`;
+- an app's coverage floor is applied to the fold of a sharded `unit` step's `data.coverage.unit.facts`,
+  once the set is whole: over a gap named above, no coverage is given or judged;
 - a red step in any part is red here, with its findings and output kept.
 
 The merged document has no `notAGateRun` — it is the gate's answer — and its `durationMs` is the
