@@ -906,7 +906,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "299kb"
+        "js": "301kb"
       },
       "permissions": [
         "run:read"

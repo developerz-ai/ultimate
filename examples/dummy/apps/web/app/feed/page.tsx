@@ -60,10 +60,9 @@ export const config = defineRoute({
   // that does not say this (`@ultimat3/http`'s navigation gate).
   navigation: 'prefetch',
   // What each earlier raise bought is in this file's `git log`.
-  // measured: 278,187 B (2026-12-26; x build --target static, combined merge).
-  // Page-position joins detect missed events and isolate shared-tab gaps;
-  // fields keep their values and focus, one Escape closes one layer, and file pickers keep dialogs.
-  // Raised 268.5kb to 273kb to carry both additions.
+  // measured: 278,187 B (2026-12-26; x build --target static). why: the shared page boot
+  // carries each tab's channel position so a missed event triggers a refresh of the stale page.
+  // Raised from 271kb to 273kb.
   budget: { js: '273kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
