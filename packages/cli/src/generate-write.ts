@@ -12,6 +12,7 @@ import { errorDocsUrl } from '@ultimat3/core';
 import { GenerateJsonInvalidError, ScaffoldPathEscapeError } from './errors';
 import { conflictFix } from './generate-conflict-fix';
 import { mergeJsonDeep, mergeJsonInPlace, sortJsonDeep } from './json-merge';
+import { parseSpelled, printSpelled } from './json-spelled';
 import type { Finding } from './output';
 import { appendPolicy } from './policy-append';
 import { quoteArg } from './shell-quote';
@@ -127,10 +128,10 @@ async function planJsonMerge(
   file: Extract<GeneratedFile, { merge: 'json' }>,
   absolute: string,
 ): Promise<WritePlan> {
-  const generated = parseJsonObject(file.contents) ?? {};
+  const generated = parseSpelled(file.contents) ?? {};
   if (!existsSync(absolute))
-    return { kind: 'write', file, absolute, contents: prettyJson(generated) };
-  const existing = parseJsonObject(await Bun.file(absolute).text());
+    return { kind: 'write', file, absolute, contents: printSpelled(sortJsonDeep(generated)) };
+  const existing = parseSpelled(await Bun.file(absolute).text());
   if (existing === undefined) {
     return {
       kind: 'conflict',
@@ -148,10 +149,10 @@ async function planJsonMerge(
   const { gained } = mergeJsonDeep(existing, generated);
   // Every key the generator wants is already there — leave the file untouched and unclaimed.
   if (!gained) return { kind: 'skip' };
-  // In the file's OWN order: the diff a run leaves is the keys it added, never a re-sort of a
-  // catalog somebody keeps grouped by screen.
+  // In the file's OWN order and spelling: the diff a run leaves is the keys it added, never a re-sort
+  // of a catalog somebody keeps grouped by screen.
   const merged = mergeJsonInPlace(existing, generated);
-  return { kind: 'write', file, absolute, contents: `${JSON.stringify(merged, null, 2)}\n` };
+  return { kind: 'write', file, absolute, contents: printSpelled(merged) };
 }
 
 /**

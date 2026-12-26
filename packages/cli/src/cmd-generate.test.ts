@@ -124,6 +124,19 @@ describe('unit · x g writes inside the app and nowhere else', () => {
     });
   });
 
+  test('writeFiles leaves every other line of a catalog as it is spelled', async () => {
+    await withRoot(async (root) => {
+      const path = 'packages/i18n/catalogs/es.json';
+      const held = ['  "price": "10\\u00a0€"', '  "wave": "\\ud83d\\udc4b"'];
+      await Bun.write(join(root, path), `{\n${held.join(',\n')}\n}\n`);
+      const contents = JSON.stringify({ zebra: 'Cebra ñ', price: '1' });
+      await writeFiles(root, [{ path, contents, merge: 'json' }], false);
+      expect(await Bun.file(join(root, path)).text()).toBe(
+        `{\n${[...held, '  "zebra": "Cebra ñ"'].join(',\n')}\n}\n`,
+      );
+    });
+  });
+
   test('writeFiles never rewrites a catalog once every generated key is already on disk', async () => {
     await withRoot(async (root) => {
       const path = 'packages/i18n/catalogs/en.json';
