@@ -131,8 +131,11 @@ interface Spelled {
   readonly held: boolean;
 }
 
-/** Each string and number of a JSON text, in the text's own spelling. */
-const SCALARS = /"(?:[^"\\]+|\\.)*"|-?\d[\d.eE+-]*/g;
+/**
+ * Each string and number of a JSON text, in the text's own spelling. The closing quote is there in all
+ * JSON; asked for, it would make a search over any other text start again at each quote.
+ */
+const SCALARS = /"[^"\\]*(?:\\.[^"\\]*)*"?|-?\d[\d.eE+-]*/g;
 
 /** Whether Postgres takes the text: it reads every key and value, one that a later key replaces too. */
 const isTaken = (text: string): boolean =>
