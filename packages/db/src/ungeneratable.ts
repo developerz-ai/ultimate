@@ -28,7 +28,7 @@ export interface GeneratableForm {
    * erases every identifier, so a hand-written `select "backfill"('a', 'b', 'c', 2, null)` has the
    * partition call's exact shape; only the generator's own name tells the two apart.
    */
-  readonly identifier?: string | readonly string[];
+  readonly identifier?: string;
   /** The label a `do` block opens with, which says whose it is: its body is blanked as well. */
   readonly label?: string;
   /** For a phrase whose names an author may choose too: whether the generator says it wrote this one. */
@@ -145,25 +145,28 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   // `entity({ partitionBy })` (`generate-partition.ts`): the retired signature's drop, the
   // maintenance function and the call that makes the first partitions. Absent until 31.3, so an app
   // declaring `partitionBy` had its own generated migration reported by its own `drift` step.
-  {
-    // Six arguments: what releases up to 33.3 wrote ahead of theirs.
-    name: 'drop function if exists … (partition function)',
-    identifier: PARTITION_FUNCTIONS,
-    pattern:
-      /^drop\s+function\s+if\s+exists\s+""\s*\(\s*text\s*,\s*text\s*,\s*text\s*,\s*integer\s*,\s*bigint\s*,\s*timestamptz\s*(?:,\s*timestamptz\s*)?\)$/,
-  },
-  {
-    name: 'create or replace function … returns jsonb',
-    identifier: PARTITION_FUNCTIONS,
-    pattern:
-      /^create\s+or\s+replace\s+function\s+""\s*\(\s*parent\s+text\s*,\s*kind\s+text\s*,[\s\S]*\)\s+returns\s+jsonb\s+language\s+plpgsql\s+(?:set\s+\w+\s*=\s*''\s+)*as\s*$/,
-  },
-  {
-    name: 'select … partitions',
-    identifier: PARTITION_FUNCTIONS,
-    pattern:
-      /^select\s+""\s*\(\s*''\s*,\s*''\s*,\s*''\s*,\s*\d+\s*,\s*null\s*(?:::bigint\s*,\s*now\(\)\s*,\s*null::timestamptz\s*)?\)$/,
-  },
+  // One of each per name: this release's, and the one an earlier release wrote.
+  ...PARTITION_FUNCTIONS.flatMap((identifier): readonly GeneratableForm[] => [
+    {
+      // Six arguments: what releases up to 33.3 wrote ahead of theirs.
+      name: 'drop function if exists … (partition function)',
+      identifier,
+      pattern:
+        /^drop\s+function\s+if\s+exists\s+""\s*\(\s*text\s*,\s*text\s*,\s*text\s*,\s*integer\s*,\s*bigint\s*,\s*timestamptz\s*(?:,\s*timestamptz\s*)?\)$/,
+    },
+    {
+      name: 'create or replace function … returns jsonb',
+      identifier,
+      pattern:
+        /^create\s+or\s+replace\s+function\s+""\s*\(\s*parent\s+text\s*,\s*kind\s+text\s*,[\s\S]*\)\s+returns\s+jsonb\s+language\s+plpgsql\s+(?:set\s+\w+\s*=\s*''\s+)*as\s*$/,
+    },
+    {
+      name: 'select … partitions',
+      identifier,
+      pattern:
+        /^select\s+""\s*\(\s*''\s*,\s*''\s*,\s*''\s*,\s*\d+\s*,\s*null\s*(?:::bigint\s*,\s*now\(\)\s*,\s*null::timestamptz\s*)?\)$/,
+    },
+  ]),
   // Its lockdown (`partitionLockdownSql`): one `do` block, known by its quoted label.
   { name: 'do … (partition function lockdown)', label: PARTITION_LOCKDOWN, pattern: /^do$/ },
   // `SCHEMA_LOCKDOWN_SQL` (`row-security.ts`): one `do` block, known by its quoted label.
@@ -223,7 +226,7 @@ export function ungeneratableStatements(up: string): readonly string[] {
     const label = blockLabel(statement);
     const generated = (form: GeneratableForm): boolean =>
       form.pattern.test(bare) &&
-      (form.identifier === undefined || [form.identifier].flat().some((name) => name === named)) &&
+      (form.identifier === undefined || form.identifier === named) &&
       (form.label === undefined || form.label === label) &&
       form.written?.(statement) !== false;
     if (GENERATABLE_FORMS.some(generated)) continue;

@@ -68,11 +68,13 @@ export interface PartitionMaintenanceOptions {
  * preparation must not drop the partitions it just made for rows older than the window.
  * Answers one row, `{ result: { created, expired, dropped } }`. `null` on a plain table.
  */
-export const partitionMaintenance = (
+export function partitionMaintenance(
   entity: EntityDescriptionLike,
   instant: Date,
   options: PartitionMaintenanceOptions = {},
-): SqlFragment | null => maintenanceBy(PARTITION_FUNCTION, entity, instant, options);
+): SqlFragment | null {
+  return maintenanceBy(PARTITION_FUNCTION, entity, instant, options);
+}
 
 /** The same call to `fn`: an app that has not migrated since the upgrade has the earlier one alone. */
 export function maintenanceBy(
