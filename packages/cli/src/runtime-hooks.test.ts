@@ -206,16 +206,17 @@ describe('unit · the dev-notice seam is passed in, never reached for', () => {
   });
 });
 
-test("unit · x dev's script is in the head of the app's own error page, where it has one", async () => {
+test("unit · x dev's script opens the app's own error page, where no comment of the file holds it", async () => {
   const served = async (own: string): Promise<string | undefined> =>
     devHooks({ devHead: () => '<script></script>', errorPage: async () => own }).errorPage?.(
       404,
       context('/gone'),
     );
-  expect(await served('<head><title>a</title></HEAD ><p>gone</p><!-- to do')).toBe(
-    '<head><title>a</title><script></script></HEAD ><p>gone</p><!-- to do',
+  // After the doctype: anything before one puts the page in quirks mode.
+  expect(await served('\n<!DOCTYPE html>\n<html lang="de"><h1>Gone</h1><!-- to do')).toBe(
+    '\n<!DOCTYPE html><script></script>\n<html lang="de"><h1>Gone</h1><!-- to do',
   );
-  expect(await served('<h1>Gone</h1>')).toBe('<h1>Gone</h1><script></script>');
+  expect(await served('<h1>Gone</h1>')).toBe('<script></script><h1>Gone</h1>');
 });
 
 // The fourth seam: what a miss means. Every web role boots through these hooks, so a caller that

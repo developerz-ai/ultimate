@@ -2,7 +2,7 @@
 // real command, and a `docker build` that does what `COPY . .` does. The dates in the image are
 // git's, whether `x` built it or only recorded them for a builder it does not run.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 // why: Bun has no recursive copy and creates no directory by itself.
 import { cp, mkdir } from 'node:fs/promises';
 // why: Bun exposes no path-join primitive.
@@ -99,11 +99,12 @@ const copied = (from: string, image: string): Promise<void> =>
     filter: (path) => !/[/\\](node_modules|\.git)$/.test(path),
   });
 
-/** Every program for real, but a `git log` of `file` or a `git diff`, which ends as one killed does. */
+/** Every program for real, but one `git`, which ends as one killed does: a file's `log`, or `which`. */
 const gitButFor =
-  (file?: string): Runner =>
+  (which?: string): Runner =>
   async (argv, options) =>
-    file !== undefined && (argv[1] === 'log' ? argv.at(-1) === file : argv[1] === file)
+    which !== undefined &&
+    (argv[1] === 'log' ? argv.at(-1) === which : argv.slice(1).join(' ').startsWith(which))
       ? { command: argv, code: 128, ok: false, stdout: '', stderr: 'fatal: ', durationMs: 1 }
       : exec(argv, { ...options, env: tree.gitEnv });
 
@@ -178,6 +179,40 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
       expect((await build(image)).result.ok).toBe(true);
       expect(datesIn(image)).toEqual([undefined, SECOND]);
     }
+  });
+
+  // Whatever is saved while git is asked, the bytes that were read are what the commit has to hold.
+  test('a page unfinished when it was read has no date, though it was whole when git was asked', async () => {
+    await app('git');
+    await loadApp(root);
+    const asked = gitAt(root, (argv, options) => exec(argv, { ...options, env: tree.gitEnv }));
+    await Bun.write(join(root, HOME), page('Home, unfinished'));
+    const read = spyOn(Bun, 'file');
+    try {
+      await writeLastmodRecord(root, async (argv) => {
+        // Once the page is read, it is as its commit has it for the rest of the questions.
+        const wasRead = read.mock.calls.some(([path]) => String(path).endsWith(HOME));
+        if (wasRead) await Bun.write(join(root, HOME), page('Home'));
+        return asked(argv);
+      });
+    } finally {
+      read.mockRestore();
+    }
+    await Bun.write(join(root, HOME), page('Home, unfinished'));
+    const image = join(tree.path, 'image');
+    await copied(root, image);
+    expect(datesIn(image)).toEqual([undefined, SECOND]);
+  });
+
+  test('a checkout that writes CRLF dates its pages as any other', async () => {
+    await app('git');
+    await git(root, FIRST, 'config', 'core.autocrlf', 'true');
+    await Bun.file(join(root, HOME)).delete();
+    await git(root, FIRST, 'checkout', '-q', '--', HOME);
+    expect(await Bun.file(join(root, HOME)).text()).toContain('\r\n');
+    const image = join(tree.path, 'image');
+    expect((await build(image)).result.ok).toBe(true);
+    expect(datesIn(image)).toEqual([FIRST, SECOND]);
   });
 
   test('a failed build leaves no record behind', async () => {
@@ -417,15 +452,27 @@ describe('x build --record-lastmod, for an image x does not build', () => {
     });
   });
 
-  test.each(['diff', 'ls-tree'])(
-    'a git %s that failed is refused, not taken for a clean tree',
+  test('nor has one written at the address a page was just moved from', async () => {
+    await app('git');
+    await mkdir(join(root, 'apps/web/site/home'), { recursive: true });
+    await git(root, SECOND, 'mv', HOME, 'apps/web/site/home/page.tsx');
+    await Bun.write(join(root, HOME), page('Another home'));
+    const { result } = await record();
+    expect(result.data).toMatchObject({
+      pages: [{ file: PRICES, lastmod: SECOND }],
+      undated: ['apps/web/site/home/page.tsx', HOME],
+    });
+  });
+
+  test.each(['rev-parse --verify', 'ls-tree'])(
+    'a git %s that failed is refused, not taken for a page nobody committed',
     async (question) => {
       await app('git');
       expect(await refused(root, question)).toEqual([
         {
           code: 'X_BUILD_FAILED',
-          cause: expect.stringContaining(`git ${question} failed`),
-          fix: expect.stringMatching(new RegExp(`^git ${question} .*HEAD {3}# `)),
+          cause: expect.stringContaining(`git ${question.split(' ')[0]} failed`),
+          fix: expect.stringMatching(new RegExp(`^git ${question} .* {3}# `)),
         },
       ]);
     },

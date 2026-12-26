@@ -139,6 +139,7 @@ export async function devRouteTable(input: DevRouteTableInput): Promise<DevRoute
             ...sync.precached(input.islands().queuesWrites),
             ...(navigation.script === undefined ? [] : [navigation.script]),
           ],
+          navigation: navigation.head,
           // The runtime `startServices` installed when `pwa.push` is on: the worker's push
           // handler and the page's `x-push-key` come from the pair this process signs with.
           vapid: installedVapid(),

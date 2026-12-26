@@ -58,12 +58,13 @@ function isPrivate(r){
 // One page, one key. A closing slash names the same page (its rule takes both), and a STATIC page is
 // one document whatever follows the \`?\`: keyed by the whole address, /pricing?utm_source=mail had no
 // offline answer with /pricing on the device, and every click id kept a copy of its own.
-// The request's own headers stay on the key, so a \`Vary\` is read as it was. Never an asset's.
+// No header of the request's is on it: a cache keeps copies apart by the headers their \`Vary\` names, and
+// with none on any key a put takes the place of the copy before. Never an asset's.
 function pageKey(req){
   const url=new URL(req.url);const rule=ruleFor(url);
   if(!rule||rule.a)return req;
   const path=url.pathname.replace(/\\/$/,'')||'/';
-  return new Request(url.origin+path+(STATIC_PAGES.has(rule.p)?'':url.search),{headers:req.headers})
+  return new Request(url.origin+path+(STATIC_PAGES.has(rule.p)?'':url.search))
 }
 async function matchPage(c,req){
   const key=pageKey(req);
@@ -74,7 +75,7 @@ async function matchPage(c,req){
   if(hit)return hit;
   // As the install stored it: a locale's home is spelled with its slash, /en/.
   const url=new URL(key.url);
-  return c.match(new Request(url.origin+url.pathname+'/'+url.search,{headers:req.headers}))
+  return c.match(new Request(url.origin+url.pathname+'/'+url.search))
 }
 // Kept under another address than the one asked for, a redirect's target would stand for the page.
 function strayed(req,r){return r.redirected&&pageKey(req).url!==req.url}
@@ -117,8 +118,7 @@ async function putPage(cache,req,r,asked,shipped){
 const pageOf=({key,r})=>key.url+' '+r.headers.get(SCOPE_HEADER);
 async function putTrim(c,copy){
   if(!COPIES.has(copy)||copy.asked<cleared)return;
-  // Whatever its Vary says: a put alone leaves the copy another language was given beside this one.
-  await c.delete(copy.key,{ignoreVary:true});
+  // One step, in which the copy before goes as this one is there: with no room for it, that one stays.
   // plain (the install block's): a redirected copy is a network error to a later navigation.
   await c.put(copy.key,plain(copy.r));
   for(const old of COPIES){if(old===copy)break;if(pageOf(old)===pageOf(copy))COPIES.delete(old)}
@@ -184,6 +184,20 @@ const WHOSE=SCOPE+'.last-member';
 async function noted(){
   try{const r=await(await caches.open(RUNTIME)).match(WHOSE);return r?await r.text():''}catch(e){return''}
 }
+// Answers the name once it is written down, else '': pages of a member the next worker could not know
+// are nobody's in this one too. The note that stands there goes, and the member's next answer tries again.
+async function note(name){
+  try{await(await caches.open(RUNTIME)).put(WHOSE,new Response(name));return name}catch(e){failed=true}
+  try{await(await caches.open(RUNTIME)).delete(WHOSE)}catch(e){}
+  return''
+}
+// On its own, whatever became of the note: each of the two alone keeps the pages of before unread.
+async function sweep(name){
+  try{
+    const names=await caches.keys();
+    await Promise.all(names.filter((n)=>n.startsWith(PAGES+'~')&&n!==name).map((n)=>caches.delete(n)))
+  }catch(e){failed=true}
+}
 // The device changes hands, ONCE for every answer that says so, and one change after the other. The
 // name is new each time, also for a member who was here before: the browser may keep a cache it was
 // told to delete, and nobody is shown one of an earlier time. What failed is done again with the
@@ -193,15 +207,10 @@ function arrive(scope){
   return home=(async()=>{
     const prior=before?await before:await noted();
     const own=PAGES+'~'+scope;
-    const name=!scope?'':prior.slice(0,prior.lastIndexOf('~'))===own?prior:own+'~'+Math.random();
-    try{
-      // The note first: the browser may refuse to delete, or stop this worker before it has. With no
-      // room for the new one the old one goes.
-      const c=await caches.open(RUNTIME);
-      try{await c.put(WHOSE,new Response(name))}catch(e){failed=true;await c.delete(WHOSE)}
-      const names=await caches.keys();
-      await Promise.all(names.filter((n)=>n.startsWith(PAGES+'~')&&n!==name).map((n)=>caches.delete(n)))
-    }catch(e){failed=true}
+    // The note first: the browser may refuse to delete, or stop this worker before it has.
+    const name=scope&&prior.slice(0,prior.lastIndexOf('~'))===own?prior:
+      await note(scope?own+'~'+Math.random():'');
+    await sweep(name);
     return name
   })()
 }
@@ -236,7 +245,10 @@ async function pageOffline(req){
   await soon(warming.then(()=>Promise.all(KEEPING)));
   const shared=await matchPage(await caches.open(PAGES),req);
   if(shared)return shared;
-  const at=home,name=at?await at:await noted();
+  // A worker just started has the note alone, and writes it again before it goes by it: on a disk that
+  // takes nothing now, the note may be of a member who has left.
+  if(!home)home=noted().then((n)=>n&&note(n));
+  const at=home,name=await at;
   const hit=name&&await matchPage(await caches.open(name),req);
   // The device may have changed hands while the page was looked up.
   return hit&&at===home?hit:offlineFallback(req)

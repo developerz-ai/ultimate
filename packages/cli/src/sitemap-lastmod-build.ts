@@ -78,16 +78,38 @@ export interface RecordedPages {
   readonly undated: readonly string[];
 }
 
-/** Every file that differs from its commit, staged or not, by its path from the app's root. */
-const EDITED = ['git', 'diff', '--name-only', '--relative', '-z', 'HEAD'] as const;
-/** Every file the commit has. A page deleted once and written again is in no diff, and has a log. */
-const HELD = ['git', 'ls-tree', '-r', '--name-only', '-z', 'HEAD'] as const;
+const NEWEST_COMMIT = ['git', 'rev-parse', '--verify', 'HEAD'] as const;
+/** What `commit` holds under the app's root, by path from it: `<mode> blob <id>\t<path>` each. */
+const treeOf = (commit: string): readonly string[] => ['git', 'ls-tree', '-r', '-z', commit];
 
-/** Without either list, a page that is no commit's would be given the date of one. */
+/** Without either answer, a page that is no commit's would be given the date of one. */
 const unlisted = (argv: readonly string[]): Undated => ({
   cause: `git ${argv[1]} failed, so which pages are as their commit has them is not known, and no page's date was recorded`,
   fix: `${argv.map(quoteArg).join(' ')}   # says why; then the same build again`,
 });
+
+/** The id of each file's content, out of what `treeOf` printed. */
+function blobsIn(printed: string): ReadonlyMap<string, string> {
+  const blobs = new Map<string, string>();
+  for (const entry of printed.split('\0')) {
+    const tab = entry.indexOf('\t');
+    if (tab > 0) blobs.set(entry.slice(tab + 1), entry.slice(entry.lastIndexOf(' ', tab) + 1, tab));
+  }
+  return blobs;
+}
+
+/** Whether git stores `bytes` under `id`, or would: a checkout may write CRLF where it keeps LF. */
+function isBlob(bytes: Uint8Array, id: string): boolean {
+  const idOf = (content: Uint8Array): string =>
+    new Bun.CryptoHasher(id.length === 64 ? 'sha256' : 'sha1')
+      .update(`blob ${String(content.byteLength)}\0`)
+      .update(content)
+      .digest('hex');
+  if (idOf(bytes) === id) return true;
+  // latin1: one character a byte, so nothing but the line endings changes.
+  const text = Buffer.from(bytes).toString('latin1').replaceAll('\r\n', '\n');
+  return idOf(Buffer.from(text, 'latin1')) === id;
+}
 
 /** A `git log` that failed is no page without a commit, and a record short of it says it is one. */
 const unanswered = (files: readonly string[]): Undated => {
@@ -104,36 +126,34 @@ const unanswered = (files: readonly string[]): Undated => {
  * it writes none when git did not answer for a page: every page's date, or no record.
  */
 export async function writeLastmodRecord(root: string, git: Git): Promise<RecordedPages | Undated> {
-  const revisions = new Map<string, string>();
-  for (const { file } of routeEntries()) {
-    const source = Bun.file(join(root, file));
-    // A mounted page names no file of the app's.
-    if (!revisions.has(file) && (await source.exists())) {
-      revisions.set(file, revisionOf(await source.bytes()));
-    }
-  }
-  // In this order: the bytes, then which of them are no commit's, then the dates. A page edited or
-  // committed in between has other bytes in the image, and so no date there; asked for earlier, an
-  // older date could be recorded for the newer bytes.
-  const [differs, has] = await Promise.all([git(EDITED), git(HELD)]);
-  if (differs === undefined) return unlisted(EDITED);
-  if (has === undefined) return unlisted(HELD);
-  const edited = new Set(differs.split('\0'));
-  const held = new Set(has.split('\0'));
-  const isCommitted = (file: string): boolean => held.has(file) && !edited.has(file);
-  const files = [...revisions].sort(([a], [b]) => (a < b ? -1 : 1));
+  // One commit for every question: a page is dated when the bytes read here are that commit's, and
+  // the image takes the date for those bytes alone, whatever is saved or committed meanwhile.
+  const commit = (await git(NEWEST_COMMIT))?.trim();
+  if (commit === undefined) return unlisted(NEWEST_COMMIT);
+  const tree = await git(treeOf(commit));
+  if (tree === undefined) return unlisted(treeOf(commit));
+  const blobs = blobsIn(tree);
+  const files = [...new Set(routeEntries().map((entry) => entry.file))].sort();
   const pages: { file: string; lastmod: string; revision: string }[] = [];
-  const undated = files.map(([file]) => file).filter((file) => !isCommitted(file));
+  const undated: string[] = [];
   const failed: string[] = [];
-  const committed = files.filter(([file]) => isCommitted(file));
-  for (let from = 0; from < committed.length; from += AT_ONCE) {
+  for (let from = 0; from < files.length; from += AT_ONCE) {
     await Promise.all(
-      committed.slice(from, from + AT_ONCE).map(async ([file, revision]) => {
-        const said = await git(gitDateArgs(file));
+      files.slice(from, from + AT_ONCE).map(async (file) => {
+        const source = Bun.file(join(root, file));
+        // A mounted page names no file of the app's.
+        if (!(await source.exists())) return;
+        const bytes = await source.bytes();
+        const blob = blobs.get(file);
+        if (blob === undefined || !isBlob(bytes, blob)) {
+          undated.push(file);
+          return;
+        }
+        const said = await git(gitDateArgs(file, commit));
         const lastmod = isoOf(said ?? '');
         if (said === undefined) failed.push(file);
         else if (lastmod === undefined) undated.push(file);
-        else pages.push({ file, lastmod, revision });
+        else pages.push({ file, lastmod, revision: revisionOf(bytes) });
       }),
     );
   }

@@ -386,7 +386,7 @@ async function bootDev(
     const tabs = refresh?.land(file, waitsFor()) ?? { tabs: 0, waitsFor: [] };
     options.onReload?.(file, durationMs, tabs);
   };
-  const rebuild = devRebuilder({ ...options, onReload }, state, isr, () =>
+  const rebuild = devRebuilder({ ...options, onStart: refresh?.take, onReload }, state, isr, () =>
     running.refreshDevices(),
   );
   // Watched one directory at a time, so an ignored one costs no descriptor at all — `dev-watch.ts`

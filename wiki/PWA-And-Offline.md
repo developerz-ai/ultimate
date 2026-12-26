@@ -92,7 +92,7 @@ export const config = defineRoute({
 | Every route with `offline: 'precache'`, once per routed locale | route table. One with params has no single address: each of its pages is kept at the first visit |
 | The island chunks those routes boot | rendered documents / declared islands, `As of 22.3.3` |
 | The stylesheet of each surface with such a route, and the offline document's | the route's surface, `As of 2026-12-25`; every surface's before |
-| A framework script such a document names (the client router) | rendered documents, so a static export alone |
+| The client router, where such a page or the offline document is on a surface that uses it (`navigation.client`) | the route's surface in a container, `As of 2026-12-26`; the rendered documents in a static export |
 | The placeholders `pwa.offline.image` and `pwa.offline.font` | `app.config.ts` |
 | The offline fallback route, once per routed locale | required (see below) |
 
@@ -192,8 +192,8 @@ A precached page visited with a query it may read is kept with the visited pages
 Before, each address was a copy of its own in the precache, which has no limit: a hundred click ids
 were a hundred copies, and a campaign link had no offline answer beside the page itself. The copy is
 the one answered last, `As of 2026-12-26`, whichever body ended last and whatever its `Vary` names:
-after a change of language, the copy an address had in the other language is not kept (`/en/precios`
-is an address of its own).
+after a change of language, offline shows an address in the language it was last opened in
+(`/en/precios` is an address of its own). A refresh the device has no room for leaves the copy it had.
 
 **A rule matches the pathname the browser sends**, `As of 2026-10-02`: a literal segment is
 percent-encoded the way `url.pathname` spells it (`/precios-españa`, `/a b` were never handled), and a
@@ -236,8 +236,8 @@ An offline-first app can take 21.0.0's mode back, explicitly: `pwa.offline.perso
 own copy in a per-principal partition that only the offline path reads (never answered online,
 never precached — one declaring `offline: 'precache'` lands in the partition too, `As of 2026-10-02`;
 it got a `precache` rule and was never kept). Whose pages the device keeps is noted beside them, so it
-holds after the browser has stopped and started the worker; without that note offline shows the
-offline document. Declare it only with a sign-out that clears it — `clear-pages` below, or
+holds after the browser has stopped and started the worker. Without that note, or on a device that
+takes no note any more, offline shows the offline document in place of a private page. Declare it only with a sign-out that clears it — `clear-pages` below, or
 `signOutHeaders()`' `Clear-Site-Data`. `examples/dummy` does, for its offline feed.
 
 What the first answer for another member does to the pages of the one before, `As of 2026-12-26`:
@@ -246,7 +246,7 @@ What the first answer for another member does to the pages of the one before, `A
 |---|---|
 | Which answer | any the worker hears: also a page it never stores (`offline: 'network-only'`), a `404` or a `500`, and one that breaks off on its way |
 | Offline | none of them is shown from then on |
-| On the disk | the worker deletes them. A deletion the browser refuses leaves the bytes there, read by no page, and is tried again with the member's next answer |
+| On the disk | the worker deletes them. A deletion the browser refuses leaves the bytes there, read by no page, and is tried again with the member's next answer. On a device that refuses to write the note, to delete it and to delete the pages, all three at that moment, a worker started later on a device that works again cannot know |
 | The member before comes back | with a cache of their own that is new: a page of before is not shown, also where the browser refused to delete it |
 | What the worker does not hear | a `POST`, a hard reload, and what a script fetches from `api/` or a path under `neverCache`. A navigation there is heard when the browser preloaded it. The pages before stay until the next page, so sign-out is what ends them for certain |
 
@@ -283,9 +283,7 @@ the first time a page asks for it.
 (`/styles/`), an island (`/islands/`) and a framework script (`/_x/assets/`) are `cache-first` runtime
 rules, one copy each, because the URL is the content's hash. Without a rule the worker would not keep
 them, and a page opened before would open offline without its style. A container builds its worker
-before any page has rendered, so it precaches no framework script. The client router is kept with the
-page that installed the worker, or when a later page asks for it; offline, a page whose router was
-never fetched has links that load the next page in full.
+before any page has rendered, so of these scripts it precaches the client router alone.
 
 **The installing page is cached too**, `As of 2026-09-22` (21.0.0). The page that registers the worker loaded before the worker controlled it, so no strategy saw it, and an `offline: 'runtime'` route was unavailable offline until a second online visit. On `activate`, the worker now runs each open window's URL through its route's own strategy, the same rule every later visit follows. It is best effort: a failure costs the warm-up only. The stylesheet and the framework scripts that page names are kept with it, `As of 2026-12-25`: they arrived before the worker did too. So they are for a precached page, whose document is on the device already, and a precached file the install could not have is asked for again. An island's chunk is kept with it where the page preloads it (`rel="modulepreload"`). One the page only names in `data-x-entry` is kept when the page asks the worker for it, so on that first page not yet.
 

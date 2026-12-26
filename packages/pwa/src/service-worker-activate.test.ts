@@ -145,6 +145,29 @@ describe('the emitted activate block, executed', () => {
     expect(sw.fetched.some((url) => url.includes('private') || url.includes('cdn'))).toBe(false);
   });
 
+  test('what a redirected page names is looked for beside the page it was redirected to', async () => {
+    const sw = swHarness();
+    const app = { ...config, runtimeAssets: ['/styles/'] };
+    sw.load(generateServiceWorker(runtimeRoutes, app, 'build-1').source);
+    const page =
+      '<link rel="stylesheet" href="page.css"><link rel="stylesheet" href="/styles/b.css">';
+    const answer = (to: string): void =>
+      sw.answerWith((request) =>
+        request.url.endsWith('/feed') ? redirectedResponse(page, to) : undefined,
+      );
+    sw.openWindows(`${SW_ORIGIN}/feed`);
+    answer(`${SW_ORIGIN}/styles/guide`);
+    await sw.activate();
+    for (let turn = 0; turn < 50; turn += 1) await settle();
+    const since = (): string[] => sw.fetched.splice(0).map((url) => url.replace(SW_ORIGIN, ''));
+    expect(since()).toEqual(['/feed', '/styles/page.css', '/styles/b.css']);
+    // And nothing of another origin's, where one answered.
+    answer('https://cdn.test/styles/guide');
+    await sw.activate();
+    for (let turn = 0; turn < 50; turn += 1) await settle();
+    expect(since()).toEqual(['/feed']);
+  });
+
   /** An app with one precached page, opened as the page that installs the worker. */
   const openedFirst = async (html: string, more: { readonly refused?: string } = {}) => {
     const sw = swHarness();

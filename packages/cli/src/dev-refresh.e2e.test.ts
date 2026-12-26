@@ -261,6 +261,24 @@ describe.skipIf(noBrowser)('a save reaches the open tab', () => {
   );
 
   test(
+    'text in a closed shadow root is not lost either, though the page cannot read it',
+    async () => {
+      await page().evaluate(`(() => {
+        const host = document.body.appendChild(document.createElement('div'));
+        const inner = host.attachShadow({ mode: 'closed' }).appendChild(document.createElement('input'));
+        inner.focus();
+      })()`);
+      await page().press('a');
+      await save(NOTE, note('note five, again'));
+      await shows(`document.querySelector('[data-x-dev-refresh] button') !== null`, 'the bar');
+      expect(await page().evaluate(text('note', 'note five'))).toBe(true);
+      await page().click('[data-x-dev-refresh] button');
+      await shows(text('note', 'note five, again'), 'the refreshed page');
+    },
+    TEST_MS,
+  );
+
+  test(
     'a prefilled field that was emptied in a dialog: the bar outlives the dialog',
     async () => {
       const bar = `document.querySelector('[data-x-dev-refresh]')?.parentNode`;
@@ -271,7 +289,7 @@ describe.skipIf(noBrowser)('a save reaches the open tab', () => {
       expect(await page().evaluate(`document.getElementById('name').value`)).toBe('');
       await save(NOTE, note('note six'));
       await shows(`${bar} === document.getElementById('sure')`, 'the bar in the dialog on top');
-      expect(await page().evaluate(text('note', 'note five'))).toBe(true);
+      expect(await page().evaluate(text('note', 'note five, again'))).toBe(true);
       await page().evaluate(`document.getElementById('sure').close()`);
       await shows(`${bar} === document.getElementById('edit')`, 'the bar in the one under it');
       await page().evaluate(`document.getElementById('edit').close()`);

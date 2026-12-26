@@ -4,9 +4,10 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { Manifest } from '@ultimat3/manifest';
+import { isrController } from '@ultimat3/render/server';
 import { isolateEntityRegistry } from '@ultimat3/testing/registry-isolation';
 import type { AppManifest } from './app-manifest';
-import { buildGeneration } from './dev-rebuild';
+import { buildGeneration, devRebuilder } from './dev-rebuild';
 import type { IslandBundle } from './island-bundle';
 import { islandBundle } from './island-bundle';
 import type { Finding } from './output';
@@ -20,7 +21,12 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const manifest = { buildId: 'b1' } as unknown as Manifest;
+const manifest = {
+  buildId: 'b1',
+  routes: [],
+  actions: [],
+  queries: [],
+} as unknown as Manifest;
 /** No entity ahead of its migration: the schema half of a generation that has nothing to say. */
 const inStep = async (): Promise<readonly Finding[]> => [];
 
@@ -115,4 +121,44 @@ describe('buildGeneration', () => {
     expect(asked).toBe(false);
     expect(built.findings).toEqual([broken]);
   });
+});
+
+// What was saved before that moment is in the generation; what is saved after it may not be.
+test('a rebuild says that it starts before it reads anything, and a queued one when its turn comes', async () => {
+  const [first, landed] = [deferred<AppManifest>(), deferred<void>()];
+  const steps: string[] = [];
+  const state = {
+    manifest,
+    reloads: 0,
+    reloadFinding: undefined,
+    appFindings: [],
+    islands: islandBundle([]),
+  };
+  const save = devRebuilder(
+    {
+      root: '/app',
+      onStart: () => steps.push('start'),
+      onReload: (file) => {
+        steps.push(`landed ${file}`);
+        if (file === 'b.tsx') landed.resolve();
+      },
+    },
+    state,
+    isrController({ routes: () => [] }),
+    async () => [],
+    {
+      manifest: () => {
+        steps.push('read');
+        return steps.length === 2 ? first.promise : Promise.resolve({ manifest, findings: [] });
+      },
+      islands: async () => islandBundle([]),
+      schema: inStep,
+    },
+  );
+  save('a.tsx');
+  save('b.tsx');
+  expect(steps).toEqual(['start', 'read']);
+  first.resolve({ manifest, findings: [] });
+  await landed.promise;
+  expect(steps).toEqual(['start', 'read', 'landed a.tsx', 'start', 'read', 'landed b.tsx']);
 });

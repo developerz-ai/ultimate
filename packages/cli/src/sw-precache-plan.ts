@@ -8,6 +8,7 @@ import { strategyFor } from '@ultimat3/pwa';
 import type { RouteDescriptor } from '@ultimat3/render';
 import { parseHashedAssetUrl } from '@ultimat3/render/server';
 import type { IslandBundle } from './island-bundle';
+import type { NavigationDocumentHead } from './page-navigation';
 import type { StyleBundle } from './style-bundle';
 
 /**
@@ -94,6 +95,8 @@ export interface PrecacheAssetInput {
   readonly styles: StyleBundle;
   /** Every framework script the build has. One rides the precache when a document names it. */
   readonly scripts: readonly { readonly url: string; readonly bytes: number }[];
+  /** The client router and the surfaces that use it. Absent: a rendered document names it, or none. */
+  readonly navigation?: Pick<NavigationDocumentHead, 'surfaces' | 'scriptUrl'> | undefined;
   /** The offline document's path: what it is drawn with rides whatever its own route says. */
   readonly fallback: string;
   /**
@@ -119,10 +122,10 @@ export interface PrecacheAssetInput {
  * adds the chunk URLs each one names; `x dev` and the container emit the worker at boot, before any
  * page has rendered, and have the declared ones alone.
  *
- * A stylesheet needs neither: `stylesheetOf` links a document its surface's sheet, in both. A
- * script has the documents alone, so at boot none is precached. The page boot and the sync worker are
- * on personal pages only, which never are. The client router is kept by the worker, with the page
- * that installed it (`keepNamed`) or at the first request of a later one.
+ * A stylesheet needs neither: `stylesheetOf` links a document its surface's sheet, in both. Nor
+ * does the client router, which a surface uses or does not (`navigation`); one page that opted out
+ * (`navigation: 'document'`) is not asked about. The page boot and the sync worker have the documents
+ * alone: they are on personal pages only, which are never precached.
  *
  * Sorted by url, because `buildPrecacheManifest` sorts its own entries but the ASSET list is what
  * decides which of two equal urls wins, and `sw.js` must be byte-identical for identical input.
@@ -144,6 +147,7 @@ export function precacheAssets(input: PrecacheAssetInput): readonly PrecacheAsse
     if (!isFallback && !precached(route)) continue;
     const stylesheet = input.styles.hrefFor(route.surface);
     if (stylesheet !== undefined) wanted.add(stylesheet);
+    if (input.navigation?.surfaces.has(route.surface)) wanted.add(input.navigation.scriptUrl);
     const resolve = input.islands.resolverFor(route.file);
     for (const src of route.islandSources) {
       try {

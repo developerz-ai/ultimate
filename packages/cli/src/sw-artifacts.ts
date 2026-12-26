@@ -10,6 +10,7 @@ import type { RouteDescriptor } from '@ultimat3/render';
 import type { IslandBundle } from './island-bundle';
 import { ISLAND_BASE_PATH } from './island-bundle';
 import { msg } from './messages';
+import type { NavigationDocumentHead } from './page-navigation';
 import type { PwaArtifacts } from './pwa-artifacts';
 import type { StyleBundle } from './style-bundle';
 import { STYLE_BASE_PATH } from './style-bundle';
@@ -86,6 +87,12 @@ export interface ServiceWorkerInput {
    * load the boot restores no record and shows the old count.
    */
   readonly scripts?: readonly { readonly url: string; readonly bytes: number }[];
+  /**
+   * `pageNavigation(…).head`, from a boot that has rendered no document: the router rides the
+   * precache where a precached page is on a surface that uses it. A static export leaves it out, and
+   * its documents name the router themselves.
+   */
+  readonly navigation?: NavigationDocumentHead | undefined;
   /**
    * The installed Web Push runtime's public key and subject (`@ultimat3/pwa`'s `installedVapid()`),
    * which the boot put there from `pwa.push` and the VAPID pair — or absent where no runtime runs:
@@ -211,6 +218,7 @@ export function serviceWorkerArtifacts(
         islands: input.islands,
         styles: input.styles,
         scripts: input.scripts ?? [],
+        navigation: input.navigation,
         fallback,
         placeholders: {
           urls: [pwa.offline.image, pwa.offline.font].filter((url): url is string => url !== null),

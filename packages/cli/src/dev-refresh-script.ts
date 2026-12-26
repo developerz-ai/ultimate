@@ -35,7 +35,8 @@ export const refreshTag = (generation: string): string =>
  *   goes ahead, since a tab that never refreshes is the worse of the two;
  * - `typed` is each field a person typed in (`inputType`) and what it held before that, so a page
  *   nobody wrote in never asks and an emptied field does. An editable element holds its markup, since
- *   bold changes no text; a lone `<br>` is what a browser leaves in an emptied one. A field taken out
+ *   bold changes no text; a lone `<br>` is what a browser leaves in an emptied one. A field in a closed
+ *   shadow root is the element that holds it, which has no value to compare: `null`, so it is typed in. A field taken out
  *   of the page stays listed: it may be put back, and the list ends with the page, at the next save;
  * - `place` keeps the bar where it can be clicked: in the dialog on top, which is what a click in the
  *   corner lands on (its backdrop included), else in the page. A dialog that opens later, or is
@@ -58,7 +59,7 @@ export const refreshScript = (): string => `(() => {
   const written = () => [...typed].some(([el, before]) => el.isConnected && held(el) !== before);
   const wrote = (before) => (event) => {
     const el = event.composedPath()[0];
-    if (event.isTrusted && event.inputType && !typed.has(el)) typed.set(el, before(el));
+    if (event.isTrusted && event.inputType && !typed.has(el)) typed.set(el, before(el) ?? null);
   };
 
   const place = () => {

@@ -177,3 +177,48 @@ describe('integration · the page boot a document names is the one its service w
     120_000,
   );
 });
+
+// No page has rendered when a container builds its worker, so no document says which script it loads.
+test('integration · the client router is fetched ahead for a precached page of a surface that uses it', async () => {
+  const [pkg, config] = pageOf('');
+  if (pkg === undefined || config === undefined)
+    return expect.unreachable('the fixture app is empty');
+  using app = await fixtureAppRoot('serve-web-router', [
+    pkg,
+    {
+      ...config,
+      contents: config.contents.replace(
+        'realtime: { enabled: true },',
+        "navigation: { client: ['app'] },",
+      ),
+    },
+    {
+      path: 'apps/web/app/status/page.tsx',
+      contents: `import { defineRoute } from '@ultimat3/render';
+export const config = defineRoute({
+  render: 'ssr',
+  offline: 'precache',
+  hydrate: 'never',
+  meta: () => ({ title: 'Status', description: 'open to everybody' }),
+});
+export const Page = () => <main>all is well</main>;
+`,
+    },
+  ]);
+  const env = { NODE_ENV: 'test', ULTIMATE_STATE_DIR: join(app.path, '.x'), BUILD_ID: 'router' };
+  const web = await serveApp({ root: app.path, env, role: 'web', port: 0, metricsPort: 0 });
+  try {
+    const text = async (path: string): Promise<string> =>
+      (await fetch(`${web.url}${path}`, { headers: { accept: '*/*' } })).text();
+    const [router = 'no router'] =
+      (await text('/status')).match(/\/_x\/assets\/navigation\/[0-9a-f]+\.js/) ?? [];
+    const manifest = /^const PRECACHE_MANIFEST=(.*);$/m.exec(await text('/sw.js'))?.[1] ?? '';
+    expect(manifest).toContain('"/status"');
+    expect(manifest).toContain(router);
+  } finally {
+    await web.stop();
+    clearRoutes();
+    resetAppLoad();
+    resetLifecycle();
+  }
+}, 120_000);

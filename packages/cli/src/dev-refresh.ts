@@ -59,6 +59,11 @@ export interface DevRefresh {
   /** A file the watcher saw change, before its events are gathered into one rebuild. */
   touch(file: string): void;
   /**
+   * A build starts: what was touched until now is its. What is touched while it runs is the next
+   * one's, since it may have been read before that save.
+   */
+  take(): void;
+  /**
    * A generation this process now serves, built for `file`. `waitsFor` is what keeps it red: such a
    * one is not shown.
    */
@@ -102,6 +107,8 @@ export function devRefresh(input: {
   let waitsFor = input.waitsFor;
   let closed = false;
   const touched = new Set<string>();
+  /** What the build under way has over the generation served, a failed one before it included. */
+  const building = new Set<string>();
   const tabs = new Set<Tab>();
 
   const generation = (): string => `${boot}.${String(count)}`;
@@ -192,11 +199,15 @@ export function devRefresh(input: {
     touch: (file) => {
       touched.add(file);
     },
+    take() {
+      for (const file of touched) building.add(file);
+      touched.clear();
+    },
     land(file, next) {
       // `file` too: a second event for one write builds again, and the build before it has already
       // taken what was touched. A migration applied beside this process has only its own name here.
-      const onlyTests = [...touched, file].every((path) => TEST_FILE.test(path));
-      touched.clear();
+      const onlyTests = [...building, file].every((path) => TEST_FILE.test(path));
+      building.clear();
       const turned = (waitsFor.length === 0) !== (next.length === 0);
       waitsFor = [...new Set(next)];
       if (onlyTests && !turned) return { tabs: 0, waitsFor };

@@ -131,6 +131,15 @@ describe('typed text', () => {
     expect(late.reloads()).toBe(0);
   });
 
+  test('a field in a closed shadow root cannot be read, so an edit in it is typed text', async () => {
+    const at = tab();
+    // All the page is told of: the element that holds the root, which has no value.
+    at.type({ isConnected: true }, {}, {});
+    at.stream().page('boot.2');
+    await settled();
+    expect([at.reloads(), at.body.length]).toEqual([0, 1]);
+  });
+
   test('a field taken out of the page and put back keeps what was typed in it', async () => {
     const at = tab();
     const draft = field('half a sentence');

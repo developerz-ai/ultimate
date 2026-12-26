@@ -158,15 +158,16 @@ const varyOf = (response: Response): readonly string[] =>
 type Answer = (request: Request) => Response | undefined | Promise<Response>;
 
 /** What `fetch` answers after following a redirect: the target's bytes, flagged `redirected`. */
-export function redirectedResponse(body: string): Response {
-  return flagRedirected(new Response(body, { status: 200 }));
+export function redirectedResponse(body: string, to = ''): Response {
+  return flagRedirected(new Response(body, { status: 200 }), to);
 }
 
 /** A clone of a redirected response is redirected too, as a browser's is. */
-function flagRedirected(response: Response): Response {
+function flagRedirected(response: Response, to: string): Response {
   const clone = response.clone.bind(response);
   Object.defineProperty(response, 'redirected', { value: true });
-  Object.defineProperty(response, 'clone', { value: () => flagRedirected(clone()) });
+  Object.defineProperty(response, 'url', { value: to });
+  Object.defineProperty(response, 'clone', { value: () => flagRedirected(clone(), to) });
   return response;
 }
 

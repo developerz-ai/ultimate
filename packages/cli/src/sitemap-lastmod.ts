@@ -113,12 +113,13 @@ function git(argv: readonly string[], root: string): string | undefined {
   }
 }
 
-/** The command that dates one file; the build asks it through its own runner. */
-export const gitDateArgs = (file: string): readonly string[] => [
+/** The command that dates one file as of `commit`; the build asks it through its own runner. */
+export const gitDateArgs = (file: string, commit = 'HEAD'): readonly string[] => [
   'git',
   'log',
   '-1',
   '--format=%cI',
+  commit,
   '--',
   file,
 ];

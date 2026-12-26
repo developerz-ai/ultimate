@@ -62,9 +62,10 @@ function errorPageOf({ errorPage, devHead }: DevHookOptions): ServerHooks['error
   return async (status, ctx) => {
     const own = await errorPage(status, ctx);
     if (own === undefined) return own;
-    // In its head, as in any page: at the end, a comment the file never closes would hold it too.
-    const head = own.search(/<\/head\s*>/i);
-    const at = head < 0 ? own.length : head;
+    // First, where no comment the file leaves open can hold it, and after the doctype, without which
+    // a browser is in quirks mode. The parser opens the head for it, whether or not the file has one.
+    const doctype = /<!doctype[^>]*>/i.exec(own);
+    const at = doctype === null ? 0 : doctype.index + doctype[0].length;
     return own.slice(0, at) + devHead(ctx) + own.slice(at);
   };
 }

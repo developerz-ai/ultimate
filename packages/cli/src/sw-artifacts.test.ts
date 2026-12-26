@@ -260,6 +260,28 @@ describe('the precache manifest', () => {
   });
 });
 
+// What the container hands over, which knows no document yet: the head its documents will name.
+test('the client router is fetched ahead for a precached page of a surface that uses it', () => {
+  const router = { url: '/_x/assets/navigation/9a8b7c6d.js', bytes: 9_000 };
+  const listed = (...surfaces: string[]) =>
+    serviceWorkerArtifacts({
+      pwa: pwa(),
+      buildId: BUILD_ID,
+      routes: ROUTES,
+      islands: islandBundle([]),
+      styles: styleBundleOf([]),
+      scripts: [router],
+      navigation: {
+        surfaces: new Set(surfaces),
+        scriptUrl: router.url,
+        buildId: BUILD_ID,
+        app: 'fixture',
+      },
+    })?.precache.entries.some((entry) => entry.url === router.url);
+  expect(listed('site')).toBe(true);
+  expect(listed('app')).toBe(false);
+});
+
 // `precache.ts`' own header: "the revision is the content hash, never the build id, or every
 // deploy would re-fetch everything". Every route entry carried `revision: <buildId>` and
 // `bytes: 0` — `pwaRoutes` projected four of `PwaRoute`'s fields and neither of these two — so two

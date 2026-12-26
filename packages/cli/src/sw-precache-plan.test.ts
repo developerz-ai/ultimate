@@ -154,6 +154,33 @@ describe('the precache carries only the islands a precached page boots', () => {
     expect(planned('/casos')).toEqual([]);
   });
 
+  // A container builds its worker before any page has rendered: no document names the router yet.
+  test('the client router is in when a precached page is on a surface that uses it, rendered or not', () => {
+    const router = { url: '/_x/assets/navigation/aaaaaaaa.js', bytes: 9 };
+    const boot = { url: '/_x/assets/page-boot/bbbbbbbb.js', bytes: 9 };
+    const at = (path: string, surface: 'site' | 'app', offline: 'precache' | 'runtime') =>
+      routeDescriptor({ path, surface, mode: surface === 'site' ? 'static' : 'ssr', offline });
+    const planned = (routes: readonly RouteDescriptor[], ...surfaces: ('site' | 'app')[]) =>
+      precacheAssets({
+        routes,
+        documents: new Map(),
+        locales: LOCALES,
+        islands: islandBundle([]),
+        styles: styleBundleOf([]),
+        scripts: [boot, router],
+        navigation: { surfaces: new Set(surfaces), scriptUrl: router.url },
+        fallback: '/offline',
+      }).map((asset) => asset.url);
+    const offline = at('/offline', 'site', 'runtime');
+    const status = at('/estado', 'app', 'precache');
+    expect(planned([offline, status], 'app')).toEqual([router.url]);
+    // Not for a surface that has none precached, nor for one that does not use it.
+    expect(planned([offline, at('/feed', 'app', 'runtime')], 'app')).toEqual([]);
+    expect(planned([at('/', 'site', 'precache')], 'app')).toEqual([]);
+    // The offline document is one of its surface.
+    expect(planned([offline], 'site')).toEqual([router.url]);
+  });
+
   test('every other chunk is cached on first use, by the islands prefix rule', () => {
     const built = build();
     expect(built.source).toContain('{"p":"^/islands/","s":"cacheFirst","c":"runtime","a":1}');

@@ -268,7 +268,8 @@ async function warm(href){
   try{
     const page=rule.c==='precache'?await(await openCache(PRECACHE)).match(req):
       await fn(req,cacheName(rule.c),()=>offlineFallback(req),(p)=>copies.push(p));
-    if(page&&page.ok&&ours(page))await keepNamed(await page.text(),url);
+    // Beside the page it was redirected to, where it was.
+    if(page&&page.ok&&ours(page))await keepNamed(await page.text(),page.url||url);
   }catch(e){}
   await Promise.all(copies);
 }
@@ -284,7 +285,7 @@ async function keepNamed(html,page){
   const listed=await caches.open(PRECACHE);const missing=new Set();
   for(const u of new Set([...html.matchAll(NAMED)].map((m)=>m[1]))){
     let url;try{url=new URL(u,page)}catch(e){continue}
-    if(url.origin!==page.origin||NEVER_CACHE.some((p)=>url.pathname.startsWith(p)))continue;
+    if(url.origin!==self.location.origin||NEVER_CACHE.some((p)=>url.pathname.startsWith(p)))continue;
     const rule=ROUTE_RULES.find((r)=>r.a&&new RegExp(r.p).test(url.pathname));
     if(!rule)continue;
     const req=new Request(url.href);const copies=[];

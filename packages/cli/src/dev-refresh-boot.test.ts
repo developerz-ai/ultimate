@@ -3,6 +3,8 @@
 // stream is told so. No browser: `dev-refresh.e2e.test.ts` drives one.
 
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
+// why: Bun writes no file synchronously, and two saves have to be one event for the watcher.
+import { writeFileSync } from 'node:fs';
 // why: Bun has no recursive remove, only a per-file delete.
 import { rm } from 'node:fs/promises';
 // why: Bun exposes no path-join primitive; Bun.write takes a joined path.
@@ -120,7 +122,8 @@ test('every page of this machine can refresh itself, and none served over anothe
     const here = await over('http://localhost:3000', path);
     expect([path, here.includes(REFRESH_SCRIPT_PATH)]).toEqual([path, true]);
   }
-  expect(await over('http://localhost:3000', '/no-such-page')).toStartWith(OWN_404);
+  const own = await over('http://localhost:3000', '/no-such-page');
+  expect(own.replace(/<script defer.*?<\/script>/, '')).toBe(OWN_404);
 });
 
 test('a page of each surface names the generation, and the script it names is served', async () => {
@@ -166,6 +169,14 @@ test(
     expect(after.text).toContain('generation two');
     expect(after.from).not.toBe(before);
     expect(await heard()).toBe(`data: {"generation":"${after.from}","ready":true}`);
+
+    // One rebuild for both, named for the test, which was saved last.
+    const both = Promise.withResolvers<RefreshOutcome>();
+    landed = both.resolve;
+    writeFileSync(join(ROOT, PAGE), source.replace('one', 'three'));
+    writeFileSync(join(ROOT, 'apps/web/app/hello/page.test.ts'), '// still nothing\n');
+    expect(await both.promise).toEqual({ tabs: 1, waitsFor: [] });
+    expect(await heard()).toContain('"ready":true');
 
     const broken = await save(PAGE, `${source}\nconst x = ;\n`);
     expect(broken.tabs).toBe(1);

@@ -44,11 +44,10 @@ async function device(personalPages: PersonalPages = 'never', realm = {}) {
     sw.advance(2_000);
     return shown;
   };
-  return { sw, start, answer, offlineIn };
+  return { sw, start, install: sw.install, answer, offlineIn };
 }
 
 const BY_LANGUAGE = { vary: 'Accept-Encoding, Accept-Language' };
-const OFFLINE = 'bytes for /offline';
 
 type Told = { readonly in: string; readonly headers: Record<string, string> };
 const ENGLISH: Told = { in: 'en', headers: BY_LANGUAGE };
@@ -57,13 +56,13 @@ const FOR_ALL: Told = { in: 'fr', headers: {} };
 
 describe('a page has one copy, the one answered last', () => {
   test.each([
-    ['in another language', ENGLISH, FRENCH, [OFFLINE, 'the later']],
-    ['in the same language', ENGLISH, ENGLISH, ['the later', OFFLINE]],
-    ['that varies by nothing', ENGLISH, FOR_ALL, ['the later', 'the later']],
-    ['that varies by more', FOR_ALL, ENGLISH, ['the later', OFFLINE]],
+    ['in another language', ENGLISH, FRENCH],
+    ['in the same language', ENGLISH, ENGLISH],
+    ['that varies by nothing', ENGLISH, FOR_ALL],
+    ['that varies by more', FOR_ALL, ENGLISH],
   ] as const)(
-    'after a later answer %s, whichever of the two bodies ends last',
-    async (_what, first, then, shown) => {
+    'after a later answer %s, whichever of the two bodies ends last and whoever asks',
+    async (_what, first, then) => {
       for (const slow of [true, false]) {
         const { sw, answer, offlineIn } = await device();
         const older = openBody();
@@ -71,7 +70,8 @@ describe('a page has one copy, the one answered last', () => {
         await answer(then.in, 'the later', then.headers);
         older.end();
         await turns();
-        expect([slow, await offlineIn('en'), await offlineIn('fr')]).toEqual([slow, ...shown]);
+        const shown = [await offlineIn('en'), await offlineIn('fr')];
+        expect([slow, ...shown]).toEqual([slow, 'the later', 'the later']);
         expect([...(sw.caches.get('x-pages-build-1')?.entries.values() ?? [])]).toHaveLength(1);
       }
     },
@@ -104,6 +104,18 @@ describe('a page has one copy, the one answered last', () => {
     expect(await Promise.all(kept.map(([, page]) => page.clone().text()))).toEqual(['the later']);
   });
 
+  // The install asks with no header of the visitor's, so its copy is another variant to the cache.
+  test('nor is the copy of the install left beside a visitor’s own', async () => {
+    const { sw, answer, install } = await device();
+    sw.answerWith(() => new Response('of the install', { headers: BY_LANGUAGE }));
+    await install();
+    await answer('fr', 'the later', BY_LANGUAGE, '/terms');
+    const kept = [...(sw.caches.get('x-precache-build-1')?.entries ?? [])].filter(([url]) =>
+      url.includes('/terms'),
+    );
+    expect(await Promise.all(kept.map(([, page]) => page.clone().text()))).toEqual(['the later']);
+  });
+
   test('and a visit to one takes no other out, however many this build shipped', async () => {
     const shipped = Array.from({ length: 60 }, (_, at): PwaRoute => {
       return { path: `/page-${String(at)}`, surface: 'site', mode: 'static', offline: 'precache' };
@@ -116,6 +128,18 @@ describe('a page has one copy, the one answered last', () => {
     expect(held()).toBe(61);
     await sw.request('/page-59');
     expect(held()).toBe(61);
+  });
+
+  test('a refresh the browser has no room for leaves the copy there is', async () => {
+    const { sw, answer, offlineIn } = await device();
+    await answer('en', 'about us', BY_LANGUAGE);
+    const pages = sw.caches.get('x-pages-build-1');
+    if (pages === undefined) return expect.unreachable('no pages cache was opened');
+    pages.put = () => Promise.reject(new DOMException('no room', 'QuotaExceededError'));
+    await answer('en', 'about us, again', BY_LANGUAGE);
+    await answer('fr', 'à propos', BY_LANGUAGE);
+    expect(await offlineIn('en')).toBe('about us');
+    expect(await offlineIn('fr')).toBe('about us');
   });
 
   test('a later answer that could not be stored sets no earlier one aside', async () => {

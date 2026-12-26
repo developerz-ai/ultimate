@@ -119,6 +119,7 @@ describe('which saves count', () => {
     const before = (await pageOf(tab)).generation;
     of.touch(TEST);
     of.touch('apps/web/e2e/posts.e2e.test.ts');
+    of.take();
     expect(of.land('apps/web/e2e/posts.e2e.test.ts', [])).toEqual({ tabs: 0, waitsFor: [] });
     // The watcher's second event for the same write: another build, and nothing touched since.
     expect(of.land(TEST, [])).toEqual({ tabs: 0, waitsFor: [] });
@@ -126,8 +127,31 @@ describe('which saves count', () => {
 
     of.touch(PAGE);
     of.touch(TEST);
+    of.take();
     expect(of.land(TEST, []).tabs).toBe(1);
     expect((await pageOf(tab)).generation).not.toBe(before);
+  });
+
+  test('a page saved while a build runs is the next one’s, whichever file that is named for', async () => {
+    const of = started();
+    await open(of);
+    of.touch(TEST);
+    of.take();
+    of.touch(PAGE);
+    of.touch(TEST);
+    expect(of.land(TEST, []).tabs).toBe(0);
+    of.take();
+    expect(of.land(TEST, []).tabs).toBe(1);
+  });
+
+  test('a page whose build failed is told of with the next one that lands', async () => {
+    const of = started();
+    await open(of);
+    of.touch(PAGE);
+    of.take();
+    of.touch(TEST);
+    of.take();
+    expect(of.land(TEST, []).tabs).toBe(1);
   });
 
   test('a test save that finds the build green again tells the tabs', () => {

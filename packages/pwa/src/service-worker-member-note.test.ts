@@ -119,16 +119,20 @@ describe("personalPages: 'last-member', in a worker the browser has stopped and 
     removesNothing(device);
     device.start();
     let read = false;
+    let left: Promise<unknown> = Promise.resolve();
     whileReading(device, async () => {
       read = true;
       device.sw.goOnline();
       if (next !== undefined) return device.answer('/about', () => pageOf(next, 'about ben'));
-      await expect(device.sw.message({ type: 'clear-pages' })).rejects.toThrow('the disk is full');
+      // Not waited for in here: it is written down after this read, not in the middle of it.
+      left = device.sw.message({ type: 'clear-pages' }).catch((refused: unknown) => refused);
+      await turns();
     });
     device.sw.goOffline();
     const shown = await device.sw.respond('/feed', true);
     expect(await shown.text()).toBe(OFFLINE);
     expect(read).toBe(true);
+    if (next === undefined) expect(String(await left)).toContain('the disk is full');
     device.start();
     expect(await device.offline('/feed')).toBe(OFFLINE);
   });
