@@ -2,13 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import { buildFeed, type FeedChannel, type FeedItem } from './rss';
 
-const CHANNEL: FeedChannel = {
+const CHANNEL = {
   title: 'Ultimate blog',
   description: 'Notes on shipping',
   siteUrl: 'https://ultimate.dev',
   feedUrl: '/blog/feed.xml',
   language: 'en',
-};
+} satisfies FeedChannel;
 
 const ITEMS: FeedItem[] = [
   {
@@ -57,10 +57,51 @@ describe('buildFeed', () => {
 
   test('the self link is absolute in every format', () => {
     const feed = buildFeed(CHANNEL, ITEMS);
-    expect(feed.rss).toContain('https://ultimate.dev/blog/feed.xml');
-    expect(feed.atom).toContain('https://ultimate.dev/blog/feed.xml');
+    expect(feed.rss).toContain(
+      '<atom:link href="https://ultimate.dev/blog/feed.xml" rel="self" type="application/rss+xml"/>',
+    );
+    expect(feed.atom).toContain(
+      '<link href="https://ultimate.dev/blog/feed.xml" rel="self" type="application/atom+xml"/>',
+    );
     expect(JSON.parse(feed.json)).toMatchObject({
       feed_url: 'https://ultimate.dev/blog/feed.xml',
+    });
+  });
+
+  test('each format names its own supplied relative self address', () => {
+    const feed = buildFeed(
+      { ...CHANNEL, feedUrl: { rss: '/r.xml', atom: '/a.xml', json: '/j.xml' } },
+      ITEMS,
+    );
+    expect(feed.rss).toContain(
+      '<atom:link href="https://ultimate.dev/r.xml" rel="self" type="application/rss+xml"/>',
+    );
+    expect(feed.atom).toContain(
+      '<link href="https://ultimate.dev/a.xml" rel="self" type="application/atom+xml"/>',
+    );
+    expect(JSON.parse(feed.json)).toMatchObject({ feed_url: 'https://ultimate.dev/j.xml' });
+  });
+
+  test('absolute self addresses keep their host and escape query ampersands only in XML', () => {
+    const feed = buildFeed(
+      {
+        ...CHANNEL,
+        feedUrl: {
+          rss: 'https://feeds.example.com/r.xml?lang=en&limit=10',
+          atom: 'https://feeds.example.com/a.xml?lang=en&limit=10',
+          json: 'https://feeds.example.com/j.xml?lang=en&limit=10',
+        },
+      },
+      ITEMS,
+    );
+    expect(feed.rss).toContain(
+      '<atom:link href="https://feeds.example.com/r.xml?lang=en&amp;limit=10" rel="self" type="application/rss+xml"/>',
+    );
+    expect(feed.atom).toContain(
+      '<link href="https://feeds.example.com/a.xml?lang=en&amp;limit=10" rel="self" type="application/atom+xml"/>',
+    );
+    expect(JSON.parse(feed.json)).toMatchObject({
+      feed_url: 'https://feeds.example.com/j.xml?lang=en&limit=10',
     });
   });
 });
@@ -114,9 +155,29 @@ describe('a channel published in three formats', () => {
       atom: one,
       json,
     });
-    // Read back it is a string, as it always was: an app that does so compiles after a minor.
+    // `satisfies` checks the input contract without widening this string fixture to the union.
     const read: string = CHANNEL.feedUrl;
     expect(read).toBe('/blog/feed.xml');
+  });
+
+  test('partial feedUrls override object addresses and leave other formats on their own fallback', () => {
+    const feedUrl = { rss: '/r.xml', atom: '/a.xml', json: '/j.json' };
+    expect(selves({ ...CHANNEL, feedUrl, feedUrls: { atom: '/override.xml' } })).toEqual({
+      rss: 'https://ultimate.dev/r.xml',
+      atom: 'https://ultimate.dev/override.xml',
+      json: 'https://ultimate.dev/j.json',
+    });
+    expect(
+      selves({
+        ...CHANNEL,
+        feedUrl,
+        feedUrls: { rss: '/override-r.xml', json: 'https://feeds.ultimate.dev/override.json' },
+      }),
+    ).toEqual({
+      rss: 'https://ultimate.dev/override-r.xml',
+      atom: 'https://ultimate.dev/a.xml',
+      json: 'https://feeds.ultimate.dev/override.json',
+    });
   });
 });
 
