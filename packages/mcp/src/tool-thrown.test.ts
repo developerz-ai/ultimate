@@ -39,6 +39,7 @@ const Retry = defineError({
   cause: 'retry with confirmation',
   fix: DEV_FIX,
   callerFix: 'Confirm before retrying.',
+  docs: 'docs://guides/retry-the-call',
   meta: () => ({ allowed: 'visible', secret: SECRET, issues: [{ message: SECRET }] }),
   problemMeta: ['allowed'],
 });
@@ -143,9 +144,25 @@ describe('extraction is local and never broader than the answer', () => {
       expect(toProblem(extracted, { dev: true }).issues).toBeUndefined();
       expect(JSON.stringify(toProblem(extracted, { dev: true }))).not.toContain(SECRET);
       if (extracted instanceof UltimateError) {
+        const result = answer?.result;
+        if (typeof result !== 'object' || result === null || !('content' in result)) {
+          expect.unreachable('expected tool result');
+        }
+        const content = result.content;
+        if (!Array.isArray(content)) expect.unreachable('expected tool content');
+        const text: unknown = content[0]?.text;
+        if (typeof text !== 'string') expect.unreachable('expected error text');
+        expect(extracted.message).toBe(text);
+        expect(text.split('\n')).toEqual([
+          `${extracted.code}: ${extracted.title}`,
+          `  cause: ${extracted.cause}`,
+          `  fix:   ${extracted.fix}`,
+          ...(extracted.docs === undefined ? [] : [`  docs:  ${extracted.docs}`]),
+        ]);
         expect(extracted.stack).toBeUndefined();
         expect(extracted.sourceError).toBeUndefined();
         if (original.code === Retry.code) {
+          expect(extracted.docs).toBe('docs://guides/retry-the-call');
           expect(extracted.fix).toBe('Confirm before retrying.');
           expect(extracted.meta).toEqual({ allowed: 'visible' });
         }
@@ -202,6 +219,10 @@ describe('extraction is local and never broader than the answer', () => {
     );
     expect(toolErrorOf(answer)).toBeInstanceOf(UltimateError);
     expect(JSON.stringify(toolErrorOf(answer))).not.toContain(SECRET);
+    const extracted = toolErrorOf(answer);
+    const expected = new UltimateError({ code: 'X_INTERNAL', cause: '', fix: '' });
+    expect(expected.title).not.toBe('');
+    expect(toProblem(extracted, { dev: true }).title).toBe(expected.title);
   });
 
   test('primitives, success and unrelated protocol refusals have no provenance', async () => {

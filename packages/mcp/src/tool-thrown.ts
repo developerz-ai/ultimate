@@ -51,7 +51,7 @@ function associated(
     meta: meta === undefined ? undefined : JSON.parse(JSON.stringify(meta)),
   });
   Object.defineProperties(safe, {
-    title: { value: separator < 0 ? '' : head.slice(separator + 2) },
+    title: { value: separator < 0 ? safe.title : head.slice(separator + 2) },
     message: { value: text },
     docs: { value: docs?.slice('  docs:  '.length) },
     stack: { value: undefined },
