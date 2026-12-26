@@ -262,6 +262,31 @@ describe('dropping a referenced table', () => {
     expect(generate('rename posts to stories').up).toContain('drop table "posts";');
   });
 
+  test('the refusal of a table`s drop keeps the --rolling-unsafe a rename beside it needs', () => {
+    const [slug] = linked.columns;
+    const lone = { ...linked, columns: [slug ?? column('id')], indexes: [] };
+    const named = (name: string) => ({ ...authors, columns: [column('id'), column(name)] });
+    const generate = (allowDestructive: boolean, name = 'rename title to headline') =>
+      generateMigration({
+        entities: [named('headline')],
+        current: snapshotOf([named('title'), lone]),
+        name,
+        now: at,
+        rollingUnsafe: true,
+        allowDestructive,
+      });
+    let fix = '';
+    try {
+      generate(false);
+    } catch (error) {
+      fix = (error as { fix: string }).fix;
+    }
+    expect(fix).toStartWith(
+      'x db gen "rename title to headline" --allow-destructive --rolling-unsafe',
+    );
+    expect(generate(true).up).toContain('rename column "title" to "headline";');
+  });
+
   test('a self-referencing table needs no constraint drop of its own', () => {
     const tree: EntityDescriptionLike = {
       name: 'Node',

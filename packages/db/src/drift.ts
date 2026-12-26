@@ -362,9 +362,9 @@ export function assertNoSchemaDrift(report: DriftReport): void {
 /**
  * The schema the migration files themselves declare, ledger or no ledger, or `undefined` when
  * they do not declare one. Each generated migration carries the snapshot it leaves behind, so the
- * **newest** migration's snapshot is the claim. No SQL is re-parsed but the tenant policies' and the
- * partition function's, whose text no snapshot holds (`row-security-written.ts`,
- * `partition-written.ts`).
+ * **newest** migration's snapshot is the claim. No SQL is re-parsed but the tenant policies', the
+ * lockdown of the schema's and the partition function's, whose text no snapshot holds
+ * (`row-security-written.ts`, `partition-written.ts`).
  *
  * The newest one, never the newest one that happens to have a snapshot: a later migration without
  * a sidecar has changed the schema in ways nothing wrote down, so an earlier snapshot is not a

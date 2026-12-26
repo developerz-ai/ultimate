@@ -9,7 +9,12 @@ import type { EntityDescriptionLike } from './entity-shape';
 import { type PartitionMaintenanceOptions, partitionMaintenance } from './generate-partition';
 import { setLocal } from './local-settings';
 import { RANGE_END, retiringComment } from './partition-function';
-import { partitionRoleRefused, partitionsLeftOpen, partitionUsedAgain } from './partition-refused';
+import {
+  partitionRoleRefused,
+  partitionSwapped,
+  partitionsLeftOpen,
+  partitionUsedAgain,
+} from './partition-refused';
 import { identifier, literal, raw, type SqlFragment, sql } from './sql';
 import { withTransaction } from './transaction';
 import type { DbTx } from './transaction-options';
@@ -93,23 +98,22 @@ interface Retention {
  * The end of the range of what bears `name`, now that this transaction holds a lock on it, if that
  * has expired: of a partition of the table, or of one that was marked and stands alone. Never by the
  * name, which another table may have taken since: so an older release's function, which goes by the
- * name, is answered here too.
+ * name, is answered here too. With the oid of the table, which the mark is to hold.
  */
 async function expiredEnd(
   tx: DbTx,
   by: Retention,
   name: string,
   detached: boolean,
-): Promise<string | undefined> {
+): Promise<{ readonly until: string; readonly parent: string } | null> {
   await setLocal(tx, { datestyle: 'ISO, YMD', timezone: 'UTC' });
-  const row = await tx.one<{ readonly until: string }>(sql`
-    select (${raw(RANGE_END)})::text as until from pg_class c
+  return tx.one<{ readonly until: string; readonly parent: string }>(sql`
+    select (${raw(RANGE_END)})::text as until, to_regclass(${identifier(by.table).text})::oid::text as parent from pg_class c
     left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = to_regclass(${identifier(by.table).text})
     where c.oid = to_regclass(${identifier(name).text})
     and case when ${detached} then not c.relispartition else h.inhrelid is not null end
     and ${raw(RANGE_END)} <= ${by.instant.toISOString()}::timestamptz at time zone 'UTC'
       - make_interval(secs => ${by.keepMs}::double precision / 1000)`);
-  return row?.until;
 }
 
 /**
@@ -149,8 +153,9 @@ async function retire(
       if (await gone(tx)) return false;
       await tx.execute(raw(`lock table only ${child} in share update exclusive mode`));
       const end = await expiredEnd(tx, by, name, false);
-      if (end === undefined) return false;
-      await tx.execute(raw(`comment on table ${child} is ${literal(retiringComment(end)).text}`));
+      if (end === null) return false;
+      const mark = literal(retiringComment(end.until, end.parent)).text;
+      await tx.execute(raw(`comment on table ${child} is ${mark}`));
       return true;
     });
     if (!marked) return false;
@@ -162,8 +167,13 @@ async function retire(
     if (await gone(tx)) return false;
     await tx.execute(raw(`lock table only ${child} in access exclusive mode`));
     const end = await expiredEnd(tx, by, name, true);
-    if (end === undefined) return false;
-    if (await holdsPast(tx, by, name, end)) throw partitionUsedAgain(by.table, name, end);
+    // No transaction can hold the name between the mark and a concurrent detach: so what this run
+    // detached is looked at here, and one that is not the marked one is said.
+    if (end === null && state !== 'detached') throw partitionSwapped(by.table, name);
+    if (end === null) return false;
+    if (await holdsPast(tx, by, name, end.until)) {
+      throw partitionUsedAgain(by.table, name, end.until);
+    }
     await tx.execute(raw(`drop table ${child}`));
     return true;
   });

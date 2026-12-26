@@ -11,6 +11,7 @@ import type { DbError } from './errors';
 import { generateMigration } from './generate';
 import { monthPartition } from './generate-partition-fixture';
 import { maintainPartitions } from './generate-partition-run';
+import type { SchemaDescription } from './introspect';
 import type { Migration } from './migrate';
 import { PARTITION_SIGNATURE, partitionSetupSql } from './partition-function';
 import { applyScript, run, securedEvents, serverNow } from './partition-security-fixture';
@@ -149,6 +150,10 @@ describe('partitionSetupIn', () => {
       'drop function ultimate_partitions(text);',
       'drop function if exists "ULTIMATE_PARTITIONS"(text, text, text, integer, bigint, timestamptz, timestamptz);',
       'drop function if exists ultimate_partitions(text, text, text, integer, bigint, timestamptz);',
+      // One in a schema of somebody's own: `down` would put that one back, and never ours.
+      `create function audit.${PARTITION_SIGNATURE} returns int as $$ $$;`,
+      `drop function audit.${PARTITION_SIGNATURE}, "Public".${PARTITION_SIGNATURE};`,
+      'drop function archive . ultimate_partitions;',
     ]) {
       expect(partitionSetupIn([{ up: first.up }, { up: other }])).toEqual(setup);
     }
@@ -158,6 +163,7 @@ describe('partitionSetupIn', () => {
     `drop function if exists ${PARTITION_SIGNATURE};`,
     'DROP\nFUNCTION public.ultimate_partitions CASCADE;',
     'drop routine other(int, text), ultimate_partitions(text, text, text, int4, int8, timestamp with time zone, timestamptz);',
+    `drop function if exists ultimate_partitions(text, text, text, integer, bigint, timestamptz), "public".${PARTITION_SIGNATURE};`,
   ])('dropped by a migration it is written again, and `down` drops it: %s', (up) => {
     const setup = partitionSetupIn([{ up: first.up }, { up }]);
     expect(setup).toEqual([]);
@@ -223,6 +229,37 @@ describe('partitionSetupIn', () => {
         ...(setup ?? []),
       ]);
     }
+  });
+
+  test('a partitioned table whose migrations hold no function at all gets one', () => {
+    const step = again(undefined);
+    expect(partitionSetupIn([step])).toEqual(partitionSetupIn([first]));
+    expect(step.up).not.toContain('create table "');
+    expect(step.down).toBe(`drop function if exists ${PARTITION_SIGNATURE};`);
+    // And an app without such a table never sees it.
+    const { partition: _, ...plain } = securedEvents;
+    const none = { entities: [plain], name: 'plain' };
+    const { snapshot } = generateMigration(none);
+    expect(generateMigration({ ...none, current: snapshot }).up).toBe('');
+  });
+
+  test('rolling the policy of such a table back says what stays closed, and how to open it', () => {
+    const setup = partitionSetupIn([first]);
+    const guard = (tenants: typeof TENANTS.tenants, current: SchemaDescription) =>
+      generateMigration({
+        entities: [securedEvents],
+        current,
+        name: 'guard',
+        rowSecurity: { enabled: true, tenants },
+      });
+    const open = { ...guard([], { tables: [] }).snapshot, partitionSetup: setup };
+    const { up, down } = guard(TENANTS.tenants, open);
+    expect(up).toContain('select "ultimate_partitions"(\'events\'');
+    expect(down).toContain(
+      '-- each partition of "events" stays closed to a statement that names it',
+    );
+    // One made in this very migration goes with its table.
+    expect(first.down).not.toContain('stays closed');
   });
 
   test('a function that a migration wrote without `or replace` comes back too', () => {
@@ -351,7 +388,18 @@ describe('an app that still has the older function', () => {
     expect(repaired.created).toEqual([last]);
 
     await assumeRole(client, MIGRATOR_ROLE);
+    const may = async (): Promise<unknown> =>
+      client.one(
+        raw(
+          `select has_function_privilege('stranger', '${PARTITION_SIGNATURE}', 'execute') as may`,
+        ),
+      );
+    await run(client, 'reset role', 'create role stranger');
+    await assumeRole(client, MIGRATOR_ROLE);
+    expect(await may()).toEqual({ may: false });
     await applyScript(client, step.down);
+    // That one runs as whoever calls it, and every role could.
+    expect(await may()).toEqual({ may: true });
     expect(sameSetup(partitionSetupIn([{ up: step.down }]) ?? [], await olderFunction())).toBe(
       true,
     );

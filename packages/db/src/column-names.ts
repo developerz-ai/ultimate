@@ -8,8 +8,11 @@ import { foldIdentifier, IDENTIFIER_CHAR, noiseAt, RESERVED_WORDS } from './sql-
 const NAMES_A_TYPE = /(?:::|\bas|\bcollate)$/i;
 /** After these it is a part of a date: `extract(year from at)`. */
 const NAMES_A_PART = /(?:\bextract\s*\(|\binterval\s*'[^']*'(?:\s*\w+\s+to)?)$/i;
-/** Before these it is a function's, a qualifier or an argument's. */
-const IS_ANOTHER = /^(?:[(.]|=>|:=)/;
+/**
+ * Before these it is a function's, a qualifier or an argument's. Before a literal it is that one's
+ * type (`date '2026-01-01'`) or how it is read (`E'a'`): no operand follows another.
+ */
+const IS_ANOTHER = /^(?:[(.'$]|=>|:=)/;
 
 /**
  * `code` without the qualifier it ends in: `at::pg_catalog.` is `at::`. A walk and no pattern, which

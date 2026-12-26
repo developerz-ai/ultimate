@@ -134,6 +134,42 @@ describe('unit · the answer a migration`s name gives', () => {
     expect(both.up).toContain('alter table "notes" drop column "title"');
   });
 
+  test('a column that another table retires, or drops after it was, is not the one that is asked for', () => {
+    const notes = (more: Partial<EntityDescriptionLike>, ...columns: readonly string[]) =>
+      tableOf(
+        'notes',
+        columns.map((name) => textColumn(name)),
+        more,
+      );
+    const before = [posts('title'), notes({}, 'title')];
+    const stays = [posts('title'), notes({ retired: ['title'] })];
+    const retired = gen({ before, after: stays, name: 'retire title' }).snapshot;
+    for (const [current, last] of [
+      [snapshotOf(before), notes({ retired: ['title'] })],
+      [retired, notes({ retired: ['title'] })],
+      [retired, notes({})],
+    ] as const) {
+      const again = (name: string, more: Partial<Asked> = {}) =>
+        generateMigration({ entities: [posts('headline'), last], current, now: AT, name, ...more });
+      const both = { rollingUnsafe: true, allowDestructive: true };
+      for (const name of ['x', 'rename posts.title to headline', RENAME]) {
+        let fix = '';
+        try {
+          again(name);
+        } catch (error) {
+          fix = error instanceof UltimateError ? error.fix : String(error);
+        }
+        const [run] = printedRuns(fix);
+        expect(run?.name).toBe(RENAME);
+        const { up } = again(run?.name ?? '', both);
+        expect(up).toContain('alter table "posts" rename column "title" to "headline";');
+        expect(up).not.toContain('"notes" rename');
+      }
+      // Named with its table, it is the one that is asked for.
+      expect(() => again('rename notes.title to headline', both)).toThrow('"notes"."title"');
+    }
+  });
+
   test('two new names for one column are refused, not the second one forgotten', () => {
     const before = [posts('title', 'note')];
     const after = [posts('headline', 'summary')];
@@ -144,16 +180,49 @@ describe('unit · the answer a migration`s name gives', () => {
     ]) {
       const error = refused({ before, after, name: `${name}, drop note`, ...both });
       expect(error.cause).toContain('"posts"."title" to "headline" and to "summary"');
-      expect(printedRuns(error.fix).map((each) => each.name)).toEqual([
-        'rename title to headline',
-        'rename title to summary',
+      const runs = printedRuns(error.fix);
+      expect(runs.map((each) => each.name)).toEqual([
+        'rename title to headline, drop note',
+        'rename title to summary, drop note',
       ]);
+      // Neither asks again about the column that was answered for.
+      for (const run of runs) gen({ before, after, ...run, allowDestructive: true });
     }
+    // Nor is what the name says after the slip forgotten.
+    const late = refused({
+      before: [posts('title', 'body')],
+      after: [posts('headline', 'summary', 'content')],
+      name: 'rename title to headline, title to summary, body to content',
+      ...both,
+    });
+    expect(printedRuns(late.fix)[0]?.name).toBe('rename body to content, title to headline');
     // The same answer twice is one answer.
     const twice = 'rename title to headline, posts.title to headline, drop note';
     expect(gen({ before, after, name: twice, ...both }).up).toContain(
       'rename column "title" to "headline"',
     );
+  });
+
+  test('one column renamed and dropped by the same name is refused, whichever was meant', () => {
+    const before = [posts('title')];
+    const after = [posts('headline')];
+    const both = { rollingUnsafe: true, allowDestructive: true };
+    for (const name of [`${RENAME}, drop title`, 'drop posts.title, rename title to headline']) {
+      const error = refused({ before, after, name, ...both });
+      expect(error.cause).toContain('"posts"."title" to "headline" and to drop it');
+      const [kept, dropped] = printedRuns(error.fix);
+      expect(kept).toEqual({ name: RENAME, rollingUnsafe: true });
+      expect(gen({ before, after, ...kept, name: kept?.name ?? '' }).up).toContain('rename column');
+      expect(dropped?.name).toBe('drop title');
+    }
+    // Of two tables, `drop title` is the other one's.
+    const { up } = gen({
+      before: [...before, tableOf('notes', [textColumn('title')])],
+      after: [...after, tableOf('notes')],
+      name: 'rename posts.title to headline, drop title',
+      ...both,
+    });
+    expect(up).toContain('alter table "notes" drop column "title"');
   });
 
   test('a slip in the old name is told, never taken for consent to drop the column it meant', () => {

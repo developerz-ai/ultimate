@@ -419,7 +419,10 @@ describe.skipIf(!hasPostgres)('live · postgres · the partition function and it
     });
 
     test('is neither marked nor dropped by the owner`s run, nor by the one after it', async () => {
-      const { name } = await swapWhile(() => maintainPartitions(migrator, securedEvents, now));
+      const { outcome, name } = await swapWhile(() =>
+        maintainPartitions(migrator, securedEvents, now),
+      );
+      expect(outcome).toEqual({ created: [], dropped: [] });
       expect(await kept(name)).toEqual([{ kept: 'mine', comment: null }]);
       expect((await maintainPartitions(migrator, securedEvents, now)).dropped).toEqual([]);
       expect(await kept(name)).toEqual([{ kept: 'mine', comment: null }]);

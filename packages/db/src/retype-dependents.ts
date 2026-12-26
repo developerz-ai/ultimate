@@ -46,7 +46,10 @@ export function referencesColumn(expression: string, column: string): boolean {
     if (noise !== null) {
       if (
         noise.kind === 'identifier' &&
-        expression.slice(at + 1, noise.end - 1).toLowerCase() === wanted
+        expression
+          .slice(at + 1, noise.end - 1)
+          .replaceAll('""', '"')
+          .toLowerCase() === wanted
       ) {
         return true;
       }

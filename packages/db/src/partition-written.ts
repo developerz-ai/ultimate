@@ -55,29 +55,34 @@ const TODAYS = typesIn(PARTITION_SIGNATURE);
 const OURS: ReadonlySet<string> = new Set([TODAYS, typesIn(PARTITION_FUNCTION_RETIRED_SQL)]);
 
 const VERB = /^(create|drop)\s+(?:or\s+replace\s+)?(?:function|routine)\s+(?:if\s+exists\s+)?/i;
-const NAMED = /^\s*(?:(?:"[^"]+"|[\w$]+)\s*\.\s*)?("[^"]+"|[\w$]+)\s*(\()?/;
+const NAMED = /^\s*(?:("[^"]+"|[\w$]+)\s*\.\s*)?("[^"]+"|[\w$]+)\s*(\()?/;
+
+/** An unquoted name folds to lower case, as in Postgres, and a quoted one is kept. */
+const folded = (name: string): string =>
+  name.startsWith('"') ? name.slice(1, -1) : name.toLowerCase();
+
+interface Touch {
+  readonly creates: boolean;
+  /** `null`: a `drop` that names no list, so whichever there is. */
+  readonly argTypes: string | null;
+}
 
 /**
- * Which of ours a statement creates or drops, by its argument types: `null` is a `drop` that names
- * no list, so whichever there is. `undefined`: neither. An unquoted name folds to lower case, as in
- * Postgres, and a quoted one is kept.
+ * Each of ours a statement creates or drops, by its argument types: one `drop` may name both. The
+ * generator names no schema, and `public` is the one that then means; in any other it is somebody's own.
  */
-function touchesOurs(
-  statement: string,
-): { readonly creates: boolean; readonly argTypes: string | null } | undefined {
+function touchedBy(statement: string): readonly Touch[] {
   const verb = VERB.exec(statement);
-  if (verb === null) return undefined;
+  if (verb === null) return [];
   const creates = verb[1]?.toLowerCase() === 'create';
   const rest = statement.slice(verb[0].length);
-  for (const item of creates ? [rest] : listed(rest)) {
-    const [opening = '', named = '', open] = NAMED.exec(item) ?? [];
-    const name = named.startsWith('"') ? named.slice(1, -1) : named.toLowerCase();
-    if (name !== PARTITION_FUNCTION) continue;
-    if (open === undefined) return { creates, argTypes: null };
+  return (creates ? [rest] : listed(rest)).flatMap((item): readonly Touch[] => {
+    const [opening = '', schema = 'public', name = '', open] = NAMED.exec(item) ?? [];
+    if (folded(schema) !== 'public' || folded(name) !== PARTITION_FUNCTION) return [];
+    if (open === undefined) return creates ? [] : [{ creates, argTypes: null }];
     const argTypes = typesOf(item.slice(opening.length));
-    if (OURS.has(argTypes)) return { creates, argTypes };
-  }
-  return undefined;
+    return OURS.has(argTypes) ? [{ creates, argTypes }] : [];
+  });
 }
 
 /** The generated block and no other `do`: one that only calls the function is somebody's own. */
@@ -97,14 +102,15 @@ export function partitionSetupIn(
   for (const { up } of migrations) {
     if (!up.toLowerCase().includes(PARTITION_FUNCTION)) continue;
     for (const statement of statementsOf(up).map(bare)) {
-      const ours = touchesOurs(statement);
-      if (ours?.creates === true && ours.argTypes !== null) {
-        held = { argTypes: ours.argTypes, setup: [`${statement};`] };
-      } else if (ours !== undefined && held !== undefined) {
-        if (ours.argTypes !== null && ours.argTypes !== held.argTypes) continue;
-        held = undefined;
-        dropped = true;
-      } else if (held !== undefined && locksIt(statement)) {
+      for (const { creates, argTypes } of touchedBy(statement)) {
+        if (creates && argTypes !== null) {
+          held = { argTypes, setup: [`${statement};`] };
+        } else if (held !== undefined && (argTypes === null || argTypes === held.argTypes)) {
+          held = undefined;
+          dropped = true;
+        }
+      }
+      if (held !== undefined && locksIt(statement)) {
         held = { ...held, setup: [...held.setup, `${statement};`] };
       }
     }
@@ -114,7 +120,7 @@ export function partitionSetupIn(
 
 /** Whether `written` has today's argument list, so `create or replace` puts it back in place. */
 export const sameArguments = (written: readonly string[]): boolean =>
-  touchesOurs(written[0] ?? '')?.argTypes === TODAYS;
+  touchedBy(written[0] ?? '')[0]?.argTypes === TODAYS;
 
 /** Compared whole: one word more is another function. */
 export const sameSetup = (written: readonly string[], wanted: readonly string[]): boolean =>

@@ -15,7 +15,10 @@ const gen = (partitioned: boolean, current?: ReturnType<typeof generateMigration
     entities: [partitionedEvents('events', partitioned ? undefined : null)],
     name: 'events',
     now: NOW,
-    ...(current === undefined ? {} : { current: current.snapshot }),
+    // As `declaredSchema` hands it over: the function's text is the migrations', and no snapshot's.
+    ...(current === undefined
+      ? {}
+      : { current: { ...current.snapshot, partitionSetup: partitionSetupIn([current]) } }),
   });
 
 describe('generateMigration · entity({ partitionBy })', () => {

@@ -106,7 +106,7 @@ const registrations = (
  * `X_MIGRATION_PARTITION_CHANGE`. A table the snapshot records partitioned and the entity no
  * longer declares is refused here: no statement turns it back.
  *
- * The function is written again whenever the migrations hold another text than today's: a release
+ * The function is written again whenever the migrations hold another text than today's, or none: a release
  * that changed it, a partitioned entity added or dropped, a changed `ahead` or `retain`. `down`
  * puts the earlier one back, so rolled-back code does not run under a shorter retention, or drops
  * the function with its grants where no migration before this one wrote any.
@@ -134,13 +134,20 @@ export function partitionPlan(
       throw partitionRewidened(entity.name, entity.table, was, now);
     }
     if (recorded?.partitioned !== true || guarded.has(entity.table)) calls.push(call);
+    if (recorded?.partitioned === true && guarded.has(entity.table)) {
+      // Which of them somebody had closed before is nowhere recorded, and closed is the safe guess:
+      // a read through the table asks no partition's own rule.
+      plan.down.push(
+        `-- each partition of ${identifier(entity.table).text} stays closed to a statement that names it. To open one: alter table <partition> no force row level security, disable row level security`,
+      );
+    }
   }
   const registered = registrations(entities);
   const written = current.partitionSetup;
-  // Dropped by a migration, and with nothing left to maintain it stays so.
-  const setup =
-    registered.length + (written?.length ?? 1) === 0 ? [] : partitionSetupSql(registered);
-  const outdated = written !== undefined && !sameSetup(written, setup);
+  // None, dropped by a migration or never written: with no table to maintain it stays so.
+  const none = registered.length === 0 && (written ?? []).length === 0;
+  const setup = none ? [] : partitionSetupSql(registered);
+  const outdated = !sameSetup(written ?? [], setup);
   if (calls.length === 0 && !outdated) return;
   plan.up.push(PARTITION_FUNCTION_RETIRED_SQL, ...setup, ...calls);
   // `down` is reversed whole, so the earlier function goes in last statement first. In place, so what
@@ -151,6 +158,10 @@ export function partitionPlan(
     const back = written.map((each) =>
       each.replace(/^create\s+function/i, 'create or replace function'),
     );
+    // One without the lockdown ran as its caller, so any role could call it, and this one's took that.
+    if (written.length === 1 && sameArguments(written)) {
+      back.push(`grant execute on function ${PARTITION_SIGNATURE} to public;`);
+    }
     plan.down.push(...back.reverse());
   }
   if (written === undefined || (outdated && !sameArguments(written))) {

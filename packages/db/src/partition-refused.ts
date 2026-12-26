@@ -89,6 +89,15 @@ export const partitionUsedAgain = (table: string, name: string, end: string): Db
     meta: { table, partition: name },
   });
 
+/** What a detach reached by its name, and is not the partition that was marked a moment before. */
+export const partitionSwapped = (table: string, name: string): DbError =>
+  new DbError({
+    code: 'X_MIGRATION_PARTITION_CHANGE',
+    cause: `"${name}" was marked to be dropped as a partition of "${table}", and what the detach then found under that name has no such mark: somebody put another table there or took the mark off, so it is kept, detached, and its range has no partition`,
+    fix: `${psqlCommand(`\\d ${identifier(name).text}`)}   # its CHECK is the range it had: as its owner, attach it to "${renderFixShellArg(table, '<the table>')}" for that again`,
+    meta: { table, partition: name },
+  });
+
 /** The function's own refusal of the same, to the table's owner: from a run, or from a migration. */
 export function partitionsOpenIn(error: unknown): DbError | undefined {
   if (!(error instanceof DbError)) return undefined;

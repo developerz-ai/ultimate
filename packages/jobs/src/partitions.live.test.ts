@@ -11,7 +11,7 @@ import {
   sweepProbeDatabases,
   userActor,
 } from '@ultimat3/core';
-import type { PostgresClient } from '@ultimat3/db';
+import type { PostgresClient, ReservableClient } from '@ultimat3/db';
 import {
   dbExecutor,
   generateMigration,
@@ -166,8 +166,32 @@ describe.skipIf(!hasPostgres)('live · postgres · partitions()', () => {
     });
   });
 
-  // Each does what the other may just have done, so about every second pair has one that fails: a
-  // partition gone or half detached under it. Its next attempt finds the rest, or nothing left.
+  /** The pool, but the first detach is sent once both runs have come to it: one, and then the other. */
+  const meetingAtTheDetach = (): ReservableClient => {
+    const [both, done] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    let asked = 0;
+    return {
+      query: (fragment) => client.query(fragment),
+      one: (fragment) => client.one(fragment),
+      reserve: () => client.reserve(),
+      execute: async (fragment) => {
+        if (!/ detach partition .* concurrently$/.test(fragment.text)) {
+          return client.execute(fragment);
+        }
+        asked += 1;
+        if (asked === 1) {
+          await both.promise;
+          return client.execute(fragment).finally(done.resolve);
+        }
+        both.resolve();
+        await done.promise;
+        return client.execute(fragment);
+      },
+    };
+  };
+
+  // Each has judged and marked one partition, and one of them finds it gone: its next attempt does the
+  // rest, or finds nothing left.
   test('two runs that overlap both complete, the one that lost a partition by its retry', async () => {
     const clock = frozenClock(new Date(monthStart(2).getTime() + 14 * DAY_MS));
     const retry = { attempts: 5, backoff: 'fixed', delay: 1_000, jitter: 'none' } as const;
@@ -208,16 +232,18 @@ describe.skipIf(!hasPostgres)('live · postgres · partitions()', () => {
     );
     const [described] = partitionedEntities();
     if (described === undefined) return expect.unreachable('pl_events is declared above');
-    for (let round = 0; refused.length === 0; round += 1) {
-      if (round === 40) expect.unreachable('forty pairs and none of them met');
-      await maintainPartitions(client, described, clock.now(), { from: monthStart(-2) });
+    await maintainPartitions(client, described, clock.now(), { from: monthStart(-2) });
+    setDbClient(meetingAtTheDetach());
+    try {
       await Promise.all(pair.map(untilCompleted));
-      expect(await children()).toEqual([
-        suffix(monthStart(1)),
-        suffix(monthStart(2)),
-        suffix(monthStart(3)),
-      ]);
+    } finally {
+      setDbClient(client);
     }
-    expect(refused[0]).toMatch(/pl_events_p\d{8}/);
+    expect(await children()).toEqual([
+      suffix(monthStart(1)),
+      suffix(monthStart(2)),
+      suffix(monthStart(3)),
+    ]);
+    expect(refused).toEqual([expect.stringMatching(/pl_events_p\d{8}/)]);
   }, 60_000);
 });

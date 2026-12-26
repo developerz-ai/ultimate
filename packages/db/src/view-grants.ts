@@ -55,7 +55,9 @@ end $grants$;`;
  * Whose each view is, what is set on it, and every right on it and on its columns: whose, and whether it may be handed
  * on. A `grant` waits for no lock on a relation, so a revoke that changes nothing comes first: one
  * of another session then waits for this transaction and fails, where it would have been given to a
- * view that is dropped a moment later. It also writes out the owner's default rights, which the catalog
+ * view that is dropped a moment later. One on a column writes that column's row alone, and a revoke
+ * that changes nothing does not: so the owner is given a right on each that nobody uses, and it is
+ * taken back. The first also writes out the owner's default rights, which the catalog
  * holds as a NULL that `aclexplode` reads as none. A right that somebody but the owner handed on ends the
  * migration: only that role can give it again. As the owner's it would stay when what it hangs on is
  * revoked. `materializing` are those of them that come back as materialized ones.
@@ -66,8 +68,12 @@ export const keepViewGrantsSql = (
 ): string =>
   block(
     views,
-    `held record; given record; kept jsonb := set_config('${KEPT}', '{}', false);`,
+    `held record; given record; parts text; kept jsonb := set_config('${KEPT}', '{}', false);`,
     `${readsAsItsReader(materializing)}    execute format('revoke grant option for select on table %s from public', held.oid::regclass);
+    select format('references (%s) on table %s', string_agg(quote_ident(t.attname), ', '), held.oid::regclass) into parts
+      from pg_attribute t where t.attrelid = held.oid and t.attnum > 0 and not t.attisdropped;
+    execute format('grant %s to %I', parts, pg_get_userbyid(held.owner));
+    execute format('revoke %s from %I', parts, pg_get_userbyid(held.owner));
     for given in select a.privilege_type as may, quote_ident(pg_get_userbyid(a.grantor)) as giver, ${who('a.grantee')}
       from (select c.relacl as acl from pg_class c where c.oid = held.oid
         union all select t.attacl from pg_attribute t where t.attrelid = held.oid and not t.attisdropped) l, aclexplode(l.acl) a
@@ -88,11 +94,11 @@ const who = (grantee: string): string =>
   `case when ${grantee} = 0 then 'public' else quote_ident(pg_get_userbyid(${grantee})) end as who`;
 
 /**
- * The view as it is now, with what was set on the old one before anybody may read it: without its
- * `security_invoker` a reader would have the owner's rights. One that has become the other kind gets
- * what that kind has. Then it is given back to its owner: it
- * reads with that role's rights, and a migrator's would pass every policy. A materialized one was filled with the migrator's, so it is
- * filled again: a refresh runs as the owner. Then the same rights, and no other: what the schema's
+ * The view as it is now, with what was set on the old one: the `security_invoker` it was made with
+ * goes unless the old one had it. One that has become the other kind gets what that kind has. Then it
+ * is given back to its owner: it reads with that role's rights, and a migrator's would pass every
+ * policy. A materialized one is empty till here (`showingNothing`, `generate-view.ts`) and is filled
+ * now: a refresh runs as the owner. Then the same rights, and no other: what the schema's
  * default privileges gave the new one goes first, since a right taken from the old one by hand must
  * not come back. A view that was not there before keeps its defaults. A grant on a column the new one
  * does not have ends the migration: only a person knows whether another column took its place.
@@ -106,6 +112,9 @@ export const giveViewGrantsSql = (views: readonly string[]): string =>
         using errcode = '25000', hint = 'run the whole script in one session, as x db migrate does';
     end if;
     continue when kept -> held.name is null;
+    if held.kind = 'v' then
+      execute format('alter view %s reset (security_invoker)', held.oid::regclass);
+    end if;
     for given in select format('%I = %L', split_part(o, '=', 1), substr(o, strpos(o, '=') + 1)) as option
       from jsonb_array_elements_text(nullif(kept -> held.name -> 'options', 'null')) o
       where (split_part(o, '=', 1) in ${OF_A_VIEW}) = (held.kind = 'v') loop
@@ -113,9 +122,9 @@ export const giveViewGrantsSql = (views: readonly string[]): string =>
     end loop;
     if held.owner::bigint <> (kept -> held.name ->> 'owner')::bigint then
       execute format('alter table %s owner to %I', held.oid::regclass, pg_get_userbyid((kept -> held.name ->> 'owner')::oid));
-      if held.kind = 'm' then
-        execute format('refresh materialized view %s', held.oid::regclass);
-      end if;
+    end if;
+    if held.kind = 'm' then
+      execute format('refresh materialized view %s', held.oid::regclass);
     end if;
     for given in select distinct ${who('a.grantee')}
       from pg_class c, aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a where c.oid = held.oid loop

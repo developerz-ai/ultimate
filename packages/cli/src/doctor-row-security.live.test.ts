@@ -194,6 +194,21 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
       expect(none).toEqual([]);
       expect(beside?.cause).toContain('schema "aside"');
       expect(away?.fix).toContain('revoke create on schema "A""way" from public');
+      // Nor does the role need it for what it made there to be named.
+      await server.execute(raw(`create type "A""way".mood as enum ('a')`));
+      await server.execute(raw(`alter type "A""way".mood owner to ${ROLE}`));
+      expect((await warned()).at(-1)?.cause).toContain('owns type "A""way".mood');
+      await server.execute(raw('drop type "A""way".mood'));
+      // A schema of its own, which nobody granted anything on: no revoke would end that.
+      await server.execute(raw('revoke create on schema "A""way" from public'));
+      await server.execute(raw(`alter schema "A""way" owner to ${ROLE}`));
+      await server.execute(raw(`update pg_namespace set nspacl = null where nspname = 'A"way'`));
+      const [owned] = await warned();
+      expect(owned?.cause).toContain(`the serving role "${ROLE}" owns schema "A\\"way"`);
+      expect(owned?.fix).toStartWith(
+        `psql "$DATABASE_URL" -c 'alter schema "A""way" owner to ${migrator}'   # `,
+      );
+      await server.execute(raw(`alter schema "A""way" owner to ${migrator}`));
       await server.execute(raw(`alter role ${migrator} in database ${name} reset all`));
       expect(await warned()).toHaveLength(1);
       // In the migrator's own role: its right to create is not the one to take back.

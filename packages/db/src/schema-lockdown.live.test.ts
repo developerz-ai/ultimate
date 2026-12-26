@@ -403,33 +403,6 @@ describe.skipIf(!hasPostgres)('live · postgres · who may create where the migr
     await upgrade(next);
   });
 
-  test('a role that may insert into some columns alone serves as well, for the migration and the doctor', async () => {
-    await ownSchema();
-    const { tool, serving } = database;
-    await run(
-      database.as(tool),
-      `create function matches(a char, b char) returns boolean language sql as 'select true'`,
-    );
-    await run(migrator, `grant insert (id, at, kind, org_id) on events to ${tool}`);
-    const refusal = {
-      code: 'X_DB_ROW_SECURITY_BYPASSED',
-      cause: expect.stringContaining(`"${tool}" owns function public.matches(character,character)`),
-    };
-    const next = generate([...base, ledger], recorded);
-    await expect(upgrade(next)).rejects.toMatchObject(refusal);
-    // As a login that is in the role asks.
-    await run(server, `grant ${tool} to ${serving}`);
-    await expect(assertServingRoleOwnsNothing(app)).rejects.toMatchObject(refusal);
-    // No more than a column to read, and it is a role like any other.
-    await run(
-      migrator,
-      `revoke insert (id, at, kind, org_id) on events from ${tool}`,
-      `grant select (id) on events to ${tool}`,
-    );
-    await assertServingRoleOwnsNothing(app);
-    await upgrade(next);
-  });
-
   test('a table and a function of another tool`s role do not stop it', async () => {
     await ownSchema();
     const tool = database.as(database.tool);

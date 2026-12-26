@@ -90,6 +90,22 @@ function keepColumns(renamed: readonly RenamedColumn[]): string {
   return `${first}${rest.map((line) => `, ${line.replace('   # add it', '')}`).join('')}`;
 }
 
+/** Kept one release more by `retired`, or dropped after it was: nobody asks what became of it. */
+const isRetired = (entity: EntityDescriptionLike, column: ColumnDescription): boolean =>
+  column.retired === true || entity.retired?.includes(column.name) === true;
+
+/** Every column that leaves its table and was never retired: what an answer is asked for. */
+const lostColumns = (
+  entities: readonly EntityDescriptionLike[],
+  current: SchemaDescription,
+): readonly { readonly entity: EntityDescriptionLike; readonly from: string }[] =>
+  entities.flatMap((entity) => {
+    const declared = new Set(entity.columns.map((column) => column.column));
+    return (findTable(current, entity.table)?.columns ?? [])
+      .filter((column) => !declared.has(column.name) && !isRetired(entity, column))
+      .map(({ name }) => ({ entity, from: name }));
+  });
+
 /** Whether an answer's `asked` is this table's column. */
 const isNamed = (asked: string, table: string, column: string): boolean =>
   asked === column || asked === `${table}.${column}`;
@@ -201,12 +217,14 @@ function obstacle(
   held: ColumnDescription,
   to: string,
   arriving: readonly ColumnDescriptionLike[],
-  rest: readonly Fate[],
+  said: readonly Fate[],
 ): DbError | undefined {
   const asked = `the name asks to rename "${entity.table}"."${held.name}" to ${quoted(to)}, and `;
   const table = entityCall(entity.name);
   const [old, wanted] = [shown(held.name), shown(to)];
-  const others = shownFates(rest);
+  const others = shownFates(
+    said.filter((each) => each.entity !== entity || each.from !== held.name),
+  );
   const answer = (next: string | null): string =>
     answerName([...others, { entity, from: old, to: next }]);
   const name = migrationNameArg(answer(wanted));
@@ -238,14 +256,30 @@ function obstacle(
 function twoNames(
   { entity, from, to }: RenamedColumn,
   other: string,
-  rest: readonly Fate[],
+  said: readonly Fate[],
 ): DbError {
-  const others = shownFates(rest.filter((each) => each.entity !== entity || each.from !== from));
+  const others = shownFates(said.filter((each) => each.entity !== entity || each.from !== from));
   const name = (next: string): string =>
     answerName([...others, { entity, from: shown(from), to: shown(next) }]);
   return migrationIrreversible(
     `the name asks to rename "${entity.table}"."${from}" to ${quoted(to)} and to ${quoted(other)}, and one column has the values`,
     `x db gen ${migrationNameArg(name(to))} --rolling-unsafe — or, for the other: x db gen ${migrationNameArg(name(other))} --rolling-unsafe`,
+  );
+}
+
+/** One column asked to be renamed and dropped: a loss that the same name says is none. */
+function renamedAndDropped(
+  { entity, from, to }: Fate,
+  said: readonly Fate[],
+  rollingUnsafe: boolean,
+): DbError {
+  const others = shownFates(said.filter((each) => each.entity !== entity || each.from !== from));
+  const name = (next: string | null): string =>
+    answerName([...others, { entity, from: shown(from), to: next }]);
+  const line = `x db gen ${migrationNameArg(name(shown(to ?? '')))} --rolling-unsafe — or, to lose its values: x db gen ${migrationNameArg(name(null))}`;
+  return migrationIrreversible(
+    `the name asks to rename "${entity.table}"."${from}" to ${quoted(to ?? '')} and to drop it`,
+    rollingUnsafe ? `${line} --rolling-unsafe` : line,
   );
 }
 
@@ -299,8 +333,11 @@ export function renameInstead(
   );
   const to = others.length === 0 ? shown(only) : '<column>';
   const name = answerName([...shownFates(rest), { entity, from: shown(column.name), to }]);
-  const flag = rollingUnsafe === true ? ' --rolling-unsafe' : '';
-  return `x db gen ${migrationNameArg(name)}${flag}   # if it was renamed: every value stays — dropped: `;
+  const when =
+    rollingUnsafe === true
+      ? 'if it was renamed: every value stays'
+      : `if it was renamed, and one instance stops before the next starts: every value stays; for a rolling deploy .column('${shown(column.name)}') on the new property, and no migration`;
+  return `x db gen ${migrationNameArg(name)} --rolling-unsafe   # ${when} — dropped: `;
 }
 
 /**
@@ -319,6 +356,21 @@ export function renamedColumns(
   const lost: Fate[] = [];
   const open: OpenQuestion[] = [];
   const met = new Set<string>();
+  const losses = lostColumns(entities, current);
+  const isLost = (asked: string): boolean =>
+    losses.some(({ entity, from }) => isNamed(asked, entity.table, from));
+  // All that the name answers, ahead of the first refusal: a line that left one out would be asked it.
+  const said = losses.flatMap(({ entity, from }): Fate[] => {
+    const named = (asked: string): boolean => isNamed(asked, entity.table, from);
+    const to = renames.find((each) => named(each.from))?.to;
+    return to === undefined && ![...drops].some(named) ? [] : [{ entity, from, to: to ?? null }];
+  });
+  for (const asked of drops) {
+    const meant = said.filter((each) => isNamed(asked, each.entity.table, each.from));
+    // Where a table is left that only the drop speaks of, it is that one's.
+    const [first] = meant.every(({ to }) => to !== null) ? meant : [];
+    if (first !== undefined) throw renamedAndDropped(first, said, consent.rollingUnsafe === true);
+  }
   for (const entity of entities) {
     const live = findTable(current, entity.table);
     if (live === undefined) continue;
@@ -329,24 +381,29 @@ export function renamedColumns(
     );
     let arriving = entity.columns.filter((column) => !recorded.has(column.column));
     for (const { from: asked, to } of renames) {
-      const held = [...leaving.values()].find(({ name }) => isNamed(asked, entity.table, name));
+      // A retired column is meant only where no other table loses one of that name.
+      const held = [...leaving.values()].find(
+        (column) =>
+          isNamed(asked, entity.table, column.name) &&
+          !(isRetired(entity, column) && isLost(asked)),
+      );
       if (held === undefined) {
         const before = answered.find(
           (each) => each.entity === entity && isNamed(asked, entity.table, each.from),
         );
         if (before === undefined) continue;
-        if (before.to !== to) throw twoNames(before, to, [...answered, ...dropped]);
+        if (before.to !== to) throw twoNames(before, to, said);
       }
       met.add(asked);
       if (held === undefined) continue;
-      const refused = obstacle(entity, held, to, arriving, [...answered, ...dropped]);
+      const refused = obstacle(entity, held, to, arriving, said);
       if (refused !== undefined) throw refused;
       leaving.delete(held.name);
       arriving = arriving.filter((column) => column.column !== to);
       answered.push({ entity, from: held.name, to });
     }
     for (const column of leaving.values()) {
-      if (column.retired === true || entity.retired?.includes(column.name) === true) continue;
+      if (isRetired(entity, column)) continue;
       const fate: Fate = { entity, from: column.name, to: null };
       if ([...drops].some((asked) => isNamed(asked, entity.table, column.name))) {
         dropped.push(fate);

@@ -10,7 +10,7 @@ import { setLocal } from './local-settings';
 import { SCHEMA_LOCKDOWN, servesSql } from './row-security';
 import { servingRoleOwns } from './row-security-role';
 import { APP_ROLE } from './row-security-roles';
-import { raw } from './sql';
+import { raw, sql } from './sql';
 import { SQLSTATE } from './sqlstate';
 import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
@@ -47,7 +47,11 @@ const openTransactionsSql = (homes: string): string => `
     where a.privilege_type = 'CREATE' and (a.grantee = 0 or g.rolname = '${APP_ROLE}')))
   order by l.pid`;
 
-/** Each transaction of a serving role that was open when this began, over; or `55P03`, naming them. */
+/**
+ * Each transaction of a serving role that was open when this began, over; or `55P03`, naming them.
+ * Listed once the revoke is committed and not before it: one that began in between has the right as
+ * well, and to wait for one that began just after costs that one's time.
+ */
 async function awaitOpenOnes(session: DbClient, step: ClosedSchemaStep): Promise<void> {
   const started = performance.now();
   await withTransaction(
@@ -69,7 +73,7 @@ async function awaitOpenOnes(session: DbClient, step: ClosedSchemaStep): Promise
         }
         await Bun.sleep(POLL_MS);
         const held = await tx.query<{ readonly at: string }>(
-          raw(`select virtualtransaction as at from pg_locks where locktype = 'virtualxid'`),
+          sql`select virtualtransaction as at from pg_locks where locktype = 'virtualxid' and virtualtransaction = any(${open.map(({ at }) => at)}::text[])`,
         );
         const still = new Set(held.map(({ at }) => at));
         open = open.filter(({ at }) => still.has(at));

@@ -106,6 +106,16 @@ ALTER TABLE likes REPLICA IDENTITY FULL;
     ).toHaveLength(9);
   });
 
+  test('a constraint renamed on its own is reported: a regenerated key has its generated name', () => {
+    const rename = 'ALTER TABLE "notes" RENAME CONSTRAINT "notes_pkey" TO "custom_pk"';
+    const beside = 'alter table "posts" rename column "title" to "headline"';
+    expect(ungeneratableStatements(`${beside};\n${rename};`)).toEqual([rename]);
+    // With a column of its own table it is `column-rename.ts`'s.
+    const own = 'alter table "notes" rename constraint "notes_title_check" to "notes_name_check"';
+    const column = 'alter table "notes" rename column "title" to "name"';
+    expect(ungeneratableStatements(`${column};\n${own};`)).toEqual([]);
+  });
+
   test('a statement split across lines is judged whole and reported on one line', () => {
     // `create table` is generatable, so its absence from the report above is the assertion: a
     // classifier reading line by line calls the `CONSTRAINT …` line an unknown verb.

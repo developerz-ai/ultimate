@@ -1,0 +1,141 @@
+// Whose objects stop a migration that locks the schema down, and that `x doctor`, which asks as the
+// serving role, comes to the same: a grant on some columns, a role the login is in, a schema of its
+// path that it may only create in. On Postgres. Skips unless `TEST_DATABASE_URL`.
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import type { DbClient } from './client';
+import type { EntityDescriptionLike } from './entity-shape';
+import { type GeneratedMigration, generateMigration } from './generate';
+import type { SchemaDescription } from './introspect';
+import { migrate } from './migrate';
+import { openPartitionDatabase, type PartitionDatabase } from './partition-live-fixture';
+import { run, securedEvents, securedMetrics } from './partition-security-fixture';
+import { assertServingRoleOwnsNothing } from './row-security-role';
+
+const url = Bun.env['TEST_DATABASE_URL'];
+const hasPostgres = typeof url === 'string' && url.length > 0;
+
+const base = [securedEvents, securedMetrics];
+const generate = (
+  entities: readonly EntityDescriptionLike[],
+  current: SchemaDescription,
+): GeneratedMigration =>
+  generateMigration({
+    entities,
+    current,
+    name: 'next',
+    rowSecurity: { enabled: true, tenants: [{ table: 'events', column: 'org_id' }] },
+  });
+/** What the fixture's own migration left: the policy on `events`, and no lockdown of the schema. */
+const recorded = generate(base, { tables: [] }).snapshot;
+const notes: EntityDescriptionLike = {
+  ...securedMetrics,
+  name: 'labels',
+  table: 'labels',
+  partition: undefined,
+};
+const next = generate([...base, notes], recorded);
+const MATCHES = `create function matches(a char, b char) returns boolean language sql as 'select true'`;
+
+describe.skipIf(!hasPostgres)('live · postgres · whose objects stop the lockdown', () => {
+  let database: PartitionDatabase;
+  let migrator: DbClient;
+  let app: DbClient;
+  let server: DbClient;
+
+  // A server upgraded from Postgres 14: every role may create in `public`.
+  beforeEach(async () => {
+    database = await openPartitionDatabase(url ?? '');
+    ({ migrator, app, server } = database);
+    await run(
+      server,
+      'grant create on schema public to public',
+      `alter schema public owner to ${database.owner}`,
+    );
+  });
+  afterEach(() => database?.close());
+
+  const upgrade = async (): Promise<void> => {
+    const migrations = [next, ...(next.followUp === undefined ? [] : [next.followUp])];
+    await migrate({ migrations, client: migrator, appVersion: 'test' });
+  };
+  const bothRefuse = async (what: string): Promise<void> => {
+    const refusal = { code: 'X_DB_ROW_SECURITY_BYPASSED', cause: expect.stringContaining(what) };
+    await expect(upgrade()).rejects.toMatchObject(refusal);
+    await expect(assertServingRoleOwnsNothing(app)).rejects.toMatchObject(refusal);
+  };
+  const neitherRefuses = async (): Promise<void> => {
+    await assertServingRoleOwnsNothing(app);
+    await upgrade();
+  };
+
+  test('one the serving login may act as stops it, whatever that role may do itself', async () => {
+    const { tool, serving } = database;
+    await run(database.as(tool), MATCHES);
+    for (const how of ['', ' with inherit true, set false', ' with inherit false, set true']) {
+      await run(server, `grant ${tool} to ${serving}${how}`);
+      await bothRefuse(`"${tool}" owns function public.matches(character,character)`);
+      await run(server, `revoke ${tool} from ${serving}`);
+    }
+    // What Postgres 16 gives whoever creates a role: to hand it on, and not to act as it.
+    await run(server, `grant ${tool} to ${serving} with admin true, inherit false, set false`);
+    await neitherRefuses();
+  });
+
+  test('one that may insert into some columns alone serves as well', async () => {
+    const { tool, serving } = database;
+    await run(database.as(tool), MATCHES);
+    await run(migrator, `grant insert (id, at, kind, org_id) on events to ${tool}`);
+    await expect(upgrade()).rejects.toMatchObject({
+      cause: expect.stringContaining(`"${tool}" owns function public.matches`),
+    });
+    // As a login that is in the role asks.
+    await run(server, `grant ${tool} to ${serving}`);
+    await bothRefuse(`"${tool}" owns function public.matches(character,character)`);
+    // No more than a column to read, and it is a role like any other.
+    await run(server, `revoke ${tool} from ${serving}`);
+    await run(
+      migrator,
+      `revoke insert (id, at, kind, org_id) on events from ${tool}`,
+      `grant select (id) on events to ${tool}`,
+    );
+    await neitherRefuses();
+  });
+
+  test('one that has a table under a policy of its own too is not taken for the migrator', async () => {
+    const { tool, serving } = database;
+    await run(
+      database.as(tool),
+      `create function shared() returns int language sql as 'select 1'`,
+      'create table reports (id int)',
+      'alter table reports enable row level security',
+    );
+    await run(migrator, `create table x_migrations (id text primary key)`);
+    await run(server, `grant ${tool} to ${serving}`);
+    await expect(assertServingRoleOwnsNothing(app)).rejects.toMatchObject({
+      cause: expect.stringContaining(`"${tool}" owns function public.shared()`),
+    });
+    // The role that migrates owns them all, and being in it is another finding.
+    await run(server, `revoke ${tool} from ${serving}`, `grant ${database.owner} to ${serving}`);
+    await assertServingRoleOwnsNothing(app);
+  });
+
+  // CREATE needs no USAGE, and `current_schemas` leaves such a schema out.
+  test('what the serving role made in a schema of its path that it may not use is named', async () => {
+    await run(
+      server,
+      'create schema "A""way"',
+      `grant create on schema "A""way" to ${database.serving}`,
+    );
+    await run(
+      app,
+      `create function "A""way".mine() returns int language sql as 'select 1'`,
+      'set search_path = "$user", public, "A""way"',
+    );
+    await expect(assertServingRoleOwnsNothing(app)).rejects.toMatchObject({
+      cause: expect.stringContaining('owns function "A""way".mine()'),
+    });
+    await run(app, 'set search_path = public');
+    await assertServingRoleOwnsNothing(app);
+  });
+});

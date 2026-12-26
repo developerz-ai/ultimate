@@ -32,10 +32,13 @@ export function tableDropRefusal(
   table: TableDescription,
   arrived: readonly EntityDescriptionLike[],
   name: string,
+  rollingUnsafe = false,
 ): DbError {
   const named = namedRename(table, arrived, name);
   const dropName = named === undefined ? name : `drop ${table.name}`;
-  const drop = `x db gen ${migrationNameArg(dropName)} --allow-destructive`;
+  // The flag already given stays in the line: without it a rename beside the drop is refused next.
+  const rolling = rollingUnsafe ? ' --rolling-unsafe' : '';
+  const drop = `x db gen ${migrationNameArg(dropName)} --allow-destructive${rolling}`;
   const lost = `dropping table "${table.name}" discards every row and cannot be undone`;
   const alike = arrived.find((entity) => {
     const columns = new Set(entity.columns.map((column) => column.column));

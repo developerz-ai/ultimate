@@ -8,7 +8,7 @@ import type { DbClient } from './client';
 import { psqlCommand } from './dependent-view';
 import { DbError } from './errors';
 import { LEDGER_TABLE } from './migration-ledger';
-import { ownedObjectsSql, SCHEMA_HELD, servesSql } from './row-security';
+import { actsAsSql, SCHEMA_HELD, servedObjectsSql } from './row-security';
 import { identifier, literal, raw, sql } from './sql';
 
 export interface RowSecurityRole {
@@ -158,17 +158,25 @@ export function servingRoleOwns(id: string, error: unknown): DbError | undefined
 }
 
 /**
- * The same refusal, asked as the serving role itself: what `x doctor` reports. What a role it is a
- * member of owns counts too, where that role serves; one that owns the tables under a policy is the
- * migrator's, whatever it is a member of.
+ * The schemas the session's path names, as a `name[]`. `current_schemas` leaves out one the role may
+ * not use, and it needs no USAGE to create there what the migrator, who may, then finds by name.
+ */
+const PATH_SCHEMAS = `((select coalesce(array_agg(n.nspname), '{}') from pg_namespace n where exists (
+  select from regexp_matches(replace(current_setting('search_path'), '"$user"', quote_ident(current_user)), '"((?:[^"]|"")*)"|([^",[:space:]]+)', 'g') m
+  where n.nspname = coalesce(replace(m[1], '""', '"'), lower(m[2]))))::name[])`;
+
+/**
+ * The same refusal, asked as the serving role itself: what `x doctor` reports. What a role it may act
+ * as owns counts too, unless that is the one that migrates: the migration stops at the same. Before the first migration nobody has said who that is, and one that owns a
+ * table under a policy is taken for it.
  */
 export async function assertServingRoleOwnsNothing(client: DbClient): Promise<void> {
-  const homes = 'pg_catalog.current_schemas(false)';
   // Who migrates is who made the ledger.
   const ledger = `(select l.relowner from pg_class l where l.oid = to_regclass('${LEDGER_TABLE}'))`;
+  const migrates = `coalesce(o.owner = ${ledger}, exists (select from pg_class t where t.relrowsecurity and t.relowner = o.owner))`;
   const owned = await client.query<OwnedObject>(
     raw(
-      `select o.kind, o.name, r.rolname::text as owner from (${ownedObjectsSql(homes)}) o join pg_roles r on r.oid = o.owner where r.rolname = current_user or (pg_has_role(r.oid, 'MEMBER') and ${servesSql('r', homes, ledger)} and not exists (select from pg_class t where t.relrowsecurity and t.relowner = r.oid)) order by o.rank, o.name`,
+      `select o.kind, o.name, o.rolname::text as owner from (${servedObjectsSql(PATH_SCHEMAS, ledger)}) o where o.rolname = current_user or (o.serves and ${actsAsSql('current_user::regrole', 'o.owner')} and not ${migrates}) order by o.rank, o.name`,
     ),
   );
   if (owned.length === 0) return;

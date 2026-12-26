@@ -31,13 +31,15 @@ beforeEach(() => {
 afterEach(() => setDbClient(undefined));
 
 const position = (match: string): number => client.texts.findIndex((text) => text.includes(match));
+/** Every transaction it opened, whatever the isolation level is spelled as. */
+const begins = (): readonly string[] => client.texts.filter((text) => /^begin\b/i.test(text));
 
 describe('unit · a `-- transaction: false` migration', () => {
   test('applies statement by statement, outside a transaction, and records itself last', async () => {
     const report = await migrate({ migrations: [outside], appVersion: 'test', client });
 
     expect(report.applied.map((each) => each.id)).toEqual([outside.id]);
-    expect(client.texts).not.toContain('BEGIN ISOLATION LEVEL READ COMMITTED');
+    expect(begins()).toEqual([]);
     expect(client.texts).not.toContain('COMMIT');
     // `lock_timeout` would turn the build's long-but-harmless wait for old transactions into an
     // INVALID index; the concurrent forms queue no read and no write, so none is set.
@@ -90,7 +92,7 @@ describe('unit · a `-- transaction: false` migration', () => {
     const reverted = await rollback({ migrations: [outside], client });
 
     expect(reverted).toEqual([outside.id]);
-    expect(client.texts).not.toContain('BEGIN ISOLATION LEVEL READ COMMITTED');
+    expect(begins()).toEqual([]);
     const rebuilt = position('create index concurrently if not exists "runs_old_idx"');
     expect(rebuilt).toBeGreaterThan(-1);
     expect(position('delete from x_migrations')).toBeGreaterThan(rebuilt);
@@ -146,7 +148,7 @@ describe('unit · a statement in the step that is NOT a concurrent build', () =>
     await migrate({ migrations: [maintenance], appVersion: 'test', client, lockTimeoutMs: 3_000 });
 
     expect(position('vacuum "runs"')).toBeGreaterThanOrEqual(0);
-    expect(client.texts).not.toContain('BEGIN ISOLATION LEVEL READ COMMITTED');
+    expect(begins()).toEqual([]);
     expect(client.texts.some((text) => text.includes('lock_timeout'))).toBe(false);
   });
 
@@ -171,7 +173,7 @@ describe('unit · a statement in the step that is NOT a concurrent build', () =>
       down: '',
     };
     await migrate({ migrations: [all], appVersion: 'test', client, lockTimeoutMs: 3_000 });
-    expect(client.texts).not.toContain('BEGIN ISOLATION LEVEL READ COMMITTED');
+    expect(begins()).toEqual([]);
   });
 
   test('a blocking statement that is not an alter table (DROP TABLE) keeps the bounded transaction', async () => {
@@ -211,7 +213,7 @@ describe('unit · a concurrent statement in a transactional migration', () => {
       "sed -i '1i -- transaction: false' packages/db/migrations/20261031120000_hand_written.sql" +
         '   # before it is applied — or move the statement into a migration of its own',
     );
-    expect(client.texts).not.toContain('BEGIN ISOLATION LEVEL READ COMMITTED');
+    expect(begins()).toEqual([]);
     expect(client.texts.some((text) => text.includes('create index'))).toBe(false);
     expect(client.texts.some((text) => text.includes('insert into x_migrations'))).toBe(false);
   });

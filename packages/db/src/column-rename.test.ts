@@ -124,6 +124,9 @@ describe('unit · a column that left while one of its type arrived', () => {
       const [first] = printedRuns(fix);
       expect(first?.name).toBe('rename title to headline');
       expect(first?.allowDestructive).toBeUndefined();
+      // As printed it is not refused for the flag it needs, and it says who may give that.
+      expect(gen({ ...asked, ...first }).up).toContain('rename column "title" to "headline"');
+      expect(fix.includes(".column('title')")).toBe(!rollingUnsafe);
       expect(fix).toContain('rename title');
       expect(fix.indexOf('--allow-destructive')).toBeGreaterThan(fix.indexOf('rename title'));
     }

@@ -27,7 +27,19 @@ export interface GeneratableForm {
    * partition call's exact shape; only the generator's own name tells the two apart.
    */
   readonly identifier?: string;
+  /** For a phrase the generator writes only beside another: whether this one is where it would be. */
+  readonly among?: (statement: string, up: readonly string[]) => boolean;
 }
+
+const RENAMED_COLUMN = /^alter\s+table\s+""\s+rename\s+column\s/;
+/** A constraint gets a new name with a column of its table, or goes aside for an index' (`_was`). */
+const renamedWithItsColumn = (statement: string, up: readonly string[]): boolean =>
+  /_was\d*"\s*$/.test(statement) ||
+  up.some(
+    (each) =>
+      RENAMED_COLUMN.test(stripSqlNoise(each).trim().toLowerCase()) &&
+      firstIdentifier(each) === firstIdentifier(statement),
+  );
 
 /**
  * Everything this package's generator can emit, and nothing else.
@@ -73,6 +85,7 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   {
     name: 'rename constraint',
     pattern: /^alter\s+table\s+""\s+rename\s+constraint\s+""\s+to\s+""$/,
+    among: renamedWithItsColumn,
   },
   { name: 'add constraint', pattern: /^alter\s+table\s[\s\S]*?\badd\s+constraint\b/ },
   { name: 'drop constraint', pattern: /^alter\s+table\s[\s\S]*?\bdrop\s+constraint\b/ },
@@ -207,11 +220,14 @@ const firstIdentifier = (statement: string): string | undefined => {
  */
 export function ungeneratableStatements(up: string): readonly string[] {
   const found: string[] = [];
-  for (const statement of statementsOf(up)) {
+  const statements = statementsOf(up);
+  for (const statement of statements) {
     const bare = stripSqlNoise(statement).trim().toLowerCase();
     const named = firstIdentifier(statement);
     const generated = (form: GeneratableForm): boolean =>
-      form.pattern.test(bare) && (form.identifier === undefined || form.identifier === named);
+      form.pattern.test(bare) &&
+      (form.identifier === undefined || form.identifier === named) &&
+      form.among?.(statement, statements) !== false;
     if (GENERATABLE_FORMS.some(generated)) continue;
     // The one line `x db gen` writes as a comment for the author to fill in.
     if (isContractBackfill(up, withoutComments(statement))) continue;

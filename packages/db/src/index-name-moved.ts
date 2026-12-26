@@ -5,6 +5,7 @@
 import { declaredChecks } from './check-ddl';
 import type { EntityDescriptionLike } from './entity-shape';
 import type { Plan } from './foreign-key-plan';
+import { viewDescriptionOf } from './generate-view';
 import { indexShape, mayBeConstraintBacked } from './index-ddl';
 import {
   findTable,
@@ -20,6 +21,8 @@ export interface MovedNames extends Plan {
   /** The recorded schema with each of them under its new name, which every later arm reads. */
   readonly current: SchemaDescription;
 }
+
+const CREATES_INDEX = /^create (?:unique )?index "([^"]+)"/;
 
 /** `name` marked as the one before, within Postgres' 63 bytes, and nobody else's. */
 function aside(name: string, taken: Set<string>): string {
@@ -48,6 +51,7 @@ function aside(name: string, taken: Set<string>): string {
 export function freeMovedNames(
   entities: readonly EntityDescriptionLike[],
   current: SchemaDescription,
+  views: readonly EntityDescriptionLike[] = [],
 ): MovedNames {
   const names = new Map(
     withSameTenantIndexes(entities, current).map((entity) => [
@@ -58,10 +62,15 @@ export function freeMovedNames(
   const recorded = new Set(
     current.tables.flatMap((table) => table.indexes.map((index) => index.name)),
   );
-  // A table and a view have their names in the same namespace.
+  // A table and a view have their names in the same namespace, and so has a materialized one's index.
   const relations = [...entities, ...current.tables.map(({ name }) => ({ table: name }))]
     .map(({ table }) => table)
-    .concat((current.views ?? []).map((view) => view.name));
+    .concat(
+      [...(current.views ?? []), ...views.map(viewDescriptionOf)].flatMap(({ name, create }) => [
+        name,
+        ...create.flatMap((sql) => CREATES_INDEX.exec(sql)?.[1] ?? []),
+      ]),
+    );
   const declared = [...names.values()].flatMap((held) => [...held.keys()]);
   // And the index of a constraint renames that, which has its name among its table's.
   const constraints = current.tables.flatMap((table) =>

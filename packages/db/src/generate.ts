@@ -319,7 +319,7 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   const { tables, views } = splitViews(given.entities);
   // A renamed column is asked about and moved first: every arm below then reads one recorded schema,
   // with the new name on it, and writes only what changed besides the name.
-  const freed = freeMovedNames(tables, given.current ?? { tables: [] });
+  const freed = freeMovedNames(tables, given.current ?? { tables: [] }, views);
   const renames = renameColumns(tables, freed.current, given);
   const { current, fates } = renames;
   const options = { ...given, fates, entities: withSameTenantIndexes(tables, current) };
@@ -385,7 +385,7 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   for (const table of order.tables) {
     const renamed = namedRename(table, arrived, options.name) !== undefined;
     if (options.allowDestructive !== true || renamed) {
-      throw tableDropRefusal(table, arrived, options.name);
+      throw tableDropRefusal(table, arrived, options.name, options.rollingUnsafe);
     }
   }
   plan.up.push(...preDrops.up, ...order.constraints);

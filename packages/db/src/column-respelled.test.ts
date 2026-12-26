@@ -39,8 +39,14 @@ describe('unit · an expression over a renamed column', () => {
         'at::app /* its */ . /* type */ date > app . date',
         'at::app /* its */ . /* type */ date > app . day',
       ],
+      // A name before a literal is its type, or says how to read it.
+      ["at > date '2026-01-01' and date = $$x$$", "at > date '2026-01-01' and day = $$x$$"],
+      ['at > "date" /* type */ $$2026-01-01$$', 'at > "date" /* type */ $$2026-01-01$$'],
     ] as const;
     for (const [before, after] of cases) expect(respelled(before, 'date', 'day')).toBe(after);
+    expect(respelled("note <> E'a\\n' and e > 1", 'e', 'edge')).toBe(
+      "note <> E'a\\n' and edge > 1",
+    );
   });
 
   test('a part of a date is not the column of its name', () => {

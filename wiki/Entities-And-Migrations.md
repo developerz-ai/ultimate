@@ -27,7 +27,7 @@ One inferred chain, no hand-typed link:
 entity('posts', { columns })  →  typeof posts.$row + invariants  →  action input/output  →  typed client + MCP tool  →  component props
 ```
 
-Rename a column and the entity type changes, the action's output stops matching, and the component prop errors — all at typecheck, before a test runs.
+Rename a column and the entity type changes, the action's output stops matching, and the component prop errors — all at typecheck, before a test runs. The values stay: [Renaming a column](Migrations-And-Backfills#renaming-a-column).
 
 ## Shape
 
@@ -1535,7 +1535,7 @@ export const accounts = entity('account', {
 
 | Override | What follows it | What does not |
 |---|---|---|
-| `entity(name, { table })` | every statement, index name and foreign key | the entity NAME stays the key: the registry, the cache tag `entity:account`, `x entities show`, every relation and every policy |
+| `entity(name, { table })` | every statement, index name and foreign key | the entity NAME stays the key: the registry, the cache tag `entity:account`, `x entities show`, every relation and every policy. A renamed entity keeps its rows the same way, with `table: '<old name>'` |
 | `.column(name)` | the DDL, the binding, the decoder, predicates, sort keys, cursors | nothing — name it LAST in a chain, since the link returns the general column; `uuid()` and `timestamp()` keep their own methods across it |
 | `money({ columns })` | the three physical columns, per part, merged over the defaults | `scale: null` says the table has no scale column: every amount is then at the currency's own minor unit, which is what an absent scale already meant |
 
@@ -1657,7 +1657,7 @@ export const postTotals = entity('post_totals', {
 |---|---|
 | `columns` | the view's output columns, by physical name; `primaryKey` is the read identity, no constraint |
 | `x db gen` | emits `create [materialized] view` after every table; a materialized view's indexes with it |
-| A change | the query, an index, `materialized`, or a retype/drop under it: every recorded view is dropped before the table statements and every declared one recreated after — declare a view after a view it reads |
+| A change | a view is rebuilt, dropped before the table statements and created after them, when its own query, index or `materialized` changed, when the migration drops, retypes or renames a column of a table it reads or drops that table, and when it reads a view that is rebuilt. All of them when you declare them in another order. The others stay as they are. A rebuilt one keeps what was granted on it by hand, in `down` too; a grant on a column the new one does not have stops the migration and is named, and so does one that a role other than the view's owner handed on (`with grant option`): that role revokes it, and hands it on again after. Declare a view after a view it reads |
 | Refused at declaration | a blank query, a second statement, `appendOnly`, a `.sealed()` column, an index on a plain view |
 | Refresh | `refreshView()` — a job ([Jobs and workflows](Jobs-And-Workflows#rollups-and-materialized-views)) |
 | Drift, source | the snapshot records each view's statements; `x verify`'s `drift` step compares them to the entities, so a view declared and never generated, changed since, or recorded and no longer declared is `X_DB_SCHEMA_UNMIGRATED` / `X_DB_SCHEMA_UNDECLARED` naming `view "<name>"` — one code per direction, as for a table |
@@ -1700,7 +1700,7 @@ of 2026-11:
 | Pre-deploy | `ROLE=migrate` container | run-once hook, same image; waits on the session-pinned migration lock while another version's migration is in flight, then applies. The wait is bounded at 60s (`As of 2026-08`) — past that it exits non-zero with `X_MIGRATE_CONCURRENT` instead of hanging the rollout |
 | Test template | automatic | migrate + seed once into `ultimate_test_template`, then clone per worker |
 
-Prod ordering is fixed: `ROLE=migrate` completes, then `web` / `sync` / `worker` / `scheduler` roll. A generated migration is forward-compatible with the previous release, so a rolling restart never serves a request against a schema it cannot read: a column drop takes two releases through `retired: ['<c>']` (refused otherwise, `X_MIGRATION_ROLLING_UNSAFE`), and a key or CHECK on a live table is added without stopping writes → [Migrations And Backfills](Migrations-And-Backfills). See [Deployment](Deployment).
+Prod ordering is fixed: `ROLE=migrate` completes, then `web` / `sync` / `worker` / `scheduler` roll. A migration generated without `--rolling-unsafe` is forward-compatible with the previous release, so a rolling restart never serves a request against a schema it cannot read: a column drop takes two releases through `retired: ['<c>']` (refused otherwise, `X_MIGRATION_ROLLING_UNSAFE`), a rename is `.column('<old name>')` and no migration ([Renaming a column](Migrations-And-Backfills#renaming-a-column)), and a key or CHECK on a live table is added without stopping writes → [Migrations And Backfills](Migrations-And-Backfills). See [Deployment](Deployment).
 
 ## Custom drivers
 
@@ -1806,11 +1806,13 @@ answer both.
 |---|---|
 | Every migration has a `down` | `x db gen` writes both halves of one file, split by a lone `-- down` line |
 | A generated column drop | takes two releases. Not retired first: `X_MIGRATION_ROLLING_UNSAFE`, whose fix prints the path. Retired: `X_MIGRATION_IRREVERSIBLE` — its `down` cannot restore the rows — until `x db gen "<name>" --allow-destructive` |
+| A renamed column | `As of 2026-12`: never guessed. `x db gen "rename title to headline" --rolling-unsafe` writes one `rename column`, and its `down` brings the old name back with every value. Without that name `x db gen` asks: [Renaming a column](Migrations-And-Backfills#renaming-a-column) |
+| A renamed entity, or another `table:` | one table gone and one new, refused with `X_MIGRATION_IRREVERSIBLE`. `table: '<old name>'` on the entity keeps every row, and is what the `fix:` opens with: [Renaming an entity or its table](Migrations-And-Backfills#renaming-an-entity-or-its-table) |
 | A changed primary key | `As of 2026-10-02`: `alter table … drop constraint if exists "<table>_pkey"` ahead of the table's column statements and `add constraint "<table>_pkey" primary key (…)` after them, reversed in `down`. Until then it wrote **no statement** and `x db gen` re-recorded the hash sidecar as if nothing had changed. A key another table's foreign key is written against refuses with `X_MIGRATION_IRREVERSIBLE` naming those constraints: drop the keys in one migration, change the key in the next,  restore them in a third. A key over a column the same migration adds with no default refuses the same way — every existing row would hold `NULL` there: add the column, backfill it, then key it. A nullable column leaving the key gets `drop not null`, in `up` and in `down`, because Postgres keeps a key column `NOT NULL` after the key is gone |
 | A destructive `up` | must carry `-- destructive: true` as a line in the file. `x db gen` writes it for you; an unmarked one fails `x verify`'s `drift` step with `X_MIGRATION_DESTRUCTIVE` |
 | What counts as destructive | `drop table`, `drop column`, `truncate`, `alter column … type` — a closed list. `drop constraint`, `drop default`, `drop not null` and `drop index` do not: the database rebuilds those. A truncate is a statement that **starts with** `TRUNCATE`. `create trigger … before truncate` and `grant`/`revoke … truncate` only name the operation to guard or permit it, and are not truncates (`As of 2026-09-24`, #522) |
 | Only `up` is judged | reversing a `create table` is a `drop table`, so a rail that read `down` would mark every migration ever generated |
-| Mark it before it is applied | the marker is SQL the checksum covers, so adding it to an applied migration is an edit — `X_MIGRATION_CONFLICT`, correctly |
+| Mark it before it is applied | the marker is SQL the checksum covers, so adding it to an applied migration is an edit — `X_MIGRATION_CONFLICT`, correctly. Only `-- ungeneratable: <n>` may come later: right under `-- down`, outside the checksum |
 | Rollout | expand → migrate → contract across two releases is what the generator enforces for a column: `retired`, deploy, drop |
 
 ```sql

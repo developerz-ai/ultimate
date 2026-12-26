@@ -45,26 +45,28 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
   });
   afterAll(() => database?.close());
 
-  test.each(['view', 'materialized view'])(
-    'one on the %s waits for the migration, and then fails',
-    async (kind) => {
-      const { migrator, tool } = database;
-      const other = database.as();
-      const create = `create ${kind} rebuilt as select 1 as one`;
-      await run(migrator, create);
-      const outcome = await startedWhileHeld(
-        database,
-        [keepViewGrantsSql(['rebuilt'])],
-        () => run(other, `grant select on rebuilt to ${tool}`),
-        [`drop ${kind} rebuilt`, create, giveViewGrantsSql(['rebuilt'])],
-      );
-      expect(outcome).toMatchObject({ meta: { sqlState: 'XX000' } });
-      // Made again, as its error asks, it is on the view that is there.
-      await run(other, `grant select on rebuilt to ${tool}`);
-      await run(database.as(tool), 'select one from rebuilt');
-      await run(migrator, `drop ${kind} rebuilt`);
-    },
-  );
+  test.each([
+    ['select', 'view'],
+    ['select', 'materialized view'],
+    ['select (one)', 'view'],
+    ['select (one)', 'materialized view'],
+  ])('a %s on the %s waits for the migration, and then fails', async (right, kind) => {
+    const { migrator, tool } = database;
+    const other = database.as();
+    const create = `create ${kind} rebuilt as select 1 as one`;
+    await run(migrator, create);
+    const outcome = await startedWhileHeld(
+      database,
+      [keepViewGrantsSql(['rebuilt'])],
+      () => run(other, `grant ${right} on rebuilt to ${tool}`),
+      [`drop ${kind} rebuilt`, create, giveViewGrantsSql(['rebuilt'])],
+    );
+    expect(outcome).toMatchObject({ meta: { sqlState: 'XX000' } });
+    // Made again, as its error asks, it is on the view that is there.
+    await run(other, `grant ${right} on rebuilt to ${tool}`);
+    await run(database.as(tool), 'select one from rebuilt');
+    await run(migrator, `drop ${kind} rebuilt`);
+  });
 
   // A view reads with its owner's rights: a superuser's would read past every policy.
   test.each(['view', 'materialized view'])(
@@ -176,6 +178,103 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
     expect(await held()).toEqual(own);
     await run(superuser, 'drop materialized view above, orgs', 'drop table sales');
   });
+
+  // The migrator sees rows the owner does not: two that are one to the index, and one to divide by.
+  test('a materialized view and its unique index are made of the rows its owner sees, and no other', async () => {
+    const { tool } = database;
+    const superuser = database.as();
+    const views = (more: string): readonly EntityDescriptionLike[] => [
+      entity({}),
+      entity({
+        name: 'orgs',
+        table: 'orgs',
+        view: {
+          sql: `select 'all'::text as id, org, 1 / (org = 'a')::int as share from sales${more}`,
+          materialized: true,
+        },
+        indexes: [{ name: 'orgs_id_key', columns: ['id'], unique: true, where: null, order: null }],
+      }),
+    ];
+    const step = (more: string, current?: SchemaDescription) =>
+      generateMigration({ entities: views(more), current, name: 'views' });
+    const first = step('');
+    const second = step(' where true', first.snapshot);
+    await run(superuser, ...statementsOf(first.up));
+    await run(
+      superuser,
+      `alter table sales enable row level security`,
+      `create policy own on sales using (org = 'a')`,
+      `grant select on sales to ${tool}`,
+      `alter table orgs owner to ${tool}`,
+      `insert into sales values ('1', 'a'), ('2', 'b')`,
+      'refresh materialized view orgs',
+    );
+    const held = (): Promise<readonly unknown[]> =>
+      superuser.query(
+        raw(
+          `select org, (select count(*)::int from pg_indexes where indexname = 'orgs_id_key') as indexes from orgs`,
+        ),
+      );
+    for (const script of [second.up, second.down]) {
+      await run(superuser, 'begin', ...statementsOf(script), 'commit');
+      expect(await held()).toEqual([{ org: 'a', indexes: 1 }]);
+    }
+    await run(superuser, 'drop materialized view orgs', 'drop table sales');
+  });
+
+  // The serving role reads every new relation by default, and a new one is the migrator's at first.
+  test.each([false, true])(
+    'sent statement by statement, nobody reads a half rebuilt view past the policy (materialized: %p)',
+    async (materialized) => {
+      const { serving, tool } = database;
+      const superuser = database.as();
+      const views = (more: string): readonly EntityDescriptionLike[] => [
+        entity({}),
+        entity({
+          name: 'orgs',
+          table: 'orgs',
+          view: { sql: `select id, org from sales${more}`, ...(materialized && { materialized }) },
+        }),
+      ];
+      const step = (more: string, current?: SchemaDescription) =>
+        generateMigration({ entities: views(more), current, name: 'views' });
+      const first = step('');
+      const second = step(' where true', first.snapshot);
+      await run(
+        superuser,
+        `alter default privileges grant select on tables to ${serving}`,
+        ...statementsOf(first.up),
+        `alter table sales enable row level security`,
+        `create policy own on sales using (org = 'a')`,
+        `grant select on sales to ${tool}`,
+        `alter table orgs owner to ${tool}`,
+        `insert into sales values ('1', 'a'), ('2', 'b')`,
+        ...(materialized ? ['refresh materialized view orgs'] : []),
+      );
+      const reader = database.as(serving);
+      const read = (): Promise<unknown> =>
+        reader.query(raw('select org from orgs')).then(
+          (rows) => rows,
+          () => 'refused',
+        );
+      const own = [{ org: 'a' }];
+      expect(await read()).toEqual(own);
+      for (const script of [second.up, second.down]) {
+        for (const statement of statementsOf(script)) {
+          await run(superuser, statement);
+          const seen = await read();
+          expect([statement, JSON.stringify(seen).includes('b"')]).toEqual([statement, false]);
+        }
+        expect(await read()).toEqual(own);
+      }
+      await run(
+        superuser,
+        `alter default privileges revoke select on tables from ${serving}`,
+        `drop ${materialized ? 'materialized view' : 'view'} orgs`,
+        'drop table sales',
+      );
+    },
+  );
 
   test('what was set on a view is on the rebuilt one before a grant is: its readers read as themselves', async () => {
     const { migrator, serving } = database;

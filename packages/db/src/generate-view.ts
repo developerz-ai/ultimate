@@ -106,6 +106,17 @@ function rebuilt(
 const grantsLost = (view: ViewDescription): string =>
   `-- what was granted on ${identifier(view.name).text} by hand is not restored`;
 
+/**
+ * The view as it is made again: the migrator's until `giveViewGrantsSql` runs, with the rights every
+ * new relation gets, and that role reads past every policy. So till then it shows nobody a row that
+ * they may not read themselves, sent in one transaction or not: a materialized one is empty, and is filled
+ * as its owner, its unique indexes after it; any other reads with its reader's rights.
+ */
+const showingNothing = (view: ViewDescription, create: string): string =>
+  view.materialized === true
+    ? create.replace(/;$/, '\nwith no data;')
+    : create.replace(' as ', ' with (security_invoker = true) as ');
+
 /** What a view rebuild contributes: drops ahead of every table statement, creates after them. */
 export interface ViewPlan {
   readonly before: Plan;
@@ -140,10 +151,11 @@ export function viewPlan(
   if (again.length > 0) {
     before.up.push(keepViewGrantsSql(again, materialized(back)));
   }
-  const created = (view: ViewDescription, otherwise: readonly string[]): readonly string[] => [
-    ...view.create,
-    ...(again.includes(view.name) ? [giveViewGrantsSql([view.name])] : otherwise),
-  ];
+  const created = (view: ViewDescription, otherwise: readonly string[]): readonly string[] => {
+    if (!again.includes(view.name)) return [...view.create, ...otherwise];
+    const [create = '', ...indexes] = view.create;
+    return [showingNothing(view, create), giveViewGrantsSql([view.name]), ...indexes];
+  };
   for (const view of [...old].reverse()) before.up.push(drop(view));
   // `down` is reversed whole by the caller, so it is written backwards here: what comes out is
   // every recorded view recreated in its own order, after every table is back.

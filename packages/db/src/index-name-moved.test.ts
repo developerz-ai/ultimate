@@ -69,6 +69,16 @@ describe('embedded · an index name that moves to another table', () => {
       )
     ).map((row) => row.at);
 
+  /** The ones that refuse a second row, whatever they are called. */
+  const uniques = async (): Promise<readonly string[]> =>
+    (
+      await client.query<{ at: string }>(
+        raw(
+          `select indrelid::regclass || ' ' || indexrelid::regclass as at from pg_index where indisunique and indisvalid and not indisprimary and indrelid::regclass::text in ('posts', 'notes', 'tags') order by 1`,
+        ),
+      )
+    ).map((row) => row.at);
+
   const cases: Readonly<
     Record<
       string,
@@ -184,11 +194,12 @@ describe('embedded · an index name that moves to another table', () => {
       expect(ungeneratableStatements(step.up)).toEqual([]);
       await inOne(step.up);
       // Between the two steps the uniqueness is as it was: nothing of it goes with the name.
-      expect((await indexes()).filter((each) => /^posts .*key/.test(each))).toHaveLength(
+      expect((await uniques()).filter((each) => each.startsWith('posts '))).toHaveLength(
         had.filter((each) => /^posts .*key/.test(each)).length,
       );
       await send(step.followUp?.up ?? '', client);
       expect(await indexes()).toEqual(has);
+      expect(await uniques()).toEqual(has.filter((each) => each.includes('_key')));
       await send(step.followUp?.down ?? '', client);
       await inOne(step.down);
       expect(await indexes()).toEqual(had);
@@ -273,6 +284,8 @@ describe('embedded · an index name that moves to another table', () => {
         name,
         rollingUnsafe: true,
       });
+      expect(step.up).toContain('rename constraint "posts_a_key" to "posts_a_key_was"');
+      expect(ungeneratableStatements(step.up)).toEqual([]);
       await inOne(step.up);
       await send(step.followUp?.up ?? '', client);
       expect((await constraints()).filter((each) => each.startsWith('posts'))).toEqual([
@@ -308,6 +321,30 @@ test('unit · db · an index is not put aside under a name that a table or a vie
     allowDestructive: true,
   });
   expect(up).toContain('alter index "shared_idx" rename to "shared_idx_was4";');
+});
+
+test('unit · db · nor under the name of a materialized view`s index, recorded or new', () => {
+  const totals = (table: string, index: string): EntityDescriptionLike => ({
+    ...indexed(table, ['id', 'title'], index),
+    view: { sql: 'select id, title from notes', materialized: true },
+  });
+  const before = [
+    indexed('notes', ['id', 'title'], 'shared_idx'),
+    indexed('posts', ['id', 'title']),
+    totals('totals', 'shared_idx_was'),
+  ];
+  const { up } = generateMigration({
+    entities: [
+      indexed('notes', ['id', 'title']),
+      indexed('posts', ['id', 'title'], 'shared_idx'),
+      totals('totals', 'shared_idx_was'),
+      totals('counts', 'shared_idx_was2'),
+      totals('shared_idx_was3', 'shared_idx_was4'),
+    ],
+    current: snapshotOf(before),
+    name: 'move the index',
+  });
+  expect(up).toContain('alter index "shared_idx" rename to "shared_idx_was5";');
 });
 
 // The index of a UNIQUE constraint renames that too, and a constraint's name is one per table.

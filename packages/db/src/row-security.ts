@@ -127,12 +127,18 @@ export const ownedObjectsSql = (homes: string): string => `with owned as (
         or (h.classid = 'pg_type'::regclass and h.objid in (c.castsource, c.casttarget))) e`;
 
 /**
+ * Whether the role `one` may act as `other`, each an oid: with its rights, or after `set role`. In a
+ * role only to hand it on, which is what Postgres 16 gives whoever creates one, is neither.
+ */
+export const actsAsSql = (one: string, other: string): string =>
+  `(pg_has_role(${one}, ${other}, 'USAGE') or pg_has_role(${one}, ${other}, 'SET'))`;
+
+/**
  * Whether `role` (an alias of `pg_roles`) is one the app serves with: `x_app`, or a role that may
- * INSERT, by a grant to it or to a role it is in, into a table of `homes` that is under a policy or
+ * INSERT, by a grant to it or to a role it may act as, into a table of `homes` that is under a policy or
  * the framework's own, some of its columns alone included (`partitionLockdownSql` asks the same), or
  * into each one `migrator` (an oid) will make: before the first of them there
- * is only its default grant to go by. The one answer for the migration that stops at what it owns and
- * for the doctor, which asks as another role.
+ * is only its default grant to go by.
  */
 export const servesSql = (role: string, homes: string, migrator: string): string =>
   `(${role}.rolname = '${APP_ROLE}' or exists (select from pg_class c cross join lateral (select c.relacl as acl
@@ -140,12 +146,25 @@ export const servesSql = (role: string, homes: string, migrator: string): string
         where c.relnamespace in (select n.oid from pg_namespace n where n.nspname = any (${homes}))
         and c.relkind in ('r', 'p') and (c.relrowsecurity or left(c.relname, 2) = 'x_')
         and a.privilege_type = 'INSERT' and a.grantee <> 0 and a.grantee <> c.relowner
-        and pg_has_role(${role}.oid, a.grantee, 'MEMBER'))
+        and ${actsAsSql(`${role}.oid`, 'a.grantee')})
       or exists (select from pg_default_acl d, aclexplode(d.defaclacl) a
         where d.defaclobjtype = 'r' and d.defaclrole = ${migrator}
         and (d.defaclnamespace = 0 or d.defaclnamespace in (select n.oid from pg_namespace n where n.nspname = any (${homes})))
         and a.privilege_type = 'INSERT' and a.grantee <> 0 and a.grantee <> d.defaclrole
-        and pg_has_role(${role}.oid, a.grantee, 'MEMBER')))`;
+        and ${actsAsSql(`${role}.oid`, 'a.grantee')}))`;
+
+/**
+ * What stands in the way of a migration: each object of `ownedObjectsSql`, its owner's name, and
+ * `serves`, whether a role the app serves with is that owner or may act as it. What a login itself
+ * may insert into and what it may do as a group are one question: a function of the group is its to
+ * change. The one answer for the migration that stops there and for the doctor, which asks as another role.
+ */
+export const servedObjectsSql = (homes: string, migrator: string): string =>
+  `with serving as materialized (select login.oid from pg_roles login
+      where login.oid is distinct from ${migrator} and not login.rolsuper and not login.rolbypassrls
+      and ${servesSql('login', homes, migrator)})
+    select w.*, r.rolname, exists (select from serving s where ${actsAsSql('s.oid', 'w.owner')}) as serves
+      from (${ownedObjectsSql(homes)}) w join pg_roles r on r.oid = w.owner`;
 
 /**
  * CREATE on each schema of the migrator's path, taken from PUBLIC and from `x_app`. A migration names
@@ -158,8 +177,9 @@ export const servesSql = (role: string, homes: string, migrator: string): string
  * gets it by name. Its path is narrowed first, for `partitionLockdownSql`'s reason.
  *
  * Before that, and whoever may create there, it looks at what is in those schemas already. A serving
- * role (`servesSql`) is to own nothing in them. What one does own ends the migration here, before its first change (`servingRoleOwns` is what the operator reads). What
- * another role made there through PUBLIC is only named, in a WARNING.
+ * role is to own nothing in them (`servedObjectsSql`). What one does own ends the migration here,
+ * before its first change (`servingRoleOwns` is what the operator reads). What another role made there
+ * through PUBLIC is only named, in a WARNING.
  *
  * On its own it looks before anybody else sees the revoke, so `migrate()` commits it once ahead of the
  * migration and waits for the transactions that were open (`schema-closed.ts`); this look is then the last.
@@ -180,13 +200,12 @@ begin
       order by o.rank, o.name) filter (where o.serves),
     string_agg(format('%s %s (%I)', o.kind, o.name, o.rolname), ', ' order by o.rank, o.name)
       filter (where not o.serves and o.through_public)
-    into held, others from (select w.*, r.rolname,
-      ${servesSql('r', 'homes', 'current_user::regrole')} as serves,
+    into held, others from (select w.*,
       exists (select from pg_namespace n, aclexplode(n.nspacl) a where n.oid = w.inside
         and a.privilege_type = 'CREATE' and a.grantee = 0
         and not pg_has_role(w.owner, n.nspowner, 'MEMBER')) as through_public
-      from (${ownedObjectsSql('homes')}) w join pg_roles r on r.oid = w.owner
-      where r.rolname <> current_user) o;
+      from (${servedObjectsSql('homes', 'current_user::regrole')}) w
+      where w.rolname <> current_user) o;
   if held is not null then
     raise exception '${SCHEMA_HELD} % in the schemas this migration works in',
       (select string_agg(format('%s %s', e ->> 'kind', e ->> 'name'), ', ') from jsonb_array_elements(held) e)
