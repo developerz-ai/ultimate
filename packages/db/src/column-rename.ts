@@ -15,14 +15,38 @@ import { withSameTenantIndexes } from './same-tenant';
 import { identifier } from './sql';
 import { foldIdentifier, IDENTIFIER_CHAR, noiseAt } from './sql-scan';
 
-/**
- * After these a name is a type's or a collation's, with its schema or without, or a part of a date:
- * `extract(year from at)`.
- */
-const NAMES_ANOTHER =
-  /(?:(?:::|\bas|\bcollate)\s*(?:(?:"[^"]*"|[^\s."()]+)\s*\.\s*)?|\bextract\s*\(|\binterval\s*'[^']*'(?:\s*\w+\s+to)?)\s*$/i;
+/** After these a name is a type's or a collation's, whether or not its schema stands between. */
+const NAMES_A_TYPE = /(?:::|\bas|\bcollate)$/i;
+/** After these it is a part of a date: `extract(year from at)`. */
+const NAMES_A_PART = /(?:\bextract\s*\(|\binterval\s*'[^']*'(?:\s*\w+\s+to)?)$/i;
 /** Before these it is a function's, a qualifier or an argument's. */
 const IS_ANOTHER = /^(?:[(.]|=>|:=)/;
+
+/**
+ * `code` without the qualifier it ends in: `at::pg_catalog.` is `at::`. A walk and no pattern, which
+ * would look for the end of the name again from every `::` in the text.
+ */
+function unqualified(code: string): string {
+  let rest = code.trimEnd();
+  while (rest.endsWith('.')) {
+    rest = rest.slice(0, -1).trimEnd();
+    let start = rest.length;
+    if (rest.endsWith('"')) {
+      start = rest.lastIndexOf('"', start - 2);
+      // Two quotes are one quote of the name.
+      while (start > 0 && rest[start - 1] === '"') start = rest.lastIndexOf('"', start - 2);
+      start = Math.max(start, 0);
+    } else {
+      while (start > 0 && IDENTIFIER_CHAR.test(rest[start - 1] ?? '')) start -= 1;
+    }
+    rest = rest.slice(0, start).trimEnd();
+  }
+  return rest;
+}
+
+/** Whether what stands before a name says it is no column's. */
+const namesAnother = (code: string): boolean =>
+  NAMES_A_PART.test(code.trimEnd()) || NAMES_A_TYPE.test(unqualified(code));
 
 /** The code from `at` on: a comment is a space to Postgres. */
 function nextCode(expression: string, at: number): string {
@@ -45,7 +69,7 @@ export function respelled(expression: string, from: string, to: string): string 
   /** `out` without its comments, for what stands before a name. */
   let code = '';
   const isColumn = (end: number): boolean =>
-    !NAMES_ANOTHER.test(code) && !IS_ANOTHER.test(nextCode(expression, end));
+    !namesAnother(code) && !IS_ANOTHER.test(nextCode(expression, end));
   let at = 0;
   while (at < expression.length) {
     const noise = noiseAt(expression, at);

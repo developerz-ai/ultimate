@@ -25,6 +25,14 @@ describe('unit · an expression over a renamed column', () => {
         'at:: "app" . "date" < cast(at as app.date) + date',
         'at:: "app" . "date" < cast(at as app.date) + day',
       ],
+      [
+        'at::main.app.date = at::"a ""b""."."date" and "as".date > date',
+        'at::main.app.date = at::"a ""b""."."date" and "as".day > day',
+      ],
+      [
+        'at::app /* its */ . /* type */ date > app . date',
+        'at::app /* its */ . /* type */ date > app . day',
+      ],
     ] as const;
     for (const [before, after] of cases) expect(respelled(before, 'date', 'day')).toBe(after);
   });
