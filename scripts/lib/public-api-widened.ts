@@ -26,6 +26,10 @@ export const WIDENED: Readonly<Record<string, Widened>> = Object.freeze({
     code: '54ca5d69',
     why: "why: every ReadBuilder is entity's own, and the app calls andWhere(), which takes 'price.currency' and 'price.minor' beside every column it took: both ran already and did not compile",
   },
+  '@ultimat3/seo#FeedChannel.feedUrl': {
+    code: 'bdb0bbf9',
+    why: 'why: the app supplies this input: a complete set of per-format addresses is accepted beside the shared address, every previous string still assigns, and the existing partial feedUrls override retains precedence',
+  },
   '@ultimat3/ui#DateTimeProps.timeStyle': {
     code: '?8427a317',
     why: "why: a prop the app passes in: 'none' is one more value beside every one it took",
