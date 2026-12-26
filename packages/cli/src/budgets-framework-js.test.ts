@@ -45,7 +45,7 @@ const jsBytesOf = async (html: string, out: string): Promise<number> =>
 // -------------------------------------------------------------------------------------------
 describe("unit · the framework-injected runtime is not the app's JS", () => {
   const root = processRoot(join(tmpdir(), 'x-budget-framework'));
-  const registration = '<script src="/x-sw-register.js" defer></script>';
+  const registration = '<script src="/x-sw-register.js" async></script>';
 
   /** An installable app, as `loadPwaArtifacts` resolves one. `fallback` is what emits the tag. */
   const PWA: PwaArtifacts = {
@@ -73,7 +73,7 @@ describe("unit · the framework-injected runtime is not the app's JS", () => {
 
   test('the path excluded is the one sw-artifacts.ts emits, not a literal typed twice', () => {
     expect([...FRAMEWORK_SCRIPTS]).toEqual([SW_REGISTER_PATH]);
-    expect(serviceWorkerHead(PWA)).toBe(`<script src="${SW_REGISTER_PATH}" defer></script>`);
+    expect(serviceWorkerHead(PWA)).toBe(`<script src="${SW_REGISTER_PATH}" async></script>`);
   });
 
   test("its bytes are not the route's jsBytes", async () => {

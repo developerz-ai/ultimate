@@ -35,6 +35,11 @@ export interface McpOAuthHandshake {
   /** The MCP server's URL: RFC 8707's `resource`, sent in both legs. */
   readonly resource: string;
   readonly tokenEndpoint: string;
+  /**
+   * Where a token is revoked (RFC 7009), when the server's metadata names an `https:` URL for it. The
+   * server's own word, like `tokenEndpoint`: check its host before you send a token there.
+   */
+  readonly revocationEndpoint?: string;
   /** The authorization server the person was sent to. Absent in one an earlier release made. */
   readonly issuer?: string;
   /** That server's metadata promises RFC 9207's `iss` on every callback. */
@@ -217,6 +222,8 @@ export function mcpOAuthClient(options: McpOAuthClientOptions): McpOAuthClient {
       ) {
         throw refused(issuer, 'does not accept a client ID metadata document');
       }
+      const revocation = as['revocation_endpoint'];
+      const revocable = typeof revocation === 'string' && urlOf(revocation)?.protocol === 'https:';
       const pkce = pkcePair();
       const state = randomToken(16);
       const scopes = options.scopes ?? stringList(prm['scopes_supported']);
@@ -236,6 +243,7 @@ export function mcpOAuthClient(options: McpOAuthClientOptions): McpOAuthClient {
           redirectUri: options.redirectUri,
           resource: resource.toString(),
           tokenEndpoint,
+          ...(revocable ? { revocationEndpoint: revocation } : {}),
           issuer,
           issRequired: as['authorization_response_iss_parameter_supported'] === true,
         },

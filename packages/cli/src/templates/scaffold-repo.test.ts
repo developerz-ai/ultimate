@@ -10,6 +10,7 @@
 // its bytes. `x new --no-example` hid all of it, which is why `scaffold-smoke` was green.
 
 import { describe, expect, test } from 'bun:test';
+import { withSolidOverride } from '../../../../scripts/compat-cell';
 import { AGENT_WORKTREES_IGNORE } from '../codemods/agent-worktrees-gitignore';
 import { msg } from '../messages';
 import { names } from './naming';
@@ -289,13 +290,61 @@ describe('unit · the first commands a scaffold tells its author to run exist on
 
   // `bun audit` on a fresh app named a high advisory no app could act on: the patched parse5 is past
   // the range the Solid compiler declares, so only `overrides` holds it, here and in this repository.
+  const assertAdvisoryOverrides = (
+    actual: Readonly<Record<string, unknown>> | undefined,
+    required: Readonly<Record<string, unknown>>,
+  ): void => {
+    // Compat adds two runtime pins at the root; every other entry is an advisory floor.
+    expect(actual).toBeDefined();
+    const floors = Object.fromEntries(
+      Object.entries(actual ?? {}).filter(
+        ([name]) => name !== 'solid-js' && name !== '@solidjs/web',
+      ),
+    );
+    expect(floors).toEqual(required);
+  };
+
   test('the scaffold and this repository hold the same advisory overrides', async () => {
-    const scaffolded = JSON.parse(emitted('package.json')) as { overrides?: unknown };
+    const scaffolded = JSON.parse(emitted('package.json')) as {
+      overrides: Readonly<Record<string, unknown>>;
+    };
     const root = (await Bun.file(
       Bun.fileURLToPath(new URL('../../../../package.json', import.meta.url)),
-    ).json()) as { overrides?: unknown };
+    ).json()) as { overrides?: Readonly<Record<string, unknown>> };
     expect(scaffolded.overrides).toEqual({ '@solidjs/babel-plugin': { parse5: '^8.1.1' } });
-    expect(root.overrides).toEqual(scaffolded.overrides);
+    assertAdvisoryOverrides(root.overrides, scaffolded.overrides);
+  });
+
+  test('advisory parity accepts the Solid 2.0.6 compatibility runtime pins', () => {
+    const scaffolded = JSON.parse(emitted('package.json')) as {
+      overrides: Readonly<Record<string, unknown>>;
+    };
+    const prepared = JSON.parse(withSolidOverride(emitted('package.json'), '2.0.6')) as {
+      overrides: Readonly<Record<string, unknown>>;
+    };
+    expect(prepared.overrides['solid-js']).toBe('2.0.6');
+    expect(prepared.overrides['@solidjs/web']).toBe('2.0.6');
+    assertAdvisoryOverrides(prepared.overrides, scaffolded.overrides);
+  });
+
+  test('advisory parity rejects missing, changed or root-only floors with and without runtime pins', () => {
+    const scaffolded = JSON.parse(emitted('package.json')) as {
+      overrides: Readonly<Record<string, unknown>>;
+    };
+    for (const overrides of [
+      undefined,
+      {},
+      { '@solidjs/babel-plugin': {} },
+      { '@solidjs/babel-plugin': { parse5: '^7.1.2' } },
+      { ...scaffolded.overrides, tar: '^7.5.0' },
+    ]) {
+      const prepared = JSON.parse(withSolidOverride(JSON.stringify({ overrides }), '2.0.6')) as {
+        overrides: Readonly<Record<string, unknown>>;
+      };
+      for (const actual of [overrides, prepared.overrides]) {
+        expect(() => assertAdvisoryOverrides(actual, scaffolded.overrides)).toThrow();
+      }
+    }
   });
 
   // The app's CLAUDE.md prescribes `useQuery` and `channel()` from `@ultimat3/realtime`; an isolated
