@@ -1,8 +1,7 @@
-// The page's open layers, the innermost last: one Escape closes one of them. `Popover` and `Menu`
-// close by it here. `Dialog` and `Drawer` leave it to the browser, and say only that while they are
-// open it is not the one beneath's. Which of them a key can be for is `modal-over.ts`'s. Every island
-// bundles its own copy of this module, so the stack lives on the document under one `Symbol.for`
-// key, as `use-hotkeys.ts` does.
+// The page's open layers, the innermost last: one Escape closes one. `Popover` and `Menu` close by it
+// here; `Dialog` and `Drawer` leave it to the browser and only say that it is not the one beneath's.
+// Which of them a key can be for is `modal-over.ts`'s. Every island bundles its own copy, so the
+// stack lives on the document under one `Symbol.for` key, as `use-hotkeys.ts` does.
 
 import { isComposingKey } from '../composing-key';
 import { keyReaches } from '../modal-over';
