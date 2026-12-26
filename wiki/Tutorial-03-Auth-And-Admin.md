@@ -120,7 +120,13 @@ export const appAuth = (): Auth => {
 };
 ```
 
-The defaults: a 30-day absolute and a 7-day idle session, cookie `__Host-x_session`, rotated on a privilege change. `authenticator.ts` beside it resolves that cookie on every request. What the scaffold does **not** write is a sign-in page — see [Known gaps](Known-Gaps).
+The defaults: a 30-day absolute and a 7-day idle session, cookie `__Host-x_session`, rotated on a privilege change. `authenticator.ts` beside it resolves that cookie on every request. What the scaffold does **not** write is a sign-in page. That is one command:
+
+```sh
+x g sign-in --password   # or --oidc <provider>
+```
+
+With `--password`: the page, the actions behind it, and a seed with a first person who can sign in, and the run ends with the lines still to paste. With `--oidc` there is no seed and no such line, since the issuer has the accounts. [Auth](Auth#generate-a-sign-in-page-with-an-email-and-a-password-login) says what each part does, and how the first user of a deployed app is made.
 
 Register, log in, resolve — the real flow, against Postgres, with `const auth = appAuth()` and `org` the seeded demo org (`DEMO_ORG_ID` from `apps/web/shared/demo-org.ts`):
 
@@ -281,7 +287,7 @@ lists the override under `resources:` in `apps/admin/app/admin/admin.ts` in the 
 `todo` slice and its wiring:
 
 ```text
-✓ wrote 43 file(s) for resource note — next: …
+✓ wrote 40 file(s) for resource note — next: …
 ``` The
 override is the only hand-written part; fields, operations, filters and forms derive from the entity.
 
