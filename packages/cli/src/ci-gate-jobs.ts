@@ -4,6 +4,8 @@
 
 // why: Bun exposes no path normaliser, and a workflow's paths are POSIX on every host.
 import { posix } from 'node:path';
+import type { Ran } from './ci-gate-scripts';
+import { commandReader } from './ci-gate-scripts';
 
 /** What one job leaves `contract-diff` to compare with. Only the jobs that leave it nothing. */
 export interface ShallowGateJob {
@@ -39,33 +41,6 @@ export const actionRuns = (action: unknown): string => {
   return (Array.isArray(steps) ? steps : []).map((step) => text(fields(step)['run'])).join('\n');
 };
 
-/** What a line prints is no command, unless a command in it writes that. */
-const PRINTS =
-  /(^|[\n;&|({]|\b(?:then|do|else)\s)\s*(?:echo|printf)\s(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\n;&|'"])*/g;
-
-/** Shell text as commands: continued lines joined, comments and printed text out. */
-const shell = (run: string): string =>
-  run
-    .replace(/\\\r?\n/g, ' ')
-    .replace(/(^|\s)#[^\n]*/g, '$1')
-    .replace(PRINTS, (all, head: string) => (/\$\(|`/.test(all) ? all : head));
-
-/** `x verify`, however the binary is reached, and what it is handed up to the next command. */
-const GATE = /(?:^|[\s;&|("'/])(?:x|@ultimat3\/cli)\s+(?:--\s+)?verify(?![\w-])([^\n;&|]*)/g;
-const SCRIPT = /(^|[\s;&|("'])bun\s+(?:run\s+)?([\w:.-]+)/g;
-
-/** `run` in the order it runs, each of the app's own scripts written out where it is called. */
-const commandsOf = (
-  run: string,
-  scripts: Readonly<Record<string, string>>,
-  seen: readonly string[] = [],
-): string =>
-  shell(run).replace(SCRIPT, (all, head: string, name: string) =>
-    Object.hasOwn(scripts, name) && !seen.includes(name)
-      ? `${head}${commandsOf(scripts[name] ?? '', scripts, [...seen, name])}`
-      : all,
-  );
-
 /** Whether a gate run with these arguments reaches `contract-diff`. */
 function comparesContract(args: string, job: Fields): boolean {
   if (/^\s*(?:--\s+)?(?:plan|merge)\b/.test(args)) return false;
@@ -76,15 +51,6 @@ function comparesContract(args: string, job: Fields): boolean {
   const { matrix } = fields(job['strategy']);
   return typeof matrix !== 'object' || JSON.stringify(job).includes('contract-diff');
 }
-
-/**
- * A `git fetch`, a pull, or the base named by hand. The two words may stand apart: `x new`'s own
- * step calls git through a function of its own (`authed fetch`).
- */
-const FETCHES = /(?:^|\s)(?:fetch|pull)(?=\s|$)|\bupdate-ref\s/;
-const fetching = (run: string): boolean => /\bgit\b/.test(run) && FETCHES.test(run);
-/** A line that names a folder of its own, which may be any. */
-const MOVES = /(?:^|[\s;&|(])cd\s|\s-C\s|--git-dir\b|\bGIT_DIR=/;
 
 /** Where `at` is inside the folder `root`, both from the workspace; undefined when it is not. */
 const inside = (root: string, at: string): string | undefined => {
@@ -139,7 +105,11 @@ export function shallowGateJobs(
       .filter((step) => !off(step));
     const starts = text(directory(job) ?? directory(file)) || '.';
     const at = (step: Fields): string => text(step['working-directory']) || starts;
-    const commands = (step: Fields): string => commandsOf(text(step['run']), sources.scripts);
+    const read = commandReader(sources.scripts, (args) => comparesContract(args, job));
+    const runs = steps.map((step) => {
+      const uses = text(step['uses']);
+      return read(uses.startsWith('./') ? (sources.action(uses) ?? '') : text(step['run']));
+    });
     const path = (checkout: Fields): string => text(fields(checkout['with'])['path']) || '.';
     /** The checkout a step stands in: the last one above it, of this repository, that holds it. */
     const under = (step: Fields, index: number): number =>
@@ -150,14 +120,13 @@ export function shallowGateJobs(
           fields(one['with'])['repository'] === undefined &&
           inside(path(one), at(step)) !== undefined,
       );
-    /** Where in a step's commands its first gate starts; -1 is nowhere. */
-    const starting = (step: Fields): number =>
-      [...commands(step).matchAll(GATE)].find(([, args = '']) => comparesContract(args, job))
-        ?.index ?? -1;
     const gate = steps.findIndex((step, index) => {
       const own = steps[under(step, index)];
       return (
-        own !== undefined && inside(path(own), at(step)) === sources.app && starting(step) !== -1
+        own !== undefined &&
+        inside(path(own), at(step)) === sources.app &&
+        text(step['run']) !== '' &&
+        runs[index]?.gate !== undefined
       );
     });
     const from = under(steps[gate] ?? {}, gate);
@@ -168,14 +137,17 @@ export function shallowGateJobs(
     if (depth === undefined || depth === 0 || (depth > 1 && !gatesPulls(file['on']))) return [];
     const folder = path(checkout);
     /** Whether a step fetches in that checkout before the gate starts. In doubt it does. */
-    const brings = (step: Fields): boolean => {
-      const uses = text(step['uses']);
-      if (uses.startsWith('./')) return fetching(shell(sources.action(uses) ?? ''));
-      const run = commands(step).slice(0, step === steps[gate] ? starting(step) : undefined);
+    const brings = (step: Fields, ran: Ran | undefined): boolean => {
+      if (ran === undefined || !ran.git || !ran.fetches) return false;
       const stands = at(step).includes('$') || inside(folder, at(step)) !== undefined;
-      return fetching(run) && (stands || MOVES.test(run));
+      return stands || ran.moves || text(step['uses']) !== '';
     };
-    const brought = steps.slice(from + 1, gate + 1).filter(brings);
+    const brought = steps.filter(
+      (step, index) =>
+        index > from &&
+        index <= gate &&
+        brings(step, index === gate ? runs[index]?.gate : runs[index]?.all),
+    );
     const never = (step: Fields): boolean =>
       fields(job['strategy'])['matrix'] === undefined && needsMatrix(text(step['if']));
     if (brought.some((step) => !never(step))) return [];

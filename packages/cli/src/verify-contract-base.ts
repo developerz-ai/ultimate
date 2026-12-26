@@ -96,8 +96,6 @@ async function pushed(repo: Checkout, env: Env): Promise<PublishedBaseline> {
     return { ...before, notice: `${notice}\n${before.notice}`, unread: started.unread };
   }
   const before = await previous(repo);
-  // Nothing before HEAD is here, wherever the push started.
-  if (before.unread?.reason === 'oneCommit') return before;
   if (before.manifest === undefined) {
     const unread: Unread = { reason: 'startUnfetchedAlone', at: from };
     return { notice: said(unread).why, unread };

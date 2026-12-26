@@ -52,6 +52,13 @@ const SHAPES = [
   'password="LEAK-one\n(pass) LEAK-two [1ms]\nsrc/LEAK-three.test.ts:\nLEAK-four"',
 ].join('\n');
 
+/** What a printer lays out over several lines, a name above and its values below. */
+const LAID_OUT = JSON.stringify(
+  { n: 1, headers: { cookie: ['LEAK-d', { v: 'LEAK-e' }] } },
+  null,
+  2,
+);
+
 /** Killed in the middle of printing it: no end of it ever comes. */
 const CUT_SHORT = `-----BEGIN RSA PRIVATE KEY-----\n${many('open')}`;
 
@@ -75,8 +82,14 @@ const HUNG = {
 const TOOL = {
   command: ['tool', '--token', 'LEAK-argv'],
   // What it was started with, and nothing around it that says so.
-  stdout: `LEAK-argv is not accepted\n${SHAPES}`,
+  stdout: `LEAK-argv is not accepted\n${LAID_OUT}\n${SHAPES}`,
   stderr: CUT_SHORT,
+};
+/** Its value is spelled otherwise there than it is printed. */
+const SHELL = {
+  command: ['sh', '-c', 'tool --password LEAK\\ in\\ text'],
+  stdout: 'LEAK in text\n',
+  stderr: 'LEAK in text',
 };
 
 const STOPS = [
@@ -99,12 +112,12 @@ test.skipIf(process.platform === 'win32').each(STOPS)(
       run: async (ctx) => {
         const given = { cwd: root, env: HANDED };
         await ctx.runner(RED.command, given);
-        await Promise.all([TOOL, HUNG].map((one) => ctx.runner(one.command, given)));
+        await Promise.all([SHELL, TOOL, HUNG].map((one) => ctx.runner(one.command, given)));
         return { ok: true, findings: [] };
       },
     };
     const runner: Runner = async (command, options): Promise<ExecResult> => {
-      const one = [RED, HUNG, TOOL].find((run) => run.command === command) ?? RED;
+      const one = [RED, HUNG, TOOL, SHELL].find((run) => run.command === command) ?? RED;
       const { stdout, stderr } = one;
       options.onOutput?.('stdout', stdout);
       options.onOutput?.('stderr', stderr);
@@ -133,17 +146,19 @@ test.skipIf(process.platform === 'win32').each(STOPS)(
       at: 'b.test.ts',
       meta: {
         failed: [
-          '(fail) signs in with token=[redacted] [1ms]',
+          '(fail) signs in with token=[redacted]',
           // What a run that never ended had said is no less true.
-          '(fail) opens with secret: [redacted] [1ms]',
+          '(fail) opens with secret: [redacted]',
           '(fail) as [redacted] [1ms]',
         ],
       },
     });
-    expect(kept).toContain('{"user":"ada","password": [redacted],"n":1}');
+    expect(kept).toContain('{"user":"ada","password": [redacted]\n');
     expect(kept).toContain('dial postgres://u:[redacted]@db/x --token [redacted]');
     expect(kept).toContain('$ bun test ./a.test.ts ./b.test.ts   # exit 1 after 0.0 s');
     // The hung ones, whether or not they ended.
+    expect(kept).toContain('$ sh -c tool --password [redacted]   # stopped after ');
+    expect(kept.match(/^\[not shown: .*$/gm)).toHaveLength(1);
     expect(kept).toContain('\n[redacted] is not accepted\n');
     expect(kept).toContain('\nc.test.ts:\n(fail) opens with ');
     expect(stop?.cause).toContain(ends ? '; everything it printed: ' : 'for one run never ended: ');

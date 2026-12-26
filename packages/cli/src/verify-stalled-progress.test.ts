@@ -154,6 +154,16 @@ describe('the fix', () => {
     expect(cause).toEndWith('0 never started; 1 test run(s) had failed and named no file');
   });
 
+  test('and so it is where the files are not all known, or none of them is', () => {
+    for (const report of [{ redRuns: 1 }, { redRuns: 1, files: [cut], partial: true }]) {
+      const { fix, cause } = finding(report);
+      expect(fix).toStartWith(
+        'x verify --only e2e --json   # 1 test run(s) had failed and named no file, so the whole step; ',
+      );
+      expect(cause).toEndWith('; 1 test run(s) had failed and named no file');
+    }
+  });
+
   test('names no file when the name of one that was running is cut', () => {
     const say = { rerun: 'x verify --only e2e --json', longer: 'a longer limit' };
     const running = ['src/a-[redacted].test.ts', 'src/b.test.ts'];

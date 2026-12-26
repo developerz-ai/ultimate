@@ -104,7 +104,12 @@ describe.skipIf(process.platform === 'win32')(
       ['a push, line alone', workflow(), false],
       ['a checkout in a folder', workflow(FOLDER), false],
       ['steps that start in a folder no step has made yet', `${ELSEWHERE}${workflow(ROOT)}`, false],
-      ['a push, with the job token', scaffolded.replace(CONTRACT_BASE_STEP, ''), false],
+      // Refused where the token does not reach it: `doctor-ci-checkout-token.test.ts`.
+      [
+        'a push, by the line that carries the job token',
+        scaffolded.replace(CONTRACT_BASE_STEP, ''),
+        false,
+      ],
       [
         'a pull request into a branch that is not the default one',
         workflow(STEPS, 'pull_request'),

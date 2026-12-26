@@ -134,6 +134,7 @@ describe('contract-diff · a push of several commits', () => {
   test.each([
     ['the whole history', undefined],
     ['two commits', 2],
+    ['one commit', 1],
   ])(
     'a start a force push took off the branch is told, and its fix brings that commit: %s',
     async (_held, depth) => {
@@ -149,7 +150,8 @@ describe('contract-diff · a push of several commits', () => {
       expect([outcome.ok, outcome.warnings]).toEqual([true, undefined]);
       const [finding, ...more] = outcome.findings;
       expect(more).toEqual([]);
-      expect(finding?.cause).toStartWith('not judged as a whole: ');
+      const some = depth === 1 ? 'not judged, nothing was compared: ' : 'not judged as a whole: ';
+      expect(finding?.cause).toStartWith(some);
       expect(finding?.cause).toContain(`${before.slice(0, 12)}, which is not in this checkout`);
       expect(outcome.output).toContain(`${before.slice(0, 12)}, which is not in this checkout`);
       // No depth reaches a commit that is on no branch.
@@ -196,8 +198,15 @@ describe('contract-diff · a push of several commits', () => {
     const dir = await clone(await brokenEarlier().then(() => 1));
     const outcome = await contractDiffOutcome(dir, exec, broken, await pushEnv('b'.repeat(40)));
     expect(outcome.findings.map((one) => one.cause)).toEqual([
-      expect.stringMatching(/^not judged, nothing was compared: this checkout holds one commit/),
+      expect.stringMatching(/^not judged, nothing was compared: this push started from b{12}, /),
     ]);
+    // Where nothing names the start, or there was none, the depth is what is missing.
+    for (const env of [{ CI: 'true' }, await pushEnv('0'.repeat(40))]) {
+      const { findings } = await contractDiffOutcome(dir, exec, broken, env);
+      expect(findings.map((one) => one.cause)).toEqual([
+        expect.stringMatching(/^not judged, nothing was compared: this checkout holds one commit/),
+      ]);
+    }
   });
 
   test.each([

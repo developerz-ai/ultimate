@@ -67,10 +67,7 @@ const redRunsText = (runs: number): string =>
   `${String(runs)} test run(s) had failed and named no file`;
 
 /** `31 of 32 files had finished: 30 passed, 0 failed, 1 skipped; 1 interrupted, 0 never started`. */
-function progressClause(
-  files: readonly FileOutcome[],
-  { partial, redRuns = 0 }: StoppedReport,
-): string {
+function progressClause(files: readonly FileOutcome[], partial?: boolean): string {
   const count = countFiles(files);
   const failed = failedOf(files);
   const which = failed.length === 0 ? '' : ` (${named(failed)})`;
@@ -78,8 +75,7 @@ function progressClause(
   const unknown =
     count.unknown === 0 ? '' : `, ${String(count.unknown)} the run did not say the end of`;
   const known = partial === true ? 'known ' : '';
-  const red = redRuns === 0 ? '' : `; ${redRunsText(redRuns)}`;
-  return `; ${String(count.finished)} of ${String(count.total)} ${known}file(s) had finished: ${String(count.passed)} passed, ${String(count.failed)} failed${which}, ${String(count.skipped)} skipped${none}; ${String(count.interrupted)} interrupted, ${String(count.neverStarted)} never started${unknown}${red}`;
+  return `; ${String(count.finished)} of ${String(count.total)} ${known}file(s) had finished: ${String(count.passed)} passed, ${String(count.failed)} failed${which}, ${String(count.skipped)} skipped${none}; ${String(count.interrupted)} interrupted, ${String(count.neverStarted)} never started${unknown}`;
 }
 
 /** What a stopped step's `meta` says of its files and its output. Absent: no suite, no output. */
@@ -130,8 +126,9 @@ export const stoppedFacts = ({ files, partial, output }: StoppedReport): Stopped
 
 /** The end of a stopped step's `cause:`: how far its files got, and where all it printed is. */
 export const stoppedClause = (report: StoppedReport): string => {
-  const { files, output, unended } = report;
-  const progress = files === undefined ? '' : progressClause(files, report);
+  const { files, output, partial, redRuns = 0, unended } = report;
+  const red = redRuns === 0 ? '' : `; ${redRunsText(redRuns)}`;
+  const progress = `${files === undefined ? '' : progressClause(files, partial)}${red}`;
   if (output === undefined) return progress;
   if (!('path' in output)) {
     return `${progress}; what it printed could not be kept under ${STOPPED_OUTPUT_DIR}: ${output.notKept}`;
@@ -174,6 +171,12 @@ export function stoppedFix(input: {
   // A name that was cut is no file to run, and the others without it are not all there is to run.
   const isCut = (path: string): boolean => path.includes(REDACTED);
   const running = input.running.some(isCut) ? [] : input.running;
+  const failed = failedOf(files ?? []).length;
+  const already = failed === 0 ? '' : `; ${String(failed)} other file(s) had failed`;
+  // Before any list of files is asked: what failed there is in none of them.
+  if (input.redRuns !== undefined && input.redRuns > 0) {
+    return `${rerun}   # ${redRunsText(input.redRuns)}, so the whole step${already}; ${longer}`;
+  }
   if (files === undefined) {
     return running.length > 0
       ? `${aloneCommand(running)}   # what had not finished, alone; the whole step: ${rerun}; ${longer}`
@@ -181,13 +184,8 @@ export function stoppedFix(input: {
   }
   const open = files.filter((file) => file.status !== 'finished');
   const paths = open.map((file) => file.path);
-  const failed = failedOf(files).length;
-  const already = failed === 0 ? '' : `; ${String(failed)} other file(s) had failed`;
   if (input.partial === true) {
     return `${rerun}   # not every file of the step is known, so the whole step${already}; ${longer}`;
-  }
-  if (input.redRuns !== undefined && input.redRuns > 0) {
-    return `${rerun}   # ${redRunsText(input.redRuns)}, so the whole step${already}; ${longer}`;
   }
   if (open.length === 0) {
     return `${rerun}   # every file had finished and the run did not exit${already}; ${longer}`;

@@ -296,6 +296,7 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
     const seen = join(dir, 'seen');
     const queued = (): number => readdirSync(join(dir, 'queue')).length;
     let passed: boolean | undefined;
+    let told = false;
     let other: ReturnType<typeof reserver> | undefined;
     const paused: typeof lock = (fd) => {
       // The first lock taken with a file made and nothing to see of it yet: this run's own ticket.
@@ -317,6 +318,7 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
           Bun.sleepSync(5);
         }
         passed = queued() > 0;
+        told = existsSync(refused);
         writeFileSync(seen, '');
       }
       return lock(fd);
@@ -326,6 +328,8 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
     // real-clock: the second one stands in line when its process gets there
     while (queued() < 2) await Bun.sleep(5);
     expect(passed).toBe(false);
+    // And it was at the lock all the while, not still on its way there.
+    expect(told).toBe(true);
     expect(readLedger(dir, lock).queue.map((entry) => entry.label)).toEqual(['first', 'second']);
     holder.child.kill('SIGKILL');
     (await first).release();

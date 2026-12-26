@@ -137,12 +137,15 @@ export function inOneQueue<T extends { readonly at: number }>(
   other: readonly T[],
 ): readonly T[] {
   const all: T[] = [];
-  const rest = [...other];
+  let next = 0;
   for (const entry of one) {
-    while (rest[0] !== undefined && rest[0].at < entry.at) all.push(...rest.splice(0, 1));
+    for (let head = other[next]; head !== undefined && head.at < entry.at; head = other[next]) {
+      all.push(head);
+      next += 1;
+    }
     all.push(entry);
   }
-  return [...all, ...rest];
+  return [...all, ...other.slice(next)];
 }
 
 const NO_LINE: LedgerView = { holds: [], queue: [] };

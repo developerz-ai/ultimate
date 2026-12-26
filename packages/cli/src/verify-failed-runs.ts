@@ -4,7 +4,7 @@
 // than that, and another program's `(fail)` is never read as a failing test.
 
 import { bunOutputOnce, testFileHeader } from './bun-output';
-import { lineAsShown, redactedText } from './verify-stalled-redact';
+import { lineAsShown, redactedOutput, redactedText } from './verify-stalled-redact';
 
 /** How much of the step's output a timed-out step keeps: what a reader of a red step looks at first. */
 export const OUTPUT_TAIL_CHARS = 4_000;
@@ -83,7 +83,7 @@ export function failedRunsTally(): FailedRunsTally {
     add(command, text) {
       runs += 1;
       if (text === '') return;
-      const safe = redactedText(text);
+      const safe = redactedOutput(command, text);
       if (isBunTest(command)) tests.scan(text, lineAsShown(text, safe));
       output = clipTail(output === '' ? safe : `${output}\n${safe}`, OUTPUT_TAIL_CHARS);
     },

@@ -228,7 +228,7 @@ of this repository's last 81 pushes to `main` were such a tree.
 | the subject ends `(#N)` | only a merge of PR N is a candidate |
 | PR N merged as **this** commit | a `(#N)` typed by hand proves nothing |
 | its head is in this repository | a fork writes its own workflow; its green is not reused |
-| the newest same-repository run on that head concluded `success`, under `--max-age` (default `24h`) | the runner image and the registry move |
+| the newest same-repository run on that head that did not conclude `skipped` concluded `success`, under `--max-age` (default `24h`) | a run that skipped every job judged nothing, so the one before it decides; the runner image and the registry move |
 | the tree that run tested is this tree | a base that moved after the run is an untested merge. The run says its tree with an artifact, below; without one the head's tree is compared, which a branch behind its base never matches |
 | the base that run named, `-on-<tree>` in the artifact, is this commit's parent, tree for tree | the run skipped jobs by what the pull request changed on THAT base; over another one the push changes more than it looked at. A run that named no base skipped nothing by a diff, and is not asked |
 | what the run recorded was read whole | past 100 artifacts, or with a `tested-tree-` name that holds no tree, the part not read may name another one |

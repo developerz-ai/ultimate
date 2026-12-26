@@ -24,7 +24,7 @@ import {
   stoppedFacts,
   stoppedFix,
 } from './verify-stalled-progress';
-import { lineAsShown, redactedArgv, redactedText } from './verify-stalled-redact';
+import { lineAsShown, redactedArgv, redactedOutput } from './verify-stalled-redact';
 import type { VerifyStepName } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
 import { STEP_TIMEOUT_FIELD } from './verify-step-deadline';
@@ -88,7 +88,8 @@ export interface StoppedExpiry extends StepExpiry {
   readonly inFlight: readonly StoppedRun[];
 }
 
-const shownOf = (run: StoppedRun): string => run.shown ?? redactedText(run.output ?? '');
+const shownOf = (run: StoppedRun): string =>
+  run.shown ?? redactedOutput(run.command, run.output ?? '');
 
 /**
  * A run that was handed its files says which it was in (`verify-stalled-files.ts`). One that selects

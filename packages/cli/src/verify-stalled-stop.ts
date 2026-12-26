@@ -18,7 +18,7 @@ import type { PrintedRun } from './verify-stalled-output';
 import { writeStoppedOutput } from './verify-stalled-output';
 import type { LastLine, StoppedReport } from './verify-stalled-progress';
 import { shownPath } from './verify-stalled-progress';
-import { redactedPart, redactedRun, redactedText } from './verify-stalled-redact';
+import { redactedOutput, redactedPart, redactedRun, redactedText } from './verify-stalled-redact';
 import type { VerifyStepName } from './verify-step';
 import type { FileSelecting } from './verify-tests';
 import { stepTestFiles } from './verify-tests';
@@ -71,6 +71,12 @@ function lineUpTo(raw: string, shown: string, end: number): string {
   return commonStart(line, redactedText(before).split('\n')[at] ?? '').trim();
 }
 
+/** What a run that has not settled printed so far, as its result would have it. */
+const soFar = (command: readonly string[], streamed?: Streams): ExecResult => {
+  const { stdout = '', stderr = '' } = streamed ?? {};
+  return { command, code: 1, ok: false, stdout, stderr, durationMs: 0 };
+};
+
 /** The guard forgets a run that settled green; its verdicts are half of what a stop has to tell. */
 export function recordRuns(runner: Runner): RunRecord {
   interface Run {
@@ -109,10 +115,10 @@ export function recordRuns(runner: Runner): RunRecord {
       if (spoke === undefined) return undefined;
       const { run, stream, end } = spoke;
       return () => {
-        const { result, streamed } = run;
-        const raw = (result ?? streamed)?.[stream] ?? '';
-        const shown = result === undefined ? redactedPart(raw) : redactedRun(result)[stream];
-        const line = lineUpTo(raw, shown, end);
+        const { command, result, streamed } = run;
+        const read = result ?? soFar(command, streamed);
+        const shown = redactedRun(read, result === undefined ? redactedPart : redactedText);
+        const line = lineUpTo(read[stream], shown[stream], end);
         return line === '' ? {} : { line: clipTail(line, LAST_LINE_CHARS) };
       };
     },
@@ -144,18 +150,13 @@ const shownRun = (
 ): StoppedRun => {
   if (run.output !== undefined) {
     return result === undefined
-      ? { ...run, shown: redactedText(run.output) }
+      ? { ...run, shown: redactedOutput(run.command, run.output) }
       : { ...run, shown: execOutput(redactedRun(result)), reported: reportedBy(result) };
   }
-  const { stdout, stderr } = result ?? streamed ?? { stdout: '', stderr: '' };
-  const read = { command: run.command, code: 1, ok: false, stdout, stderr, durationMs: 0 };
+  const read = result ?? soFar(run.command, streamed);
   const output = execOutput(read);
   if (output === '') return run;
-  const shown = execOutput({
-    ...read,
-    stdout: redactedPart(stdout),
-    stderr: redactedPart(stderr),
-  });
+  const shown = execOutput(redactedRun(read, redactedPart));
   return { ...run, output, shown, reported: reportedBy(read), unended: true };
 };
 

@@ -72,8 +72,8 @@ describe('keepStoppedOutput', () => {
     const text = 'dial postgres://u:line-secret-2@db/x\nAPI_KEY=sk-live-123 next';
     await keepStoppedOutput({ root, step: 'live', runId: '0a1b2c3d', runs: [run(text)] });
     const kept = await read(`${STOPPED_OUTPUT_DIR}/live-0a1b2c3d.log`);
-    expect(kept).toContain('dial postgres://u:[redacted]@db/x\nAPI_KEY=[redacted] next');
-    expect(kept).not.toMatch(/line-secret-2|sk-live-123/);
+    expect(kept).toContain('dial postgres://u:[redacted]@db/x\nAPI_KEY=[redacted]');
+    expect(kept).not.toMatch(/line-secret-2|sk-live-123| next/);
   });
 
   test('a credential of many lines is cut before the middle goes, not half of it after', async () => {
