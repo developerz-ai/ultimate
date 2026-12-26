@@ -80,6 +80,7 @@ import { tempTreeFindings } from './temp-tree';
 import { bareErrorFindings } from './test-bare-error';
 import { testDiscoveryFindings } from './test-discovery';
 import { testFixFindings } from './test-fix-citations';
+import { frozenClockSpanFindings } from './test-frozen-clock-span';
 import { mockBuiltinFindings } from './test-mock-builtin';
 import { realSleepFindings } from './test-real-sleep';
 import { slowTestFindings } from './test-slow';
@@ -302,6 +303,7 @@ export const ERROR_CHECKS: readonly HostCheck[] = [
   testFixFindings,
   bareErrorFindings,
   realSleepFindings,
+  frozenClockSpanFindings,
   slowTestFindings,
   busPublishFindings,
   launchDeadlineFindings,

@@ -6731,6 +6731,11 @@
       "at": "packages/testing/src/errors.ts"
     },
     {
+      "code": "X_TEST_FROZEN_CLOCK_SPAN",
+      "owner": "scripts",
+      "at": "scripts/test-frozen-clock-span.ts"
+    },
+    {
       "code": "X_TEST_ISLAND_BUILD_REUSED",
       "owner": "testing",
       "at": "packages/testing/src/errors.ts"
