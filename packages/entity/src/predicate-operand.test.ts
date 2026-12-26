@@ -103,6 +103,9 @@ const both = async (predicate: Predicate): Promise<readonly unknown[]> => [
   await answer(postgres, predicate),
 ];
 
+/** No type declares it yet. */
+const { rawJSON } = JSON as unknown as { readonly rawJSON: (text: string) => object };
+
 const REFUSED = ['X_INVARIANT_VIOLATED', 'X_INVARIANT_VIOLATED'];
 
 describe('timestamp(): an operand is one instant in both drivers', () => {
@@ -340,6 +343,7 @@ describe('contains and contained-by on json(): the operand is read as JSON', () 
     ['a Map with a property of its own', Object.assign(new Map(), { k: 'v' })],
     ['a Set with a property nobody set', Object.assign(new Set(), { k: undefined })],
     ['a bigint', { k: 1n }],
+    ['raw JSON of a number JS rounds', { k: rawJSON('9007199254740993') }],
     ['a value whose toJSON answers nothing', { k: { toJSON: () => undefined } }],
   ])(
     '%s is refused by both: dropped, it left {}, which every object contains',
@@ -353,6 +357,7 @@ describe('contains and contained-by on json(): the operand is read as JSON', () 
     ['contains', { k: 'v' }, [0, 1, 2]],
     ['contains', { k: 'w' }, []],
     ['contains', { k: 'v', gone: undefined }, [0, 1, 2]],
+    ['contains', { k: rawJSON('"v"') }, [0, 1, 2]],
     ['contained-by', { k: 'v', more: new Date(0) }, [0, 1, 2]],
     ['contains', null, []],
   ] as const)('%s %p answers the same rows in both', async (op, value, expected) => {

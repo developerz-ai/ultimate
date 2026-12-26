@@ -14,6 +14,8 @@ import {
 import { integer, text, uuid } from './columns';
 import { type Driver, memoryDriver } from './database';
 import { entity } from './entity';
+import { SEED_LOCK } from './lock-key';
+import { memoryLockWaiters } from './memory-lock';
 import { postgresDriver } from './pg-driver';
 import { clearRegistry } from './registry';
 import { defineSeed } from './seed';
@@ -62,11 +64,13 @@ describe('the seeds` lock, in a transaction', () => {
       ...calm,
       repo: (target) => {
         const repo = calm.repo(target);
+        const { holdKey } = repo;
+        if (holdKey === undefined) return repo;
         return {
           ...repo,
           holdKey: async (key, given) => {
             held += 1;
-            return repo.holdKey?.(key, given);
+            return holdKey(key, given);
           },
         };
       },
@@ -91,9 +95,30 @@ describe('the seeds` lock, in a transaction', () => {
     expect(await withTransaction(() => run(postgresDriver))).toEqual({ ...wrote, held: 1 });
   });
 
-  test('is none of the memory driver`s, whose seed runs inside a database transaction too', async () => {
-    const ran = await withTransaction(() => run(memoryDriver));
-    expect(ran).toMatchObject({ inserted: 3, updated: 0, skipped: 0 });
+  test('is none of the memory driver`s: its seed runs in a database transaction, and holds nothing', async () => {
+    const memory = memoryDriver();
+    await withTransaction(async () => {
+      expect(await run(() => memory)).toEqual({ inserted: 3, updated: 0, skipped: 0, held: 1 });
+      // Asked for, and not taken: another caller has it at once, with that transaction still open.
+      const free = memory.repo(plans).lockKey?.('seed', async () => 'free', SEED_LOCK);
+      expect(await free).toBe('free');
+      expect(memoryLockWaiters()).toBe(0);
+    });
+  });
+
+  test('is not asked of a driver that cannot hold one', async () => {
+    const without = (): Driver => {
+      const calm = memoryDriver();
+      return {
+        ...calm,
+        repo: (target) => {
+          const { holdKey: _none, ...rest } = calm.repo(target);
+          return rest;
+        },
+      };
+    };
+    const ran = await withTransaction(() => run(without));
+    expect(ran).toEqual({ inserted: 3, updated: 0, skipped: 0, held: 0 });
   });
 
   test('every upsert that read before the lock was there reads once more, not only the first to ask', async () => {

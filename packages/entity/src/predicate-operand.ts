@@ -207,8 +207,8 @@ const noJson = <Row>(entity: EntityCore<Row>, predicate: Predicate): EntityError
   refused(
     entity,
     predicate,
-    'expected a JSON value: a bigint, a function, a Map, a Set, NaN, an invalid date, an undefined list item, a value whose toJSON() answers undefined, a cycle, or text with a NUL or half a character is in no json() column',
-    `.andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, '${predicate.op}', ${predicate.op === 'in' ? '[{ a: 1 }]' : '{ a: 1 }'})   // a plain object, list, string, finite number or boolean; a bigint as the string or number the row holds`,
+    'expected a JSON value: a bigint, a function, a Map, a Set, NaN, an invalid date, an undefined list item, a value whose toJSON() answers undefined, a cycle, raw JSON of a number JS rounds, or text with a NUL or half a character is in no json() column',
+    `.andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, '${predicate.op}', ${predicate.op === 'in' ? '[{ a: 1 }]' : '{ a: 1 }'})   // a plain object, list, string, finite number or boolean; a bigint, or a number of more digits than JS keeps, as the string or number the row holds`,
   );
 
 /**

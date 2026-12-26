@@ -15,9 +15,11 @@ const isRawJson = (part: unknown): part is { readonly rawJSON: string } =>
 
 /**
  * `new Number(5)` as the value `JSON.stringify` writes of it, by its own steps: a number and a
- * string are converted, so their overrides count, and a boolean is the one it holds.
+ * string are converted, so their overrides count, and a boolean is the one it holds. Raw JSON is the
+ * value it spells, and goes no further as text.
  */
 const unboxed = (part: unknown): unknown => {
+  if (isRawJson(part)) return JSON.parse(part.rawJSON);
   if (part instanceof Number) return +part;
   if (part instanceof String) return String(part);
   return part instanceof Boolean ? Boolean.prototype.valueOf.call(part) : part;
@@ -25,11 +27,11 @@ const unboxed = (part: unknown): unknown => {
 
 /**
  * An object of some class that JSON writes as `{}`: a `RegExp`, a `Promise`. A `Map` and a `Set` are
- * two whatever properties they carry: `{ b: 2 }` is not what a `Map` with a `b` holds. So is a boxed
- * bigint, which JSON refuses. One with a `toJSON` of its own never gets here, its answer does.
+ * two whatever properties they carry: `{ b: 2 }` is not what a `Map` with a `b` holds. One with a
+ * `toJSON` of its own never gets here, its answer does.
  */
 const writesNothing = (part: object): boolean => {
-  if (part instanceof Map || part instanceof Set || part instanceof BigInt) return true;
+  if (part instanceof Map || part instanceof Set) return true;
   const kind: unknown = Object.getPrototypeOf(part);
   const plain = kind === Object.prototype || kind === null || Array.isArray(part);
   return !plain && Object.keys(part).length === 0;
@@ -39,7 +41,7 @@ const writesNothing = (part: object): boolean => {
  * What `JSON.stringify` drops, or writes as `null` or `{}`, without a word: the operand would ask for
  * another value than the caller named. A KEY holding `undefined` is none of these: no JSON has that
  * key, and an insert leaves it out too. A key whose value's `toJSON` answers `undefined` is one: the
- * caller did name a value there (`textOf`, which still has the holder).
+ * caller did name a value there (`isUnwritten`).
  */
 const isLost = (part: unknown, listed: boolean): boolean =>
   typeof part === 'function' ||
@@ -49,64 +51,30 @@ const isLost = (part: unknown, listed: boolean): boolean =>
   (typeof part === 'object' && part !== null && writesNothing(part));
 
 /**
- * A list or an object as its properties are NOW, by the reads `JSON.stringify` makes: a list by its
- * length and indexes, never by its iterator. A getter is asked here and nowhere else.
+ * The one loss a replacer is not shown: a `toJSON` that made `null` of an invalid date, or nothing at
+ * all of another value. Only for these two answers is the holder asked again, a getter with it, and
+ * what it says can refuse the operand and never change it.
  */
-const copyOf = (part: object): object => {
-  const from = part as Readonly<Record<string, unknown>>;
-  return Array.isArray(part)
-    ? Array.from({ length: part.length }, (_, at): unknown => part[at])
-    : Object.fromEntries(Object.keys(from).map((key) => [key, from[key]]));
+const isUnwritten = (holder: unknown, key: string, part: unknown): boolean => {
+  if (part !== null && part !== undefined) return false;
+  const before = (holder as Readonly<Record<string, unknown>>)[key];
+  return part === null ? before instanceof Date : before !== undefined;
 };
 
 /**
- * Hands `JSON.stringify` a copy of each list and object it comes to, which it and the judge then
- * read. `undefined` for one that is inside itself: the copies hide that from `JSON.stringify`.
- */
-const readingOnce = () => {
-  const path: { readonly copy: object; readonly from: object }[] = [];
-  const within = new Set<object>();
-  return (holder: unknown, part: unknown): unknown => {
-    if (typeof part !== 'object' || part === null) return part;
-    for (let last = path.at(-1); last !== undefined && last.copy !== holder; last = path.at(-1)) {
-      within.delete(last.from);
-      path.pop();
-    }
-    if (within.has(part)) return undefined;
-    const copy = copyOf(part);
-    path.push({ copy, from: part });
-    within.add(part);
-    return copy;
-  };
-};
-
-/**
- * The value as JSON text, or `undefined` when no `jsonb` holds it. `whole` is an OPERAND's rule:
- * nothing the caller named may be lost on the way, and a getter is asked once, so what is judged
- * here is what is sent.
+ * The value as JSON text, or `undefined` when no `jsonb` holds it: ONE `JSON.stringify`, whose
+ * replacer judges each key and value as it is written, so there is no second reading of a value that
+ * could differ from what is sent. `whole` is an OPERAND's rule: nothing the caller named may be lost
+ * on the way.
  */
 const textOf = (value: unknown, whole = false): string | undefined => {
   let held = true;
-  const read = readingOnce();
   const judge = function (this: unknown, key: string, given: unknown): unknown {
-    // Written as it stands, by `JSON.stringify` alone.
-    if (isRawJson(given)) {
-      if (spelledBy(given.rawJSON)?.held !== true) held = false;
-      return given;
-    }
+    if (isRawJson(given) && !comesBack(given.rawJSON)) held = false;
     const part = unboxed(given);
     if (!storable(key) || (typeof part === 'string' && !storable(part))) held = false;
-    if (whole && isLost(part, Array.isArray(this))) held = false;
-    // `toJSON` has made `null` of an invalid date by now, or nothing at all of another value; the
-    // holder still has what the caller wrote.
-    const before = (this as Readonly<Record<string, unknown>>)[key];
-    if (whole && part === null && before instanceof Date) held = false;
-    if (whole && part === undefined && before !== undefined) held = false;
-    if (!whole) return part;
-    // Once refused, nothing below is asked for its value.
-    const copy = held ? read(this, part) : null;
-    if (copy === undefined && part !== undefined) held = false;
-    return copy;
+    if (whole && (isLost(part, Array.isArray(this)) || isUnwritten(this, key, part))) held = false;
+    return part;
   };
   try {
     const text = JSON.stringify(value, judge);
@@ -176,6 +144,10 @@ const tagged: SourceReviver = (_key, part, { source }) => {
 /** One spelling per `jsonb` value: equal keys are what Postgres calls equal. */
 const keyOfText = (text: string): string => canonicalJson(parsedBy(text, tagged));
 
+/** Whether JS holds every number of the text: 9007199254740993 is read as the one before it. */
+const comesBack = (text: string): boolean =>
+  keyOfText(text) === keyOfText(JSON.stringify(JSON.parse(text)));
+
 /**
  * An operand that was judged, as the text it was judged by. `toJSON` may answer another value the
  * next time, so nothing reads the caller's own again: a `neq` would compare with what nobody judged.
@@ -237,29 +209,41 @@ export const sameJson = (held: unknown, asked: unknown): boolean => {
 const said = new Set<string>();
 
 /**
- * The value to pass for the text `null`, under each operator: `null` itself is the NULL test there.
- * Only JSON's `null` is contained by JSON's `null`, and no operator excludes that, so `neq` keeps its
- * own and is handed an object whose JSON is `null`.
+ * What to pass in place of a text, `value` being that text: it finds the same rows, now and once a
+ * string is only a string. A `null` by itself is the test for SQL NULL, and a string such as `'5'` is
+ * itself read as JSON text here, so either is handed over by a `toJSON`. The value is never printed:
+ * it is the caller's data.
  */
-const jsonNullCall = (property: string, op: string): string => {
-  const none = '{ toJSON: () => null }';
-  if (op === 'eq') return `'${property}', 'contained-by', null`;
-  return `'${property}', '${op}', ${op === 'in' ? `[${none}]` : none}`;
+const insteadOf = (text: string): { readonly call: string; readonly why: string } => {
+  if (!comesBack(text)) {
+    return {
+      call: 'value',
+      why: 'as it is until 34.0.0: JS rounds its number, so store such a one as a string',
+    };
+  }
+  const spelled: unknown = JSON.parse(text);
+  return spelled === null || spelledBy(spelled) !== undefined
+    ? {
+        call: '{ toJSON: () => JSON.parse(value) }',
+        why: "null by itself is SQL NULL, and until 34.0.0 a string such as '5' by itself is the number",
+      }
+    : { call: 'JSON.parse(value)', why: 'or what JSON.stringify was given to make this text' };
 };
 
-/** Once per column, and only for a string that is JSON text. The call it prints keeps the operator. */
+/** Once per column, and only for a string that is JSON text. An `in` list keeps its other items. */
 export const sayJsonText = (entity: string, property: string, op: string, asked: unknown): void => {
   const column = `${entity}.${property}`;
   const spelled = said.has(column) ? undefined : spelledBy(asked);
   if (spelled === undefined) return;
   said.add(column);
+  const { call, why } = insteadOf(spelled.text);
   logger.warn('entity.json.text_operand', {
     column,
     cause: `a filter on ${column} compares it with a string that is JSON text, which finds the value the text spells and not that very string; 34.0.0 finds the string only`,
     fix:
-      spelled.text.trim() === 'null'
-        ? `db.${entity}.andWhere(${jsonNullCall(property, op)})   // JSON's null; '${op}' with null itself is SQL NULL`
-        : `db.${entity}.andWhere('${property}', '${op}', ${op === 'in' ? '[{ a: 1 }]' : '{ a: 1 }'})   // the value itself, never JSON.stringify(value); a string the row holds, such as '5', is asked for as '"5"' until 34.0.0`,
+      op === 'in'
+        ? `${call}   // in place of that one item of the list, value being the item: ${why}`
+        : `db.${entity}.andWhere('${property}', '${op}', ${call})   // value being the text: ${why}`,
   });
 };
 

@@ -23,6 +23,9 @@ import { clearRegistry } from './registry';
 
 const PGLITE_BOOT_MS = 30_000;
 
+/** `JSON.rawJSON`: how a number past 2^53 is written with all its digits. No type declares it yet. */
+const { rawJSON } = JSON as unknown as { readonly rawJSON: (text: string) => object };
+
 /** Eight characters, and the JSON text of the one no `text` holds. */
 const NUL_TEXT = '"\\u0000"';
 
@@ -244,41 +247,72 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     }
   });
 
+  /** What a notice prints, asked of the text it was printed for: `value` is what the caller passes now. */
+  const printed = (fix: string, value: string): unknown =>
+    (
+      new Function('db', 'value', `return ${fix.replace('json_operand_docs', 'docs')}`) as (
+        on: typeof db,
+        value: string,
+      ) => unknown
+    )(db, value);
+
   test.each([
-    ['eq', 'null'],
-    ['neq', 'null'],
-    ['in', 'null'],
-    ['eq', '{"a":1}'],
-    ['neq', '{"a":1}'],
-    ['in', '{"a":1}'],
-  ] as const)(
-    'the call the notice prints for %s with the text %p finds the rows the text found',
-    async (op, text) => {
+    'null',
+    '{"a":1}',
+    '[1, 2]',
+    '5',
+    '"5"',
+    '"draft"',
+    'true',
+    '9007199254740992',
+    '9007199254740993',
+  ])(
+    'what the notice prints for the text %p finds the rows the text found, under each operator',
+    async (text) => {
       const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+      const fixOf = (): string =>
+        ((warn.mock.calls.at(-1)?.[1] ?? { fix: '' }) as unknown as { readonly fix: string }).fix;
       try {
-        const found = await labels('data', op, op === 'in' ? [text] : text);
-        const { fix } = (warn.mock.calls[0]?.[1] ?? { fix: '' }) as unknown as {
-          readonly fix: string;
-        };
-        const rows = (await (
-          new Function('db', `return ${fix.replace('json_operand_docs', 'docs')}`) as (
-            on: typeof db,
-          ) => typeof db.docs
-        )(db).all()) as readonly { readonly label: string }[];
-        expect(rows.map((row) => row.label).sort()).toEqual(found);
-        // The call itself needs no text, so it goes on meaning this once a string is only a string.
-        expect(warn.mock.calls).toHaveLength(1);
+        for (const op of ['eq', 'neq'] as const) {
+          resetJsonTextNotices();
+          const found = await labels('data', op, text);
+          const rows = await (printed(fixOf(), text) as typeof db.docs).all();
+          expect([op, rows.map((row) => row.label).sort()]).toEqual([op, found]);
+        }
+        // One item of a list is replaced, and the others go on being asked for.
+        resetJsonTextNotices();
+        const found = await labels('data', 'in', [text, 0, 'draft']);
+        expect(found).toContain('zero');
+        expect(fixOf()).not.toContain('andWhere(');
+        expect(await labels('data', 'in', [printed(fixOf(), text), 0, 'draft'])).toEqual(found);
       } finally {
         warn.mockRestore();
       }
     },
   );
 
+  test('a notice names no value the caller asked for', async () => {
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      await labels('data', 'eq', '{"email":"ada@example.com"}');
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('ada');
+      expect(warn.mock.calls).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   const cycle: Record<string, unknown> = {};
   cycle['self'] = cycle;
   test.each([
     ['a bigint', 5n],
     ['a bigint inside', { a: 5n }],
+    // It would be read back as the number before it, which is another row's.
+    ['raw JSON of a number JS rounds', rawJSON('9007199254740993')],
+    ['raw JSON of one inside', { a: [rawJSON('0.10000000000000000001')] }],
+    ['raw JSON past every JS number', rawJSON('1e400')],
+    ['raw JSON of a NUL', { a: rawJSON(NUL_TEXT) }],
+    ['raw JSON under a key with a NUL', { 'a\u0000': rawJSON('1') }],
     ['a function', () => 1],
     // `JSON.stringify` drops each of these, or writes `null` or `{}` for it, without a word.
     ['a function inside', { a: () => 1 }],
@@ -334,9 +368,6 @@ describe('an operand is the JSON that `JSON.stringify` writes', () => {
       return this.name.toUpperCase();
     }
   }
-  /** `JSON.rawJSON`: how a number past 2^53 is written with all its digits. No type declares it yet. */
-  const { rawJSON } = JSON as unknown as { readonly rawJSON: (text: string) => object };
-
   // Each is made anew for either side: one of them counts how often it is asked.
   test.each<readonly [string, () => unknown]>([
     [
@@ -375,15 +406,56 @@ describe('an operand is the JSON that `JSON.stringify` writes', () => {
     ],
     ['bytes', () => new Uint8Array([1, 2])],
     ['a proxy', () => new Proxy([{ a: 1 }], {})],
-    ['raw JSON', () => ({ a: rawJSON('9007199254740993'), b: [rawJSON('"x"')] })],
+    ['raw JSON that JS holds', () => ({ a: rawJSON('9007199254740992'), b: [rawJSON('"x"')] })],
+    [
+      'a list whose first item changes the second as it is written',
+      () => {
+        const list: unknown[] = [];
+        const first = {
+          toJSON: () => {
+            list[1] = 2;
+            return 0;
+          },
+        };
+        list.push(first, 1);
+        return list;
+      },
+    ],
+    [
+      'an object that drops a key as it is written',
+      () => {
+        const held: { a: unknown; b?: number } = { a: 0, b: 1 };
+        held.a = {
+          toJSON: () => {
+            delete held.b;
+            return 0;
+          },
+        };
+        return held;
+      },
+    ],
+    [
+      'a getter that answers null',
+      () => ({
+        get a() {
+          return null;
+        },
+      }),
+    ],
   ])('%s', (_case, made) => {
     expect(jsonText(made())).toBe(JSON.stringify(made()));
   });
 
   test.each<readonly [string, unknown]>([
     ['a boxed bigint with a property', Object.assign(Object(5n), { a: 1 })],
-    ['raw JSON of a NUL', { a: rawJSON(NUL_TEXT) }],
-    ['raw JSON of a number no numeric holds', [rawJSON('1e131072')]],
+    [
+      'a getter that answers a date that is none',
+      {
+        get at() {
+          return new Date(Number.NaN);
+        },
+      },
+    ],
   ])('%s is no operand', (_case, value) => {
     expect(jsonText(value)).toBeUndefined();
   });
