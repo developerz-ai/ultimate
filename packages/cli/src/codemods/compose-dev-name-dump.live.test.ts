@@ -7,12 +7,15 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { paced } from '@ultimat3/core/test-pace';
 import { DUMP_CHECK } from './compose-dev-name-refusal';
 
-// The plain Postgres the test services already pull (docker/docker-compose.test.yml), digest and
-// all: a runner that started them holds it, so the live step runs this rather than skipping it.
+// The plain Postgres the test services pull (docker/docker-compose.test.yml), by tag: a runner
+// that started them holds the image, but not necessarily under the digest the compose file pins.
+// The main service moved to pgvector/pgvector, so the plain image is now the TLS sidecar's.
 const COMPOSE = await Bun.file(
   new URL('../../../../docker/docker-compose.test.yml', import.meta.url),
 ).text();
-const IMAGE = /image: (postgres:\S+)/.exec(COMPOSE)?.[1] ?? '';
+const IMAGES = [...COMPOSE.matchAll(/image: (postgres:\S+)/g)].map(
+  (match) => match[1]?.replace(/@sha256:[0-9a-f]{64}$/, '') ?? '',
+);
 
 const TIMEOUT = 60_000;
 
@@ -24,11 +27,17 @@ const docker = (args: readonly string[], stdin?: Uint8Array) =>
     timeout: TIMEOUT,
   });
 
-// Skipped, and why: no docker binary, a daemon that does not answer, or no local postgres image.
+const hasImage = (image: string) =>
+  image !== '' && docker(['image', 'inspect', image]).exitCode === 0;
+// A digest-pinned reference can be absent while the same tag is present locally; take the first
+// reference this box holds. One image is all the test ever runs.
+const IMAGE = IMAGES.find(hasImage) ?? '';
+
+// Skipped, and why: no docker binary or a daemon that does not answer. The canary below fails
+// loudly when docker is up but no declared postgres image is present, rather than skipping the
+// dump proof behind a silent `ready` false.
 const ready =
-  Bun.which('docker') !== null &&
-  docker(['info', '--format', '{{.ID}}']).exitCode === 0 &&
-  docker(['image', 'inspect', IMAGE]).exitCode === 0;
+  Bun.which('docker') !== null && docker(['info', '--format', '{{.ID}}']).exitCode === 0;
 const name = `xtest-dump-${crypto.randomUUID()}`;
 
 // By the name alone, never only after a clean start: a `run` cut short may still have made it. And
@@ -41,8 +50,11 @@ afterAll(() => {
   expect(volumes.filter((one) => docker(['volume', 'inspect', one]).exitCode === 0)).toEqual([]);
 }, paced(TIMEOUT));
 
-test('the test services pin a plain postgres image this test can run', () => {
-  expect(IMAGE).toStartWith('postgres:');
+test('a postgres image the test services declare is present to run', () => {
+  expect(IMAGES.map((image) => image.startsWith('postgres:'))).toContain(true);
+  if (!ready) return; // no docker here: the live case skips by design
+  expect(IMAGE).not.toBe('');
+  expect(hasImage(IMAGE)).toBe(true);
 });
 
 describe('live · compose-dev-name, the dump is proven before down', () => {

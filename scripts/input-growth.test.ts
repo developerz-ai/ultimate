@@ -4,6 +4,9 @@
 // slow: each reader is timed at the largest input it accepts, over every shape; that time is the assertion.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+// The gate passes ULTIMATE_TEST_PACE to every child run; a fixed backstop would ignore it and turn
+// an honest slow-machine scan into a timeout. paced() stretches the same declared number there.
+import { paced } from '../packages/core/src/test-pace';
 import { INPUT_ROWS, inputGrowthResult, sweepRow, tableFindings } from './input-growth';
 import { type CorpusFile, corpus, corpusFile } from './lib/corpus';
 import { readersIn } from './lib/input-growth-listed';
@@ -13,6 +16,10 @@ import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
 // A backstop, not an assertion: each row is a fraction of a second.
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
+
+// The suite's sweeps are timed, not a single tree read: the gate's measured pace applies to them.
+// A third argument on the timed case overrides the backstop above, so it is paced explicitly.
+const SWEEP_TIMEOUT_MS = paced(REPO_SCAN_TIMEOUT_MS);
 
 const SLOW = 'X_INPUT_GROWTH_SUPERLINEAR';
 const UNLISTED = 'X_INPUT_GROWTH_UNLISTED';
@@ -38,13 +45,19 @@ describe('what shipped quadratic is caught', () => {
   // packages/ui/src/content/markdown-parse.ts until 33.1.3, and what replaced it.
   const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 
-  test('the Markdown heading, on no hint of where to look', async () => {
-    const source = `const ATX = ${String(HEADING)};`;
-    const [finding] = await caught(source, (text) => text.split('\n').map((l) => HEADING.exec(l)));
-    expect(finding?.code).toBe(SLOW);
-    expect(finding?.at).toBe(`${PATH}:1`);
-    expect(finding?.cause).toContain('at the 262144 it is handed at most');
-  });
+  test(
+    'the Markdown heading, on no hint of where to look',
+    async () => {
+      const source = `const ATX = ${String(HEADING)};`;
+      const [finding] = await caught(source, (text) =>
+        text.split('\n').map((l) => HEADING.exec(l)),
+      );
+      expect(finding?.code).toBe(SLOW);
+      expect(finding?.at).toBe(`${PATH}:1`);
+      expect(finding?.cause).toContain('at the 262144 it is handed at most');
+    },
+    SWEEP_TIMEOUT_MS,
+  );
 
   test('the SVG tag scan, named by the line its regex is on', async () => {
     // packages/storage/src/upload.ts until 33.1.3: from every `<?` to the end of the upload.
