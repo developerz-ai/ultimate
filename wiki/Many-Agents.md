@@ -4,7 +4,7 @@
 
 | Who | Runs | Never runs |
 |---|---|---|
-| a worker with a file set | `bun test ./its/file.test.ts`, `x test --filter <path>` over up to 3 files, `biome check <its paths>` | `x verify`, `bun run verify`, a whole `x test`, `bun run coverage` |
+| a worker with a file set | `bun test ./its/file.test.ts`, `x test --filter <path>` over up to 3 files, `biome check <its paths>`; any check under a minute in [the short line](#the-short-line) | `x verify`, `bun run verify`, a whole `x test`, `bun run coverage` |
 | the coordinator | `bun run verify` (or `x verify`) once, after the workers land | a second gate beside the first |
 | a read-only agent (research, explore) | one command at a time, output bounded with `head` | any build, test, typecheck or index run |
 
@@ -12,27 +12,29 @@
 
 ## The machine ledger
 
-One ledger per machine and user, at `/tmp/ultimate-heavy-<uid>`, shared by every checkout and every Ultimate app on the machine. It admits, under a cgroup cap (the smallest `memory.max` above this process, v2 or v1's `memory.limit_in_bytes`), **the cap less a measured 2.5 GiB margin** — the cap is the run's own; on a host with no cap, **half of its RAM**. Each heavy run reserves its measured peak first, in arrival order, and waits when it does not fit.
+One ledger per machine and user, at `/tmp/ultimate-heavy-<uid>`, shared by every checkout and every Ultimate app on the machine. It admits, under a cgroup cap (the smallest `memory.max` above this process, v2 or v1's `memory.limit_in_bytes`), **the cap less a measured 2.5 GiB margin** — the cap is the run's own; on a host with no cap, **half of its RAM**. Each heavy run reserves its measured peak first, in arrival order, and waits when it does not fit. From 8,320 MB of capacity a slice of it is [a line of its own for short runs](#the-short-line).
 
 | Enters the ledger | Reserves |
 |---|---|
 | `tsc -b` of a monorepo (`x verify`'s `typecheck`, `bun run typecheck` at this repository's root) | 4,288 MB at `--builders 2` (`TSC_BUILDERS`; 8,167 MB at the default width), plus this checkout's one-compiler lock |
-| `tsc -p .` of an app (`x verify --only typecheck`) | 768 MB, plus the same lock |
-| `biome check .` (`x verify --only lint`) | 2,112 MB |
+| `tsc -p .` of an app (`x verify --only typecheck`) | 2,432 MB, plus the same lock |
+| `biome check .` (`x verify --only lint`) | 2,624 MB |
 | every batch of `bun test` workers (`x test`, `x verify`'s suites) | 704 MB + the suite's measured p95 worker peak per worker, at any width — automatic or `--workers N` (1,280 MB, 1,792 MB isolated, until measured; one record per batch under `worker-peaks/` in the ledger's directory, per project and suite) |
 | an e2e lane (`x test e2e`, `x verify --only e2e`) | 3,072 MB |
 | one coverage unit (`bun run coverage`), one heavy `bun run preflight` step | 704 MB + 1,280 MB per worker |
 | anything under `x heavy run` | `--mb`, default a monorepo typecheck |
+| anything under `x heavy run --short` | one to three places of 832 MB in the short line: `--mb`, default one |
 
 **What does not enter it, stated:** a bare `bun test ./path`; `x test` selecting 3 files or fewer; an app's own `bun run typecheck` and `bun run lint` scripts (raw `tsc` and `biome`: a scaffolded agent brief says `bunx x verify --only typecheck` instead); `x build`, including the one `budgets` runs; the `drift`, `exercise` and `contract-diff` steps; `x dev`; the test services in Docker; the agent sessions themselves. Those are why a host offers only half its memory, and a cgroup cap keeps its margin.
 
-Every entry is an `flock(2)`, and a holder hands the locked descriptor to the command it starts, so the kernel frees a reservation only when the holder **and** that command are gone. Kill a wrapper with `kill -9` and its reservation lasts until the command it started exits; a killed waiter leaves the queue at once. A killed `x verify` is the exception: its watcher ends everything it started, so the reservation goes with it (`As of 2026-12`, not on Windows). Descendants keep it only by inheritance: a shell's background job does, and a process started through `Bun.spawn` or `node:child_process` does not, because both close the descriptor. So a daemon a shell left running keeps the reservation until it stops (`x heavy status` names the run), and workers a killed `bun` command leaves behind are unaccounted. `As of 2026-11-18`, Bun 1.4.4.
+Every entry is an `flock(2)`, and a holder hands the locked descriptor to the command it starts, so the kernel frees a reservation only when the holder **and** that command are gone. Kill a wrapper with `kill -9` and its reservation lasts until the command it started exits; a killed waiter leaves the queue at once. A killed `x verify` and a killed short run are the exceptions: a watcher ends everything they started, so the reservation goes with it (`As of 2026-12`, not on Windows). Descendants keep it only by inheritance: a shell's background job does, and a process started through `Bun.spawn` or `node:child_process` does not, because both close the descriptor. So a daemon a shell left running keeps the reservation until it stops (`x heavy status` names the run), and workers a killed `bun` command leaves behind are unaccounted. `As of 2026-11-18`, Bun 1.4.4.
 
 ```sh
 x heavy status            # who runs, who waits, load, memory
 x heavy status --json
 x heavy run --label suite --mb 4096 -- bun run test   # any command, in any repository
 x heavy run --max-wait 300 -- bun run test            # give up after 5 minutes in the queue
+x heavy run --short -- bunx tsc -p packages/api --noEmit   # under 60 seconds: not behind a gate, where there is a short line
 ```
 
 **A waiter needs nothing from you: leave it running, it starts by itself.** It prints one line on stderr saying its position, who holds the memory and that, and again only when that changes, so `--json` output stays one document. Killing a waiter loses its place, so a harness with a short command timeout should run the command in the background. To bound the wait, `x heavy run --max-wait <seconds>` stops with `X_HEAVY_WAIT_EXPIRED` and exit 75, without starting the command; `0` is one attempt.
@@ -40,6 +42,33 @@ x heavy run --max-wait 300 -- bun run test            # give up after 5 minutes 
 `x heavy status` names each reservation's processes. After `kill -9` of a wrapper it reads `wrapper pid N exited, command pid M`: M is what still holds the memory, and `--json` carries the same as `wrapperAlive` and `childPids`.
 
 `x heavy run` passes the exit code through and forwards stop signals. A process started inside a reservation inherits it (`ULTIMATE_HEAVY_HOLD`) and never queues behind its own parent. Time spent queued does not count against an `x verify` step's deadline.
+
+## The short line
+
+**A check of seconds goes in with `--short`, and does not wait behind a gate where the machine has a short line.** `x heavy run --short -- <command…>` stands in a line of its own, first come, first served. Two exceptions: a machine below 8,320 MB of capacity has one line for everything, and an older Ultimate on the same machine may hold the memory of both. The capacity is split once, so neither line can take from the other: the head of the main line always has the whole of its share, however many short runs there are. A run bigger than the main line's share starts when nothing else runs, and no new short run starts while it waits for short runs alone. `As of 2026-12-26`.
+
+| Rule | Detail |
+|---|---|
+| The limit | 60 seconds of running time; the wait is not counted. Then the command and everything it started are stopped (SIGTERM, two seconds, SIGKILL), its memory is free again, and the run ends with `X_HEAVY_NOT_SHORT` and exit 124. The `fix:` is the same line without `--short` |
+| What it leaves running | a command that ends in time keeps its own exit code; what it left in the background has one second to end by itself and is then stopped too. Start a server or a daemon without `--short` |
+| At a terminal | the command keeps it: it may ask for a password or open `/dev/tty` |
+| The slice | 2,496 MB, three places of 832 MB. A run takes one place, or as many as `--mb` needs: `--mb 2496` is the whole line, more is refused |
+| Where there is one | from 8,320 MB of capacity, which leaves the main line 5,824 MB: four test workers. With 31 GB of RAM and no cgroup cap the main line keeps 13,549 of 16,045 MB. A 16 GB host has one line, and `--short` is then an ordinary run with no limit |
+| Inside another run | `--short` within a run that has a reservation already uses that one, with no limit of its own. Within a short run another `--short` is refused with `X_HEAVY_NOT_SHORT` |
+| Inside it | a command that itself reserves in the main line (`bun run typecheck`, `x verify`'s `typecheck` and `lint`, `x test` of more than 3 files) is refused at once with `X_HEAVY_NOT_SHORT`: it would hold a place while it waits. What skips the ledger runs |
+| A busy CPU | does not hold it back: at most three short runs start on a saturated machine ([what that costs](#cpu-pressure)) |
+
+Measured in this repository, 8 cores, 31 GB, ten agents at work:
+
+| Check | Peak | Time | Places |
+|---|---|---|---|
+| `tsc -p` of one package | 143–277 MB | 1–3 s | 1 |
+| `bun test` of 1, 3 and 6 files | 88, 231 and 529 MB | 2–11 s | 1 |
+| `bun run boundaries` | 683 MB | 7–10 s | 1 |
+| `tsc -p .` in `examples/dummy`, from cold | 1,858–2,383 MB | 34–42 s | 3: `--mb 2496` |
+| `biome check` of any part of the tree: it reads all of it | 2,227 MB | 16–44 s | 3: `--mb 2496` |
+
+`x heavy status` shows both lines and how long the oldest waiter of each has stood there: `data.main.oldestWaitMs`, `data.short.oldestWaitMs`. The figures at the top of `data` are the whole ledger. An older Ultimate on the same machine knows only the main line: it counts a short run as any other and waits for it, and it may fill the whole capacity, so a short run then waits until it fits beside what that one holds. What it asks for beyond the main line's share gets in only while enough of the short line is free.
 
 ## Merging two features
 
@@ -81,7 +110,7 @@ Memory alone does not bound a machine: at 14.3 of 15.9 GB reserved, an 8-core bo
 | PSI `cpu some avg10` (`/proc/pressure/cpu`) | 80% |
 | without PSI: runnable tasks per core | 2 |
 
-First come, first served still holds: only the head is judged. With nothing admitted one run always starts, whatever the pressure and wherever it comes from, and a head held back by CPU alone goes anyway after 5 minutes, so a long holder cannot starve the queue. The wait line then reads `waits for CPU … CPU pressure 96% (new runs wait at 80%)`; `x heavy status` prints the reading as `cpu:`, and `--json` carries `data.machine.cpu` and `data.cpuGate`. Off on a CI runner, inside a test run, and with `ULTIMATE_HEAVY_CPU=0`. The figures and the reasoning: `packages/cli/src/heavy-pressure.ts`.
+First come, first served still holds: only the head is judged. With nothing admitted one run always starts, whatever the pressure and wherever it comes from, and a head held back by CPU alone goes anyway after 5 minutes, so a long holder cannot starve the queue. The wait line then reads `waits for CPU … CPU pressure 96% (new runs wait at 80%)`; `x heavy status` prints the reading as `cpu:`, and `--json` carries `data.machine.cpu` and `data.cpuGate`. Off on a CI runner, inside a test run, and with `ULTIMATE_HEAVY_CPU=0`. A short run is not held back either, and a full short line has its price: on 8 cores at 74–89% pressure one four-thread run of 23 CPU-seconds took 17.6 s alone and 24.7 s beside three streams of short runs with no pause between them, about 0.4 s for each of the 14 to 17 (`As of 2026-12-25`, medians of six, turn about). The figures and the reasoning: `packages/cli/src/heavy-pressure.ts`.
 
 ## Cores
 

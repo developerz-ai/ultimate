@@ -19,6 +19,7 @@ const RAISED = {
 const gate = (raised: boolean): HopGate => ({
   manifest: { ok: true, findings: [] },
   doctorWarnings: [],
+  advice: [],
   guards: { reported: true, missing: [], differs: [], installed: [], withheld: [] },
   coverage: null,
   exercise: { reported: true, ok: true, findings: [] },

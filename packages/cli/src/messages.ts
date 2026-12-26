@@ -381,6 +381,8 @@ const CATALOG = {
   'cli.heavy.status.wrapperGone': 'wrapper pid {pid} exited',
   'cli.heavy.status.command': 'command pid {pids}',
   'cli.heavy.status.queued': 'queued {position}: {entry}',
+  'cli.heavy.status.oldest': '{summary}; oldest waiting {age}',
+  'cli.heavy.shortLine': 'short line',
   'cli.heavy.run.done': '{command} exited {code} after {ran}, {waited} in the queue',
   // `test-workers.ts`: a step line for a run the machine held below its plan.
   'cli.test.narrowed': 'ran {peak} at once (peak), planned {planned}',

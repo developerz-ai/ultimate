@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
-import { errorDocsUrl, renderFixShellArg } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { Manifest, ManifestChange, ManifestDiff } from '@ultimat3/manifest';
 import { diffManifest, MANIFEST_FILENAME, parseManifest, verifyContract } from '@ultimat3/manifest';
 import { DEFAULT_REMOTE, fetchFixFor } from './affected-base';
@@ -16,7 +16,9 @@ import { msg } from './messages';
 import type { Finding } from './output';
 import { findingFrom } from './output';
 import { exposureReport } from './route-exposure';
-import { gitOut, publishedBaseline } from './verify-contract-base';
+import { gitOut, notManifest, publishedBaseline } from './verify-contract-base';
+import type { Unread } from './verify-contract-self';
+import { asStep, baseIsHead, noCheckout, unreadFinding } from './verify-contract-self';
 import { inCi } from './verify-skip-ceiling';
 import type { StepOutcome, VerifyStep } from './verify-step';
 
@@ -26,19 +28,22 @@ type Env = Readonly<Record<string, string | undefined>>;
 export interface CommittedManifest {
   readonly manifest?: Manifest;
   readonly notice?: string;
-  /** The published base could not be read, or CI selected the tested HEAD itself. */
-  readonly unread?: { readonly why: string; readonly fix: string };
+  /** Set where CI could not read what was published, so nothing was compared with it. */
+  readonly unread?: Unread;
 }
 
 const file = MANIFEST_FILENAME;
+
+const NEITHER = `the base of this pull request is not fetched, and ${file} is not committed at HEAD`;
 
 /**
  * The commit whose manifest is published. A pull request in CI (`GITHUB_BASE_REF`) has the
  * rebaselined manifest committed at HEAD, so its baseline is the merge base with the target
  * branch. A shallow checkout (CI's: depth 1, the base fetched at depth 1) reaches no merge base, and
- * the fetched base ref itself is then the baseline, on a PR merge commit, its first parent. An
- * unfetched base falls back to HEAD. CI also marks a resolved HEAD as unread: neither can judge
- * what this pull request broke. Everywhere else, HEAD.
+ * the fetched base ref itself is then the baseline — on a PR merge commit, its first parent. Only a
+ * base that is not fetched at all falls back to HEAD, names the fetch, and is `unread`: that file is
+ * the pull request's own, so the comparison finds nothing whatever was broken. So is, in CI, a base
+ * that holds HEAD already. Everywhere else, HEAD.
  */
 async function baselineRev(
   root: string,
@@ -49,28 +54,20 @@ async function baselineRev(
   if (base === undefined || base === '') return { rev: 'HEAD' };
   const ref = `${DEFAULT_REMOTE}/${base}`;
   const notice = msg('cli.verify.contract.mergeBase', { file, ref });
-  const unread = {
-    why: msg('cli.verify.contract.selfCompared', { file }),
-    fix: msg('cli.verify.contract.prRepair', { fetch: fetchFixFor(ref) }),
-  };
-  const head = (
-    await gitOut(root, runner, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])
-  )?.trim();
   const sha = (await gitOut(root, runner, ['merge-base', 'HEAD', ref]))?.trim();
-  if (sha !== undefined && sha !== '')
-    return { rev: sha, notice, ...(inCi(env) && sha === head ? { unread } : {}) };
+  if (sha !== undefined && sha !== '') {
+    const head = await gitOut(root, runner, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+    const own = inCi(env) && sha === head?.trim();
+    return { rev: sha, notice, ...(own ? { unread: baseIsHead(ref) } : {}) };
+  }
   const tip = await gitOut(root, runner, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
   if (tip !== undefined)
-    return {
-      rev: ref,
-      notice: msg('cli.verify.contract.baseTip', { file, ref }),
-      ...(inCi(env) && tip.trim() === head ? { unread } : {}),
-    };
+    return { rev: ref, notice: msg('cli.verify.contract.baseTip', { file, ref }) };
   const fix = fetchFixFor(ref);
   return {
     rev: 'HEAD',
     notice: msg('cli.verify.contract.baseUnfetched', { ref, file, fix }),
-    unread: inCi(env) ? unread : { why: msg('cli.verify.contract.baseUnread', { ref, file }), fix },
+    unread: { why: msg('cli.verify.contract.selfCompared', { ref, file }), fix: asStep(fix) },
   };
 }
 
@@ -89,7 +86,9 @@ export async function committedAppManifest(
   if ((await gitOut(root, runner, ['rev-parse', '--is-inside-work-tree'])) === undefined) {
     const notice = msg('cli.verify.contract.noCheckout', { file });
     const manifest = await readAppManifest(root);
-    return manifest === undefined ? { notice } : { manifest, notice };
+    if (manifest === undefined) return { notice };
+    const unread = noCheckout(env);
+    return { manifest, notice, ...(unread === undefined ? {} : { unread }) };
   }
   const { rev, notice: base, unread } = await baselineRev(root, runner, env);
   const withBase = (notice: string): string => (base === undefined ? notice : `${base}\n${notice}`);
@@ -97,22 +96,22 @@ export async function committedAppManifest(
   if (text !== undefined) {
     const manifest = parseManifest(text);
     if (manifest === undefined) {
-      const why = msg('cli.verify.contract.notManifest', { file, rev });
-      if (base === undefined) return { notice: why };
-      const fix = `git show ${renderFixShellArg(`${rev}:./${file}`, `<commit>:./${file}`)}`;
-      return { notice: withBase(why), unread: unread ?? { why, fix } };
+      const damaged = notManifest(rev);
+      if (base === undefined) return { notice: damaged.why };
+      return { notice: withBase(damaged.why), unread: unread ?? damaged };
     }
     if (base === undefined) return { manifest };
     return { manifest, notice: base, ...(unread === undefined ? {} : { unread }) };
   }
   const head = await gitOut(root, runner, ['rev-parse', '--verify', '--quiet', 'HEAD']);
   return {
-    ...(unread === undefined ? {} : { unread }),
     notice: withBase(
       head === undefined
         ? msg('cli.verify.contract.noCommit', { file })
         : msg('cli.verify.contract.uncommitted', { file, rev }),
     ),
+    // `rev` is HEAD here only for want of the base, and the base may well have published one.
+    ...(unread === undefined ? {} : { unread: { ...unread, why: NEITHER } }),
   };
 }
 
@@ -193,17 +192,18 @@ async function againstCommitted(
   const judged = manifest === undefined ? undefined : judge(manifest, built);
   const broken = judged?.broken ?? [];
   const exposed = await exposureReport(root, judged?.diff.exposed);
-  const warnings = [
-    ...exposed.warnings,
-    ...(judged?.undecided ?? []),
-    ...(unread === undefined ? [] : [msg('cli.verify.contract.notJudged', unread)]),
-  ];
+  const warnings = [...exposed.warnings, ...(judged?.undecided ?? [])];
   return {
     // A page that opened reds nothing on `main`: a gate verdict getting stricter waits on `next`
     // (wiki/Stability.md). It is a FINDING all the same, and the first: a green step's `warnings`
     // are a count on the terminal and nothing at all in CI's summary, its findings print in both.
     ok: broken.length === 0,
-    findings: [...exposed.findings, ...broken, ...(judged?.deferred ?? [])],
+    findings: [
+      ...exposed.findings,
+      ...broken,
+      ...(judged?.deferred ?? []),
+      ...(unread === undefined ? [] : [unreadFinding(unread, false)]),
+    ],
     ...(notice === undefined ? {} : { output: notice }),
     ...(warnings.length === 0 ? {} : { warnings }),
   };
@@ -226,23 +226,17 @@ export async function contractDiffOutcome(
   // A first notice means HEAD's own manifest was not there to compare: that is the answer.
   if (pull || outcome.output !== undefined) return outcome;
   const { manifest, notice, unread } = await publishedBaseline(root, runner, env);
-  const baselineWarnings = [
-    ...(outcome.warnings ?? []),
-    ...(unread === undefined ? [] : [msg('cli.verify.contract.notJudged', unread)]),
-  ];
-  if (manifest === undefined)
-    return {
-      ...outcome,
-      output: notice,
-      ...(baselineWarnings.length === 0 ? {} : { warnings: [...new Set(baselineWarnings)] }),
-    };
+  const untold = unread === undefined ? [] : [unreadFinding(unread, manifest !== undefined)];
+  if (manifest === undefined) {
+    return { ...outcome, findings: [...outcome.findings, ...untold], output: notice };
+  }
   const judged = judge(manifest, built);
   const exposed = await exposureReport(root, judged.diff.exposed);
   const said = new Set(outcome.findings.map((finding) => finding.cause));
   const broken = outcome.ok ? judged.broken : [];
   const warnings = [
     ...new Set([
-      ...baselineWarnings,
+      ...(outcome.warnings ?? []),
       ...exposed.warnings,
       ...judged.undecided,
       ...broken.map((one) => `${one.code} ${one.cause} — fix: ${one.fix}`),
@@ -253,6 +247,7 @@ export async function contractDiffOutcome(
     findings: [
       ...outcome.findings,
       ...[...exposed.findings, ...judged.deferred].filter((finding) => !said.has(finding.cause)),
+      ...untold,
     ],
     output: notice,
     ...(warnings.length === 0 ? {} : { warnings }),

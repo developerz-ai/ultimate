@@ -5,29 +5,22 @@ import { afterEach, describe, expect, test } from 'bun:test';
 // why: temp directories, an append-only event log and a raw descriptor; Bun ships none of them.
 import {
   closeSync,
+  existsSync,
   mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
-  writeSync,
 } from 'node:fs';
 // why: the test's scratch root.
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
-import { basename, join } from 'node:path';
-import { HeavyLedgerUnavailableError, HeavyWaitExpiredError } from './heavy-errors';
+import { join } from 'node:path';
+import { HeavyWaitExpiredError } from './heavy-errors';
+import { lockPath, prepareLedger } from './heavy-files';
 import { flockBinding } from './heavy-flock';
-import {
-  isHeld,
-  prepareLedger,
-  publishRevised,
-  readLedger,
-  reserve,
-  unitsThatFit,
-} from './heavy-ledger';
+import { readLedger, reserve, unitsThatFit } from './heavy-ledger';
 
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';
@@ -61,6 +54,8 @@ interface ChildPlan {
   readonly body?: string;
   /** The CPU reads busy for as long as this file exists. */
   readonly busyWhile?: string;
+  /** Runs just before it joins, as source text. */
+  readonly before?: string;
 }
 
 function reserver(plan: ChildPlan) {
@@ -74,6 +69,7 @@ function reserver(plan: ChildPlan) {
     const { tryLock } = await flockBinding();
     const log = (line) => appendFileSync(${JSON.stringify(join(plan.dir, 'events'))}, line + '\\n');
     console.log('joining');
+    ${plan.before ?? ''}
     const held = await reserve({ dir: ${JSON.stringify(plan.dir)}, capacityMb: ${plan.capacityMb},
       unitMb: ${plan.mb}, units: 1, label: ${JSON.stringify(plan.label)}, cwd: '/w', tryLock,
       pollMs: 5, ...cpu, onWait: (w) => console.log(w.cpu === undefined ? 'waiting' : 'waiting cpu') });
@@ -260,11 +256,132 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
     await Promise.all([first.child.exited, second.child.exited, third.child.exited]);
   }, 30_000);
 
+  // The descriptor is the reservation, and a command's background child has it: `release` unlinked the
+  // file all the same, and the memory was given out twice.
+  test('a process the command left running keeps the reservation until it ends', async () => {
+    const dir = scratch();
+    const lock = await tryLock();
+    const run = { dir, capacityMb: 10, unitMb: 8, units: 1, cwd: '/w', pollMs: 5, tryLock: lock };
+    const held = await reserve({ ...run, label: 'left a daemon' });
+    const daemon = Bun.spawn(['sleep', '30'], { stdio: ['ignore', 'ignore', 'ignore', held.fd] });
+    started.push(daemon);
+    held.release();
+    expect(readLedger(dir, lock).holds.map((one) => one.label)).toEqual(['left a daemon']);
+    await expect(reserve({ ...run, label: 'next', maxWaitMs: 0 })).rejects.toBeInstanceOf(
+      HeavyWaitExpiredError,
+    );
+    daemon.kill('SIGKILL');
+    await daemon.exited;
+    (await reserve({ ...run, label: 'next' })).release();
+    // Nobody has it: the file goes with the last of them.
+    expect(readdirSync(join(dir, 'holds'))).toEqual([]);
+  }, 30_000);
+
   test('a request over the capacity runs alone instead of being refused', async () => {
     const dir = scratch();
     const huge = reserver({ dir, capacityMb: 10, mb: 50, label: 'huge', body: '' });
     expect(await huge.child.exited).toBe(0);
     expect(events(dir)[0]).toBe('+ 50 huge');
+  }, 30_000);
+
+  // A name says when its owner joined, so nobody may take an earlier one once a later one is seen:
+  // the one who paused between the two passed everybody who had joined meanwhile.
+  test('no one joins between a place being chosen and being seen', async () => {
+    const dir = scratch();
+    const lock = await tryLock();
+    prepareLedger(dir);
+    const holder = reserver({ dir, capacityMb: 10, mb: 10, label: 'holder' });
+    await holder.until('held');
+    const ready = join(dir, 'ready');
+    const queued = (): number => readdirSync(join(dir, 'queue')).length;
+    let passed: boolean | undefined;
+    let other: ReturnType<typeof reserver> | undefined;
+    const paused: typeof lock = (fd) => {
+      // The first lock taken with a file made and nothing to see of it yet: this run's own ticket.
+      const joining = readdirSync(dir).some((name) => name.startsWith('tmp-join-'));
+      if (joining && passed === undefined) {
+        const before = `require('node:fs').writeFileSync(${JSON.stringify(ready)}, '');`;
+        other = reserver({ dir, capacityMb: 10, mb: 5, label: 'second', before });
+        const until = (done: () => boolean, ms: number): void => {
+          for (const end = performance.now() + ms; !done() && performance.now() < end; )
+            // real-clock: another process joins meanwhile, and a lock is taken without a turn
+            Bun.sleepSync(5);
+        };
+        until(() => existsSync(ready), 20_000);
+        until(() => queued() > 0, 500);
+        passed = queued() > 0;
+      }
+      return lock(fd);
+    };
+    const common = { dir, capacityMb: 10, unitMb: 5, units: 1, cwd: '/w', pollMs: 5 };
+    const first = reserve({ ...common, label: 'first', tryLock: paused });
+    // real-clock: the second one stands in line when its process gets there
+    while (queued() < 2) await Bun.sleep(5);
+    expect(passed).toBe(false);
+    expect(readLedger(dir, lock).queue.map((entry) => entry.label)).toEqual(['first', 'second']);
+    holder.child.kill('SIGKILL');
+    (await first).release();
+    await other?.until('held');
+  }, 40_000);
+
+  // The lock is there for the order alone. A process stopped inside it (Ctrl-Z, a paused container)
+  // keeps it for as long as it stands, and everybody after it waited with no word and no deadline.
+  test('one that stops while it takes its place holds nobody else up', async () => {
+    const dir = scratch();
+    const lock = await tryLock();
+    prepareLedger(dir);
+    const stopped = await lockPath(join(dir, 'joining'), 'a stopped process', lock);
+    const run = { dir, capacityMb: 10, unitMb: 10, units: 1, cwd: '/w', pollMs: 5, tryLock: lock };
+    const held = await reserve({ ...run, label: 'next' });
+    await expect(reserve({ ...run, label: 'after', maxWaitMs: 100 })).rejects.toBeInstanceOf(
+      HeavyWaitExpiredError,
+    );
+    held.release();
+    stopped.release();
+  }, 10_000);
+
+  // And a place is only what is seen of it: one stopped with its choice made is passed meanwhile.
+  test('one stopped between the choice of a place and the taking of it passes nobody', async () => {
+    const dir = scratch();
+    const holder = reserver({ dir, capacityMb: 10, mb: 10, label: 'holder' });
+    await holder.until('held');
+    // Its clock is read twice: for the entry, then for the place, once it has seen who is there.
+    const before = `const now = Date.now; let reads = 0; Date.now = () => { const at = now();
+      if (++reads === 2) { require('node:fs').writeSync(1, 'chosen\\n'); process.kill(process.pid, 'SIGSTOP'); }
+      return at; };`;
+    const paused = reserver({ dir, capacityMb: 10, mb: 5, label: 'paused', before });
+    await paused.until('chosen');
+    const next = reserver({ dir, capacityMb: 10, mb: 10, label: 'next' });
+    await next.until('waiting');
+    paused.child.kill('SIGCONT');
+    await paused.until('waiting');
+    const { queue } = readLedger(dir, await tryLock());
+    expect(queue.map((entry) => entry.label)).toEqual(['next', 'paused']);
+    holder.child.kill('SIGKILL');
+    await next.until('held');
+    next.child.kill('SIGKILL');
+    await paused.until('held');
+  }, 40_000);
+
+  // Two lines share one gate, so a run may find it taken by the other's check: that is no answer.
+  test('one attempt is an attempt, also when another check has the gate', async () => {
+    const dir = scratch();
+    const lock = await tryLock();
+    prepareLedger(dir);
+    const gate = await lockPath(join(dir, 'gate'), 'another check', lock);
+    const asked = reserve({
+      dir,
+      capacityMb: 10,
+      unitMb: 5,
+      units: 1,
+      label: 'once',
+      cwd: '/w',
+      tryLock: lock,
+      maxWaitMs: 0,
+      // Told once it has found the gate taken: the other check ends then.
+      onWait: () => gate.release(),
+    });
+    (await asked).release();
   }, 30_000);
 
   test('the view shows a live holder and a live waiter, oldest first', async () => {
@@ -322,104 +439,5 @@ describe('unitsThatFit', () => {
   test('a unit over the capacity is granted once the ledger is empty', () => {
     expect(unitsThatFit({ ...base, unitMb: 500, usedMb: 0 })).toBe(1);
     expect(unitsThatFit({ ...base, unitMb: 500, usedMb: 1 })).toBe(0);
-  });
-});
-
-// A shrink publishes a live hold's smaller document while `x heavy status` and admission read it:
-// a reader mid-update sees the old charge or the new one, never a torn one that parses smaller
-// (200 cut to 150 reads 100 with one digit down), and the locked file never changes inode.
-describe('publishRevised', () => {
-  const admitted = async (dir: string) => {
-    const hold = await reserve({
-      dir,
-      capacityMb: 1000,
-      unitMb: 50,
-      units: 4,
-      label: 'shrinking',
-      cwd: '/w',
-      tryLock: await tryLock(),
-    });
-    started.push({ kill: () => hold.release() });
-    return { hold, name: basename(hold.path) };
-  };
-  const charges = async (dir: string) =>
-    readLedger(dir, await tryLock()).holds.map((one) => one.mb);
-  const doc = (mb: number) => JSON.stringify({ pid: 1, mb, label: 'shrinking', cwd: '/w', at: 1 });
-
-  test('a reader mid-update sees the old charge, then the new one', async () => {
-    const dir = scratch();
-    const { hold, name } = await admitted(dir);
-    const inode = statSync(hold.path).ino;
-    const seen: number[] = [];
-    const lock = await tryLock();
-    publishRevised(dir, name, doc(150), (fd, text) => {
-      writeSync(fd, text.slice(0, text.indexOf('150') + 1));
-      seen.push(...readLedger(dir, lock).holds.map((one) => one.mb));
-      writeSync(fd, text.slice(text.indexOf('150') + 1));
-      seen.push(...readLedger(dir, lock).holds.map((one) => one.mb));
-    });
-    expect(seen).toEqual([200, 200]);
-    expect(await charges(dir)).toEqual([150]);
-    expect(statSync(hold.path).ino).toBe(inode);
-    expect(isHeld(hold.path, lock)).toBe(true);
-    hold.release();
-  });
-
-  test('a write that stops part way leaves the old charge and no temp file', async () => {
-    const dir = scratch();
-    const { hold, name } = await admitted(dir);
-    const torn = () =>
-      publishRevised(dir, name, doc(150), (fd, text) => {
-        writeSync(fd, text.slice(0, text.indexOf('150') + 1));
-        throw new HeavyLedgerUnavailableError('the disk filled');
-      });
-    expect(torn).toThrow('X_HEAVY_LEDGER_UNAVAILABLE');
-    expect(await charges(dir)).toEqual([200]);
-    expect(readdirSync(dir).filter((one) => one.startsWith('tmp-'))).toEqual([]);
-    hold.release();
-  });
-
-  test('a released hold takes its revision with it', async () => {
-    const dir = scratch();
-    const { hold, name } = await admitted(dir);
-    publishRevised(dir, name, doc(150));
-    expect(readdirSync(join(dir, 'revised'))).toEqual([name]);
-    hold.release();
-    expect(readdirSync(join(dir, 'revised'))).toEqual([]);
-  });
-
-  test("a dead hold's revision is swept with it", async () => {
-    const dir = scratch();
-    prepareLedger(dir);
-    writeFileSync(join(dir, 'holds', 'dead'), doc(200));
-    publishRevised(dir, 'dead', doc(150));
-    const next = await reserve({
-      dir,
-      capacityMb: 10,
-      unitMb: 1,
-      units: 1,
-      label: 'next',
-      cwd: '/w',
-      tryLock: await tryLock(),
-    });
-    expect(readdirSync(join(dir, 'revised'))).toEqual([]);
-    next.release();
-  });
-
-  test('a revision whose hold is gone is swept under the gate', async () => {
-    const dir = scratch();
-    prepareLedger(dir);
-    publishRevised(dir, 'orphan', doc(150));
-    const next = await reserve({
-      dir,
-      capacityMb: 10,
-      unitMb: 1,
-      units: 1,
-      label: 'next',
-      cwd: '/w',
-      tryLock: await tryLock(),
-    });
-    expect(readdirSync(join(dir, 'revised'))).toEqual([]);
-    next.release();
   });
 });

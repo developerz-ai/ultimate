@@ -2,7 +2,9 @@
 // killed under that run, is the guard's stop; every other SIGKILL line is the run's own crash.
 
 import { describe, expect, test } from 'bun:test';
-import { gateStops, workerStopPath } from './verify-worker-stops';
+import { exec } from './exec';
+import { guardStep } from './verify-deadline';
+import { gateStops, unnamedStops, workerStopPath } from './verify-worker-stops';
 
 const crash = (file: string, signal = 'SIGKILL'): string => `✗ ${file} (worker crashed: ${signal})`;
 
@@ -42,5 +44,37 @@ describe('gateStops', () => {
   test('a kill the run never reported claims nothing', () => {
     expect(gateStops('', 1)).toEqual([]);
     expect(gateStops(crash('a.test.ts', 'SIGSEGV'), 1)).toEqual([]);
+  });
+});
+
+describe('unnamedStops', () => {
+  test('the guard counts them: two workers killed, one named', async () => {
+    const guard = guardStep(exec, `unit@${crypto.randomUUID()}`, {});
+    // What it tells a worker by is its flag, which the parent's own line must not hold: that one
+    // speaks once both are gone, as bun does.
+    const worker = `"${process.execPath}" -e 'console.log("up"); setTimeout(() => {}, 60_000)' x "$flag-worker"`;
+    const script = `flag=--test; ${worker} & ${worker} & wait; echo '${crash('a.test.ts')}'`;
+    let up = '';
+    const run = guard.runner(['sh', '-c', script], {
+      cwd: import.meta.dir,
+      onOutput: (_stream, text) => {
+        up += text;
+      },
+    });
+    // real-clock: two processes start on their own time
+    for (let turn = 0; turn < 1_200 && up !== 'up\nup\n'; turn += 1) await Bun.sleep(25);
+    const { inFlight } = await guard.expire();
+    await run;
+    expect(inFlight[0]).toMatchObject({ gateStops: ['a.test.ts'], unnamedStops: 1 });
+  }, 60_000);
+
+  test('is the killed workers the run printed no word of', () => {
+    const early = 'warn: test worker 1 exited during startup (SIGKILL), retrying';
+    const again = 'error: test worker 1 exited during startup (SIGKILL) 2 times';
+    expect(unnamedStops(`${crash('a.test.ts')}\n${early}\n${again}`, 3)).toBe(0);
+    expect(unnamedStops(`${crash('a.test.ts')}\n${early}\n${again}`, 5)).toBe(2);
+    expect(unnamedStops('', 1)).toBe(1);
+    // One that died a moment before the kill is told as well, and is no debt of the others.
+    expect(unnamedStops(`${crash('oom.test.ts')}\n${crash('a.test.ts')}`, 1)).toBe(0);
   });
 });

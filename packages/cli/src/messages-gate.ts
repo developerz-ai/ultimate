@@ -30,7 +30,9 @@ export const GATE_MESSAGES = {
   'cli.ci.tested.fork':
     "not tested: PR #{pr}'s head is not in {repo}, and a fork's run is never reused — a full run",
   'cli.ci.tested.tree':
-    "not tested: this tree is not PR #{pr}'s head tree, so its base moved after the run — a full run",
+    'not tested: this tree is not the one {workflow} run {run} tested for PR #{pr}, so its base moved after the run — a full run',
+  'cli.ci.tested.base':
+    'not tested: {workflow} run {run} tested this tree for PR #{pr} as a change of another base, and chose its jobs by that — a full run',
   'cli.ci.tested.run': "not tested: no green {workflow} run on PR #{pr}'s head — a full run",
   'cli.ci.tested.stale':
     'not tested: {workflow} run {run} for PR #{pr} is older than {maxAge} — a full run',
@@ -102,14 +104,12 @@ export const GATE_MESSAGES = {
   'cli.verify.contract.head': 'baseline: {file} at HEAD',
   'cli.verify.contract.previous': 'baseline: {file} at the commit before HEAD, the last one pushed',
   'cli.verify.contract.previousUnfetched':
-    'baseline: {file} at HEAD alone — a depth-1 checkout has no commit before it: run `git fetch --deepen=1`',
+    'baseline: {file} at HEAD alone — a depth-1 checkout has no commit before it: run `git fetch --deepen=100`',
   'cli.verify.contract.mergeBase': 'baseline: {file} at the merge base with {ref}',
   'cli.verify.contract.baseTip':
     'baseline: {file} at {ref} — a shallow checkout reaches no merge base with it',
   'cli.verify.contract.baseUnfetched':
     '{ref} is not fetched, so {file} at HEAD is the baseline — run `{fix}` for the merge base',
-  'cli.verify.contract.baseUnread':
-    '{ref} is not fetched, so {file} at HEAD was compared with itself',
   'cli.verify.contract.noCheckout': 'not a git checkout: {file} on disk is the baseline',
   'cli.verify.contract.noCommit': 'no commit yet: no published {file} to break',
   'cli.verify.contract.uncommitted': '{file} is not committed at {rev}: nothing published to break',
@@ -121,11 +121,7 @@ export const GATE_MESSAGES = {
   'cli.verify.contract.deferredFix':
     "edit package.json: raise the major of your app's own version, then x manifest, if a deployed client reads this; or take the change back",
   'cli.verify.contract.selfCompared':
-    'contract-diff self-comparison: nothing was compared with a distinct published commit; {file} at HEAD describes the code beside it, not what it broke',
-  'cli.verify.contract.prRepair':
-    'before verification, set actions/checkout fetch-depth: 2 for the PR merge checkout, then run git update-ref "refs/remotes/origin/$GITHUB_BASE_REF" HEAD^1; otherwise fetch the base: {fetch}',
-  'cli.verify.contract.pushRepair':
-    'before verification, set actions/checkout fetch-depth: 0 (or fetch enough history to reach a distinct published commit); run {fetch}, then verify again',
+    '{ref} is not fetched, so this pull request was compared with itself: the {file} it commits describes the code beside it, whatever that broke',
   // The `eval` step over evals no `*.eval.test.ts` scores (`app-evals.ts`).
   'cli.verify.evalUnscored':
     'eval "{name}" is scored by nothing: the app has no *.eval.test.ts, so only its recorded baseline was checked — fix: add an .eval.test.ts beside it that awaits its .assert(gateway), then: x test eval',

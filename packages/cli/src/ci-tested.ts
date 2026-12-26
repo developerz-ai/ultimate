@@ -1,5 +1,5 @@
 // `x ci tested`'s predicate: was THIS push's tree already proved green by the pull request run that
-// merged it? Pure over three injected GitHub reads, so every condition is a unit test; `ghTestedReads`
+// merged it? Pure over four injected GitHub reads, so every condition is a unit test; `ghTestedReads`
 // is the one `gh api` binding. Any doubt answers `tested: false`, which runs everything.
 
 import { renderFixShellArg, renderThrowable } from '@ultimat3/core';
@@ -15,6 +15,7 @@ export const TESTED_CONDITIONS = [
   'merged',
   'fork',
   'tree',
+  'base',
   'run',
   'stale',
   'api',
@@ -28,6 +29,8 @@ export interface TestedCommit {
   /** The whole message's first line. */
   readonly subject: string;
   readonly tree: string;
+  /** Its first parent: what the branch was before a merge. */
+  readonly parent: string | null;
 }
 
 export interface TestedPull {
@@ -47,12 +50,51 @@ export interface TestedRun {
   readonly completedAt: string;
 }
 
-/** The three questions the predicate asks GitHub, injected. */
+/**
+ * The artifact a workflow names after the tree its run tested. A pull request's run checks out the
+ * MERGE of the head into the base of that moment, and once the pull request is merged GitHub names
+ * that commit nowhere, so only the run itself can say it. `<tree>` alone is a run of everything;
+ * `<tree>-on-<base tree>` is one that chose its jobs by what changed between the two.
+ */
+export const TESTED_TREE_ARTIFACT = 'tested-tree-';
+const RECORD = /^([0-9a-f]{40,64})(?:-on-([0-9a-f]{40,64}))?$/;
+
+export interface RecordedTree {
+  readonly tree: string;
+  /** The tree the run was given `tree` as a change of. Absent: it asked for no diff. */
+  readonly base?: string;
+}
+
+/** What one run recorded, and whether all of it was read. */
+export interface RecordedTrees {
+  readonly trees: readonly RecordedTree[];
+  readonly complete: boolean;
+}
+
+/** An artifact list read down to the trees it names. One that cannot be read leaves it incomplete. */
+export function recordedTrees(listed: {
+  readonly total: number;
+  readonly names: readonly string[];
+}): RecordedTrees {
+  const records = listed.names
+    .filter((name) => name.startsWith(TESTED_TREE_ARTIFACT))
+    .map((name) => RECORD.exec(name.slice(TESTED_TREE_ARTIFACT.length)));
+  return {
+    trees: records.flatMap((record) => {
+      const [, tree, base] = record ?? [];
+      return tree === undefined ? [] : [{ tree, ...(base === undefined ? {} : { base }) }];
+    }),
+    complete: listed.total <= listed.names.length && !records.includes(null),
+  };
+}
+
+/** The questions the predicate asks GitHub, injected. */
 export interface CiTestedReads {
   readonly commit: (sha: string) => Promise<TestedCommit>;
   readonly pull: (number: number) => Promise<TestedPull>;
   /** The workflow's runs on one head commit, any event. */
   readonly runs: (headSha: string) => Promise<readonly TestedRun[]>;
+  readonly trees: (run: number) => Promise<RecordedTrees>;
 }
 
 export interface CiTestedAnswer {
@@ -73,6 +115,35 @@ export function mergedPullOf(subject: string): number | undefined {
   return match === null || subject.includes('\n') ? undefined : Number(match[1]);
 }
 
+/**
+ * Did that run test `pushed`? What it recorded decides, also against a head whose tree is the pushed
+ * one: the base of that run may have held a change main has reverted since. A run that recorded
+ * nothing (a workflow without the artifact) is read by its head, as every run was before. A list cut
+ * short proves nothing: what was not read may name another tree.
+ */
+const testedTree = (pushed: string, head: string, recorded: RecordedTrees): boolean => {
+  if (!recorded.complete) return false;
+  if (recorded.trees.length > 0) return recorded.trees.every(({ tree }) => tree === pushed);
+  return head === pushed;
+};
+
+/**
+ * Did that run see the change this push makes? A run that skips by its diff (a page moves no line of
+ * source, so no package is measured) proved the tree as a change of ITS base: with code there that
+ * main has taken back since, this push changes more than the run ever looked at.
+ */
+const testedChange = async (
+  pushed: TestedCommit,
+  { trees }: RecordedTrees,
+  commit: CiTestedReads['commit'],
+): Promise<boolean> => {
+  const bases = trees.flatMap(({ base }) => (base === undefined ? [] : [base]));
+  if (bases.length === 0) return true;
+  if (pushed.parent === null) return false;
+  const { tree } = await commit(pushed.parent);
+  return bases.every((base) => base === tree);
+};
+
 export async function ciTested(input: {
   readonly sha: string;
   readonly repo: string;
@@ -91,8 +162,6 @@ export async function ciTested(input: {
       return { tested: false, condition: 'merged', pr };
     // A fork's workflow file is the fork's to write: its green says nothing this repository trusts.
     if (pull.headRepo !== repo) return { tested: false, condition: 'fork', pr };
-    const head = await reads.commit(pull.headSha);
-    if (head.tree !== pushed.tree) return { tested: false, condition: 'tree', pr };
     // A run whose every job was skipped judged nothing: `x new`'s ci.yml skips the pull_request run of
     // a same-repository branch, which its push run already gates, and that run is often the newest.
     const own = (await reads.runs(pull.headSha)).filter(
@@ -108,6 +177,14 @@ export async function ciTested(input: {
     if (!(age >= 0 && age <= input.maxAgeMs)) {
       return { tested: false, condition: 'stale', pr, run: newest.id };
     }
+    const head = await reads.commit(pull.headSha);
+    const recorded = await reads.trees(newest.id);
+    if (!testedTree(pushed.tree, head.tree, recorded)) {
+      return { tested: false, condition: 'tree', pr, run: newest.id };
+    }
+    if (!(await testedChange(pushed, recorded, reads.commit))) {
+      return { tested: false, condition: 'base', pr, run: newest.id };
+    }
     return { tested: true, condition: 'tested', pr, run: newest.id };
   } catch (error) {
     // Any read that did not answer widens the gate: a full run costs minutes, a wrong skip ships.
@@ -120,7 +197,7 @@ export async function ciTested(input: {
   }
 }
 
-const COMMIT = t.object({ subject: t.string, tree: t.string });
+const COMMIT = t.object({ subject: t.string, tree: t.string, parent: t.nullable(t.string) });
 const PULL = t.object({
   merged: t.boolean,
   mergeCommitSha: t.nullable(t.string),
@@ -137,7 +214,9 @@ const RUNS = t.array(
   }),
 );
 
-/** One `gh` call's deadline: four calls stay well inside the `tested` job's five minutes. */
+const ARTIFACTS = t.object({ total: t.number, names: t.array(t.string) });
+
+/** One `gh` call's deadline: six calls stay well inside the `tested` job's five minutes. */
 export const TESTED_CALL_TIMEOUT_MS = 30_000;
 
 const killHard = (pid: number): void => {
@@ -208,7 +287,7 @@ export function ghTestedReads(host: GhHost, repo: GhRepo, workflow: string): CiT
           'api',
           `${api}/commits/${sha}`,
           '--jq',
-          '{subject: (.commit.message | split("\\n")[0]), tree: .commit.tree.sha}',
+          '{subject: (.commit.message | split("\\n")[0]), tree: .commit.tree.sha, parent: .parents[0].sha}',
         ],
         COMMIT,
         { label: `gh api commits/${sha}`, fix },
@@ -242,6 +321,24 @@ export function ghTestedReads(host: GhHost, repo: GhRepo, workflow: string): CiT
         ],
         RUNS,
         { label: `gh api ${workflow} runs`, fix },
+      ),
+    trees: async (run) =>
+      recordedTrees(
+        await ghJson(
+          host,
+          [
+            'api',
+            '-X',
+            'GET',
+            `${api}/actions/runs/${run}/artifacts`,
+            '-f',
+            'per_page=100',
+            '--jq',
+            '{total: .total_count, names: [.artifacts[].name]}',
+          ],
+          ARTIFACTS,
+          { label: `gh api runs/${run}/artifacts`, fix },
+        ),
       ),
   };
 }

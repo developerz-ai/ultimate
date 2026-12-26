@@ -219,17 +219,17 @@ pass: its steps are missing and `merge` names them.
 
 ## A push a green PR run already tested
 
-Merging an up-to-date green pull request pushes a tree CI has already tested. `x ci tested` says
-so — `data.tested` — and every job that run answered skips. As of 2026-11, 55 of this repository's
-last 81 pushes to `main` were such a tree.
+Merging a green pull request whose base has not moved since its run pushes a tree CI has already
+tested. `x ci tested` says so — `data.tested` — and every job that run answered skips. As of 2026-11, 55
+of this repository's last 81 pushes to `main` were such a tree.
 
 | `tested: true` needs | Why |
 |---|---|
 | the subject ends `(#N)` | only a merge of PR N is a candidate |
 | PR N merged as **this** commit | a `(#N)` typed by hand proves nothing |
 | its head is in this repository | a fork writes its own workflow; its green is not reused |
-| its head tree is this tree | a base that moved after the run is an untested merge |
 | the newest same-repository run on that head concluded `success`, under `--max-age` (default `24h`) | the runner image and the registry move |
+| the tree that run tested is this tree | a base that moved after the run is an untested merge. The run says its tree with an artifact, below; without one the head's tree is compared, which a branch behind its base never matches |
 
 Any doubt — a condition unmet, `gh` absent, an API that did not answer — is `false`: a full run.
 The command exits 0 on every answer.
@@ -264,7 +264,26 @@ jobs:
   check:
     needs: [tested, part]
     if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' }}
-    # … unchanged
+    # … unchanged, and after the merge the tree this run tested (`As of 33.4`):
+    steps:
+      - id: tree
+        if: github.event_name != 'push'
+        # A pull request's run may skip jobs by its diff, so it names the base's tree too. `HEAD^1`
+        # needs `fetch-depth: 2` on this job's checkout.
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then tree="$tree-on-$(git rev-parse 'HEAD^1^{tree}')"; fi
+          echo "$tree" > tested-tree.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - if: github.event_name != 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: tested-tree.txt
+          overwrite: true
+          # Past the 30 days in which a run can be re-run: a re-run of one failed job makes the run
+          # a fresh green one, and without the artifact it is read by its head's tree.
+          retention-days: 31
 ```
 
 Each reused job carries that **one** `if` and nothing else, so a skip has exactly one cause:
@@ -303,7 +322,7 @@ admitted step's peak sum to no more than it. A step that does not fit runs in it
 |---|---|---|
 | `REPO_E2E_PEAK_MB` | 7,680 | `e2e` at this repository's root, whole process tree |
 | `MANIFEST_PEAK_MB` | 4,864 | the `manifest` step, one `tsc` over every test source |
-| `LINT_PEAK_MB` | 2,112 | `biome check .` |
+| `LINT_PEAK_MB` | 2,624 | `biome check .` at this repository's root, 2,564 as measured (`As of 2026-12-25`) |
 | `EXERCISE_PEAK_MB` | 1,024 | an app's `exercise` beside its serial suites |
 | `GATE_PARENT_PEAK_MB` | 1,024 | the gate's own process |
 
