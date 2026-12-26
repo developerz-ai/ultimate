@@ -121,17 +121,14 @@ describe('the seeds` lock, in a transaction', () => {
 
   test('two dry runs on one memory driver that fill two tables the other way round both finish', async () => {
     const memory = memoryDriver();
-    const met = Promise.withResolvers<void>();
-    let first = 0;
+    let written = 0;
     const fill = (order: readonly (typeof plans | typeof sizes)[]) =>
       defineSeed('two tables', async ({ upsert }) => {
         for (const table of order) {
           await upsert(table, { by: ['region', 'code'] }, { region: null, code: 'pro', price: 1 });
-          first += 1;
-          // The other has made its first write, or waits for the lock until this one has ended.
-          if (first === 2 || memoryLockWaiters() > 0) met.resolve();
-          else setTimeout(met.resolve, 50);
-          await met.promise;
+          written += 1;
+          // On once the other has made its first write, or waits for the lock this one holds.
+          while (written < 2 && memoryLockWaiters() === 0) await Bun.sleep(0);
         }
       }).run({ driver: memory, dryRun: true });
     const runs = await Promise.all([fill([plans, sizes]), fill([sizes, plans])]);
