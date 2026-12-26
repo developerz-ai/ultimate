@@ -18,7 +18,7 @@ describe('unit · codemod offline-budget', () => {
   test('the block 33.2.0 wrote takes today’s, once, and its test the figure', async () => {
     const app = memoryCodemodApp({ [PAGE]: page(OFFLINE_33_2), [TEST]: pinned('188kb') });
     expect(await codemod.run(app)).toEqual({ changed: [PAGE, TEST], skipped: [] });
-    expect(app.files).toEqual({ [PAGE]: page(OFFLINE_BUDGET), [TEST]: pinned('191kb') });
+    expect(app.files).toEqual({ [PAGE]: page(OFFLINE_BUDGET), [TEST]: pinned('200kb') });
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
   });
 

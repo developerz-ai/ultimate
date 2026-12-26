@@ -9,7 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import { dirname, join } from 'node:path';
 import { mountIsland } from '@ultimat3/testing';
 import { buildIslands, islandBundle } from '../island-bundle';
-import { fixtureAppRoot } from './island-fixture';
+import { fixtureAppRoot, labelled } from './island-fixture';
 import { names } from './naming';
 import { resourceFiles } from './resource';
 import { formIslandFiles } from './resource-form-island';
@@ -172,8 +172,8 @@ describe('unit · the form x g resource emits actually mounts', () => {
     expect(mounted.find('article')).toBeNull();
     expect(mounted.code).not.toMatch(/\bReact\b/);
 
-    const title = mounted.find('input[aria-label="Title"]');
-    const price = mounted.find('input[aria-label="Price"]');
+    const title = labelled(mounted, 'Title');
+    const price = labelled(mounted, 'Price');
     expect(title).not.toBeNull();
     expect(price).not.toBeNull();
     if (title !== null) title.value = 'First invoice';
@@ -239,7 +239,7 @@ describe('unit · the form x g resource emits actually mounts', () => {
       },
     });
     const type = (label: string, value: string): void => {
-      const field = mounted.find(`input[aria-label="${label}"]`);
+      const field = labelled(mounted, label);
       if (field !== null) field.value = value;
       expect(mounted.fire(field, 'input')).toBe(true);
     };
@@ -298,9 +298,9 @@ describe('unit · the form x g resource emits actually mounts', () => {
       for (const [label, value] of [
         [LABELS.price, '12.50'],
         [LABELS.title, title],
-      ]) {
-        const field = mounted.find(`input[aria-label="${label}"]`);
-        if (field !== null) field.value = value ?? '';
+      ] as const) {
+        const field = labelled(mounted, label);
+        if (field !== null) field.value = value;
         mounted.fire(field, 'input');
       }
       mounted.fire('form', 'submit', { preventDefault: () => {} });

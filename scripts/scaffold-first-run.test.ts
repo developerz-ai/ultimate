@@ -254,13 +254,14 @@ describe('runFirstRun', () => {
     ]);
   });
 
-  test('a next x verify is skipped — the gate after the sweep runs it; every other verb runs', async () => {
+  test('a next x verify or x dev is skipped — another step runs each; every other verb runs', async () => {
     const seen: string[][] = [];
     const next = [
       'bun install',
       'bunx x db gen "create smoke_apps"',
       'bunx x verify --changed --dirty',
       'bunx x verify --only budgets',
+      'bunx x dev',
       'bunx x db seed',
     ];
     const runner: Runner = async (command) => {
