@@ -78,9 +78,10 @@ const runPs: PsProbe = (argv) => {
 };
 
 /**
- * This process's arguments from `ps`, NUL-joined as `/proc/self/cmdline` spells them, or `null`
- * when `ps` is missing (spawning it throws), slow or answers nothing. Split on whitespace: an
- * argument holding a space splits too, which no `--timeout` value does.
+ * This process's arguments from `ps`, NUL-joined, or `null` when `ps` is missing (spawning it
+ * throws), slow or answers nothing. Split on whitespace: an argument holding a space splits too,
+ * which no `--timeout` value does. No NUL at the end, where `/proc/self/cmdline` has one:
+ * `runArguments` (`e2e-named-file.ts`) tells by it that these may be pieces.
  */
 export function psCmdline(pid: number = process.pid, probe: PsProbe = runPs): string | null {
   let ran: ReturnType<PsProbe>;
@@ -93,11 +94,12 @@ export function psCmdline(pid: number = process.pid, probe: PsProbe = runPs): st
   return text === '' ? null : text.split(/\s+/).join('\0');
 }
 
-const readCmdline = (): string | null => {
+/** A process's arguments, NUL-joined, or `null` where they cannot be read. This one's by default. */
+export const readCmdline = (pid: number = process.pid): string | null => {
   try {
-    return readFileSync('/proc/self/cmdline', 'utf8');
+    return readFileSync(`/proc/${String(pid)}/cmdline`, 'utf8');
   } catch {
-    return psCmdline();
+    return psCmdline(pid);
   }
 };
 

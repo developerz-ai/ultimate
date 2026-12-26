@@ -40,6 +40,12 @@ export interface ServerHooks {
    */
   readonly devNotices?: (ctx: RequestContext) => readonly OverlayNotice[];
   /**
+   * Dev-only: markup for the end of the overlay's `<head>`, on the same path as `devNotices`. `x dev`
+   * supplies the script that refreshes an open tab, so a tab showing an error leaves it once a save
+   * repairs the page.
+   */
+  readonly devHead?: () => string;
+  /**
    * The app's OWN error page for a status, served byte for byte, or `undefined` to render the
    * framework's. A seam and not a config value because the answer lives on a disk this package
    * cannot see: `@ultimat3/cli` reads `apps/web/site/errors/<status>.html` — per request under
