@@ -105,7 +105,9 @@ export const SCHEMA_HELD = 'database.rowSecurity: a serving role owns';
  * What each role owns in `homes` (a `name[]`), a superuser's and a `bypassrls` role's left out: any
  * kind of object `pg_shdepend` records an owner for, and the casts on them, which have none. An
  * extension's members are the extension's, and a column's sequence is its table's. `rank` is the
- * order they can be dropped in. `kind` and `name` are as `drop <kind> <name>` spells them.
+ * order they can be dropped in. `kind` and `name` are as `drop <kind> <name>` spells them. And each of
+ * the schemas itself, whose owner may create there whatever is revoked: `pg_shdepend` records no role
+ * that Postgres made, and `pg_database_owner` is one.
  */
 export const ownedObjectsSql = (homes: string): string => `with owned as (
     select d.classid, d.objid, d.refobjid as owner, n.oid as inside,
@@ -117,7 +119,10 @@ export const ownedObjectsSql = (homes: string): string => `with owned as (
     join pg_namespace n on quote_ident(n.nspname) = o.schema and n.nspname = any (${homes})
     where d.refclassid = 'pg_authid'::regclass and d.deptype = 'o' and not exists (
       select from pg_depend i where i.classid = d.classid and i.objid = d.objid
-      and (i.deptype = 'e' or (o.type = 'sequence' and i.deptype in ('a', 'i')))))
+      and (i.deptype = 'e' or (o.type = 'sequence' and i.deptype in ('a', 'i'))))
+    union all select 'pg_namespace'::regclass, n.oid, n.nspowner, n.oid, 'schema', quote_ident(n.nspname)
+      from pg_namespace n join pg_roles r on r.oid = n.nspowner and not r.rolsuper and not r.rolbypassrls
+      where n.nspname = any (${homes}))
   select e.owner, e.inside, e.kind, e.name, coalesce(array_position(array['view', 'materialized view',
     'cast', 'operator class', 'operator family', 'operator', 'aggregate', 'function', 'procedure',
     'statistics', 'foreign table', 'table', 'sequence'], e.kind), 99) as rank from (
@@ -128,10 +133,12 @@ export const ownedObjectsSql = (homes: string): string => `with owned as (
 
 /**
  * Whether the role `one` may act as `other`, each an oid: with its rights, or after `set role`. In a
- * role only to hand it on, which is what Postgres 16 gives whoever creates one, is neither.
+ * role only to hand it on, which is what Postgres 16 gives whoever creates one, is neither. Before 16,
+ * which the framework asks for (`wiki/Installation.md`), there is no `SET` to ask about, and every
+ * member may `set role`.
  */
 export const actsAsSql = (one: string, other: string): string =>
-  `(pg_has_role(${one}, ${other}, 'USAGE') or pg_has_role(${one}, ${other}, 'SET'))`;
+  `(pg_has_role(${one}, ${other}, 'USAGE') or pg_has_role(${one}, ${other}, case when current_setting('server_version_num')::integer < 160000 then 'MEMBER' else 'SET' end))`;
 
 /**
  * Whether `role` (an alias of `pg_roles`) is one the app serves with: `x_app`, or a role that may
@@ -140,7 +147,7 @@ export const actsAsSql = (one: string, other: string): string =>
  * into each one `migrator` (an oid) will make: before the first of them there
  * is only its default grant to go by.
  */
-export const servesSql = (role: string, homes: string, migrator: string): string =>
+const servesSql = (role: string, homes: string, migrator: string): string =>
   `(${role}.rolname = '${APP_ROLE}' or exists (select from pg_class c cross join lateral (select c.relacl as acl
           union all select t.attacl from pg_attribute t where t.attrelid = c.oid and not t.attisdropped) l, aclexplode(l.acl) a
         where c.relnamespace in (select n.oid from pg_namespace n where n.nspname = any (${homes}))
@@ -153,6 +160,12 @@ export const servesSql = (role: string, homes: string, migrator: string): string
         and a.privilege_type = 'INSERT' and a.grantee <> 0 and a.grantee <> d.defaclrole
         and ${actsAsSql(`${role}.oid`, 'a.grantee')}))`;
 
+/** Those roles, by oid: none that is exempt from every policy, nor the one that migrates. */
+export const servingSql = (homes: string, migrator: string): string =>
+  `select login.oid from pg_roles login
+      where login.oid is distinct from ${migrator} and not login.rolsuper and not login.rolbypassrls
+      and ${servesSql('login', homes, migrator)}`;
+
 /**
  * What stands in the way of a migration: each object of `ownedObjectsSql`, its owner's name, and
  * `serves`, whether a role the app serves with is that owner or may act as it. What a login itself
@@ -160,9 +173,7 @@ export const servesSql = (role: string, homes: string, migrator: string): string
  * change. The one answer for the migration that stops there and for the doctor, which asks as another role.
  */
 export const servedObjectsSql = (homes: string, migrator: string): string =>
-  `with serving as materialized (select login.oid from pg_roles login
-      where login.oid is distinct from ${migrator} and not login.rolsuper and not login.rolbypassrls
-      and ${servesSql('login', homes, migrator)})
+  `with serving as materialized (${servingSql(homes, migrator)})
     select w.*, r.rolname, exists (select from serving s where ${actsAsSql('s.oid', 'w.owner')}) as serves
       from (${ownedObjectsSql(homes)}) w join pg_roles r on r.oid = w.owner`;
 

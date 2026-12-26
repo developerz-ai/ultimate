@@ -191,7 +191,7 @@ describe('embedded · an index name that moves to another table', () => {
         rollingUnsafe: true,
       });
       expect(lockHeavyStatements(step.up)).toEqual([]);
-      expect(ungeneratableStatements(step.up)).toEqual([]);
+      expect(ungeneratableStatements(`-- by us\n${step.up}`)).toEqual([]);
       await inOne(step.up);
       // Between the two steps the uniqueness is as it was: nothing of it goes with the name.
       expect((await uniques()).filter((each) => each.startsWith('posts '))).toHaveLength(
@@ -345,6 +345,33 @@ test('unit · db · nor under the name of a materialized view`s index, recorded 
     name: 'move the index',
   });
   expect(up).toContain('alter index "shared_idx" rename to "shared_idx_was5";');
+});
+
+// `identifier()` refuses such a name, so no entity has one: a snapshot written by hand can.
+test('unit · db · a quote in the name of a view`s index is read as Postgres reads it', () => {
+  const { up } = generateMigration({
+    entities: [
+      indexed('notes', ['id', 'title']),
+      indexed('posts', ['id', 'title'], 'shared_idx'),
+      { ...indexed('totals', ['id']), view: { sql: 'select id from notes', materialized: true } },
+    ],
+    current: {
+      ...snapshotOf([indexed('notes', ['id', 'title'], 'shared_idx'), indexed('posts', ['id'])]),
+      views: [
+        {
+          name: 'totals',
+          materialized: true,
+          create: [
+            'create materialized view "totals" as select id from notes;',
+            'CREATE UNIQUE INDEX shared_idx_WAS on "totals" ("id");',
+            'create index "shared_idx""_was" on "totals" ("id");',
+          ],
+        },
+      ],
+    },
+    name: 'move the index',
+  });
+  expect(up).toContain('alter index "shared_idx" rename to "shared_idx_was2";');
 });
 
 // The index of a UNIQUE constraint renames that too, and a constraint's name is one per table.

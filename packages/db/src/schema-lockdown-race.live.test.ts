@@ -72,15 +72,23 @@ describe.skipIf(!hasPostgres)(
       cause: expect.stringContaining('function public.matches(character,character)'),
     };
 
-    test('what an open transaction made before the revoke stops it, before its first change', async () => {
-      await run(app, 'begin', PLANTED);
+    // What a session acts as is seen by no other: its login says who it could be.
+    test.each([
+      ['the app', () => app],
+      ['a superuser that acts as the app', () => database.as()],
+    ])('what an open transaction of %s made before the revoke stops it', async (_, session) => {
+      const by = session();
+      await run(by, `set role ${database.serving}`, 'begin', PLANTED);
       let settled = false;
       const upgrading = upgrade().finally(() => {
         settled = true;
       });
       // real-clock: the other session sees the revoke when Postgres has committed it
       while (!settled && (await open())) await Bun.sleep(10);
-      await run(app, 'commit');
+      // real-clock: a migration that did not wait for it would be over by then
+      await Bun.sleep(300);
+      expect(settled).toBe(false);
+      await run(by, 'commit');
       expect(await upgrading).toMatchObject(refusal);
       expect(await applied()).toEqual({ recorded: 0, made: null });
       expect(await open()).toBe(false);
@@ -123,11 +131,11 @@ describe.skipIf(!hasPostgres)(
       expect(await upgrade()).toMatchObject({ applied: [{ id: next.id }] });
     });
 
-    test('nobody waits for a role of no part in the app', async () => {
-      const tool = database.as(database.tool);
-      await run(tool, 'begin', 'select 1');
+    test('nobody waits for a role of no part in the app, or for a backup that only reads', async () => {
+      const [tool, backup] = [database.as(database.tool), database.as()];
+      for (const session of [tool, backup]) await run(session, 'begin', 'select 1');
       expect(await upgrade(100)).toMatchObject({ applied: [{ id: next.id }] });
-      await run(tool, 'commit');
+      for (const session of [tool, backup]) await run(session, 'commit');
     });
 
     test('a migrator that cannot close the schema goes on beside an open transaction', async () => {

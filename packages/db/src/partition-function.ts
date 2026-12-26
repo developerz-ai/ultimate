@@ -70,14 +70,22 @@ export const partitionEnd = (end: 'from' | 'to'): string =>
 export const RANGE_END = `case when c.relispartition then ${partitionEnd('to')}
         else substring(obj_description(c.oid, 'pg_class') from '^${RETIRING_COMMENT} until ([-0-9:. ]+)(?: of [0-9]+)?$')::timestamp end`;
 
+/**
+ * Whether the mark of a detached `c` is for the table `parent` (an oid), or for none: a name goes from
+ * one table to the next, and the one that has it now may keep its partitions for a shorter time.
+ */
+export const markedFor = (parent: string): string =>
+  `coalesce(substring(obj_description(c.oid, 'pg_class') from '^${RETIRING_COMMENT} until .* of ([0-9]+)$')::oid, ${parent}) is not distinct from ${parent}`;
+
 const NAME = identifier(PARTITION_FUNCTION).text;
 
 /**
  * Whether `c` is one to retire: the table owner's, or attached to it and another role's whose rights
- * this run has. One that is detached and another's is that role's, whatever its name and mark say.
+ * this run has. One that is detached and another's is that role's, whatever its name and mark say, and
+ * so is another table's.
  */
-const RETIRED_HERE = `(c.relowner = parent_owner
-        or h.inhrelid is not null and pg_has_role(case when owns then caller else current_user::text end, c.relowner, 'USAGE'))`;
+const RETIRED_HERE = `case when h.inhrelid is null then c.relowner = parent_owner and ${markedFor('parent_oid')}
+        else c.relowner = parent_owner or pg_has_role(case when owns then caller else current_user::text end, c.relowner, 'USAGE') end`;
 
 /** The argument types, as `revoke`, `grant`, `alter function` and `to_regprocedure` name them. */
 export const PARTITION_SIGNATURE = `${NAME}(text, text, text, integer, bigint, timestamptz, timestamptz)`;

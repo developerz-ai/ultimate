@@ -55,9 +55,10 @@ end $grants$;`;
  * Whose each view is, what is set on it, and every right on it and on its columns: whose, and whether it may be handed
  * on. A `grant` waits for no lock on a relation, so a revoke that changes nothing comes first: one
  * of another session then waits for this transaction and fails, where it would have been given to a
- * view that is dropped a moment later. One on a column writes that column's row alone, and a revoke
- * that changes nothing does not: so the owner is given a right on each that nobody uses, and it is
- * taken back. The first also writes out the owner's default rights, which the catalog
+ * view that is dropped a moment later. PUBLIC can hold no right to hand on, so none is ever lost to it.
+ * One on a column writes that column's row alone, and on a column that nobody was granted anything on
+ * the same revoke writes nothing: there the owner is given a right, which it cannot have had yet, and
+ * it is taken back. The first also writes out the owner's default rights, which the catalog
  * holds as a NULL that `aclexplode` reads as none. A right that somebody but the owner handed on ends the
  * migration: only that role can give it again. As the owner's it would stay when what it hangs on is
  * revoked. `materializing` are those of them that come back as materialized ones.
@@ -68,12 +69,17 @@ export const keepViewGrantsSql = (
 ): string =>
   block(
     views,
-    `held record; given record; parts text; kept jsonb := set_config('${KEPT}', '{}', false);`,
+    `held record; given record; kept jsonb := set_config('${KEPT}', '{}', false);`,
     `${readsAsItsReader(materializing)}    execute format('revoke grant option for select on table %s from public', held.oid::regclass);
-    select format('references (%s) on table %s', string_agg(quote_ident(t.attname), ', '), held.oid::regclass) into parts
-      from pg_attribute t where t.attrelid = held.oid and t.attnum > 0 and not t.attisdropped;
-    execute format('grant %s to %I', parts, pg_get_userbyid(held.owner));
-    execute format('revoke %s from %I', parts, pg_get_userbyid(held.owner));
+    for given in select t.attacl is null as bare, string_agg(quote_ident(t.attname), ', ') as parts
+      from pg_attribute t where t.attrelid = held.oid and t.attnum > 0 group by 1 loop
+      if given.bare then
+        execute format('grant references (%s) on table %s to %I', given.parts, held.oid::regclass, pg_get_userbyid(held.owner));
+        execute format('revoke references (%s) on table %s from %I', given.parts, held.oid::regclass, pg_get_userbyid(held.owner));
+      else
+        execute format('revoke grant option for references (%s) on table %s from public', given.parts, held.oid::regclass);
+      end if;
+    end loop;
     for given in select a.privilege_type as may, quote_ident(pg_get_userbyid(a.grantor)) as giver, ${who('a.grantee')}
       from (select c.relacl as acl from pg_class c where c.oid = held.oid
         union all select t.attacl from pg_attribute t where t.attrelid = held.oid and not t.attisdropped) l, aclexplode(l.acl) a

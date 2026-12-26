@@ -46,15 +46,17 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
   afterAll(() => database?.close());
 
   test.each([
-    ['select', 'view'],
-    ['select', 'materialized view'],
-    ['select (one)', 'view'],
-    ['select (one)', 'materialized view'],
-  ])('a %s on the %s waits for the migration, and then fails', async (right, kind) => {
-    const { migrator, tool } = database;
+    ['select', 'view', ''],
+    ['select', 'materialized view', ''],
+    ['select (one)', 'view', ''],
+    ['select (one)', 'materialized view', ''],
+    ['select (one)', 'view', ' whose column has a grant'],
+  ])('a %s on the %s%s waits for the migration, and then fails', async (right, kind, granted) => {
+    const { migrator, serving, tool } = database;
     const other = database.as();
-    const create = `create ${kind} rebuilt as select 1 as one`;
+    const create = `create ${kind} rebuilt as select 1 as one, 2 as two`;
     await run(migrator, create);
+    if (granted !== '') await run(migrator, `grant select (one) on rebuilt to ${serving}`);
     const outcome = await startedWhileHeld(
       database,
       [keepViewGrantsSql(['rebuilt'])],
@@ -67,6 +69,43 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
     await run(database.as(tool), 'select one from rebuilt');
     await run(migrator, `drop ${kind} rebuilt`);
   });
+
+  test.each(['view', 'materialized view'])(
+    'every grant on a column of a %s is as it was, its owner`s own included',
+    async (kind) => {
+      const { migrator, owner, tool } = database;
+      const create = [
+        `create ${kind} rebuilt as select 1 as one, 2 as two, 3 as three`,
+        // Postgres takes one without a column, and there is no list of none.
+        'create view bare as select',
+      ];
+      const drop = [`drop ${kind} rebuilt`, 'drop view bare'];
+      const rights = async (): Promise<readonly (string | null)[]> =>
+        (
+          await migrator.query<{ acl: string | null }>(
+            raw(
+              `select attacl::text as acl from pg_attribute where attrelid = 'rebuilt'::regclass and attnum > 0 order by attnum`,
+            ),
+          )
+        ).map(({ acl }) => acl);
+      await run(
+        migrator,
+        ...create,
+        `grant references (one), select (two) on rebuilt to ${owner}`,
+        `grant select (two) on rebuilt to ${tool} with grant option`,
+      );
+      const before = await rights();
+      expect(before).toEqual([
+        expect.stringContaining(`${owner}=x/`),
+        expect.stringContaining(`${tool}=r*/`),
+        null,
+      ]);
+      const names = ['rebuilt', 'bare'];
+      await run(migrator, keepViewGrantsSql(names), ...drop, ...create, giveViewGrantsSql(names));
+      expect(await rights()).toEqual(before);
+      await run(migrator, ...drop);
+    },
+  );
 
   // A view reads with its owner's rights: a superuser's would read past every policy.
   test.each(['view', 'materialized view'])(

@@ -14,12 +14,14 @@ import { maintainPartitions } from './generate-partition-run';
 import type { SchemaDescription } from './introspect';
 import type { Migration } from './migrate';
 import { PARTITION_SIGNATURE, partitionSetupSql } from './partition-function';
+import { PARTITION_RIGHTS } from './partition-rights';
 import { applyScript, run, securedEvents, serverNow } from './partition-security-fixture';
 import { partitionSetupIn, sameSetup } from './partition-written';
 import { pgliteClient } from './pglite';
 import { APP_ROLE, assumeRole, ensureRowSecurityRoles, MIGRATOR_ROLE } from './row-security-roles';
 import { sidecarHash, snapshotChange, snapshotStates } from './snapshot-change';
 import { raw } from './sql';
+import { blockLabel } from './sql-tokens';
 import { statementsOf } from './statement-split';
 import { ungeneratableStatements } from './ungeneratable';
 
@@ -154,6 +156,9 @@ describe('partitionSetupIn', () => {
       `create function audit.${PARTITION_SIGNATURE} returns int as $$ $$;`,
       `drop function audit.${PARTITION_SIGNATURE}, "Public".${PARTITION_SIGNATURE};`,
       'drop function archive . ultimate_partitions;',
+      // A type of somebody's own that is called like Postgres' own.
+      'drop function ultimate_partitions(audit.text, text, text, integer, bigint, timestamptz, timestamptz);',
+      'drop function ultimate_partitions(text, text, text, "a.b" . int4, bigint, timestamptz, timestamptz);',
     ]) {
       expect(partitionSetupIn([{ up: first.up }, { up: other }])).toEqual(setup);
     }
@@ -164,6 +169,7 @@ describe('partitionSetupIn', () => {
     'DROP\nFUNCTION public.ultimate_partitions CASCADE;',
     'drop routine other(int, text), ultimate_partitions(text, text, text, int4, int8, timestamp with time zone, timestamptz);',
     `drop function if exists ultimate_partitions(text, text, text, integer, bigint, timestamptz), "public".${PARTITION_SIGNATURE};`,
+    'drop function "ultimate_partitions"(parent /* a, b) */ "text", text, text, pg_catalog . int4, bigint, timestamp with time zone, timestamptz);',
   ])('dropped by a migration it is written again, and `down` drops it: %s', (up) => {
     const setup = partitionSetupIn([{ up: first.up }, { up }]);
     expect(setup).toEqual([]);
@@ -186,11 +192,16 @@ describe('partitionSetupIn', () => {
   });
 
   test('a `do` block of the author`s that calls the function is not taken for the lockdown', () => {
-    const own = `do $partitions$ begin perform "ultimate_partitions"('events', 'timestamptz', 'month', 2, null); insert into events select * from old_events; end $partitions$;`;
-    const setup = partitionSetupIn([{ up: first.up }, { up: own }]);
-    expect(setup).toEqual(partitionSetupIn([{ up: first.up }]));
-    // Nor is it something `x db gen` would write again: a squash has to keep it by hand.
-    expect(ungeneratableStatements(own)).toHaveLength(1);
+    const call = `perform "ultimate_partitions"('events', 'timestamptz', 'month', 2, null);`;
+    for (const own of [
+      `do $partitions$ begin ${call} insert into events select * from old_events; end $partitions$;`,
+      `do $partitions$ begin ${call} insert into notes values ('<<"ultimate_partitions_lockdown">>'); end $partitions$;`,
+    ]) {
+      const setup = partitionSetupIn([{ up: first.up }, { up: own }]);
+      expect(setup).toEqual(partitionSetupIn([{ up: first.up }]));
+      // Nor is it something `x db gen` would write again: a squash has to keep it by hand.
+      expect(ungeneratableStatements(own)).toHaveLength(1);
+    }
     expect(ungeneratableStatements(first.up)).toEqual([]);
   });
 
@@ -225,9 +236,10 @@ describe('partitionSetupIn', () => {
       expect(next.up).toContain('create or replace function "ultimate_partitions"');
       expect(next.up).not.toContain('select "ultimate_partitions"(');
       expect(next.destructive).toBe(false);
-      expect(statementsOf(next.down).map((statement) => `${statement};`)).toEqual([
-        ...(setup ?? []),
-      ]);
+      // And after it, whose it was to call (`partition-rights.ts`).
+      const [rights = '', ...earlier] = statementsOf(next.down).toReversed();
+      expect(earlier.toReversed().map((statement) => `${statement};`)).toEqual([...(setup ?? [])]);
+      expect(blockLabel(rights)).toBe(PARTITION_RIGHTS);
     }
   });
 

@@ -112,10 +112,12 @@ const grantsLost = (view: ViewDescription): string =>
  * they may not read themselves, sent in one transaction or not: a materialized one is empty, and is filled
  * as its owner, its unique indexes after it; any other reads with its reader's rights.
  */
-const showingNothing = (view: ViewDescription, create: string): string =>
-  view.materialized === true
-    ? create.replace(/;$/, '\nwith no data;')
-    : create.replace(' as ', ' with (security_invoker = true) as ');
+function showingNothing(view: ViewDescription, create: string): string {
+  if (view.materialized === true) return create.replace(/;$/, '\nwith no data;');
+  // `viewDescriptionOf` opens it so, and what follows is the author's own text.
+  const opening = `create view ${identifier(view.name).text}`;
+  return `${opening} with (security_invoker = true)${create.slice(opening.length)}`;
+}
 
 /** What a view rebuild contributes: drops ahead of every table statement, creates after them. */
 export interface ViewPlan {

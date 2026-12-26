@@ -9,6 +9,7 @@ import type { EntityDescriptionLike } from './entity-shape';
 import { foreignKeyTarget } from './foreign-key';
 import { foreignKeysOf, type Plan } from './foreign-key-plan';
 import { indexShape } from './index-ddl';
+import { notedRename } from './index-name-moved';
 import { findTable, type SchemaDescription, type TableDescription } from './introspect';
 import { declaredIndexes } from './invariant-ddl';
 import { type Fate, renamedColumns } from './rename-answer';
@@ -103,8 +104,9 @@ function moveNames(entity: EntityDescriptionLike, live: TableDescription, plan: 
   const table = identifier(entity.table).text;
   const push = (names: ReadonlyMap<string, string>, opening: (name: string) => string): void => {
     for (const [from, to] of names) {
-      plan.up.push(`${opening(identifier(from).text)} to ${identifier(to).text};`);
-      plan.down.push(`${opening(identifier(to).text)} to ${identifier(from).text};`);
+      const [was, is] = [identifier(from).text, identifier(to).text];
+      plan.up.push(notedRename(`${opening(was)} to ${is};`));
+      plan.down.push(notedRename(`${opening(is)} to ${was};`));
     }
   };
   const constraint = (name: string): string => `alter table ${table} rename constraint ${name}`;

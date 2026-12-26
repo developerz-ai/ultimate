@@ -8,7 +8,7 @@ import type { DbClient } from './client';
 import type { EntityDescriptionLike } from './entity-shape';
 import { type PartitionMaintenanceOptions, partitionMaintenance } from './generate-partition';
 import { setLocal } from './local-settings';
-import { RANGE_END, retiringComment } from './partition-function';
+import { markedFor, RANGE_END, retiringComment } from './partition-function';
 import {
   partitionRoleRefused,
   partitionSwapped,
@@ -98,7 +98,8 @@ interface Retention {
  * The end of the range of what bears `name`, now that this transaction holds a lock on it, if that
  * has expired: of a partition of the table, or of one that was marked and stands alone. Never by the
  * name, which another table may have taken since: so an older release's function, which goes by the
- * name, is answered here too. With the oid of the table, which the mark is to hold.
+ * name, is answered here too. With the oid of the table, which the mark is to hold, and which the
+ * mark of a detached one has to name: the table's own name may be another one's by now too.
  */
 async function expiredEnd(
   tx: DbTx,
@@ -111,7 +112,8 @@ async function expiredEnd(
     select (${raw(RANGE_END)})::text as until, to_regclass(${identifier(by.table).text})::oid::text as parent from pg_class c
     left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = to_regclass(${identifier(by.table).text})
     where c.oid = to_regclass(${identifier(name).text})
-    and case when ${detached} then not c.relispartition else h.inhrelid is not null end
+    and case when ${detached} then not c.relispartition and ${raw(markedFor(`to_regclass(${literal(identifier(by.table).text).text})`))}
+      else h.inhrelid is not null end
     and ${raw(RANGE_END)} <= ${by.instant.toISOString()}::timestamptz at time zone 'UTC'
       - make_interval(secs => ${by.keepMs}::double precision / 1000)`);
 }

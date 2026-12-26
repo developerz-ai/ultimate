@@ -364,6 +364,42 @@ describe.skipIf(!hasPostgres)('live · postgres · a partition is what its bound
     },
   );
 
+  // Held after the run has listed it, so that the look before the drop is asked too.
+  test.each(runs)(
+    '%s keeps one that is marked for the table that had the name before',
+    async (_, by) => {
+      const table = month(-9);
+      const there = async (): Promise<unknown> =>
+        migrator.one(raw(`select to_regclass('${table}') is not null as there`));
+      await run(migrator, partition(-9, -9, -8));
+      await expect(maintain(dying())).rejects.toThrow();
+      const [mark] = await migrator.query<{ text: string }>(
+        raw(`select obj_description('${table}'::regclass, 'pg_class') as text`),
+      );
+      const marked = (text: string): string => `comment on table ${table} is '${text}'`;
+      await run(
+        migrator,
+        ...(await partitionsOf(migrator, 'events')).map((name) => `drop table ${name}`),
+        'alter table events rename to logs',
+        'create table events (like logs) partition by range (at)',
+      );
+      try {
+        expect((await maintain(by())).dropped).toEqual([]);
+        expect(await there()).toEqual({ there: true });
+        // One whose mark says no table, as the listing sees it, is the other table's by the drop.
+        await run(migrator, marked((mark?.text ?? '').replace(/ of [0-9]+$/, '')));
+        const outcome = await startedWhileHeld(database, [marked(mark?.text ?? '')], () =>
+          maintain(by()),
+        );
+        expect(outcome).toEqual({ created: [], dropped: [] });
+        expect(await there()).toEqual({ there: true });
+      } finally {
+        await run(migrator, 'drop table events', 'alter table logs rename to events');
+      }
+      expect((await maintain(by())).dropped).toEqual([table]);
+    },
+  );
+
   test.each(runs)(
     '%s keeps the rows past the end of a mark that was corrected while it waited',
     async (_, by) => {

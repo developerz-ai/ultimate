@@ -133,8 +133,8 @@ begin
         else substring(obj_description(c.oid, 'pg_class') from '^ultimate:partition-retiring until ([-0-9:. ]+)(?: of [0-9]+)?$')::timestamp end as until
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
-      where n.nspname = home and c.relkind = 'r' and (c.relowner = parent_owner
-        or h.inhrelid is not null and pg_has_role(case when owns then caller else current_user::text end, c.relowner, 'USAGE'))
+      where n.nspname = home and c.relkind = 'r' and case when h.inhrelid is null then c.relowner = parent_owner and coalesce(substring(obj_description(c.oid, 'pg_class') from '^ultimate:partition-retiring until .* of ([0-9]+)$')::oid, parent_oid) is not distinct from parent_oid
+        else c.relowner = parent_owner or pg_has_role(case when owns then caller else current_user::text end, c.relowner, 'USAGE') end
       and right(c.relname, 10) ~ '^_p[0-9]{8}$'
       and (left(c.relname, -10) = parent or right(c.relname, 8) = to_char((regexp_match(pg_get_expr(c.relpartbound, c.oid), 'FROM \(''([^'']+)''\)'))[1]::timestamp, 'YYYYMMDD')
         or obj_description(c.oid, 'pg_class') ~ (' of ' || parent_oid || '$'))
@@ -151,8 +151,8 @@ begin
         else substring(obj_description(c.oid, 'pg_class') from '^ultimate:partition-retiring until ([-0-9:. ]+)(?: of [0-9]+)?$')::timestamp end into pending, ends from pg_class c
         left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
         where c.oid = child.id and c.oid = to_regclass(format('%I.%I', home, child.name))
-        and (c.relowner = parent_owner
-        or h.inhrelid is not null and pg_has_role(case when owns then caller else current_user::text end, c.relowner, 'USAGE')) and (h.inhrelid is not null or not c.relispartition) and case when c.relispartition then (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp
+        and case when h.inhrelid is null then c.relowner = parent_owner and coalesce(substring(obj_description(c.oid, 'pg_class') from '^ultimate:partition-retiring until .* of ([0-9]+)$')::oid, parent_oid) is not distinct from parent_oid
+        else c.relowner = parent_owner or pg_has_role(case when owns then caller else current_user::text end, c.relowner, 'USAGE') end and (h.inhrelid is not null or not c.relispartition) and case when c.relispartition then (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp
         else substring(obj_description(c.oid, 'pg_class') from '^ultimate:partition-retiring until ([-0-9:. ]+)(?: of [0-9]+)?$')::timestamp end <= cut;
       continue when not found;
       if pending is not null then

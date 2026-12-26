@@ -225,6 +225,34 @@ describe('unit · the answer a migration`s name gives', () => {
     expect(up).toContain('alter table "notes" drop column "title"');
   });
 
+  test('nor is one that was retired before, unless the drop is another table`s', () => {
+    const nullable = (table: string, column: string) => tableOf(table, [textColumn(column)]);
+    const kept = nullable('notes', 'title');
+    const retired = gen({
+      before: [nullable('posts', 'title'), kept],
+      after: [tableOf('posts', [], { retired: ['title'] }), kept],
+      name: 'retire title',
+    }).snapshot;
+    const run = (name: string, notes: EntityDescriptionLike) => () =>
+      generateMigration({
+        entities: [nullable('posts', 'headline'), notes],
+        current: retired,
+        now: AT,
+        name,
+        rollingUnsafe: true,
+        allowDestructive: true,
+      });
+    for (const name of [`${RENAME}, drop title`, `${RENAME}, drop posts.title`]) {
+      expect(run(name, kept)).toThrow('to rename "posts"."title" to "headline" and to drop it');
+    }
+    const { up } = run('rename posts.title to headline, drop notes.title', tableOf('notes', []))();
+    expect(up).toContain('alter table "posts" rename column "title" to "headline";');
+    expect(up).toContain('alter table "notes" drop column "title";');
+    // Alone the name is that of the column nobody retired: the other one goes as it was going.
+    const { up: dropped } = run('drop title', tableOf('notes', []))();
+    expect(dropped).not.toContain('rename');
+  });
+
   test('a slip in the old name is told, never taken for consent to drop the column it meant', () => {
     const run = { rollingUnsafe: true } as const;
     const both = { ...run, allowDestructive: true };

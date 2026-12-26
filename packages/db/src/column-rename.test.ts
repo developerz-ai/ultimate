@@ -282,7 +282,7 @@ describe('unit · the rename x db gen writes', () => {
       name: 'rename org_id to account_id',
       ...run,
     });
-    expect(migration.up.split('\n')).toEqual([
+    expect(migration.up.split('\n').filter((line) => !line.startsWith('--'))).toEqual([
       'alter table "posts" rename column "org_id" to "account_id";',
       'alter index "posts_org_id_key" rename to "posts_account_id_key";',
       'alter table "posts" rename constraint "posts_org_id_check" to "posts_account_id_check";',

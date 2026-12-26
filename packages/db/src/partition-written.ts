@@ -8,29 +8,20 @@ import {
   PARTITION_LOCKDOWN,
   PARTITION_SIGNATURE,
 } from './partition-function';
+import {
+  blockLabel,
+  isWord,
+  itemsOf,
+  nameOf,
+  pastComments,
+  qualifiedNameAt,
+  tokensOf,
+} from './sql-tokens';
 import { statementsOf } from './statement-split';
 
 /** The statement past its leading comments, on `\n` whatever the checkout's line ending is. */
 const bare = (statement: string): string =>
-  statement
-    .replaceAll('\r\n', '\n')
-    .replace(/^(?:\s*--[^\n]*(?:\n|$)|\s*\/\*[\s\S]*?\*\/)*/, '')
-    .trim()
-    .replace(/;$/, '');
-
-/** `text` at its commas, parentheses closed, up to the one that closes what it began inside. */
-function listed(text: string): readonly string[] {
-  const items = [''];
-  let depth = 0;
-  for (const char of text) {
-    if (char === '(') depth += 1;
-    if (char === ')') depth -= 1;
-    if (depth < 0) break;
-    if (char === ',' && depth === 0) items.push('');
-    else items.push(`${items.pop()}${char}`);
-  }
-  return items;
-}
+  pastComments(statement.replaceAll('\r\n', '\n')).replace(/;$/, '');
 
 const ALIASES: ReadonlyMap<string, string> = new Map([
   ['int', 'integer'],
@@ -38,28 +29,36 @@ const ALIASES: ReadonlyMap<string, string> = new Map([
   ['int8', 'bigint'],
 ]);
 
-/** The types of an argument list, as `create`, `drop` and `PARTITION_SIGNATURE` spell them, in one. */
-const typesOf = (args: string): string =>
-  listed(args)
-    .map((arg) => {
-      const typed = arg.toLowerCase().replace(/(?:\bdefault\b|:?=)[\s\S]*$/, '');
-      const type = typed.replace(/\btimestamp\s+with\s+time\s+zone\b/, 'timestamptz').trim();
-      const word = /(?:^|[\s."])([\w$]+)"?$/.exec(type)?.[1] ?? type;
-      return ALIASES.get(word) ?? word;
-    })
-    .join(', ');
+/** The type of one argument, its name and its default gone. One in a schema of its own keeps that. */
+function typeOf(argument: readonly string[]): string {
+  const end = argument.findIndex((token) => isWord(token, 'default') || /^[:=]$/.test(token));
+  const words = argument.slice(0, end === -1 ? undefined : end);
+  if (words.slice(-4).join(' ').toLowerCase() === 'timestamp with time zone') return 'timestamptz';
+  const type = nameOf(words.at(-1) ?? '');
+  const schema = words.at(-2) === '.' ? nameOf(words.at(-3) ?? '') : 'pg_catalog';
+  return schema === 'pg_catalog' ? (ALIASES.get(type) ?? type) : `${schema}.${type}`;
+}
 
-const typesIn = (sql: string): string => typesOf(sql.slice(sql.indexOf('(') + 1));
+/** The types of the list that opens at `open`, as `create`, `drop` and `PARTITION_SIGNATURE` spell them, in one. */
+function typesAt(tokens: readonly string[], open: number): string {
+  let depth = 0;
+  const close = tokens.findIndex((token, at) => {
+    if (at >= open && token === '(') depth += 1;
+    if (at >= open && token === ')') depth -= 1;
+    return at >= open && depth === 0;
+  });
+  return itemsOf(tokens.slice(open + 1, close === -1 ? undefined : close))
+    .map(typeOf)
+    .join(', ');
+}
+
+const typesIn = (sql: string): string => {
+  const tokens = tokensOf(sql);
+  return typesAt(tokens, tokens.indexOf('('));
+};
 const TODAYS = typesIn(PARTITION_SIGNATURE);
 /** The function's own two, today's and the one before `since`: another list is another function. */
 const OURS: ReadonlySet<string> = new Set([TODAYS, typesIn(PARTITION_FUNCTION_RETIRED_SQL)]);
-
-const VERB = /^(create|drop)\s+(?:or\s+replace\s+)?(?:function|routine)\s+(?:if\s+exists\s+)?/i;
-const NAMED = /^\s*(?:("[^"]+"|[\w$]+)\s*\.\s*)?("[^"]+"|[\w$]+)\s*(\()?/;
-
-/** An unquoted name folds to lower case, as in Postgres, and a quoted one is kept. */
-const folded = (name: string): string =>
-  name.startsWith('"') ? name.slice(1, -1) : name.toLowerCase();
 
 interface Touch {
   readonly creates: boolean;
@@ -72,22 +71,20 @@ interface Touch {
  * generator names no schema, and `public` is the one that then means; in any other it is somebody's own.
  */
 function touchedBy(statement: string): readonly Touch[] {
-  const verb = VERB.exec(statement);
-  if (verb === null) return [];
-  const creates = verb[1]?.toLowerCase() === 'create';
-  const rest = statement.slice(verb[0].length);
-  return (creates ? [rest] : listed(rest)).flatMap((item): readonly Touch[] => {
-    const [opening = '', schema = 'public', name = '', open] = NAMED.exec(item) ?? [];
-    if (folded(schema) !== 'public' || folded(name) !== PARTITION_FUNCTION) return [];
-    if (open === undefined) return creates ? [] : [{ creates, argTypes: null }];
-    const argTypes = typesOf(item.slice(opening.length));
+  const tokens = tokensOf(statement);
+  const creates = isWord(tokens[0], 'create');
+  if (!creates && !isWord(tokens[0], 'drop')) return [];
+  const kind = isWord(tokens[1], 'or') ? 3 : 1;
+  if (!isWord(tokens[kind], 'function') && !isWord(tokens[kind], 'routine')) return [];
+  const rest = tokens.slice(isWord(tokens[kind + 1], 'if') ? kind + 3 : kind + 1);
+  return (creates ? [rest] : itemsOf(rest)).flatMap((item): readonly Touch[] => {
+    const named = qualifiedNameAt(item, 0);
+    if (named?.name !== PARTITION_FUNCTION || (named.schema ?? 'public') !== 'public') return [];
+    if (item[named.next] !== '(') return creates ? [] : [{ creates, argTypes: null }];
+    const argTypes = typesAt(item, named.next);
     return OURS.has(argTypes) ? [{ creates, argTypes }] : [];
   });
 }
-
-/** The generated block and no other `do`: one that only calls the function is somebody's own. */
-const locksIt = (statement: string): boolean =>
-  /^do\s+\$/i.test(statement) && statement.includes(`<<"${PARTITION_LOCKDOWN}">>`);
 
 /**
  * The last function written and what followed it, in the migrations' apply order. `declaredSchema`
@@ -110,7 +107,7 @@ export function partitionSetupIn(
           dropped = true;
         }
       }
-      if (held !== undefined && locksIt(statement)) {
+      if (held !== undefined && blockLabel(statement) === PARTITION_LOCKDOWN) {
         held = { ...held, setup: [...held.setup, `${statement};`] };
       }
     }

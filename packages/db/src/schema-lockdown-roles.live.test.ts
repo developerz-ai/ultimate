@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { DbClient } from './client';
 import type { EntityDescriptionLike } from './entity-shape';
+import { DbError } from './errors';
 import { type GeneratedMigration, generateMigration } from './generate';
 import type { SchemaDescription } from './introspect';
 import { migrate } from './migrate';
@@ -80,6 +81,26 @@ describe.skipIf(!hasPostgres)('live · postgres · whose objects stop the lockdo
     // What Postgres 16 gives whoever creates a role: to hand it on, and not to act as it.
     await run(server, `grant ${tool} to ${serving} with admin true, inherit false, set false`);
     await neitherRefuses();
+  });
+
+  // An owner may create whatever is revoked, and in no grant is it said.
+  test('a schema that the serving role owns stops it, with nothing in it yet', async () => {
+    const { owner, name, serving } = database;
+    await run(server, `alter schema public owner to ${serving}`);
+    await run(server, `grant create on schema public to ${owner}`);
+    await bothRefuse(`"${serving}" owns schema public`);
+    // As the owner of the database, which has it from Postgres 15 on.
+    await run(server, 'alter schema public owner to pg_database_owner');
+    await neitherRefuses();
+    await run(server, `alter database ${name} owner to ${serving}`);
+    const refusal = await assertServingRoleOwnsNothing(app).catch((error: unknown) => error);
+    if (!(refusal instanceof DbError)) return expect.unreachable('it was not refused');
+    expect(refusal.cause).toContain('"pg_database_owner" owns schema public');
+    // Nobody is told to drop the schema the app lives in.
+    expect(refusal.fix).toStartWith(`psql "$DATABASE_URL" -c '\\dn+ public'   # shows each.`);
+    expect(refusal.fix).not.toContain('drop schema');
+    await run(server, `alter schema public owner to ${owner}`);
+    await assertServingRoleOwnsNothing(app);
   });
 
   test('one that may insert into some columns alone serves as well', async () => {

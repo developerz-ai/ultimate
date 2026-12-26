@@ -7,10 +7,13 @@
 // `destructive.ts` is — statements in, statements out.
 
 import { PARTITION_FUNCTION } from './generate-partition';
+import { isNotedRename } from './index-name-moved';
 import { isContractBackfill } from './not-null-contract';
 import { PARTITION_LOCKDOWN } from './partition-function';
+import { PARTITION_RIGHTS } from './partition-rights';
 import { ROW_SECURITY_POLICY, SCHEMA_LOCKDOWN } from './row-security';
 import { stripSqlNoise } from './sql-noise';
+import { blockLabel, nameOf, pastComments, tokensOf } from './sql-tokens';
 import { statementExcerpt } from './statement-excerpt';
 import { statementsOf } from './statement-split';
 import { VIEW_GRANTS } from './view-grants';
@@ -27,19 +30,11 @@ export interface GeneratableForm {
    * partition call's exact shape; only the generator's own name tells the two apart.
    */
   readonly identifier?: string;
-  /** For a phrase the generator writes only beside another: whether this one is where it would be. */
-  readonly among?: (statement: string, up: readonly string[]) => boolean;
+  /** The label a `do` block opens with, which says whose it is: its body is blanked as well. */
+  readonly label?: string;
+  /** For a phrase whose names an author may choose too: whether the generator says it wrote this one. */
+  readonly written?: (statement: string) => boolean;
 }
-
-const RENAMED_COLUMN = /^alter\s+table\s+""\s+rename\s+column\s/;
-/** A constraint gets a new name with a column of its table, or goes aside for an index' (`_was`). */
-const renamedWithItsColumn = (statement: string, up: readonly string[]): boolean =>
-  /_was\d*"\s*$/.test(statement) ||
-  up.some(
-    (each) =>
-      RENAMED_COLUMN.test(stripSqlNoise(each).trim().toLowerCase()) &&
-      firstIdentifier(each) === firstIdentifier(statement),
-  );
 
 /**
  * Everything this package's generator can emit, and nothing else.
@@ -76,16 +71,20 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   { name: 'drop view', pattern: /^drop\s+view\b/ },
   { name: 'drop materialized view', pattern: /^drop\s+materialized\s+view\b/ },
   // What was granted on a rebuilt view, kept and given again (`view-grants.ts`): two `do` blocks.
-  { name: 'do … (view grants)', identifier: VIEW_GRANTS, pattern: /^do$/ },
+  { name: 'do … (view grants)', label: VIEW_GRANTS, pattern: /^do$/ },
   { name: 'add column', pattern: /^alter\s+table\s[\s\S]*?\badd\s+column\b/ },
   { name: 'drop column', pattern: /^alter\s+table\s[\s\S]*?\bdrop\s+column\b/ },
   // `column-rename.ts`: the column, and each index and constraint its name was in.
   { name: 'rename column', pattern: /^alter\s+table\s+""\s+rename\s+column\s+""\s+to\s+""$/ },
-  { name: 'rename index', pattern: /^alter\s+index\s+""\s+rename\s+to\s+""$/ },
+  {
+    name: 'rename index',
+    pattern: /^alter\s+index\s+""\s+rename\s+to\s+""$/,
+    written: isNotedRename,
+  },
   {
     name: 'rename constraint',
     pattern: /^alter\s+table\s+""\s+rename\s+constraint\s+""\s+to\s+""$/,
-    among: renamedWithItsColumn,
+    written: isNotedRename,
   },
   { name: 'add constraint', pattern: /^alter\s+table\s[\s\S]*?\badd\s+constraint\b/ },
   { name: 'drop constraint', pattern: /^alter\s+table\s[\s\S]*?\bdrop\s+constraint\b/ },
@@ -164,9 +163,11 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
       /^select\s+""\s*\(\s*''\s*,\s*''\s*,\s*''\s*,\s*\d+\s*,\s*null\s*(?:::bigint\s*,\s*now\(\)\s*,\s*null::timestamptz\s*)?\)$/,
   },
   // Its lockdown (`partitionLockdownSql`): one `do` block, known by its quoted label.
-  { name: 'do … (partition function lockdown)', identifier: PARTITION_LOCKDOWN, pattern: /^do$/ },
+  { name: 'do … (partition function lockdown)', label: PARTITION_LOCKDOWN, pattern: /^do$/ },
+  // Who may execute it, kept and given again (`partition-rights.ts`).
+  { name: 'do … (partition function rights)', label: PARTITION_RIGHTS, pattern: /^do$/ },
   // `SCHEMA_LOCKDOWN_SQL` (`row-security.ts`): one `do` block, known by its quoted label.
-  { name: 'do … (schema lockdown)', identifier: SCHEMA_LOCKDOWN, pattern: /^do$/ },
+  { name: 'do … (schema lockdown)', label: SCHEMA_LOCKDOWN, pattern: /^do$/ },
   // `database.rowSecurity` (`row-security-plan.ts`): both halves. Absent until 31.3 as well.
   {
     name: 'alter table … enable/disable/force/no force row level security',
@@ -194,14 +195,10 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   },
 ];
 
-/** A statement past its leading comments. */
-const withoutComments = (statement: string): string =>
-  statement.replace(/^(?:\s*--[^\n]*(?:\n|$)|\s*\/\*[\s\S]*?\*\/)*/, '').trim();
-
-/** The first `"…"` identifier after any leading comments, unescaped; `undefined` when none. */
+/** The first `"…"` identifier, unescaped; `undefined` when none. */
 const firstIdentifier = (statement: string): string | undefined => {
-  const found = /"((?:[^"]|"")*)"/.exec(withoutComments(statement))?.[1];
-  return found?.replaceAll('""', '"');
+  const quoted = tokensOf(statement).find((token) => token.startsWith('"'));
+  return quoted === undefined ? undefined : nameOf(quoted);
 };
 
 /**
@@ -220,17 +217,18 @@ const firstIdentifier = (statement: string): string | undefined => {
  */
 export function ungeneratableStatements(up: string): readonly string[] {
   const found: string[] = [];
-  const statements = statementsOf(up);
-  for (const statement of statements) {
+  for (const statement of statementsOf(up)) {
     const bare = stripSqlNoise(statement).trim().toLowerCase();
     const named = firstIdentifier(statement);
+    const label = blockLabel(statement);
     const generated = (form: GeneratableForm): boolean =>
       form.pattern.test(bare) &&
       (form.identifier === undefined || form.identifier === named) &&
-      form.among?.(statement, statements) !== false;
+      (form.label === undefined || form.label === label) &&
+      form.written?.(statement) !== false;
     if (GENERATABLE_FORMS.some(generated)) continue;
     // The one line `x db gen` writes as a comment for the author to fill in.
-    if (isContractBackfill(up, withoutComments(statement))) continue;
+    if (isContractBackfill(up, pastComments(statement))) continue;
     found.push(statementExcerpt(statement));
   }
   return found;

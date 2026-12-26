@@ -13,6 +13,7 @@ import {
   tenantRuleClauses,
 } from './row-security';
 import { identifier } from './sql';
+import { blockLabel, isWord, nameOf, pastComments, qualifiedNameAt, tokensOf } from './sql-tokens';
 import { statementsOf } from './statement-split';
 
 /** The rule a release of `x db gen` wrote. `today` is false for a text this release writes no more. */
@@ -42,19 +43,23 @@ const RELEASED: readonly Rule[] = [
   (column, type) => `(${tenantIs(column, type)} or ${cross})`,
 ];
 
-/** A statement about the policy in any spelling Postgres takes: quoted or not, with a schema or not. */
-const ABOUT = new RegExp(
-  `^(create|alter|drop) policy (?:if exists )?(?:"${ROW_SECURITY_POLICY}"|${ROW_SECURITY_POLICY}) on ` +
-    `(?:(?:"[^"]+"|[\\w$]+) ?\\. ?)?("[^"]+"|[\\w$]+)`,
-  'i',
-);
+/** The verb of a statement about the policy, in any spelling Postgres takes, and the table it names. */
+function aboutPolicy(
+  statement: string,
+): { readonly verb: string; readonly table: string } | undefined {
+  const words = tokensOf(statement);
+  const verb = ['create', 'alter', 'drop'].find((each) => isWord(words[0], each));
+  if (verb === undefined || !isWord(words[1], 'policy')) return undefined;
+  const at = isWord(words[2], 'if') ? 4 : 2;
+  if (nameOf(words[at] ?? '') !== ROW_SECURITY_POLICY || !isWord(words[at + 1], 'on')) {
+    return undefined;
+  }
+  const table = qualifiedNameAt(words, at + 2)?.name;
+  return table === undefined ? undefined : { verb, table };
+}
 
 /** One statement on one line, its leading comments gone. */
-const flat = (statement: string): string =>
-  statement
-    .replace(/^(?:\s*--[^\n]*(?:\n|$)|\s*\/\*[\s\S]*?\*\/)*/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+const flat = (statement: string): string => pastComments(statement).replace(/\s+/g, ' ');
 
 /** Rendered and compared whole, never matched loosely: one word more is somebody's own rule. */
 function generatedBy(statement: string, table: string): GeneratedTenantRule | undefined {
@@ -78,11 +83,10 @@ export function tenantPoliciesIn(
   for (const { id, up } of migrations) {
     if (!up.toLowerCase().includes(ROW_SECURITY_POLICY)) continue;
     for (const statement of statementsOf(up).map(flat)) {
-      const [, verb, named] = ABOUT.exec(statement) ?? [];
-      if (verb === undefined || named === undefined) continue;
-      // As Postgres names it: an unquoted identifier folds to lower case, a quoted one is kept.
-      const table = named.startsWith('"') ? named.slice(1, -1) : named.toLowerCase();
-      if (verb.toLowerCase() === 'drop') written.delete(table);
+      const about = aboutPolicy(statement);
+      if (about === undefined) continue;
+      const { verb, table } = about;
+      if (verb === 'drop') written.delete(table);
       else written.set(table, { migration: id, generated: generatedBy(statement, table) });
     }
   }
@@ -98,7 +102,7 @@ export function schemaLockedIn(migrations: readonly { readonly up: string }[]): 
   for (const { up } of migrations) {
     if (!up.includes(`"${SCHEMA_LOCKDOWN}"`)) continue;
     for (const statement of statementsOf(up)) {
-      if (!statement.includes(`<<"${SCHEMA_LOCKDOWN}">>`)) continue;
+      if (blockLabel(statement) !== SCHEMA_LOCKDOWN) continue;
       locked = flat(`${statement.replace(/;\s*$/, '')};`) === flat(SCHEMA_LOCKDOWN_SQL);
     }
   }

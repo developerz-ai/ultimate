@@ -7,10 +7,11 @@ import type { DbClient } from './client';
 import { driverError } from './errors';
 import { expectedQueryLoop } from './expected-loop';
 import { setLocal } from './local-settings';
-import { SCHEMA_LOCKDOWN, servesSql } from './row-security';
+import { actsAsSql, SCHEMA_LOCKDOWN, servingSql } from './row-security';
 import { servingRoleOwns } from './row-security-role';
 import { APP_ROLE } from './row-security-roles';
 import { raw, sql } from './sql';
+import { blockLabel } from './sql-tokens';
 import { SQLSTATE } from './sqlstate';
 import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
@@ -32,16 +33,21 @@ interface OpenTransaction {
 
 /**
  * The open transactions of the roles that serve, in a schema that is closed by now: one that is not,
- * since the migrator does not own it, is as open after them as before. `pg_locks` shows each one to
- * every role, where `pg_stat_activity` hides another role's.
+ * since the migrator does not own it, is as open after them as before. Nobody sees whom another
+ * session acts as after `set role`, so each login that may act as one of them counts, a superuser
+ * too, once its transaction has written: a backup reads for hours, and what it makes from here on is
+ * refused. `pg_locks` shows both to every role, where `pg_stat_activity` hides another role's.
  */
 const openTransactionsSql = (homes: string): string => `
+  with serving as materialized (${servingSql(homes, 'current_user::regrole')})
   select l.virtualtransaction as at, format('%I (pid %s)', r.rolname, l.pid) as who
   from pg_locks l join pg_stat_activity s on s.pid = l.pid join pg_roles r on r.oid = s.usesysid
   where l.locktype = 'virtualxid' and l.mode = 'ExclusiveLock' and l.granted
   and s.datid = (select d.oid from pg_database d where d.datname = current_database())
-  and l.pid <> pg_backend_pid() and r.rolname <> current_user and not r.rolsuper and not r.rolbypassrls
-  and ${servesSql('r', homes, 'current_user::regrole')}
+  and l.pid <> pg_backend_pid() and (r.oid in (select v.oid from serving v)
+    or exists (select from serving v where ${actsAsSql('r.oid', 'v.oid')}) and exists (
+      select from pg_locks w where w.virtualtransaction = l.virtualtransaction
+      and w.locktype = 'transactionid' and w.mode = 'ExclusiveLock' and w.granted))
   and exists (select from pg_namespace n where n.nspname = any (${homes}) and not exists (
     select from aclexplode(n.nspacl) a left join pg_roles g on g.oid = a.grantee
     where a.privilege_type = 'CREATE' and (a.grantee = 0 or g.rolname = '${APP_ROLE}')))
@@ -85,9 +91,8 @@ async function awaitOpenOnes(session: DbClient, step: ClosedSchemaStep): Promise
 
 /** Nothing for a migration that does not hold the block: one in an app's life does. */
 export async function closeSchemaFirst(session: DbClient, step: ClosedSchemaStep): Promise<void> {
-  const label = `<<"${SCHEMA_LOCKDOWN}">>`;
-  if (!step.up.includes(label)) return;
-  const block = statementsOf(step.up).find((statement) => statement.includes(label));
+  if (!step.up.includes(SCHEMA_LOCKDOWN)) return;
+  const block = statementsOf(step.up).find((each) => blockLabel(each) === SCHEMA_LOCKDOWN);
   if (block === undefined) return;
   await withTransaction(
     async (tx) => {

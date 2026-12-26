@@ -85,6 +85,27 @@ describe('unit · an expression over a renamed column', () => {
     for (const [before, from, to, after] of cases) expect(respelled(before, from, to)).toBe(after);
   });
 
+  test('a type of several words is one, and so is `at time zone`', () => {
+    const cases = [
+      ["double > double precision '1'", 'double', "x > double precision '1'"],
+      ['precision < at::double precision', 'precision', 'x < at::double precision'],
+      ['cast(at as double  precision) = "double"', 'double', 'cast(at as double  precision) = "x"'],
+      ["varying = character varying 'a'", 'varying', "x = character varying 'a'"],
+      ["bit <> bit varying '1'", 'bit', "x <> bit varying '1'"],
+      [
+        "time < timestamp(3) with time zone '2026-01-01' and zone = time without time zone '1:00'",
+        'time',
+        "x < timestamp(3) with time zone '2026-01-01' and zone = time without time zone '1:00'",
+      ],
+      ["time at time zone 'UTC' > now()", 'time', "x at time zone 'UTC' > now()"],
+      ['at at time zone zone > now()', 'at', 'x at time zone zone > now()'],
+      ['at at time zone zone > now()', 'zone', 'at at time zone x > now()'],
+      // Neither is one that only begins like it.
+      ['double + precision_at > 0', 'double', 'x + precision_at > 0'],
+    ] as const;
+    for (const [before, from, after] of cases) expect(respelled(before, from, 'x')).toBe(after);
+  });
+
   test('the words are the ones the server says', async () => {
     const client = pgliteClient();
     try {

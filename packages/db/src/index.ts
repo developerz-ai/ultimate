@@ -281,7 +281,7 @@ export {
 } from './rolling';
 export { migrationRollingUnsafe } from './rolling-errors';
 export { rowSecureClient, rowSecureClientWithReach } from './row-secure-client';
-export { CROSS_TENANT_SETTING, enableRowSecuritySql } from './row-security';
+export { actsAsSql, CROSS_TENANT_SETTING, enableRowSecuritySql } from './row-security';
 export { holdMigratorRole } from './row-security-migrator';
 export type { RowSecurityReach } from './row-security-reach';
 export { reachesRowSecurity } from './row-security-reach';

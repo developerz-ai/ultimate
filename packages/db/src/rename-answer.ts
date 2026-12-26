@@ -94,16 +94,22 @@ function keepColumns(renamed: readonly RenamedColumn[]): string {
 const isRetired = (entity: EntityDescriptionLike, column: ColumnDescription): boolean =>
   column.retired === true || entity.retired?.includes(column.name) === true;
 
-/** Every column that leaves its table and was never retired: what an answer is asked for. */
-const lostColumns = (
+/** A column that leaves its table. A `retired` one is asked about by nobody, and may be renamed. */
+interface Leaving {
+  readonly entity: EntityDescriptionLike;
+  readonly from: string;
+  readonly retired: boolean;
+}
+
+const leavingColumns = (
   entities: readonly EntityDescriptionLike[],
   current: SchemaDescription,
-): readonly { readonly entity: EntityDescriptionLike; readonly from: string }[] =>
+): readonly Leaving[] =>
   entities.flatMap((entity) => {
     const declared = new Set(entity.columns.map((column) => column.column));
     return (findTable(current, entity.table)?.columns ?? [])
-      .filter((column) => !declared.has(column.name) && !isRetired(entity, column))
-      .map(({ name }) => ({ entity, from: name }));
+      .filter((column) => !declared.has(column.name))
+      .map((column) => ({ entity, from: column.name, retired: isRetired(entity, column) }));
   });
 
 /** Whether an answer's `asked` is this table's column. */
@@ -356,14 +362,19 @@ export function renamedColumns(
   const lost: Fate[] = [];
   const open: OpenQuestion[] = [];
   const met = new Set<string>();
-  const losses = lostColumns(entities, current);
-  const isLost = (asked: string): boolean =>
-    losses.some(({ entity, from }) => isNamed(asked, entity.table, from));
+  const left = leavingColumns(entities, current);
+  // A retired column is meant only where no other table loses one of that name.
+  const means = (asked: string, { entity, from, retired }: Leaving): boolean =>
+    isNamed(asked, entity.table, from) &&
+    !(
+      retired && left.some((each) => !each.retired && isNamed(asked, each.entity.table, each.from))
+    );
   // All that the name answers, ahead of the first refusal: a line that left one out would be asked it.
-  const said = losses.flatMap(({ entity, from }): Fate[] => {
-    const named = (asked: string): boolean => isNamed(asked, entity.table, from);
-    const to = renames.find((each) => named(each.from))?.to;
-    return to === undefined && ![...drops].some(named) ? [] : [{ entity, from, to: to ?? null }];
+  const said = left.flatMap((each): Fate[] => {
+    const { entity, from, retired } = each;
+    const to = renames.find((rename) => means(rename.from, each))?.to;
+    const drop = !retired && [...drops].some((asked) => means(asked, each));
+    return to === undefined && !drop ? [] : [{ entity, from, to: to ?? null }];
   });
   for (const asked of drops) {
     const meant = said.filter((each) => isNamed(asked, each.entity.table, each.from));
@@ -381,11 +392,8 @@ export function renamedColumns(
     );
     let arriving = entity.columns.filter((column) => !recorded.has(column.column));
     for (const { from: asked, to } of renames) {
-      // A retired column is meant only where no other table loses one of that name.
-      const held = [...leaving.values()].find(
-        (column) =>
-          isNamed(asked, entity.table, column.name) &&
-          !(isRetired(entity, column) && isLost(asked)),
+      const held = [...leaving.values()].find((column) =>
+        means(asked, { entity, from: column.name, retired: isRetired(entity, column) }),
       );
       if (held === undefined) {
         const before = answered.find(

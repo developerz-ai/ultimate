@@ -114,7 +114,8 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
 - **`-- transaction: false` runs a migration outside a transaction** (`concurrent-index.ts`); a
   concurrent statement in a transactional one is `X_MIGRATION_CONCURRENT_IN_TRANSACTION`. Full rule: `docs/history/db.md`.
 - **`migrate-lock-retry.ts` sends again on `X_DB_LOCK_TIMEOUT`**.
-- **`rolling.ts` decides WHAT a previous release trips over** (a closed list); `rolling-errors.ts` holds every `X_MIGRATION_ROLLING_UNSAFE`. Full rule: `docs/history/db.md`.
+- **`rolling.ts`: WHAT a previous release trips over**, a closed list (`docs/history/db.md`).
+- **Read a name off SQL with `sql-tokens.ts`**, never a regex: `"a""b"`.
 - **The advisory lock is held by one pinned session, and `migrate()`/`rollback()` run every statement
   on it.** `lock: false` reserves nothing and takes no lock; no shipped path passes it
   (`migrate-pin.test.ts`). `migrate.live.test.ts` pins concurrent and failed-midway runs.

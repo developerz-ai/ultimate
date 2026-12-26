@@ -203,16 +203,29 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
       await server.execute(raw('revoke create on schema "A""way" from public'));
       await server.execute(raw(`alter schema "A""way" owner to ${ROLE}`));
       await server.execute(raw(`update pg_namespace set nspacl = null where nspname = 'A"way'`));
-      const [owned] = await warned();
-      expect(owned?.cause).toContain(`the serving role "${ROLE}" owns schema "A\\"way"`);
-      expect(owned?.fix).toStartWith(
-        `psql "$DATABASE_URL" -c 'alter schema "A""way" owner to ${migrator}'   # `,
+      const owned = (await warned()).at(-1);
+      expect(owned?.cause).toContain(`the serving role "${ROLE}" owns schema "A""way"`);
+      expect(owned?.fix).toContain(
+        `psql "$DATABASE_URL" -c 'alter schema "A""way" owner to "${migrator}"'`,
       );
       await server.execute(raw(`alter schema "A""way" owner to ${migrator}`));
       await server.execute(raw(`alter role ${migrator} in database ${name} reset all`));
       expect(await warned()).toHaveLength(1);
+      // A group whose rights it has only after `set role`: it may create there all the same.
+      await server.execute(raw(`grant create on schema public to ${name}_a`));
+      await server.execute(raw(`grant ${name}_a to ${ROLE} with inherit false, set true`));
+      expect((await warned()).map((each) => each.fix)).toEqual([
+        expect.stringContaining('revoke create on schema aside from public'),
+        expect.stringContaining(`revoke create on schema public from ${name}_a'`),
+      ]);
+      await server.execute(raw(`revoke create on schema public from ${name}_a`));
+      // To hand the migrator's role on, and not to act as it, is no membership to end.
+      await server.execute(
+        raw(`grant ${migrator} to ${name}_b with admin true, inherit false, set false`),
+      );
+      expect(await warned()).toHaveLength(1);
       // In the migrator's own role: its right to create is not the one to take back.
-      await server.execute(raw(`grant ${migrator} to ${name}_b`));
+      await server.execute(raw(`grant ${migrator} to ${name}_b with inherit true, set true`));
       await server.execute(raw(`grant create on schema aside to ${migrator}`));
       const [member, schema] = await warned();
       expect(member?.cause).toContain(`is a member of ${migrator}`);

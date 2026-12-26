@@ -3,7 +3,8 @@
 // and dollar bodies never read as DDL and no second tokenizer exists.
 
 import { REBUILDABLE_DROP_CLAUSES } from './destructive';
-import { alteredTable, isWord, nameOf, qualifiedNameAt, subcommands, tokensOf } from './rolling';
+import { alteredTable } from './rolling';
+import { isWord, itemsOf, nameOf, qualifiedNameAt, tokensOf } from './sql-tokens';
 import { statementsOf } from './statement-split';
 
 export type ForkEvent =
@@ -53,18 +54,6 @@ function pastGuard(tokens: readonly string[], at: number): { at: number; guarded
     return { at: at + 3, guarded: true };
   }
   return { at, guarded: false };
-}
-
-/** `[schema.]name` at `at`, keeping the schema `qualifiedNameAt` drops: an index is per schema. */
-function schemaNameAt(
-  tokens: readonly string[],
-  at: number,
-): { schema: string | undefined; name: string; next: number } | undefined {
-  const named = qualifiedNameAt(tokens, at);
-  if (named === undefined) return undefined;
-  const first = tokens[at];
-  const schema = named.next > at + 1 && first !== undefined ? nameOf(first) : undefined;
-  return { schema, name: named.name, next: named.next };
 }
 
 /** `a, "b", public.c` from `start`: `drop table` and its kin take a list. */
@@ -122,7 +111,7 @@ function dropEvents(tokens: readonly string[]): readonly ForkEvent[] {
     const events: ForkEvent[] = [];
     let at = pastGuard(tokens, isWord(tokens[2], 'concurrently') ? 3 : 2).at;
     for (;;) {
-      const named = schemaNameAt(tokens, at);
+      const named = qualifiedNameAt(tokens, at);
       if (named === undefined) return events;
       events.push({ op: 'drop-index', name: named.name, schema: named.schema });
       if (tokens[named.next] !== ',') return events;
@@ -160,7 +149,7 @@ function keyParts(tokens: readonly string[], open: number): readonly string[][] 
 
 /** `[only] [schema.]table` after `on`. */
 const indexedTableAt = (tokens: readonly string[], at: number) =>
-  schemaNameAt(tokens, isWord(tokens[at], 'only') ? at + 1 : at);
+  qualifiedNameAt(tokens, isWord(tokens[at], 'only') ? at + 1 : at);
 
 /**
  * `create index on [schema.]t (keys)`: Postgres names it `t_<key>_<key>_idx`, truncated and given a
@@ -208,7 +197,7 @@ function statementEvents(tokens: readonly string[]): readonly ForkEvent[] {
     return named === undefined ? [] : [{ op: 'create-table', table: named.name, guarded }];
   }
   if (isWord(tokens[0], 'alter') && isWord(tokens[1], 'index')) {
-    const named = schemaNameAt(tokens, pastGuard(tokens, 2).at);
+    const named = qualifiedNameAt(tokens, pastGuard(tokens, 2).at);
     const to = tokens[named === undefined ? 0 : named.next + 2];
     return named !== undefined &&
       isWord(tokens[named.next], 'rename') &&
@@ -219,9 +208,7 @@ function statementEvents(tokens: readonly string[]): readonly ForkEvent[] {
   }
   const altered = alteredTable(tokens);
   if (altered === undefined) return [];
-  return subcommands(tokens.slice(altered.next)).flatMap((part) =>
-    alterEvents(altered.table, part),
-  );
+  return itemsOf(tokens.slice(altered.next)).flatMap((part) => alterEvents(altered.table, part));
 }
 
 /** Every event of `up`, in apply order: a drop and a re-create in one file cancel by position. */

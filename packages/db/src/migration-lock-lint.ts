@@ -7,7 +7,8 @@ import { renderFixShellArg } from '@ultimat3/core';
 import { NO_TRANSACTION_MARKER } from './concurrent-index';
 import { DbError } from './errors';
 import { hasMarkerLine } from './marker-line';
-import { alteredTable, isWord, nameOf, qualifiedNameAt, subcommands, tokensOf } from './rolling';
+import { alteredTable } from './rolling';
+import { isWord, itemsOf, nameOf, qualifiedNameAt, tokensOf } from './sql-tokens';
 import { statementExcerpt } from './statement-excerpt';
 import { statementsOf } from './statement-split';
 
@@ -135,7 +136,7 @@ export function lockHeavyStatements(up: string): readonly LockHeavyStatement[] {
     }
     const altered = alteredTable(tokens);
     if (altered === undefined) continue;
-    for (const part of subcommands(tokens.slice(altered.next))) {
+    for (const part of itemsOf(tokens.slice(altered.next))) {
       if (isWord(part[0], 'validate')) validated.add(altered.table);
       const column = setNotNullColumn(part);
       if (

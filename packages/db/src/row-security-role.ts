@@ -92,6 +92,8 @@ function showing({ kind, name }: OwnedObject): string {
     case 'materialized view':
     case 'sequence':
       return `\\d+ ${name}`;
+    case 'schema':
+      return `\\dn+ ${name}`;
     case 'cast':
       return '\\dC+';
     default:
@@ -125,14 +127,17 @@ function servingRoleOwnsObjects(
   const keep = spelled
     .filter(({ kind }) => kind !== 'cast')
     .map(({ kind, name }) => `alter ${kind} ${name} owner to ${to}`);
-  const drop = spelled.map(({ kind, name }) => `drop ${kind} ${name}`);
+  // The one of these that everybody else's things are in.
+  const drop = spelled
+    .filter(({ kind }) => kind !== 'schema')
+    .map(({ kind, name }) => `drop ${kind} ${name}`);
   const repairs = [
     ...(keep.length === 0 ? [] : [`what is yours: ${psqlCommand(keep.join('; '))}`]),
     ...(drop.length === 0 ? [] : [`what nobody knows: ${psqlCommand(drop.join('; '))}`]),
   ];
   return new DbError({
     code: 'X_DB_ROW_SECURITY_BYPASSED',
-    cause: `${where}${held.join('; ')}${more} in a schema migrations work in, and a role that serves is to own nothing there`,
+    cause: `${where}${held.join('; ')}${more}, where migrations work, and a role that serves is to own nothing there`,
     fix: `${looks.length === 0 ? 'psql "$DATABASE_URL"' : looks.join(' && ')}   # shows each. Then, as a superuser, ${[...repairs, 'then: x db migrate'].join('   ')}`,
     meta: { roles: owners, objects: owned.length },
     ...(sourceError === undefined ? {} : { sourceError }),

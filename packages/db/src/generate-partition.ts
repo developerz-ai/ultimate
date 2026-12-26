@@ -14,6 +14,7 @@ import {
   type PartitionRegistration,
   partitionSetupSql,
 } from './partition-function';
+import { keepPartitionRightsSql, restorePartitionRightsSql } from './partition-rights';
 import { sameArguments, sameSetup } from './partition-written';
 import { identifier, literal, raw, type SqlFragment, sql } from './sql';
 
@@ -108,8 +109,8 @@ const registrations = (
  *
  * The function is written again whenever the migrations hold another text than today's, or none: a release
  * that changed it, a partitioned entity added or dropped, a changed `ahead` or `retain`. `down`
- * puts the earlier one back, so rolled-back code does not run under a shorter retention, or drops
- * the function with its grants where no migration before this one wrote any.
+ * puts the earlier one back with the rights it had (`partition-rights.ts`), so rolled-back code does
+ * not run under a shorter retention, or drops the function where no migration before this one wrote any.
  *
  * `guarded` are the tables this migration gives their policy. One that has its partitions already
  * is called for as well: the function closes each to a statement that names it.
@@ -149,24 +150,28 @@ export function partitionPlan(
   const setup = none ? [] : partitionSetupSql(registered);
   const outdated = !sameSetup(written ?? [], setup);
   if (calls.length === 0 && !outdated) return;
-  plan.up.push(PARTITION_FUNCTION_RETIRED_SQL, ...setup, ...calls);
-  // `down` is reversed whole, so the earlier function goes in last statement first. In place, so what
-  // was granted on it by hand stays. Of another argument list it would be a second function beside
-  // this one, and every call ambiguous: then this one goes before it.
-  // Always `or replace`, whatever the migration that wrote it said.
-  if (written !== undefined && outdated) {
-    const back = written.map((each) =>
-      each.replace(/^create\s+function/i, 'create or replace function'),
-    );
-    // One without the lockdown ran as its caller, so any role could call it, and this one's took that.
-    if (written.length === 1 && sameArguments(written)) {
-      back.push(`grant execute on function ${PARTITION_SIGNATURE} to public;`);
+  const replaced = outdated ? (written ?? []) : [];
+  const [fn, ...lockdown] = setup;
+  if (fn === undefined || replaced.length === 0) {
+    plan.up.push(PARTITION_FUNCTION_RETIRED_SQL, ...setup, ...calls);
+    if (written === undefined || outdated) {
+      plan.down.push(`drop function if exists ${PARTITION_SIGNATURE};`);
     }
-    plan.down.push(...back.reverse());
+    return;
   }
-  if (written === undefined || (outdated && !sameArguments(written))) {
-    plan.down.push(`drop function if exists ${PARTITION_SIGNATURE};`);
-  }
+  const keep = keepPartitionRightsSql();
+  plan.up.push(fn, keep, PARTITION_FUNCTION_RETIRED_SQL, ...lockdown, ...calls);
+  // `down` is reversed whole, so what is last to run goes in first. Of another argument list the
+  // earlier one comes back beside this one, which goes once its rights are read: every call would be
+  // ambiguous. Always `or replace`, whatever the migration that wrote it said.
+  const inPlace = sameArguments(replaced);
+  if (!inPlace) plan.down.push(`drop function if exists ${PARTITION_SIGNATURE};`);
+  plan.down.push(
+    restorePartitionRightsSql(inPlace),
+    ...replaced
+      .map((each) => each.replace(/^create\s+function/i, 'create or replace function'))
+      .reverse(),
+  );
 }
 
 /** An existing partitioned table losing `partitionBy`: no in-place statement does it. */

@@ -3,6 +3,7 @@
 // a rename, which respells them, and for a drop, which takes with it what reads the column.
 
 import { foldIdentifier, IDENTIFIER_CHAR, noiseAt, RESERVED_WORDS } from './sql-scan';
+import { pastComments } from './sql-tokens';
 
 /** After these a name is a type's or a collation's, whether or not its schema stands between. */
 const NAMES_A_TYPE = /(?:::|\bas|\bcollate)$/i;
@@ -13,6 +14,9 @@ const NAMES_A_PART = /(?:\bextract\s*\(|\binterval\s*'[^']*'(?:\s*\w+\s+to)?)$/i
  * type (`date '2026-01-01'`) or how it is read (`E'a'`): no operand follows another.
  */
 const IS_ANOTHER = /^(?:[(.'$]|=>|:=)/;
+/** What Postgres spells in several words: a type, and the operator that has one's words in it. */
+const SEVERAL_WORDS =
+  /(?:double\s+precision|(?:national\s+)?char(?:acter)?\s+varying|national\s+char(?:acter)?|bit\s+varying|time(?:stamp)?\s*(?:\(\s*\d+\s*\)\s*)?with(?:out)?\s+time\s+zone|at\s+time\s+zone)(?![\w$\u0080-\uffff])/iy;
 
 /**
  * `code` without the qualifier it ends in: `at::pg_catalog.` is `at::`. A walk and no pattern, which
@@ -40,18 +44,6 @@ function unqualified(code: string): string {
 const namesAnother = (code: string): boolean =>
   NAMES_A_PART.test(code.trimEnd()) || NAMES_A_TYPE.test(unqualified(code));
 
-/** The code from `at` on: a comment is a space to Postgres. */
-function nextCode(expression: string, at: number): string {
-  let next = at;
-  while (next < expression.length) {
-    const noise = noiseAt(expression, next);
-    if (noise?.kind === 'line-comment' || noise?.kind === 'block-comment') next = noise.end;
-    else if (/\s/.test(expression[next] ?? '')) next += 1;
-    else break;
-  }
-  return expression.slice(next);
-}
-
 /**
  * `expression` with the column under its new name, quoted or bare as it was. A literal is data, and
  * what stands around a name says when it is another thing's. A bare word Postgres keeps for itself is
@@ -62,7 +54,7 @@ export function respelled(expression: string, from: string, to: string): string 
   /** `out` without its comments, for what stands before a name. */
   let code = '';
   const isColumn = (end: number): boolean =>
-    !namesAnother(code) && !IS_ANOTHER.test(nextCode(expression, end));
+    !namesAnother(code) && !IS_ANOTHER.test(pastComments(expression.slice(end)));
   const bare = RESERVED_WORDS.has(to) ? `"${to}"` : to;
   let at = 0;
   while (at < expression.length) {
@@ -75,7 +67,9 @@ export function respelled(expression: string, from: string, to: string): string 
       at = noise.end;
       continue;
     }
-    let end = at;
+    SEVERAL_WORDS.lastIndex = at;
+    const [several = ''] = SEVERAL_WORDS.exec(expression) ?? [];
+    let end = at + several.length;
     while (end < expression.length && IDENTIFIER_CHAR.test(expression[end] ?? '')) end += 1;
     if (end === at) {
       out += expression[at];

@@ -16,13 +16,31 @@ import {
 import { declaredIndexes } from './invariant-ddl';
 import { withSameTenantIndexes } from './same-tenant';
 import { identifier } from './sql';
+import { isWord, nameOf, pastComments, tokensOf } from './sql-tokens';
 
 export interface MovedNames extends Plan {
   /** The recorded schema with each of them under its new name, which every later arm reads. */
   readonly current: SchemaDescription;
 }
 
-const CREATES_INDEX = /^create (?:unique )?index "([^"]+)"/;
+/** The name of the index that a view's own statement makes. */
+function createdIndex(statement: string): readonly string[] {
+  const tokens = tokensOf(statement);
+  const at = isWord(tokens[1], 'unique') ? 2 : 1;
+  const name = isWord(tokens[at], 'index') ? tokens[at + 1] : undefined;
+  return name === undefined ? [] : [nameOf(name)];
+}
+
+/**
+ * What stands over a rename of an index or a constraint that `x db gen` writes. The text alone could
+ * not say it: one by hand reads the same, and a squash loses that one (`ungeneratable.ts`).
+ */
+const RENAME_NOTE = '-- x db gen: only the name moves';
+
+export const notedRename = (statement: string): string => `${RENAME_NOTE}\n${statement}`;
+/** The last comment before it: the file's own header may stand over that. */
+export const isNotedRename = (statement: string): boolean =>
+  statement.slice(0, -pastComments(statement).length).trimEnd().endsWith(RENAME_NOTE);
 
 /** `name` marked as the one before, within Postgres' 63 bytes, and nobody else's. */
 function aside(name: string, taken: Set<string>): string {
@@ -68,7 +86,7 @@ export function freeMovedNames(
     .concat(
       [...(current.views ?? []), ...views.map(viewDescriptionOf)].flatMap(({ name, create }) => [
         name,
-        ...create.flatMap((sql) => CREATES_INDEX.exec(sql)?.[1] ?? []),
+        ...create.flatMap(createdIndex),
       ]),
     );
   const declared = [...names.values()].flatMap((held) => [...held.keys()]);
@@ -94,7 +112,9 @@ export function freeMovedNames(
       if (!own.has(check.name) || stay.get(table.name)?.has(check.name) === true) return check;
       const name = aside(check.name, taken);
       const rename = (from: string, to: string): string =>
-        `alter table ${identifier(table.name).text} rename constraint ${identifier(from).text} to ${identifier(to).text};`;
+        notedRename(
+          `alter table ${identifier(table.name).text} rename constraint ${identifier(from).text} to ${identifier(to).text};`,
+        );
       plan.up.push(rename(check.name, name));
       plan.down.push(rename(name, check.name));
       return { ...check, name };
@@ -113,8 +133,8 @@ export function freeMovedNames(
     recorded.add(name);
     const [was, is] = [identifier(index.name).text, identifier(name).text];
     // A constraint over it takes the name with it.
-    plan.up.push(`alter index ${was} rename to ${is};`);
-    if (own !== undefined) plan.down.push(`alter index ${is} rename to ${was};`);
+    plan.up.push(notedRename(`alter index ${was} rename to ${is};`));
+    if (own !== undefined) plan.down.push(notedRename(`alter index ${is} rename to ${was};`));
     return { ...index, name };
   };
   const tables = current.tables.map((table) => ({

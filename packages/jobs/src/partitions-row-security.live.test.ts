@@ -22,6 +22,7 @@ import {
   setDbClient,
   setTransactionSettings,
   statementsOf,
+  withTransaction,
 } from '@ultimat3/db';
 import {
   clearRegistry,
@@ -100,15 +101,21 @@ describe.skipIf(!hasPostgres)('live · postgres · partitions() under row securi
       name: 'partitioned',
       rowSecurity: { enabled: true, tenants: [{ table: 'pr_events', column: 'org_id' }] },
     });
-    for (const statement of statementsOf(up)) await migrator.execute(raw(statement));
+    // In one transaction `now()` is one instant: the month of the partitions is that of the names.
+    now = await withTransaction(
+      async (tx) => {
+        for (const statement of statementsOf(up)) await tx.execute(raw(statement));
+        const row = await tx.one<{ ms: string }>(
+          raw('select (extract(epoch from now()) * 1000)::bigint::text as ms'),
+        );
+        return new Date(Number(row?.ms));
+      },
+      { client: migrator },
+    );
     worker = as(SERVING);
     await assertRowSecurityBinds(worker);
     setTransactionSettings(rowSecuritySettings);
     setDbClient(rowSecureClient(worker));
-    const [row] = await worker.query<{ ms: string }>(
-      raw('select (extract(epoch from now()) * 1000)::bigint::text as ms'),
-    );
-    now = new Date(Number(row?.ms));
   });
 
   afterAll(async () => {

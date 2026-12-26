@@ -15,12 +15,14 @@ import {
   stripComments,
 } from '@ultimat3/core';
 import {
+  actsAsSql,
   assertRowSecurityBinds,
   assertServingRoleOwnsNothing,
   type DbClient,
   DbError,
   LEDGER_TABLE,
   postgresClient,
+  raw,
   setLocal,
   sql,
   statementTables,
@@ -89,10 +91,11 @@ interface SchemaOpening {
   readonly role: string;
   /** The schema's owner: the one role the revoke works for. */
   readonly owner: string;
-  /** Every holder the role has the right from: PUBLIC, itself, each role it is in but the migrator. */
+  /**
+   * Every holder the role has the right from: PUBLIC, itself, each role it may act as but the migrator
+   * and the schema's owner, who would give it to itself again: that is said of what the role owns.
+   */
   readonly holders: string | null;
-  /** Its owner is this role, or one whose rights this role has, and is not the one that migrates. */
-  readonly owned: boolean;
 }
 
 /** The role `x db migrate` runs as, and the path it is configured with, as `search_path` takes one. */
@@ -106,6 +109,9 @@ interface Migrator {
   /** Who is in it, of this role and the roles it is in; `null` where the two are apart. */
   readonly members: string | null;
 }
+
+/** Whether the connected role may act as `other`, an oid. */
+const actsAs = (other: string) => raw(actsAsSql('current_user::regrole', other));
 
 /**
  * Known by what nobody else makes: the ledger's owner. A table under a policy may be another tool's.
@@ -121,7 +127,8 @@ async function migratorOf(client: DbClient): Promise<Migrator | undefined> {
         and s.setrole in (r.oid, 0) and s.setdatabase in (0, (select oid from pg_database where datname = current_database()))
         order by s.setrole = 0, s.setdatabase = 0 limit 1) as path,
       (select string_agg(quote_ident(pg_get_userbyid(m.member)), ', ') from pg_auth_members m
-        where m.roleid = r.oid and pg_has_role(m.member, 'MEMBER')) as members
+        where m.roleid = r.oid and ${actsAs('r.oid')} and ${actsAs('m.member')}
+        and ${raw(actsAsSql('m.member', 'r.oid'))}) as members
     from pg_class c join pg_namespace n on n.oid = c.relnamespace join pg_roles r on r.oid = c.relowner
     where c.relname = ${LEDGER_TABLE} and c.relkind = 'r' and r.rolname <> current_user`);
   return rows.find((row) => row.seen) ?? (rows.length === 1 ? rows[0] : undefined);
@@ -147,24 +154,17 @@ async function openingsIn(client: DbClient): Promise<readonly Finding[]> {
     select n.nspname::text as schema, quote_ident(n.nspname) as spelled, current_user::text as role,
       pg_get_userbyid(n.nspowner)::text as owner,
       (select string_agg(distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end, ', ')
-        from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE'
-        and case when a.grantee = 0 then true else pg_has_role(a.grantee, 'USAGE')
-          and quote_ident(pg_get_userbyid(a.grantee)) is distinct from ${migrator?.spelled ?? null}::text end) as holders,
-      pg_has_role(n.nspowner, 'USAGE') and n.nspowner is distinct from ${migrator?.oid ?? null}::oid as owned
+        from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE' and a.grantee <> n.nspowner
+        and case when a.grantee = 0 then true else ${actsAs('a.grantee')}
+          and a.grantee is distinct from ${migrator?.oid ?? null}::oid end) as holders
     from pg_namespace n where (n.nspname = any (current_schemas(false))
       or has_schema_privilege(${migrator?.oid ?? null}::oid, n.oid, 'USAGE') and exists (
         select 1 from regexp_matches(${used}::text, '"((?:[^"]|"")*)"|([^",[:space:]]+)', 'g') m
-        where n.nspname = coalesce(replace(m[1], '""', '"'), lower(m[2]))))
-    and has_schema_privilege(n.oid, 'CREATE') order by 1`);
-  // What the role has from the migrator is not a grant to take back: the two are to be apart. Nor is
-  // what an owner has: it is in no grant, or the owner gives it to itself again.
+        where n.nspname = coalesce(replace(m[1], '""', '"'), lower(m[2])))) order by 1`);
+  // What the role has from the migrator is not a grant to take back: the two are to be apart.
   const findings = rows
-    .filter((row) => row.holders !== null || row.owned)
-    .map((row) =>
-      row.owned && (row.holders === null || row.owner === row.role)
-        ? ownedSchemaFinding(row, migrator?.spelled ?? null)
-        : openingFinding(row, migrator?.spelled ?? null),
-    );
+    .filter((row) => row.holders !== null)
+    .map((row) => openingFinding(row, migrator?.spelled ?? null));
   if (migrator !== undefined && migrator.members !== null) {
     findings.unshift(memberFinding(migrator.spelled, migrator.members));
   }
@@ -209,19 +209,6 @@ const memberFinding = (migrator: string, members: string): Finding => ({
   docs: errorDocsUrl('X_DB_ROW_SECURITY_BYPASSED'),
   at: APP_CONFIG_FILE,
 });
-
-/** Its owner may always create, so what ends it is another owner. */
-function ownedSchemaFinding(opening: SchemaOpening, to: string | null): Finding {
-  const { schema, spelled, role, owner } = opening;
-  const through = owner === role ? '' : `, as ${JSON.stringify(owner)},`;
-  return {
-    code: 'X_DB_ROW_SECURITY_BYPASSED',
-    cause: `database.rowSecurity is on and the serving role ${JSON.stringify(role)}${through} owns schema ${JSON.stringify(schema)}, where migrations work, so it may create there whatever is revoked, and a role that serves is to own nothing there`,
-    fix: `psql "$DATABASE_URL" -c ${quoteArg(`alter schema ${spelled} owner to ${to ?? '<the migrator>'}`)}   # DATABASE_URL as a superuser; what the serving role needs of the schema is a grant of its own`,
-    docs: errorDocsUrl('X_DB_ROW_SECURITY_BYPASSED'),
-    at: APP_CONFIG_FILE,
-  };
-}
 
 function openingFinding(opening: SchemaOpening, migrator: string | null): Finding {
   const { spelled, holders } = opening;
