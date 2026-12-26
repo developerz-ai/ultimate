@@ -240,14 +240,8 @@ describe('a step past its deadline', () => {
           stepTimeoutMs: { unit: 120 },
           runner: async (command) => {
             await wait();
-            return {
-              command,
-              code: 137,
-              ok: false,
-              stdout: `${genuine}:\n${assertion}\n  expected: 1\n${own}`,
-              stderr: '',
-              durationMs: 200,
-            };
+            const stdout = `${genuine}:\n${assertion}\n  expected: 1\n${own}`;
+            return { command, code: 137, ok: false, stdout, stderr: '', durationMs: 200 };
           },
         });
       });
@@ -392,6 +386,80 @@ describe('a step past its deadline', () => {
     expect(step?.output).toContain('(fail) adds [1ms]\n  expected 2, received 3');
     expect(await goneSoon(mark)).toBe(true);
   });
+});
+
+test.each([false, true])('full transcript and timeout JSON, parallel=%s', async (parallel) => {
+  const root = await mkdtemp(join(tmpdir(), 'verify-timeout-files-'));
+  try {
+    const files = ['a.test.ts', 'b.test.ts'];
+    const pass = "import { test } from 'bun:test'; test('passes', () => {});";
+    const stop = `${'x'.repeat(5_000)}STOP_END`;
+    for (const file of [...files, 'green.test.ts', 'red.test.ts', 'z.test.ts']) {
+      const spin = file === 'b.test.ts' ? "test('spin', () => { for (;;) {} });" : '';
+      await Bun.write(join(root, file), `${pass}${spin}`);
+    }
+    const green = `green.test.ts:\n(pass) ok\n${'g'.repeat(5_000)}GREEN_END`;
+    const red = `red.test.ts:\n(fail) bad\nRan 1 test across 1 file.\n${'r'.repeat(5_000)}RED_END`;
+    const printed = `a.test.ts:\n(pass) one\nb.test.ts:\n(pass) first\n${stop}`;
+    const hanging: Runner = async (command, options) => {
+      const ok = command.includes('green.test.ts');
+      if (ok || command.includes('red.test.ts')) {
+        const stdout = ok ? green : red;
+        return { command, ok, code: ok ? 0 : 1, stdout, stderr: '', durationMs: 1 };
+      }
+      if (parallel) {
+        const result = await exec(command, options);
+        return { ...result, stdout: `${result.stdout}${stop}` };
+      }
+      options.onOutput?.('stdout', `${printed}\nAPI_KEY=fake-token-value`);
+      options.onOutput?.('stderr', 'STDERR_END');
+      return new Promise<never>(() => undefined);
+    };
+    const hangingStep: VerifyStep = {
+      name: 'unit',
+      summary: 'hangs on a test file',
+      run: async (ctx) => {
+        await ctx.runner(['bun', 'test', 'green.test.ts'], { cwd: root });
+        await ctx.runner(['bun', 'test', 'red.test.ts'], { cwd: root });
+        const flags = parallel ? ['--parallel=2'] : [];
+        await ctx.runner(['bun', 'test', ...flags, ...files], { cwd: root });
+        return { ok: true, findings: [] };
+      },
+    };
+    const result = await runVerify([hangingStep], {
+      root,
+      runner: hanging,
+      stepTimeoutMs: { unit: parallel ? 1_200 : 30 },
+      command: 'bun run verify',
+    });
+    const json: CommandResult = JSON.parse(renderJson(result, false, {}));
+    const [finding, failure] = json.steps?.[0]?.findings ?? [];
+    const cause = finding?.cause ?? '';
+    expect(finding?.code).toBe('X_VERIFY_STEP_TIMEOUT');
+    expect(failure?.code).toBe('X_TEST_FAILED');
+    expect(cause).toContain(
+      '3 of 5 files had finished: 2 passed, 1 failed, 0 skipped; 1 interrupted; 1 never started',
+    );
+    const named = /full output: (\.x\/verify-timeout-unit-[^\s]+\.log)/.exec(cause)?.[1];
+    const onDisk = await Bun.file(join(root, named ?? '')).text();
+    expect(onDisk).toStartWith(`${green}\n${red}\n`);
+    expect(onDisk).not.toContain('fake-token-value');
+    const end = parallel ? stop : `${printed}\nAPI_KEY=[redacted]\nSTDERR_END`;
+    expect(onDisk.includes(end)).toBe(true);
+    expect(finding?.fix).toStartWith('bun run verify --only unit --json');
+    expect(finding?.meta).toMatchObject({
+      outputFile: named,
+      fileOutcomes: [
+        { path: 'a.test.ts', status: 'finished', verdict: 'passed' },
+        { path: 'b.test.ts', status: 'interrupted' },
+        { path: 'green.test.ts', status: 'finished', verdict: 'passed' },
+        { path: 'red.test.ts', status: 'finished', verdict: 'failed' },
+        { path: 'z.test.ts', status: 'never_started' },
+      ],
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 describe('onStep', () => {

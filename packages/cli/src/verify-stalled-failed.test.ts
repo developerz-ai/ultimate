@@ -7,6 +7,7 @@ import type { StepExpiry } from './verify-deadline';
 import type { FailedRuns } from './verify-failed-runs';
 import { failedRunsTally } from './verify-failed-runs';
 import { failedBeforeDeadline, stalledOutput, stepTimeoutFinding } from './verify-stalled';
+import { saveStoppedOutput } from './verify-timeout-artifact';
 
 const FILES = [
   'packages/a/src/a.test.ts',
@@ -129,9 +130,232 @@ describe('a step that outgrew its deadline, with a file that failed before the s
       stopped,
       'x verify',
     );
-    expect(timeout.cause).toEndWith('; the stop interrupted 1 file(s)');
+    expect(timeout.cause).toContain('; the stop interrupted 1 file(s)');
+    expect(timeout.cause).toContain(
+      '0 of 4 files had finished: 0 passed, 0 failed, 0 skipped; 1 interrupted; 0 never started; 3 unknown',
+    );
     expect(timeout.cause).not.toContain('did not fail');
+    // A file that failed before the stop has no verdict in the timeout finding: X_TEST_FAILED owns it.
+    expect(timeout.meta).toMatchObject({
+      fileOutcomes: [
+        { path: FILES[0], status: 'unknown' },
+        { path: FILES[1], status: 'interrupted' },
+        { path: FILES[2], status: 'unknown' },
+        { path: FILES[3], status: 'unknown' },
+      ],
+    });
+    // A prior failure already has its own finding: the step's deadline advice stays whole-step.
+    expect(timeout.fix).toStartWith(
+      'x verify --only unit --workers <n> --json   # it outgrew its deadline',
+    );
     expect(failedBeforeDeadline('unit', stopped, 'x verify')?.at).toBe(FILES[1]);
+  });
+});
+
+describe('per-file progress at a deadline stop', () => {
+  test('a quiet reporter still reports a completed red suite, not a synthetic stop', () => {
+    const stopped = expiry({
+      inFlight: [
+        {
+          command: ['bun', 'test', '--parallel=2', 'red.test.ts', 'stuck.test.ts'],
+          report: [
+            { path: 'red.test.ts', status: 'finished', verdict: 'failed' },
+            { path: 'stuck.test.ts', status: 'interrupted' },
+          ],
+        },
+      ],
+    });
+    expect(failedBeforeDeadline('unit', stopped, 'x verify')).toMatchObject({
+      code: 'X_TEST_FAILED',
+      meta: { count: 1, files: ['red.test.ts'] },
+    });
+  });
+
+  test('an unwritable log destination does not hide the finding', async () => {
+    const stopped = expiry({ inFlight: [{ command: ['bun', 'test'], output: 'last line' }] });
+    // This module is a file, so mkdir cannot create a .x directory underneath it.
+    const path = await saveStoppedOutput(import.meta.path, 'unit', 'run-1', stopped);
+    const finding = stepTimeoutFinding('unit', { ms: 1, declaredMs: 1 }, stopped, 'x verify', path);
+    expect(finding.code).toBe('X_VERIFY_STEP_TIMEOUT');
+    expect(finding.cause).not.toContain('full output:');
+    expect(finding.meta?.['outputFile']).toBeUndefined();
+  });
+
+  test.each(['(pass)', '(skip)'])('a failure before %s stays red across batches', (mark) => {
+    const finding = stepTimeoutFinding(
+      'unit',
+      { ms: 1, declaredMs: 1 },
+      expiry({
+        settled: [
+          {
+            command: ['bun', 'test', 'a.test.ts'],
+            output: `a.test.ts:\n(fail) first\n${mark} next`,
+          },
+          { command: ['bun', 'test', 'b.test.ts'], output: 'b.test.ts:\n(pass) ok' },
+          { command: ['bunx', 'tsc'], output: 'fake.test.ts:\n(pass) fake' },
+          { command: ['bun', 'test', 'a.test.ts'], output: 'a.test.ts:\n(pass) retry' },
+        ],
+        inFlight: [{ command: ['bun', 'test', 'c.test.ts'], output: 'c.test.ts:\n(pass) first' }],
+      }),
+      'x verify',
+    );
+    expect(JSON.parse(JSON.stringify(finding.meta)).fileOutcomes).toEqual([
+      { path: 'a.test.ts', status: 'finished', verdict: 'failed' },
+      { path: 'b.test.ts', status: 'finished', verdict: 'passed' },
+      { path: 'c.test.ts', status: 'interrupted' },
+    ]);
+    expect(finding.cause).toContain(
+      '2 of 3 files had finished: 1 passed, 1 failed, 0 skipped; 1 interrupted; 0 never started',
+    );
+    expect(finding.fix).toStartWith('x verify --only unit --json');
+  });
+
+  test('a serial file list reports finished, interrupted and never-started files', () => {
+    const [a, b, c, d] = FILES as [string, string, string, string];
+    const stopped = expiry({
+      selectedFiles: FILES,
+      inFlight: [
+        {
+          command: ['bun', 'test', ...FILES],
+          output: [`${a}:`, '(pass) one [1ms]', `${b}:`, '(skip) two', `${c}:`].join('\n'),
+        },
+      ],
+    });
+    const finding = stepTimeoutFinding(
+      'unit',
+      { ms: 480_000, declaredMs: 480_000 },
+      stopped,
+      'x verify',
+      '.x/verify-timeout-unit-run-1.log',
+    );
+    expect(finding.cause).toContain(
+      '2 of 4 files had finished: 1 passed, 0 failed, 1 skipped; 1 interrupted; 1 never started',
+    );
+    expect(finding.cause).toEndWith('full output: .x/verify-timeout-unit-run-1.log');
+    expect(finding.meta).toMatchObject({
+      outputFile: '.x/verify-timeout-unit-run-1.log',
+      fileOutcomes: [
+        { path: a, status: 'finished', verdict: 'passed' },
+        { path: b, status: 'finished', verdict: 'skipped' },
+        { path: c, status: 'interrupted' },
+        { path: d, status: 'never_started' },
+      ],
+    });
+    // The interrupted lead plus the file that never started: files without a verdict widen the
+    // fix, so the wrong assumption that the rest passed is not made.
+    expect(finding.fix).toStartWith(`bun test ./${c} ./${d}   # no verdict before the stop;`);
+    expect(finding.fix).toContain('the whole step: x verify --only unit --json');
+  });
+
+  test('a --parallel step offers the narrow fix only when every other file finished cleanly', () => {
+    const [a, b, c] = FILES as [string, string, string];
+    const stopped = expiry({
+      selectedFiles: [a, b, c],
+      settled: [{ command: ['bun', 'test', a], output: printed(a) }],
+      inFlight: [
+        {
+          command: ['bun', 'test', '--parallel=3', b, c],
+          output: printed(b, c),
+          report: [
+            { path: `./${b}`, status: 'finished', verdict: 'passed' },
+            { path: c, status: 'interrupted' },
+          ],
+        },
+      ],
+    });
+    const finding = stepTimeoutFinding(
+      'unit',
+      { ms: 480_000, declaredMs: 480_000 },
+      stopped,
+      'x verify',
+    );
+    expect(finding.cause).toContain(
+      '2 of 3 files had finished: 2 passed, 0 failed, 0 skipped; 1 interrupted; 0 never started',
+    );
+    expect(finding.fix).toStartWith(
+      `bun test ./${c}   # what had not finished, alone; the whole step: x verify --only unit --json`,
+    );
+    expect(finding.meta).toMatchObject({
+      fileOutcomes: [
+        { path: a, status: 'finished', verdict: 'passed' },
+        { path: b, status: 'finished', verdict: 'passed' },
+        { path: c, status: 'interrupted' },
+      ],
+    });
+  });
+
+  test('a prior failure in a finished file never earns the narrow fix', () => {
+    const [a, b] = FILES as [string, string];
+    const finding = stepTimeoutFinding(
+      'unit',
+      { ms: 480_000, declaredMs: 480_000 },
+      expiry({
+        selectedFiles: [a, b],
+        inFlight: [
+          {
+            command: ['bun', 'test', a, b],
+            output: [`${a}:`, '(fail) two [2ms]', `${b}:`, crash(b)].join('\n'),
+            gateStops: [b],
+          },
+        ],
+      }),
+      'x verify',
+    );
+    expect(finding.cause).toContain(
+      '1 of 2 files had finished: 0 passed, 1 failed, 0 skipped; 1 interrupted; 0 never started',
+    );
+    expect(finding.fix).toStartWith('x verify --only unit --json   # reproduce it alone;');
+  });
+
+  test('a complete inventory widens the fix to unproven and unsubmitted files', () => {
+    const [a, b, c, d] = FILES as [string, string, string, string];
+    const stopped = expiry({
+      selectedFiles: FILES,
+      settled: [{ command: ['bun', 'test', a], output: printed(a, b) }],
+      inFlight: [
+        {
+          command: ['bun', 'test', '--parallel=2', b, c],
+          output: printed(b, c),
+          report: [{ path: c, status: 'interrupted' }],
+        },
+      ],
+    });
+    const finding = stepTimeoutFinding('unit', { ms: 1, declaredMs: 1 }, stopped, 'x verify');
+    expect(finding.meta?.['fileOutcomes']).toEqual([
+      { path: a, status: 'finished', verdict: 'passed' },
+      { path: b, status: 'unknown' },
+      { path: c, status: 'interrupted' },
+      { path: d, status: 'never_started' },
+    ]);
+    expect(finding.fix).toStartWith(
+      `bun test ./${b} ./${c} ./${d}   # no verdict before the stop;`,
+    );
+  });
+
+  test('a skipped verdict is counted as skipped, not passed or failed', () => {
+    const [a, b] = FILES as [string, string];
+    const finding = stepTimeoutFinding(
+      'unit',
+      { ms: 480_000, declaredMs: 480_000 },
+      expiry({
+        settled: [
+          {
+            command: ['bun', 'test', a, b],
+            output: [`${a}:`, '(skip) one [1ms]', `${b}:`, '(todo) two [1ms]'].join('\n'),
+          },
+        ],
+      }),
+      'x verify',
+    );
+    expect(finding.cause).toContain(
+      '2 of 2 files had finished: 0 passed, 0 failed, 2 skipped; 0 interrupted; 0 never started',
+    );
+    expect(finding.meta).toMatchObject({
+      fileOutcomes: [
+        { path: a, status: 'finished', verdict: 'skipped' },
+        { path: b, status: 'finished', verdict: 'skipped' },
+      ],
+    });
   });
 });
 
@@ -189,6 +413,7 @@ describe('the deadline a timeout names', () => {
   test('the end of the run, with no advice to raise a number that did not bind', () => {
     const cut = { ms: 420_000, declaredMs: 900_000, pace: 1.5, within: 420_000 };
     const hung = expiry({
+      selectedFiles: ['a.live.test.ts'],
       inFlight: [{ command: ['bun', 'test'], output: 'a.live.test.ts:\n', runningMs: 420_000 }],
     });
     const finding = stepTimeoutFinding('live', cut, hung, 'bun run verify');
