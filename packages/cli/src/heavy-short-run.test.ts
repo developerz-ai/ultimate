@@ -13,6 +13,7 @@ import { CI_RUNNER_ENV, HEAVY_HOLD_ENV } from './heavy-env';
 import { isProcessRunning } from './heavy-holders';
 import { SHORT_LINE_MB } from './heavy-short';
 import { runShort } from './heavy-short-run';
+import { INTERRUPT_GRACE_MS } from './local-cli-handoff';
 
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';
