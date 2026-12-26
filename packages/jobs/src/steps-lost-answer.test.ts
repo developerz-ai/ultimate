@@ -110,8 +110,8 @@ describe('a completed step whose write got no answer', () => {
     const run = await charging(['lands, answer lost']);
     expect(await run.attempt()).toBe('completed');
     expect(run.effects).toEqual(['charge', 'charged ch-1']);
-    // Read back, so not even written twice; and never `failed` over what was there.
-    expect(run.writes).toEqual(['charge completed']);
+    // Written again under the claim, which is how the store is asked; never `failed` over what was there.
+    expect(run.writes).toEqual(['charge completed', 'charge completed']);
   });
 
   test('it had not landed: the same record is written again, not the step run again', async () => {

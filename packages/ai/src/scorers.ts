@@ -8,6 +8,7 @@ import { assert, finiteCount, finiteOption } from '@ultimat3/core';
 import type { AgentRunUsage } from './agent-usage';
 import type { Gateway } from './gateway';
 import type { Prompt } from './prompt';
+import { type GenerateResult, isTruncated } from './provider';
 
 /** One tool call an agent eval's run made, answered by the eval's double. */
 export interface EvalToolCall {
@@ -141,6 +142,24 @@ export function numericTolerance(tolerance: number): Scorer {
 }
 
 /**
+ * A decimal from 0 to 1, told by its digits: as a number, `1.00000000000000001` is 1.
+ */
+const ZERO_TO_ONE = /^\+?(?:0+|0*\.\d+|0*1(?:\.0+)?)$/;
+
+/**
+ * A judge's whole reply as its score: a decimal from 0 to 1 and nothing beside it. Anything else is
+ * 0, this file's rule for a scorer that measured nothing (`clampScore`), and the baseline judges a 0
+ * as it judges any score. Never the number a reply STARTS with, and never
+ * clamped: `8/10`, `90%` and `7` each read as a perfect 1 that way. Nor the number a reply was cut
+ * off or refused after: the `1` of `1 of the 5 facts is right`.
+ */
+function judgedScore({ text, stopReason }: GenerateResult): number {
+  if (stopReason === 'refusal' || isTruncated(stopReason)) return 0;
+  const said = text.trim();
+  return ZERO_TO_ONE.test(said) ? Number(said) : 0;
+}
+
+/**
  * LLM-as-judge. The judge prompt is itself a versioned artifact, so a judge change is a new
  * hash and every score it produced is re-attributable. A judge whose prompt drifts silently
  * is a measuring instrument that lies.
@@ -171,9 +190,7 @@ export function llmJudge(input: {
         ...(input.judge.effort !== undefined ? { effort: input.judge.effort } : {}),
         ...(input.judge.thinking !== undefined ? { thinking: input.judge.thinking } : {}),
       });
-      // The judge is asked for a bare 0..1; anything else scores 0 rather than guessing.
-      const parsed = Number.parseFloat(generated.text.trim());
-      return Number.isNaN(parsed) ? 0 : clampScore(parsed);
+      return judgedScore(generated);
     },
   };
 }

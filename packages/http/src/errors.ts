@@ -123,7 +123,9 @@ export const routeNotFound = (method: string, pathname: string): HttpError => {
   return new HttpError({
     code: 'X_ROUTE_NOT_FOUND',
     cause,
-    fix: `x routes --json   # then: x g route ${routeArg(pathname)}`,
+    // Looks before it writes: a page in a folder no scan reads answers this 404 too, and only
+    // `x routes`, which has the disk, can name it. A second page would hide it for good.
+    fix: `x routes --json   # it names a page left in the wrong folder, with the command that moves it; if it names none: x g route ${routeArg(pathname)}`,
   });
 };
 

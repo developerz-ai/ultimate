@@ -460,11 +460,15 @@
  * of the page would put a promise into each answer.
  * raised 1096 → 1097, measured 1097 (2026-12-25, #1937): `db/src/snapshot-change.ts`, a migration's
  * sidecar as what it changed, which the release phase reads back to the schema it checks against.
- * raised 1097 → 1100, measured 1100 (2026-12-26, sweep round 4, new files named against main): core: what an
+ * raised 1097 → 1103, measured 1103 (2026-12-26, sweep round 4, new files named against main): six. jobs ×5:
+ * the steps an attempt still has running when its row goes back (`steps-in-flight.ts`, `execute-leave.ts`,
+ * `watched-wait.ts`), the order a replay answers them in (`steps-order.ts`) and what became of a step, said
+ * once (`steps-trace.ts`). `cli/src/runtime-queue-release.ts`: split off its file.
+ * raised 1103 → 1106, measured 1106 (2026-12-26, sweep round 4, new files named against main): core: what an
  * answer cached for one actor is filed under (`actor-authority.ts`). policy ×2: the edit a read prints
  * (`scope-fix.ts`), and which error of a rule is about its row (`row-error.ts`).
  */
-export const MIGRATE_CEILING = 1100;
+export const MIGRATE_CEILING = 1106;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';
