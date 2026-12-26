@@ -32,7 +32,12 @@ import {
 import { islandBundle } from '../src/island-bundle';
 import type { PwaArtifacts } from '../src/pwa-artifacts';
 import { styleBundleOf } from '../src/style-bundle';
-import { SERVICE_WORKER_PATH, SW_REGISTER_PATH, serviceWorkerArtifacts } from '../src/sw-artifacts';
+import {
+  SERVICE_WORKER_PATH,
+  SW_REGISTER_PATH,
+  serviceWorkerArtifacts,
+  serviceWorkerHead,
+} from '../src/sw-artifacts';
 import { buildNavigationScript } from '../src/worker-bundle';
 import { routeDescriptor } from './route-descriptor-fixture';
 
@@ -90,12 +95,13 @@ const MARKER = {
   encoded: 'encoded-document',
   docs: 'docs-document',
   live: 'live-document',
+  held: 'held-document',
 } as const;
 
 /** Every document names itself, so an assertion can say WHICH one the browser resolved. */
 const documentFor = (marker: string): string =>
   `<!doctype html><html lang="en"><head><title>${marker}</title>` +
-  `<script src="${SW_REGISTER_PATH}" async></script></head>` +
+  `${serviceWorkerHead(pwa)}</head>` +
   `<body><h1>${marker}</h1></body></html>`;
 
 /** The head of a page the client router runs on, as `runtime-render.ts` writes it. */
@@ -106,10 +112,36 @@ const ROUTED = `${renderHead(
 const html = (body: string): Response =>
   new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
 
+/**
+ * `/held`: its registration script is not answered before the module after the tag has run, or for
+ * so long that it never will. `first` is which of the two it was.
+ */
+const HELD_MS = 5_000;
+const held = { ran: Promise.withResolvers<string>(), on: false, first: '' };
+const heldDocument = documentFor(MARKER.held).replace(
+  '</head>',
+  `<script type="module">fetch('/module-ran')</script></head>`,
+);
+
 const server = Bun.serve({
   port: 0,
-  fetch(request: Request): Response {
+  async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
+    if (path === '/held') {
+      held.on = true;
+      return html(heldDocument);
+    }
+    if (path === '/module-ran') {
+      held.ran.resolve('the module');
+      return new Response(null, { status: 204 });
+    }
+    if (path === SW_REGISTER_PATH && held.on) {
+      held.on = false;
+      held.first = await Promise.race([
+        held.ran.promise,
+        Bun.sleep(HELD_MS).then(() => 'the end of the wait'),
+      ]);
+    }
     if (path === SERVICE_WORKER_PATH) {
       return new Response(artifacts.source, {
         headers: {
@@ -124,7 +156,8 @@ const server = Bun.serve({
     }
     if (path === SW_REGISTER_PATH) {
       return new Response(artifacts.register, {
-        headers: { 'content-type': 'text/javascript; charset=utf-8' },
+        // `no-cache`: the real route revalidates it on each page, and that is the wait.
+        headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' },
       });
     }
     if (path === '/offline') return html(documentFor(MARKER.offline));
@@ -203,6 +236,15 @@ describe.skipIf(chrome === undefined && !required)(
               .then((hit) => hit !== undefined),
           ),
         ).toBe(true);
+      },
+      TEST_TIMEOUT_MS,
+    );
+
+    test(
+      'a module on the page does not wait for the registration script',
+      async () => {
+        await page.goto('/held');
+        expect([await heading(), held.first]).toEqual([MARKER.held, 'the module']);
       },
       TEST_TIMEOUT_MS,
     );

@@ -184,14 +184,6 @@ export function swHarness() {
     async delete(name: string): Promise<boolean> {
       return caches.delete(name);
     },
-    /** The first of the caches that holds it, in the order they were made, as the real one. */
-    async match(request: Request | string): Promise<Response | undefined> {
-      for (const cache of caches.values()) {
-        const hit = await cache.match(request);
-        if (hit !== undefined) return hit;
-      }
-      return undefined;
-    },
   };
 
   const listeners = new Map<string, SwListener>();

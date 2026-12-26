@@ -65,14 +65,19 @@ function ours(r){const b=r.headers.get(BUILD_HEADER);return b===null||b===BUILD_
 // deletes that cache, after this. The separator is picked per entry: a url may already carry a query.
 // ${PRECACHE_CONCURRENCY} AT A TIME: every entry at once competed with the visitor's first click for the connection.
 // Answers whether any server did.
+async function earlier(names,url){
+  // Of our own precaches alone: what else the origin keeps at this url nobody vouches for.
+  for(const n of names){const hit=await (await caches.open(n)).match(new Request(url));if(hit)return hit}
+}
 async function fill(entries){
   const cache=await caches.open(PRECACHE);
+  const older=(await caches.keys()).filter((n)=>n.startsWith(PRECACHE_PREFIX)&&n!==PRECACHE);
   let i=0,answered=false;
   const next=async()=>{
     while(i<entries.length){
       const e=entries[i++];
       try{
-        const had=e.revision===e.url&&await caches.match(new Request(e.url));
+        const had=e.revision===e.url&&await earlier(older,e.url);
         if(had){await cache.put(new Request(e.url),had);continue}
         const r=await fetch(new Request(e.url+(e.url.indexOf('?')<0?'?':'&')+'v='+e.revision,{cache:'reload'}));
         answered=true;
