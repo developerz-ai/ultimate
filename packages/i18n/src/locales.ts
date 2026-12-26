@@ -65,13 +65,43 @@ function registered(lower: string, supported: readonly Locale[]): Locale | undef
  * `zh-hans` for `zh-cn`: the script Unicode's likely-subtags data gives a tag that spells none; a
  * spelled one is kept. `undefined` when the data has none or `Intl` cannot parse the tag.
  */
-function impliedScriptTag(lower: string): string | undefined {
+export function impliedScriptTag(lower: string): string | undefined {
   try {
     const { language, script } = new Intl.Locale(lower).maximize();
     return script === undefined ? undefined : `${language}-${script}`.toLowerCase();
   } catch {
     // A header is the client's text: a malformed tag is one nobody registered, never a 500.
     return undefined;
+  }
+}
+
+/** A subtag that names a variant (`valencia`, `1996`), no script and no region: BCP 47 tells by length. */
+const isVariant = (subtag: string): boolean => /^(?:[a-z\d]{5,8}|\d[a-z\d]{3})$/i.test(subtag);
+
+/**
+ * The tags whose strings suit `lower`, the nearest last: `zh`, `zh-hans`, `zh-sg`, `zh-hans-sg` for
+ * `zh-hans-sg`. The script it implies stands beside the one it spells, a variant outlives the region
+ * (`ca-valencia` is nearer to `ca-es-valencia` than `ca-es`), and an extension (`-u-nu-latn`) says
+ * nothing of whose words they are. The tag alone where `Intl` cannot parse it.
+ */
+export function tagLineage(lower: string): readonly string[] {
+  try {
+    const { language, region, baseName } = new Intl.Locale(lower);
+    const script = impliedScriptTag(lower)?.split('-')[1];
+    const written = script === undefined ? [language] : [language, `${language}-${script}`];
+    const variant = baseName.split('-').slice(1).filter(isVariant);
+    const spelled = (...rest: readonly string[]): readonly string[] =>
+      rest.length === 0 ? [] : written.map((tag) => [tag, ...rest].join('-'));
+    const place = region === undefined ? [] : [region];
+    const lineage = [
+      ...written,
+      ...spelled(...place),
+      ...spelled(...variant),
+      ...spelled(...place, ...variant),
+    ];
+    return [...lineage, baseName, lower].map((tag) => tag.toLowerCase());
+  } catch {
+    return [lower];
   }
 }
 

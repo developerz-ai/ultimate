@@ -109,7 +109,7 @@ wins, which is how an app overrides `errors.notFound.title` without forking the 
 `ro.json`, `es.json`, `pt-BR.json` the same keys translated (`FRAMEWORK_CATALOGS`).
 
 **Each is registered under the language it is written in** — the golden rule applies to framework
-strings too. An app's `ro`, `pt-br` or `es-MX` catalog stands on the shipped Romanian, Portuguese or
+strings too. An app's `ro`, `pt`, `pt-PT` or `es-MX` catalog stands on the shipped Romanian, Portuguese or
 Spanish one, its own strings on top. A language the framework does not ship (`de`) renders
 `⟦errors.notFound.title⟧` for a key the app has not translated, never `Page not found`: filling
 every locale with the English catalog is a fallback chain, it reads as `isMiss === false`, and

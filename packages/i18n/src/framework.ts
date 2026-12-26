@@ -24,7 +24,8 @@ export const FRAMEWORK_CATALOG: Catalog = loadCatalog(en);
 /**
  * Every locale the framework translates its own strings into, `en` the source. Each one carries
  * every `en` key — `framework.test.ts` refuses a gap and a placeholder that drifted — and lands
- * under an app catalog in the same language: `pt-br`, `pt-BR` and `pt` all stand on `pt-BR`'s.
+ * under an app catalog in the same language and script: `pt`, `pt-br` and `pt-PT` all stand on
+ * `pt-BR`'s (`baseFor`, `context.ts`).
  */
 export const FRAMEWORK_CATALOGS: Readonly<Record<Locale, Catalog>> = {
   [DEFAULT_LOCALE]: FRAMEWORK_CATALOG,
