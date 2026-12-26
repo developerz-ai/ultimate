@@ -1,6 +1,6 @@
 // `SearchableSelect` in a real Chrome, a pick made in the server's `<select>` before the island
 // mounts: the combobox that replaces it shows it, posts it, and the caller hears it once. A select
-// nobody touched says nothing, though the browser shows its first option as picked.
+// nobody touched sends nothing, before the mount as after it.
 // Skips with no Chrome, unless E2E_BROWSER_REQUIRED=1.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { SleepClock } from '@ultimat3/core';
@@ -25,7 +25,7 @@ const OPTIONS = [
 ];
 const VIEWS = {
   one: { name: 'tz', id: 'tz', options: OPTIONS, value: 'utc' },
-  bare: { name: 'tz', id: 'tz', options: OPTIONS },
+  bare: { name: 'tz', id: 'tz', options: OPTIONS, required: true },
   many: { name: 'tz', id: 'tz', options: OPTIONS, multiple: true as const, value: ['utc'] },
 };
 type View = keyof typeof VIEWS;
@@ -165,12 +165,16 @@ addEventListener('error', (event) => __errors.push(String(event.message)));
   );
 
   test(
-    'an untouched select chooses nothing, whatever the browser shows as its first option',
+    'an untouched select sends nothing, and a required one refuses the submit, before the mount as after',
     async () => {
       await visit('bare');
-      expect(await posts()).toEqual(['utc']);
+      const state = async () => [
+        await posts(),
+        await read(`document.querySelector('form').checkValidity()`),
+      ];
+      expect(await state()).toEqual([[], false]);
       await mounted();
-      expect(await posts()).toEqual([]);
+      expect(await state()).toEqual([[], false]);
       expect(await read('window.__heard')).toEqual([]);
     },
     HOOK_TIMEOUT_MS,

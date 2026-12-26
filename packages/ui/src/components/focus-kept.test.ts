@@ -15,7 +15,8 @@ beforeAll(async () => {
 class Control {
   isConnected = true;
   disabled = false;
-  hidden = false;
+  /** By `display: none`, or by a property the browser speaks of only when it is asked to. */
+  hidden: 'display' | 'visibility' | undefined;
   constructor(
     readonly page: Page,
     readonly name: string,
@@ -23,8 +24,9 @@ class Control {
   matches(selector: string): boolean {
     return selector === ':disabled' ? this.disabled : expect.unreachable(selector);
   }
-  checkVisibility(): boolean {
-    return !this.hidden;
+  checkVisibility(asked?: { readonly visibilityProperty?: boolean }): boolean {
+    if (this.hidden === 'visibility') return asked?.visibilityProperty !== true;
+    return this.hidden === undefined;
   }
   focus(): void {
     this.page.activeElement = this;
@@ -114,7 +116,8 @@ describe('keepFocus', () => {
   test('a hidden control is passed over: it takes no focus and says nothing', () => {
     const page = new Page();
     const previous = page.add('previous');
-    page.add('closed menu').hidden = true;
+    page.add('closed menu').hidden = 'display';
+    page.add('faded out').hidden = 'visibility';
     page.add('next');
     previous.focus();
     const update = list(page, () => {

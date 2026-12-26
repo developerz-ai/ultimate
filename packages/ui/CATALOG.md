@@ -1115,7 +1115,7 @@ One — or many — of a long, closed list, chosen by typing, where the posted v
 | `onSearch` | `((query: string) => void)` | — | The caller searches: called `debounceMs` after typing stops, and hands back `options`. The list is then shown as given, never filtered again here; keep the chosen options in it. |
 | `debounceMs` | `number` | — | Debounce window for `onSearch`, in ms. Read once. |
 | `limit` | `number` | — | Rows shown at most; past it the control says "first N of M". Default `COMBOBOX_LIMIT`. |
-| `placeholder` | `string` | — | Already translated: the no-script placeholder option and the empty field's hint. |
+| `placeholder` | `string` | — | Already translated: what an empty one says. Without it, `ui.select.none`. |
 | `id` | `string` | — | Lands on whichever control is live, so `Field`'s `<label for>` names it in both modes. |
 | `required` | `boolean` | — |  |
 | `disabled` | `boolean` | — |  |

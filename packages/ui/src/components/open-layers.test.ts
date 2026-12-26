@@ -67,47 +67,67 @@ describe('openLayer', () => {
     expect(closed).toEqual([]);
   });
 
-  test('a popover the browser holds open in the layer closes first; beside it, it does not count', () => {
-    const native = new FakeElement('div');
-    const root = new FakeElement('div').append(native);
-    const asked: string[] = [];
-    let shown: FakeElement[] = [native];
-    Object.assign(dom.document, {
-      querySelectorAll: (selector: string) => {
-        asked.push(selector);
-        return selector.includes(':popover-open') ? shown : [];
-      },
-    });
-    open('popover', root);
-    expect(pressEscape()).toBe(false);
-    expect(closed).toEqual([]);
-    // Forgiving, or a browser without one of the pseudo-classes throws on every Escape.
-    expect(asked.every((selector) => /^:is\(.+\)$/.test(selector))).toBe(true);
-    shown = [new FakeElement('div')];
-    expect(pressEscape()).toBe(true);
-    expect(closed).toEqual(['popover']);
+  /** A native popover, and the browser saying of it that it opens or closes. */
+  const native = (popover: string) => {
+    const element = Object.assign(new FakeElement('div'), { popover, shown: false });
+    Object.assign(element, { matches: () => element.shown });
+    const say = (newState: 'open' | 'closed'): void => {
+      dom.document.dispatch('beforetoggle', { target: element, newState });
+      element.shown = newState === 'open';
+    };
+    return { element, say };
+  };
+
+  test.each(['auto', 'hint'])(
+    'a popover="%s" opened after the layer has the Escape first',
+    (kind) => {
+      const tip = native(kind);
+      open('popover', new FakeElement('div'));
+      tip.say('open');
+      // Wherever the focus is: not cancelled, the browser closes the popover on the press.
+      expect(pressEscape({ target: null })).toBe(false);
+      expect(closed).toEqual([]);
+      tip.say('closed');
+      expect(pressEscape()).toBe(true);
+      // Opened again, it is on top again; taken off the page, which says nothing, it is not.
+      tip.say('open');
+      expect(pressEscape()).toBe(false);
+      tip.element.shown = false;
+      expect(pressEscape()).toBe(true);
+      expect(closed).toEqual(['popover', 'popover']);
+    },
+  );
+
+  test('one that was open before the layer is beneath it, and one no Escape closes is never asked', () => {
+    // The navigation of a phone, and a menu opened in it.
+    const around = native('auto');
+    around.say('open');
+    open('menu', new FakeElement('div'));
+    const pinned = native('manual');
+    pinned.say('open');
+    expect(pressEscape({ target: pinned.element })).toBe(true);
+    expect(closed).toEqual(['menu']);
   });
 
-  test('a popover beside the layer closes first while the reader is in it, not one around both', () => {
-    const button = new FakeElement('button');
-    const native = new FakeElement('div').append(button);
-    const root = new FakeElement('div');
-    Object.assign(dom.document, {
-      querySelectorAll: (selector: string) => (selector.includes(':popover-open') ? [native] : []),
-    });
-    open('popover', root);
-    expect(pressEscape({ target: button })).toBe(false);
-    expect(closed).toEqual([]);
-    // The navigation of a phone is a popover, and what opens in it is the nearer one.
-    native.append(root);
-    expect(pressEscape({ target: button })).toBe(true);
-    expect(closed).toEqual(['popover']);
+  test('a layer opened over a native popover closes before it, and the one beneath after it', () => {
+    const tip = native('auto');
+    open('popover');
+    tip.say('open');
+    const off = open('menu');
+    expect(pressEscape()).toBe(true);
+    off();
+    expect(pressEscape()).toBe(false);
+    expect(closed).toEqual(['menu']);
   });
 
   /** Modals open on the page, as the browser answers for them. */
   const showing = (...modals: FakeElement[]): void => {
     Object.assign(dom.document, {
-      querySelectorAll: (selector: string) => (selector.includes('dialog:modal') ? modals : []),
+      querySelectorAll: (selector: string) => {
+        // Forgiving, or a browser without `:modal` throws on every key.
+        expect(selector).toMatch(/^:is\(dialog:modal,.+\)$/);
+        return modals;
+      },
     });
   };
 

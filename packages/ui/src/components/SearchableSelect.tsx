@@ -38,7 +38,7 @@ interface SearchableSelectBase {
   debounceMs?: number | undefined;
   /** Rows shown at most; past it the control says "first N of M". Default `COMBOBOX_LIMIT`. */
   limit?: number | undefined;
-  /** Already translated: the no-script placeholder option and the empty field's hint. */
+  /** Already translated: what an empty one says. Without it, `ui.select.none`. */
   placeholder?: string | undefined;
   /** Lands on whichever control is live, so `Field`'s `<label for>` names it in both modes. */
   id?: string | undefined;
@@ -129,6 +129,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
     return viewAt(query());
   });
   const picked = (): readonly SearchableOption[] => chosenOptions(props.options, chosen());
+  const placeholder = (): string => props.placeholder ?? ui.t(UI_KEYS.selectNone);
   const text = (): string => query() ?? (many() ? '' : (picked()[0]?.label ?? ''));
 
   const commit = (next: readonly string[]): void => {
@@ -169,8 +170,8 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
       return () => {
         setQuery(null);
         setOpen(false);
-        // A value the page gave in the same turn stands. The browser has reset what is sent, and a
-        // pick that did not change is not drawn again.
+        // A value the page gave in the same turn stands. Given by a `reset` listener of its own, it
+        // may have been drawn before the browser reset what is sent.
         if (picks() === found) commit(initial);
         else for (const option of posted?.options ?? []) option.selected = isChosen(option.value);
         // The same for the field, which it emptied.
@@ -254,7 +255,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
         options={props.options}
         chosen={seed}
         multiple={many()}
-        placeholder={props.placeholder}
+        placeholder={placeholder()}
         id={props.id}
         required={props.required}
         disabled={props.disabled}
@@ -343,7 +344,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
           role="combobox"
           id={props.id}
           value={text()}
-          placeholder={props.placeholder ?? ui.t(UI_KEYS.selectNone)}
+          placeholder={placeholder()}
           disabled={props.disabled === true}
           autocomplete="off"
           aria-autocomplete="list"
@@ -381,7 +382,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
       {/*
         What the form sends, and what refuses a submit with nothing chosen: a native control, so the
         browser resets it with the form. `multiple`, or it would choose the first by itself; only the
-        picks and the first ones, for a list may be long. It is no stop of its own.
+        first ones, in their order, and the picks, for a list may be long. It is no stop of its own.
       */}
       <select
         ref={(el: HTMLSelectElement) => {
@@ -396,7 +397,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
         aria-hidden="true"
         onFocus={() => input?.focus()}
       >
-        {[...new Set([...chosen(), ...initial])].map((value) => (
+        {[...new Set([...initial, ...chosen()])].map((value) => (
           <option
             value={value}
             defaultSelected={initial.includes(value)}

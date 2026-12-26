@@ -622,7 +622,7 @@ has the behaviour. Each is correct server-rendered, and the script layer only ad
 | `Accordion` | `<details>` / `<summary>`; `exclusive` is the native `name` group | `onToggle` notification, after the browser has applied it |
 | `Combobox` | `<input list>` + `<datalist>`, posting what was typed | a WAI-ARIA listbox on the same input (`As of 2026-12`); `onFilter`, debounced, for a live/server-side query |
 | `Menu` with no `open` (`As of 2026-12`) | links (`href`) and posts (`action`, `fields`) in a native `popover`; spread the `trigger` control on `<Button>` or `<IconButton>` | arrows, Home, End and typeahead. Commands (`onSelect`) are the other mode: an island holds `open` and `onOpenChange` |
-| `SearchableSelect` | the real `<select>` (`multiple`, `<optgroup>`), posting the same `name` and values | a WAI-ARIA combobox over a listbox; an unseen native `<select>` posts the value, never the typed text |
+| `SearchableSelect` | the real `<select>` (`multiple`, `<optgroup>`), posting the same `name` and values: nothing while nothing is chosen, for a disabled `placeholder` stands first | a WAI-ARIA combobox over a listbox; an unseen native `<select>` posts the value, never the typed text |
 | `InfiniteScroll` | a real `rel="next"` link to the next page | an `IntersectionObserver` sentinel that calls `onLoadMore` and intercepts the click |
 | `Pagination` with `hrefFor` | `<a rel="next">` / `<a rel="prev">`, one per cursor | none — link mode attaches no handler |
 | `Link appearance="button"` | an `<a href>` wearing Button's classes | none |

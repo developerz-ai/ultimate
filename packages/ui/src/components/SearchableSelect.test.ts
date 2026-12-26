@@ -56,6 +56,19 @@ describe('SearchableSelect, server render', () => {
     expect(withAttr(nodes, 'role', 'combobox')).toHaveLength(0);
   });
 
+  test('with no value a disabled option stands first, or the browser would send the first zone', () => {
+    const first = (props: object): unknown[] => {
+      const nodes = renderNodes(SearchableSelect, { name: 'tz', options: ZONES, ...props });
+      const [option] = byTag(nodes, 'option');
+      return ['value', 'disabled', 'selected', 'children'].map((prop) => option?.props[prop]);
+    };
+    expect(first({ placeholder: 'Pick one' })).toEqual(['', true, true, 'Pick one']);
+    expect(first({}).slice(0, 3)).toEqual(['', true, true]);
+    expect(first({ value: 'Europe/Berlin' }).slice(0, 3)).toEqual(['', true, false]);
+    // Several can be none of them.
+    expect(first({ multiple: true }).slice(0, 2)).toEqual(['Europe/Berlin', false]);
+  });
+
   test('a value naming no option is refused on the server too, the value named', () => {
     expect(() =>
       renderNodes(SearchableSelect, { name: 'tz', options: ZONES, value: 'Mars/Olympus' }),
@@ -314,15 +327,24 @@ describe('SearchableSelect under a real Solid runtime', () => {
       name: 'tz',
       options: ZONES,
       multiple: true,
-      value: ['Europe/Berlin'],
+      value: ['Europe/Berlin', 'America/New_York'],
     });
-    act(view.combobox(), 'onInput', { currentTarget: { value: 'york' } });
-    act(view.combobox(), 'onKeyDown', keydown('Enter'));
+    const first = [
+      ['tz', 'Europe/Berlin'],
+      ['tz', 'America/New_York'],
+    ];
     act(view.combobox(), 'onKeyDown', keydown('Backspace'));
     act(view.combobox(), 'onKeyDown', keydown('Backspace'));
     expect(posted(view.nodes())).toEqual([]);
-    // Still there, unselected: the browser has it to give back.
-    expect(posted(view.nodes(), 'defaultSelected')).toEqual([['tz', 'Europe/Berlin']]);
+    // Still there, unselected: the browser has them to give back.
+    expect(posted(view.nodes(), 'defaultSelected')).toEqual(first);
+    // And in the order they were given in, whatever order they are picked in again.
+    for (const typed of ['york', 'zur', 'ber']) {
+      act(view.combobox(), 'onInput', { currentTarget: { value: typed } });
+      act(view.combobox(), 'onKeyDown', keydown('Enter'));
+    }
+    expect(posted(view.nodes(), 'defaultSelected')).toEqual(first);
+    expect(posted(view.nodes())).toEqual([...first, ['tz', 'Europe/Zurich']]);
     // One stop for the reader, and that one is the field.
     const { props } = sender(view.nodes());
     expect([props['multiple'], props['tabindex'], props['aria-hidden']]).toEqual([

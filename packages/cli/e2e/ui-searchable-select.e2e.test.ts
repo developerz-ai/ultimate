@@ -234,9 +234,11 @@ describe.skipIf(chrome === undefined && !required)('SearchableSelect at 390px', 
     'a reset is the browser’s: one cancelled after it changes nothing, and a neighbour keeps its own',
     async () => {
       const seen = await picked(`
-        for (const at of ['afterbegin', 'beforeend']) {
-          form.insertAdjacentHTML(at, '<input type="hidden" name="tz" value="Asia/Tokyo">');
-        }
+        const beside = (at, value) =>
+          form.insertAdjacentHTML(at, '<input type="hidden" name="tz" value="' + value + '">');
+        beside('afterbegin', 'before');
+        beside('beforeend', 'Asia/Tokyo');
+        beside('beforeend', 'after');
         const steps = [sent()];
         form.addEventListener('reset', cancel);
         form.reset();
@@ -248,7 +250,7 @@ describe.skipIf(chrome === undefined && !required)('SearchableSelect at 390px', 
         steps.push(sent());
         return steps.join(' ');`);
       expect(seen).toBe(
-        'Asia/Tokyo,Asia/Tokyo,Asia/Tokyo Asia/Tokyo,Asia/Tokyo,Asia/Tokyo Asia/Tokyo,Asia/Tokyo',
+        'before,Asia/Tokyo,Asia/Tokyo,after before,Asia/Tokyo,Asia/Tokyo,after before,Asia/Tokyo,after',
       );
     },
     HOOK_TIMEOUT_MS,

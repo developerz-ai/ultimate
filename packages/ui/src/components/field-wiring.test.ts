@@ -345,7 +345,9 @@ describe('what is drawn beside a field follows it', () => {
     expect(ends.map((end) => end.value)).toEqual(['2026-01-05', '2026-01-20']);
     await reset(form, () => {
       Object.assign(ends[0] ?? {}, { value: '2026-01-01' });
+      Object.assign(ends[1] ?? {}, { value: '' });
     });
+    expect(signals[2]?.()).toEqual({ from: '2026-01-01', to: undefined });
     typeTo('2026-01-21');
     expect(seen).toEqual([
       { from: '2026-01-01', to: '2026-01-20' },

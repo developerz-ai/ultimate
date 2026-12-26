@@ -189,6 +189,14 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
       }
       document.querySelector('[name="tone"][value="b"]').click();
     })()`);
+  /** Types into the zone's field, as the reader who is in it. */
+  const search = (text: string): Promise<void> =>
+    run(`(() => {
+      const zone = document.getElementById('zone');
+      zone.focus();
+      zone.value = '${text}';
+      zone.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
   const VALUES = `(() => {
     const at = (name) => document.querySelector('[name="' + name + '"]');
     return {
@@ -257,12 +265,7 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
       await visit('fields');
       await mounted();
       await enter({ pick: 'b' });
-      await run(`(() => {
-        const zone = document.getElementById('zone');
-        zone.focus();
-        zone.value = 'B';
-        zone.dispatchEvent(new Event('input', { bubbles: true }));
-      })()`);
+      await search('B');
       await press('Enter');
       const sent = `['pick', 'zone'].map((name) => new FormData(document.querySelector('form')).getAll(name))`;
       expect(await read(sent)).toEqual([['b'], ['b']]);
@@ -285,12 +288,14 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
       // Saved: the form is reset, and the page gives what was picked as the value from now on.
       await run(`window.setGiven({ pick: 'a', city: 'Bern' })`);
       await enter({ pick: 'b', city: 'Oslo' });
+      await search('B');
+      await press('Enter');
       await run(
         `document.querySelector('form').reset(); window.setGiven({ pick: 'b', city: 'Oslo' })`,
       );
       await settle();
-      const saved = `(({ pick, tone, city }) => [pick, tone, city])(${VALUES})`;
-      expect(await read(saved)).toEqual(['b', 'b', 'Oslo']);
+      const saved = `(({ pick, tone, city, zone }) => [pick, tone, city, zone])(${VALUES})`;
+      expect(await read(saved)).toEqual(['b', 'b', 'Oslo', 'b B']);
     },
     HOOK_TIMEOUT_MS,
   );
@@ -309,13 +314,6 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
       const typed = { title: 'typed', body: 'typed', pick: 'b', city: 'Oslo', day: '2026-03-04' };
       await enter({ ...typed, level: '40' });
       await run(`window.__refuse = true; document.querySelector('[name="agree"]').click()`);
-      const search = (text: string): Promise<void> =>
-        run(`(() => {
-          const zone = document.getElementById('zone');
-          zone.focus();
-          zone.value = '${text}';
-          zone.dispatchEvent(new Event('input', { bubbles: true }));
-        })()`);
       await search('B');
       await press('Enter');
       await search('A');
@@ -354,6 +352,12 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
       // The page's own timer, set in the reset's turn: nothing put off here comes after it.
       await run(`document.querySelector('form').reset(); window.setGiven({ pick: 'a', city: 'Bern' });
         setTimeout(() => window.setGiven({ pick: 'b', city: 'Oslo' }))`);
+      expect(await read(VALUES)).toEqual(shown);
+      // Given by the page's own `reset` listener on a press: drawn before the browser resets.
+      await run(`window.setGiven({ pick: 'a', city: 'Bern' });
+        document.querySelector('form').addEventListener('reset', () => window.setGiven({ pick: 'b', city: 'Oslo' }))`);
+      await page().click('button[type="reset"]');
+      await settle();
       expect(await read(VALUES)).toEqual(shown);
     },
     HOOK_TIMEOUT_MS,

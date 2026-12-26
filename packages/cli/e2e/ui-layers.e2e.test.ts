@@ -60,6 +60,7 @@ function Page() {
         <button type="button" id="edit" onClick={() => setEdit(true)}>Edit</button>
         <button type="button" id="ask" commandfor="beside" command="show-modal">Delete</button>
         <button type="button" id="tip" popovertarget="tip-text">Tip</button>
+        <button type="button" id="pin" popovertarget="pin-text">Pin</button>
         <SearchableSelect name="zone" aria-label="Zone" options={[{ value: 'utc', label: 'UTC' }, { value: 'cet', label: 'CET' }]} />
         <Menu label="More" open={menu()} onOpenChange={setMenu}
           trigger={() => <button type="button" id="more" onClick={() => setMenu(!menu())}>More</button>}
@@ -72,6 +73,7 @@ function Page() {
       <ConfirmDialog id="beside" title="Delete it?" consequence="It is gone." confirmLabel="Delete"
         trigger="Delete" onConfirm={() => Promise.resolve(undefined)} />
       <div id="tip-text" popover="auto" tabindex={-1} autofocus>A tip</div>
+      <div id="pin-text" popover="manual" tabindex={-1} autofocus>Stays</div>
       <button type="button" id="open-dialog" onClick={() => setDialog(true)}>Upload</button>
       <Dialog open={dialog()} title="Upload" onClose={unlessBusy(setDialog)} class="busy-dialog">
         <input id="dialog-name" aria-label="Name" /><input type="file" id="dialog-file" aria-label="File" />
@@ -184,7 +186,11 @@ describe.skipIf(chrome === undefined && !required)('open layers in a browser', (
       '[role="combobox"]',
       `!document.querySelector('[role="listbox"]').hidden`,
     ],
-    ['a NativePopover', '[popovertarget]', `document.querySelector(':popover-open') !== null`],
+    [
+      'a NativePopover',
+      '[popovertarget="hint"]',
+      `document.getElementById('hint').matches(':popover-open')`,
+    ],
     [
       'a native popover beside it, opened from it,',
       '#tip',
@@ -208,6 +214,28 @@ describe.skipIf(chrome === undefined && !required)('open layers in a browser', (
       STEP_MS * 2,
     );
   }
+
+  test(
+    'a native popover opened over a Popover closes first with the focus nowhere; one no Escape closes, never',
+    async () => {
+      const shown = (id: string): string =>
+        `document.getElementById('${id}').matches(':popover-open')`;
+      const state = `[${POPOVER}, ${shown('tip-text')}, ${shown('pin-text')}]`;
+      await click('#filters');
+      await click('#tip');
+      await page().evaluate('document.activeElement.blur()');
+      expect(await read(state)).toEqual([true, true, false]);
+      await press('Escape');
+      expect(await read(state)).toEqual([true, false, false]);
+      // `popover="manual"` hears no Escape, though the reader is in it: the key is the Popover's.
+      await click('#pin');
+      expect(await read('document.activeElement.id')).toBe('pin-text');
+      await press('Escape');
+      expect(await read(state)).toEqual([false, false, true]);
+      await page().evaluate(`document.getElementById('pin-text').hidePopover()`);
+    },
+    STEP_MS * 2,
+  );
 
   test(
     'a ConfirmDialog opened over a Popover it is not in has the keys: Tab, and the first Escape',

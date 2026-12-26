@@ -37,4 +37,8 @@
   `event.currentTarget.checked = before`.
 - `@ultimat3/ui`: a mounted `SearchableSelect` sends its picks through an unseen native `<select multiple>`, no longer
   through hidden inputs. A test that read `input[type="hidden"][name="tz"]` reads `select[name="tz"]`. So a `disabled`
-  one sends nothing, as it did with scripting off, and a required one is refused in the browser's own words.
+  one sends nothing, as it did with scripting off, and a required one is refused in the browser's own words. Several
+  picks are sent with the first values before the later ones.
+- `@ultimat3/ui`: a `SearchableSelect` with no `value` sends nothing until something is picked, with scripting off and
+  before the island mounts too: a disabled first option says `placeholder`, or `ui.select.none`. It sent its first option
+  there, and `required` let that pass.
