@@ -416,11 +416,13 @@ export const SECRET_COMPARE_PINS: Readonly<Record<string, SecretComparePin>> = {
       "A content hash of an app's guard copy against a released template's hash: public text from this repository's tags, never a credential.",
   },
   'packages/cli/src/verify-stalled-redact.ts: plain.includes(secret)': {
+    // why: new 2026-12-26 (33.4.0): a stopped step's output is cut of credentials where it enters.
     count: 1,
     reason:
       "This process's own secret-named env value, looked for in what its own child printed, to cut it out before the output is shown. Nobody hands in a guess and no answer or time goes back to a caller.",
   },
   'packages/db/src/partition-written.ts: ours.signature !== held.signature': {
+    // why: new 2026-12-26 (33.4.0): the partition helper is known by its own argument types.
     count: 1,
     reason:
       'The argument types of a SQL function, read out of two committed migrations to tell one overload from another. Text of the repository, never a credential.',

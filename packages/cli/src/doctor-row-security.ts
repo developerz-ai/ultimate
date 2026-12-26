@@ -21,6 +21,7 @@ import {
   DbError,
   LEDGER_TABLE,
   postgresClient,
+  setLocal,
   sql,
   statementTables,
   withTransaction,
@@ -126,10 +127,12 @@ async function migratorOf(client: DbClient): Promise<Migrator | undefined> {
  */
 async function openingsIn(client: DbClient): Promise<readonly Finding[]> {
   const migrator = await migratorOf(client);
-  const more = [migrator?.path, migrator?.home].filter((each) => (each ?? '') !== '').join(', ');
-  if (more !== '') {
-    await client.query(sql`
-      select set_config('search_path', concat_ws(', ', nullif(current_setting('search_path'), ''), ${more}::text), true)`);
+  if (migrator !== undefined) {
+    const own = await client.one<{ readonly path: string }>(
+      sql`select current_setting('search_path') as path`,
+    );
+    const path = [own?.path, migrator.path, migrator.home].filter((each) => (each ?? '') !== '');
+    await setLocal(client, { search_path: path.join(', ') });
   }
   const rows = await client.query<SchemaOpening>(sql`
     select n.nspname::text as schema, quote_ident(n.nspname) as spelled, current_user::text as role,
