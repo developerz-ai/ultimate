@@ -10,6 +10,7 @@ import { clearChannels } from './channel-registry';
 import { InProcessTransport } from './fanout';
 import { SocketRegistry, SyncSocket, type WsLike } from './socket';
 import { decode, type Frame } from './sync-protocol';
+import { turns } from './turns-fixture';
 
 class FakeWs implements WsLike {
   readonly frames: Frame[] = [];
@@ -68,7 +69,7 @@ const plain = channel('reauth-plain', {
   events: true,
   policy,
 });
-channel('reauth-row', {
+const onRow = channel('reauth-row', {
   params: ['orgId'],
   catchUp: { name: 'orgRead' },
   events: true,
@@ -99,6 +100,61 @@ function connect(sockets: SocketRegistry, who: Actor | null): { socket: SyncSock
 
 const join = (hub: ChannelHub, socket: SyncSocket, name: 'reauth-plain' | 'reauth-row') =>
   hub.subscribeChannel(socket, { kind: 'channel', channel: name, params: { orgId: 'o1' } });
+
+describe('an answer that a later question has overtaken decides nothing about the seat', () => {
+  type Verdict = 'yes' | 'no' | 'failed';
+  /** Alice's page beats on a seat that is suspended, and a pass for `next` comes before the answer. */
+  const overtaken = async (next: Actor, is: Verdict, was: Verdict) => {
+    const { hub, sockets } = rig();
+    const alice = actor('alice');
+    const page = connect(sockets, alice);
+    const name = await join(hub, page.socket, 'reauth-row');
+    const answers = async (said: Verdict, release: () => void): Promise<void> => {
+      decide = () => {
+        if (said === 'failed') throw new PoolTimeout('connection pool exhausted');
+        return said === 'yes';
+      };
+      release();
+      await turns(1);
+    };
+    await answers('failed', () => undefined);
+    await hub.onActorChange(page.socket, alice);
+    const loading: (() => void)[] = [];
+    load = () => new Promise((resolve) => loading.push(() => resolve({ orgId: 'o1' })));
+    const beat = join(hub, page.socket, 'reauth-row').catch((error: unknown) => error);
+    await turns(1);
+    const pass = hub.onActorChange(page.socket, next === alice ? alice : next);
+    await turns(1);
+    const [first = () => undefined, second = () => undefined] = loading;
+    await answers(is, second);
+    const dropped = await pass;
+    page.ws.frames.length = 0;
+    await answers(was, first);
+    await hub.publishEvent(onRow, { orgId: 'o1' }, { x: 1 });
+    const frames = page.ws.frames.length;
+    // Whatever is asked after that is answered as the pass was.
+    for (const again of loading.slice(2)) await answers(is, again);
+    return { name, dropped, frames, beat: await beat, held: hub.topicsOf(page.socket) };
+  };
+
+  test.each([
+    ['of another actor', () => actor('bob')],
+    ['of the same one', () => actor('alice')],
+  ])('a late refusal takes the seat from nobody: %s', async (_whose, next) => {
+    const { name, held, frames, beat } = await overtaken(next(), 'yes', 'no');
+    expect({ held, frames, beat }).toEqual({ held: [name], frames: 1, beat: name });
+  });
+
+  test('a late yes does not open the seat of one nobody could decide about', async () => {
+    const { name, held, frames } = await overtaken(actor('bob'), 'failed', 'yes');
+    expect({ held, frames }).toEqual({ held: [name], frames: 0 });
+  });
+
+  test('a late failure does not pause the seat of one that was let in', async () => {
+    const { name, held, frames } = await overtaken(actor('bob'), 'yes', 'failed');
+    expect({ held, frames }).toEqual({ held: [name], frames: 1 });
+  });
+});
 
 describe('a re-auth tells a denial from a guard that could not decide', () => {
   test('a denial drops the topic', async () => {

@@ -66,6 +66,10 @@ export function isRow(value: unknown): value is LiveRow {
   return isParsedJsonObject(value) && typeof value['id'] === 'string';
 }
 
+/** Whether `row` has a column by that name. Its own: every object inherits a `constructor`. */
+export const hasColumn = (row: Readonly<Record<string, unknown>>, name: string): boolean =>
+  Object.hasOwn(row, name) && row[name] !== undefined;
+
 /** Shallow diff used to keep update patches minimal — the pipeline never ships unchanged columns. */
 export function changedColumns(before: JsonObject | null, after: JsonObject): JsonObject {
   if (before === null) return after;

@@ -119,7 +119,43 @@ Every package (1).
 
 | You have | What you see | What to do |
 |---|---|---|
+| a `live: true` query whose policy reads `row` (**33.4.0**) | its page, its MCP tool, `.page()` and a call on the server leave out the rows the rule refuses, as its live screen always did. A `single: true` one answers 404 for such a row. A row on which the rule throws an error about that row (a `TypeError`, `RangeError`, `SyntaxError`, `URIError`, or a money, date or schema error) is left out, on the live screen too, and the error is logged and reported per query, rule and code or class, `query.policy.rule_threw`, again every ten minutes with how many rows were left out; one such row used to fail the whole subscribe. Any other error still fails the read, and so does a rule that throws on more rows than it lets through: one row without the column a rule reads fails the page of a reader who may see none of the others, so write the rule for such a row too (`row.reviewers?.includes(actor.id) ?? false`). Each page costs one whole read, up to the `.limit()`, and the cache entry is the actor's whatever `cache.scope` says. Not affected: a rule that never reads `row`, and a `sql` that already narrows to what the rule admits | [find the rows](#3340-which-rows-go). To keep one, widen the rule, not the `sql`: the live screen does not show that row today either. You alert on `onGateFailed` for a rule that throws: alert on that log line too |
+| a `live: true` query under `scoped(rule, conditions)` (**33.4.0**) | the live screen leaves out the rows the conditions leave out, as the page always did, also when a change takes a row out of them. The window is cut by its `.limit()` before anyone's conditions, so a live screen can hold fewer rows than `.page()` answers. **A person whose scope holds an `or:` group or a `via:` hop, or compares a whole `money()`, `arrayOf()` or `bytes()` column or the order of a `json()` one, gets no live screen at all**: the subscribe is refused with `X_QUERY_SCOPE_UNCOMPOSABLE`, where it was served without the scope | [find the rows](#3340-which-rows-go). To keep one, widen the conditions. For a refused one: read the query with `.page()` (not over a whole money, which a page refuses too, `X_INVARIANT_VIOLATED`), or give it a scope of conditions on columns that hold one value. An admin whose scope is `[]` subscribes as before |
+| every `live: true` query (**33.4.0**) | **more reads of your database.** A change that moves a window reads the window again, where the patch used to be cut from the changed row, so a value that `sql` masks, shortens or computes could arrive as it is stored. Count one read per window (one `(query, input)` per org) and per `sync` node that has it open, however many screens show it: ten changes a second to one list, open on three nodes, are at most thirty reads a second. Changes that arrive together share one, a node runs eight at once and four of one query, and a change that moves no window reads nothing; a row that leaves one is a read like any other change. Beside the reads each node asks `select pg_current_snapshot()` when changes arrive, once for all that wait. The screens still get patches | `x queries list --json \| jq -r '.data[] \| select(.live) \| .name'` lists yours. Give each `sql` the index its `.where()` and `.orderBy()` ask for, put in `.where()` what its screens share (the room, the run), and read the database in it, not a cache: [what a change reads](Queries-And-Live-Queries#what-a-change-to-a-live-query-reads). After the deploy the span `live.rerun <query>` counts them. A test that hands a change to a live registry by hand writes the row first; the `subscribe` fixture needs nothing |
 | test services that stay up between runs | nothing turns red. Each is asked every second whether it is healthy, for as long as it runs, and that costs about a tenth of a processor for each service. A new app asks each second only until the service answers, then twice a minute | in `docker/docker-compose.test.yml`: replace `interval: 1s` and the `retries:` of each `healthcheck` by `start_period: 60s`, `start_interval: 1s`, `interval: 30s` and `retries: 3`. Clones and worktrees whose file has the same `name:` share one stack, and two that disagree replace each other's Postgres: change those together, before the next `x verify` in any of them. The next `up -d --wait` starts new, empty services. It needs Docker Engine 25: with an older one Compose refuses the file by name, or ignores the line and `--wait` returns after 30 s |
+
+#### 33.4.0: which rows go
+
+Run it on 33.3, once per live query whose policy reads `row` or is `scoped()`, as an ordinary member and with other people's rows in the tables. After the upgrade `page` is empty whatever went.
+
+```ts
+import type { Ctx } from '@ultimat3/core';
+import { evaluate } from '@ultimat3/policy';
+import { type AnyQuery, runQuery, sourceFor } from '@ultimat3/query';
+
+const idOf = (row: object): unknown => Reflect.get(row, 'id');
+
+/** The ids this person loses: off the page, the MCP tool and a server call, and off the live screen. */
+export async function rowsThatGo(read: AnyQuery, input: unknown, ctx: Ctx) {
+  const admits = (row: object): boolean => {
+    try {
+      return evaluate(read.policy, { actor: ctx.actor, input, row, ctx }).allowed;
+    } catch {
+      return false; // a rule that throws on a row has not admitted it
+    }
+  };
+  const page = await runQuery(read, input, { ctx });
+  const kept = new Set(page.filter(admits).map(idOf));
+  const window = await sourceFor(read, input, { ctx, unenforced: 'the window before the policy' });
+  const live = (await window.execute()).filter(admits);
+  return {
+    page: page.filter((row) => !admits(row)).map(idOf),
+    live: live.map(idOf).filter((id) => !kept.has(id)),
+  };
+}
+```
+
+`expect(await rowsThatGo(liveFeed, input, ctx)).toEqual({ page: [], live: [] })` is green when nothing goes, and names the rows when something does. It fails with the rule's own error where a `scoped()` rule throws on a row: 33.3 fails that page whole, 33.4 leaves out the row, and still fails for an error that is not about the row. Two things it does not see, so read those policies: `scoped()` inside `and()`, which 33.3 drops before anything can ask it, and a scope for which the live screen is refused.
 
 ### 33.3.0: not breaking, but you will see it
 

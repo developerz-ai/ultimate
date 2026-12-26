@@ -9,7 +9,7 @@ Three tiers, one ladder. Same mutator shape at every rung — climbing is a **de
 | Tier | Name | You write | Server owns | Client owns | Cost |
 |---|---|---|---|---|---|
 | 1 | **Channels** | `const org = channel('org', { params: ['orgId'], policy, events: true })`, then `publishChannelEvent(org, { orgId }, evt)` from a job or an action (`hub.publishEvent` on the node) — never a string topic (`X_CHANNEL_LITERAL`) | truth + fanout | subscription | ~0 — pubsub over WS |
-| 2 | **Live queries** | `query({ live: true, sql })` | truth + change detection | a reactive result set | one replication slot + a matcher |
+| 2 | **Live queries** | `query({ live: true, sql })` | truth + change detection | a reactive result set | one replication slot, a matcher, and a read per window a change moves |
 | 3 | **Local-first** | the same `mutator` + `entity(name, { persist: true })` | truth + rebase | a durable local store, offline writes | IndexedDB, keyed by principal, + one outbox |
 
 Tier 1 for presence, typing indicators, toasts, cursors. Tier 2 for "the list updates when someone else edits". Tier 3 for offline-capable apps (21.0.0).
@@ -90,10 +90,13 @@ Postgres (logical replication slot)
 replicator role  ──► change feed (ordered, per-table, with LSN)
     │
     ▼
-incremental matcher  ──► for each registered live query: does this row enter/leave/update the result?
+NATS subject per table + tenant  ──► every sync node
+    │
+    ▼
+incremental matcher (sync)  ──► for each live query open on this node: does this row move its window?
     │                      (predicate + order + limit evaluated against the changed row only)
     ▼
-NATS subject per query-hash + tenant  ──► fanout
+one read of each window that moved  ──► what differs from the read before it
     │
     ▼
 sync role (stateless)  ──► WS frame: {qid, op: insert|update|delete, row, lsn}
@@ -105,8 +108,9 @@ Solid signal patch — fine-grained, no re-render of the list
 | Stage | Owned by | Guarantee |
 |---|---|---|
 | WAL decode | `replicator` (1 per DB) | ordered by LSN, at-least-once |
-| matcher | `replicator` | a change touching no registered query costs one predicate check |
-| fanout | NATS | subject = hash(query, params, tenant); no per-socket state on the bus |
+| fanout | NATS | subject = table + tenant (`x.change.<table>.<org>`, under the app's own prefix); no per-socket state on the bus |
+| matcher | `sync` | a change to a table no open window reads costs one lookup |
+| read | `sync` | one per window that moved, however many sockets show it, eight at once per node; none for a row that leaves a window that is not full (`As of 2026-12`) |
 | socket | `sync` (stateless, no sticky sessions) | client re-subscribes anywhere; scales on connection count |
 | authz | `policy` on the `query` | evaluated at subscribe **and** re-checked on row delivery — a row that fails the policy is dropped, never sent. True `As of 2026-08`, and newly so: the socket carries a real actor via `syncNode({ authenticate })`, and re-authorization runs on a timer, so a revoked role closes the socket instead of leaving it authorized for its lifetime |
 
@@ -120,7 +124,7 @@ Mitigation, in order:
 
 | # | Mitigation | Detail |
 |---|---|---|
-| 1 | **Prototype before locking topology** | done `As of 2026-08`, on **one node over `InProcessTransport`**: 50k sockets, forced `sync` restart, all 50,000 reconnected, 49,981 of them had received a channel patch inside the window at p50 54.0s / p90 105.5s — reachability, not consistency — and 156,851 connect attempts shed before any query path. Delivery is a separate run: 10,000 clients, 1,666,882 patches, 0 observed sequence gaps (a lower bound — a hole is only visible between two frames one connection received) ([`14-roadmap.md`](./14-roadmap.md), [`scripts/bench/restart-bench.ts`](../../scripts/bench/restart-bench.ts)). Recovery is bounded by the `AcceptBudget`, not the matcher, so the topology below is frozen on a measured number — a **per-node** one. NATS fanout was not in the path |
+| 1 | **Prototype before locking topology** | done `As of 2026-08`, on **one node over `InProcessTransport`**: 50k sockets, forced `sync` restart, all 50,000 reconnected, 49,981 of them had received a channel patch inside the window at p50 54.0s / p90 105.5s — reachability, not consistency — and 156,851 connect attempts shed before any query path. Delivery is a separate run: 10,000 clients, 1,666,882 patches, 0 observed sequence gaps (a lower bound — a hole is only visible between two frames one connection received) ([`14-roadmap.md`](./14-roadmap.md), [`scripts/bench/restart-bench.ts`](../../scripts/bench/restart-bench.ts)). A channel's recovery is bounded by the `AcceptBudget`, so the topology below is frozen on a measured number — a **per-node** one. No live query, no database and no NATS fanout was in the path, so neither the matcher nor DB load was measured |
 | 2 | **Bounded per-query change buffer** | a ring of recent patches per query hash, held **per `sync` node** — not on the `replicator`, and it could not be: a patch is query-scoped, so producing one needs that query's compiled shape, matcher and current window, none of which the entity-scoped replicator has. Reconnect within the window on the **same** node is delta replay, zero DB work. Reconnect onto a node that never served that `qid` finds no ring and takes the snapshot path — a real gap, at a smaller price than it sounds: `fillWindow` joins every subscriber arriving during a read, so the cost is one **shared** read per (query, node), not one per client ([`change-buffer.ts`](../../packages/realtime/src/change-buffer.ts)) |
 | 3 | **Snapshot fallback, not WAL replay** | outside the window the client gets a fresh snapshot at a current LSN. Cost is one bounded query, never history traversal |
 | 4 | **Jittered reconnect-with-backoff, server-directed** | draining `sync` nodes send a `reconnect` frame with a per-client delay so clients redistribute instead of stampeding ([`11-topology.md`](./11-topology.md)) |

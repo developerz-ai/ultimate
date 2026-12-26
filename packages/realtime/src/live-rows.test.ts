@@ -128,6 +128,96 @@ describe('RowWindows', () => {
     expect(windows.rows(feed).map((row) => row['id'])).toEqual(['p0', 'p1', 'p2']);
   });
 
+  test('a column the server left out of a row it sent whole leaves the screen', () => {
+    const map = new RecordStore();
+    const windows = new RowWindows(map);
+    const [feed, twin] = [registration('liveFeed'), registration('liveFeed')];
+    windows.open(feed);
+    windows.open(twin);
+    const whole = { id: 'p1', likes: 1, nick: 'shown' };
+    const again = (lsn: string) =>
+      [
+        { op: 'delete', id: 'p1', row: null, lsn },
+        { op: 'insert', id: 'p1', row: { id: 'p1', likes: 2 }, lsn, index: 0 },
+      ] as const;
+    for (const each of [feed, twin]) windows.snapshot(each, 'posts', [whole]);
+
+    windows.patch(feed, again('a'));
+    // The other window was told that column and nothing since: it is still shown there.
+    expect(windows.rows(twin)).toEqual([{ ...whole, likes: 2 }]);
+    windows.patch(twin, again('b'));
+    for (const each of [feed, twin]) expect(windows.rows(each)).toEqual([{ id: 'p1', likes: 2 }]);
+
+    // One an update brought back goes the same way, by a snapshot too.
+    windows.patch(feed, [{ op: 'update', id: 'p1', row: { nick: 'back' }, lsn: 'c' }]);
+    expect(windows.rows(feed)).toEqual([{ id: 'p1', likes: 2, nick: 'back' }]);
+    windows.snapshot(feed, 'posts', [{ id: 'p1', likes: 2 }]);
+    expect(windows.rows(feed)).toEqual([{ id: 'p1', likes: 2 }]);
+  });
+
+  test('and one that another window shows of that row stays, whoever closes', () => {
+    const map = new RecordStore();
+    const windows = new RowWindows(map);
+    const [feed, detail] = [registration('liveFeed'), registration('livePost')];
+    windows.open(feed);
+    const close = windows.open(detail);
+    windows.snapshot(feed, 'posts', [{ id: 'p1', nick: 'shown' }]);
+    windows.snapshot(detail, 'posts', [{ id: 'p1', nick: 'shown', body: 'long' }]);
+    windows.snapshot(feed, 'posts', [{ id: 'p1' }]);
+    expect(windows.rows(detail)).toEqual([{ id: 'p1', nick: 'shown', body: 'long' }]);
+    close();
+    windows.snapshot(feed, 'posts', [{ id: 'p1', nick: 'shown' }]);
+    windows.snapshot(feed, 'posts', [{ id: 'p1' }]);
+    expect(windows.rows(feed)[0]).not.toHaveProperty('nick');
+  });
+
+  test('and goes with the last window that shows it, however that one lets go of the row', () => {
+    const LEAVES: Readonly<Record<string, (windows: RowWindows, twin: Registration) => void>> = {
+      'the row leaves it': (windows, twin) =>
+        windows.patch(twin, [{ op: 'delete', id: 'p1', row: null, lsn: 'b' }]),
+      'a snapshot without the row': (windows, twin) => windows.snapshot(twin, 'posts', []),
+      'its rows are of another type': (windows, twin) =>
+        windows.snapshot(twin, 'notes', [{ id: 'p1', nick: 'a note’s own' }]),
+    };
+    for (const [what, leave] of [...Object.entries(LEAVES), ['it closes', undefined] as const]) {
+      const windows = new RowWindows(new RecordStore());
+      const [feed, twin] = [registration('liveFeed'), registration('liveFeed')];
+      windows.open(feed);
+      const close = windows.open(twin);
+      const whole = { id: 'p1', likes: 1, nick: 'shown', body: 'long' };
+      windows.snapshot(feed, 'posts', [{ id: 'p1', likes: 1, nick: 'shown' }]);
+      windows.snapshot(twin, 'posts', [whole]);
+      windows.snapshot(feed, 'posts', [{ id: 'p1', likes: 1 }]);
+      expect({ what, row: windows.rows(feed)[0] }).toEqual({ what, row: whole });
+      if (leave === undefined) close();
+      else leave(windows, twin);
+      // Only what a window was told is gone: nobody said that of the other column.
+      expect({ what, row: windows.rows(feed)[0] }).toEqual({
+        what,
+        row: { id: 'p1', likes: 1, body: 'long' },
+      });
+    }
+  });
+
+  test('and goes with that one though the window that was told of it closed before', () => {
+    const windows = new RowWindows(new RecordStore());
+    const [told, showing, other] = ['liveFeed', 'livePost', 'liveNames'].map(registration) as [
+      ReturnType<typeof registration>,
+      ReturnType<typeof registration>,
+      ReturnType<typeof registration>,
+    ];
+    const [closeTold, closeShowing] = [told, showing, other].map((each) => windows.open(each));
+    for (const each of [told, showing]) {
+      windows.snapshot(each, 'posts', [{ id: 'p1', nick: 'shown' }]);
+    }
+    windows.snapshot(told, 'posts', [{ id: 'p1' }]);
+    windows.snapshot(other, 'posts', [{ id: 'p1' }]);
+    closeTold?.();
+    expect(windows.rows(showing)).toEqual([{ id: 'p1', nick: 'shown' }]);
+    closeShowing?.();
+    expect(windows.rows(other)).toEqual([{ id: 'p1' }]);
+  });
+
   test('closing releases every row it held — an unmounted component is not a leak', () => {
     const map = new RecordStore();
     const windows = new RowWindows(map);

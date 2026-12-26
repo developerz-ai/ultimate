@@ -13,14 +13,14 @@ import {
   renderThrowable,
 } from '@ultimat3/core';
 import type { ChangeEvent } from './changefeed';
-import { authorizeChannel } from './channel-authz';
+import { authorizeChannel, sameAuthority } from './channel-authz';
 import { TopicBridges } from './channel-bridge';
 import type { Channel, Topic } from './channel-decl';
 import { DenialLatch } from './channel-latch';
 import { ChannelLogs, type ChannelTopic } from './channel-logs';
 import { sendChannelEvent } from './channel-publish';
 import { getChannel, registeredChannels } from './channel-registry';
-import type { ChannelSubscribeTarget } from './channel-wire';
+import type { ChannelSince, ChannelSubscribeTarget } from './channel-wire';
 import { isPolicyDenial, SubscriptionLimitError, TopicForbiddenError } from './errors';
 import type { Transport } from './fanout';
 import type { JsonObject } from './json';
@@ -83,10 +83,14 @@ export class ChannelHub {
   /** Topics a socket's policy refused, until its actor changes (`channel-latch.ts`). */
   readonly #latched: DenialLatch;
   /**
-   * Topics whose guard could not DECIDE on a re-auth. Not a denial, so the seat and its bridge
-   * reference are kept; not a pass either, so nothing is delivered until one succeeds.
+   * Topics nobody has decided yet for the actor the socket carries: it is another than the seat was
+   * given to, or their guard could not DECIDE. Not a denial, so the seat and its bridge reference are
+   * kept; not a pass either, so nothing is delivered until one succeeds. With where the page stands in
+   * the topic's ring, which keeps what it misses.
    */
-  readonly #suspended = new WeakMap<SyncSocket, Set<Topic>>();
+  readonly #suspended = new WeakMap<SyncSocket, Map<Topic, ChannelSince | undefined>>();
+  /** The last question asked about each seat, whose answer alone decides (`#decide`). */
+  readonly #asked = new WeakMap<SyncSocket, Map<Topic, symbol>>();
 
   constructor(options: ChannelHubOptions) {
     this.#transport = options.transport;
@@ -160,7 +164,7 @@ export class ChannelHub {
     // Captured, because the guard awaits and a re-auth may land under it: the verdict below is
     // about THIS actor, and `onActorChange` cannot re-decide a seat that does not exist yet.
     const actor = socket.actor;
-    await this.#join(socket, name, async () => {
+    await this.#join(socket, name, { actor, since: target.since }, async () => {
       try {
         await authorizeChannel(declared, this.#ctx, actor, name, params);
       } catch (error) {
@@ -172,12 +176,11 @@ export class ChannelHub {
     });
     // The socket died while the guard or the bridge was answering: `#join` gave the seat back, so
     // there is no member to open a ring for or to resume.
-    if (!socket.topics.has(name)) return name;
+    if (!this.topicsOf(socket).includes(name)) return name;
     this.#logs.open(name, seat);
+    // Suspended is a seat nothing is delivered on, the resume included: a pass brings it.
+    if (socket.topics.has(name)) this.#logs.resume(socket, name, target.since, fresh);
     await this.#settle(socket, name, seat, actor);
-    // Dropped is a throw; suspended is a seat nothing is delivered on, the resume included.
-    if (!socket.topics.has(name)) return name;
-    this.#logs.resume(socket, name, target.since, fresh);
     return name;
   }
 
@@ -283,7 +286,12 @@ export class ChannelHub {
    * at the top and acted on after two awaits, one WebSocket write carrying N subscribe frames
    * passed each of them N times, and `maxTopicsPerSocket`/`maxTopicsPerNode` bounded nothing.
    */
-  async #join(socket: SyncSocket, name: Topic, authorize: () => Promise<void>): Promise<void> {
+  async #join(
+    socket: SyncSocket,
+    name: Topic,
+    asked: { readonly actor: Actor | null; readonly since: ChannelSince | undefined },
+    authorize: () => Promise<void>,
+  ): Promise<void> {
     if (socket.topics.has(name)) return;
     const claimed = this.#claimed.get(socket) ?? 0;
     const held = socket.topics.size + (this.#suspended.get(socket)?.size ?? 0);
@@ -320,29 +328,43 @@ export class ChannelHub {
     // A concurrent subscribe for this same socket and topic got there first: it holds the one
     // membership this socket's close will give back, so the reference taken above has to go now or
     // it is a bridge nothing will ever release.
-    if (socket.topics.has(name)) {
+    if (this.topicsOf(socket).includes(name)) {
       this.#bridges.release(socket, name, bridge);
       return;
     }
     // Through the registry, never `socket.subscribeTopic` directly: membership and the index the
     // fanout reads are one fact, and two call sites for one fact is the drift that makes an index
     // wrong. The registry owns it because it is the only thing that sees a socket die.
-    this.#sockets.joinTopic(socket, name);
+    if (sameAuthority(asked.actor, socket.actor)) this.#sockets.joinTopic(socket, name);
+    else this.#hold(socket, name, asked.since);
     // The socket closed while this subscribe was parked: its teardown has already walked its
     // topics, so a seat taken now is a bridge pinned with no member and nothing left to release it.
     if (socket.closed) this.unsubscribe(socket, name);
   }
 
   unsubscribe(socket: SyncSocket, name: Topic): void {
+    this.#asked.get(socket)?.delete(name);
     const suspended = this.#suspended.get(socket)?.delete(name) === true;
     if (!suspended && !socket.topics.has(name)) return;
     if (!suspended) this.#sockets.leaveTopic(socket, name);
     this.#bridges.release(socket, name);
   }
 
+  /** A delivered seat, silent from here on until a pass. A page that is owed a gap stands nowhere. */
+  #suspend(socket: SyncSocket, name: Topic): void {
+    this.#sockets.leaveTopic(socket, name);
+    this.#hold(socket, name, socket.gaps.has(name) ? undefined : this.#logs.position(name));
+  }
+
+  /** `since`: where the page of a suspended seat stands. */
+  #hold(socket: SyncSocket, name: Topic, since: ChannelSince | undefined): void {
+    const suspended = this.#suspended.get(socket) ?? new Map<Topic, ChannelSince | undefined>();
+    this.#suspended.set(socket, suspended.set(name, since));
+  }
+
   /** Every topic this socket holds a seat on — the delivered ones and the suspended ones. */
   topicsOf(socket: SyncSocket): readonly Topic[] {
-    return [...socket.topics, ...(this.#suspended.get(socket) ?? [])] as Topic[];
+    return [...socket.topics, ...(this.#suspended.get(socket)?.keys() ?? [])] as Topic[];
   }
 
   /**
@@ -353,6 +375,9 @@ export class ChannelHub {
    * re-authenticated socket during one outage. It is not a pass either: the seat is kept and
    * SUSPENDED, so nothing is delivered on it until a later pass (the next re-auth, or the client's
    * own beat) decides. Returns the topics dropped — denials and nothing else.
+   *
+   * An actor whom a policy may tell from the last one hears nothing on any seat until it is decided:
+   * all are suspended first. One it may not goes on hearing while each is asked again.
    */
   async onActorChange(
     socket: SyncSocket,
@@ -360,7 +385,9 @@ export class ChannelHub {
     /** Called after each seat, so the caller's deadline measures one answer and not their number. */
     decided?: () => void,
   ): Promise<readonly Topic[]> {
+    const held = sameAuthority(socket.actor, actor) ? [] : [...socket.topics];
     socket.actor = actor;
+    for (const name of held) this.#suspend(socket, name as Topic);
     // A new session re-decides everything, the latched denials included.
     this.#latched.clear(socket);
     const dropped: Topic[] = [];
@@ -373,17 +400,26 @@ export class ChannelHub {
     return dropped;
   }
 
-  /** One seat, re-decided: dropped on a denial, suspended on a failure, delivered on a pass. */
+  /**
+   * One seat, re-decided: dropped on a denial, suspended on a failure, delivered on a pass. Nothing of
+   * it once the socket carries another actor or a later question about the seat is out: that one says.
+   */
   async #decide(
     socket: SyncSocket,
     name: Topic,
     target: ChannelTopic,
     actor: Actor | null,
-  ): Promise<'allowed' | 'denied' | 'undecided'> {
+  ): Promise<'allowed' | 'denied' | 'undecided' | 'overtaken'> {
+    const asked = this.#asked.get(socket) ?? new Map<Topic, symbol>();
+    const question = Symbol(name);
+    this.#asked.set(socket, asked.set(name, question));
+    const overtaken = (): boolean => socket.actor !== actor || asked.get(name) !== question;
     try {
       await authorizeChannel(target.channel, this.#ctx, actor, name, target.params);
     } catch (error) {
-      if (isPolicyDenial(error) || error instanceof TopicForbiddenError) {
+      const denied = isPolicyDenial(error) || error instanceof TopicForbiddenError;
+      if (denied && overtaken()) return 'overtaken';
+      if (denied) {
         this.unsubscribe(socket, name);
         return 'denied';
       }
@@ -393,18 +429,18 @@ export class ChannelHub {
         socketId: socket.id,
         error: renderThrowable(error),
       });
-      if (socket.topics.has(name)) {
-        this.#sockets.leaveTopic(socket, name);
-        const suspended = this.#suspended.get(socket) ?? new Set<Topic>();
-        this.#suspended.set(socket, suspended.add(name));
-      }
+      if (overtaken()) return 'overtaken';
+      if (socket.topics.has(name)) this.#suspend(socket, name);
       return 'undecided';
     }
+    if (overtaken()) return 'overtaken';
     // Still suspended, and still open: a socket that closed meanwhile gave the seat back already.
-    if (this.#suspended.get(socket)?.delete(name) === true) {
+    const suspended = this.#suspended.get(socket);
+    const since = suspended?.get(name);
+    if (suspended?.delete(name) === true) {
       this.#sockets.joinTopic(socket, name);
-      // What the suspension withheld is unknown to the client, so a records channel is re-read.
-      this.#logs.resume(socket, name, undefined, true);
+      // What was withheld is still in the ring, or is more than it keeps: then the page re-reads.
+      this.#logs.resume(socket, name, since, true);
     }
     return 'allowed';
   }

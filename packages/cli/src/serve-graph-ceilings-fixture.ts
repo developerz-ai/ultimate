@@ -467,8 +467,10 @@
  * raised 1103 → 1106, measured 1106 (2026-12-26, sweep round 4, new files named against main): core: what an
  * answer cached for one actor is filed under (`actor-authority.ts`). policy ×2: the edit a read prints
  * (`scope-fix.ts`), and which error of a rule is about its row (`row-error.ts`).
+ * raised 1106 → 1107, measured 1107 (2026-12-26, sweep round 4): `core/src/flight-gate.ts`, how many live
+ * windows are read again at once: used by `realtime` now, and `core`'s barrel brings it to every role.
  */
-export const MIGRATE_CEILING = 1106;
+export const MIGRATE_CEILING = 1107;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

@@ -461,5 +461,10 @@
  * a row its rule failed on (`row-tally.ts`), a rule that narrows nothing said once (`policy-warnings.ts`),
  * how long a `null` is kept (`cache-lease.ts`), a `null` in a list refused where it is sent
  * (`input-null-error.ts`), and which commit a kept answer has seen (`seen-commits.ts`).
+ * raised 1741 → 1750, measured 1750 (2026-12-26, sweep round 4): the one on `MIGRATE_CEILING`, and
+ * realtime ×8: a live window read again, and what changed in it (`live-reread.ts`, `window-diff.ts`,
+ * `net-patches.ts`), the one version its viewers are behind or at (`window-version.ts`), sent by
+ * `live-send.ts`; a change waits for its commit (`commit-door.ts`), a failed read comes back soon
+ * (`live-retry.ts`), a hung one takes its query's places only (`read-places.ts`).
  */
-export const SERVING_ROLE_CEILING = 1741;
+export const SERVING_ROLE_CEILING = 1750;

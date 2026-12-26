@@ -239,6 +239,80 @@ describe('the re-auth pass', () => {
   });
 });
 
+describe('a question that failed while the actor changed', () => {
+  const carol: Actor = userActor({ id: 'carol', orgId: 'o1' });
+
+  test('is asked again by the next pass, with no word from the client or the token service', async () => {
+    let refreshes = 0;
+    let asked = 0;
+    let down = true;
+    const app = rig(async () => ({
+      actor: alice,
+      expiresAt: 1_000,
+      refresh: async () => {
+        refreshes += 1;
+        return { actor: carol, expiresAt: 1_000_000, refresh: async () => null };
+      },
+    }));
+    app.registry.register({
+      ...orgFeed,
+      authorize: ({ actor }) => {
+        if (actor?.id !== 'carol') return;
+        asked += 1;
+        if (down) void JSON.parse('{');
+      },
+    });
+    await app.node.start();
+    const ws = await app.dial();
+    await app.send(ws, subscribe('s1', { kind: 'query', qid: 'orgFeed', input: {}, cursor: null }));
+    const sent = ws.sent.length;
+    app.clock.advance(2_000);
+
+    // Away for four passes: one question in each, and nothing on the socket.
+    await intervals(4);
+    expect({ asked, refreshes }).toEqual({ asked: 4, refreshes: 1 });
+    expect(ws.sent.slice(sent)).toEqual([]);
+
+    down = false;
+    await intervals(1);
+    expect(ws.sent.slice(sent).map((frame) => frame.type)).toEqual(['snapshot']);
+    await intervals(5);
+    expect({ asked, refreshes }).toEqual({ asked: 5, refreshes: 1 });
+    // The grant is the one the token service gave, and ends when that one does.
+    app.clock.advance(1_000_000);
+    await intervals(1);
+    expect(app.node.sockets.count).toBe(0);
+    await app.node.stop();
+  });
+
+  test('a grant that ended meanwhile is renewed, not kept for the question', async () => {
+    let down = true;
+    const app = rig(async () => ({
+      actor: alice,
+      expiresAt: 1_000,
+      refresh: async () => ({ actor: carol, expiresAt: 3_000, refresh: async () => null }),
+    }));
+    app.registry.register({
+      ...orgFeed,
+      authorize: ({ actor }) => {
+        if (down && actor?.id === 'carol') void JSON.parse('{');
+      },
+    });
+    await app.node.start();
+    const ws = await app.dial();
+    await app.send(ws, subscribe('s1', { kind: 'query', qid: 'orgFeed', input: {}, cursor: null }));
+    const sent = ws.sent.length;
+    app.clock.advance(2_000);
+    await intervals(1);
+    app.clock.advance(2_000);
+    down = false;
+    await intervals(1);
+    expect(app.node.sockets.count).toBe(0);
+    expect(ws.sent.slice(sent)).toEqual([]);
+    await app.node.stop();
+  });
+});
+
 describe('a bus that reconnected', () => {
   test('invalidates every window on the node, without waiting for the next change', async () => {
     const listeners: (() => void)[] = [];

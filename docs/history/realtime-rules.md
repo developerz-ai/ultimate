@@ -7,12 +7,24 @@ wins. Older long forms: [`realtime.md`](realtime.md), [`realtime-agent-notes.md`
 
 ## A denial is a decision
 
-- **A denial is a decision; everything else is a failure.** `visibleWithPolicy` matches
-  `QueryDeniedError` and rethrows the rest; `subscriber-gate.ts` and `reauthorize` ask
-  `isPolicyDenial(error)`. A failed snapshot raises out of `subscribe`; a failed delivery desyncs that
+- **A denial is a decision; what is no row's is a failure.** `visibleWithPolicy` asks
+  `queryRowAdmitted`: a row the rule refuses, or throws an error about (`isAboutRow`), is dropped. A scope
+  function that throws rises, as does any other error; `subscriber-gate.ts` and `reauthorize` ask `isPolicyDenial(error)`. A failed snapshot raises out of `subscribe`; a failed delivery desyncs that
   one subscriber; a failed `reauthorize` keeps the subscription, a DENIED one is refused under its sid
   (`refuseSubscription`) — as is one whose org moved, and a failed re-seat. Failures count as
   `gateFailures` via `onGateFailed`, never `onRowDenied`.
+
+## A change moves a window, a read says what is in it (2026-12-25)
+
+- Patches used to be cut from the changed row. It is the stored row, and nothing in a `sql` says that it
+  hands rows on as stored; a mask may depend on the row, so no sample proves the next one. The change
+  decides THAT the window moved, the window is read, the difference goes out.
+- Measured 2026-12-25, Postgres on 127.0.0.1, a window of 50 rows, each beside the same script on
+  `3404ac11f`, which cut the patch from the change: one change over 1,000 subscribers 19 ms with its
+  read (34 ms without); 100 changes in one tick 181 ms, 1 read, 1,000 frames (2,228 ms, 100,000
+  frames). One change that 200 windows read for: 37 ms, 200 reads.
+- Not built: a provider that RETURNS the repository chain instead of awaiting it would let the
+  framework run the read, and then know that the rows are as stored.
 
 ## One serial lane per query id
 

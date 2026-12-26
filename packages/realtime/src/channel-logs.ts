@@ -54,6 +54,13 @@ export class ChannelLogs {
     return this.#byTopic.get(topic)?.target;
   }
 
+  /** Where a member that was sent everything so far stands. `undefined` on a channel without records. */
+  position(topic: string): ChannelSince | undefined {
+    const open = this.#byTopic.get(topic);
+    if (open === undefined || open.target.channel.records.length === 0) return undefined;
+    return { epoch: open.ring.epoch, seq: open.ring.seq };
+  }
+
   /**
    * One committed change → a `records` frame on every open topic it touches, rendered per socket.
    * A key that cannot be computed (`X_RECORD_KEY_MISSING`) is logged and skipped for that channel:

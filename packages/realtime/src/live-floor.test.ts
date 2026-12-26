@@ -189,6 +189,18 @@ describe('a window re-read after the node missed a change', () => {
     expect(titles(resumed)).toEqual(['missed', 'v1']);
   });
 
+  test('one repaired further on refuses a cursor of a node that heard what this one missed', async () => {
+    const { n, held } = await afterGap();
+    // A change of another table: the re-read stands at it, and says so.
+    const elsewhere = { ...write({ rows: [] }, post('x', 'x'), 3), table: 'comments' };
+    await n.cold();
+    await n.registry.deliver(elsewhere);
+    n.registry.invalidate();
+    await n.registry.repairMarked();
+
+    expect((await n.resume(mintedAt(held, formatLsn(3)))).type).toBe('snapshot');
+  });
+
   test('a cursor minted BY the re-read is refused too, at the cost of one shared read', async () => {
     const { n } = await afterGap();
     const b = await n.cold();

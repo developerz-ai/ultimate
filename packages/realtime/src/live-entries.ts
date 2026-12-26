@@ -9,12 +9,18 @@ import type { JsonValue } from './json';
 import type { LiveQueryDefinition, PreparedWindow } from './live-contract';
 import { DEFAULT_MAX_ENTRIES, type LiveQueryRegistryOptions } from './live-query-options';
 import { type QueryEntry, queryEntry, watchStale } from './query-window';
+import type { ReadPlaces } from './read-places';
+import { adoptWindow, stateOf, WindowVersions } from './window-version';
 
 /** What the entry table reads off the registry's options. */
 export type LiveEntriesOptions = Pick<
   LiveQueryRegistryOptions,
   'source' | 'maxEntries' | 'readDeadlineMs' | 'schedule'
->;
+> & {
+  readonly places?: ReadPlaces | undefined;
+  /** Told of every window that turns stale: a page on it is behind until it is read. */
+  readonly owe?: ((entry: QueryEntry) => void) | undefined;
+};
 
 export class LiveEntries {
   readonly #byQid = new Map<string, QueryEntry>();
@@ -25,10 +31,15 @@ export class LiveEntries {
   /** Entries `queryEntry` did not build: no accessor reports them, so `targets` reads each one. */
   readonly #unwatched = new Set<QueryEntry>();
   readonly #onStale = (entry: QueryEntry, stale: boolean): void => {
-    if (stale) this.#owing.add(entry);
-    else this.#owing.delete(entry);
+    if (!stale) {
+      this.#owing.delete(entry);
+      return;
+    }
+    this.#owing.add(entry);
+    this.#options.owe?.(entry);
   };
   readonly #options: LiveEntriesOptions;
+  readonly #versions = new WindowVersions();
   readonly #maxEntries: number;
 
   constructor(options: LiveEntriesOptions) {
@@ -71,35 +82,27 @@ export class LiveEntries {
       tenant,
       prepared,
     });
+    adoptWindow(created, this.#versions, this.#options.places);
     this.add(created);
     return created;
   }
 
   /**
-   * An entry with no subscribers left, gone with its retained patches. `forget` had no caller once:
-   * the entry was dropped and the `ResumeSource` never told, so its ring sat at full capacity until
-   * the LRU happened to evict it — a client-chosen input's memory outliving the last subscriber.
-   */
-  release(qid: string): void {
-    this.delete(qid);
-    this.#options.source.forget?.(qid);
-  }
-
-  /**
-   * An entry nothing is holding, released — for the case where a subscriber never arrived. Five
-   * cold failures against `maxEntries: 5` used to refuse every later subscribe on the node with
-   * `X_SUBSCRIPTION_LIMIT`, forever, after the database recovered.
+   * An entry nothing is holding, gone with its retained patches: its last subscriber left, or the
+   * only one never arrived. Five cold failures against `maxEntries: 5` used to refuse every later
+   * subscribe on the node with `X_SUBSCRIPTION_LIMIT`, forever, after the database recovered.
    */
   dropIfUnheld(qid: string, entry: QueryEntry): void {
     // Identity, never presence: an entry this subscribe did not create may already have been
     // dropped and re-created under the same qid.
     if (this.#byQid.get(qid) !== entry) return;
     if (entry.subscribers.size !== 0) return;
-    // A read published on the entry belongs to a subscriber that has not attached yet — it owns
-    // the entry's fate, and dropping it here would leave that subscriber holding a window no
-    // change is ever fanned out to.
-    if (entry.reading !== null) return;
-    this.release(qid);
+    // One on its way owns the entry's fate: dropped here, that subscriber would be seated on a window
+    // no change is ever fanned out to.
+    if (stateOf(entry).arriving !== 0) return;
+    this.delete(qid);
+    // Its ring sat at full capacity until the LRU happened to evict it, when nobody said so.
+    this.#options.source.forget?.(qid);
   }
 
   get size(): number {

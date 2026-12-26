@@ -7,6 +7,7 @@ import type { Clock } from '@ultimat3/core';
 import {
   advance,
   type LiveCursor,
+  makeCursor,
   type ReconnectBudget,
   type ResumeSource,
   resumeFrom,
@@ -14,10 +15,12 @@ import {
 import { signCursor } from './cursor-sign';
 import type { RowPatch } from './json';
 import type { SnapshotResult } from './live-contract';
-import { type NamedWrite, patchFrame, snapshotFrame } from './live-fanout';
-import { fillWindow, type QueryEntry } from './query-window';
+import { type NamedWrite, patchFrame, snapshotFrame } from './live-send';
+import { netPatches } from './net-patches';
+import type { QueryEntry } from './query-window';
 import type { Subscriber, SubscriberGate } from './subscriber-gate';
 import type { Frame } from './sync-protocol';
+import { stateOf } from './window-version';
 
 export interface ResumeOntoDeps {
   readonly source: ResumeSource;
@@ -26,15 +29,17 @@ export interface ResumeOntoDeps {
   readonly gate: SubscriberGate;
   /** The window, read once for the entry and filtered for THIS subscriber. */
   read(): Promise<SnapshotResult>;
-  /** Called before the delta path fills an unread entry — a database read the caller pays for. */
-  beforeFill?(): Promise<void>;
+  /** Fills an entry nothing has read yet: a database read the caller pays for. */
+  fill(): Promise<void>;
 }
 
 /**
  * The frame a resuming subscriber needs and the cursor it is seated under. The caller has already
  * established that `cursor` names THIS window — a cursor is client data, and one minted for another
  * window is a cold start, never a replay of a ring this window does not own — and that it carries
- * a `sig` minted for this cursor and this subscriber (`CursorTrust.admits`).
+ * a `sig` minted for this cursor and this subscriber (`CursorTrust.admits`). `null` when what is
+ * retained does not end at the rows held: a read moved them and has told nobody yet, so how the page
+ * comes to them nobody can say, and it is sent them whole.
  */
 export async function resumeOnto(
   deps: ResumeOntoDeps,
@@ -42,7 +47,8 @@ export async function resumeOnto(
   who: Subscriber,
   cursor: LiveCursor,
   now: number,
-): Promise<{ readonly cursor: LiveCursor; readonly frame: Frame }> {
+): Promise<{ readonly cursor: LiveCursor; readonly frame: Frame } | null> {
+  const { retained } = stateOf(entry);
   const resumed = await resumeFrom(cursor, {
     source: deps.source,
     ...(deps.budget ? { budget: deps.budget } : {}),
@@ -54,21 +60,21 @@ export async function resumeOnto(
     // behind a row this subscriber was given. Out of the ring's window there is nothing to name,
     // and a write left unnamed settles on its own HTTP answer.
     const named = retainedWrites(deps.source.since(entry.qid, cursor.lsn) ?? []);
-    const fresh = signCursor(resumed.cursor, who);
+    const { lsn } = resumed.cursor;
+    const fresh = signCursor(makeCursor(entry.qid, lsn, resumed.rows, now, entry.rowKey), who);
     return { cursor: fresh, frame: snapshotFrame(entry, who.sid, resumed.rows, fresh, named) };
   }
   // The gate decides about whole rows out of the shared window, and an entry nothing has read
   // yet has none — every patch would meet an empty window and be withheld. Filling is
   // conditional on purpose: a restart storm resumes onto entries that already hold a live
   // window, and re-reading per resuming subscriber is the cost a delta resume exists to skip.
-  if (entry.lsn === '') {
-    await deps.beforeFill?.();
-    await fillWindow(entry);
-  }
+  if (entry.lsn === '') await deps.fill();
+  else if (stateOf(entry).version !== retained) return null;
   // The live entry on purpose: a resume runs outside the lane, so the window under it may
   // have moved on — always forwards, and a row whose grant was revoked in the meantime is
   // one this pass must refuse rather than replay from the state it had at the cursor's lsn.
-  const patches = await deps.gate.filterPatches(entry, who, resumed.patches, new Set(cursor.ids));
+  const net = netPatches(resumed.patches, entry.rows, entry.rowKey);
+  const patches = await deps.gate.filterPatches(entry, who, net, new Set(cursor.ids));
   // Advanced over the FILTERED list, never over `resumed.cursor` — which `resumeFrom` built
   // by advancing across the retained window, and that window is PRE-POLICY. Seated as it
   // came back, this subscriber's `cursor.ids` gained the id of every row inserted for every

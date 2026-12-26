@@ -37,6 +37,18 @@ describe('RecordStore — synced truth', () => {
     expect([...(seen[1] ?? [])]).toEqual([recordKey('posts', 'p1'), recordKey('posts', 'p2')]);
   });
 
+  test('a column nobody is shown any more goes, one every object inherits too', () => {
+    const { store: s } = store();
+    const rk = recordKey('posts', 'p1');
+    s.adopt('posts', { p1: { id: 'p1', toString: 'x', valueOf: 'y' } });
+    // Nobody was ever shown `valueOf`: another holder's, so it stays.
+    s.withdraw(rk, [{ toString: undefined }, {}]);
+    expect(Object.keys(s.peek('posts', 'p1') ?? {})).toEqual(['id', 'valueOf']);
+    s.adopt('posts', { p1: { id: 'p1', toString: 'x' } });
+    s.withdraw(rk, [{ toString: undefined }, { toString: 'x' }]);
+    expect(Object.keys(s.peek('posts', 'p1') ?? {})).toContain('toString');
+  });
+
   test('two types with the same key are two records — a key alone is not an identity', () => {
     const { store: s } = store();
     s.adopt('posts', { '7': { title: 'a post' } });

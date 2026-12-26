@@ -185,7 +185,10 @@ a current fact: the rules that still hold are in that file, and where the two di
   one), a delivery desyncs that **one** subscriber and lets the fanout finish, and a `reauthorize`
   keeps the subscription — destroying it would report a timeout as a revoked grant, and a client
   does not resubscribe to a denial. Every failure is counted as `gateFailures` and reported through
-  `onGateFailed`, never through `onRowDenied`: an alert fires on one of them.
+  `onGateFailed`, never through `onRowDenied`: an alert fires on one of them. **Changed 2026-12-25 for
+  one case**: a row the DECLARED rule throws on is dropped, the error reported once per query and rule.
+  Policies do no I/O, so such a throw is that row's (no author, another currency) and never a dead
+  pool's, and one row had failed the subscribe of everybody the list was for.
 
 - **One serial lane per query id, and it is the only thing that orders a fanout.** Nothing upstream
   does: `sync` fires `void registry.deliver(change)` straight off the bus subscription, so two
@@ -1143,6 +1146,9 @@ as a per-frame `field "digest" must be a string`, which is the same refusal with
 instruction. Before claiming a removal is free, read the field's line in `decode`: a `list()` is
 free, a `str()`/`num()` is a bump.
 
+**Replaced 2026-12-25**: no row of a declared live query comes out of a change any more, the window is
+read (`live-reread.ts`). What follows holds for a matcher that was handed a projection.
+
 **A patch carries the result set's columns, never the table's** — `narrowRow` in
 `matcher-bridge.ts`, `As of 2026-08-20`. A `ChangeEvent` carries the whole TABLE row (that is what
 logical replication emits, and what `@ultimat3/entity`'s `setRowObserver` emits), while a live
@@ -1156,7 +1162,7 @@ never which of its columns.
 every client store key by it. An **unknown** projection narrows nothing, because "nothing has been
 read yet" is not "the result set has no columns".
 
-The projection is **learned from the query's own reads**, in `live-definition.ts`: a projection
+The projection was **learned from the query's own reads**, in `live-definition.ts`, until 2026-12-25: a projection
 lives inside the `sql` provider's closure and there is nothing static to read it from. Learned and
 kept rather than re-derived per fanout, because the case the window's own rows cannot answer is an
 EMPTY window — the first row to arrive would otherwise go out whole.

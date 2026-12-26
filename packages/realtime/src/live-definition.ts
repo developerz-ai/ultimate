@@ -18,19 +18,21 @@ import {
 } from '@ultimat3/core';
 import {
   type AnyQuery,
+  commitReader,
   parsedQueryInput,
   QueryInputInvalidError,
   queryHash,
   queryName,
+  readRelation,
   spendQueryLimit,
   traceLiveRead,
 } from '@ultimat3/query';
 import { LiveRowUnidentifiedError } from './errors';
 import { isRow, type JsonValue, type LiveRow } from './json';
-import type { LiveQueryDefinition, SnapshotResult } from './live-contract';
+import type { LiveQueryDefinition, SnapshotArgs, SnapshotResult } from './live-contract';
 import { liveRecords } from './live-record-type';
-import { type IncrementalMatcher, matcherFor, type Projection } from './matcher-bridge';
-import { authorizeWithPolicy, visibleWithPolicy } from './policy-gate';
+import { type IncrementalMatcher, matcherFor } from './matcher-bridge';
+import { authorizeWithPolicy, type GateWindow, talliedRowGate } from './policy-gate';
 
 export interface LiveDefinitionOptions {
   /**
@@ -63,34 +65,14 @@ export interface LiveDefinitionOptions {
  */
 interface SharedWindow {
   readonly matcher: IncrementalMatcher;
+  /** What a subscriber's scope is asked over: the relation, and where a read of it was cut. */
+  readonly gate: GateWindow;
   /** The compiled shape's root entity — the client's identity scope for every row of this read. */
   readonly rowEntity: string;
   /** Its projection's record key; `null` for a plain table keyed by `id`. */
   readonly rowKey: ((row: LiveRow) => string) | null;
-  read(): Promise<readonly LiveRow[]>;
+  read(tenant: string | null): Promise<readonly LiveRow[]>;
 }
-
-/**
- * The columns this query's result set carries, learned from the rows it returns rather than
- * declared — a projection lives inside the `sql` provider's closure and there is nothing static to
- * read it from. Learned once and kept, because the case the window's own rows cannot answer is an
- * EMPTY window: the first row to arrive would otherwise be sent as the whole table row.
- */
-const learnProjection = (): {
-  read: () => Projection;
-  teach: (rows: readonly LiveRow[]) => void;
-} => {
-  let projection: Projection;
-  return {
-    read: () => projection,
-    // Never unlearned: a window that empties still describes the same result set, and forgetting
-    // would put the leak back on the first row to return.
-    teach: (rows) => {
-      if (projection === undefined && rows[0] !== undefined)
-        projection = new Set(Object.keys(rows[0]));
-    },
-  };
-};
 
 /**
  * A matcher for an input nothing has resolved yet. It refuses to decide rather than reporting "no
@@ -119,10 +101,16 @@ const LIVE_READER_ID = 'live-window';
  * as long as the process, and per-request state is keyed off the context object (`@ultimat3/cache`'s
  * request memo is a `WeakMap` on it): run straight in it, every tenant-less read memoised into one
  * store that never died — stale answers served to every later read, and a heap that only grew.
+ *
+ * `signal` is that context's: a read given up is cancelled where the database runs it.
  */
-function readFor<T>(ctx: Ctx, tenant: string | null, read: () => Promise<T>): Promise<T> {
+function readFor<T>(
+  ctx: Ctx,
+  { tenant, signal }: Pick<SnapshotArgs, 'tenant' | 'signal'>,
+  read: () => Promise<T>,
+): Promise<T> {
   const actor = tenant === null ? undefined : serviceActor({ id: LIVE_READER_ID, orgId: tenant });
-  return runWithContext(ctx, () => withChildContext({ actor }, read));
+  return runWithContext(ctx, () => withChildContext({ actor, signal }, read));
 }
 
 /**
@@ -138,34 +126,36 @@ export function liveQueryDefinition(
   // Keyed by query id, and holding no subscriber's decision — that is what makes it shareable.
   const windows = new Map<string, SharedWindow>();
   const maxWindows = finiteOption('live()', 'maxWindows', options.maxWindows ?? 256);
-  // Input as sent → query id of the input as parsed. Bounded like `windows`, for the same reason:
+  // Input as sent → the input as parsed and its query id. Bounded like `windows`, for the same reason:
   // its key is client-chosen. An eviction costs one parse.
-  const ids = new Map<string, string>();
+  const inputs = new Map<string, ParsedInput>();
 
+  const parsedOf = async (sent: string, input: JsonValue): Promise<ParsedInput> => {
+    const known = inputs.get(sent);
+    if (known !== undefined) return known;
+    // The query's own capped parse (`MAX_ISSUES`), never the schema called raw: this is client
+    // input, and the read path's bound on what one refusal costs holds here too.
+    const value = await parsedQueryInput(target, input);
+    const parsed = { value, id: queryHash(name, value) };
+    inputs.set(sent, parsed);
+    evictOldest(inputs, maxWindows);
+    return parsed;
+  };
   const queryId = async (input: JsonValue): Promise<string> => {
     const sent = queryHash(name, input);
-    const known = ids.get(sent);
-    if (known !== undefined) return known;
-    let value: unknown;
     try {
-      // The query's own capped parse (`MAX_ISSUES`), never the schema called raw: this is client
-      // input, and the read path's bound on what one refusal costs holds here too.
-      value = await parsedQueryInput(target, input);
+      return (await parsedOf(sent, input)).id;
     } catch (error) {
       // A refused input keeps the id of what was sent and is not remembered: `target.live` raises
       // the query's own `X_INPUT_INVALID` for it, exactly as before.
       if (error instanceof QueryInputInvalidError) return sent;
       throw error;
     }
-    const parsed = queryHash(name, value);
-    ids.set(sent, parsed);
-    evictOldest(ids, maxWindows);
-    return parsed;
   };
   /** Synchronous, for a caller that did not take `prepare`'s answer: may miss after an eviction. */
   const seatedFor = (input: JsonValue): SharedWindow | undefined => {
     const sent = queryHash(name, input);
-    return windows.get(ids.get(sent) ?? sent);
+    return windows.get(inputs.get(sent)?.id ?? sent);
   };
 
   const resolve = async (input: JsonValue): Promise<SharedWindow> => {
@@ -184,19 +174,26 @@ export function liveQueryDefinition(
     // that patches them describe the same `(query, input)` by construction. Asking `sourceFor` for
     // a second subject-less copy — which is what this did — paid for the parse and the `sql()`
     // twice per query id and left two descriptions of one read that agreed only by luck.
-    const projection = learnProjection();
     const records = liveRecords(live.shape.entity);
+    const relation = readRelation(live.shape.entity);
+    const cuts = new Map<string | null, number>();
     const built: SharedWindow = {
-      matcher: matcherFor(live, projection.read),
+      matcher: matcherFor(live),
+      gate: {
+        relation,
+        cutAt: (tenant) => cuts.get(tenant),
+      },
       // `assertMatchable` already refused a shape without one. The shape names the TABLE (what a
       // `ChangeEvent` carries); the client store keys records by ENTITY name, so the snapshot tells
       // it the record type, and every frame carries the key the entity's projection renders.
       rowEntity: records.type,
       rowKey: records.key,
-      read: async () => {
-        const rows = rowsOf(name, await live.execute());
-        projection.teach(rows);
-        return rows;
+      read: async (tenant) => {
+        const rows = await live.execute();
+        cuts.delete(tenant);
+        if (live.limit !== null && rows.length >= live.limit) cuts.set(tenant, live.limit);
+        evictOldest(cuts, maxWindows);
+        return rowsOf(name, rows);
       },
     };
     windows.set(qid, built);
@@ -204,18 +201,30 @@ export function liveQueryDefinition(
     return built;
   };
 
+  // The rows of one window are judged in a run, so the last answer is nearly always the next one: a
+  // window is keyed by a hash of its input, and this is asked per subscriber per row.
+  const parse = lastOne(async (input) => (await parsedOf(queryHash(name, input), input)).value);
+  const window = lastOne(async (input) => (await resolve(input)).gate);
+  const visible = talliedRowGate<object>(target.policy, {
+    query: name,
+    ctx: options.ctx,
+    parse,
+    window,
+  });
+
   return {
     name,
     // The dependency set is only known once an input has produced a shape, so the registry reads
     // it off the resolved matcher. This is the value for a definition asked before `prepare` ran,
     // and it matches nothing rather than guessing an entity.
     entities: [],
+    commits: commitReader,
     queryId,
     prepare: async (input) => {
       const { matcher, rowEntity, rowKey } = await resolve(input);
       return { matcher, rowEntity, rowKey };
     },
-    snapshot: async ({ input, tenant, traceparent, phase }): Promise<SnapshotResult> => {
+    snapshot: async ({ input, tenant, traceparent, phase, signal }): Promise<SnapshotResult> => {
       const window = await resolve(input);
       // The position is taken BEFORE the rows: the rows are then at least that new, so the claim
       // is true. Taken after, a commit landing mid-read was claimed and missing — and every change
@@ -227,8 +236,8 @@ export function liveQueryDefinition(
       // In a span joined to the subscriber's trace: the snapshot a subscribe asked for is its
       // child, a re-run a change forced links to it (`traceLiveRead`). Inside the tenant's child
       // context, so the span is the read's and nothing else's.
-      const rows = await readFor(options.ctx, tenant, () =>
-        traceLiveRead(name, phase ?? 'snapshot', traceparent, () => window.read()),
+      const rows = await readFor(options.ctx, { tenant, signal }, () =>
+        traceLiveRead(name, phase ?? 'snapshot', traceparent, () => window.read(tenant)),
       );
       return { rows, lsn };
     },
@@ -240,23 +249,49 @@ export function liveQueryDefinition(
     // The two per-subscriber gates, both through the package's one authz seam. Neither result is
     // memoised anywhere: `authorize` runs on every subscribe, `visible` on every row of every
     // delivery, and there is no key here an actor could share with another actor.
-    authorize: authorizeWithPolicy(target.policy, { query: name, ctx: options.ctx }),
+    authorize: authorizeWithPolicy(target.policy, {
+      query: name,
+      ctx: options.ctx,
+      parse,
+      window,
+    }),
     // The read's own `rateLimit:` bucket, per subscriber — the one HTTP and MCP spend. A socket
     // with no actor is the anonymous reader, keyed by its address as an unauthenticated HTTP read is.
     spend: ({ actor, clientAddress, nowMs }) =>
       spendQueryLimit(target, { actor: actor ?? anonymousActor(), clientAddress, nowMs }),
-    visible: visibleWithPolicy(target.policy, { query: name, ctx: options.ctx }),
+    visible: (args) => visible({ ...args, row: asRead.get(args.row) ?? args.row }),
+  };
+}
+
+/** One input, parsed: what its rule reads, and the id its window is kept under. */
+interface ParsedInput {
+  readonly value: unknown;
+  readonly id: string;
+}
+
+/** `ask`, and its last answer again for as long as the same input is asked about. */
+function lastOne<T>(ask: (input: JsonValue) => Promise<T>): (input: JsonValue) => T | Promise<T> {
+  let last: { readonly input: JsonValue; readonly answer: T } | undefined;
+  return (input) => {
+    if (last !== undefined && last.input === input) return last.answer;
+    return ask(input).then((answer) => {
+      last = { input, answer };
+      return answer;
+    });
   };
 }
 
 /** Insertion-ordered, so the oldest compiled input is the one that goes. */
-function evictOldest(windows: Map<string, unknown>, max: number): void {
+function evictOldest(windows: Map<string | null, unknown>, max: number): void {
   while (windows.size > max) {
     const oldest = windows.keys().next();
     if (oldest.done === true) return;
     windows.delete(oldest.value);
   }
 }
+
+/** The row a read returned, of one whose `id` had to become text: the rule is asked about that one. */
+const asRead = new WeakMap<LiveRow, object>();
 
 /**
  * Rows crossing the wire are addressed by a TEXT `id` — patches, cursors and the local store all
@@ -268,16 +303,17 @@ function rowsOf(query: string, rows: readonly object[]): readonly LiveRow[] {
   const out: LiveRow[] = [];
   for (const row of rows) {
     const id: unknown = (row as { id?: unknown }).id;
-    const candidate =
+    const named =
       typeof id === 'number' && Number.isSafeInteger(id) ? { ...row, id: String(id) } : row;
-    if (!isRow(candidate)) {
+    if (!isRow(named)) {
       throw new LiveRowUnidentifiedError({
         query,
         keys: Object.keys(row),
         ...(id === undefined || id === null ? {} : { idType: typeof id }),
       });
     }
-    out.push(candidate);
+    if (named !== row) asRead.set(named, row);
+    out.push(named);
   }
   return out;
 }
