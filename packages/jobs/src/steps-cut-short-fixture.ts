@@ -17,6 +17,8 @@ import {
 } from './steps-in-flight-rig-fixture';
 
 const MONTH = 30 * 24 * HOUR;
+/** The event the waiting runs here wait for. */
+const PAID = 'paid';
 
 /** `bus`: one that wakes its waiters in the driver's own rows, where the store has such a bus. */
 export function stepsCutShort(
@@ -268,7 +270,7 @@ export function stepsCutShort(
       const run = await flow(
         async ({ step }, effects) => {
           const wait = { schema: t.object({ by: t.string }), timeout: '1h' } as const;
-          effects.push((await step.waitForEvent('payment', 'paid', wait))?.by ?? 'timed out');
+          effects.push((await step.waitForEvent('payment', PAID, wait))?.by ?? 'timed out');
         },
         {},
         events,
@@ -277,7 +279,7 @@ export function stepsCutShort(
       run.driver.nack = async (id, options) => {
         run.driver.nack = nack;
         // The row is running still: the publish itself wakes nobody.
-        await events.publish('paid', { by: 'ann' });
+        await events.publish(PAID, { by: 'ann' });
         return nack.call(run.driver, id, options);
       };
       const { outcome, resumeAt = 0 } = await (await run.attempt()).done;
