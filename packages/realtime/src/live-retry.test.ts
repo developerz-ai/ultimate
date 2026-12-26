@@ -10,7 +10,7 @@ import type { LiveQueryDefinition } from './live-contract';
 import { LiveQueryRegistry } from './live-query';
 import { OwedWindows } from './live-retry';
 import { type QueryEntry, REREAD_DEADLINE_MS } from './query-window';
-import { GIVEN_UP_WIDTH, QUERY_READ_WIDTH } from './read-places';
+import { GIVEN_UP_WIDTH, LOST_READ_MS, QUERY_READ_WIDTH } from './read-places';
 import { SyncSocket, type WsLike } from './socket';
 import { decode, type Frame } from './sync-protocol';
 import type { Scheduler } from './thundering-herd';
@@ -168,7 +168,7 @@ describe('a window whose read failed', () => {
     expect(page.level()).toBe(true);
   });
 
-  test('is not read again without end while no read of it ever answers', async () => {
+  test('while no read of it ever answers, it is read a few times a minute and no more', async () => {
     const { registry, time } = node('orders');
     const page = await open(registry, 'orders');
     let answer = (): void => undefined;
@@ -178,9 +178,14 @@ describe('a window whose read failed', () => {
       });
     void registry.deliver(written('b')).catch(() => undefined);
     reads = 0;
-    await time.pass(30 * 60_000);
     // Those a query may have out, and those given up beside them: each is a connection until it is over.
-    expect(reads).toBe(QUERY_READ_WIDTH + GIVEN_UP_WIDTH);
+    const few = QUERY_READ_WIDTH + GIVEN_UP_WIDTH;
+    await time.pass(LOST_READ_MS);
+    expect(reads).toBe(few);
+    // One that never ends is let go of after a while, so the query is asked again: seldom, not never.
+    await time.pass(29 * LOST_READ_MS);
+    expect(reads).toBeGreaterThan(2 * few);
+    expect(reads).toBeLessThanOrEqual(30 * few);
     // One is over at last, and what the page is owed is read.
     reading = {};
     answer();

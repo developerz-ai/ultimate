@@ -140,7 +140,7 @@ describe('unit · frozen-clock-limit · what is right', () => {
     const limit = 'expect(Date.now() - started).toBeLessThan(5);';
     for (const inner of ['{ const started = 0; }', 'run(() => { let started; started = 0; });']) {
       expect(found(`${inner}\n${limit}`)).toEqual(LIMIT);
-      expect(found(inner.replace('}', `${limit} }`))).toEqual([]);
+      expect(found(inner.replaceAll('}', `${limit} }`))).toEqual([]);
     }
     // Bound in a block that has ended: another one of that name is not it.
     expect(found(`{ const started = Date.now(); }\n${limit}`, '')).toEqual([]);

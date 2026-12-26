@@ -63,7 +63,7 @@ const MISSING_KEY =
 
 /** The end of a text that opens a call which looks a key up: the callees `x i18n check` reads. */
 const LOOKUP = new RegExp(
-  `(?:^|[^\\w$])(?:${APP_KEY_SHAPES.callees.map((one) => one.replace(/[$.]/g, '\\$&')).join('|')})\\(\\s*$`,
+  `(?:^|[^\\w$])(?:${APP_KEY_SHAPES.callees.map((one) => RegExp.escape(one)).join('|')})\\(\\s*$`,
 );
 
 /**

@@ -25,6 +25,12 @@ export const QUERY_READ_WIDTH = 4;
  */
 export const GIVEN_UP_WIDTH = 2;
 
+/**
+ * How long a read given up is counted when it never ends: well past the 16 s in which the database
+ * client settles its own, so only one that awaits something without a deadline is ever forgotten.
+ */
+export const LOST_READ_MS = 60_000;
+
 /** Past this a read is slow, and holds a place of its own query alone. */
 const SLOW_READ_MS = 1_000;
 
@@ -39,24 +45,34 @@ interface QueryPlaces {
   readonly kept: Set<() => void>;
 }
 
-/** Until `reading` settled, or was given up while few enough of its query's are. */
+/**
+ * Until `reading` settled, or was given up while few enough of its query's are. One given up counts
+ * as over after `LOST_READ_MS`, settled or not.
+ */
 function overOrGivenUp(
   mine: QueryPlaces,
   reading: Promise<unknown>,
   signal: AbortSignal,
+  schedule: Scheduler,
 ): Promise<void> {
   return new Promise((resolve) => {
     let placeless = false;
+    let ended = false;
+    let forget = (): void => undefined;
     const letGo = (): void => {
       placeless = true;
       mine.givenUp += 1;
       resolve();
     };
     const giveUp = (): void => {
+      forget = schedule(over, LOST_READ_MS);
       if (mine.givenUp < GIVEN_UP_WIDTH) letGo();
       else mine.kept.add(letGo);
     };
     const over = (): void => {
+      if (ended) return;
+      ended = true;
+      forget();
       signal.removeEventListener('abort', giveUp);
       mine.kept.delete(letGo);
       resolve();
@@ -89,7 +105,7 @@ export class ReadPlaces {
   /**
    * `read` in a place of its query's, and in one of the node's unless a subscriber asked: that one is
    * charged for its read, and waits for nobody else's change. `signal` leaves the line, and gives a read
-   * up that runs: it keeps its place then until it is over, but for `GIVEN_UP_WIDTH` of them.
+   * up that runs: it keeps its place then until it is over, but for `GIVEN_UP_WIDTH` of them, or a minute.
    */
   async run<T>(
     query: object,
@@ -111,7 +127,7 @@ export class ReadPlaces {
               return first;
             }, signal);
       begun.resolve({ reading });
-      await overOrGivenUp(mine, reading, signal);
+      await overOrGivenUp(mine, reading, signal, this.#schedule);
     }, signal);
     placed.catch(begun.reject);
     const { reading } = await begun.promise;

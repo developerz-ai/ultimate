@@ -122,6 +122,42 @@ describe('the places of a node', () => {
     expect(begun).toBe(QUERY_READ_WIDTH + GIVEN_UP_WIDTH + 20);
   });
 
+  // Counted for as long as the process lives, a handful of them, days apart, were the end of the query.
+  test('reads that never end cost their query a while, never the query', async () => {
+    const time = timers();
+    const places = new ReadPlaces(time.schedule);
+    const query = {};
+    const lost = QUERY_READ_WIDTH + GIVEN_UP_WIDTH;
+    const ends: (() => void)[] = [];
+    for (let at = 0; at < lost; at += 1) {
+      const given = new AbortController();
+      void places.run(query, 'snapshot', given.signal, () => {
+        return new Promise<void>((resolve) => ends.push(resolve));
+      });
+      await turns(1);
+      given.abort(new RangeError('late'));
+      await turns(1);
+    }
+    expect(ends).toHaveLength(lost);
+    let read = 0;
+    const next = (): Promise<number> =>
+      places.run(query, 'snapshot', signal, async () => {
+        read += 1;
+        return read;
+      });
+    const waiting = next();
+    await turns(1);
+    expect(read).toBe(0);
+    time.fire();
+    expect(await waiting).toBe(1);
+    // One that ends after all is over already, and is not taken off a second time.
+    for (const end of ends) end();
+    await turns(1);
+    for (let at = 0; at < QUERY_READ_WIDTH * 2; at += 1) await next();
+    expect(read).toBe(1 + QUERY_READ_WIDTH * 2);
+    expect(time.armed()).toBe(0);
+  });
+
   test('one given up while it waits leaves the line, and never runs', async () => {
     const places = new ReadPlaces(timers().schedule);
     const query = {};

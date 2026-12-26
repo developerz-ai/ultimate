@@ -882,7 +882,7 @@ made it — a key already queued collapses as always, and nothing queued is ever
   settles it. A node starts `REREAD_WIDTH` (8) reads at a time: one that takes over a second gives its place
   back and runs on, so more may be out. A query has `QUERY_READ_WIDTH` (4) out, slow ones included. A read
   given up at its deadline is cancelled (`SnapshotArgs.signal`) and keeps its place until it is over, but
-  for two of them (`read-places.ts`). Each node reads its own windows. Everyone gets a snapshot only from a truncate, an oversized change, a stale window, or more patches
+  for two of them; one that never ends is counted for a minute (`read-places.ts`). Each node reads its own windows. Everyone gets a snapshot only from a truncate, an oversized change, a stale window, or more patches
   than a frame holds. A projection handed to `matcherFor` is the caller's word that its read returns
   those columns as they are stored, in every row; `query({ live: true })` hands none
   (`live-read-truth.test.ts`, `live-reread.test.ts`, `window-diff.test.ts`).
