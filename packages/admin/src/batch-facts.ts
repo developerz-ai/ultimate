@@ -6,6 +6,7 @@ import type { ActorFactMap } from '@ultimat3/core';
 import { logger, renderFixLiteral, UltimateError, withheldFacts } from '@ultimat3/core';
 import { decideAction } from './action-gate';
 import { unnamedFacts } from './actor';
+import { whoActed } from './audit-seam';
 import { type AdminActor, type AdminAuthz, type AdminDecision, adminDenied } from './authz';
 import { type BatchEnqueue, type BatchRow, MAX_BATCH_ROWS } from './batch';
 import { rowWhere } from './list-scope';
@@ -136,7 +137,7 @@ export function refuseFactReads(
   if (unnamed !== undefined) throw new AdminBatchFactError(action.name, unnamed);
   if (names.length === 0) return;
   const named = new NamedFacts(action.name, names).refuse();
-  const actor: AdminActor = { ...ctx.actor, facts: named.facts };
+  const actor: AdminActor = { ...whoActed(ctx.actor), facts: named.facts };
   try {
     rowWhere(resource, actor);
     decideAction(action, actor, ctx.authz, { entity: resource.name });

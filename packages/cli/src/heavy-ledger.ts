@@ -71,6 +71,8 @@ export interface ReserveInput {
   readonly maxWaitMs?: number;
   /** The CPU reading the head is judged by (`heavy-pressure.ts`); absent, CPU never holds it. */
   readonly cpu?: () => CpuReading;
+  /** The short line has a share of its own beside `capacityMb`; without it, its holds count here. */
+  readonly besideShort?: boolean;
   /** The short line's: its own queue, and its own reading of what the holds take from it. */
   readonly short?: {
     /** Written into the hold: how the run inside it is started in the main line instead. */
@@ -98,7 +100,10 @@ const takenInMain = (all: readonly LedgerEntry[]): Taken => {
   return { usedMb: sumMb(holds), holds };
 };
 
-/** For a run bigger than the main share: it starts when nothing else runs, short runs included. */
+/**
+ * Where no share is set aside for short runs: with one line, beside another invocation's that has two.
+ * And for a run bigger than the main share, which starts when nothing else runs.
+ */
 const takenInBoth = (all: readonly LedgerEntry[]): Taken => ({ usedMb: sumMb(all), holds: all });
 
 /** Past `maxWaitMs`, for a gate that another line's check has: until then nothing was asked. */
@@ -165,7 +170,8 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
     ...(input.short === undefined ? {} : { again: input.short.again }),
   };
   const line: LedgerLine = input.short === undefined ? 'main' : 'short';
-  const takenIn = input.short?.taken ?? (baseMb + unitMb > capacityMb ? takenInBoth : takenInMain);
+  const shared = input.besideShort === true && baseMb + unitMb <= capacityMb;
+  const takenIn = input.short?.taken ?? (shared ? takenInMain : takenInBoth);
   const unreadableMb = input.short?.unreadableMb ?? capacityMb;
   const taken = (sweep: boolean): Taken =>
     takenIn(

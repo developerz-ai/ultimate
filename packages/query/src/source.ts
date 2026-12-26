@@ -6,7 +6,7 @@
  */
 
 import type { Ctx } from '@ultimat3/core';
-import { runWithContext } from '@ultimat3/core';
+import { runWithContext, withChildContext } from '@ultimat3/core';
 import type { ScopedNode } from '@ultimat3/entity';
 import { compareByKind } from '@ultimat3/entity';
 import type { ScopeNode } from '@ultimat3/policy';
@@ -86,11 +86,17 @@ export type RowProvider<TRow> =
  * rows at `execute()` (a tenant-scoped repository call, which derives its tenant from
  * `tryUseContext()`), after the build's frame returned. Every method runs under `ctx`, so a source
  * of the app's own that reads `useContext()` in `seek` or `total` does too, and what those two
- * return is bound the same way.
+ * return is bound the same way. `actor` is who was admitted: a request's context is one object that
+ * can be given another.
  */
-export function executingAs<TRow>(ctx: Ctx, source: SqlSource<TRow>): SqlSource<TRow> {
+export function executingAs<TRow>(
+  ctx: Ctx,
+  source: SqlSource<TRow>,
+  actor = ctx.actor,
+): SqlSource<TRow> {
   const { total, seek } = source;
-  const as = <T>(run: () => T): T => runWithContext(ctx, run);
+  const as = <T>(run: () => T): T =>
+    runWithContext(ctx, ctx.actor === actor ? run : () => withChildContext({ actor }, run));
   return {
     toSQL: () => as(() => source.toSQL()),
     shape: () => as(() => source.shape()),
@@ -102,6 +108,7 @@ export function executingAs<TRow>(ctx: Ctx, source: SqlSource<TRow>): SqlSource<
             executingAs(
               ctx,
               as(() => total.call(source)),
+              actor,
             ),
         }),
     ...(seek === undefined
@@ -111,6 +118,7 @@ export function executingAs<TRow>(ctx: Ctx, source: SqlSource<TRow>): SqlSource<
             executingAs(
               ctx,
               as(() => seek.call(source, after, limit)),
+              actor,
             ),
         }),
   };

@@ -208,6 +208,7 @@ export function reservationFor(
   return {
     ...common,
     capacityMb,
+    besideShort: short !== undefined,
     unitMb,
     ...(request.baseMb === undefined ? {} : { baseMb: request.baseMb }),
     units: request.units ?? 1,

@@ -124,6 +124,13 @@ describe('a handed-out source executes as the actor it was built for', () => {
     expect(await runWithContext(as('u2'), () => read(source))).toEqual(['u1@u1@org-a']);
   });
 
+  test('it stays that one’s when the context it was built in names another by then', async () => {
+    const ctx = Object.assign({}, ctxOf({ actor: caller }));
+    const source = await sourceFor(target(), { noop: true }, { ctx });
+    Object.assign(ctx, { actor: userActor({ id: 'u2', orgId: 'org-b' }) });
+    expect(await read(source)).toEqual(['2@u1@org-a', '3@u1@org-a', '1@u1@org-a']);
+  });
+
   test('a window built for nobody is read for whoever runs it', async () => {
     const live = await target()
       .named('window')

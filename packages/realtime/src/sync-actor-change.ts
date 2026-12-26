@@ -18,6 +18,8 @@ export interface ActorChangeDeps {
   readonly registry: LiveQueryRegistry;
   readonly channelSids: ChannelSids;
   readonly presence: PresenceRegistry | undefined;
+  /** A live subscription of this socket waits for a question that failed: ask at the next pass. */
+  readonly askAgain: (socketId: string) => void;
 }
 
 /** The `onActor` a grant sweep calls once per socket whose grant was refreshed. */
@@ -52,5 +54,10 @@ export function actorChangeHandler(
         detach(deps.presence.leave(name, socket.id), 'presence.leave', name);
     }
     await deps.registry.reauthorize(socket, decided);
+    const waits = [...socket.queries.keys()].some((sid) => {
+      const held = deps.registry.subscription(socketId, sid);
+      return held !== undefined && held.admitted !== socket.actor;
+    });
+    if (waits) deps.askAgain(socketId);
   };
 }

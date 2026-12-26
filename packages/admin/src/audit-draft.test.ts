@@ -13,6 +13,7 @@ import { type AdminApp, defineAdmin } from './admin';
 import { type AuditDraft, type AuditLog, auditEntry, memoryAuditLog } from './audit';
 import { withoutFacts } from './audit-seam';
 import { type AdminActor, staticAuthz } from './authz';
+import { refuseFactReads } from './batch-facts';
 import { ADMIN_BATCH_ENTRY_LOST } from './batch-job';
 import { callAdminTool } from './mcp-dispatch';
 
@@ -197,22 +198,23 @@ describe('unit · a chunk whose audit entry cannot be written', () => {
 });
 
 // A spread copies what an object holds itself; a class answers from its prototype.
-test('unit · admin · an operator that is a class with getters is still named in the log', async () => {
-  class Operator implements AdminActor {
-    readonly #row = { id: 'op-1', org: 'org-1' };
-    get id() {
-      return this.#row.id;
-    }
-    get orgId() {
-      return this.#row.org;
-    }
-    get roles() {
-      return ['admin'];
-    }
-    get facts(): ActorFactMap {
-      return expect.unreachable('a fact was read for the log');
-    }
+class Operator implements AdminActor {
+  readonly #row = { id: 'op-1', org: 'org-1' };
+  get id() {
+    return this.#row.id;
   }
+  get orgId() {
+    return this.#row.org;
+  }
+  get roles() {
+    return ['admin'];
+  }
+  get facts(): ActorFactMap {
+    return expect.unreachable('a fact was read for the log');
+  }
+}
+
+test('unit · admin · an operator that is a class with getters is still named in the log', async () => {
   const log = withoutFacts(whole());
   await log.append({ ...draftBy(new Operator()) });
   expect(stored[0]?.actor).toEqual({ id: 'op-1', orgId: 'org-1', roles: ['admin'] });
@@ -220,6 +222,38 @@ test('unit · admin · an operator that is a class with getters is still named i
   const plain = { id: 'op-2', badge: 7, facts: { plan: 'pro' } };
   await log.append(draftBy(plain as unknown as AdminActor));
   expect(stored[1]?.actor).toEqual({ id: 'op-2', badge: 7 });
+});
+
+test('unit · admin · a row scope is asked about that operator whole before a batch is queued', () => {
+  class OnPlan extends Operator {
+    override get facts(): ActorFactMap {
+      return { plan: 'pro' } as unknown as ActorFactMap;
+    }
+  }
+  const seen: AdminActor[] = [];
+  const app = defineAdmin({
+    basePath: '/draft-rows',
+    entities: [draft_docs],
+    db,
+    resources: {
+      admin_draft_docs: {
+        rows: (actor) => {
+          seen.push(actor);
+          return [{ field: 'title', op: 'eq', value: actor.id }];
+        },
+      },
+    },
+    auth: { authz: staticAuthz(PERMS) },
+  });
+  const resource = app.resource('admin_draft_docs');
+  const action = {
+    name: 'draft.touch',
+    permission: 'admin_draft_docs:write',
+    handle: async () => {},
+  };
+  const ctx = { ...app.ctx({ actor: { id: 'x' }, requestId: 'r' }), actor: new OnPlan() };
+  refuseFactReads({ action, resource, ctx }, ['plan']);
+  expect(seen.map(({ id, orgId }) => [id, orgId])).toEqual([['op-1', 'org-1']]);
 });
 
 function draftBy(actor: AdminActor): AuditDraft {

@@ -229,7 +229,8 @@ An offline-first app can take 21.0.0's mode back, explicitly: `pwa.offline.perso
 'last-member'` routes a personal page by its render mode again and keeps the most recent member's
 own copy in a per-principal partition that only the offline path reads (never answered online,
 never precached — one declaring `offline: 'precache'` lands in the partition too, `As of 2026-10-02`;
-it got a `precache` rule and was never kept). Declare it only with a sign-out that clears it — `clear-pages` below, or
+it got a `precache` rule and was never kept). The first answer for another member removes the pages
+kept for the one before, whether or not its own copy succeeds. Declare it only with a sign-out that clears it — `clear-pages` below, or
 `signOutHeaders()`' `Clear-Site-Data`. `examples/dummy` does, for its offline feed.
 
 | Message | Sent by | Worker does |

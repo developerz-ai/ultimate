@@ -3,13 +3,13 @@
 -- Editing an applied migration changes its checksum: X_MIGRATION_CONFLICT on the next apply.
 
 drop function if exists "ultimate_partitions"(text, text, text, integer, bigint, timestamptz);
-create or replace function "ultimate_partitions"(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamptz default now(), since timestamptz default null) returns jsonb language plpgsql set datestyle = 'ISO, YMD' set timezone = 'UTC' as $partitions$
+create or replace function "ultimate_partitions"(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamptz default now(), since timestamptz default null) returns jsonb language plpgsql set datestyle = 'ISO, YMD' set timezone = 'UTC' set row_security = 'off' set constraint_exclusion = 'on' as $partitions$
 declare
   home text := (pg_catalog.current_schemas(false))[2];
   pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
   registered jsonb := '{"quota_alerts":{"kind":"date","unit":"month","ahead":3,"keep_ms":34560000000}}'::jsonb -> parent;
   caller text := coalesce(nullif(current_setting('role'), 'none'), session_user::text);
-  parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean;
+  parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean; past boolean;
   step interval; head timestamp; low timestamp; high timestamp; cut timestamp;
   part text; part_oid oid; child record;
   created text[] := '{}'; dropped text[] := '{}'; expired jsonb := '[]'; opened jsonb := '[]';
@@ -136,6 +136,15 @@ begin
       if pending is not null then
         execute format('alter table %I.%I detach partition %I.%I', home, parent, home, child.name)
           || case when pending then ' finalize' else '' end;
+      else
+        execute format('select exists (select from %I.%I where %I >= %L)', home, child.name,
+          (select a.attname from pg_partitioned_table p join pg_attribute a on a.attrelid = p.partrelid and a.attnum = p.partattrs[0]
+            where p.partrelid = parent_oid), child.until) into past;
+        if past then
+          raise exception 'ultimate_partitions: % was marked to be dropped with its range up to %, and holds rows from then on, so it is kept. As its owner: %',
+            child.name, child.until, format('comment on table %I.%I is null', home, child.name)
+            using errcode = '55000', hint = 'it is then a table of its own, to attach again or to look at';
+        end if;
       end if;
       execute format('drop table %I.%I', home, child.name);
       dropped := dropped || child.name;

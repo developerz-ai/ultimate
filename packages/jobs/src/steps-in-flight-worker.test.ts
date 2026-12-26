@@ -91,6 +91,7 @@ async function serving(
     driver,
     id,
     next: (workerId = 'w2') => void serve(workerId),
+    stop: () => first.stop('retired'),
     row: async () => (await driver.introspect?.job(id)) ?? expect.unreachable('memory keeps rows'),
     step: async (name: string) => (await driver.steps.get(runId, name))?.status,
     parked: () =>
@@ -231,6 +232,35 @@ describe('a deploy on a run whose body does not stop by itself', () => {
     warn.mockRestore();
     expect([logins, settled, row.state, row.attempt]).toEqual([1, ['dead-lettered'], 'dead', 1]);
     expect(row.lastError).toContain('wrong password');
+  });
+
+  // A process announces one deadline for its drain. Were the hand-back moved forward after the cut-off, by a
+  // second signal or a budget cut short, the failure would go back uncounted.
+  test('a failure is counted though the process is told to stop again after the cut-off', async () => {
+    configureLifecycle({ deadlineMs: 20_000 });
+    let told = false;
+    const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const at = await serving(({ step }) =>
+      Promise.all([
+        step.run('ship', () => Promise.reject(new TypeError('carrier down'))),
+        step.run('report', (signal) => {
+          signal.addEventListener('abort', () => {
+            told = true;
+          });
+          return new Promise(() => undefined);
+        }),
+      ]),
+    );
+    await time.until(async () => (await at.step('ship')) === 'failed');
+    const stopping: Promise<unknown>[] = [drain('SIGTERM')];
+    await time.until(() => told, 25_000, 50);
+    configureLifecycle({ deadlineMs: 300 });
+    stopping.push(drain('SIGTERM'), at.stop());
+    await time.settles(Promise.all(stopping), 5_000, 10);
+    const row = await at.row();
+    warn.mockRestore();
+    expect([row.state, row.attempt]).toEqual(['ready', 1]);
+    expect(row.lastError).toContain('carrier down');
   });
 
   // The cut-off says how long the run has left: cut at once, the charge would be made again.

@@ -80,6 +80,15 @@ export function partitionsLeftOpen(table: string, open: unknown, sourceError?: u
   });
 }
 
+/** A detached table that was to be dropped, and has rows the range it was marked with cannot hold. */
+export const partitionUsedAgain = (table: string, name: string, end: string): DbError =>
+  new DbError({
+    code: 'X_MIGRATION_PARTITION_CHANGE',
+    cause: `"${name}" was marked to be dropped as a partition of "${table}" with its range up to ${end} UTC, and holds rows from then on: somebody attached it over another range since, so it is kept, detached`,
+    fix: `${psqlCommand(`comment on table ${identifier(name).text} is null`)}   # as its owner: no run takes it for its own then; attach it again to "${renderFixShellArg(table, '<the table>')}" for the range it is to have`,
+    meta: { table, partition: name },
+  });
+
 /** The function's own refusal of the same, to the table's owner: from a run, or from a migration. */
 export function partitionsOpenIn(error: unknown): DbError | undefined {
   if (!(error instanceof DbError)) return undefined;

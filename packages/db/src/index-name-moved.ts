@@ -53,7 +53,11 @@ export function freeMovedNames(
     .map(({ table }) => table)
     .concat((current.views ?? []).map((view) => view.name));
   const declared = [...names.values()].flatMap((held) => [...held.keys()]);
-  const taken = new Set([...recorded, ...declared, ...relations]);
+  // And the index of a constraint renames that, which has its name among its table's.
+  const constraints = current.tables.flatMap((table) =>
+    [...(table.checks ?? []), ...table.foreignKeys].map((each) => each.name),
+  );
+  const taken = new Set([...recorded, ...declared, ...relations, ...constraints]);
   const plan: Plan = { up: [], down: [] };
   const renamed = (table: string, index: IndexDescription): IndexDescription => {
     const own = names.get(table);

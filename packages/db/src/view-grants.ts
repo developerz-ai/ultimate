@@ -23,7 +23,7 @@ declare
   pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
   ${declare}
 begin
-  for held in select distinct on (c.relname) c.oid, c.relname::text as name, c.relowner as owner
+  for held in select distinct on (c.relname) c.oid, c.relname::text as name, c.relowner as owner, c.relkind as kind
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = any (homes) and c.relkind in ('v', 'm')
     and c.relname in (${namesOf(views)})
@@ -35,11 +35,11 @@ end $grants$;`;
 
 /**
  * Whose each view is, and every right on it and on its columns: whose, and whether it may be handed
- * on. A `grant` waits for no lock on a relation, so a
- * revoke that changes nothing comes first: one of another session then waits for this transaction and
- * fails, where it would have been given to a view that is dropped a moment later. A right that
- * somebody but the owner handed on ends the migration: only that role can give it again. As the
- * owner's it would stay when what it hangs on is revoked.
+ * on. A `grant` waits for no lock on a relation, so a revoke that changes nothing comes first: one
+ * of another session then waits for this transaction and fails, where it would have been given to a
+ * view that is dropped a moment later. A right that somebody but the owner handed on ends the
+ * migration: only that role can give it again. As the owner's it would stay when what it hangs on is
+ * revoked.
  */
 export const keepViewGrantsSql = (views: readonly string[]): string =>
   block(
@@ -67,9 +67,10 @@ const who = (grantee: string): string =>
 
 /**
  * The view as it is now, given back to its owner first: it reads with that role's rights, and a
- * migrator's would pass every policy. Then the same rights, and no other: what the schema's default privileges gave the
- * new one goes first, since a right taken from the old one by hand must not come back. A view that
- * was not there before keeps its defaults. A grant on a column the new one does not have ends the
+ * migrator's would pass every policy. A materialized one was filled with the migrator's, so it is
+ * filled again: a refresh runs as the owner. Then the same rights, and no other: what the schema's
+ * default privileges gave the new one goes first, since a right taken from the old one by hand must
+ * not come back. A view that was not there before keeps its defaults. A grant on a column the new one does not have ends the
  * migration: only a person knows whether another column took its place.
  */
 export const giveViewGrantsSql = (views: readonly string[]): string =>
@@ -83,6 +84,9 @@ export const giveViewGrantsSql = (views: readonly string[]): string =>
     continue when kept -> held.name is null;
     if held.owner::bigint <> (kept -> held.name ->> 'owner')::bigint then
       execute format('alter table %s owner to %I', held.oid::regclass, pg_get_userbyid((kept -> held.name ->> 'owner')::oid));
+      if held.kind = 'm' then
+        execute format('refresh materialized view %s', held.oid::regclass);
+      end if;
     end if;
     for given in select distinct ${who('a.grantee')}
       from pg_class c, aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a where c.oid = held.oid loop

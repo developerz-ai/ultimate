@@ -2,6 +2,9 @@
 // given to the view that is about to go. Skips unless `TEST_DATABASE_URL`.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import type { EntityDescriptionLike } from './entity-shape';
+import { generateMigration } from './generate';
+import type { SchemaDescription } from './introspect';
 import {
   openPartitionDatabase,
   type PartitionDatabase,
@@ -9,6 +12,7 @@ import {
 } from './partition-live-fixture';
 import { run } from './partition-security-fixture';
 import { raw } from './sql';
+import { statementsOf } from './statement-split';
 import { giveViewGrantsSql, keepViewGrantsSql } from './view-grants';
 
 const url = Bun.env['TEST_DATABASE_URL'];
@@ -75,6 +79,69 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
       await run(superuser, `drop ${kind} rebuilt`);
     },
   );
+
+  test('a materialized view of an owner that a policy binds holds that owner`s rows, and so does one over it', async () => {
+    const { serving, tool } = database;
+    const superuser = database.as();
+    const entity = (over: Partial<EntityDescriptionLike>): EntityDescriptionLike => ({
+      name: 'sales',
+      table: 'sales',
+      primaryKey: ['id'],
+      columns: ['id', 'org'].map((name) => ({
+        property: name,
+        column: name,
+        kind: 'text',
+        notNull: true,
+        primaryKey: name === 'id',
+        unique: false,
+        hasDefault: false,
+        check: null,
+        references: null,
+      })),
+      indexes: [],
+      ...over,
+    });
+    const views = (more: string): readonly EntityDescriptionLike[] => [
+      entity({}),
+      entity({
+        name: 'orgs',
+        table: 'orgs',
+        view: { sql: `select org as id, org from sales${more}`, materialized: true },
+      }),
+      entity({
+        name: 'above',
+        table: 'above',
+        view: { sql: `select id, org from orgs${more}`, materialized: true },
+      }),
+    ];
+    const step = (more: string, current?: SchemaDescription) =>
+      generateMigration({ entities: views(more), current, name: 'views' });
+    const first = step('');
+    const second = step(' where true', first.snapshot);
+    const held = (): Promise<readonly unknown[]> =>
+      database
+        .as(serving)
+        .query(raw('select org, (select string_agg(org, $$ $$) from above) as above from orgs'));
+    await run(superuser, ...statementsOf(first.up));
+    await run(
+      superuser,
+      `insert into sales values ('1', 'a'), ('2', 'b')`,
+      `alter table sales enable row level security`,
+      `create policy own on sales using (org = 'a')`,
+      `grant select on sales to ${tool}`,
+      `alter table orgs owner to ${tool}`,
+      `grant select on orgs, above to ${serving}`,
+      'refresh materialized view orgs',
+      'refresh materialized view above',
+    );
+    const own = [{ org: 'a', above: 'a' }];
+    expect(await held()).toEqual(own);
+    await run(superuser, 'begin', ...statementsOf(second.up), 'commit');
+    expect(await held()).toEqual(own);
+    await run(superuser, 'begin', ...statementsOf(second.down), 'commit');
+    expect(await held()).toEqual(own);
+    await run(superuser, 'drop materialized view above, orgs', 'drop table sales');
+  });
 
   // Given again it would be the migrator's grant, and outlive a revoke from the one who handed it on.
   test.each(['select', 'select (one)'])(

@@ -117,7 +117,8 @@ export interface ViewPlan {
  * in declaration order: a view reading another view is declared after it, and one left standing over
  * a rebuilt one is what `X_MIGRATION_VIEW_DEPENDS` looks like at deploy. A materialized view comes
  * back populated, so a rebuild costs one refresh, and nothing at all when nothing moved. What was
- * granted on one is read before the first drop and given again after the last create, both ways.
+ * granted on one is read before the first drop and given again after its create, both ways, and before
+ * the next one's: a materialized view over it is filled from what it holds by then.
  */
 export function viewPlan(
   views: readonly EntityDescriptionLike[],
@@ -134,25 +135,19 @@ export function viewPlan(
   const again = back.map((view) => view.name);
   if (again.length > 0) {
     before.up.push(keepViewGrantsSql(again));
-    before.down.push(giveViewGrantsSql(again));
   }
+  const created = (view: ViewDescription, otherwise: readonly string[]): readonly string[] => [
+    ...view.create,
+    ...(again.includes(view.name) ? [giveViewGrantsSql([view.name])] : otherwise),
+  ];
   for (const view of [...old].reverse()) before.up.push(drop(view));
   // `down` is reversed whole by the caller, so it is written backwards here: what comes out is
   // every recorded view recreated in its own order, after every table is back.
-  before.down.push(
-    ...old
-      .flatMap((view) =>
-        again.includes(view.name) ? view.create : [...view.create, grantsLost(view)],
-      )
-      .reverse(),
-  );
+  before.down.push(...old.flatMap((view) => created(view, [grantsLost(view)])).reverse());
   for (const view of wanted.filter((each) => touched.has(each.name))) {
-    after.up.push(...view.create);
+    after.up.push(...created(view, []));
     after.down.push(drop(view));
   }
-  if (again.length > 0) {
-    after.up.push(giveViewGrantsSql(again));
-    after.down.push(keepViewGrantsSql(again));
-  }
+  if (again.length > 0) after.down.push(keepViewGrantsSql(again));
   return { before, after };
 }

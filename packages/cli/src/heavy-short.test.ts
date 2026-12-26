@@ -31,6 +31,7 @@ import {
   SHORT_PLACE_MB,
   SHORT_PLACES,
 } from './heavy-short';
+import { runnableFix } from './output-findings';
 
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';
@@ -120,6 +121,21 @@ describe('the slice', () => {
     const again = mainLineCommand([], ['printf', '%s', hostile]).replace('x heavy run -- ', '');
     const read = Bun.spawnSync(['sh', '-c', again], { timeout: 10_000 });
     expect(read.stdout.toString()).toBe(hostile);
+  });
+
+  test('and so is one whose words end in line breaks, which `$(…)` alone would drop', () => {
+    for (const word of ['value\n', 'a\nb\n\n', '\n', "it's 100%\n"]) {
+      const line = mainLineCommand(['--label', word], ['printf', '%s|', word, 'end']);
+      expect(line).not.toContain('\n');
+      // As its reader has it: the runner in the place of `x`, wherever in the line that stands.
+      const typed = runnableFix(line, 'printf "%s|"');
+      for (const shell of ['sh', 'bash']) {
+        const pasted = Bun.spawnSync([shell, '-c', typed], { timeout: 10_000 });
+        expect(pasted.stdout.toString(), shell).toBe(
+          `${['heavy', 'run', '--label', word, '--', 'printf', '%s|', word, 'end'].join('|')}|`,
+        );
+      }
+    }
   });
 });
 
@@ -261,6 +277,27 @@ describe.skipIf(NO_FLOCK)('the two lines', () => {
     const { holds } = readLedger(dir, await lock());
     expect(holds.map((one) => [one.label, one.mb])).toEqual([['check', 3000]]);
     await short.leave();
+  });
+
+  // Its capacity is said by its environment, or by a cgroup of its own: another one's short runs are
+  // on the same ledger, and no share of what it gives out is theirs.
+  test('an invocation that has one line counts the short runs of one that has two', async () => {
+    const { dir, env } = ledger();
+    const small = { ...env, ULTIMATE_HEAVY_MEMORY: '8000m' };
+    const short = join_(env, 'check', SHORT_LINE_MB, SHORT);
+    await short.started;
+    await expect(join_(small, 'all of it', 8000, { maxWaitMs: 0 }).started).rejects.toMatchObject({
+      code: 'X_HEAVY_WAIT_EXPIRED',
+      cause: expect.stringContaining('held by check'),
+    });
+    const beside = join_(small, 'beside', 8000 - SHORT_LINE_MB, { maxWaitMs: 0 });
+    await beside.started;
+    const head = join_(small, 'one more', 1);
+    await waiting(dir, 1);
+    expect(head.seen.started).toBe(false);
+    await short.leave();
+    await head.started;
+    await Promise.all([beside.leave(), head.leave()]);
   });
 
   test('a short run whose process dies before its command starts leaves its place', async () => {

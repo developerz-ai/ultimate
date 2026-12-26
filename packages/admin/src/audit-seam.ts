@@ -5,7 +5,7 @@
 import type { AuditLog } from './audit';
 import type { AdminActor } from './authz';
 
-/** Every declared field of an operator but the facts: a new one is a type error until it is here. */
+/** Every declared field of an operator but their facts: a new one is a type error until it is here. */
 const LOGGED: Readonly<Record<Exclude<keyof AdminActor, 'facts'>, true>> = {
   id: true,
   kind: true,
@@ -19,10 +19,10 @@ const LOGGED: Readonly<Record<Exclude<keyof AdminActor, 'facts'>, true>> = {
 };
 
 /**
- * Who acted, copied: what the object holds itself, and each declared field by its name. A copy of
+ * Who acted, copied without their facts: what the object holds itself, and each declared field by its name. A copy of
  * its own keys alone names nobody where an app's operator is a class that answers with getters.
  */
-function whoActed(actor: AdminActor): AdminActor {
+export function whoActed(actor: AdminActor): AdminActor {
   const names = new Set([...Object.keys(actor), ...Object.keys(LOGGED)]);
   names.delete('facts');
   const held = actor as unknown as Readonly<Record<string, unknown>>;

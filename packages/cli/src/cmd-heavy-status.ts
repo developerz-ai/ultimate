@@ -1,5 +1,5 @@
-// `x heavy status`: the machine, both lines of its ledger, who holds each reservation and how long the
-// oldest waiter of each line has stood there. A read that changes nothing, and never fails on a plan.
+// `x heavy status`: the machine, its ledger as a whole and by line, who holds each reservation and how
+// long the oldest waiter has stood there. A read that changes nothing, and never fails on a plan.
 
 // why: Bun exposes no load average, core count or total-memory primitive.
 import { availableParallelism, loadavg } from 'node:os';
@@ -60,10 +60,11 @@ async function planOrRefusal(
   }
 }
 
-interface LineReport {
+interface Report {
   readonly summary: string;
   readonly lines: readonly string[];
   readonly data: {
+    readonly capacityMb: number;
     readonly usedMb: number;
     readonly oldestWaitMs: number | null;
     readonly holds: JsonValue;
@@ -71,19 +72,17 @@ interface LineReport {
   };
 }
 
-/** One line of the ledger, for both renders. */
-async function lineReport(
-  view: LedgerView,
-  waiting: ReadonlySet<number>,
+type Row = { readonly hold: LedgerHold; readonly processes: HoldProcesses };
+
+/** The ledger, or one line of it, for both renders. `queue` is oldest first. */
+function reportOf(
+  rows: readonly Row[],
+  queue: readonly LedgerEntry[],
   capacityMb: number,
   cores: string,
-  ctx: CommandContext,
-): Promise<LineReport> {
+): Report {
   const now = Date.now();
-  const usedMb = view.holds.reduce((sum, entry) => sum + entry.mb, 0);
-  const rows = await Promise.all(
-    view.holds.map(async (hold) => ({ hold, processes: await holdProcesses(hold, waiting, ctx) })),
-  );
+  const usedMb = rows.reduce((sum, { hold }) => sum + hold.mb, 0);
   const entryJson = (entry: LedgerEntry): Record<string, JsonValue> => ({
     pid: entry.pid,
     mb: entry.mb,
@@ -91,12 +90,12 @@ async function lineReport(
     cwd: entry.cwd,
     ageMs: Math.max(0, now - entry.at),
   });
-  const [oldest] = view.queue;
+  const [oldest] = queue;
   const summary = msg('cli.heavy.status.summary', {
     used: usedMb,
     capacity: capacityMb,
-    holds: view.holds.length,
-    queued: view.queue.length,
+    holds: rows.length,
+    queued: queue.length,
     cores,
   });
   return {
@@ -111,11 +110,12 @@ async function lineReport(
           pids: pidsText(hold, processes),
         }),
       ),
-      ...view.queue.map((entry, at) =>
+      ...queue.map((entry, at) =>
         msg('cli.heavy.status.queued', { position: at + 1, entry: describeEntry(entry, now) }),
       ),
     ],
     data: {
+      capacityMb,
       usedMb,
       oldestWaitMs: oldest === undefined ? null : Math.max(0, now - oldest.at),
       holds: rows.map(({ hold, processes }) => ({
@@ -123,7 +123,7 @@ async function lineReport(
         wrapperAlive: processes.wrapperAlive,
         childPids: [...processes.childPids],
       })),
-      queue: view.queue.map(entryJson),
+      queue: queue.map(entryJson),
     },
   };
 }
@@ -151,25 +151,40 @@ export async function heavyStatus(ctx: CommandContext): Promise<CommandResult> {
   // override that does not parse is reported in its place: the holds and the queue still are.
   const isolate = (await readVerifyFloor(ctx.cwd))?.isolate === true;
   const plan = await planOrRefusal(ctx.env, suiteKey(ctx.cwd, 'unit', isolate));
-  const view = state.on ? readLedger(state.dir, state.tryLock) : NO_LINE;
+  const mainView = state.on ? readLedger(state.dir, state.tryLock) : NO_LINE;
+  // Read with one line too: an invocation with two may be at work on the same ledger.
+  const shortView = state.on ? readLedger(state.dir, state.tryLock, 'short') : NO_LINE;
+  const queue = [...mainView.queue, ...shortView.queue].sort((a, b) => a.at - b.at);
+  const waiting = new Set(queue.map((entry) => entry.pid));
+  const rowsOf = (view: LedgerView): Promise<readonly Row[]> =>
+    Promise.all(
+      view.holds.map(async (hold) => ({
+        hold,
+        processes: await holdProcesses(hold, waiting, ctx),
+      })),
+    );
+  const [mainRows, shortRows] = await Promise.all([rowsOf(mainView), rowsOf(shortView)]);
   const line = state.on ? state.short : undefined;
-  const shortView =
-    state.on && line !== undefined ? readLedger(state.dir, state.tryLock, 'short') : NO_LINE;
-  const waiting = new Set([...view.queue, ...shortView.queue].map((entry) => entry.pid));
-  const capacityMb = state.on ? state.capacityMb : 0;
-  const main = await lineReport(view, waiting, capacityMb, coreText, ctx);
-  const short =
+  const mainMb = state.on ? state.capacityMb : 0;
+  // What these figures have always been: all of the ledger, whichever line a run stands in.
+  const whole = reportOf(
+    [...mainRows, ...shortRows],
+    queue,
+    mainMb + (line?.capacityMb ?? 0),
+    coreText,
+  );
+  const lines =
     line === undefined
       ? undefined
       : {
-          capacityMb: line.capacityMb,
-          ...(await lineReport(shortView, waiting, line.capacityMb, coreText, ctx)),
+          main: reportOf(mainRows, mainView.queue, mainMb, coreText),
+          short: reportOf(shortRows, shortView.queue, line.capacityMb, coreText),
         };
   return {
     ok: true,
     command: 'heavy',
     summary: state.on
-      ? main.summary
+      ? whole.summary
       : msg('cli.heavy.status.off', { reason: state.detail ?? state.off, cores: coreText }),
     lines: [
       msg('cli.heavy.status.machine', {
@@ -188,15 +203,17 @@ export async function heavyStatus(ctx: CommandContext): Promise<CommandResult> {
             cpu: cpuText(cpu),
             reason: state.on ? 'a test run, or ULTIMATE_HEAVY_CPU=0' : state.off,
           }),
-      ...(short === undefined
-        ? []
-        : [short.summary, ...short.lines].map((line) => `${SHORT_LINE}: ${line}`)),
-      ...main.lines,
+      ...(lines === undefined
+        ? whole.lines
+        : [
+            ...[lines.short.summary, ...lines.short.lines].map((line) => `${SHORT_LINE}: ${line}`),
+            ...lines.main.lines,
+          ]),
     ],
     data: {
       enabled: state.on,
       ...(state.on
-        ? { dir: state.dir, capacityMb: state.capacityMb, usedMb: main.data.usedMb }
+        ? { dir: state.dir, capacityMb: whole.data.capacityMb, usedMb: whole.data.usedMb }
         : { off: state.off, ...(state.detail === undefined ? {} : { detail: state.detail }) }),
       coreCap: cores ?? null,
       cpuGate,
@@ -212,19 +229,15 @@ export async function heavyStatus(ctx: CommandContext): Promise<CommandResult> {
               budgetBytes: plan.budgetBytes,
               perWorkerBytes: plan.perWorkerBytes,
             },
-      holds: main.data.holds,
-      queue: main.data.queue,
-      oldestWaitMs: main.data.oldestWaitMs,
-      // `null`: this machine has one line (`heavy-short.ts`), or admission is off.
+      holds: whole.data.holds,
+      queue: whole.data.queue,
+      oldestWaitMs: whole.data.oldestWaitMs,
+      // Both `null`: this machine has one line (`heavy-short.ts`), or admission is off.
+      main: lines?.main.data ?? null,
       short:
-        short === undefined
+        lines === undefined
           ? null
-          : {
-              capacityMb: short.capacityMb,
-              places: SHORT_PLACES,
-              limitMs: SHORT_LIMIT_MS,
-              ...short.data,
-            },
+          : { places: SHORT_PLACES, limitMs: SHORT_LIMIT_MS, ...lines.short.data },
     },
   };
 }

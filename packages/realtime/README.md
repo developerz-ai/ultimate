@@ -429,7 +429,9 @@ interval (`reauthenticateIntervalMs`, 30s), calling `refresh` and then `hub.onAc
 `registry.reauthorize` — so a revoked role drops the topics and subscriptions it no longer covers,
 and survivors are re-snapshotted under the new authority. No `refresh`, and an expired grant closes
 the socket with `1008`; the client re-dials with a fresh credential. A `refresh` that *raises* keeps
-the socket and retries next pass — a token service timing out is not a revocation. A raised session
+the socket and retries next pass — a token service timing out is not a revocation. So does an
+`authorize` that *fails*: its live query is sent nothing, and each pass asks again, without
+`refresh`, until it has answered; a host that calls `reauthorize` itself has to call it again. A raised session
 refusal is the exception: it IS a revocation, and closes the socket with `1008` like `null` does.
 
 **Without `authenticate` this node is single-tenant.** Every actor is `null`, so
@@ -463,7 +465,7 @@ answer nothing, and the entry would be born reading no table.
 | a subscriber with no org reads a tenant-scoped table | `X_TENANCY_ACTOR_ORG_REQUIRED`, as over HTTP |
 | a reconnect presents a cursor minted in another org's window | a cold start: one snapshot, never a replay of that window's patches |
 | a reconnect presents a cursor whose `sig` is not its own | a cold start, for the same reason: `holds` is the node's word ([below](#limits-stated-plainly)) |
-| the actor changes within its org | nothing of the window until `authorize` has answered for the new one, then the window whole, or the refusal under the sid |
+| the actor changes within its org | nothing of the window until `authorize` has answered for the new one, then the window whole, or the refusal under the sid; one that fails is asked again at every re-auth pass |
 | the actor changes org mid-connection | `reauthorize` re-seats the subscription on its new tenant's window and sends that snapshot |
 
 The read's actor is `serviceActor({ id: 'live-window', orgId })` — the shape a job run gets. Never
@@ -868,8 +870,8 @@ made it — a key already queued collapses as always, and nothing queued is ever
   error out of a rule, a rule that threw on more rows than it let through, a `visible` of a definition
   written by hand, an `authorize` whose lookup timed out — is counted as `gateFailures` and reported through `onGateFailed`, never as a
   denial: it raises out of `subscribe`, desyncs exactly the one subscriber it happened to during a
-  delivery, and leaves a subscription standing at `reauthorize`. Reading a timeout as "you may no
-  longer see this" is an outage published as a permission change.
+  delivery, and leaves a subscription standing at `reauthorize`, paused until the question is answered.
+  Reading a timeout as "you may no longer see this" is an outage published as a permission change.
 - **A change says that a window moved; the read says what is in it** (`As of 2026-12`). The change
   carries the row as it is stored, and `sql` may leave a column out, mask, shorten or compute it, on
   every row or on some, and nothing in a `LiveQuery` tells. So `matcherFor(live)` answers a row that

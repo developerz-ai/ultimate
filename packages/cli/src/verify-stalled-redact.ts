@@ -102,8 +102,8 @@ const PRIVATE_KEY =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|$)/g;
 const BEARER = /\b(Bearer|Basic)([ \t]+)(?!\[redacted\])\S+/g;
 /** A scheme has no case. `basic auth works` is a test's name: here what follows has to look like one. */
-const LOWER_BEARER =
-  /\b(bearer|basic|BEARER|BASIC)([ \t]+)(?!\[redacted\])(?=\S*[0-9A-Z]|\S{20})\S+/g;
+const ANY_CASE =
+  /\b([Bb][Ee][Aa][Rr][Ee][Rr]|[Bb][Aa][Ss][Ii][Cc])([ \t]+)(?!\[redacted\])(?=\S*[0-9A-Z]|\S{20})\S+/g;
 
 /** This process's secret-named env values: a child inherits them, and may print one as JSON does. */
 function envSecrets(env: Env): readonly string[] {
@@ -133,7 +133,7 @@ export function redactedText(text: string, env: Env = process.env): string {
   }
   return cutNamed(redactUrlPassword(out.replace(PRIVATE_KEY, hidden)))
     .replace(BEARER, `$1$2${REDACTED}`)
-    .replace(LOWER_BEARER, `$1$2${REDACTED}`)
+    .replace(ANY_CASE, `$1$2${REDACTED}`)
     .replaceAll(KNOWN, REDACTED);
 }
 

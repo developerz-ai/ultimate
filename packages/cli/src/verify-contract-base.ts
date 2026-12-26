@@ -111,6 +111,16 @@ async function pushed(repo: Checkout, env: Env): Promise<PublishedBaseline> {
 }
 
 /**
+ * Whether this build is a push to the branch `ref` names. Asked of the event: what is there now may
+ * have been moved past HEAD, or off it, while the build waited.
+ */
+function pushedTo(ref: string, env: Env): boolean {
+  const remote = `${DEFAULT_REMOTE}/`;
+  const branch = ref.startsWith(remote) ? ref.slice(remote.length) : ref;
+  return env['GITHUB_EVENT_NAME'] === 'push' && env['GITHUB_REF'] === `refs/heads/${branch}`;
+}
+
+/**
  * The merge base with the default branch, on a branch. On the default branch itself, in CI, the
  * commit the push started from: HEAD is what was pushed. On a laptop there, HEAD: the edit being
  * checked is the working tree's. Every way of not finding one is said, with the `git` command that
@@ -135,6 +145,7 @@ export async function publishedBaseline(
     if (!ci || !(await repo.hasParent())) return { notice };
     return { notice, unread: selfCompared(`${wanted} is not in this checkout`) };
   }
+  if (ci && pushedTo(ref, env)) return pushed(repo, env);
   const fork = (await gitOut(root, runner, ['merge-base', 'HEAD', ref]))?.trim();
   if (fork === undefined || fork === '') {
     return repo.at(tip, msg('cli.verify.contract.baseTip', { file, ref }));

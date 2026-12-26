@@ -275,7 +275,9 @@ jobs:
           name: tested-tree-${{ steps.tree.outputs.tree }}
           path: tested-tree.txt
           overwrite: true
-          retention-days: 2
+          # Past the 30 days in which a run can be re-run: a re-run of one failed job makes the run
+          # a fresh green one, and without the artifact it is read by its head's tree.
+          retention-days: 31
 ```
 
 Each reused job carries that **one** `if` and nothing else, so a skip has exactly one cause:

@@ -242,6 +242,10 @@ describe('a step', () => {
     expect(killed.findings[0]?.cause).toBe(
       `fix-prose did not finish within ${String(script.timeoutMs)} ms and was killed; the last it printed: scanning / packages/cli/src/a.ts`,
     );
+    // Also when it had printed its verdict and then hung: what it still did, nobody saw.
+    const green = { ...result('{"ok":true,"findings":[]}', 1), code: null, timedOut: true };
+    const hung = await runStep('/', script, async () => green);
+    expect([hung.ok, hung.findings[0]?.code]).toEqual([false, 'X_SPAWN_TIMED_OUT']);
   });
 });
 

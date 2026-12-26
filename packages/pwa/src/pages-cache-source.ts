@@ -4,7 +4,8 @@
  *
  * Its own module because `service-worker.ts` is the rest of `sw.js`; it is spliced into the fetch
  * block and reads that block's constants (`PAGES`, `PAGES_PREFIX`, `SCOPE_HEADER`, `STATIC_PAGES`),
- * its `ruleFor`, and `warming` from the activate block. `service-worker-pages.test.ts` runs both modes.
+ * its `ruleFor`, and `warming` from the activate block. `service-worker-pages.test.ts` runs both modes,
+ * `service-worker-last-member.test.ts` two members on one device.
  */
 
 /**
@@ -99,9 +100,11 @@ const PAGES_MAX=${String(PAGES_CACHE_MAX)};
 // The body is read before the queue: one that never ends kept every page visited after it out. So
 // answers end in any order, and the page kept is the latest ANSWER's: LATEST is which one wrote it.
 let paging=Promise.resolve(),answers=0;const LATEST=new Map();
-async function putPage(c,req,r){
+async function putPage(cache,req,r){
   const nth=++answers;
   await r.clone().blob();
+  const c=await cache;
+  if(!c)return;
   const run=paging.then(()=>putTrim(c,req,r,nth));paging=run.catch(()=>{});return run
 }
 async function putTrim(c,req,r,nth){
@@ -114,8 +117,13 @@ async function putTrim(c,req,r,nth){
   if(keys.length>PAGES_MAX)await Promise.all(keys.slice(0,keys.length-PAGES_MAX).map((k)=>c.delete(k)));
 }
 function fallbackFor(rule,req){return rule.c==='pages'?()=>pageOffline(req):()=>offlineFallback(req)}
+// Whose private pages are kept, 'last-member' alone: undefined until this worker has seen an answer,
+// null once signed out. Requests are numbered as they are ASKED, which is when the cookie went with
+// them, and since is the number the present member is known from.
+let member,asks=0,since=0;
 // The app's sign-out: every build's pages cache, and every per-member partition.
 async function clearPages(){
+  member=null;since=++asks;
   const names=await caches.keys();
   await Promise.all(names.filter((n)=>n.startsWith(PAGES_PREFIX)).map((n)=>caches.delete(n)));
 }`;
@@ -135,37 +143,43 @@ async function pageOffline(req){
 const LAST_MEMBER = `// personalPages: 'last-member'. The pages cache is a FACADE: a shareable document is stored and
 // read as before; a private one is never read from here — so no strategy answers it from cache
 // while online — and is kept only in its principal's own partition, PAGES~<scope>, which offline
-// alone reads. Storing one principal's page wipes every other partition. clear-pages empties them.
+// alone reads. One principal's ANSWER wipes every other partition. clear-pages empties them.
 function openCache(cn){return cn===PAGES?Promise.resolve(pagesCache()):caches.open(cn).then((c)=>guarded(c,cn))}
-function pagesCache(){return{
+function pagesCache(){const asked=++asks;return{
   match:async(req)=>matchPage(await caches.open(PAGES),req),
   put:async(req,r)=>{
-    if(strayed(req,r)||!ours(r))return;
-    if(!isPrivate(r))return putPage(await caches.open(PAGES),req,r);
-    const scope=r.headers.get(SCOPE_HEADER);
-    // Private with no scope: no principal to file it under, so it is not kept at all.
-    if(scope===null)return;
-    // In the background: a private document is usually a stream, and the offline read waits for it.
-    arriving+=1;
-    keeping=keeping.then(()=>keepScoped(req,r,PAGES+'~'+scope)).catch(()=>{}).then(()=>{arriving-=1});
+    // Whose it is, before whether it is kept: a copy that fails, or is not made, says it as well.
+    const own=partitionOf(r.headers.get(SCOPE_HEADER),asked);
+    if(!strayed(req,r)&&ours(r)){
+      if(!isPrivate(r))return putPage(await caches.open(PAGES),req,r);
+      // In the background, each on its own: a private document is usually a stream, and one that
+      // never ends would keep the next out. The offline read waits for them.
+      if(own){const copy=putPage(own,req,r).catch(()=>{});keeping=Promise.all([keeping,copy]).then(()=>{})}
+    }
+    await own
   }
 }}
-let keeping=Promise.resolve(),arriving=0;
-async function keepScoped(req,r,name){
-  await putPage(await caches.open(name),req,r);
-  const names=await caches.keys();
-  await Promise.all(names.filter((n)=>n.startsWith(PAGES+'~')&&n!==name).map((n)=>caches.delete(n)));
+let keeping=Promise.resolve();
+const another=(n)=>n.startsWith(PAGES+'~')&&member!==undefined&&n!==PAGES+'~'+member;
+// Null for an answer that names nobody, and for one asked before the present member's: whoever it
+// names has left. Else that member's partition, once the others are gone. A copy still under way
+// into one of those holds a cache without a name, and ends in nothing.
+function partitionOf(scope,asked){
+  if(scope===null||scope!==member&&asked<since)return null;
+  member=scope;since=Math.max(since,asked);
+  return(async()=>{
+    const names=await caches.keys();
+    await Promise.all(names.filter(another).map((n)=>caches.delete(n)));
+    return member===scope?caches.open(PAGES+'~'+scope):null
+  })()
 }
 /** Offline only: the shared copy, then the most recent member's own copy, then the offline document. */
 async function pageOffline(req){
   await soon(warming.then(()=>keeping));
   const shared=await matchPage(await caches.open(PAGES),req);
   if(shared)return shared;
-  // Another member's page may still be arriving, and the one before is only gone once it is kept:
-  // not known whose copies these are, they are nobody's.
-  if(arriving>0)return offlineFallback(req);
   for(const n of await caches.keys()){
-    if(!n.startsWith(PAGES+'~'))continue;
+    if(!n.startsWith(PAGES+'~')||another(n))continue;
     const hit=await matchPage(await caches.open(n),req);
     if(hit)return hit;
   }

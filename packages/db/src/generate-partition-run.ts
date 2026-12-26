@@ -9,7 +9,7 @@ import type { EntityDescriptionLike } from './entity-shape';
 import { type PartitionMaintenanceOptions, partitionMaintenance } from './generate-partition';
 import { setLocal } from './local-settings';
 import { RANGE_END, retiringComment } from './partition-function';
-import { partitionRoleRefused, partitionsLeftOpen } from './partition-refused';
+import { partitionRoleRefused, partitionsLeftOpen, partitionUsedAgain } from './partition-refused';
 import { identifier, literal, raw, type SqlFragment, sql } from './sql';
 import { withTransaction } from './transaction';
 import type { DbTx } from './transaction-options';
@@ -83,6 +83,8 @@ async function ask(client: DbClient, ms: number, statement: SqlFragment): Promis
 /** What a retirement is judged by: the table, and the instant and the span that say what expired. */
 interface Retention {
   readonly table: string;
+  /** What it is partitioned by. */
+  readonly column: string;
   readonly instant: Date;
   readonly keepMs: number;
 }
@@ -111,10 +113,25 @@ async function expiredEnd(
 }
 
 /**
+ * Does the detached `name` hold a row from `end` on? The mark says what its range was, and between the
+ * two somebody may have hung it in over another. With `constraint_exclusion` the CHECK a concurrent
+ * detach leaves answers, and no row is read. Row security must not hide one: an error then.
+ */
+async function holdsPast(tx: DbTx, by: Retention, name: string, end: string): Promise<boolean> {
+  await setLocal(tx, { constraint_exclusion: 'on', row_security: 'off' });
+  const row = await tx.one<{ readonly past: boolean }>(
+    raw(
+      `select exists (select from ${identifier(name).text} where ${identifier(by.column).text} >= ${literal(end).text}) as past`,
+    ),
+  );
+  return row?.past !== false;
+}
+
+/**
  * The owner's way: the parent keeps serving, because `concurrently` never locks it exclusively. Each
  * step names a table, and between two of them the name can become another one's: so the mark goes on
  * a partition that has expired, with the end of its range, and the drop takes what carries one that
- * has. `false`: nothing was dropped.
+ * has, and holds nothing past it. `false`: nothing was dropped.
  */
 async function retire(
   client: DbClient,
@@ -144,7 +161,9 @@ async function retire(
   return bounded(client, ms, async (tx) => {
     if (await gone(tx)) return false;
     await tx.execute(raw(`lock table only ${child} in access exclusive mode`));
-    if ((await expiredEnd(tx, by, name, true)) === undefined) return false;
+    const end = await expiredEnd(tx, by, name, true);
+    if (end === undefined) return false;
+    if (await holdsPast(tx, by, name, end)) throw partitionUsedAgain(by.table, name, end);
     await tx.execute(raw(`drop table ${child}`));
     return true;
   });
@@ -196,7 +215,12 @@ export async function maintainPartitions(
       dropped.push(...answer.dropped);
       answer = await next(judge);
     }
-    const by = { table: entity.table, instant, keepMs: Math.trunc(partition.retain.afterMs) };
+    const by = {
+      table: entity.table,
+      column: partition.column,
+      instant,
+      keepMs: Math.trunc(partition.retain.afterMs),
+    };
     for (const expired of answer.expired) {
       if (await retire(client, ms, by, expired)) dropped.push(expired.name);
     }

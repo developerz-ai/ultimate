@@ -146,7 +146,13 @@ export function partitionPlan(
   // `down` is reversed whole, so the earlier function goes in last statement first. In place, so what
   // was granted on it by hand stays. Of another argument list it would be a second function beside
   // this one, and every call ambiguous: then this one goes before it.
-  if (written !== undefined && outdated) plan.down.push(...[...written].reverse());
+  // Always `or replace`, whatever the migration that wrote it said.
+  if (written !== undefined && outdated) {
+    const back = written.map((each) =>
+      each.replace(/^create\s+function/i, 'create or replace function'),
+    );
+    plan.down.push(...back.reverse());
+  }
   if (written === undefined || (outdated && !sameArguments(written))) {
     plan.down.push(`drop function if exists ${PARTITION_SIGNATURE};`);
   }

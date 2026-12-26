@@ -37,6 +37,8 @@ describe('unit · redactedText', () => {
     // A scheme has no case. In lower case it is a word of prose too, and a test's name stays whole.
     expect(redactedText('sent bearer eyJabc.def', {})).toBe('sent bearer [redacted]');
     expect(redactedText('sent basic dXNlcjpwYXNz now', {})).toBe('sent basic [redacted] now');
+    expect(redactedText('sent bAsIc dXNlcjpwYXNz', {})).toBe('sent bAsIc [redacted]');
+    expect(redactedText('sent BeaRer eyJabc.def', {})).toBe('sent BeaRer [redacted]');
     for (const prose of ['a bearer token expired', 'basic auth works'])
       expect(redactedText(prose, {})).toBe(prose);
     expect(redactedText('using tok-from-env now', ENV)).toBe('using [redacted] now');

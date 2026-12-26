@@ -48,9 +48,10 @@ export class RowWindows {
   #writing: Registration | null = null;
   /**
    * Each record as the windows that hold it were last shown it. A column that one was shown and is no
-   * more stays in its row as `undefined`, which no value on the wire is.
+   * more stays in its row as `undefined`, which no value on the wire is; under `null` once that window
+   * let go of the record, for as long as another holds it.
    */
-  readonly #shown = new Map<RecordKey, Map<Registration, Row>>();
+  readonly #shown = new Map<RecordKey, Map<Registration | null, Row>>();
 
   constructor(store: RecordStore) {
     this.#store = store;
@@ -143,7 +144,7 @@ export class RowWindows {
    */
   #show(at: Registration, id: string, row?: Row, type = at.type, whole?: boolean): void {
     const key = recordKey(type, id);
-    const by = this.#shown.get(key) ?? new Map<Registration, Row>();
+    const by = this.#shown.get(key) ?? new Map<Registration | null, Row>();
     const now: Record<string, unknown> = { ...by.get(at) };
     if (whole) for (const name in now) now[name] = undefined;
     if (row) {
@@ -152,7 +153,9 @@ export class RowWindows {
     } else {
       this.#store.release(type, id);
       by.delete(at);
-      if (!by.size) this.#shown.delete(key);
+      const gone = Object.entries(now).filter(([, value]) => value === undefined);
+      if (gone.length) by.set(null, { ...by.get(null), ...Object.fromEntries(gone) });
+      if (by.size === Number(by.has(null))) this.#shown.delete(key);
     }
     this.#store.withdraw(key, [...by.values()]);
   }

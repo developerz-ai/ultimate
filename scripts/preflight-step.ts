@@ -132,7 +132,8 @@ export async function runStep(
       findings: result.ok ? [] : [silent(step, result)],
     };
   }
-  const document = scriptDocument(result.output);
+  // One that printed its verdict and then hung was killed: what it still did, nobody saw.
+  const document = result.timedOut ? undefined : scriptDocument(result.output);
   if (document === undefined) {
     return { name: step.name, ok: false, ms: result.durationMs, findings: [silent(step, result)] };
   }

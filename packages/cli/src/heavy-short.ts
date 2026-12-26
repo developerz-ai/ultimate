@@ -129,15 +129,25 @@ const octal = (text: string): string =>
     Array.from(utf8.encode(one), (byte) => `\\${byte.toString(8).padStart(3, '0')}`).join(''),
   );
 
+/** A line break in a variable, with a dot after it: `$(…)` drops those at the very end. */
+const SET_BREAK = `nl="$(printf '\\012.')" && `;
+const BREAK = `\${nl%.}`;
+
 /**
  * A word of the command line as a shell reads it back, on one line. `$'…'` is no answer for one with
- * a line break: dash prints it. `$(…)` drops line breaks at the very end; a script runs the same.
+ * a line break: dash prints it. The breaks it ends in come from `SET_BREAK`'s variable.
  */
-const quoteWord = (word: string): string =>
-  /\p{Cc}/u.test(word) ? `"$(printf '${octal(word)}')"` : quoteArg(word);
+function quoteWord(word: string): string {
+  let end = word.length;
+  while (word[end - 1] === '\n') end -= 1;
+  const body = word.slice(0, end);
+  const quoted = /\p{Cc}/u.test(body) ? `"$(printf '${octal(body)}')"` : quoteArg(body);
+  return end === word.length ? quoted : `${quoted}"${BREAK.repeat(word.length - end)}"`;
+}
 
 /** The line a run was started with, less `--short`. */
-export const mainLineCommand = (flags: readonly string[], command: readonly string[]): string =>
-  ['x heavy run', ...flags, '--', ...command]
-    .map((word, at) => (at === 0 ? word : quoteWord(word)))
-    .join(' ');
+export function mainLineCommand(flags: readonly string[], command: readonly string[]): string {
+  const words = [...flags, '--', ...command];
+  const breaks = words.some((word) => word.endsWith('\n')) ? SET_BREAK : '';
+  return `${breaks}x heavy run ${words.map(quoteWord).join(' ')}`;
+}

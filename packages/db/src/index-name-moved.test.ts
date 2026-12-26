@@ -227,3 +227,23 @@ test('unit · db · an index is not put aside under a name that a table or a vie
   });
   expect(up).toContain('alter index "shared_idx" rename to "shared_idx_was4";');
 });
+
+// The index of a UNIQUE constraint renames that too, and a constraint's name is one per table.
+test('unit · db · an index is not put aside under a name that a constraint of its table has', () => {
+  const recorded = snapshotOf([
+    indexed('posts', ['a'], 'shared_key', { unique: true }),
+    indexed('notes', ['b']),
+  ]);
+  const checks = [{ name: 'shared_key_was', expression: `a <> ''` }];
+  const { up } = generateMigration({
+    entities: [indexed('posts', ['a']), indexed('notes', ['b'], 'shared_key', { unique: true })],
+    current: {
+      ...recorded,
+      tables: recorded.tables.map((table) =>
+        table.name === 'posts' ? { ...table, checks } : table,
+      ),
+    },
+    name: 'move',
+  });
+  expect(up).toContain('alter index "shared_key" rename to "shared_key_was2";');
+});

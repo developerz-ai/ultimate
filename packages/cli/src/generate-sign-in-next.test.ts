@@ -142,8 +142,9 @@ describe('unit · the seed it hands over stays out of production', () => {
 });
 
 describe('unit · x g sign-in prints them', () => {
-  const run = async (...argv: string[]) => {
-    return JSON.parse(await x({}, ...argv)) as {
+  const run = (...argv: string[]) => runIn({}, ...argv);
+  const runIn = async (env: Readonly<Record<string, string>>, ...argv: string[]) => {
+    return JSON.parse(await x(env, ...argv)) as {
       readonly summary: string;
       readonly data: {
         readonly next?: readonly string[];
@@ -173,6 +174,25 @@ describe('unit · x g sign-in prints them', () => {
     const seed = await Bun.file(join(root, SIGN_IN_SEED_FILE)).text();
     expect(seed).toContain(`'${SIGN_IN_EMAIL}'`);
     expect(seed).toContain(`'${SIGN_IN_PASSWORD}'`);
+  }, 60_000);
+
+  // `x db seed sign-in` is X_SEED_ENVIRONMENT there, so the chain stopped in its middle.
+  test('where the environment runs no dev seed, no line and no person is named', async () => {
+    await writeNewApp(root, { name: 'probe', example: true });
+    const env = { ULTIMATE_ENV: 'production' };
+    const { summary, data } = await runIn(env, 'g', 'sign-in', '--password');
+    // Written all the same: the seed is for the checkout it is committed in.
+    expect(await Bun.file(join(root, SIGN_IN_SEED_FILE)).exists()).toBe(true);
+    expect(summary).toStartWith('wrote ');
+    expect(summary).not.toContain('seed');
+    expect(summary).not.toContain(SIGN_IN_PASSWORD);
+    expect([data.next, data.signIn]).toEqual([undefined, undefined]);
+    // A deploy that says it takes the tier is handed the lines: the seed runs there.
+    const taken = await runIn(
+      { ...env, ULTIMATE_SEED_TIER: 'dev' },
+      ...['g', 'sign-in', '--password', '--force'],
+    );
+    expect(taken.data.next?.join()).toContain('db seed sign-in');
   }, 60_000);
 
   test('--oidc writes no person: who signs in is the issuer’s to say', async () => {

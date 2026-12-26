@@ -4,6 +4,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import type { DbClient, PostgresClient, ReservableClient } from './client';
+import { DbError } from './errors';
 import { monthPartition, partitionsOf } from './generate-partition-fixture';
 import { maintainPartitions } from './generate-partition-run';
 import { partitionSetupSql } from './partition-function';
@@ -215,6 +216,38 @@ describe.skipIf(!hasPostgres)('live · postgres · a partition is what its bound
       expect(await runKeeping(60)).toEqual([table]);
     },
   );
+
+  test('one hung in again over months to come, after its mark, is kept with its rows, and said', async () => {
+    const table = month(-9);
+    await run(migrator, partition(-9, -9, -8));
+    const at = start(5);
+    // Between the mark and the detach, which goes by the name.
+    const changing: ReservableClient = {
+      query: (fragment) => migrator.query(fragment),
+      one: (fragment) => migrator.one(fragment),
+      reserve: () => (migrator as PostgresClient).reserve(),
+      execute: async (fragment) => {
+        await run(
+          migrator,
+          `alter table events detach partition ${table}`,
+          `alter table events attach partition ${table} for values from ('${at}') to ('${start(6)}')`,
+          `insert into events (id, at, kind, org_id) values (gen_random_uuid(), '${at}', 'x', gen_random_uuid())`,
+        );
+        return migrator.execute(fragment);
+      },
+    };
+    const rows = (): Promise<unknown> => migrator.query(raw(`select kind from ${table}`));
+    const refusal = await maintain(changing).catch((error: unknown) => error);
+    expect(refusal).toMatchObject({ code: 'X_MIGRATION_PARTITION_CHANGE' });
+    expect(await rows()).toEqual([{ kind: 'x' }]);
+    // Nor by any run after it, until somebody says that it is no partition to be retired.
+    for (const [, by] of runs) await expect(maintain(by())).rejects.toBeInstanceOf(DbError);
+    const line = /-c '([^']+)'/.exec(refusal instanceof DbError ? refusal.fix : '')?.[1] ?? '';
+    await run(migrator, line);
+    for (const [, by] of runs) expect(await maintain(by())).toEqual({ created: [], dropped: [] });
+    expect(await rows()).toEqual([{ kind: 'x' }]);
+    await run(migrator, `drop table ${table}`);
+  });
 
   test('a session`s own DateStyle and TimeZone move no bound', async () => {
     const session = database.as(database.owner);

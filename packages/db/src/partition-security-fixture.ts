@@ -476,7 +476,13 @@ export const PARTITION_PROOFS: Readonly<Record<string, Proof>> = {
     );
     expect(set).toEqual({
       definer: true,
-      settings: ['DateStyle=ISO, YMD', 'TimeZone=UTC', 'search_path=pg_catalog, public, pg_temp'],
+      settings: [
+        'DateStyle=ISO, YMD',
+        'TimeZone=UTC',
+        'row_security=off',
+        'constraint_exclusion=on',
+        'search_path=pg_catalog, public, pg_temp',
+      ],
     });
   },
 };

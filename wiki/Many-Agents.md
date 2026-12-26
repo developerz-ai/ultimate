@@ -67,7 +67,7 @@ Measured in this repository, 8 cores, 31 GB, ten agents at work:
 | `tsc -p .` in `examples/dummy`, from cold | 1,858–2,383 MB | 34–42 s | 3: `--mb 2496` |
 | `biome check` of any part of the tree: it reads all of it | 2,227 MB | 16–44 s | 3: `--mb 2496` |
 
-`x heavy status` shows both lines and how long the oldest waiter of each has stood there: `data.oldestWaitMs`, `data.short.oldestWaitMs`. An older Ultimate on the same machine knows only the main line: it counts a short run as any other and waits for it, and it may fill the whole capacity, so a short run then waits until it fits beside what that one holds. What it asks for beyond the main line's share gets in only while enough of the short line is free.
+`x heavy status` shows both lines and how long the oldest waiter of each has stood there: `data.main.oldestWaitMs`, `data.short.oldestWaitMs`. The figures at the top of `data` are the whole ledger. An older Ultimate on the same machine knows only the main line: it counts a short run as any other and waits for it, and it may fill the whole capacity, so a short run then waits until it fits beside what that one holds. What it asks for beyond the main line's share gets in only while enough of the short line is free.
 
 ## Merging two features
 

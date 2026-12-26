@@ -163,6 +163,20 @@ describe.skipIf(NO_FLOCK)('x heavy run --short', () => {
 });
 
 describe.skipIf(NO_FLOCK)('x heavy status', () => {
+  // What 33.3.0 answers with a short run on its ledger: one queue, all of it.
+  test('the figures at the top are the whole ledger’s, however few lines the reader sees', async () => {
+    const env = ledgerEnv();
+    const { pid } = await holding(env, ['--short', '--label', 'check']);
+    const holds = [{ label: 'check', mb: 832, childPids: [pid] }];
+    const two = await statusOf(env);
+    const one = await statusOf({ ...env, ULTIMATE_HEAVY_MEMORY: '8g' });
+    process.kill(pid, 'SIGKILL');
+    expect(two).toMatchObject({ capacityMb: 12_288, usedMb: 832, holds, queue: [] });
+    expect(two.main).toMatchObject({ capacityMb: 9792, usedMb: 0, holds: [], queue: [] });
+    expect(two.short).toMatchObject({ capacityMb: 2496, usedMb: 832, holds });
+    expect(one).toMatchObject({ capacityMb: 8192, usedMb: 832, holds, main: null, short: null });
+  }, 60_000);
+
   test('shows both lines, and how long the oldest entry of each has waited', async () => {
     const env = ledgerEnv();
     const [main, short] = await Promise.all([
@@ -176,10 +190,17 @@ describe.skipIf(NO_FLOCK)('x heavy status', () => {
     // Each says that it waits once it stands in its line.
     await Promise.all(waits.map((one) => one.stderr.getReader().read()));
     const data = await statusOf(env);
-    expect(data).toMatchObject({ capacityMb: 9792, usedMb: 9792 });
-    expect(data.holds.map((one: { label: string }) => one.label)).toEqual(['gate']);
-    expect(data.queue.map((one: { label: string }) => one.label)).toEqual(['next gate']);
+    expect(data).toMatchObject({ capacityMb: 12_288, usedMb: 12_288 });
+    const labels = (all: readonly { label: string }[]) => all.map((one) => one.label);
+    expect(labels(data.holds).sort()).toEqual(['biome', 'gate']);
+    expect(labels(data.queue).sort()).toEqual(['next check', 'next gate']);
+    // Oldest first, whichever line it stands in.
     expect(data.oldestWaitMs).toBe(data.queue[0].ageMs);
+    expect(data.queue[0].ageMs).toBeGreaterThanOrEqual(data.queue[1].ageMs);
+    expect(data.main).toMatchObject({ capacityMb: 9792, usedMb: 9792 });
+    expect(labels(data.main.holds)).toEqual(['gate']);
+    expect(labels(data.main.queue)).toEqual(['next gate']);
+    expect(data.main.oldestWaitMs).toBe(data.main.queue[0].ageMs);
     expect(data.short).toMatchObject({
       capacityMb: 2496,
       usedMb: 2496,
@@ -196,7 +217,10 @@ describe.skipIf(NO_FLOCK)('x heavy status', () => {
     expect(out).toMatch(/^short line: running: biome /m);
     expect(out).toMatch(/^short line: queued 1: next check /m);
     expect(out).toMatch(/^running: gate /m);
-    expect(out).toMatch(/9792 of 9792 MB reserved, 1 running, 1 queued; .*; oldest waiting \d+s$/m);
+    expect(out).toMatch(/^queued 1: next gate /m);
+    expect(out).toMatch(
+      /12288 of 12288 MB reserved, 2 running, 2 queued; .*; oldest waiting \d+s$/m,
+    );
     for (const pid of [main.pid, short.pid]) process.kill(pid, 'SIGKILL');
     await Promise.all(waits.map((one) => one.exited));
   }, 60_000);
@@ -206,6 +230,10 @@ describe.skipIf(NO_FLOCK)('x heavy status', () => {
       oldestWaitMs: null,
       short: { oldestWaitMs: null },
     });
-    expect(await statusOf(ledgerEnv('4g'))).toMatchObject({ capacityMb: 4096, short: null });
+    expect(await statusOf(ledgerEnv('4g'))).toMatchObject({
+      capacityMb: 4096,
+      main: null,
+      short: null,
+    });
   }, 60_000);
 });

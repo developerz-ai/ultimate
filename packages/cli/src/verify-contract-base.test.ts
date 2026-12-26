@@ -176,6 +176,39 @@ describe('contract-diff · a push of several commits', () => {
     expect(notice).toContain('the commit before HEAD');
   });
 
+  // The build waited, or was run again, and the branch was moved under it: where HEAD left what is
+  // there now is not where the push started, and nothing of `/about` is on either side of it.
+  test.each(['back to a commit before it', 'to a history of its own'])(
+    'a default branch a force push has moved since, %s: the push is still judged by its own start',
+    async (where) => {
+      const first = await commit(manifestless, 'nothing yet');
+      const before = await commit(published, 'published');
+      await commit(broken, 'the break');
+      const dir = await clone();
+      if (where.startsWith('back')) await git(origin, 'reset', '-q', '--hard', first);
+      else {
+        await git(origin, 'checkout', '-q', '--orphan', 'other');
+        await commit(manifestless, 'another beginning');
+        await git(origin, 'branch', '-qM', 'other', 'main');
+      }
+      await git(dir, 'fetch', '-q', 'origin');
+      const moved = await git(dir, 'rev-parse', 'origin/main');
+      expect(moved.trim()).toBe((await git(origin, 'rev-parse', 'main')).trim());
+      const env = { ...(await pushEnv(before)), GITHUB_REF: 'refs/heads/main' };
+      const outcome = await contractDiffOutcome(dir, exec, broken, env);
+      expect(outcome.warnings).toEqual([SEEN]);
+      expect(outcome.output).toContain(`at ${before.slice(0, 12)}, the commit this push started`);
+      // Another branch's push, and the weekly run, are judged by what is there now.
+      for (const other of [
+        { ...env, GITHUB_REF: 'refs/heads/feature' },
+        { ...env, GITHUB_EVENT_NAME: 'schedule' },
+      ]) {
+        const { notice } = await publishedBaseline(dir, exec, other);
+        expect(notice).toContain('origin/main');
+      }
+    },
+  );
+
   test('a branch is compared with where it left the default branch, whatever its last push held', async () => {
     await commit(published, 'published');
     await git(origin, 'checkout', '-qb', 'feature');

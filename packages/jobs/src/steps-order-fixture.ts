@@ -140,21 +140,29 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
     });
   }
 
-  // A stored timeout has nothing to parse, and waits its turn like any answer.
-  for (const listed of ['the wait', 'the quote']) {
-    test(`${label}: a wait that timed out after a quote does not beat it on a replay, ${listed} first`, async () => {
+  // A stored timeout has nothing to parse, and waits its turn like any answer, a sleep's before it too.
+  for (const [before, listed] of [
+    ['quote', 'the wait'],
+    ['quote', 'the quote'],
+    ['sleep', 'the wait'],
+    ['sleep', 'the sleep'],
+  ] as const) {
+    test(`${label}: a wait that timed out after a ${before} does not beat it on a replay, ${listed} first`, async () => {
       const run = await flow(async ({ step }, effects) => {
         const answer = () =>
           step
             .waitForEvent('answer', 'answered', { schema: t.object({}), timeout: '1h' })
             .then(() => 'timed out');
-        const quote = () => step.run('quote', onRecord).then(() => 'quote');
+        const other = () =>
+          (before === 'sleep' ? step.sleep('sleep', '1h') : step.run('quote', onRecord)).then(
+            () => before,
+          );
         effects.push(
-          await Promise.race(listed === 'the wait' ? [answer(), quote()] : [quote(), answer()]),
+          await Promise.race(listed === 'the wait' ? [answer(), other()] : [other(), answer()]),
         );
       });
       const at = await harness.now(run.driver);
-      await run.written([['quote', at - 2]]);
+      await run.written([[before, at - 2]]);
       await run.driver.steps.put({
         runId: run.runId,
         name: 'answer',
@@ -166,7 +174,7 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
         attempts: 1,
       });
       expect((await (await run.attempt()).done).outcome).toBe('completed');
-      expect(run.effects).toEqual(['quote']);
+      expect(run.effects).toEqual([before]);
     });
   }
 

@@ -199,6 +199,25 @@ describe('RowWindows', () => {
     }
   });
 
+  test('and goes with that one though the window that was told of it closed before', () => {
+    const windows = new RowWindows(new RecordStore());
+    const [told, showing, other] = ['liveFeed', 'livePost', 'liveNames'].map(registration) as [
+      ReturnType<typeof registration>,
+      ReturnType<typeof registration>,
+      ReturnType<typeof registration>,
+    ];
+    const [closeTold, closeShowing] = [told, showing, other].map((each) => windows.open(each));
+    for (const each of [told, showing]) {
+      windows.snapshot(each, 'posts', [{ id: 'p1', nick: 'shown' }]);
+    }
+    windows.snapshot(told, 'posts', [{ id: 'p1' }]);
+    windows.snapshot(other, 'posts', [{ id: 'p1' }]);
+    closeTold?.();
+    expect(windows.rows(showing)).toEqual([{ id: 'p1', nick: 'shown' }]);
+    closeShowing?.();
+    expect(windows.rows(other)).toEqual([{ id: 'p1' }]);
+  });
+
   test('closing releases every row it held — an unmounted component is not a leak', () => {
     const map = new RecordStore();
     const windows = new RowWindows(map);

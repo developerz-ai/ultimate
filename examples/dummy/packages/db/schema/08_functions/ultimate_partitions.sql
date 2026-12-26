@@ -6,6 +6,8 @@ CREATE OR REPLACE FUNCTION public.ultimate_partitions(parent text, kind text, un
  SECURITY DEFINER
  SET "DateStyle" TO 'ISO, YMD'
  SET "TimeZone" TO 'UTC'
+ SET row_security TO 'off'
+ SET constraint_exclusion TO 'on'
  SET search_path TO 'pg_catalog', 'public', 'pg_temp'
 AS $function$
 declare
@@ -13,7 +15,7 @@ declare
   pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
   registered jsonb := '{"quota_alerts":{"kind":"date","unit":"month","ahead":3,"keep_ms":34560000000}}'::jsonb -> parent;
   caller text := coalesce(nullif(current_setting('role'), 'none'), session_user::text);
-  parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean;
+  parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean; past boolean;
   step interval; head timestamp; low timestamp; high timestamp; cut timestamp;
   part text; part_oid oid; child record;
   created text[] := '{}'; dropped text[] := '{}'; expired jsonb := '[]'; opened jsonb := '[]';
@@ -140,6 +142,15 @@ begin
       if pending is not null then
         execute format('alter table %I.%I detach partition %I.%I', home, parent, home, child.name)
           || case when pending then ' finalize' else '' end;
+      else
+        execute format('select exists (select from %I.%I where %I >= %L)', home, child.name,
+          (select a.attname from pg_partitioned_table p join pg_attribute a on a.attrelid = p.partrelid and a.attnum = p.partattrs[0]
+            where p.partrelid = parent_oid), child.until) into past;
+        if past then
+          raise exception 'ultimate_partitions: % was marked to be dropped with its range up to %, and holds rows from then on, so it is kept. As its owner: %',
+            child.name, child.until, format('comment on table %I.%I is null', home, child.name)
+            using errcode = '55000', hint = 'it is then a table of its own, to attach again or to look at';
+        end if;
       end if;
       execute format('drop table %I.%I', home, child.name);
       dropped := dropped || child.name;

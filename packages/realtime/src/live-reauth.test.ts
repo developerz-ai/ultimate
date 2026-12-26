@@ -61,6 +61,17 @@ async function world() {
       await definition.authorize?.(asked);
     },
   });
+  // One that anybody may list.
+  const notes = query({
+    input: t.object({}),
+    policy: { ...listers, run: () => ({ allowed: true }) },
+    live: true,
+    sql: () =>
+      from('notes', async () => [{ id: 'n' }])
+        .orderBy('id')
+        .limit(50),
+  });
+  registry.register(liveQueryDefinition(registerQuery('notes', notes), { ctx }));
   const frames: Frame[] = [];
   const ws: WsLike = {
     send: (data) => {
@@ -91,8 +102,8 @@ async function world() {
       (which === 'oldest' ? answers.shift() : answers.pop())?.();
       await turns(2);
     },
-    outage: () => {
-      down = true;
+    outage: (is: boolean) => {
+      down = is;
     },
     become: (actor: Actor): Promise<readonly string[]> => {
       socket.actor = actor;
@@ -193,16 +204,67 @@ describe('once it has', () => {
     await at.write('b');
     expect(at.frames.map((frame) => frame.type)).toEqual(['patch']);
   });
+});
 
-  test('a store that failed decided nothing: the page stays, and each row is asked about', async () => {
+describe('a store that failed has decided nothing', () => {
+  /** The page of `actor`, who was asked about while the store was away. */
+  const unanswered = async (actor: Actor) => {
     const at = await world();
-    at.outage();
-    const deciding = at.become(lister('eve'));
+    at.outage(true);
+    const deciding = at.become(actor);
     await at.answer();
     expect(await deciding).toEqual([]);
     expect(at.registry.gateFailures).toBe(1);
-    expect(at.frames.map(shown)).toEqual([['a']]);
+    return at;
+  };
+
+  test('the page stays and is sent nothing, by whoever moves or repairs its window', async () => {
+    const at = await unanswered(lister('eve'));
+    await at.write('b');
+    await at.registry.repair(at.socket);
+    await at.registry.repairMarked();
+    expect(at.registry.subscription(at.socket.id, 'one')).toBeDefined();
+    expect(at.frames).toEqual([]);
+  });
+
+  test.each([
+    ['sent its window', lister('eve'), [], 'snapshot'],
+    ['refused', demoted(), ['one'], 'ack'],
+  ] as const)('until it is asked again: then it is %s', async (_what, actor, dropped, frame) => {
+    const at = await unanswered(actor);
+    await at.write('b');
+    at.outage(false);
+    const again = at.become(actor);
+    await at.answer();
+    expect(await again).toEqual([...dropped]);
+    expect(at.frames.map((sent) => sent.type)).toEqual([frame]);
+    if (frame === 'snapshot') expect(at.frames.map(shown)).toEqual([['a', 'b']]);
+  });
+
+  test('for one it had answered for before, nothing changes', async () => {
+    const at = await world();
+    at.outage(true);
+    const deciding = at.registry.reauthorize(at.socket);
+    await at.answer();
+    expect(await deciding).toEqual([]);
     await at.write('b');
     expect(at.frames.map((frame) => frame.type)).toEqual(['snapshot', 'patch']);
   });
+});
+
+test('a refusal is of the subscription it was asked about, not of the next one of that name', async () => {
+  const at = await world();
+  const deciding = at.become(demoted());
+  await turns(1);
+  at.registry.unsubscribe(at.socket.id, 'one');
+  const { subscription } = await at.registry.subscribe({
+    socket: at.socket,
+    name: 'notes',
+    input: {},
+    sid: 'one',
+  });
+  await at.answer();
+  expect(await deciding).toEqual([]);
+  expect(at.registry.subscription(at.socket.id, 'one')).toBe(subscription);
+  expect(at.frames).toEqual([]);
 });

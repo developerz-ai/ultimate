@@ -3,6 +3,8 @@
 // a clone has every migration file and no table. The lock is read, so no line is printed that would
 // refuse (a seed beside an `x dev` that holds the embedded database).
 
+import { tryResolveEnvironment } from '@ultimat3/core';
+import { seedTiersFor } from '@ultimat3/entity';
 import { liveDevLockChecked } from './dev-lock-live';
 import { installedAbove } from './doctor-database';
 import { MIGRATIONS_DIR } from './migrations';
@@ -31,6 +33,14 @@ async function rowSteps(root: string): Promise<readonly string[]> {
     'x db migrate',
     `x db seed ${SIGN_IN_SEED}`,
   ];
+}
+
+/** Whether `x db seed` runs a `dev` seed by its name here; elsewhere it is X_SEED_ENVIRONMENT. */
+export function runsSignInSeed(env: Env): boolean {
+  const asked = env['ULTIMATE_SEED_TIER'] ?? '';
+  if (asked !== '') return asked === 'dev';
+  const environment = tryResolveEnvironment({ env });
+  return environment !== undefined && seedTiersFor(environment).includes('dev');
 }
 
 /** For an app the run has just handed the seed: with no person written, no step ends signed in. */

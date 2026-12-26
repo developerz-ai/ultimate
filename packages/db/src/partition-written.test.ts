@@ -225,6 +225,16 @@ describe('partitionSetupIn', () => {
     }
   });
 
+  test('a function that a migration wrote without `or replace` comes back too', () => {
+    const plain = partitionSetupIn([
+      { up: first.up.replace('create or replace function', 'CREATE\nFUNCTION') },
+    ]);
+    expect(plain?.[0]).toStartWith('CREATE\nFUNCTION');
+    const { partition = expect.unreachable('the fixture is partitioned') } = securedEvents;
+    const next = again(plain, { ...securedEvents, partition: { ...partition, ahead: 5 } });
+    expect(next.down).toStartWith('create or replace function "ultimate_partitions"(');
+  });
+
   test(
     'a grant given by hand outlives such a migration and its rollback',
     async () => {

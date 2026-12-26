@@ -17,7 +17,7 @@ import { formatWritten } from './generate-format-written';
 import { APP_CONFIG, type SignInEnvKey, signInConfigEdit } from './generate-sign-in-config';
 import { appManifestIfAny, existingArtifacts } from './generate-sign-in-manifest';
 import { readSignInMode, type SignInMode, signInLabel } from './generate-sign-in-mode';
-import { signInNext } from './generate-sign-in-next';
+import { runsSignInSeed, signInNext } from './generate-sign-in-next';
 import { rebaseSignInRuntime } from './generate-sign-in-runtime';
 import { planWrites, writeFiles } from './generate-write';
 import { resolveDbModule } from './handle-registration';
@@ -263,8 +263,9 @@ export async function runSignIn(ctx: CommandContext, root: string): Promise<Comm
   const findings = [...follow.findings, ...swap.findings, ...configFindings, ...refreshed.findings];
   const wrote = { count: written.length, kind: 'sign-in', name: label };
   // Named only over a clean run, as `x g resource` does: a finding's own `fix:` comes first. And only
-  // by the run that wrote the seed: `--oidc` writes none, whatever seed of that name is there.
-  const seeded = report.written.includes(SIGN_IN_SEED_FILE);
+  // by the run that wrote the seed: `--oidc` writes none, whatever seed of that name is there. And
+  // only where the seed runs: with nobody written, no step ends signed in.
+  const seeded = report.written.includes(SIGN_IN_SEED_FILE) && runsSignInSeed(ctx.env);
   const next = findings.length === 0 && seeded ? await signInNext(root, ctx.env) : undefined;
   const steps = (next?.steps ?? []).map((step) => fixForReader(step, ctx.reader));
   const person = { email: SIGN_IN_EMAIL, password: SIGN_IN_PASSWORD };
