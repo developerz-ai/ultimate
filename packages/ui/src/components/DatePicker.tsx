@@ -14,6 +14,7 @@ import { Calendar } from './Calendar';
 import { assertBounds, optionalDateProp, type Weekday } from './calendar-view';
 import styles from './DatePicker.module.scss';
 import { enhancesWithCalendar, inputDate, opensPicker, writeInputDate } from './date-picker-view';
+import { followed, onFormReset } from './field-state';
 import { Icon } from './Icon';
 import inputStyles from './Input.module.scss';
 import { Popover } from './Popover';
@@ -22,7 +23,10 @@ export interface DatePickerProps {
   /** The form field name: the post is the native input's, `YYYY-MM-DD`. */
   name: string;
   id?: string | undefined;
-  /** `YYYY-MM-DD`; anything else is `X_UI_INVALID_VALUE`. */
+  /**
+   * `YYYY-MM-DD`; anything else is `X_UI_INVALID_VALUE`. A change of it is written, and the
+   * calendar opens on it; what is typed or picked stays until then.
+   */
   value?: string | undefined;
   min?: string | undefined;
   max?: string | undefined;
@@ -51,9 +55,23 @@ export function DatePicker(props: DatePickerProps): JSX.Element {
   const [enhanced, setEnhanced] = rt.createSignal(false, { ownedWrite: true });
   const [open, setOpen] = rt.createSignal(false);
   const [current, setCurrent] = rt.createSignal<PlainDate | undefined>(
-    optionalDateProp('DatePicker value', props.value),
+    rt.untrack(() => optionalDateProp('DatePicker value', props.value)),
+    { ownedWrite: true },
   );
   let input: HTMLInputElement | undefined;
+  const value = followed(
+    // Refused if it is no date, as at first: the native field would only go empty.
+    () => optionalDateProp('DatePicker value', props.value) ?? '',
+    (next) => {
+      if (input !== undefined && input.value !== next) input.value = next;
+      setCurrent(inputDate(next));
+    },
+  );
+  onFormReset(
+    rt,
+    () => input,
+    () => () => setCurrent(inputDate(input?.value ?? '')),
+  );
 
   // After mount, never during render: the first client render equals the server's input.
   rt.createEffect(
@@ -80,7 +98,7 @@ export function DatePicker(props: DatePickerProps): JSX.Element {
           type="date"
           id={props.id ?? fallbackId}
           name={props.name}
-          value={props.value ?? ''}
+          defaultValue={value()}
           min={props.min}
           max={props.max}
           required={props.required === true}

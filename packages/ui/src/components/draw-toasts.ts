@@ -63,8 +63,6 @@ function toastRow({ store, dismissLabel }: DrawToastsOptions, item: ToastItem): 
             (key) => buttonStyles[key],
           ),
         ),
-        'aria-disabled': 'false',
-        'aria-busy': 'false',
       },
       [element('span', { class: buttonStyles['label'] }, action.label)],
     );

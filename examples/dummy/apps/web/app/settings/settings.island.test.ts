@@ -118,8 +118,8 @@ const pickZone = (typed: string): void => {
   press('Enter');
 };
 
-/** What the zone picker would post: its hidden input, never the text in the field. */
-const postedZone = (): string | undefined => mounted.find('input[type="hidden"][name="tz"]')?.value;
+/** What the zone picker would post: its unseen select, never the text in the field. */
+const postedZone = (): string | undefined => mounted.find('select[name="tz"]')?.value;
 
 /** Build the real chunk once — Babel plus a browser bundle is seconds, and every case shares it. */
 beforeAll(async () => {
@@ -174,9 +174,9 @@ afterAll(() => {
 describe('the settings island', () => {
   test('mount replaces the server shell with the editor', () => {
     expect(mounted.find('dl')).toBeNull();
-    // The language select; the zone's native select was swapped for the combobox, the theme's for
-    // a segmented strip of native radios (plan 101, 38-ui-pickers).
-    expect(mounted.all('select')).toHaveLength(1);
+    // The language select, and the unseen one the zone's combobox sends by; the theme's was swapped
+    // for a segmented strip of native radios (plan 101, 38-ui-pickers).
+    expect(mounted.all('select')).toHaveLength(2);
     expect(mounted.all('input[type="radio"][name="theme"]')).toHaveLength(3);
     expect(themeRadio('system')?.checked).toBe(true);
     expect(zoneField()).not.toBeNull();
