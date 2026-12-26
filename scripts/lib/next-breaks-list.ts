@@ -47,6 +47,19 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
     ],
   },
   {
+    ids: 'json() operand',
+    title: 'a string on a `json()` column is only that string',
+    change:
+      "`andWhere('settings', 'eq', JSON.stringify(value))` finds rows that hold that very string and no longer the value it spells; 33.x logs `entity.json.text_operand` for each such call, and the fix is the value itself",
+    sources: [
+      {
+        path: 'packages/entity/src/json-operand.ts',
+        anchor: 'Removed in 34.0.0: a string is then only that string.',
+      },
+    ],
+    removes: [{ path: 'packages/entity/src/json-operand.ts', symbol: 'spelledBy' }],
+  },
+  {
     ids: '101-08 Sass',
     title: 'the ui effect mixins take an `fx-` prefix',
     change:
