@@ -1,13 +1,14 @@
-// Where the function finds a table, who may call it, and what it holds meanwhile: a table of another
-// schema on the migrator's path, one whose owner is not the function's, and a scan that nobody waits
-// for. On Postgres. Skips unless `TEST_DATABASE_URL`.
+// Where the function finds a table, who may call it, and what it holds meanwhile: a name in another
+// schema of the path, a table whose owner is not the function's, and a scan that nobody waits for. On Postgres. Skips unless `TEST_DATABASE_URL`.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { DbClient } from './client';
 import type { EntityDescriptionLike } from './entity-shape';
+import { DbError } from './errors';
 import { generateMigration } from './generate';
 import { monthPartition, partitionsOf } from './generate-partition-fixture';
 import { maintainPartitions } from './generate-partition-run';
+import { migrate } from './migrate';
 import { PARTITION_SIGNATURE, partitionSetupSql, retiringComment } from './partition-function';
 import { openPartitionDatabase, type PartitionDatabase } from './partition-live-fixture';
 import {
@@ -17,6 +18,7 @@ import {
   securedMetrics,
   serverNow,
 } from './partition-security-fixture';
+import { partitionSetupIn } from './partition-written';
 import { raw } from './sql';
 
 const url = Bun.env['TEST_DATABASE_URL'];
@@ -36,41 +38,78 @@ describe.skipIf(!hasPostgres)('live · postgres · the partition function and it
   });
   afterEach(() => database?.close());
 
-  test('a table keeps its partitions when the next one is made in another schema of the path', async () => {
+  /** `first, public` for both, with `public` holding all there is. */
+  const twoSchemas = async (): Promise<void> => {
     const { owner, serving, server } = database;
     await run(server, `create schema first authorization ${owner}`);
+    await run(migrator, `grant usage on schema first to ${serving}`);
+    for (const session of [migrator, app]) await run(session, 'set search_path = first, public');
+  };
+  const written = (): Promise<unknown> =>
+    migrator.query(
+      raw(
+        `select pronamespace::regnamespace::text as at from pg_proc where proname = 'ultimate_maintain_partitions'`,
+      ),
+    );
+
+  test('it serves the tables of its own schema, and finds a name in no other', async () => {
+    await twoSchemas();
+    const last = monthPartition('events', now, 2);
+    await run(migrator, `drop table public.${last}`);
+    // A plain table in the way of an unqualified name: the partitioned one is still the function's.
+    await run(migrator, 'create table first.events (id int)');
+    for (const by of [app, migrator]) {
+      expect((await maintainPartitions(by, securedEvents, now)).created).toEqual([last]);
+      await run(migrator, `drop table public.${last}`);
+    }
+    // And one of `first` is not, partitioned or not, whatever `public` has under its name.
     await run(
       migrator,
-      `grant usage on schema first to ${serving}`,
-      `alter default privileges in schema first grant insert on tables to ${serving}`,
+      'alter function public.ultimate_maintain_partitions set search_path = pg_catalog, first, pg_temp',
     );
-    for (const session of [migrator, app]) await run(session, 'set search_path = first, public');
+    for (const by of [app, migrator]) {
+      await expect(maintainPartitions(by, securedEvents, now)).rejects.toMatchObject({
+        meta: { sqlState: '42809' },
+        cause: expect.stringContaining('table events is not partitioned'),
+      });
+    }
+    const [left] = await migrator.query(
+      raw(`select count(*)::int as n from pg_inherits where inhparent = 'public.events'::regclass`),
+    );
+    expect(left).toEqual({ n: 2 });
+  });
+
+  test('a migration that would write a second one in another schema stops, and says where the first is', async () => {
     const visits: EntityDescriptionLike = { ...securedMetrics, name: 'visits', table: 'visits' };
-    const { snapshot } = generateMigration({ entities: base, name: 'first', rowSecurity });
+    const first = generateMigration({ entities: base, name: 'first', rowSecurity });
     const next = generateMigration({
       entities: [...base, visits],
-      current: snapshot,
+      current: { ...first.snapshot, partitionSetup: partitionSetupIn([first]) },
       name: 'visits',
       rowSecurity,
     });
-    await applyScript(migrator, next.up);
-    const last = monthPartition('events', now, 2);
-    for (const by of [app, migrator]) {
-      await run(
-        migrator,
-        `drop table public.${last}`,
-        `drop table ${monthPartition('visits', now, 2)}`,
-      );
-      expect((await maintainPartitions(by, securedEvents, now)).created).toEqual([last]);
-      expect((await maintainPartitions(by, visits, now)).created).toHaveLength(1);
-      expect(
-        await migrator.query(
-          raw(
-            `select relnamespace::regnamespace::text as at from pg_class where relname = '${last}'`,
-          ),
-        ),
-      ).toEqual([{ at: 'public' }]);
-    }
+    const upgrade = (client: DbClient): Promise<unknown> =>
+      migrate({ migrations: [{ ...next, id: '2_visits' }], client, appVersion: 'test' });
+    await twoSchemas();
+    const refusal = await upgrade(migrator).catch((error: unknown) => error);
+    expect(refusal).toMatchObject({
+      code: 'X_MIGRATION_PARTITION_CHANGE',
+      cause: expect.stringContaining('is in schema public, and this migration works in first'),
+    });
+    expect(await written()).toEqual([{ at: 'public' }]);
+    const line = /^psql "\$DATABASE_URL" -c '([^']+)'/.exec(
+      refusal instanceof DbError ? refusal.fix : '',
+    )?.[1];
+    await run(migrator, line ?? '');
+    const again = database.as(database.owner);
+    await upgrade(again);
+    expect(await written()).toEqual([{ at: 'public' }]);
+    // From an empty schema up, one beside a schema that has its own is nobody's second.
+    await run(again, 'set search_path = first, public');
+    await applyScript(again, first.up);
+    await applyScript(again, next.up);
+    expect(await written()).toHaveLength(2);
+    expect((await maintainPartitions(again, visits, now)).created).toEqual([]);
   });
 
   test('whoever owns the table may call the function of another owner', async () => {

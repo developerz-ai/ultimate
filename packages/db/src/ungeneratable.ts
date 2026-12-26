@@ -9,7 +9,11 @@
 import { PARTITION_FUNCTION } from './generate-partition';
 import { isNotedRename } from './index-name-moved';
 import { isContractBackfill } from './not-null-contract';
-import { EARLIER_PARTITION_FUNCTION, PARTITION_LOCKDOWN } from './partition-function';
+import {
+  EARLIER_PARTITION_FUNCTION,
+  PARTITION_HERE,
+  PARTITION_LOCKDOWN,
+} from './partition-function';
 import { ROW_SECURITY_POLICY, SCHEMA_LOCKDOWN } from './row-security';
 import { stripSqlNoise } from './sql-noise';
 import { blockLabel, nameOf, pastComments, tokensOf } from './sql-tokens';
@@ -148,11 +152,13 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   // One of each per name: this release's, and the one an earlier release wrote.
   ...PARTITION_FUNCTIONS.flatMap((identifier): readonly GeneratableForm[] => [
     {
-      // Six arguments: what releases up to 33.3 wrote ahead of theirs.
       name: 'drop function if exists … (partition function)',
       identifier,
+      // Six arguments: the first of the earlier ones, which releases up to 33.3 dropped ahead of theirs.
       pattern:
-        /^drop\s+function\s+if\s+exists\s+""\s*\(\s*text\s*,\s*text\s*,\s*text\s*,\s*integer\s*,\s*bigint\s*,\s*timestamptz\s*(?:,\s*timestamptz\s*)?\)$/,
+        identifier === PARTITION_FUNCTION
+          ? /^drop\s+function\s+if\s+exists\s+""\s*\((?:\s*text\s*,){3}\s*integer\s*,\s*bigint\s*,\s*timestamptz\s*,\s*timestamptz\s*\)$/
+          : /^drop\s+function\s+if\s+exists\s+""\s*\((?:\s*text\s*,){3}\s*integer\s*,\s*bigint\s*,\s*timestamptz\s*(?:,\s*timestamptz\s*)?\)$/,
     },
     {
       name: 'create or replace function … returns jsonb',
@@ -169,6 +175,7 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   ]),
   // Its lockdown (`partitionLockdownSql`): one `do` block, known by its quoted label.
   { name: 'do … (partition function lockdown)', label: PARTITION_LOCKDOWN, pattern: /^do$/ },
+  { name: 'do … (where the partition function is)', label: PARTITION_HERE, pattern: /^do$/ },
   // `SCHEMA_LOCKDOWN_SQL` (`row-security.ts`): one `do` block, known by its quoted label.
   { name: 'do … (schema lockdown)', label: SCHEMA_LOCKDOWN, pattern: /^do$/ },
   // `database.rowSecurity` (`row-security-plan.ts`): both halves. Absent until 31.3 as well.

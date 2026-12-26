@@ -2,7 +2,7 @@
 // that ends it. Postgres answers `permission denied for schema public`, which names neither the
 // function an older release wrote nor the grant the operator has still to give.
 
-import { renderFixShellArg, renderThrowable, stringField } from '@ultimat3/core';
+import { renderFixShellArg, renderThrowable, singleLine, stringField } from '@ultimat3/core';
 import type { DbClient } from './client';
 import { psqlCommand } from './dependent-view';
 import type { EntityDescriptionLike, PartitionDescriptionLike } from './entity-shape';
@@ -12,6 +12,7 @@ import { embeddedDev } from './migrate-dev-fix';
 import {
   EARLIER_PARTITION_FUNCTION,
   PARTITION_BACKFILL_REFUSED,
+  PARTITION_ELSEWHERE,
   PARTITION_INSERT_REFUSED,
   PARTITION_LEFT_OPEN,
   PARTITION_SIGNATURE,
@@ -111,6 +112,20 @@ export function partitionsOpenIn(error: unknown): DbError | undefined {
   return detail === undefined
     ? undefined
     : partitionsLeftOpen(table, JSON.parse(detail) as unknown, error.sourceError);
+}
+
+/** `PARTITION_HERE_SQL`'s refusal. Its detail is the statement that ends it. */
+export function partitionsElsewhere(error: unknown): DbError | undefined {
+  if (!(error instanceof DbError)) return undefined;
+  const message = stringField(error.sourceError, 'message') ?? '';
+  const line = stringField(error.sourceError, 'detail');
+  if (!message.startsWith(PARTITION_ELSEWHERE) || line === undefined) return undefined;
+  return new DbError({
+    code: 'X_MIGRATION_PARTITION_CHANGE',
+    cause: `${singleLine(message)}: the function serves the tables of its own schema, so a second one would leave them without`,
+    fix: `${psqlCommand(line)}   # DATABASE_URL as the role that migrates, and no search_path in it; then x db migrate. An app has its partitioned tables in one schema`,
+    sourceError: error.sourceError,
+  });
 }
 
 /** The error to throw for `error`: itself, unless the role or the function is what refused. */

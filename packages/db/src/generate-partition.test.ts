@@ -44,8 +44,12 @@ describe('generateMigration · entity({ partitionBy })', () => {
       now: NOW,
     });
     const at = (text: string): number => both.up.indexOf(text);
-    expect(at('do $partitions$')).toBeGreaterThan(at('create or replace function'));
-    expect(at(`select "${PARTITION_FUNCTION}"('logs'`)).toBeGreaterThan(at('do $partitions$'));
+    expect(at('<<"ultimate_partitions_lockdown">>')).toBeGreaterThan(
+      at('create or replace function'),
+    );
+    expect(at(`select "${PARTITION_FUNCTION}"('logs'`)).toBeGreaterThan(
+      at('<<"ultimate_partitions_lockdown">>'),
+    );
     expect(both.up).toContain('{"events":{"kind":"timestamptz","unit":"month","ahead":2');
     expect(both.up).toContain('"logs":{"kind":"timestamptz","unit":"month","ahead":2');
     // The one that has its partitions gets no call, and rolling back leaves its own list.

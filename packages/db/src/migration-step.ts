@@ -21,7 +21,7 @@ import {
   migrationStatementRefused,
 } from './migration-errors';
 import { contractScanned } from './not-null-contract';
-import { partitionsOpenIn } from './partition-refused';
+import { partitionsElsewhere, partitionsOpenIn } from './partition-refused';
 import { servingRoleOwns } from './row-security-role';
 import { announceCommitted, announceSchemaChange } from './schema-changed';
 import { closeSchemaFirst } from './schema-closed';
@@ -81,6 +81,7 @@ function refusedInFile(
   return (
     servingRoleOwns(step.id, error) ??
     partitionsOpenIn(error) ??
+    partitionsElsewhere(error) ??
     migrationStatementRefused(step.id, step.up.slice(0, start).split('\n').length, error)
   );
 }

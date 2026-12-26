@@ -2,9 +2,9 @@
 // The `.snapshot.json` records that a table is partitioned and not which release's function
 // maintains it, or for which tables, so an outdated one looked right to `x db gen`.
 
-import { PARTITION_FUNCTION, PARTITION_LOCKDOWN } from './partition-function';
+import { PARTITION_FUNCTION, PARTITION_LOCKDOWN, PARTITION_SIGNATURE } from './partition-function';
 import { identifier } from './sql';
-import { blockLabel, isWord, nameOf, pastComments, tokensOf } from './sql-tokens';
+import { blockLabel, isWord, itemsOf, nameOf, pastComments, tokensOf } from './sql-tokens';
 import { statementsOf } from './statement-split';
 
 /** The statement past its leading comments, on `\n` whatever the checkout's line ending is. */
@@ -14,13 +14,26 @@ const bare = (statement: string): string =>
 /** As `x db gen` opens it, and nobody else: one written by hand under its name is not the one there. */
 const CREATES = `create or replace function ${identifier(PARTITION_FUNCTION).text}(`;
 
-/** In any spelling. The name is the framework's, so whichever goes, the next `x db gen` writes it again. */
+/** A name and its argument types as Postgres reads them, whatever the case, the quotes and the spaces. */
+const spelled = (words: readonly string[]): string =>
+  words.map(nameOf).join(' ').replaceAll('timestamp with time zone', 'timestamptz');
+const OURS: readonly string[] = [spelled(tokensOf(PARTITION_SIGNATURE)), PARTITION_FUNCTION];
+
+/** Whether it drops that very function: by its name alone, or with its argument types. */
 function drops(statement: string): boolean {
   const words = tokensOf(statement);
-  return (
-    isWord(words[0], 'drop') &&
-    (isWord(words[1], 'function') || isWord(words[1], 'routine')) &&
-    words.some((word) => nameOf(word) === PARTITION_FUNCTION)
+  if (
+    !isWord(words[0], 'drop') ||
+    !['function', 'routine'].some((each) => isWord(words[1], each))
+  ) {
+    return false;
+  }
+  return itemsOf(words.slice(isWord(words[2], 'if') ? 4 : 2)).some((item) =>
+    OURS.includes(
+      spelled(item)
+        .replace(/^public \. /, '')
+        .replace(/(?: cascade| restrict)? ;$/, ''),
+    ),
   );
 }
 

@@ -10,6 +10,7 @@ import { findTable, type SchemaDescription } from './introspect';
 import {
   EARLIER_PARTITION_FUNCTION,
   PARTITION_FUNCTION,
+  PARTITION_HERE_SQL,
   PARTITION_SIGNATURE,
   type PartitionRegistration,
   partitionSetupSql,
@@ -66,29 +67,38 @@ export interface PartitionMaintenanceOptions {
  * retires the oldest one itself (`partition-function.ts`). `maintainPartitions` runs both halves.
  * With `from`, it also creates every partition back to `from`'s and sweeps NOTHING: a backfill's
  * preparation must not drop the partitions it just made for rows older than the window.
- * Answers one row, `{ result: { created, expired, dropped } }`. `null` on a plain table.
+ * Answers one row, `{ result: { created, expired, dropped } }`. `null` on a plain table. It names this
+ * release's function: until `x db gen "partitions"` and `x db migrate` have run after an upgrade,
+ * `maintainPartitions` alone works, which finds the earlier one.
  */
 export function partitionMaintenance(
   entity: EntityDescriptionLike,
   instant: Date,
   options: PartitionMaintenanceOptions = {},
 ): SqlFragment | null {
-  return maintenanceBy(PARTITION_FUNCTION, entity, instant, options);
+  const { partition } = entity;
+  return partition === undefined
+    ? null
+    : maintenanceBy(PARTITION_FUNCTION, entity, partition, instant, options);
 }
 
-/** The same call to `fn`: an app that has not migrated since the upgrade has the earlier one alone. */
+/**
+ * The same call to `fn`: an app that has not migrated since the upgrade has the earlier one alone. The
+ * first of those took no `since`, so a call that has none leaves it out there.
+ */
 export function maintenanceBy(
   fn: string,
   entity: EntityDescriptionLike,
+  partition: PartitionDescriptionLike,
   instant: Date,
   options: PartitionMaintenanceOptions,
-): SqlFragment | null {
-  const partition = entity.partition;
-  if (partition === undefined) return null;
+): SqlFragment {
   const from = options.from === undefined ? null : options.from.toISOString();
   const keep =
     partition.retain === undefined || from !== null ? null : Math.trunc(partition.retain.afterMs);
-  return sql`select ${raw(identifier(fn).text)}(${entity.table}, ${partitionKind(entity, partition)}, ${partition.interval}, ${Math.trunc(partition.ahead)}::integer, ${keep}::bigint, ${instant.toISOString()}::timestamptz, ${from}::timestamptz) as result`;
+  const since =
+    fn === EARLIER_PARTITION_FUNCTION && from === null ? raw('') : sql`, ${from}::timestamptz`;
+  return sql`select ${raw(identifier(fn).text)}(${entity.table}, ${partitionKind(entity, partition)}, ${partition.interval}, ${Math.trunc(partition.ahead)}::integer, ${keep}::bigint, ${instant.toISOString()}::timestamptz${since}) as result`;
 }
 
 /** What the function may do, one entry per partitioned entity: its whole authority. */
@@ -169,6 +179,7 @@ export function partitionPlan(
   ) {
     plan.up.push(EARLIER_KEPT);
   }
+  if (outdated && (written ?? []).length > 0) plan.up.push(PARTITION_HERE_SQL);
   plan.up.push(...setup, ...calls);
   // `down` is reversed whole, so the earlier text goes in last statement first. In place: who may
   // execute it stays as this one's lockdown left it.

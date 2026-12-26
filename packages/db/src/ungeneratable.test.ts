@@ -11,6 +11,7 @@ import type {
 } from './entity-shape';
 import { generateMigration, snapshotOf } from './generate';
 import type { SchemaDescription } from './introspect';
+import { partitionSetupSql } from './partition-function';
 import { tenantPoliciesIn } from './row-security-written';
 import { stripSqlNoise } from './sql-noise';
 import { blockLabel } from './sql-tokens';
@@ -95,6 +96,7 @@ ALTER TABLE likes REPLICA IDENTITY FULL;
           `select backfill_slugs();`,
           `create policy owner_only on posts using (true);`,
           `drop function if exists "ultimate_partitions"(text);`,
+          `drop function if exists "ultimate_maintain_partitions"(text, text, text, integer, bigint, timestamptz);`,
           `alter table "posts" enable trigger all;`,
           // The partition call's and the policy's SHAPES with another name: blanked, each reads
           // like the generator's, so the name is what tells them apart.
@@ -104,7 +106,7 @@ ALTER TABLE likes REPLICA IDENTITY FULL;
           `alter policy "owner_only" on "posts" using (true);`,
         ].join('\n'),
       ),
-    ).toHaveLength(9);
+    ).toHaveLength(10);
   });
 
   test('an index or a constraint renamed by hand is reported, whatever is renamed beside it', () => {
@@ -393,8 +395,7 @@ describe('unit · the generatable list is the generators own output', () => {
       // Without this the corpus holds no `replica identity` statement.
       replicaIdentityFull: ['posts'],
     });
-    // The non-transactional step too: an index removal and a concurrent build land there, and a
-    // corpus without it would hold `drop index concurrently` to no form at all.
+    // The non-transactional step too: an index removal and a concurrent build land there.
     const later = migration.followUp;
     const renamed = generateMigration({
       entities: [notes('headline')],
@@ -402,7 +403,9 @@ describe('unit · the generatable list is the generators own output', () => {
       name: 'rename title to headline',
       rollingUnsafe: true,
     });
+    const current = { tables: [], partitionSetup: partitionSetupSql([]) };
     return [
+      generateMigration({ entities: [events], current, name: 'again' }).up,
       migration.up,
       migration.down,
       ...(later === undefined ? [] : [later.up, later.down]),
@@ -416,8 +419,7 @@ describe('unit · the generatable list is the generators own output', () => {
   });
 
   test('every form on the list is a statement the corpus actually contains', () => {
-    // Without it the list may quietly grow an entry that excuses hand-written SQL. Read through
-    // the same splitter and blanker the classifier uses.
+    // Without it the list may quietly grow an entry that excuses hand-written SQL.
     const statements = corpus()
       .flatMap((half) => statementsOf(half))
       .map((each) => ({

@@ -138,10 +138,11 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
  *   cannot run in a function, so the OLDEST expired partition is detached and dropped here, by the
  *   same clock: `instant` can keep one longer and never take one early.
  *
- * Every name is resolved in `pg_catalog` alone. The schemas of the migrator's path ride on the
- * function's own `search_path` (`partitionLockdownSql`), are read off it by the first expression to
- * run, and are taken off the path by the second. A table is the first of its name in them, as it is
- * for every statement, and its partitions are made beside it. A partition of a table with row security gets it
+ * Every name is resolved in `pg_catalog` alone. The function serves the tables of its own schema and
+ * looks in no other: a name there that is no partitioned table is refused, whatever a schema further
+ * along a path holds under it. Its schema rides second on its own `search_path`
+ * (`partitionLockdownSql`), is read off it by the first expression to run, and is taken off the path
+ * by the second. A partition of a table with row security gets it
  * enabled and forced with no policy: a read through the table never asks a partition's, and one
  * that names the partition finds nothing. That holds for a partition of a partition, and for one
  * another role owns where the function may alter it. Where it may not, the table's owner gets an
@@ -169,19 +170,18 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
 export const partitionFunctionSql = (tables: readonly PartitionRegistration[]): string =>
   `create or replace function ${NAME}(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamptz default now(), since timestamptz default null) returns jsonb language plpgsql set datestyle = 'ISO, YMD' set timezone = 'UTC' set row_security = 'off' set constraint_exclusion = 'on' as $partitions$
 declare
-  homes name[] := pg_catalog.current_schemas(false);
+  home text := (pg_catalog.current_schemas(false))[2];
   pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
   registered jsonb := ${registryLiteral(tables)} -> parent;
   caller text := coalesce(nullif(current_setting('role'), 'none'), session_user::text);
-  home text; parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean; past boolean; locked boolean := false;
+  parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean; past boolean; locked boolean := false;
   step interval; head timestamp; low timestamp; high timestamp; cut timestamp; ends timestamp;
   part text; part_oid oid; child record; held oid[]; starts timestamp[]; stops timestamp[];
   created text[] := '{}'; dropped text[] := '{}'; expired jsonb := '[]'; opened jsonb := '[]';
 begin
-  select c.oid, c.relowner, n.nspname into parent_oid, parent_owner, home
+  select c.oid, c.relowner into parent_oid, parent_owner
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = any (homes) and left(n.nspname, 3) <> 'pg_' and c.relname = parent and c.relkind = 'p'
-    order by array_position(homes, n.nspname) limit 1;
+    where n.nspname = home and left(home, 3) <> 'pg_' and c.relname = parent and c.relkind = 'p';
   if not found then
     raise exception 'X_MIGRATION_PARTITION_CHANGE: table % is not partitioned, and its entity declares partitionBy', parent
       using errcode = '42809', hint = 'Postgres cannot partition a table in place: declare a new entity with partitionBy, run partitions() with from: <its oldest row>, then backfill() it';
@@ -351,7 +351,6 @@ export const partitionLockdownSql = (tables: readonly PartitionRegistration[]): 
   `do $partitions$
 <<"${PARTITION_LOCKDOWN}">>
 declare
-  homes name[] := pg_catalog.current_schemas(false);
   home text := pg_catalog.current_schema();
   path text := pg_catalog.current_setting('search_path');
   pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
@@ -359,16 +358,38 @@ declare
   writer record;
 begin
   execute format('revoke all on function %s from public', fn);
-  execute format('alter function %s security definer set search_path = pg_catalog, %s, pg_temp', fn,
-    (select string_agg(quote_ident(u.name), ', ' order by u.at) from unnest(homes) with ordinality as u(name, at) where left(u.name, 3) <> 'pg_'));
+  execute format('alter function %s security definer set search_path = pg_catalog, %I, pg_temp', fn, home);
   for writer in select r.rolname from pg_roles r where r.rolname = '${APP_ROLE}' or exists (
     select from pg_class c join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = any (homes) and c.relkind = 'p' and not r.rolsuper and r.rolname !~ '^pg_'
+    where n.nspname = home and c.relkind = 'p' and not r.rolsuper and r.rolname !~ '^pg_'
     and c.relname in (select jsonb_object_keys(${registryLiteral(tables)}))
     and has_any_column_privilege(r.oid, c.oid, 'INSERT')) loop
     execute format('grant execute on function %s to %I', fn, writer.rolname);
   end loop;
   perform set_config('search_path', path, true);
+end $partitions$;`;
+
+/** The label of the block below. */
+export const PARTITION_HERE = 'ultimate_partitions_here';
+/** What it says, and `partition-refused.ts` reads. */
+export const PARTITION_ELSEWHERE = 'its partitions function is in schema';
+
+/**
+ * Ahead of a function that replaces an earlier one: that one is in the schema the migration works in.
+ * In another `create or replace` would make a second beside it, which serves no table of the first.
+ * One that is gone replaces nothing, and a database made from nothing has it where it was made.
+ */
+export const PARTITION_HERE_SQL = `do $partitions$
+<<"${PARTITION_HERE}">>
+declare
+  home text := pg_catalog.current_schema();
+  there text := (select n.nspname from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid operator(pg_catalog.=) p.pronamespace
+    where p.oid operator(pg_catalog.=) pg_catalog.to_regprocedure('${PARTITION_SIGNATURE}'));
+begin
+  if there operator(pg_catalog.<>) home then
+    raise exception '${PARTITION_ELSEWHERE} %, and this migration works in %', there, home
+      using errcode = '42P07', detail = pg_catalog.format('alter role %I in database %I set search_path = %I', current_user, pg_catalog.current_database(), there);
+  end if;
 end $partitions$;`;
 
 /** Both statements, in apply order: what one migration writes and the next one compares. */

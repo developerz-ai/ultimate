@@ -5,7 +5,7 @@
 
 import { finiteCount } from '@ultimat3/core';
 import type { DbClient } from './client';
-import type { EntityDescriptionLike } from './entity-shape';
+import type { EntityDescriptionLike, PartitionDescriptionLike } from './entity-shape';
 import { maintenanceBy, type PartitionMaintenanceOptions } from './generate-partition';
 import { setLocal } from './local-settings';
 import {
@@ -23,6 +23,7 @@ import {
   partitionUsedAgain,
 } from './partition-refused';
 import { identifier, literal, raw, type SqlFragment, sql } from './sql';
+import { SQLSTATE, sqlState } from './sqlstate';
 import { withTransaction } from './transaction';
 import type { DbTx } from './transaction-options';
 
@@ -188,6 +189,15 @@ async function retire(
   });
 }
 
+/** Asked where this release's function is missing, and there alone. */
+async function hasEarlierAlone(client: DbClient, error: unknown): Promise<boolean> {
+  if (sqlState(error) !== SQLSTATE.undefinedFunction) return false;
+  const row = await client.one<{ readonly alone: boolean }>(sql`
+    select to_regprocedure(${PARTITION_SIGNATURE}) is null
+      and to_regproc(${identifier(EARLIER_PARTITION_FUNCTION).text}) is not null as alone`);
+  return row?.alone === true;
+}
+
 /**
  * Creates what `partitionBy` (and `from`) need, then retires each expired partition, resuming a
  * run that died anywhere in between: a `pending` detach is finalized, a `detached` one is dropped.
@@ -202,20 +212,7 @@ export async function maintainPartitions(
 ): Promise<PartitionRun> {
   const { partition } = entity;
   if (partition === undefined) return { created: [], dropped: [] };
-  // Until `x db gen` and `x db migrate` have run after the upgrade there is the earlier one alone,
-  // and a role that owns the table goes on with that.
-  const found = await client.one<{ readonly earlier: boolean }>(sql`
-    select to_regprocedure(${PARTITION_SIGNATURE}) is null
-      and to_regproc(${identifier(EARLIER_PARTITION_FUNCTION).text}) is not null as earlier`);
-  const fn = found?.earlier === true ? EARLIER_PARTITION_FUNCTION : PARTITION_FUNCTION;
-  const create = maintenanceBy(
-    fn,
-    { ...entity, partition: { ...partition, retain: undefined } },
-    instant,
-    options,
-  );
-  const judge = maintenanceBy(fn, entity, instant, options);
-  if (create === null || judge === null) return { created: [], dropped: [] };
+  const create = { ...partition, retain: undefined };
   const ms = finiteCount(
     'maintainPartitions',
     'lockTimeoutMs',
@@ -226,20 +223,27 @@ export async function maintainPartitions(
     const created: string[] = [];
     // Every call makes what is due by then: the period can turn between two of them. What one finds
     // open is for a person, and ends the run there: the partitions are made, and none is dropped.
-    const next = async (statement: SqlFragment): Promise<Answer> => {
-      const answer = await ask(client, ms, statement);
+    let fn = PARTITION_FUNCTION;
+    const next = async (kept: PartitionDescriptionLike): Promise<Answer> => {
+      const answer = await ask(client, ms, maintenanceBy(fn, entity, kept, instant, options));
       created.push(...answer.created);
       if (answer.open !== undefined) throw partitionsLeftOpen(entity.table, answer.open);
       return answer;
     };
-    await next(create);
+    await next(create).catch(async (error: unknown) => {
+      // Until `x db gen` and `x db migrate` have run after the upgrade there is the earlier one alone,
+      // and a role that owns the table goes on with that.
+      if (!(await hasEarlierAlone(client, error))) throw error;
+      fn = EARLIER_PARTITION_FUNCTION;
+      await next(create);
+    });
     const dropped: string[] = [];
     if (partition.retain === undefined || options.from !== undefined) return { created, dropped };
-    let answer = await next(judge);
+    let answer = await next(partition);
     // The function retires one per call and stops answering any: every turn is a partition fewer.
     while (answer.dropped.length > 0) {
       dropped.push(...answer.dropped);
-      answer = await next(judge);
+      answer = await next(partition);
     }
     const by = {
       table: entity.table,

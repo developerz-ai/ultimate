@@ -10,7 +10,7 @@ import { setLocal } from './local-settings';
 import { actsAsSql, SCHEMA_LOCKDOWN, servingSql } from './row-security';
 import { servingRoleOwns } from './row-security-role';
 import { APP_ROLE } from './row-security-roles';
-import { raw, sql } from './sql';
+import { literal, raw, sql } from './sql';
 import { blockLabel } from './sql-tokens';
 import { SQLSTATE } from './sqlstate';
 import { statementsOf } from './statement-split';
@@ -83,6 +83,17 @@ async function awaitOpenOnes(session: DbClient, step: ClosedSchemaStep): Promise
         );
         const still = new Set(held.map(({ at }) => at));
         open = open.filter(({ at }) => still.has(at));
+      }
+      // Asked last: one of those may have ended so, and it has no session to wait for.
+      const prepared = await tx.query<{ readonly gid: string }>(
+        raw('select gid from pg_prepared_xacts where database = current_database() order by gid'),
+      );
+      if (prepared.length > 0) {
+        const names = prepared.map(({ gid }) => literal(gid).text);
+        throw driverError(`migration "${step.id}": close the schema`, {
+          code: SQLSTATE.lockNotAvailable,
+          message: `the prepared transaction ${names.join(', ')} may have made something the migration would run: commit prepared or rollback prepared ends one`,
+        });
       }
     },
     { client: session, isolation: 'read committed' },

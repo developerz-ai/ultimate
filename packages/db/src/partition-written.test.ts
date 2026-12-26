@@ -139,6 +139,10 @@ describe('partitionSetupIn', () => {
       `-- ${PARTITION_SIGNATURE}\nselect 1;`,
       'CREATE FUNCTION public.ultimate_maintain_partitions(a int) returns int as $$ $$;',
       'drop function "ULTIMATE_MAINTAIN_PARTITIONS"(text);',
+      // An overload is another function, and so is one of another schema or with a type of its own.
+      'drop routine other(int, text), ultimate_maintain_partitions(text, text);',
+      `drop function audit.${PARTITION_SIGNATURE};`,
+      `drop function ${PARTITION_SIGNATURE.replace('(text', '(audit.text')};`,
       // What an earlier release wrote, and what drops it.
       'create or replace function "ultimate_partitions"(parent text) returns int as $$ $$;',
       'drop function if exists "ultimate_partitions";',
@@ -151,7 +155,7 @@ describe('partitionSetupIn', () => {
   test.each([
     `drop function if exists ${PARTITION_SIGNATURE};`,
     'DROP\nFUNCTION public.Ultimate_Maintain_Partitions CASCADE;',
-    'drop routine other(int, text), ultimate_maintain_partitions(text, text);',
+    `drop routine other(int, text), "public" . ${PARTITION_SIGNATURE.replace('timestamptz', 'timestamp with time zone')} restrict;`,
   ])('dropped by a migration it is written again, and `down` drops it: %s', (up) => {
     const setup = partitionSetupIn([{ up: first.up }, { up }]);
     expect(setup).toEqual([]);
@@ -334,8 +338,19 @@ describe('an app that still has the older function', () => {
     expect(error.fix).toStartWith('x db gen "partitions" && x db migrate');
   });
 
-  test('till then the owner`s run goes on with it', async () => {
+  test.each([
+    ['seven', (fn: string) => fn],
+    [
+      'six',
+      (fn: string) =>
+        fn
+          .replace(', since timestamptz default null)', ')')
+          .replace(/date_trunc\(unit, since [^)]*\)/, 'head'),
+    ],
+  ])('till then the owner`s run goes on with it, of %s arguments', async (_, of) => {
     await assumeRole(client, MIGRATOR_ROLE);
+    const shipped = statementsOf(await earlier()).find((each) => /^create or replace f/.test(each));
+    await run(client, 'drop function "ultimate_partitions"', of(shipped ?? ''));
     const last = monthPartition('events', await serverNow(client), 2);
     await run(client, `drop table "${last}"`);
     const now = await serverNow(client);
@@ -343,6 +358,7 @@ describe('an app that still has the older function', () => {
       created: [last],
       dropped: [],
     });
+    await run(client, 'drop function "ultimate_partitions"', shipped ?? '');
   });
 
   test('the generated step writes one beside it, and neither half touches the earlier one', async () => {

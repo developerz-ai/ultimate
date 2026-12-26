@@ -2,7 +2,8 @@
 // what the statement is, never by what is written in one.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-import { pgliteClient } from './pglite';
+import { PGlite } from '@electric-sql/pglite';
+import { type PgliteDriver, pgliteClient } from './pglite';
 import { SCHEMA_LOCKDOWN, SCHEMA_LOCKDOWN_SQL } from './row-security';
 import { schemaLockedIn } from './row-security-written';
 import { closeSchemaFirst } from './schema-closed';
@@ -34,6 +35,34 @@ describe('embedded · pglite · the block that closes a schema', () => {
     for (const each of OTHERS) {
       expect(schemaLockedIn([{ up: SCHEMA_LOCKDOWN_SQL }, { up: `${each};` }])).toBe(true);
       expect(ungeneratableStatements(`${each};`)).toHaveLength(1);
+    }
+  }, 30_000);
+
+  test('a prepared transaction ends it, by its name: no session is left to wait for', async () => {
+    const params = [...PGlite.defaultStartParams, '-c', 'max_prepared_transactions=2'];
+    const other = pgliteClient({ driver: new PGlite({ startParams: params }) as PgliteDriver });
+    const close = (): Promise<void> =>
+      closeSchemaFirst(other, { id: '1_notes', up: SCHEMA_LOCKDOWN_SQL, lockTimeoutMs: 1000 });
+    try {
+      for (const statement of [
+        'create role x_app',
+        'grant create on schema public to x_app',
+        'set role x_app',
+        'begin',
+        `create function planted() returns int language sql as 'select 1'`,
+        `prepare transaction 'it''s mine'`,
+        'reset role',
+      ]) {
+        await other.execute(raw(statement));
+      }
+      await expect(close()).rejects.toMatchObject({
+        code: 'X_DB_LOCK_TIMEOUT',
+        cause: expect.stringContaining(`the prepared transaction 'it''s mine' may have made`),
+      });
+      await other.execute(raw(`rollback prepared 'it''s mine'`));
+      await close();
+    } finally {
+      await other.close();
     }
   }, 30_000);
 

@@ -11,19 +11,18 @@ CREATE OR REPLACE FUNCTION public.ultimate_maintain_partitions(parent text, kind
  SET search_path TO 'pg_catalog', 'public', 'pg_temp'
 AS $function$
 declare
-  homes name[] := pg_catalog.current_schemas(false);
+  home text := (pg_catalog.current_schemas(false))[2];
   pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
   registered jsonb := '{"quota_alerts":{"kind":"date","unit":"month","ahead":3,"keep_ms":34560000000}}'::jsonb -> parent;
   caller text := coalesce(nullif(current_setting('role'), 'none'), session_user::text);
-  home text; parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean; past boolean; locked boolean := false;
+  parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean; past boolean; locked boolean := false;
   step interval; head timestamp; low timestamp; high timestamp; cut timestamp; ends timestamp;
   part text; part_oid oid; child record; held oid[]; starts timestamp[]; stops timestamp[];
   created text[] := '{}'; dropped text[] := '{}'; expired jsonb := '[]'; opened jsonb := '[]';
 begin
-  select c.oid, c.relowner, n.nspname into parent_oid, parent_owner, home
+  select c.oid, c.relowner into parent_oid, parent_owner
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = any (homes) and left(n.nspname, 3) <> 'pg_' and c.relname = parent and c.relkind = 'p'
-    order by array_position(homes, n.nspname) limit 1;
+    where n.nspname = home and left(home, 3) <> 'pg_' and c.relname = parent and c.relkind = 'p';
   if not found then
     raise exception 'X_MIGRATION_PARTITION_CHANGE: table % is not partitioned, and its entity declares partitionBy', parent
       using errcode = '42809', hint = 'Postgres cannot partition a table in place: declare a new entity with partitionBy, run partitions() with from: <its oldest row>, then backfill() it';
