@@ -270,7 +270,10 @@ describe.skipIf(chrome === undefined && !required)('SearchableSelect at 390px', 
       await page.focus('[role="combobox"]');
       await page.press('Control+A');
       await page.type('[role="combobox"]', 'tok');
-      await page.waitFor('[role="listbox"]:not(:has([data-value="UTC"]))');
+      // The search's answer: what is picked is in it, and the first value is not.
+      await page.waitFor(
+        '[role="listbox"]:has([data-value="Asia/Tokyo"]):not(:has([data-value="Europe/Berlin"]))',
+      );
       await page.press('Enter');
       const state = `(() => {
         const field = document.querySelector('[role="combobox"]').value;

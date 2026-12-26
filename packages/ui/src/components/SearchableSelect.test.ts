@@ -1,8 +1,7 @@
-// The searchable select's WIRING: a server render is a real `<select name>` and no listbox; under
-// a real Solid runtime the effect swaps in the combobox, keeps focus, posts the chosen value
-// through a second native select, and never posts what was typed. What a browser makes of that one,
-// a reset and a refused submit, is `ui-searchable-select.e2e.test.ts`'s. `searchable-select-view.test.ts` holds
-// the rules; this holds that the component hands them the right events.
+// The searchable select's WIRING under a real Solid runtime: the effect swaps in the combobox, keeps
+// focus, posts the chosen value through a second native select, and never what was typed. The server
+// render is `SearchableSelect-server.test.ts`'s, a browser's part `ui-searchable-select.e2e.test.ts`'s,
+// and the rules are `searchable-select-view.test.ts`'s.
 
 import '../theme/ambient';
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
@@ -13,7 +12,6 @@ import {
   nodesOf,
   one,
   type RenderNode,
-  renderNodes,
   withAttr,
 } from '@ultimat3/core/render-nodes';
 import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
@@ -36,57 +34,6 @@ const posted = (nodes: readonly RenderNode[], state = 'selected'): unknown[][] =
     .filter((option) => option.props[state] === true)
     .map((option) => [select.props['name'], option.props['value']]);
 };
-
-describe('SearchableSelect, server render', () => {
-  test('a native select carrying the name, groups and the chosen option — no listbox', () => {
-    const nodes = renderNodes(SearchableSelect, {
-      name: 'tz',
-      options: ZONES,
-      value: 'Europe/Zurich',
-    });
-    const select = one(byTag(nodes, 'select'), '<select>');
-    expect(select.props['name']).toBe('tz');
-    expect(byTag(nodes, 'optgroup').map((node) => node.props['label'])).toEqual([
-      'Europe',
-      'America',
-    ]);
-    const selected = byTag(nodes, 'option').filter((node) => node.props['selected'] === true);
-    expect(selected.map((node) => node.props['value'])).toEqual(['Europe/Zurich']);
-    expect(withAttr(nodes, 'role', 'listbox')).toHaveLength(0);
-    expect(withAttr(nodes, 'role', 'combobox')).toHaveLength(0);
-  });
-
-  test('with no value a disabled option stands first, or the browser would send the first zone', () => {
-    const first = (props: object): unknown[] => {
-      const nodes = renderNodes(SearchableSelect, { name: 'tz', options: ZONES, ...props });
-      const [option] = byTag(nodes, 'option');
-      return ['value', 'disabled', 'selected', 'children'].map((prop) => option?.props[prop]);
-    };
-    expect(first({ placeholder: 'Pick one' })).toEqual(['', true, true, 'Pick one']);
-    expect(first({}).slice(0, 3)).toEqual(['', true, true]);
-    expect(first({ value: 'Europe/Berlin' }).slice(0, 3)).toEqual(['', true, false]);
-    // Several can be none of them.
-    expect(first({ multiple: true }).slice(0, 2)).toEqual(['Europe/Berlin', false]);
-  });
-
-  test('a value naming no option is refused on the server too, the value named', () => {
-    expect(() =>
-      renderNodes(SearchableSelect, { name: 'tz', options: ZONES, value: 'Mars/Olympus' }),
-    ).toThrow(/Mars\/Olympus/);
-  });
-
-  test('many values: a native multiple select', () => {
-    const nodes = renderNodes(SearchableSelect, {
-      name: 'tz',
-      options: ZONES,
-      multiple: true,
-      value: ['Europe/Berlin', 'America/New_York'],
-    });
-    expect(one(byTag(nodes, 'select'), '<select>').props['multiple']).toBe(true);
-    const selected = byTag(nodes, 'option').filter((node) => node.props['selected'] === true);
-    expect(selected).toHaveLength(2);
-  });
-});
 
 describe('SearchableSelect under a real Solid runtime', () => {
   let solid: Solid;
@@ -358,6 +305,33 @@ describe('SearchableSelect under a real Solid runtime', () => {
     fire(sender(view.nodes()), 'onFocus', {});
     expect(view.focused).toEqual(['combobox']);
     view.dispose();
+  });
+
+  test('a first value a local list no longer offers is refused while chosen, and never given back', async () => {
+    const [options, setOptions] = solid.createSignal(ZONES);
+    const live = {
+      name: 'tz',
+      value: 'Europe/Berlin',
+      get options() {
+        return options();
+      },
+    };
+    const view = await mount(live);
+    setOptions(ZONES.slice(1));
+    expect(() => [solid.flush(), view.nodes()]).toThrow(/Europe\/Berlin.* names no option/);
+    view.dispose();
+    setOptions(ZONES);
+    solid.flush();
+    const next = await mount(live);
+    act(next.combobox(), 'onInput', { currentTarget: { value: 'york' } });
+    act(next.combobox(), 'onKeyDown', keydown('Enter'));
+    setOptions(ZONES.slice(1));
+    solid.flush();
+    next.form.dispatch('reset', {});
+    await new Promise((done) => setTimeout(done, 0));
+    solid.flush();
+    expect([posted(next.nodes()), posted(next.nodes(), 'defaultSelected')]).toEqual([[], []]);
+    next.dispose();
   });
 
   test('a reset somebody cancelled touches neither the pick nor the search, and tells nobody', async () => {

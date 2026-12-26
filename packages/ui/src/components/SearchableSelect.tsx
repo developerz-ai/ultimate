@@ -81,6 +81,8 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   const initial = rt.untrack(() => valuesOf(props));
   /** Their options, in the list's order: a reset needs them, and a search may have left them out. */
   const drawn = rt.untrack(() => props.options.filter(({ value }) => initial.includes(value)));
+  // Under `onSearch` alone: what is taken out of a local list is no longer offered, picked or not.
+  const kept = (): readonly SearchableOption[] => (props.onSearch === undefined ? [] : drawn);
   const [mounted, setMounted] = rt.createSignal(false, { ownedWrite: true });
   const [chosen, setChosen] = rt.createSignal<readonly string[]>(initial, { ownedWrite: true });
   const isChosen = (value: string): boolean => chosen().includes(value);
@@ -129,21 +131,20 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   const view = rt.createMemo((): SearchableView => {
     checkOptions(
       rankedOptions(),
-      chosen().filter((value) => !drawn.some((option) => option.value === value)),
+      chosen().filter((value) => !kept().some((option) => option.value === value)),
     );
     return viewAt(query());
   });
   const picked = (): readonly SearchableOption[] =>
-    chosenOptions([...drawn, ...props.options], chosen());
+    chosenOptions([...kept(), ...props.options], chosen());
   /**
    * What the form can send, in the list's order, as the server's select does. What a search hands
    * back has no order of its own: the first ones, then as picked.
    */
   const sendable = (): readonly string[] => {
-    const values = [...new Set([...drawn.map(({ value }) => value), ...chosen()])];
-    if (props.onSearch !== undefined) return values;
-    const at = new Map(props.options.map(({ value }, index) => [value, index]));
-    return values.sort((a, b) => (at.get(a) ?? -1) - (at.get(b) ?? -1));
+    const values = new Set([...drawn.map(({ value }) => value), ...chosen()]);
+    if (props.onSearch !== undefined) return [...values];
+    return props.options.map(({ value }) => value).filter((value) => values.has(value));
   };
   const placeholder = (): string => props.placeholder ?? ui.t(UI_KEYS.selectNone);
   const text = (): string => query() ?? (many() ? '' : (picked()[0]?.label ?? ''));
@@ -188,7 +189,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
         setOpen(false);
         // A value the page gave in the same turn stands. Given by a `reset` listener of its own, it
         // may have been drawn before the browser reset what is sent.
-        if (picks() === found) commit(initial);
+        if (picks() === found) commit(initial.filter((value) => sendable().includes(value)));
         else for (const option of posted?.options ?? []) option.selected = isChosen(option.value);
         // The same for the field, which it emptied.
         if (input !== undefined) input.value = rt.untrack(text);
