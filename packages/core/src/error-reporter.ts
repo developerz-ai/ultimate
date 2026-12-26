@@ -160,6 +160,7 @@ export function resetErrorReporting(): void {
   environment = undefined;
   enabled = true;
   reported = new WeakMap();
+  provenance = new WeakMap();
 }
 
 function environmentNow(): Environment {
@@ -183,6 +184,7 @@ export interface ReportErrorOptions {
  * The ambient context and the active span fill in whatever the caller did not name.
  */
 export function errorReport(error: unknown, options: ReportErrorOptions): ErrorReport {
+  if (isObject(error)) error = reportIdentity(error);
   const normalized = toUltimateError(error);
   const ctx = tryUseContext();
   const span = currentSpanContext();
@@ -241,6 +243,31 @@ export const REQUESTS_REMEMBERED = 100;
 
 /** For each error object the requests it was reported in, and whether as a failure. */
 let reported = new WeakMap<object, Map<string, boolean>>();
+let provenance = new WeakMap<object, object>();
+
+/** Link a safe local rethrow to its diagnostic identity, without recording a delivery. */
+export function inheritErrorReport(error: object, original: object): void {
+  const identity = reportIdentity(original);
+  // Resolve before linking: a reverse link or self link must never create a cycle.
+  if (identity !== error) provenance.set(error, identity);
+}
+
+function reportIdentity(error: object): object {
+  const visited = new Set<object>();
+  let current = error;
+  // Public aliases may form long chains. Bound the work even for adversarial linking.
+  for (let depth = 0; depth < 1024; depth += 1) {
+    if (visited.has(current)) return error;
+    visited.add(current);
+    const next = provenance.get(current);
+    if (next === undefined) {
+      for (const alias of visited) if (alias !== current) provenance.set(alias, current);
+      return current;
+    }
+    current = next;
+  }
+  return error;
+}
 
 const isObject = (error: unknown): error is object => typeof error === 'object' && error !== null;
 

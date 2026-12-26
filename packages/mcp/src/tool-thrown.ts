@@ -2,7 +2,7 @@
 // arguments were read. One renderer for both, so a policy denial reads the same whichever gate
 // raised it. Split from `server.ts` for the file ceiling; the server is its only caller.
 
-import type { ErrorAudience } from '@ultimat3/core';
+import { type ErrorAudience, inheritErrorReport, UltimateError } from '@ultimat3/core';
 import { toProblem } from '@ultimat3/http';
 import type { McpOutcome } from './audit';
 import { outcomeForCode } from './audit';
@@ -11,6 +11,55 @@ import { asFrameworkError, renderFrameworkError } from './framework-error';
 import type { AnyMcpTool, McpCaller } from './registry';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
 import { errorResponse, INTERNAL_ERROR, resultResponse } from './wire';
+
+const toolErrors = new WeakMap<object, unknown>();
+
+/** Local-only extraction: serialized answers deliberately carry no thrown-value provenance. */
+export function toolErrorOf(answer: unknown): unknown {
+  return typeof answer === 'object' && answer !== null ? toolErrors.get(answer) : undefined;
+}
+
+/** Stamping changes the envelope, never the in-process diagnostic it belongs to. */
+export function transferToolError(
+  original: JsonRpcResponse,
+  answer: JsonRpcResponse,
+): JsonRpcResponse {
+  if (toolErrors.has(original)) toolErrors.set(answer, toolErrors.get(original));
+  return answer;
+}
+
+function associated(
+  answer: JsonRpcResponse,
+  error: unknown,
+  audience: ErrorAudience,
+  text: string,
+  meta?: Readonly<Record<string, unknown>>,
+): JsonRpcResponse {
+  if (typeof error !== 'object' || error === null) return answer;
+  if (audience === 'developer') {
+    toolErrors.set(answer, error);
+    return answer;
+  }
+  // Project the already-rendered lines, not the raw error: callerFix, opacity and docs screening
+  // have all run. No sourceError, issues, or generated stack may restore withheld information.
+  const [head = '', cause = '', fix = '', docs] = text.split('\n');
+  const separator = head.indexOf(': ');
+  const safe = new UltimateError({
+    code: separator < 0 ? head : head.slice(0, separator),
+    cause: cause.slice('  cause: '.length),
+    fix: fix.slice('  fix:   '.length),
+    meta: meta === undefined ? undefined : JSON.parse(JSON.stringify(meta)),
+  });
+  Object.defineProperties(safe, {
+    title: { value: separator < 0 ? safe.title : head.slice(separator + 2) },
+    message: { value: text },
+    docs: { value: docs?.slice('  docs:  '.length) },
+    stack: { value: undefined },
+  });
+  inheritErrorReport(safe, error);
+  toolErrors.set(answer, safe);
+  return answer;
+}
 
 /**
  * OUTCOME 3 arrives here: the tool ran its policy through `guard()` and the policy said no. An
@@ -49,20 +98,37 @@ export function thrownResponse(
     // and dev mode would lift the opacity an unclassified failure's meta is withheld under.
     const meta = toProblem(error).meta;
     if (meta === undefined) {
-      return resultResponse(id, { content: [{ type: 'text', text }], isError: true });
+      return associated(
+        resultResponse(id, { content: [{ type: 'text', text }], isError: true }),
+        error,
+        audience,
+        text,
+      );
     }
     const structured = { code: framework.code, meta };
-    return resultResponse(id, {
-      content: [
-        { type: 'text', text },
-        { type: 'text', text: JSON.stringify(structured) },
-      ],
-      structuredContent: structured,
-      isError: true,
-    });
+    return associated(
+      resultResponse(id, {
+        content: [
+          { type: 'text', text },
+          { type: 'text', text: JSON.stringify(structured) },
+        ],
+        structuredContent: structured,
+        isError: true,
+      }),
+      error,
+      audience,
+      text,
+      meta,
+    );
   }
   audit.toolCall({ tool: name, outcome: 'failed', caller }, { error });
-  return errorResponse(id, INTERNAL_ERROR, `tool "${name}" failed unexpectedly`);
+  const message = `tool "${name}" failed unexpectedly`;
+  return associated(
+    errorResponse(id, INTERNAL_ERROR, message),
+    error,
+    audience,
+    `X_INTERNAL\n  cause: ${message}\n  fix:   x errors explain X_INTERNAL --json`,
+  );
 }
 
 /** What the tool's `admit` threw for this caller, or `undefined` when it let them through. */
