@@ -14,6 +14,7 @@ import { axRecord, toAxTreeNodes } from './ax-node';
 import { captureConsole } from './cdp-console-capture';
 import { tabEmulation } from './cdp-e2e-emulation';
 import { committedSince, droppedReply, frameLoaderOf, navigateReply } from './cdp-e2e-navigate';
+import { atCaller, evaluated, thrownIn } from './cdp-evaluated';
 import { keyEvents } from './cdp-key-press';
 import { pointerClickOn } from './cdp-pointer-click';
 import { registerTabPort } from './cdp-ports';
@@ -29,25 +30,6 @@ const literalOf = (selector: string): string =>
     .replaceAll('<', '\\u003c')
     .replaceAll('\u2028', '\\u2028')
     .replaceAll('\u2029', '\\u2029');
-
-/** What the page threw, when `Runtime.evaluate` answered with an exception rather than a value. */
-const thrownIn = (result: Record<string, unknown> | undefined): string | undefined => {
-  const thrown = result?.['exceptionDetails'];
-  if (typeof thrown !== 'object' || thrown === null) return undefined;
-  const text = (thrown as Record<string, unknown>)['text'];
-  return typeof text === 'string' ? text : 'the expression threw in the page';
-};
-
-/** `Runtime.evaluate`'s answer, unwrapped. Every field here is somebody else's JSON. */
-const evaluated = (result: Record<string, unknown> | undefined): unknown => {
-  const threw = thrownIn(result);
-  if (threw !== undefined) {
-    throw new CdpCallFailedError({ method: 'Runtime.evaluate', detail: threw });
-  }
-  const remote = result?.['result'];
-  if (typeof remote !== 'object' || remote === null) return undefined;
-  return (remote as Record<string, unknown>)['value'];
-};
 
 /**
  * What Chrome answers a `Runtime.evaluate` that was in flight when the document committed (#774):
@@ -212,8 +194,10 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
 
   const evaluateRaw = (expression: string) =>
     send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
-  const evaluate = async (expression: string): Promise<unknown> =>
-    evaluated((await evaluateRaw(expression)).result);
+  const evaluate = atCaller(
+    async (expression: string): Promise<unknown> =>
+      evaluated((await evaluateRaw(expression)).result),
+  );
 
   // A poll that THROWS is a poll that does not hold yet, not a refusal: a click that navigates
   // leaves the next poll reading a document whose `<body>` is not parsed, and
