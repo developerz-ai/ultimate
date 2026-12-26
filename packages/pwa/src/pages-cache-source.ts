@@ -6,7 +6,8 @@
  * block and reads that block's constants (`PAGES`, `PAGES_PREFIX`, `SCOPE_HEADER`, `STATIC_PAGES`),
  * its `ruleFor`, and `warming` from the activate block. `service-worker-pages.test.ts` runs both modes,
  * `service-worker-copy-order.test.ts` the copies that end out of turn, `service-worker-last-member.test.ts`
- * two members on one device, and `service-worker-member-note.test.ts` the same past the end of a worker.
+ * two members on one device, `service-worker-member-note.test.ts` the same past the end of a worker, and
+ * `service-worker-member-told.test.ts` which answers say whose the device is.
  */
 
 /**
@@ -64,13 +65,16 @@ function pageKey(req){
   const path=url.pathname.replace(/\\/$/,'')||'/';
   return new Request(url.origin+path+(STATIC_PAGES.has(rule.p)?'':url.search),{headers:req.headers})
 }
+// The latest ANSWER of those that match. A copy is written when its body has ended, so the order in the
+// cache is another one, and two copies can answer one request: one of them varies by less.
+const ANSWERED='x-ultimate-answered';
+function newest(found){return[...found].sort((a,b)=>a.headers.get(ANSWERED)-b.headers.get(ANSWERED)).pop()}
 async function matchPage(c,req){
   const key=pageKey(req);
   // An asset: its address is its content, so no header picks another copy. A module asks with an
   // Origin, and under \`vary: origin\` a copy this worker fetched itself, without one, was a miss.
   if(key===req)return c.match(req,{ignoreVary:true});
-  // The last one stored: a later answer whose \`Vary\` names less stands for the variants before it.
-  const hit=(await c.matchAll(key)).pop();
+  const hit=newest(await c.matchAll(key));
   if(hit)return hit;
   // As the install stored it: a locale's home is spelled with its slash, /en/.
   const url=new URL(key.url);
@@ -105,7 +109,7 @@ const PAGES_MAX=${String(PAGES_CACHE_MAX)};
 // the order of their answers, and no other: one that lands takes out the earlier ones it replaces.
 let paging=Promise.resolve();const COPIES=new Set();
 async function putPage(cache,req,r,asked){
-  const copy={key:pageKey(req),r,asked};COPIES.add(copy);
+  const copy={key:pageKey(req),r,asked,at:++asks};COPIES.add(copy);
   try{
     await r.clone().blob();
     const c=await cache;
@@ -121,16 +125,18 @@ function replaces({key,r},old){
 }
 async function putTrim(c,copy){
   if(!COPIES.has(copy)||copy.asked<cleared)return;
-  // plain (the install block's): a redirected copy is a network error to a later navigation.
-  await c.put(copy.key,plain(copy.r));
+  // A response of its own, as plain makes one: a redirected copy is a network error to a navigation.
+  const{r}=copy;const headers=new Headers(r.headers);headers.set(ANSWERED,copy.at);
+  await c.put(copy.key,new Response(r.body,{status:r.status,statusText:r.statusText,headers}));
   for(const old of COPIES){if(old===copy)break;if(replaces(copy,old))COPIES.delete(old)}
   const keys=await c.keys();
   if(keys.length>PAGES_MAX)await Promise.all(keys.slice(0,keys.length-PAGES_MAX).map((k)=>c.delete(k)));
 }
 function fallbackFor(rule,req){return rule.c==='pages'?()=>pageOffline(req):()=>offlineFallback(req)}
 // Requests are numbered as they are ASKED, which is when the cookie went with them. No page asked for
-// before the last sign-out, cleared, is kept, whoever is signed in by the time it is answered.
-let asks=0,cleared=0;
+// before the last sign-out, cleared, is kept, whoever is signed in by the time it is answered. From the
+// clock on, so that the next worker's numbers are later than those this one leaves in the cache.
+let asks=Date.now(),cleared=0;
 // Every build's pages cache, and every per-member partition.
 async function dropPages(){
   const names=await caches.keys();
@@ -163,17 +169,21 @@ function pagesCache(){const asked=++asks;return{
     const own=partitionOf(r.headers.get(SCOPE_HEADER),asked);
     if(!strayed(req,r)&&ours(r)){
       if(!isPrivate(r))return putPage(await caches.open(PAGES),req,r,asked);
-      // In the background, each on its own: a private document is usually a stream, and one that
-      // never ends would keep the next out. The offline read waits for those in KEEPING.
-      if(own){const copy=putPage(own,req,r,asked).catch(()=>{}).then(()=>KEEPING.delete(copy));KEEPING.add(copy)}
+      // Its own event waits for it, or the browser may stop the worker with the copy half made. No other
+      // request does: a private document is usually a stream, and one may never end. The offline read
+      // waits for those in KEEPING.
+      if(own){
+        const copy=putPage(own,req,r,asked).catch(()=>{}).then(()=>KEEPING.delete(copy));KEEPING.add(copy);
+        return Promise.all([own,copy])
+      }
     }
     await own
   }
 }}
 const KEEPING=new Set();
 // Whose private pages are kept: undefined until this worker knows, null once signed out. since is
-// the request the present member is known from.
-let member,since=0;
+// the request the present member is known from, changes how often the device has changed hands.
+let member,since=0,changes=0;
 const mine=(n)=>!!member&&n===PAGES+'~'+member;
 // The browser stops an idle worker after seconds, and may keep a partition it was told to delete. So
 // whose the device is stands in the runtime cache as well, which no sign-out empties: noted is what
@@ -201,6 +211,7 @@ async function recallMember(){
 // into one of those holds a cache without a name, and ends in nothing.
 function partitionOf(scope,asked){
   if(scope===null||scope!==member&&asked<since)return null;
+  if(scope!==member)changes++;
   member=scope;since=Math.max(since,asked);
   return(async()=>{
     // First: the browser may refuse to delete, or stop this worker before it has.
@@ -210,9 +221,20 @@ function partitionOf(scope,asked){
     return member===scope?caches.open(PAGES+'~'+scope):null
   })()
 }
+// Every answer the worker hears says who is there: a page never stored, a refusal and a failure too.
+// What the browser fetches past the worker says nothing: a POST, an api, a path under NEVER_CACHE it
+// did not preload.
+function whose(event){
+  const asked=++asks;
+  return(res)=>{
+    const own=FROM_NETWORK.has(res)&&partitionOf(res.headers.get(SCOPE_HEADER),asked);
+    if(own)event.waitUntil(own.catch(()=>{}));
+    return res
+  }
+}
 // The app's sign-out.
 async function clearPages(){
-  member=null;since=cleared=++asks;
+  member=null;changes++;since=cleared=++asks;
   await noteMember();
   await dropPages()
 }
@@ -222,11 +244,12 @@ async function pageOffline(req){
   const shared=await matchPage(await caches.open(PAGES),req);
   if(shared)return shared;
   await recallMember();
+  const at=changes;
   for(const n of await caches.keys()){
     if(!mine(n))continue;
     const hit=await matchPage(await caches.open(n),req);
-    // Asked again: whose the device is may have changed while the page was looked up.
-    if(hit&&mine(n))return hit;
+    // The device may have changed hands while the page was looked up, and be the same member's again.
+    if(hit&&at===changes)return hit;
   }
   return offlineFallback(req)
 }`;

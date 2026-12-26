@@ -7,7 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import type { ServiceWorkerConfig } from './service-worker';
 import { generateServiceWorker } from './service-worker';
 import { config, SW_ORIGIN, SwRequest, swHarness } from './service-worker-harness-fixture';
-import { openBody, turns } from './service-worker-last-member-fixture';
+import { openBody, pageOf, turns } from './service-worker-last-member-fixture';
 import type { PwaRoute } from './strategies';
 
 const ROUTES: readonly PwaRoute[] = [
@@ -21,7 +21,8 @@ async function device(personalPages: PersonalPages = 'never', realm = {}) {
   const sw = swHarness();
   const offline = { ...config.offline, personalPages };
   const app: ServiceWorkerConfig = { ...config, offline };
-  sw.load(generateServiceWorker(ROUTES, app, 'build-1').source, realm);
+  const start = (): void => sw.load(generateServiceWorker(ROUTES, app, 'build-1').source, realm);
+  start();
   await sw.install();
   const about = (language: string): SwRequest =>
     new SwRequest('/about', { headers: { 'accept-language': language } });
@@ -38,7 +39,7 @@ async function device(personalPages: PersonalPages = 'never', realm = {}) {
     sw.advance(2_000);
     return shown;
   };
-  return { sw, answer, offlineIn };
+  return { sw, start, answer, offlineIn };
 }
 
 const BY_LANGUAGE = { vary: 'Accept-Encoding, Accept-Language' };
@@ -81,6 +82,30 @@ describe('copies that end in another order than their answers came', () => {
     const { answer, offlineIn } = await device();
     await answer('en', 'about us', BY_LANGUAGE);
     await answer('fr', 'one page for all');
+    expect(await offlineIn('en')).toBe('one page for all');
+    expect(await offlineIn('fr')).toBe('one page for all');
+  });
+
+  // Both are kept, and both answer one of the two: written last is not answered last.
+  test('an earlier answer that varies by nothing, stored last, stands for no later one', async () => {
+    const { answer, offlineIn } = await device();
+    const older = openBody();
+    await answer('fr', older.body);
+    await answer('en', 'about us', BY_LANGUAGE);
+    older.end();
+    await turns();
+    expect(await offlineIn('en')).toBe('about us');
+    expect(await offlineIn('fr')).toBe('first chunk');
+  });
+
+  test('the later answer is the later one also after the browser has started the worker again', async () => {
+    const { sw, start, answer, offlineIn } = await device();
+    await answer('fr', 'à propos');
+    await answer('en', 'about us', BY_LANGUAGE);
+    // The browser stopped it, and time has passed since.
+    sw.advance(60_000);
+    start();
+    await answer('de', 'one page for all');
     expect(await offlineIn('en')).toBe('one page for all');
     expect(await offlineIn('fr')).toBe('one page for all');
   });
@@ -157,11 +182,9 @@ test.each<PersonalPages>(['never', 'last-member'])(
 test('a member’s page that never ends holds on to none of the copies made after it', async () => {
   const { sw } = await device('last-member');
   const visit = async (path: string, body: BodyInit): Promise<void> => {
-    sw.answerWith(
-      () =>
-        new Response(body, { headers: { 'cache-control': 'private', 'x-ultimate-scope': 'ana' } }),
-    );
-    await sw.request(path);
+    sw.answerWith(() => pageOf('ana', body));
+    // Its event is not waited for: that one stays open as long as the page does.
+    await sw.respond(path);
     await turns();
   };
   const promises = (): number => {

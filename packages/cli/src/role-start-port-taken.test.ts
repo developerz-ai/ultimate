@@ -43,6 +43,33 @@ const refusal = async (role: 'web' | 'sync') => {
   }
 };
 
+test('a host is told of the web listener before a later role starts', async () => {
+  const holder = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+  const taken = holder.port ?? expect.unreachable('the holder opened no TCP port');
+  const told: string[] = [];
+  try {
+    const error = await startRoles({
+      roles: ['web', 'sync'],
+      port: taken - 1,
+      metricsPort: 0,
+      buildId: 'test',
+      runtime: fixtureRuntime(ROOT),
+      env: {},
+      routes: [],
+      http: { dev: true, hostname: '127.0.0.1' },
+      onListen: (url) => told.push(url),
+    }).then(
+      () => 'started',
+      (thrown: unknown) => thrown,
+    );
+    // The sync role never started: the web role's url did not wait for it.
+    expect(error).toBeUltimateError('X_PORT_IN_USE');
+    expect(told).toEqual([`http://127.0.0.1:${String(taken - 1)}`]);
+  } finally {
+    await holder.stop(true);
+  }
+});
+
 describe('a container whose port is taken', () => {
   test.each(['web', 'sync'] as const)(
     'ROLE=%s is X_PORT_IN_USE, naming the port and moving PORT, never `x dev`',

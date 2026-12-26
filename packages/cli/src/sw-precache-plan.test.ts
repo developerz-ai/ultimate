@@ -109,6 +109,8 @@ describe('the precache carries only the islands a precached page boots', () => {
     ]);
     const urls = precachedUrls(build(documents));
     expect(urls).toContain(NAMED.url);
+    // Beside the islands its route declares, never instead of them.
+    expect(urls).toContain(HERO.url);
     expect(urls).not.toContain('/elsewhere.js');
   });
 

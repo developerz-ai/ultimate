@@ -5,7 +5,8 @@ Part of the [CLI reference](CLI-Reference): `x build`, `x deploy`, production ro
 ## x build
 
 ```bash
-x build --target docker|binary|static|prebuilt [--tag name] [--out path] [--platform bun-target] [--no-preflight] [--no-capture] [--record-lastmod] [--json]
+x build --target docker|binary|static|prebuilt [--tag name] [--out path] [--platform bun-target] [--no-preflight] [--no-capture] [--json]
+x build --record-lastmod [--json]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -55,13 +56,13 @@ With `seo.sitemap.lastmod: 'git'` each page's git date goes into the image in `a
     file: docker/Dockerfile
 ```
 
-It loads the app, asks git and writes; it runs no gate and needs no Docker. The file stays, so do not commit it. `data.pages` is `{ file, lastmod }` per page, `data.undated` the pages git holds no commit of. Where `--target docker` warns, this step exits non-zero and leaves no file:
+It loads the app, asks git and writes; it runs no gate and needs no Docker. The file stays, so do not commit it. `data.pages` is `{ file, lastmod }` per page, `data.undated` the pages git holds no commit of as they are: never committed, or edited since. Those get no date from `--target docker` either. Where `--target docker` warns, this step exits non-zero and leaves no file:
 
 | Refused | `fix` |
 |---|---|
 | a shallow clone (`X_BUILD_FAILED`) | `git fetch --unshallow` |
 | no git work tree (`X_BUILD_FAILED`) | run it in a full clone |
-| `seo.sitemap.lastmod` is not `'git'` (`X_BUILD_FAILED`) | set it in `app.config.ts`, or drop the step |
+| `seo.sitemap.lastmod` is not `'git'` (`X_BUILD_FAILED`) | set it in `app.config.ts`, then the same command; or drop the step |
 | a module that does not import (its own code) | the finding's |
 
 ### `--target static` names every route it emitted, and every one it did not

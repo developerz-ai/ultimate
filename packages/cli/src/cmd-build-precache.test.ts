@@ -25,8 +25,8 @@ beforeEach(() => {
 });
 afterEach(() => tree.dispose());
 
-/** `x build --target static`, whose prerender step leaves what `write` does in the export. */
-const build = async (write: (out: string) => Promise<unknown>) => {
+/** `x build --target static`: what `write` leaves in the export, and the count its report has. */
+const build = async (write: (out: string) => Promise<unknown>, precached?: number) => {
   const root = tree.path;
   const out = join(root, '.x', 'static');
   await Bun.write(join(root, 'app.config.ts'), "export const config = { name: 'fixture' };\n");
@@ -39,6 +39,7 @@ const build = async (write: (out: string) => Promise<unknown>) => {
     skipped: [],
     unmeasured: [],
     serviceWorkerWarnings: [],
+    ...(precached === undefined ? {} : { precached }),
   };
   const runner: Runner = async (command) => {
     await write(out);
@@ -90,9 +91,19 @@ test.each([0, 18])('%i precached pages: every file of the worker’s own list', 
   // Each page once per locale, and the one stylesheet they share.
   const files = 2 * (pages + 1) + 1;
   expect(built.precache.entries).toHaveLength(files);
-  const result = await build((out) => Bun.write(join(out, 'sw.js'), built.source));
+  const result = await build(
+    (out) => Bun.write(join(out, 'sw.js'), built.source),
+    built.precache.entries.length,
+  );
   expect(result.data).toMatchObject({ precached: files });
   expect(renderHuman(result)).toContain(`/sw.js  ${String(files)} files, fetched ahead`);
+});
+
+test('a worker of the app`s own is not counted, whatever it calls its list', async () => {
+  const own = 'const PRECACHE_MANIFEST=["/a.js"];\n';
+  const result = await build((out) => Bun.write(join(out, 'sw.js'), own));
+  expect(result.data).not.toHaveProperty('precached');
+  expect(renderHuman(result)).not.toContain('sw.js');
 });
 
 test('an export with no worker fetches nothing ahead, and says nothing', async () => {

@@ -96,10 +96,12 @@ export class StubCache {
   async matchAll(
     request: Request | string,
     options: { readonly ignoreVary?: boolean } = {},
-  ): Promise<Response[]> {
-    // A clone, as the real `Cache` hands out: one stored entry answers many requests.
-    return this.#held(request, options.ignoreVary).flatMap(
-      (key) => this.entries.get(key)?.clone() ?? [],
+  ): Promise<readonly Response[]> {
+    // Clones, as the real `Cache` hands out: one stored entry answers many requests. And frozen.
+    return Object.freeze(
+      this.#held(request, options.ignoreVary).flatMap(
+        (key) => this.entries.get(key)?.clone() ?? [],
+      ),
     );
   }
 
@@ -108,7 +110,7 @@ export class StubCache {
     const bytes = await response.arrayBuffer();
     // Delete, then set: the real `put` drops the matching entry and appends the new one, so a
     // re-stored URL moves to the END of `keys()` — the order the pages cache's eviction reads.
-    for (const old of this.#held(request)) this.entries.delete(old);
+    for (const old of this.#held(request)) this.#drop(old);
     const asked = headersOf(request);
     const variant = varyOf(response).filter((name) => asked.has(name));
     const key = [this.#key(request), variant.map((name) => `${name}=${asked.get(name)}`).join('&')]
@@ -116,7 +118,6 @@ export class StubCache {
       .join('#');
     this.#askedWith.set(key, asked);
     if (response.redirected) this.redirected.add(key);
-    else this.redirected.delete(key);
     this.entries.set(
       key,
       new Response(bytes, { status: response.status, headers: response.headers }),
@@ -126,8 +127,15 @@ export class StubCache {
   /** Every copy that answers this request. Another variant of the page stays. */
   async delete(request: Request | string): Promise<boolean> {
     const held = this.#held(request);
-    for (const key of held) this.entries.delete(key);
+    for (const key of held) this.#drop(key);
     return held.length > 0;
+  }
+
+  /** An entry goes with what is known of it. */
+  #drop(key: string): void {
+    this.entries.delete(key);
+    this.#askedWith.delete(key);
+    this.redirected.delete(key);
   }
 
   /** Insertion order, oldest first, as the real `Cache.keys()` answers: each as it was asked. */
@@ -176,7 +184,8 @@ export function swHarness() {
   const stamps: (string | null)[] = [];
   const messages: unknown[] = [];
   const windows: string[] = [];
-  const extended: Promise<unknown>[] = [];
+  /** What the worker's events still wait for. */
+  const extended = new Set<Promise<unknown>>();
   /**
    * `waitUntil` calls a real browser REFUSES: after the fetch event's `respondWith` settled with no
    * extension still pending, `waitUntil` throws `InvalidStateError` and the worker may be killed
@@ -343,9 +352,6 @@ export function swHarness() {
       let answer: Promise<Response> | undefined;
       let finished = false;
       let pending = 0;
-      const done = (): void => {
-        pending -= 1;
-      };
       listeners.get('fetch')?.({
         request: navigate ? new NavigationRequest(asked) : new SwRequest(asked),
         ...(preload === undefined ? {} : { preloadResponse: preload }),
@@ -355,8 +361,12 @@ export function swHarness() {
             throw new DOMException('the event handler is already finished', 'InvalidStateError');
           }
           pending += 1;
+          extended.add(p);
+          const done = (): void => {
+            pending -= 1;
+            extended.delete(p);
+          };
           p.then(done, done);
-          extended.push(p);
         },
         respondWith: (p) => {
           answer = p;
@@ -378,7 +388,7 @@ export function swHarness() {
     },
     /** Every `waitUntil` the worker has extended its events with, settled — the cache writes. */
     async settled(): Promise<void> {
-      await Promise.allSettled(extended.splice(0));
+      await Promise.allSettled(extended);
     },
     /** A request whose cache writes have landed before it returns — what most tests assert on. */
     async request(asked: string | SwRequest): Promise<Response> {

@@ -4,7 +4,7 @@
 
 import { explainActionPathMiss } from '@ultimat3/action';
 import { actorOf } from '@ultimat3/core';
-import type { AuthzDecision, ServerHooks } from '@ultimat3/http';
+import type { AuthzDecision, RequestContext, ServerHooks } from '@ultimat3/http';
 import { asCtx, configuredAuthenticator } from '@ultimat3/http';
 import type { KnownPermission, Policy } from '@ultimat3/policy';
 import { can, evaluate } from '@ultimat3/policy';
@@ -42,8 +42,12 @@ export interface DevHookOptions {
    * that starts a web role — `serve.ts` included — carry a diagnostic only one of them installs.
    */
   readonly devNotices?: ServerHooks['devNotices'];
-  /** The end of the overlay's `<head>`: the script `x dev` refreshes a tab with. Passed likewise. */
-  readonly devHead?: ServerHooks['devHead'];
+  /**
+   * The end of the overlay's `<head>`: the script `x dev` refreshes a tab with. Passed likewise. The
+   * app's own error page ends with it too, or a tab whose page a save took away would stay on that
+   * file once the page is back; anybody may be answered that one, so it is told who asks.
+   */
+  readonly devHead?: (ctx?: RequestContext) => string;
   /**
    * The app's own error page for a status, read off its disk. Passed for `devNotices`' reason: a
    * hook that reached for the app root itself would make every host that starts a web role carry a
@@ -52,14 +56,22 @@ export interface DevHookOptions {
   readonly errorPage?: ServerHooks['errorPage'];
 }
 
+function errorPageOf({ errorPage, devHead }: DevHookOptions): ServerHooks['errorPage'] {
+  if (errorPage === undefined || devHead === undefined) return errorPage;
+  return async (status, ctx) => {
+    const own = await errorPage(status, ctx);
+    return own === undefined ? own : own + devHead(ctx);
+  };
+}
+
 export function devHooks(options: DevHookOptions = {}): ServerHooks {
   const authenticate = configuredAuthenticator();
   const { devNotices, devHead } = options;
-  const errorPage = options.errorPage;
+  const errorPage = errorPageOf(options);
   return {
     ...(authenticate === undefined ? {} : { authenticate }),
     ...(devNotices === undefined ? {} : { devNotices }),
-    ...(devHead === undefined ? {} : { devHead }),
+    ...(devHead === undefined ? {} : { devHead: () => devHead() }),
     ...(errorPage === undefined ? {} : { errorPage }),
     // Every web role, `x dev` and the container alike: a caller that derived an action's URL under
     // the wrong `pathStyle` is told which one this app serves, not that no route exists.

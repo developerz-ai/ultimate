@@ -87,6 +87,8 @@ describe('x build --target static', () => {
     expect(await Bun.file(join(out, 'x-sw-register.js')).exists()).toBe(true);
     const document = await Bun.file(join(out, 'index.html')).text();
     expect(document).toContain('/x-sw-register.js');
+    // How many files that worker fetches ahead is in the report: `/` and `/offline`.
+    expect((await readStaticReport(ROOT))?.precached).toBe(2);
   });
 
   // The framework-bytes half of this build — `frameworkJsBytes` on a clean output directory and on

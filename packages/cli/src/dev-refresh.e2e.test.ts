@@ -2,7 +2,7 @@
 // browser. One supervised server and one browser for the file, and the tests run in order: each
 // leaves the page green for the next. The clock and the failures are `dev-refresh-script.test.ts`'s.
 //
-// slow: four boots of `x dev`, one per save that restarts it, which are what the tab must survive.
+// slow: six boots of `x dev`, one per save that restarts it, which are what the tab must survive.
 //
 //   bun test ./packages/cli/src/dev-refresh.e2e.test.ts
 //
@@ -18,6 +18,7 @@ import { allowHost, E2E_BROWSER_OPEN_MS, openE2eBrowser } from '@ultimat3/testin
 import { descendantsOf, leftovers, pump, reap, waitFor } from './dev-live-fixture';
 import { E2E_RUN_ENV, REFRESH_STREAMS } from './dev-refresh';
 import { REFRESH_EVENTS_PATH } from './dev-refresh-script';
+import { errorPageSource } from './error-pages';
 import { processRoot } from './process-root-fixture';
 
 const ROOT = processRoot(join(import.meta.dir, '..', '.dev-refresh-fixture'));
@@ -30,6 +31,8 @@ const NOTE = 'apps/web/app/greet/note.tsx';
 const SHEET = 'apps/web/app/greet/note.module.scss';
 const SERVICE = 'apps/web/app/greet/service.ts';
 const CATALOG = 'packages/i18n/catalogs/en.json';
+const PAGE = 'apps/web/app/greet/page.tsx';
+const MOVED = 'apps/web/app/moved/page.tsx';
 
 const note = (text: string): string => `import styles from './note.module.scss';
 export function Note() {
@@ -65,7 +68,8 @@ export const greetingRead = query({
   sql: () => from<{ id: string; text: string }>('greetings', () => [{ id: '1', text: greeting() }]).orderBy('id'),
 });
 `,
-  'apps/web/app/greet/page.tsx': `import { defineRoute } from '@ultimat3/render';
+  [errorPageSource(404)]: '<!doctype html><title>Gone</title><h1 id="gone">Gone fishing</h1>',
+  [PAGE]: `import { defineRoute } from '@ultimat3/render';
 import { useT } from '../../../../packages/i18n/src/index';
 import { Note } from './note';
 import { greetingRead } from './queries';
@@ -225,6 +229,18 @@ describe.skipIf(noBrowser)('a save reaches the open tab', () => {
       await shows(`document.title.startsWith('X_')`, 'the error overlay');
       await save(NOTE, note('note four'));
       await shows(text('note', 'note four'), 'the repaired page');
+    },
+    TEST_MS,
+  );
+
+  test(
+    'a page that moved to another address leaves the 404 of the app, which goes when it is back',
+    async () => {
+      await rm(join(ROOT, PAGE));
+      await save(MOVED, (FILES[PAGE] ?? '').replaceAll("'./", "'../greet/"));
+      await shows(text('gone', 'Gone fishing'), 'the 404 page of the app');
+      await save(PAGE, FILES[PAGE] ?? '');
+      await shows(text('note', 'note four'), 'the page, back');
     },
     TEST_MS,
   );

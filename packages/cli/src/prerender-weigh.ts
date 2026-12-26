@@ -80,6 +80,14 @@ function watched(entry: RouteEntry, answered: (status: number) => void): RouteEn
 /** The tag an island's document carries, which is what a weighing charges its chunk by. */
 const entryTag = (url: string): string => ` data-x-entry="${url}"`;
 
+/** A bundle's island files, gathered once: every route of a build is weighed against one bundle. */
+const filesOf = new WeakMap<IslandBundle, ReadonlySet<string>>();
+const builtFiles = (islands: IslandBundle): ReadonlySet<string> => {
+  const files = filesOf.get(islands) ?? new Set(islands.chunks.map((chunk) => chunk.file));
+  filesOf.set(islands, files);
+  return files;
+};
+
 /**
  * Each island the route declares, by the URL its document carries: asked of the resolver that
  * document is rendered with, because an island may have a form per route (`islandBundle`). One the
@@ -87,7 +95,7 @@ const entryTag = (url: string): string => ` data-x-entry="${url}"`;
  */
 function declaredIslands(entry: RouteEntry, islands: IslandBundle): Map<string, string> {
   if (entry.config.islands.length === 0) return new Map();
-  const built = new Set(islands.chunks.map((chunk) => chunk.file));
+  const built = builtFiles(islands);
   const urlOf = islands.resolverFor(entry.file);
   return new Map(
     entry.config.islands

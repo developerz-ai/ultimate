@@ -3,21 +3,21 @@
 // `x dev` in `dev-refresh.e2e.test.ts`; the clock and the failures are this file's.
 
 import { describe, expect, test } from 'bun:test';
-import { REFRESH_BEAT_MS, REFRESH_EVENTS_PATH, REFRESH_SCRIPT_PATH } from './dev-refresh-script';
+import { REFRESH_BEAT_MS, REFRESH_EVENTS_PATH } from './dev-refresh-script';
 import { field, Home, settled, tab } from './dev-refresh-tab-fixture';
 import { REFRESH_MESSAGES } from './messages-refresh';
 
 describe('a page from another generation', () => {
-  test('refreshes once its own page answers', async () => {
+  test('refreshes, and never asks its own page first: a GET may use up a token', async () => {
     const at = tab();
     expect(at.stream().url).toBe(REFRESH_EVENTS_PATH);
     at.stream().page('boot.1');
     await settled();
-    expect(at.asked).toEqual([]);
+    expect(at.reloads()).toBe(0);
     at.stream().page('boot.2');
     await settled();
-    expect(at.asked).toEqual(['http://localhost:3000/posts']);
     expect(at.reloads()).toBe(1);
+    expect(at.asked).toEqual([]);
   });
 
   test('waits while the build is red, and refreshes when it is green', async () => {
@@ -26,18 +26,6 @@ describe('a page from another generation', () => {
     await settled();
     expect(at.reloads()).toBe(0);
     at.stream().page('boot.3', true);
-    await settled();
-    expect(at.reloads()).toBe(1);
-  });
-
-  test('is not refreshed into a red build that came while its page was being asked for', async () => {
-    const at = tab();
-    at.stream().page('boot.2');
-    at.stream().page('boot.3', false);
-    await settled();
-    expect(at.asked).toHaveLength(1);
-    expect(at.reloads()).toBe(0);
-    at.stream().page('boot.4');
     await settled();
     expect(at.reloads()).toBe(1);
   });
@@ -64,87 +52,6 @@ describe('a page from another generation', () => {
   });
 });
 
-describe('a page the save broke', () => {
-  const broken = (html: string) => () =>
-    Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve(html) });
-
-  test('stays, says the status, and refreshes after the repair', async () => {
-    let answer = broken('<h1>X_INTERNAL</h1>');
-    const at = tab({ answer: () => answer() });
-    at.stream().page('boot.2');
-    await settled();
-    expect(at.reloads()).toBe(0);
-    expect(at.body[0]?.children[0]?.textContent).toContain('answers 500');
-
-    answer = () => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('') });
-    at.stream().page('boot.3');
-    await settled();
-    expect(at.reloads()).toBe(1);
-  });
-
-  test('is shown when it can refresh itself: a page whose own status is not 200', async () => {
-    const at = tab({ answer: broken(`<script defer src="${REFRESH_SCRIPT_PATH}"></script>`) });
-    at.stream().page('boot.2');
-    await settled();
-    expect(at.reloads()).toBe(1);
-  });
-
-  test('says nothing of a build that a newer one has replaced', async () => {
-    const first = Promise.withResolvers<Awaited<ReturnType<ReturnType<typeof broken>>>>();
-    const answers = [first.promise, new Promise<never>(() => undefined)];
-    const at = tab({ answer: () => answers.shift() ?? expect.unreachable('a third question') });
-    at.stream().page('boot.2');
-    at.stream().page('boot.3');
-    first.resolve(await broken('<h1>X_INTERNAL</h1>')());
-    await settled();
-    expect(at.asked).toHaveLength(2);
-    expect(at.body).toEqual([]);
-  });
-
-  test('a server that went away before it answered is asked again', async () => {
-    let up = false;
-    const at = tab({
-      answer: () =>
-        up
-          ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('') })
-          : Promise.reject(new TypeError('Failed to fetch')),
-    });
-    at.stream().page('boot.2');
-    await settled();
-    expect(at.reloads()).toBe(0);
-    up = true;
-    at.stream().page('boot.2');
-    await settled();
-    expect(at.reloads()).toBe(1);
-  });
-
-  test('a question that got no answer is asked again at the next beat, while it still stands', async () => {
-    const answers = ['lost', 'lost', 'page'];
-    const at = tab({
-      answer: () =>
-        answers.shift() === 'page'
-          ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('') })
-          : Promise.reject(new TypeError('Failed to fetch')),
-    });
-    at.stream().page('boot.2');
-    for (const asked of [1, 2]) {
-      await settled();
-      expect([at.asked.length, at.reloads()]).toEqual([asked, 0]);
-      at.stream().fire('beat');
-    }
-    await settled();
-    expect([at.asked.length, at.reloads()]).toEqual([3, 1]);
-
-    const red = tab({ answer: () => Promise.reject(new TypeError('Failed to fetch')) });
-    red.stream().page('boot.2');
-    await settled();
-    red.stream().page('boot.3', false);
-    red.stream().fire('beat');
-    await settled();
-    expect(red.asked).toHaveLength(1);
-  });
-});
-
 describe('typed text', () => {
   test('waits for a click', async () => {
     const at = tab();
@@ -152,7 +59,6 @@ describe('typed text', () => {
     at.stream().page('boot.2');
     await settled();
     expect(at.reloads()).toBe(0);
-    expect(at.asked).toEqual([]);
     const [bar] = at.body;
     expect(bar?.children[0]?.textContent).toBe(REFRESH_MESSAGES['cli.dev.refresh.typed']);
     bar?.children[1]?.click();
@@ -174,13 +80,33 @@ describe('typed text', () => {
     expect([button.disabled, at.reloads()]).toEqual([false, 1]);
   });
 
-  test('typed while the page was being asked for counts too', async () => {
+  test('the button is off while the stream is down, and on again with the next green verdict', async () => {
     const at = tab();
+    at.type(field('half a sentence'));
     at.stream().page('boot.2');
-    at.type(field('fast'));
     await settled();
-    expect(at.reloads()).toBe(0);
-    expect(at.body).toHaveLength(1);
+    const button = at.body[0]?.children[1] ?? expect.unreachable('no bar');
+    const off = (): void => {
+      expect(button.disabled).toBe(true);
+      button.click();
+      expect(at.reloads()).toBe(0);
+    };
+    // A restart, whose fresh process may be red.
+    at.stream().onerror();
+    off();
+    at.pass(500);
+    off();
+    at.stream().page('boot.3', false);
+    off();
+    at.stream().page('boot.4');
+    expect(button.disabled).toBe(false);
+    // Its place went to a newer tab, so nothing tells it of a red build.
+    at.stream().fire('rest');
+    off();
+    at.window.fire('focus');
+    at.stream().page('boot.4');
+    button.click();
+    expect(at.reloads()).toBe(1);
   });
 
   test('a prefilled field that was emptied is an edit: a refresh would bring the old text back', async () => {
@@ -347,13 +273,17 @@ describe('the stream', () => {
     expect(at.streams).toHaveLength(1);
   });
 
-  test('a tab told to rest gives its connection back; a visible one asks again later', () => {
+  test('a tab told to rest gives its connection back, and asks for it once it is looked at', () => {
     const at = tab();
     at.stream().fire('rest');
     expect(at.stream().closed).toBe(true);
-    at.pass(2_500);
+    // Visible all the while, beside three others: asking by the clock, the four took turns for good.
+    at.pass(3_600_000);
     expect(at.streams).toHaveLength(1);
-    at.pass(500);
+    at.window.fire('focus');
+    expect(at.streams).toHaveLength(2);
+    // One that has its stream opens no other.
+    at.window.fire('focus');
     expect(at.streams).toHaveLength(2);
 
     at.document.hidden = true;

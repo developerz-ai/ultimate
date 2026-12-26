@@ -159,6 +159,7 @@ export async function devRouteTable(input: DevRouteTableInput): Promise<DevRoute
   const vitals = clientVitalsSurface(reporting?.vitals);
   // Asked per document, unlike the theme's own tag: this one names the generation a page came from.
   const themeHead = (): string => theme.head + (input.refresh?.tag() ?? '');
+  const page = (route: Route): Route => input.refresh?.page(route) ?? route;
   const routes: readonly Route[] = [
     ...devDashboardRoutes(input.dashboard),
     ...(input.refresh?.routes ?? []),
@@ -221,7 +222,7 @@ export async function devRouteTable(input: DevRouteTableInput): Promise<DevRoute
         return themeHead();
       },
       ...(origin === undefined ? {} : { origin }),
-    }),
+    }).map(page),
     ...appRoutes({
       buildId: input.buildId,
       // The app root: the document resolves the app's own favicon from it, per render.
@@ -242,7 +243,7 @@ export async function devRouteTable(input: DevRouteTableInput): Promise<DevRoute
         ? {}
         : { pwaHead: (locale: string) => pwa.headFor(locale) + (serviceWorker?.head ?? '') }),
       ...clientScriptHeads(clientErrors, vitals, zone),
-    }),
+    }).map(page),
   ];
 
   return {

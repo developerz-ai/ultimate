@@ -29,7 +29,7 @@ import {
   renderStaticReport,
   staticReportData,
 } from './static-report';
-import { precachedFiles, precachedRow } from './sw-precache-count';
+import { precachedRow } from './sw-precache-count';
 import { measurePace } from './verify-pace';
 import type { VerifyStepName } from './verify-step';
 
@@ -268,14 +268,12 @@ export function buildResult(input: {
   readonly command: readonly string[];
   readonly result: ExecResult;
   readonly report?: StaticReport;
-  /** The static target's: files its service worker fetches ahead (`sw-precache-count.ts`). */
-  readonly precached?: number | undefined;
   /** The binary target's `--platform`, when one was named. */
   readonly platform?: BinaryPlatform;
   /** What this build could not do and is green all the same. */
   readonly warnings?: readonly string[];
 }): CommandResult {
-  const { precached, report, result, target, warnings = [] } = input;
+  const { report, result, target, warnings = [] } = input;
   const output = result.ok ? '' : execOutput(result);
   return {
     ok: result.ok,
@@ -305,7 +303,6 @@ export function buildResult(input: {
       durationMs: result.durationMs,
       ...(result.ok ? {} : { output }),
       ...staticReportData(report),
-      ...(precached === undefined ? {} : { precached }),
       ...(warnings.length === 0 ? {} : { warnings }),
     },
     lines: [
@@ -315,7 +312,7 @@ export function buildResult(input: {
           ? []
           : [
               ...renderStaticReport(report),
-              ...(precached === undefined ? [] : [precachedRow(precached)]),
+              ...(report.precached === undefined ? [] : [precachedRow(report.precached)]),
             ]
         : output.split('\n')),
     ],
@@ -446,7 +443,7 @@ export const buildCommand: CliCommand = {
       artifact: target === 'docker' ? tag : out,
       command,
       result,
-      ...(report === undefined ? {} : { report, precached: await precachedFiles(out) }),
+      ...(report === undefined ? {} : { report }),
       ...(platform === undefined ? {} : { platform }),
       ...(lastmod === undefined ? {} : { warnings: lastmod.warnings }),
     });

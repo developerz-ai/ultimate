@@ -261,17 +261,30 @@ async function bootDev(
   // The pinned id is core's too, so `ctx.buildId` and `/healthz` name what the header names.
   acquired.push(installBuildId(buildId));
 
-  let server: DevServer;
+  // Known from the moment the listener stands (`onListen`), which is before the last role started: a
+  // tab left open over a restart asks `/_x` at once. Dialable, never Bun's `http://0.0.0.0:<port>`:
+  // the lock, `x shot` and `/_x` read it.
+  let url = `http://localhost:${options.port}`;
+  /** Those asked for, until the boot answers which of them the app declares. */
+  let roles: readonly Role[] = options.roles ?? DEV_ROLES;
+  // The loops come last and carry their request id, so a boot report reads as a boot report and
+  // a diagnostic that arrived a minute later reads as one too.
+  const findings = (): readonly Finding[] => {
+    const loops = statements.repeats().map(loopFacts).map(loopFinding);
+    return state.reloadFinding === undefined
+      ? [...notices, ...state.appFindings, ...loops]
+      : [...notices, ...state.appFindings, state.reloadFinding, ...loops];
+  };
   // Read at request time, never captured at boot: `/_x/services` must report the reload counter
   // and the findings as they are now, not as they were when the route table was built.
   const dashboard: DevDashboardInput = {
     root: options.root,
     runtime,
     status: (): DevStatus => ({
-      url: server.url,
-      services: server.services,
-      roles: server.roles,
-      findings: server.findings,
+      url,
+      services,
+      roles,
+      findings: findings(),
       reloads: state.reloads,
     }),
     traces,
@@ -292,7 +305,7 @@ async function bootDev(
     );
   const refresh =
     options.refreshTabs === true
-      ? devRefresh({ devUrl: () => server.url, waitsFor: waitsFor() })
+      ? devRefresh({ devUrl: () => url, waitsFor: waitsFor() })
       : undefined;
   if (refresh !== undefined) acquired.push(() => refresh.close());
   const { routes, theme, speculation, zone, inlineStyles, mcpPath, mcpPaths } = await devRouteTable(
@@ -318,7 +331,10 @@ async function bootDev(
   // first argument was `undefined` here and an app's middleware reached no development process.
   const replicaOverride = replicaOverrides(appRuntime, services.db, options.env);
   const running = await startRoles({
-    roles: options.roles ?? DEV_ROLES,
+    roles,
+    onListen: (bound) => {
+      url = dialableUrl(bound);
+    },
     port: options.port,
     // Dev-mode whatever the interface: a wider bind is still a development process.
     ...(options.hostname === undefined ? {} : { http: { dev: true, hostname: options.hostname } }),
@@ -349,7 +365,7 @@ async function bootDev(
     devNotices: (ctx: RequestContext): readonly OverlayNotice[] =>
       statements.repeatsFor(asCtx(ctx)).map(loopFacts).map(loopNotice),
     // The overlay is a page too: the tab that shows an error leaves it with the save that repairs it.
-    ...(refresh === undefined ? {} : { devHead: () => refresh.tag() }),
+    ...(refresh === undefined ? {} : { devHead: refresh.tag }),
     // The read-replica scope, opened per request. Absent for every app that names no
     // `DATABASE_REPLICA_URL` — which is every embedded boot by construction, since PGlite has no
     // standby — so this key does not exist on a homework app's boot at all.
@@ -362,6 +378,7 @@ async function bootDev(
     throw await portTakenError({ port: options.port, hostname });
   });
   acquired.push(() => running.stop());
+  roles = running.roles;
 
   // Told from `onReload` alone: it is called once this process serves the generation, and never for a
   // restart, whose fresh process the tabs find by themselves.
@@ -378,25 +395,19 @@ async function bootDev(
   // process writes to included, and filtered the events afterwards.
   const watcher = watchTree({ root: options.root, onChange: rebuild, onSave: refresh?.touch });
 
-  server = {
-    // Dialable, never Bun's `http://0.0.0.0:<port>`: the lock, `x shot` and `/_x` read this.
-    url: dialableUrl(running.url ?? `http://localhost:${options.port}`),
+  return {
+    url,
     services,
-    roles: running.roles,
+    roles,
     mcp: mcpPath,
     mcpPaths,
     get buildId(): string {
       return stamped ?? state.manifest.buildId;
     },
-    // A getter, not a snapshot: `/_x` and `--json` must show the reload that just failed and the
-    // loop the last request tripped, not the findings as they were when the route table was built.
-    // The loops come last and carry their request id, so a boot report reads as a boot report and
-    // a diagnostic that arrived a minute later reads as one too.
+    // A getter, not a snapshot: `--json` must show the reload that just failed and the loop the
+    // last request tripped.
     get findings(): readonly Finding[] {
-      const loops = statements.repeats().map(loopFacts).map(loopFinding);
-      return state.reloadFinding === undefined
-        ? [...notices, ...state.appFindings, ...loops]
-        : [...notices, ...state.appFindings, state.reloadFinding, ...loops];
+      return findings();
     },
     running,
     runtime,
@@ -408,5 +419,4 @@ async function bootDev(
     // request still has both), then the services.
     stop: () => releaseOrThrow([...acquired, () => watcher.close()]),
   };
-  return server;
 }

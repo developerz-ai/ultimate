@@ -589,7 +589,7 @@ export async function writeNewsFeeds(out: string, siteUrl: string): Promise<void
 | static export, `apps/web/prerender.ts` | `await writeNewsFeeds(out, report.origin);` after `prerenderSite()` |
 
 - `feedUrls` takes one address per format, and each document names its own. `feedUrl` alone is for an app that publishes one format.
-- Both answer the same bytes when `APP_URL` in the container and `SITE_ORIGIN` in the build are the same origin.
+- Both answer the same bytes when `APP_URL` in the container and `SITE_ORIGIN` in the build are the same origin, and an item has a date: with none, an empty list included, the feed is dated by the clock. Give the channel an `updated` of its own where that can happen.
 - `x new`'s `apps/web/runtime.test.ts` expects an empty runtime: name the three paths there.
 - A page names its feeds in `meta.links` ([SEO](SEO)).
 
@@ -711,7 +711,7 @@ in both.
 | | |
 |---|---|
 | a page that exists and answers 404 | not this page at all — `withStatus(404, data)` in the loader renders the route's own component with the status ([above](#a-route-that-answers-a-status)); the error page is for a **throw** |
-| override, one per status | `apps/web/site/errors/<status>.html` — served byte for byte, exact status match only; read per request under `x dev` (drop a file into the running server), once per status in a container |
+| override, one per status | `apps/web/site/errors/<status>.html` — served byte for byte, exact status match only; read per request under `x dev` (drop a file into the running server), which adds the script that [refreshes an open tab](CLI-Reference-Project#x-dev), once per status in a container |
 | static export | `404.html` is written by `x build --target static`, the app's file if present |
 | copy | the `errors.*` keys of the i18n catalog — an app translates or overrides by declaring them |
 | footer | links to the Ultimate repository and developerz.ai; an override replaces the whole page |

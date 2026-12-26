@@ -91,8 +91,14 @@ describe('the emitted activate block, executed', () => {
         : undefined,
     );
     sw.openWindows(`${SW_ORIGIN}/feed`);
+    await sw.install();
+    const installed = sw.fetched.length;
     await sw.activate();
-    const paths = (): readonly string[] => sw.fetched.map((url) => new URL(url).pathname).sort();
+    const paths = (): readonly string[] =>
+      sw.fetched
+        .slice(installed)
+        .map((url) => new URL(url).pathname)
+        .sort();
     for (let turn = 0; turn < 50; turn += 1) await settle();
     // Once each. The precached stylesheet is the install's. An island comes when it is asked for:
     // one that waits to be seen or pressed may never be.
@@ -137,6 +143,69 @@ describe('the emitted activate block, executed', () => {
       ['beside', 'last', 'no-scheme', 'whole'].map((name) => `${SW_ORIGIN}/styles/${name}.css`),
     );
     expect(sw.fetched.some((url) => url.includes('private') || url.includes('cdn'))).toBe(false);
+  });
+
+  /** An app with one precached page, opened as the page that installs the worker. */
+  const openedFirst = async (html: string, more: { readonly refused?: string } = {}) => {
+    const sw = swHarness();
+    const sheet = '/styles/0a1b2c3d.css';
+    const app = {
+      ...config,
+      assets: [{ url: sheet, revision: sheet, bytes: 1 }],
+      runtimeAssets: ['/islands/', '/styles/', '/_x/assets/'],
+    };
+    const routes: readonly PwaRoute[] = [
+      ...runtimeRoutes,
+      { path: '/precios', surface: 'site', mode: 'static', offline: 'precache' },
+    ];
+    sw.load(generateServiceWorker(routes, app, 'build-1').source);
+    const answer = (refused?: string): void =>
+      sw.answerWith((request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === refused) return new Response('not found', { status: 404 });
+        return pathname === '/precios' ? new Response(html) : undefined;
+      });
+    answer(more.refused);
+    await sw.install();
+    answer();
+    const installed = sw.fetched.length;
+    sw.openWindows(`${SW_ORIGIN}/precios`);
+    await sw.activate();
+    for (let turn = 0; turn < 50; turn += 1) await settle();
+    return { sw, sheet, since: sw.fetched.slice(installed).map((url) => new URL(url).pathname) };
+  };
+
+  // A container knows no document as it builds its worker, so it lists no router: this page names it.
+  test('a precached page that installed the worker keeps its router, and is not fetched again', async () => {
+    const router = '/_x/assets/navigation/7.js';
+    const { sw, since } = await openedFirst(
+      `<link rel="stylesheet" href="/styles/0a1b2c3d.css"><script src="${router}" defer></script>`,
+    );
+    expect(since).toEqual([router]);
+    sw.goOffline();
+    expect(await (await sw.request(router)).text()).toBe(`bytes for ${router}`);
+  });
+
+  test('a listed file the install could not have is asked for again, where the page needs it', async () => {
+    const page = '<link rel="stylesheet" href="/styles/0a1b2c3d.css">';
+    const { sw, sheet, since } = await openedFirst(page, { refused: '/styles/0a1b2c3d.css' });
+    expect(since).toEqual([sheet]);
+    sw.goOffline();
+    expect(await (await sw.request(sheet)).text()).toBe(`bytes for ${sheet}`);
+  });
+
+  test('a file is kept for the tag that loads it, however that is quoted, and not for a link to it', async () => {
+    const { since } = await openedFirst(
+      "<link rel='stylesheet' href='/styles/one.css'><LINK rel=stylesheet href=/styles/two.css>" +
+        '<link\n  rel="stylesheet"\n  href="/styles/three.css"><script defer src="/_x/assets/four.js"></script>' +
+        '<a href="/styles/not.css">x</a><img src="/styles/nor.svg"><script data-src="/_x/assets/nor.js"></script>',
+    );
+    expect(since).toEqual([
+      '/styles/one.css',
+      '/styles/two.css',
+      '/styles/three.css',
+      '/_x/assets/four.js',
+    ]);
   });
 
   test('a network-only route, another origin and a window with no URL are left alone', async () => {

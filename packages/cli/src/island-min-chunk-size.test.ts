@@ -103,8 +103,13 @@ describe('a split build with minChunkSize', () => {
       (await buildIslands(ROOT, { ...SHARED, minChunkSize })).shared.length;
     expect(await build(0)).toBe(2);
     expect(await build(3_000)).toBe(1);
-    // Answered from the entry the first build wrote: the premise of the line above.
-    expect(await asked(async () => expect(await build(0)).toBe(2))).toEqual([]);
+    // Each answered from the entry its own build wrote: the premise of the two lines above.
+    for (const [size, files] of [
+      [0, 2],
+      [3_000, 1],
+    ] as const) {
+      expect(await asked(async () => expect(await build(size)).toBe(files))).toEqual([]);
+    }
   });
 
   // Bun throws on the option without `splitting`, and an island on its own route set has none.

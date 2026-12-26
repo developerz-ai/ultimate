@@ -151,10 +151,15 @@ describe('integration · the page boot a document names is the one its service w
         expect(named.size).toBe(1);
         const [boot = ''] = named;
         const worker = await text('/sw.js');
-        // Never another page's boot fetched ahead, and this one kept at the first request for it: the
-        // first rule its path falls under, as the worker reads them, is the one for assets.
-        expect([...new Set(worker.match(PAGE_BOOT))].filter((url) => !named.has(url))).toEqual([]);
-        const rules = JSON.parse(/^const ROUTE_RULES=(\[.*\]);$/m.exec(worker)?.[1] ?? '[]') as {
+        const listOf = (name: string): unknown =>
+          JSON.parse(new RegExp(`^const ${name}=(\\[.*\\]);$`, 'm').exec(worker)?.[1] ?? '[]');
+        // No boot is fetched ahead, this private page's own neither, and it is kept at the first
+        // request for it: the first rule its path falls under, as the worker reads them, is the one
+        // for assets.
+        const ahead = JSON.stringify(listOf('PRECACHE_MANIFEST'));
+        expect(ahead).toContain('/offline');
+        expect(ahead.match(PAGE_BOOT)).toBeNull();
+        const rules = listOf('ROUTE_RULES') as {
           readonly p: string;
           readonly a?: unknown;
           readonly s: string;

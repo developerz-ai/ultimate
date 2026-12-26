@@ -74,9 +74,12 @@ export async function historyMissing(git: Git): Promise<Undated | undefined> {
 
 export interface RecordedPages {
   readonly pages: readonly { readonly file: string; readonly lastmod: string }[];
-  /** Files of the app's own that git holds no commit of. */
+  /** Files of the app's own that git holds no commit of, as they are now. */
   readonly undated: readonly string[];
 }
+
+/** Every file that differs from its commit, staged or not, by its path from the app's root. */
+const UNCOMMITTED = ['git', 'diff', '--name-only', '--relative', '-z', 'HEAD'] as const;
 
 /** A `git log` that failed is no page without a commit, and a record short of it says it is one. */
 const unanswered = (files: readonly string[]): Undated => {
@@ -93,19 +96,34 @@ const unanswered = (files: readonly string[]): Undated => {
  * it writes none when git did not answer for a page: every page's date, or no record.
  */
 export async function writeLastmodRecord(root: string, git: Git): Promise<RecordedPages | Undated> {
-  const files = [...new Set(routeEntries().map((entry) => entry.file))].sort();
+  const revisions = new Map<string, string>();
+  for (const { file } of routeEntries()) {
+    const source = Bun.file(join(root, file));
+    // A mounted page names no file of the app's.
+    if (!revisions.has(file) && (await source.exists())) {
+      revisions.set(file, revisionOf(await source.bytes()));
+    }
+  }
+  // In this order: the bytes, then which of them are no commit's, then the dates. A page edited or
+  // committed in between has other bytes in the image, and so no date there; asked for earlier, an
+  // older date could be recorded for the newer bytes.
+  const changed = await git(UNCOMMITTED);
+  if (changed === undefined) {
+    return {
+      cause:
+        "git diff failed, so which pages are edited since their commit is not known, and no page's date was recorded",
+      fix: `${UNCOMMITTED.join(' ')}   # says why; then the same build again`,
+    };
+  }
+  const edited = new Set(changed.split('\0'));
+  const files = [...revisions].sort(([a], [b]) => (a < b ? -1 : 1));
   const pages: { file: string; lastmod: string; revision: string }[] = [];
-  const undated: string[] = [];
+  const undated = files.map(([file]) => file).filter((file) => edited.has(file));
   const failed: string[] = [];
-  for (let from = 0; from < files.length; from += AT_ONCE) {
+  const committed = files.filter(([file]) => !edited.has(file));
+  for (let from = 0; from < committed.length; from += AT_ONCE) {
     await Promise.all(
-      files.slice(from, from + AT_ONCE).map(async (file) => {
-        const source = Bun.file(join(root, file));
-        // A mounted page names no file of the app's.
-        if (!(await source.exists())) return;
-        // Before the date is asked for: a page committed in between then has none in the image, whose
-        // bytes are others, where the older date with the newer bytes would have been taken.
-        const revision = revisionOf(await source.bytes());
+      committed.slice(from, from + AT_ONCE).map(async ([file, revision]) => {
         const said = await git(gitDateArgs(file));
         const lastmod = isoOf(said ?? '');
         if (said === undefined) failed.push(file);

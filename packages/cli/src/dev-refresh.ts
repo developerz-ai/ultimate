@@ -4,10 +4,10 @@
 // field to name it in, so nothing of it reaches a build.
 
 import { isDraining, onShutdown } from '@ultimat3/core';
-import type { Route, UltimateRequest } from '@ultimat3/http';
+import type { RequestContext, Route, UltimateRequest } from '@ultimat3/http';
 import { applyCacheHeaders, NO_STORE, stream } from '@ultimat3/http';
 import { assetRouteMeta } from './asset-route-meta';
-import { assertSameOrigin, hostRefusal } from './dev-dashboard-guard';
+import { answeredHere, assertSameOrigin, hostRefusal } from './dev-dashboard-guard';
 import {
   REFRESH_BEAT_MS,
   REFRESH_EVENTS_PATH,
@@ -48,8 +48,13 @@ export function refreshOutcomeText({ tabs, waitsFor }: RefreshOutcome): string {
 }
 
 export interface DevRefresh {
-  /** The tag for a document rendered now. Read per render: it names the generation. */
-  tag(): string;
+  /**
+   * The tag for a document rendered now. Read per render: it names the generation. Nothing for a
+   * `ctx` whose caller the two routes below refuse, as a phone on `x dev --host`.
+   */
+  readonly tag: (ctx?: RequestContext) => string;
+  /** `route`, whose document loses the tag on its way to such a caller. */
+  page(route: Route): Route;
   readonly routes: readonly Route[];
   /** A file the watcher saw change, before its events are gathered into one rebuild. */
   touch(file: string): void;
@@ -69,6 +74,16 @@ export interface DevRefresh {
  */
 export const refreshesTabs = (env: Readonly<Record<string, string | undefined>>): boolean =>
   (env['BUILD_ID'] ?? '') === '' && (env[E2E_RUN_ENV] ?? '') === '';
+
+/** Takes the tag out of a document on its way out, a streamed one as it goes. */
+const untagged = (document: Response): Response =>
+  new HTMLRewriter()
+    .on(`script[src="${REFRESH_SCRIPT_PATH}"]`, {
+      element(tag) {
+        tag.remove();
+      },
+    })
+    .transform(document);
 
 type Tab = ReadableStreamDefaultController<Uint8Array>;
 
@@ -142,7 +157,22 @@ export function devRefresh(input: {
   };
 
   return {
-    tag: () => refreshTag(generation()),
+    tag: (ctx) => (ctx === undefined || answeredHere(ctx) ? refreshTag(generation()) : ''),
+    // Out of the answer and not left out of the render: a `static` or `isr` document is rendered for
+    // nobody in particular, and the store hands one to this machine and to a phone alike.
+    page: (route) => ({
+      method: route.method,
+      path: route.path,
+      // Read per request, as the route's own getter is: a save may move the page's policy.
+      get meta() {
+        return route.meta;
+      },
+      handler: async (request, ctx) => {
+        const answer = await route.handler(request, ctx);
+        const markup = answer.headers.get('content-type')?.startsWith('text/html') === true;
+        return !markup || answer.body === null || answeredHere(ctx) ? answer : untagged(answer);
+      },
+    }),
     routes: [
       {
         method: 'GET',

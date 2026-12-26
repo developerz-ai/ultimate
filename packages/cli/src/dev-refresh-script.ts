@@ -18,8 +18,6 @@ const RETRY_MS = 500;
 /** A minute of those. After it the server was stopped, not restarted, and a visible tab asks slowly. */
 const QUICK_TRIES = 120;
 const SLOW_RETRY_MS = 5_000;
-/** A visible tab whose place went to a newer one asks for it back after this. */
-const RESTED_MS = 3_000;
 
 /** The tag for a document rendered from `generation`. A file, never inline: `'self'` admits it. */
 export const refreshTag = (generation: string): string =>
@@ -27,11 +25,11 @@ export const refreshTag = (generation: string): string =>
 
 /**
  * The script. What each part is for:
- * - `changed` asks for the page before it reloads: an answer that could not refresh itself again (the
- *   app's own `404.html`, which carries no script) is not gone to, and the tab waits for the next save.
- *   `told` is the last generation heard of, red ones too: an answer for another one is dropped, and
- *   a question that got none (`missed`) is asked again at the next beat;
- * - `red` is that build's verdict: the bar's button is off while it holds;
+ * - `changed` reloads and asks nothing first: a `fetch` of the page would run its GET twice, and one
+ *   may use up a token. Whatever answers carries this script too, an error and the app's own
+ *   `404.html` included, so the tab leaves it with the save that repairs it;
+ * - `green` is the last verdict of a stream that is still open, and the bar's button is off without
+ *   it: a server that restarts may come back red;
  * - the pair in `sessionStorage` stops a second reload for one generation, when a cache answers the
  *   reload with the page from before it. A browser that blocks site data throws there: the reload
  *   goes ahead, since a tab that never refreshes is the worse of the two;
@@ -43,8 +41,10 @@ export const refreshTag = (generation: string): string =>
  *   corner lands on (its backdrop included), else in the page. A dialog that opens later, or is
  *   removed without closing, is found at the next beat;
  * - a tab opened hidden has no stream until it is shown. One hidden later keeps its own, so a save is
- *   there before it is looked at, until a newer tab takes its place; it stops asking for a server that
- *   is gone after the quick tries. A page that is left gives its stream back.
+ *   there before it is looked at, until a newer tab takes its place. Then it waits to be shown or
+ *   focused: asking by the clock, four windows side by side took each other's place for good. A hidden
+ *   one stops asking for a server that is gone after the quick tries. A page that is left gives its
+ *   stream back.
  */
 export const refreshScript = (): string => `(() => {
   if (window.xDevRefresh) return;
@@ -52,7 +52,7 @@ export const refreshScript = (): string => `(() => {
   const mine = document.currentScript.dataset.generation;
   const typed = new Map();
   let source, timer, bar;
-  let heard = 0, failed = 0, resting = false, told = mine, missed = false, red = false;
+  let heard = 0, failed = 0, resting = false, green = false;
 
   const held = (el) => el.isContentEditable ? el.innerHTML.replace(/^<br>$/, '') : el.value;
   const written = () => [...typed].some(([el, before]) => el.isConnected && held(el) !== before);
@@ -69,7 +69,12 @@ export const refreshScript = (): string => `(() => {
     if (bar.parentNode !== home) home.append(bar);
   };
 
-  const ask = (text) => {
+  const verdict = (ready) => {
+    green = ready;
+    if (bar) bar.lastChild.disabled = !green;
+  };
+
+  const ask = () => {
     if (!bar) {
       bar = document.createElement('div');
       bar.lang = 'en';
@@ -85,26 +90,16 @@ export const refreshScript = (): string => `(() => {
       button.type = 'button';
       button.textContent = ${JSON.stringify(REFRESH_MESSAGES['cli.dev.refresh.button'])};
       button.addEventListener('click', () => location.reload());
-      bar.append(document.createElement('span'), button);
+      const text = document.createElement('span');
+      text.textContent = ${JSON.stringify(REFRESH_MESSAGES['cli.dev.refresh.typed'])};
+      bar.append(text, button);
     }
-    bar.firstChild.textContent = text;
-    bar.lastChild.disabled = red;
+    verdict(green);
     place();
   };
 
-  const changed = async (generation) => {
-    if (written()) return ask(${JSON.stringify(REFRESH_MESSAGES['cli.dev.refresh.typed'])});
-    let status;
-    try {
-      const page = await fetch(location.href, { headers: { accept: 'text/html' }, cache: 'no-store' });
-      if (!page.ok && !(await page.text()).includes(${JSON.stringify(REFRESH_SCRIPT_PATH)})) status = page.status;
-    } catch {
-      if (told === generation) missed = true;
-      return;
-    }
-    if (told !== generation) return;
-    if (status) return ask(${JSON.stringify(REFRESH_MESSAGES['cli.dev.refresh.fails'])}.replace('{status}', status));
-    if (written()) return ask(${JSON.stringify(REFRESH_MESSAGES['cli.dev.refresh.typed'])});
+  const changed = (generation) => {
+    if (written()) return ask();
     const once = generation + ' ' + location.pathname + location.search;
     try {
       if (sessionStorage.getItem('x-dev-refresh') === once) return;
@@ -113,36 +108,30 @@ export const refreshScript = (): string => `(() => {
     location.reload();
   };
 
-  const connect = () => {
+  const leave = () => {
     clearTimeout(timer);
     if (source) source.close();
+    verdict(false);
+  };
+  const connect = () => {
+    leave();
     resting = false;
     heard = Date.now();
     source = new EventSource(${JSON.stringify(REFRESH_EVENTS_PATH)});
-    source.addEventListener('beat', () => {
-      heard = Date.now();
-      if (!missed) return;
-      missed = false;
-      void changed(told);
-    });
+    source.addEventListener('beat', () => { heard = Date.now(); });
     source.addEventListener('page', (event) => {
       heard = Date.now();
       failed = 0;
       const { generation, ready } = JSON.parse(event.data);
-      red = !ready;
-      if (bar) bar.lastChild.disabled = red;
-      if (generation === told && !missed) return;
-      told = generation;
-      missed = false;
-      if (ready && generation !== mine) void changed(generation);
+      verdict(ready);
+      if (ready && generation !== mine) changed(generation);
     });
     source.addEventListener('rest', () => {
-      source.close();
+      leave();
       resting = true;
-      if (!document.hidden) timer = setTimeout(connect, ${RESTED_MS});
     });
     source.onerror = () => {
-      source.close();
+      leave();
       failed += 1;
       if (failed < ${QUICK_TRIES}) timer = setTimeout(connect, ${RETRY_MS});
       else if (document.hidden) resting = true;
@@ -150,17 +139,16 @@ export const refreshScript = (): string => `(() => {
     };
   };
   const stale = () => Date.now() - heard > ${STALE_MS};
+  const looked = () => {
+    if (!document.hidden && (resting || stale())) connect();
+  };
 
   addEventListener('beforeinput', wrote(held), true);
   addEventListener('input', wrote((el) => el.defaultValue || ''), true);
   document.addEventListener('close', place, true);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && (resting || stale())) connect();
-  });
-  addEventListener('pagehide', () => {
-    clearTimeout(timer);
-    if (source) source.close();
-  });
+  document.addEventListener('visibilitychange', looked);
+  addEventListener('focus', looked);
+  addEventListener('pagehide', leave);
   addEventListener('pageshow', (event) => { if (event.persisted) connect(); });
   setInterval(() => {
     place();

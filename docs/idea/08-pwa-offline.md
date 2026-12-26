@@ -31,13 +31,13 @@ export const config = defineRoute({
 | The placeholders `pwa.offline.image` and `pwa.offline.font` | `app.config.ts` |
 | The offline fallback route | required (see below) |
 
-Excluded always: `api/` responses and every personal route (a policy, a `stream`, a `no-store`/`private` cache). By default a personal page is `network-only` and stored nowhere (`As of 22.3.3`). `pwa.offline.personalPages: 'last-member'` keeps the latest member's own copy on the device, for the offline read alone, and is declared only with a sign-out that clears it: `clear-pages`, or `signOutHeaders()` ([the rule](../../wiki/PWA-And-Offline.md)). Total precache size is a **warning, not a budget**: past 5 MB `x build --target static` prints it, and the number of files on every build. No `x verify` step fails on either.
+Excluded always: `api/` responses and every personal route (a policy, a `stream`, a `no-store`/`private` cache). By default a personal page is `network-only` and stored nowhere (`As of 22.3.3`). `pwa.offline.personalPages: 'last-member'` keeps the latest member's own copy on the device, for the offline read alone, and is declared only with a sign-out that clears it: `clear-pages`, or `signOutHeaders()` ([the rule](../../wiki/PWA-And-Offline.md)). Total precache size is a **warning, not a budget**: past 5 MB `x build --target static` prints it, and it prints the number of files for every export with a generated `sw.js`. No `x verify` step fails on either.
 
 ### Runtime strategy from render mode
 
 | `render` | `offline` to write (required, no default) | Strategy | Rationale |
 |---|---|---|---|
-| `static` | `runtime`; `precache` on the offline document and on a page that has to open unvisited: every visitor fetches it | network-first; the kept page is the offline copy (`As of 22.3.2` — cache-first served the old deploy's HTML until a hard reload) | the document names this build's hashed assets |
+| `static` | `runtime`; `precache` on a page that has to open unvisited: every visitor fetches it. The offline document is fetched ahead with either | network-first; the kept page is the offline copy (`As of 22.3.2` — cache-first served the old deploy's HTML until a hard reload) | the document names this build's hashed assets |
 | `isr` | `runtime` | network-first (`As of 22.3.2`; was stale-while-revalidate) | the server's ISR cache is already the stale copy |
 | `ssr` | `network-only` | network, offline fallback on failure | caching a per-request render is a correctness bug |
 | `stream` | `runtime` | network-first for the document, cache-first for chunks | shell freshness matters; chunks are content-hashed |

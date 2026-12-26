@@ -99,10 +99,10 @@ export const config = defineRoute({
 **`precache` is a download for every visitor**, on the first visit, whether anybody opens the page or
 not, and once per routed locale: 18 pages in two languages were 36 documents for a visitor who had
 opened one. Write `offline: 'runtime'`: the page opens offline once somebody has opened it, the first
-page of the visit included. Keep `'precache'` for the offline document and for a page that has to open
-unvisited. `x g route --surface site` and `x new` write `'runtime'`, `As of 2026-12-25`; the pages you
+page of the visit included. Keep `'precache'` for a page that has to open unvisited; the
+offline document is fetched ahead with either. `x g route --surface site` and `x new` write `'runtime'`, `As of 2026-12-25`; the pages you
 have keep what they say. `x build --target static` prints the number of files fetched ahead
-(`data.precached`).
+(`data.precached`) for an export with a generated `sw.js`.
 
 **The worker answers a precached asset from the precache**, ahead of every route rule
 (`packages/pwa/src/precached-asset-source.ts`): a content-addressed URL (an island chunk, a
@@ -135,8 +135,10 @@ are both compile errors, `As of 2026-08`.
 | `ssr` | `network-first` | caching a per-request render is a correctness bug; the offline fallback answers on failure |
 | `stream` | `network-first` | the shell names this deploy's chunks; the cached copy is the offline answer |
 
-**Every document is network-first, `As of 22.3.2`.** The table is for documents; a content-hashed
-asset has a `cache-first` rule of its own, ahead of them (below). Until 22.3.2 `static` was
+**Every render mode is network-first by default, `As of 22.3.2`.** A route that says `offline:
+'network-only'` and a personal one (below) are answered by the network alone, and a per-route
+`strategy` overrides the mode. The table is for documents; a content-hashed asset has a
+`cache-first` rule of its own, ahead of them (below). Until 22.3.2 `static` was
 `cache-first` and `isr`/`stream` `stale-while-revalidate`, so an online navigation got the HTML the old
 worker held, naming the old deploy's CSS and islands, until the visitor pressed Shift+F5.
 `offline: 'precache'` still precaches the document: precache decides what answers offline, not what
@@ -188,7 +190,9 @@ what is missing, after the page has its answer:
 
 A precached page visited with a query it may read is kept with the visited pages, inside their 50.
 Before, each address was a copy of its own in the precache, which has no limit: a hundred click ids
-were a hundred copies, and a campaign link had no offline answer beside the page itself.
+were a hundred copies, and a campaign link had no offline answer beside the page itself. Two kept
+answers can match one request, when one of them varies by less (`Vary`): offline shows the one
+answered last, `As of 2026-12-26`, whichever body ended last.
 
 **A rule matches the pathname the browser sends**, `As of 2026-10-02`: a literal segment is
 percent-encoded the way `url.pathname` spells it (`/precios-españa`, `/a b` were never handled), and a
@@ -230,9 +234,19 @@ An offline-first app can take 21.0.0's mode back, explicitly: `pwa.offline.perso
 'last-member'` routes a personal page by its render mode again and keeps the most recent member's
 own copy in a per-principal partition that only the offline path reads (never answered online,
 never precached — one declaring `offline: 'precache'` lands in the partition too, `As of 2026-10-02`;
-it got a `precache` rule and was never kept). The first answer for another member removes the pages
-kept for the one before, whether or not its own copy succeeds. Whose pages the device keeps is noted beside them, so it holds after the browser has stopped and started the worker; without that note offline shows the offline document. Declare it only with a sign-out that clears it — `clear-pages` below, or
+it got a `precache` rule and was never kept). Whose pages the device keeps is noted beside them, so it
+holds after the browser has stopped and started the worker; without that note offline shows the
+offline document. Declare it only with a sign-out that clears it — `clear-pages` below, or
 `signOutHeaders()`' `Clear-Site-Data`. `examples/dummy` does, for its offline feed.
+
+What the first answer for another member does to the pages of the one before, `As of 2026-12-26`:
+
+| Question | Answer |
+|---|---|
+| Which answer | any the worker hears: also a page it never stores (`offline: 'network-only'`), a `404` or a `500`, and one that breaks off on its way |
+| Offline | none of them is shown from then on |
+| On the disk | the worker deletes them. A deletion the browser refuses leaves the bytes there, read by no page |
+| What the worker does not hear | a `POST`, an `api/` address, a hard reload, and a path under `neverCache`, unless the browser preloaded that navigation. The pages before stay until the next page, so sign-out is what ends them for certain |
 
 | Message | Sent by | Worker does |
 |---|---|---|
@@ -267,10 +281,11 @@ the first time a page asks for it.
 (`/styles/`), an island (`/islands/`) and a framework script (`/_x/assets/`) are `cache-first` runtime
 rules, one copy each, because the URL is the content's hash. Without a rule the worker would not keep
 them, and a page opened before would open offline without its style. A container builds its worker
-before any page has rendered, so it precaches no framework script: offline, a page whose router was
+before any page has rendered, so it precaches no framework script. The client router is kept with the
+page that installed the worker, or when a later page asks for it; offline, a page whose router was
 never fetched has links that load the next page in full.
 
-**The installing page is cached too**, `As of 2026-09-22` (21.0.0). The page that registers the worker loaded before the worker controlled it, so no strategy saw it, and an `offline: 'runtime'` route was unavailable offline until a second online visit. On `activate`, the worker now runs each open window's URL through its route's own strategy, the same rule every later visit follows. It is best effort: a failure costs the warm-up only. The stylesheet and the framework scripts that page names are kept with it, `As of 2026-12-25`: they arrived before the worker did too. An island is kept when the page asks the worker for it, so on that first page not yet.
+**The installing page is cached too**, `As of 2026-09-22` (21.0.0). The page that registers the worker loaded before the worker controlled it, so no strategy saw it, and an `offline: 'runtime'` route was unavailable offline until a second online visit. On `activate`, the worker now runs each open window's URL through its route's own strategy, the same rule every later visit follows. It is best effort: a failure costs the warm-up only. The stylesheet and the framework scripts that page names are kept with it, `As of 2026-12-25`: they arrived before the worker did too. So they are for a precached page, whose document is on the device already, and a precached file the install could not have is asked for again. An island's chunk is kept with it where the page preloads it (`rel="modulepreload"`). One the page only names in `data-x-entry` is kept when the page asks the worker for it, so on that first page not yet.
 
 Mutations are never cached. **Offline writes go through the tier-3 mutator queue ([Realtime](Realtime)), not through Background Sync guesswork** — a durable queue with a declared `conflict` strategy per mutator, replayed on reconnect and rebased against server truth. Background Sync, when enabled, is only a wake-up trigger for that queue; it is never the queue. **One outbox, and it is realtime's**, in the page's IndexedDB, keyed by principal. On a `sync` event the worker posts `OUTBOX_DRAIN_MESSAGE` (`'x-outbox-drain'`, from `@ultimat3/core`) to every open tab and sends nothing itself. With no tab open the queue waits on disk for the next page load. `As of 2026-09-22` (21.0.0) both halves are in the tree: the page's outbox listens for the message. Until 21.0.0 the worker POSTed `/_x/outbox/flush`, a route nothing ever mounted.
 

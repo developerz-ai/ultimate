@@ -99,11 +99,11 @@ const copied = (from: string, image: string): Promise<void> =>
     filter: (path) => !/[/\\](node_modules|\.git)$/.test(path),
   });
 
-/** Every program for real, but a `git log` of `file`, which ends as one does that was killed. */
+/** Every program for real, but a `git log` of `file` or a `git diff`, which ends as one killed does. */
 const gitButFor =
   (file?: string): Runner =>
   async (argv, options) =>
-    file !== undefined && argv[1] === 'log' && argv.at(-1) === file
+    file !== undefined && (argv[1] === 'log' ? argv.at(-1) === file : argv[1] === file)
       ? { command: argv, code: 128, ok: false, stdout: '', stderr: 'fatal: ', durationMs: 1 }
       : exec(argv, { ...options, env: tree.gitEnv });
 
@@ -166,6 +166,18 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
     const image = join(tree.path, 'image');
     await copied(root, image);
     expect(datesIn(image)).toEqual([undefined, SECOND]);
+  });
+
+  // The image is given the edited bytes, and no commit is the date of those.
+  test('a page edited and not committed has no date, staged or not', async () => {
+    await app('git');
+    for (const stage of [false, true]) {
+      await Bun.write(join(root, HOME), page('Home, unfinished'));
+      if (stage) await git(root, SECOND, 'add', '-A');
+      const image = join(tree.path, `image-${String(stage)}`);
+      expect((await build(image)).result.ok).toBe(true);
+      expect(datesIn(image)).toEqual([undefined, SECOND]);
+    }
   });
 
   test('a failed build leaves no record behind', async () => {
@@ -316,6 +328,16 @@ describe('x build --record-lastmod, for an image x does not build', () => {
     expect(result.data).toMatchObject({ undated: ['apps/web/site/new/page.tsx'] });
   });
 
+  test('so is a page edited since its commit', async () => {
+    await app('git');
+    await Bun.write(join(root, HOME), page('Home, unfinished'));
+    const { result } = await record();
+    expect(result.data).toMatchObject({
+      pages: [{ file: PRICES, lastmod: SECOND }],
+      undated: [HOME],
+    });
+  });
+
   // A build that was killed, or a run before this one, left a record: no refusal may leave it to
   // the image, which would take its dates for this checkout's.
   const refused = async (from = root, unanswered?: string) => {
@@ -358,7 +380,11 @@ describe('x build --record-lastmod, for an image x does not build', () => {
   });
 
   test.each([
-    ["seo.sitemap.lastmod is 'mtime'", "lastmod: 'git'", async () => app('mtime')],
+    [
+      "seo.sitemap.lastmod is 'mtime', so no process would read the dates git has: set it to 'git' in app.config.ts",
+      "x build --record-lastmod   # with seo: { sitemap: { lastmod: 'git' } } in app.config.ts",
+      async () => app('mtime'),
+    ],
     [
       'no such setting',
       'x doctor --json',
@@ -374,6 +400,17 @@ describe('x build --record-lastmod, for an image x does not build', () => {
         code: 'X_BUILD_FAILED',
         cause: expect.stringContaining(cause),
         fix: expect.stringContaining(fix),
+      },
+    ]);
+  });
+
+  test('a git that cannot say which pages were edited is refused, not taken for none', async () => {
+    await app('git');
+    expect(await refused(root, 'diff')).toEqual([
+      {
+        code: 'X_BUILD_FAILED',
+        cause: expect.stringContaining('git diff failed'),
+        fix: expect.stringMatching(/^git diff --name-only .*HEAD {3}# /),
       },
     ]);
   });

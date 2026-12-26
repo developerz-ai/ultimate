@@ -342,6 +342,7 @@ export async function startRoles(options: StartRolesOptions): Promise<RunningRol
     if (server !== null) {
       const web = server;
       started.push(() => web.stop());
+      options.onListen?.(web.url());
     }
     if (prepared !== null) started.push(async () => await releaseSync?.());
 

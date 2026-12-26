@@ -65,23 +65,22 @@ const documentOn = (surface: 'site' | 'app' | 'shared', title: string): Response
 const asset = (body: string, type: string, cache = 'no-store'): Response =>
   new Response(body, { headers: { 'content-type': type, 'cache-control': cache } });
 
-const server = Bun.serve({
-  port: 0,
-  fetch(request: Request): Response {
-    const path = new URL(request.url).pathname;
-    if (path === SERVICE_WORKER_PATH) return asset(artifacts.source, 'text/javascript');
-    if (path === SW_REGISTER_PATH) return asset(artifacts.register, 'text/javascript');
-    if (path === '/offline') return documentOn('site', 'offline');
-    if (path === '/first') return documentOn('app', 'first');
-    if (path === '/later') return documentOn('shared', 'later');
-    const sheet = styles.chunkAt(path);
-    // Asked again each time, where a build answers `immutable`: the browser's own cache would hide a
-    // sheet the worker did not keep, until the day the browser drops it.
-    return sheet === undefined
-      ? new Response('not found', { status: 404 })
-      : asset(sheet.css, 'text/css', 'public, max-age=0, must-revalidate');
-  },
-});
+const answerTo = (request: Request): Response => {
+  const path = new URL(request.url).pathname;
+  if (path === SERVICE_WORKER_PATH) return asset(artifacts.source, 'text/javascript');
+  if (path === SW_REGISTER_PATH) return asset(artifacts.register, 'text/javascript');
+  if (path === '/offline') return documentOn('site', 'offline');
+  if (path === '/first') return documentOn('app', 'first');
+  if (path === '/later') return documentOn('shared', 'later');
+  const sheet = styles.chunkAt(path);
+  // Asked again each time, where a build answers `immutable`: the browser's own cache would hide a
+  // sheet the worker did not keep, until the day the browser drops it.
+  return sheet === undefined
+    ? new Response('not found', { status: 404 })
+    : asset(sheet.css, 'text/css', 'public, max-age=0, must-revalidate');
+};
+
+const listen = () => Bun.serve({ port: 0, fetch: answerTo });
 
 const chrome = await findChrome(process.env);
 const required = process.env['E2E_BROWSER_REQUIRED'] === '1';
@@ -89,6 +88,8 @@ const required = process.env['E2E_BROWSER_REQUIRED'] === '1';
 const HOOK_TIMEOUT_MS =
   E2E_BROWSER_OPEN_MS + DEFAULT_E2E_TIMEOUT_MS + DEFAULT_SERVICE_WORKER_TIMEOUT_MS;
 
+/** Open while the suite runs, and never for one that is skipped. */
+let server: ReturnType<typeof listen> | undefined;
 let browser: E2eBrowser | undefined;
 let page: PageLike;
 
@@ -130,14 +131,18 @@ describe.skipIf(chrome === undefined && !required)('a stylesheet the precache le
   beforeAll(async () => {
     browser = required ? await openE2eBrowser() : await openE2eBrowserIfAvailable();
     if (browser === undefined) expect.unreachable('a browser was found and then would not open');
+    server = listen();
     page = e2ePage({ page: browser.page, baseUrl: `http://localhost:${String(server.port)}` });
     await page.goto('/first');
     await page.waitForServiceWorker();
   }, HOOK_TIMEOUT_MS);
 
   afterAll(async () => {
-    await browser?.close();
-    server.stop(true);
+    try {
+      await browser?.close();
+    } finally {
+      server?.stop(true);
+    }
   }, E2E_BROWSER_OPEN_MS);
 
   // In this order: `/first` has been opened once, before the worker, and nothing else has.

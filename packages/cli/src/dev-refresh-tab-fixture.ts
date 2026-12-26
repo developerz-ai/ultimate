@@ -61,7 +61,6 @@ export function tab(
     readonly kept?: Map<string, string>;
     /** The browser keeps no site data: each use of `sessionStorage` throws. */
     readonly storage?: 'blocked';
-    readonly answer?: () => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
   } = {},
 ) {
   const streams: FakeStream[] = [];
@@ -140,10 +139,7 @@ export function tab(
     },
     fetch: (url: string) => {
       asked.push(url);
-      return (
-        options.answer?.() ??
-        Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('') })
-      );
+      return Promise.resolve(new Response());
     },
     Date: { now: () => now },
     setTimeout: (run: () => void, ms: number) => {
@@ -197,7 +193,7 @@ export function tab(
   };
 }
 
-/** What `changed` awaits before it reloads. */
+/** Whatever the script would await, had. */
 export const settled = async (): Promise<void> => {
   for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
 };

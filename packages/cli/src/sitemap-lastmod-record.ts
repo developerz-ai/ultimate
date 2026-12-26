@@ -34,8 +34,8 @@ export async function recordLastmod(root: string, runner: Runner): Promise<Comma
   if (typeof asked === 'object') return undated(asked);
   if (asked !== 'git') {
     return undated({
-      cause: `seo.sitemap.lastmod is '${asked}', so no process would read the dates git has`,
-      fix: "seo: { sitemap: { lastmod: 'git' } }   // in app.config.ts",
+      cause: `seo.sitemap.lastmod is '${asked}', so no process would read the dates git has: set it to 'git' in app.config.ts first`,
+      fix: "x build --record-lastmod   # with seo: { sitemap: { lastmod: 'git' } } in app.config.ts",
     });
   }
   const git = gitAt(root, runner);

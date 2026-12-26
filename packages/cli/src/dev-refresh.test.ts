@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { drain, resetLifecycle } from '@ultimat3/core';
-import { defineHttpConfig, httpServer } from '@ultimat3/http';
+import { defineHttpConfig, html, httpServer } from '@ultimat3/http';
 import { E2E_ROOT_ENV } from '@ultimat3/testing';
 import { LEDGER_MOVED_FILE } from './dev-db-settled';
 import {
@@ -32,7 +32,12 @@ const started = (waitsFor: readonly string[] = []): DevRefresh => {
   return refresh;
 };
 
-const ask = (of: DevRefresh, path: string, headers: Record<string, string> = {}, base = LOCAL) =>
+const ask = (
+  of: Pick<DevRefresh, 'routes'>,
+  path: string,
+  headers: Record<string, string> = {},
+  base = LOCAL,
+) =>
   httpServer({
     routes: of.routes,
     config: defineHttpConfig({ dev: true, rateLimit: { scope: 'process' } }),
@@ -201,6 +206,22 @@ describe('who is answered', () => {
       'sec-fetch-site': 'cross-site',
     });
     expect(foreign.status).toBe(403);
+  });
+
+  test('and a page names the script to nobody else: not over the LAN, nor through a tunnel', async () => {
+    const of = started();
+    const page = of.page({
+      method: 'GET',
+      path: '/hello',
+      meta: { name: 'hello', auth: 'public' },
+      handler: () => html(`<head>${of.tag()}</head><p>hello</p>`),
+    });
+    const body = async (...as: [headers?: Record<string, string>, base?: string]) =>
+      (await ask({ routes: [page] }, '/hello', ...as)).text();
+    expect(await body()).toBe(`<head>${of.tag()}</head><p>hello</p>`);
+    const bare = '<head></head><p>hello</p>';
+    expect(await body({}, 'http://192.168.1.20:3000')).toBe(bare);
+    expect(await body({ 'x-forwarded-for': '10.0.0.8' })).toBe(bare);
   });
 });
 

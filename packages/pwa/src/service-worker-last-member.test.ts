@@ -91,13 +91,16 @@ describe("personalPages: 'last-member', on a device two members share", () => {
     expect(await shown).toBe('bytes for /offline');
   });
 
-  // The browser has found the page and not said so yet: the answer is read across a wait.
+  // The browser has found the page and not said so yet: the answer is read across a wait. By its end
+  // the device may be hers again, and the page is still one of before.
   test.each([
-    ['ben answers', 'ben'],
-    ['the member signs out', undefined],
+    ['ben answers', ['ben']],
+    ['the member signs out', [undefined]],
+    ['the member signs out and in again', [undefined, 'ana']],
+    ['ben answers, and then ana', ['ben', 'ana']],
   ] as const)(
     'an offline read that has found ana’s page as %s does not give it out',
-    async (_when, next) => {
+    async (_when, meanwhile) => {
       const { sw, answer } = await sharedDevice();
       const hers = sw.caches.get('x-pages-build-1~ana');
       if (hers === undefined) return expect.unreachable('ana’s page is not on the device');
@@ -106,7 +109,7 @@ describe("personalPages: 'last-member', on a device two members share", () => {
       const asked = new Promise<void>((resolve) => {
         say = resolve;
       });
-      let found: Response[] = [];
+      let found: readonly Response[] = [];
       hers.matchAll = async (request, options) => {
         found = await find(request, options);
         await asked;
@@ -117,8 +120,10 @@ describe("personalPages: 'last-member', on a device two members share", () => {
       await turns();
       expect(await found[0]?.clone().text()).toBe('the feed of ana');
       sw.goOnline();
-      if (next === undefined) await sw.message({ type: 'clear-pages' });
-      else await answer('/about', () => pageOf(next, 'about ben'));
+      for (const next of meanwhile) {
+        if (next === undefined) await sw.message({ type: 'clear-pages' });
+        else await answer('/about', () => pageOf(next, `about ${next}`));
+      }
       say();
       expect(await shown).toBe('bytes for /offline');
     },

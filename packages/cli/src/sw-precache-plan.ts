@@ -113,15 +113,16 @@ export interface PrecacheAssetInput {
  * rest are cached the first time a page asks for one: each URL here is under a runtime asset prefix
  * (`RUNTIME_ASSETS`, `sw-artifacts.ts`), and one that is not would be lost to an offline page.
  *
- * Two readers of "which islands", because only one of them exists per build: the static export
- * rendered the documents and knows the chunk URLs each one names; `x dev` and the container emit
- * the worker at boot, before any page has rendered, and resolve each precached route's declared
- * island `src` against its own file — `island()` is route-module-local by construction.
+ * Two readers of "which islands", and an island either one names is wanted. Every build resolves
+ * each precached route's declared island `src` against its own file — `island()` is
+ * route-module-local by construction. The static export has rendered the documents as well, and
+ * adds the chunk URLs each one names; `x dev` and the container emit the worker at boot, before any
+ * page has rendered, and have the declared ones alone.
  *
  * A stylesheet needs neither: `stylesheetOf` links a document its surface's sheet, in both. A
- * script has the documents alone. At boot none is precached, and little is lost: the page boot and
- * the sync worker are on personal pages only, which never are, and a page whose client router did
- * not load is a page whose links load the next one.
+ * script has the documents alone, so at boot none is precached. The page boot and the sync worker are
+ * on personal pages only, which never are. The client router is kept by the worker, with the page
+ * that installed it (`keepNamed`) or at the first request of a later one.
  *
  * Sorted by url, because `buildPrecacheManifest` sorts its own entries but the ASSET list is what
  * decides which of two equal urls wins, and `sw.js` must be byte-identical for identical input.

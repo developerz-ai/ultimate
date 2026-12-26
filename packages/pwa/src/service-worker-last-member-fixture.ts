@@ -11,12 +11,14 @@ import type { PwaRoute } from './strategies';
 
 const lastMember: ServiceWorkerConfig = {
   ...config,
-  offline: { ...config.offline, personalPages: 'last-member' },
+  offline: { ...config.offline, personalPages: 'last-member', neverCache: ['/session/'] },
 };
 const routes: readonly PwaRoute[] = [
   { path: '/feed', surface: 'app', mode: 'stream', offline: 'runtime' },
   { path: '/about', surface: 'site', mode: 'isr', offline: 'runtime' },
   { path: '/news', surface: 'site', mode: 'ssr', offline: 'runtime' },
+  { path: '/pay', surface: 'app', mode: 'ssr', offline: 'network-only' },
+  { path: '/terms', surface: 'site', mode: 'static', offline: 'precache' },
 ];
 
 /** A body whose first part has arrived, and whose end is the test's to choose. */
