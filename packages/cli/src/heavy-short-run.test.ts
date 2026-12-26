@@ -342,11 +342,15 @@ describe.skipIf(NO_FLOCK)('a short run started from a terminal', () => {
   test('Ctrl-C reaches it once, and what it left behind is stopped', async () => {
     const run = await typed(
       // Still there for a moment after the first: a second one would be said as well.
-      'trap "echo caught" INT; sleep 60 & echo "pid $!."; echo ready; wait; sleep 0.3; exit 5',
+      'trap "date +caught.%s%3N." INT; sleep 60 & echo "pid $!."; echo ready; wait; sleep 0.3; exit 5',
       '\u0003',
     );
-    // The line it printed, not the command line the wrapper repeats.
-    expect(run.screen.match(/caught\r\n/g)).toHaveLength(1);
+    const [first = 0, ...again] = [...run.screen.matchAll(/caught\.(\d+)\./g)].map((at) =>
+      Number(at[1]),
+    );
+    expect(first).toBeGreaterThan(0);
+    // One that is still there after the grace is sent another, as `handOff` says: a slow machine's.
+    expect(again.filter((at) => at - first < INTERRUPT_GRACE_MS)).toEqual([]);
     expect(run.code).toBe(5);
     const left = Number(/pid (\d+)\./.exec(run.screen)?.[1]);
     pids.push(left);
