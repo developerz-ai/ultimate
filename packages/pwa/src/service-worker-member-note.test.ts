@@ -159,29 +159,40 @@ describe("personalPages: 'last-member', in a worker the browser has stopped and 
   });
 
   // Every step between an answer and what is written of it is one the other event can fall into.
-  test('a sign-out or the next member, at any step of ana’s answer, is what the next worker reads', async () => {
-    for (let step = 0; step < 40; step += 1) {
-      const out = await sharedDevice();
-      out.start();
-      removesNothing(out);
-      const last = await out.askLate('/news');
-      last.arrive(pageOf('ana', 'the news of ana'));
-      for (let turn = 0; turn < step; turn += 1) await Promise.resolve();
-      await out.sw.message({ type: 'clear-pages' }).catch(() => {});
-      await turns();
-      out.start();
-      expect([step, await out.offline('/feed')]).toEqual([step, OFFLINE]);
+  const steps = Array.from({ length: 40 }, (_, step) => step);
+  const wait = async (step: number): Promise<void> => {
+    for (let turn = 0; turn < step; turn += 1) await Promise.resolve();
+  };
 
-      const next = await sharedDevice();
-      next.start();
-      const hers = await next.askLate('/news');
-      const his = await next.askLate('/feed');
+  test.each(steps)(
+    'a sign-out %d steps into ana’s answer is what the next worker reads',
+    async (step) => {
+      const device = await sharedDevice();
+      device.start();
+      removesNothing(device);
+      const last = await device.askLate('/news');
+      last.arrive(pageOf('ana', 'the news of ana'));
+      await wait(step);
+      await device.sw.message({ type: 'clear-pages' }).catch(() => {});
+      await turns();
+      device.start();
+      expect(await device.offline('/feed')).toBe(OFFLINE);
+    },
+  );
+
+  test.each(steps)(
+    'the next member %d steps into ana’s answer is whom the next worker reads',
+    async (step) => {
+      const device = await sharedDevice();
+      device.start();
+      const hers = await device.askLate('/news');
+      const his = await device.askLate('/feed');
       hers.arrive(pageOf('ana', 'the news of ana'));
-      for (let turn = 0; turn < step; turn += 1) await Promise.resolve();
+      await wait(step);
       his.arrive(pageOf('ben', 'the feed of ben'));
       await turns();
-      next.start();
-      expect([step, await next.offline('/feed')]).toEqual([step, 'the feed of ben']);
-    }
-  });
+      device.start();
+      expect(await device.offline('/feed')).toBe('the feed of ben');
+    },
+  );
 });
