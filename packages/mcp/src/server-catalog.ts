@@ -1,8 +1,9 @@
 // The per-caller catalog: what `tools/list` and `tools/call` read for ONE request, resolved per
-// request (never cached) and laid over the boot catalog as a `ToolRegistry` and meta surface of its
-// own, so every gate runs unchanged. The boot tools are read through and never copied. That merge is
-// made once for an answer its source declares `settled`; it holds no caller. A failure fails the
-// request (`X_MCP_CATALOG_*`), and neither it nor the answer it refused is kept.
+// request (never cached) and laid over the boot catalog, which is read through and never copied, as
+// a `ToolRegistry` and meta surface of its own, so every gate runs unchanged.
+//
+// The merge is made once for an answer its source declares `settled`; it holds no caller. A failure
+// fails the request (`X_MCP_CATALOG_*`), and neither it nor the answer it refused is kept.
 //
 // Never a smaller catalog, never one name twice.
 
