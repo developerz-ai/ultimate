@@ -48,6 +48,20 @@ describe('unit · the resource page', () => {
     expect(page).toMatch(/\/\/ measured: [\d,]+ B .*\n.*why:/);
   });
 
+  // The slice's query says `live: true` and its page read it once: a row saved in another tab showed
+  // on the next load, and no line of the page said so, or what the live one costs.
+  test('its header says the read is not live, and names the island, the hook and the cost', () => {
+    const page = pageOf('booking slot', true);
+    const header = page.slice(0, page.indexOf('\n\n'));
+    expect(header).toContain('Read once per request, not live');
+    expect(header).toContain('`x g island booking-slot-feed --feature booking-slot`');
+    // The name the page itself imports: the hook asks the sync node for the query by it.
+    expect(page).toContain('import { bookingSlotList, bookingSlotListSorts }');
+    expect(header).toContain("`useQuery({ name: 'bookingSlotList', live: true }, { limit: 50 })`");
+    expect(header).toContain('@ultimat3/realtime');
+    expect(header).toMatch(/about \d+ kB more JS/);
+  });
+
   test('a calendar date is printed for the reader, in a zone the page names', () => {
     const page = pageOf('widget', true, {
       columns: [

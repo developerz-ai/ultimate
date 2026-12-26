@@ -54,8 +54,8 @@ async function findingsWith(files: Readonly<Record<string, string>>): Promise<re
 
 const codes = (findings: readonly Finding[]): readonly string[] => findings.map((f) => f.code);
 
-/** Every guard the framework ships, spelled out: a forty-first arriving unannounced fails here. */
-const FORTY: readonly string[] = [
+/** Every guard the framework ships, spelled out: a forty-second arriving unannounced fails here. */
+const FORTY_ONE: readonly string[] = [
   'animated-layout-property',
   'animated-layout-script',
   'bare-error',
@@ -64,6 +64,7 @@ const FORTY: readonly string[] = [
   'error-declared',
   'fixture-in-image',
   'focus-visible',
+  'frozen-clock-limit',
   'image-dimensions',
   'image-excluded-import',
   'internal-href',
@@ -102,18 +103,19 @@ describe('unit · x new · the guards it ships', () => {
   // Built in, never copied: `x new` writes no guard, only the file that opts the app into them —
   // so a fix to a shipped guard reaches the app on its next install, with no hand edit.
   test('guards/ holds no copy of a shipped guard, only guards/shipped.json', () => {
-    expect(SHIPPED_GUARD_NAMES).toEqual([...FORTY]);
+    expect(SHIPPED_GUARD_NAMES).toEqual([...FORTY_ONE]);
     expect(scaffoldGuardFiles().map((file) => file.path)).toEqual(['guards/shipped.json']);
   });
 
-  // The two script guards and the Solid 2 attribute guard are still report-only in an app that
+  // The script guards and those about Solid 2, jobs and tests are still report-only in an app that
   // predates them: a NEW app is written the `"error"` row. The motion-adapter, frame-loop and effect
   // guards are errors for everyone since major 32, so they need no row.
-  test('guards/shipped.json gates the report-only script guards in a new app', () => {
+  test('guards/shipped.json gates the report-only guards in a new app', () => {
     const text = scaffoldGuardFiles()[0]?.contents;
     expect(JSON.parse(String(text))).toEqual({
       severity: {
         'animated-layout-script': 'error',
+        'frozen-clock-limit': 'error',
         'legacy-jsx-attribute': 'error',
         'raw-motion-script': 'error',
         'unawaited-enqueue': 'error',

@@ -32,14 +32,32 @@ const field = ({ name, type }: ScaffoldColumn): readonly string[] => {
         '/>',
       ]
     : [
-        '<Input',
-        `  aria-label={props.labels.${name}}`,
-        ...(control === undefined ? [] : [`  ${control}`]),
-        `  value={${reads(name)}}`,
-        `  onInput={(event) => set${signal(name)}(event.currentTarget.value)}`,
-        '/>',
+        `<Field label={props.labels.${name}}>`,
+        '  {(control) => (',
+        '    <Input',
+        '      {...control}',
+        ...(control === undefined ? [] : [`      ${control}`]),
+        `      value={${reads(name)}}`,
+        `      onInput={(event) => set${signal(name)}(event.currentTarget.value)}`,
+        '    />',
+        '  )}',
+        '</Field>',
       ];
 };
+
+/**
+ * What a generated island test finds a control by: the words a reader sees beside it. The label
+ * names its field through `for`, so a label nobody can see, or one tied to nothing, is red.
+ */
+export const LABELLED = `/** The control a visible label names: the label's words, its \`for\`, the field with that id. */
+const labelled = (mounted: MountedIsland, words: string): FakeElement | null => {
+  const id = mounted
+    .all('label')
+    .find((label) => label.textContent === words)
+    ?.getAttribute('for');
+  return typeof id === 'string' ? mounted.find(\`#\${id}\`) : null;
+};
+`;
 
 /** The controls, one per column, in the entity's order. */
 export const formFields = (shape: RowShape): string =>

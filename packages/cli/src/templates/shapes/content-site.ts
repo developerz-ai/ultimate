@@ -4,6 +4,7 @@
 
 import { sortedImports } from '../imports';
 import type { GeneratedFile, NameSet } from '../naming';
+import { SITE_OFFLINE } from '../route';
 
 const frame = (
   app: NameSet,
@@ -120,7 +121,7 @@ import styles from './page.module.scss';
 
 export const config = defineRoute({
 ${STATIC_HEAD}
-  offline: 'precache',
+  ${SITE_OFFLINE}
   load: async () => {
     const locale = currentLocale();
     const pages = await contentPages(locale);

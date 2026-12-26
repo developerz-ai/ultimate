@@ -149,9 +149,9 @@ No. Multi-ORM means two migration stories and two sets of generated SQL for an a
 
 ### Is it overkill for a small project?
 
-No, and it is measured rather than argued. `x new` asks **0** questions (all five flags carry a
-default), writes **134** files you never edit, installs **104** packages, and reaches a running app
-in **4** commands with **0** env values supplied and nothing to install first — no Docker, no
+No, and it is measured rather than argued. `x new` writes 194 files and asks 0 questions
+(`bun run scripts/generator-counts.ts --json` holds the count), and a running app is **4** commands
+away with **0** env values supplied and, beside Bun and git, nothing to install first — no Docker, no
 Postgres, no Redis, no NATS. There is no lite mode to pick, because there is no second path to pick
 between ([axiom 1](Home#the-rules-everything-else-follows)). The whole range, both ends, with the
 command behind every number: [`docs/idea/21-the-range.md`](https://github.com/developerz-ai/ultimate/blob/main/docs/idea/21-the-range.md).
