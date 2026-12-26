@@ -49,6 +49,15 @@ describe('linkOutputs', () => {
     expect(byPath.get('a.island.js')?.imports).toEqual([sharedChunkName(mid?.identity ?? '')]);
   });
 
+  test('an island that embeds a font links in the time its length takes, not the square of it', () => {
+    const font = 'd09GMgABAAAA'.repeat(20_000);
+    const [linked] = linkOutputs([
+      { path: 'font.island.js', file: 'font.island.tsx', code: `export const font="${font}";` },
+    ]);
+    expect(linked?.imports).toEqual([]);
+    expect(linked?.code).toContain(font);
+  });
+
   test('two chunks importing each other are refused with X_BUILD_FAILED, never half-named', () => {
     const cyclic: readonly BuiltOutput[] = [
       { path: 'chunk-a.js', code: 'import"./chunk-b.js";export const a=1;' },
@@ -110,6 +119,14 @@ describe('the preload table', () => {
     ]) {
       expect(filesNamedIn(code, codeOf).has('./chunk-b.js')).toBe(false);
     }
+  });
+
+  // Each letter of the data was a place to look for a name again: 300 KB took minutes.
+  test('it is read past an embedded file as past any other code', () => {
+    const data = `export const wasm="${'Ab9'.repeat(100_000)}";`;
+    const files = (spec: string) => (spec === './chunk-h.js' ? data + HELPER : undefined);
+    const code = `${data}import{k as q}from"./chunk-h.js";q${rows}`;
+    expect(filesNamedIn(code, files).get('./chunk-b.js')).toBe('preload');
   });
 
   test('a call of the app’s own that only looks like one builds, and is left as it is', () => {

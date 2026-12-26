@@ -59,9 +59,11 @@ export type CodeOf = (spec: string) => string | undefined;
 /**
  * Bun's own `__chunks`, by its body, since a minified build keeps no name: it files the rows of a
  * preload table under their ids. `h=(base,ids,rows,own)=>{for(var g={},i=0;i<ids.length;i++)g[ids[i]]=rows[i];`
+ * A name is tried from its first letter alone (`(?<!…)`): from each of its letters, 100 KB of embedded
+ * base64 took 42 s.
  */
 const TABLE_HELPER =
-  /([\w$]+)\s*=\s*\([\w$]+,\s*([\w$]+),\s*([\w$]+),\s*[\w$]+\)\s*=>\s*\{\s*for\s*\(var ([\w$]+)\s*=\s*\{\},\s*([\w$]+)\s*=\s*0;\s*\5\s*<\s*\2\.length;\s*\5\+\+\)\s*\4\[\2\[\5\]\]\s*=\s*\3\[\5\]/;
+  /(?<![\w$])([\w$]+)\s*=\s*\([\w$]+,\s*([\w$]+),\s*([\w$]+),\s*[\w$]+\)\s*=>\s*\{\s*for\s*\(var ([\w$]+)\s*=\s*\{\},\s*([\w$]+)\s*=\s*0;\s*\5\s*<\s*\2\.length;\s*\5\+\+\)\s*\4\[\2\[\5\]\]\s*=\s*\3\[\5\]/;
 const IMPORTED = /import\s*\{([^}]*)\}\s*from\s*"(\.[^"]+)"/g;
 const EXPORTED = /export\s*\{([^}]*)\}/g;
 
@@ -94,7 +96,8 @@ function tableHelperIn(code: string, codeOf: CodeOf): string | undefined {
  * A row is a file and the rows it needs, the last argument is the island's own row. Before an
  * `import()` the browser is told to fetch that file's row, and all it needs, at once.
  */
-const TABLE = /([\w$]+)\(import\.meta\.url,\[[^\]]*\],(\[(?:\["[^"\\]*"(?:,\d+)*\],?)+\]),(\d+)\)/g;
+const TABLE =
+  /(?<![\w$])([\w$]+)\(import\.meta\.url,\[[^\]]*\],(\[(?:\["[^"\\]*"(?:,\d+)*\],?)+\]),(\d+)\)/g;
 
 /**
  * Every file of the preload table in `code`, but for the island's own row: nobody asks for that. A
