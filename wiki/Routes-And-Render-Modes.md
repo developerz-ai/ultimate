@@ -565,7 +565,7 @@ runtime routes and static files. If you change or override an address, publish t
 ### Runtime GET routes
 
 In `apps/web/runtime.ts`, append typed public routes to the existing overrides, not a replacement
-route list. The real [`examples/dummy/apps/web/runtime.ts`](../examples/dummy/apps/web/runtime.ts)
+route list. The real [`examples/dummy/apps/web/runtime.ts`](https://github.com/developerz-ai/ultimate/blob/main/examples/dummy/apps/web/runtime.ts)
 preserves partner OAuth and sign-in routes, audit, reporting and upload scanning. Here
 `existingRuntime` denotes your existing overrides object, retained under that local name before
 the final export; replace its declaration with that object. `siteUrl` must be your configured
@@ -603,9 +603,9 @@ the application-owned publications on your chosen schedule or load them in the h
 ### Static files
 
 In `apps/web/prerender.ts`, await `prerenderSite` **before** writing feeds: it clears the output
-directory. Follow [`examples/dummy/apps/web/prerender.ts`](../examples/dummy/apps/web/prerender.ts)
+directory. Follow [`examples/dummy/apps/web/prerender.ts`](https://github.com/developerz-ai/ultimate/blob/main/examples/dummy/apps/web/prerender.ts)
 for `--out` and `import.meta.main`. Keep existing SEO writes: the scaffold's
-[`writeSeoFiles`](../packages/cli/src/templates/scaffold-entries.ts) writes sitemap parts,
+[`writeSeoFiles`](https://github.com/developerz-ai/ultimate/blob/main/packages/cli/src/templates/scaffold-entries.ts) writes sitemap parts,
 robots and llms files. This complete entry retains those writes and adds the same publication
 bodies at the same paths. Configure the static host to serve the `contentType` values shown
 above; filesystem files cannot carry HTTP headers. Rebuild to publish changed items.
