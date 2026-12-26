@@ -18,6 +18,7 @@ export {
   configureErrorReporting,
   ERROR_SOURCES,
   errorReport,
+  inheritErrorReport,
   installedErrorReporter,
   memoryErrorReporter,
   noopErrorReporter,
