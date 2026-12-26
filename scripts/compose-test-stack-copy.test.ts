@@ -53,6 +53,38 @@ const sharedMemory = (compose: string): Readonly<Record<string, unknown>> => {
   );
 };
 
+/** How often each service of a stack is asked whether it is healthy. */
+const asked = (compose: string): readonly (readonly [string, unknown])[] => {
+  const { services = {} } = Bun.YAML.parse(compose) as {
+    services?: Record<string, { healthcheck?: Record<string, unknown> }>;
+  };
+  return Object.entries(services).map(([name, { healthcheck = {} }]) => {
+    const { start_period, start_interval, interval, timeout, retries } = healthcheck;
+    return [name, { start_period, start_interval, interval, timeout, retries }];
+  });
+};
+
+// A stack stays up for days. Asked each second, the twenty idle containers of five stacks used 2.3
+// of a laptop's 8 processors (measured 2026-12-26); asked twice a minute, next to nothing.
+describe('unit · a running test service is asked twice a minute, a starting one each second', () => {
+  test("in the stack x new writes and in the framework's own", async () => {
+    const own = await Bun.file(join(repoRoot(), TEST_COMPOSE_PATH)).text();
+    const rarely = {
+      // Without a period Compose refuses the start interval, and the engine asks slowly from the first.
+      start_period: '60s',
+      start_interval: '1s',
+      interval: '30s',
+      timeout: '3s',
+      retries: 3,
+    };
+    for (const compose of [scaffolded('shop'), own]) {
+      const services = asked(compose);
+      expect(services.length).toBeGreaterThan(0);
+      expect(services).toEqual(services.map(([name]) => [name, rarely]));
+    }
+  });
+});
+
 // Postgres keeps its statistics per database in /dev/shm, and Docker gives a container 64 MB: at
 // about 400 test databases every new connection was refused with 53100 (#1886).
 describe('unit · every test Postgres has the shared memory many databases need', () => {
