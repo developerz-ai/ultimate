@@ -71,7 +71,7 @@ function tokens(source: string): Token[] {
       const previous = out.at(-1)?.text ?? '';
       if (
         ch === '/' &&
-        source[at + 1] !== '>' &&
+        !(previous === '}' && source[at + 1] === '>') &&
         /^(?:|=|\(|\{|\}|,|:|return|=>|;)$/.test(previous)
       ) {
         let end = at + 1;

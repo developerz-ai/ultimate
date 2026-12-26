@@ -99,8 +99,10 @@ test('comments, strings, regexes and declarations are not realClock calls', () =
   }
 });
 
-test('JSX closers and division do not consume later assertions as regexes', () => {
+test('regex literals, JSX closers and division preserve later assertions', () => {
   for (const prefix of [
+    "expect(html).toMatch(/>it's</); ",
+    "const regex = />it's</;\n",
     'const view = <A x={1} />; ',
     'const view = <A x={1} />;\n',
     'const view = <A x={1} />;\nconst regex = /plain/;\n',
@@ -112,7 +114,7 @@ test('JSX closers and division do not consume later assertions as regexes', () =
   ]) {
     const source = prefix + start + 'expect(Date.now() - started).toBeLessThan(2000);';
     const jsxPath = 'packages/core/src/span.test.tsx';
-    const line = source.slice(0, source.indexOf('expect(')).split('\n').length;
+    const line = source.slice(0, source.indexOf('expect(Date.now()')).split('\n').length;
     expect(scanFrozenClockSpans(jsxPath, source)).toMatchObject([
       { code: 'X_TEST_FROZEN_CLOCK_SPAN', at: `${jsxPath}:${line}` },
     ]);
