@@ -898,7 +898,7 @@
     "packages/cli/src/generate-sibling.test.ts": 345,
     "packages/cli/src/generate-sign-in-fixture.test.ts": 1813,
     "packages/cli/src/generate-sign-in-oidc.contract.test.ts": 14117,
-    "packages/cli/src/generate-sign-in.contract.test.ts": 22178,
+    "packages/cli/src/generate-sign-in.contract.test.ts": 9513,
     "packages/cli/src/generate-sign-in.test.ts": 2649,
     "packages/cli/src/generate-workspace.test.ts": 809,
     "packages/cli/src/generated-imports.test.ts": 304,

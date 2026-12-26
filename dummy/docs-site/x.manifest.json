@@ -1131,6 +1131,10 @@
       "package": "@ultimat3/cli"
     },
     {
+      "code": "X_FROZEN_CLOCK_LIMIT",
+      "package": "@ultimat3/cli"
+    },
+    {
       "code": "X_IMAGE_DIMENSIONS",
       "package": "@ultimat3/cli"
     },
