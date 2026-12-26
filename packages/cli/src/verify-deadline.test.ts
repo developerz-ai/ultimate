@@ -20,7 +20,6 @@ const alive = (pid: number): boolean => {
   }
 };
 
-/** A killed child is a zombie until its parent reaps it; give the reaper a moment. */
 const goneSoon = async (pids: readonly number[]): Promise<boolean> => {
   for (let i = 0; i < 100; i += 1) {
     if (pids.every((pid) => !alive(pid))) return true;
@@ -30,7 +29,6 @@ const goneSoon = async (pids: readonly number[]): Promise<boolean> => {
   return false;
 };
 
-/** A spawned child shows its parent's environment until it execs, so the tag appears shortly after. */
 const taggedSoon = async (read: () => Promise<readonly number[]>): Promise<readonly number[]> => {
   let pids = await read();
   for (let i = 0; i < 100 && pids.length === 0; i += 1) {
@@ -41,9 +39,7 @@ const taggedSoon = async (read: () => Promise<readonly number[]>): Promise<reado
   return pids;
 };
 
-// Every child here sleeps 20 s, never 300: each test kills it within milliseconds, and one the tag
-// scan missed under CI load used to outlive the test holding the runner's pipe, so the job hung to
-// its timeout (31.40.0's release commit, cancelled). Twenty seconds bounds that leak.
+// Short-lived sleepers bound the cleanup fixture even if a regression misses their tags.
 describe('raceDeadline', () => {
   test('work that finishes in time is its own value', async () => {
     expect(await raceDeadline(Promise.resolve(7), 1_000)).toEqual({ timedOut: false, value: 7 });
@@ -56,8 +52,6 @@ describe('raceDeadline', () => {
     });
     expect(await raceDeadline(never, 10)).toEqual({ timedOut: true });
     fail(new TypeError('late'));
-    // One macrotask: Bun reports a rejection nothing handles when the microtask queue drains, so
-    // an unhandled one fails this test here — no clock needed.
     await new Promise<void>((resolve) => setImmediate(resolve));
   });
 
@@ -67,8 +61,6 @@ describe('raceDeadline', () => {
     performance.now = () => frozenAt;
     try {
       expect(performance.now()).toBe(frozenAt);
-      // real-clock: the timer and the unfreezable clock still move; only the timestamp clock is
-      // pinned. A verdict that used performance.now to measure elapsed time would never come.
       expect(await raceDeadline(new Promise(() => undefined), 10)).toEqual({ timedOut: true });
     } finally {
       performance.now = previousNow;
@@ -90,9 +82,7 @@ describe('raceDeadline', () => {
   });
 
   test('an oversized wait credit is clamped to a finite timer, never an instant-fire spin', async () => {
-    // A wait credit past setTimeout's 2^31-1 ceiling used to arm a timer that fired at once and
-    // re-armed with the same oversized delay forever, with no verdict. Drive the first arm by hand,
-    // then inspect the re-arm without depending on the scheduler or leaving a timer behind.
+    // Drive the re-arm by hand; a wrapped delay used to spin without reaching a verdict.
     const realSetTimeout = globalThis.setTimeout;
     const delays: number[] = [];
     const handles: ReturnType<typeof setTimeout>[] = [];
@@ -158,8 +148,6 @@ describe('guardStep', () => {
   test('expire() kills the child AND the grandchild it left behind, and starts nothing after', async () => {
     const tag = `test@${crypto.randomUUID()}`;
     const guard = guardStep(exec, tag, {});
-    // The shell backgrounds one sleeper and waits on another: two processes, one of which is
-    // re-parented the moment the shell dies — the orphan a ppid walk would miss.
     const running = guard.runner(['sh', '-c', 'sleep 20 & echo $! ; echo $$ ; sleep 20'], {
       cwd: process.cwd(),
     });
@@ -179,7 +167,7 @@ describe('guardStep', () => {
     // The call the step was waiting on, with what the child had printed before it died.
     expect(expiry.inFlight).toHaveLength(1);
     expect(expiry.inFlight[0]?.command[0]).toBe('sh');
-    expect(expiry.inFlight[0]?.output?.split('\n')).toHaveLength(2);
+    expect(expiry.inFlight[0]?.output?.trimEnd().split('\n')).toHaveLength(2);
     const result = await running;
     expect(result.ok).toBe(false);
     expect(await goneSoon(listed)).toBe(true);
@@ -200,9 +188,6 @@ describe('guardStep', () => {
     const running = guard.runner(['sleep', '20'], { cwd: process.cwd(), onSpawn: spawned });
     const child = await pid;
     expect(await taggedSoon(() => tagged(outer))).toEqual([child]);
-    // Its parent read before the kill: the one fact that ties a killed worker to its own run. And
-    // the caller hears the first signal coming once, AFTER the listing (a crash printed while the
-    // table was read is not the kill's), while the child still lives.
     const order: string[] = [];
     const list = async () => {
       const table = (await procfsProcesses(STEP_TAG_ENV)) ?? (await psProcesses());
@@ -297,10 +282,7 @@ async function tagged(tag: string): Promise<readonly number[]> {
   return pids;
 }
 
-/**
- * A runner that reports a pid at spawn and settles only when `finish` is called — the shape the
- * Windows path needs, run on any host.
- */
+/** The Windows path needs a pid at spawn and an invocation that outlives the kill request. */
 function pendingRunner(pids: readonly number[]): {
   readonly runner: Runner;
   readonly finish: (index: number, durationMs?: number) => void;
@@ -337,7 +319,6 @@ describe('what a guard knows of its progress', () => {
     finish(0, 1_500);
     finish(1, 4_000);
     await Promise.all(done);
-    // The guard ages a run off `performance.now()`: moved by hand, so the age is exact.
     let now = 10_000;
     const clock = spyOn(performance, 'now').mockImplementation(() => now);
     try {
@@ -357,18 +338,16 @@ describe('what a guard knows of its progress', () => {
 });
 
 describe('what a guard keeps of a run that failed before the deadline', () => {
-  test('what each red run printed, and nothing of a green one or of one that settled after', async () => {
+  test('retains full green/red captures separately from the bounded failure tail', async () => {
     const green: ExecResult = {
       command: [],
       code: 0,
       ok: true,
-      stdout: '(pass) adds',
+      stdout: `green.test.ts:\n(pass) adds\n${'x'.repeat(5_000)}END`,
       stderr: '',
       durationMs: 1,
     };
     const red: ExecResult = { ...green, code: 1, ok: false, stdout: '(fail) adds [1ms]' };
-    // A red run already under way when the deadline passes, settled by the kill itself: what it
-    // printed then is the stop's doing, never a failure from before it.
     let late: (result: ExecResult) => void = () => undefined;
     const runner: Runner = async (command, options) => {
       if (command[2] === 'late.test.ts') {
@@ -398,12 +377,41 @@ describe('what a guard keeps of a run that failed before the deadline', () => {
     expect((await running).stdout).toBe('(fail) late [9ms]');
     const kept = { count: 1, lines: ['(fail) adds [1ms]'], files: [], output: '(fail) adds [1ms]' };
     expect(expiry.failed).toEqual(kept);
-    // The late run's output is still the step's — as what the stop found in flight.
+    expect(expiry.settled).toEqual([
+      { command: ['bun', 'test', 'red.test.ts'], cwd: '.', ok: false, output: red.stdout },
+      { command: ['bun', 'test', 'green.test.ts'], cwd: '.', ok: true, output: green.stdout },
+    ]);
     expect(expiry.inFlight[0]?.output).toBe('(fail) late [9ms]');
-    // Past the deadline nothing starts, so nothing more is kept either.
     await guard.runner(['bun', 'test', 'red.test.ts'], { cwd: '.' });
     expect((await guard.expire()).failed).toEqual(kept);
   });
+});
+
+test('partial JUnit is discarded on normal exit and after bounded stream capture', async () => {
+  for (const deadline of [false, true]) {
+    let path = '';
+    const command = ['bun', 'test', '--parallel=2', 'a.test.ts'];
+    const runner: Runner = async (argv, options) => {
+      const prefix = '--reporter-outfile=';
+      path = argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length) ?? '';
+      const suite = '<testsuite file="a.test.ts" tests="1" failures="0"><testcase/></testsuite>';
+      const header = '<?xml version="1.0" encoding="UTF-8"?><testsuites name="bun test">';
+      await Bun.write(path, header + suite);
+      options.onOutput?.('stderr', 'streamed');
+      return deadline
+        ? new Promise<never>(() => undefined)
+        : { command: argv, ok: true, code: 0, stdout: '', stderr: 'streamed', durationMs: 1 };
+    };
+    const platform = { deadlineJUnit: true, platform: 'linux' } as const;
+    const guard = guardStep(runner, `junit@${crypto.randomUUID()}`, {}, platform);
+    const run = guard.runner(command, { cwd: '.' });
+    if (!deadline) await run;
+    const expiry = await guard.expire('deadline');
+    expect(await Bun.file(path).exists()).toBe(false);
+    const [kept] = (deadline ? expiry.inFlight : expiry.settled) ?? [];
+    expect(kept).toMatchObject({ command, output: 'streamed' });
+    expect(kept?.report).toBeUndefined();
+  }
 });
 
 describe('on Windows, the pids recorded at spawn', () => {
@@ -476,9 +484,7 @@ describe('on Windows, the pids recorded at spawn', () => {
   });
 
   test('a tree the kill could not end is not reported killed; this process never is', async () => {
-    // Derived from this process's pid, never literals: on a CI runner the test process itself got
-    // pid 4500 once, so the fixture's "child" WAS self and was rightly skipped — a red run no code
-    // change caused (#662, gate unit-1).
+    // Derive fixture pids so a hardcoded child cannot accidentally be this process (#662).
     const gone = process.pid + 1;
     const live = process.pid + 2;
     const spawned = new Map<number, readonly string[]>([

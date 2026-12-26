@@ -8,10 +8,13 @@ import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 import type { InFlightRun, StepExpiry, StepProgress } from './verify-deadline';
 import { clipTail, isBunTest, OUTPUT_TAIL_CHARS, testFailures } from './verify-failed-runs';
+import type { FileOutcome } from './verify-file-outcomes';
+import { fileOutcomes, fileTallyLine } from './verify-file-outcomes';
 import { redactedArgv, redactedText } from './verify-stalled-redact';
 import type { VerifyStepName } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
 import { STEP_TIMEOUT_FIELD } from './verify-step-deadline';
+import { isParallelTest } from './verify-timeout-junit';
 import { workerStopPath } from './verify-worker-stops';
 
 /**
@@ -54,6 +57,11 @@ export type StepTimeoutMeta = {
   readonly inFlight: readonly StalledRun[];
   /** The runs that had finished before the deadline — the step's progress. */
   readonly finished: StepProgress;
+  /** Per-file state of a `bun test` step stopped at its deadline; absent for a non-test step. */
+  readonly fileOutcomes?: readonly FileOutcome[];
+  readonly fileInventoryComplete?: boolean;
+  /** The `.x/` file holding the whole output of the stopped step, when one could be written. */
+  readonly outputFile?: string;
 };
 
 const PARALLEL = '--parallel=';
@@ -104,7 +112,7 @@ export function stalledRun(run: InFlightRun): StalledRun | undefined {
   const flags = rest.filter((arg) => arg.startsWith('--') && !arg.startsWith('--timings'));
   const command = ['bun', 'test', ...flags].join(' ');
   const age = run.runningMs === undefined ? {} : { runningMs: run.runningMs };
-  if (width === undefined) {
+  if (!isParallelTest(run.command)) {
     const last = lines.findLastIndex((line) => testFileHeader(line) !== undefined);
     const started = last < 0 ? undefined : testFileHeader(lines[last] ?? '');
     const failed = lines.slice(last + 1).some((line) => line.startsWith('(fail)'));
@@ -119,15 +127,16 @@ export function stalledRun(run: InFlightRun): StalledRun | undefined {
   }
   const files = rest.filter((arg) => !arg.startsWith('--'));
   const stops = [...gateStopLines(lines, run.gateStops)].sort((x, y) => x - y);
-  const crashed = stops.flatMap((at) => {
-    const path = workerStopPath(lines[at] ?? '');
-    // As the caller handed it in, so the `fix:` reruns the very argument the run was given.
-    return path === undefined ? [] : [files.find((file) => bare(file) === bare(path)) ?? path];
-  });
+  const crashed =
+    run.report?.filter((file) => file.status === 'interrupted').map((file) => file.path) ??
+    stops.flatMap((at) => {
+      const path = workerStopPath(lines[at] ?? '');
+      return path === undefined ? [] : [files.find((file) => bare(file) === bare(path)) ?? path];
+    });
   return {
     command,
     files: files.length,
-    workers: Math.max(1, Number(width.slice(PARALLEL.length)) || 1),
+    workers: Math.max(1, Number(width?.slice(PARALLEL.length)) || 1),
     stuck: [...new Set(crashed)],
     ...age,
   };
@@ -165,7 +174,7 @@ const SETTLED_SHARE = OUTPUT_TAIL_CHARS / 2;
 /** A run's output with each of the gate's own worker stops said as one — and nothing else. */
 const stoppedOutput = (run: InFlightRun): string => {
   const text = run.output ?? '';
-  if (!isBunTest(run.command) || !run.command.some((arg) => arg.startsWith(PARALLEL))) return text;
+  if (!isParallelTest(run.command)) return text;
   const lines = text.split('\n');
   const stops = gateStopLines(lines, run.gateStops);
   return lines
@@ -239,30 +248,43 @@ const pacedClause = (deadline: StepDeadline): string => {
 
 /**
  * A step that ran past its deadline, on that step's own line. `command` is the gate as it was
- * invoked here (`x verify`, or `bun run verify` at the framework root), so the fix runs where the
- * finding was raised. With a stuck file named, the fix runs THAT file; the step's own rerun and
- * the `stepTimeoutMs` edit ride behind it.
+ * invoked here (`x verify`, or `bun run verify` at the framework root). An incomplete census
+ * cannot justify reproducing only the interrupted files.
  */
 export const stepTimeoutFinding = (
   step: VerifyStepName,
   deadline: StepDeadline,
   expiry: StepExpiry,
   command: string,
+  outputFile?: string,
 ): Finding => {
   const ms = deadline.ms;
   const runs = expiry.inFlight.flatMap((run) => stalledRun(run) ?? []);
   const outgrew = outgrewDeadline(expiry);
-  // Named only when the step made no progress: then what was in flight is the lead to a hang.
-  const stuck = outgrew ? [] : runs.flatMap((run) => run.stuck);
+  const tally = fileOutcomes(expiry);
   const rerun = `${command} --only ${step} --json`;
+  const wider = `${command} --only ${step} --workers <n> --json`;
   // A step the run's own end stopped gets no longer by a larger number of its own.
   const longer =
     deadline.within === undefined
       ? `if it legitimately needs longer, edit x.verify.json — add "${STEP_TIMEOUT_FIELD}": { "${step}": <milliseconds> }`
       : 'if it legitimately needs longer, split it over more --shard parts';
-  // Each path through `quoteArg`, one argv word apiece: a test file's name is data from the disk,
-  // and this line is pasted into a shell.
-  const alone = ['bun', 'test', ...stuck.map(testFileArg)].join(' ');
+  const rerunFix = (): string => {
+    if (outgrew)
+      return deadline.within === undefined
+        ? `${wider}   # it outgrew its deadline at this width, so run it wider; or raise the deadline in x.verify.json — add "${STEP_TIMEOUT_FIELD}": { "${step}": <milliseconds> } above the declared ${String(deadline.declaredMs)} (a number at pace 1, stretched to this machine like the declared ones)`
+        : `${wider}   # it outgrew the time this run has at this width, so run it wider; ${longer}`;
+    if (tally?.complete && !tally.independentFailure && tally.failed === 0) {
+      const pending = tally.files.filter((file) => file.status !== 'finished');
+      if (pending.length > 0) {
+        const list = pending.map((file) => testFileArg(file.path)).join(' ');
+        const onlyInterrupted = pending.length === tally.interrupted;
+        const why = onlyInterrupted ? 'what had not finished, alone' : 'no verdict before the stop';
+        return `bun test ${list}   # ${why}; the whole step: ${rerun}; ${longer}`;
+      }
+    }
+    return `${rerun}   # reproduce it alone; ${longer}`;
+  };
   const meta: StepTimeoutMeta = {
     step,
     deadlineMs: ms,
@@ -274,23 +296,24 @@ export const stepTimeoutFinding = (
     killed: expiry.killed.map((one) => ({ pid: one.pid, command: redactedText(one.command) })),
     // A parallel run's files are confirmed worker stops; a serial run's header is only a lead.
     inFlight: runs.map((run) =>
-      outgrew || run.command.includes(PARALLEL)
+      outgrew || /(?:^| )--parallel(?:[= ]|$)/.test(run.command)
         ? { ...run, stuck: [], interrupted: run.stuck }
         : run,
     ),
     finished: expiry.finished ?? { runs: 0, slowestMs: 0 },
+    ...(tally === undefined
+      ? {}
+      : { fileOutcomes: tally.files, fileInventoryComplete: tally.complete }),
+    ...(outputFile === undefined ? {} : { outputFile }),
   };
-  const wider = `${command} --only ${step} --workers <n> --json`;
+  const cause =
+    `step "${step}" did not finish within its ${String(ms)} ms deadline${pacedClause(deadline)}, so it was stopped and ${String(expiry.killed.length)} process(es) it had started were killed${inFlightClause(runs, expiry)}` +
+    (tally === undefined ? '' : `; ${fileTallyLine(tally)}`) +
+    (outputFile === undefined ? '' : `; full output: ${outputFile}`);
   return {
     code: 'X_VERIFY_STEP_TIMEOUT',
-    cause: `step "${step}" did not finish within its ${String(ms)} ms deadline${pacedClause(deadline)}, so it was stopped and ${String(expiry.killed.length)} process(es) it had started were killed${inFlightClause(runs, expiry)}`,
-    fix: outgrew
-      ? deadline.within === undefined
-        ? `${wider}   # it outgrew its deadline at this width, so run it wider; or raise the deadline in x.verify.json — add "${STEP_TIMEOUT_FIELD}": { "${step}": <milliseconds> } above the declared ${String(deadline.declaredMs)} (a number at pace 1, stretched to this machine like the declared ones)`
-        : `${wider}   # it outgrew the time this run has at this width, so run it wider; ${longer}`
-      : stuck.length > 0
-        ? `${alone}   # what had not finished, alone; the whole step: ${rerun}; ${longer}`
-        : `${rerun}   # reproduce it alone; ${longer}`,
+    cause,
+    fix: rerunFix(),
     docs: errorDocsUrl('X_VERIFY_STEP_TIMEOUT'),
     meta,
   };
@@ -315,7 +338,18 @@ export function failedBeforeDeadline(
   for (const run of expiry.inFlight) {
     if (run.output !== undefined && isBunTest(run.command)) tally.scan(run.output);
   }
-  const { count, lines, files } = tally.read();
+  const observed = tally.read();
+  // A quiet reporter can omit assertions; a completed red suite is independent evidence.
+  // The synthetic interrupted/queued/crashed cases are not failed test verdicts.
+  const red =
+    observed.count === 0
+      ? (fileOutcomes(expiry)?.files.flatMap((file) =>
+          file.status === 'finished' && file.verdict === 'failed' ? [file.path] : [],
+        ) ?? [])
+      : [];
+  const { lines } = observed;
+  const files = [...new Set([...observed.files, ...red])];
+  const count = Math.max(observed.count, files.length);
   if (count === 0) return undefined;
   const first = files[0];
   const shown = files.slice(0, NAMED_IN_CAUSE).join(', ');
