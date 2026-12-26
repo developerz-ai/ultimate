@@ -48,9 +48,16 @@ export class NavigationRequest extends SwRequest {
   }
 }
 
-/** Keyed by absolute URL, exactly as `Cache` is with `ignoreSearch` at its default `false`. */
+/**
+ * Keyed by absolute URL, exactly as `Cache` is with `ignoreSearch` at its default `false`, and a
+ * stored `Vary` is honoured: a hit has to ask with the headers the copy was stored under. So one URL
+ * holds a copy per variant, told apart in the key's fragment: `…/about#accept-language=fr`. That is
+ * the specification; Chrome keeps one copy per URL, the last one stored.
+ */
 export class StubCache {
   readonly entries = new Map<string, Response>();
+  /** The headers each entry was stored under, which its `Vary` is read against. */
+  readonly #askedWith = new Map<string, Headers>();
   /**
    * Keys stored from a response that was `redirected`. A browser refuses such an entry as the
    * answer to a navigation (redirect mode `manual`): the tab gets a network error, not the page.
@@ -66,9 +73,25 @@ export class StubCache {
     return typeof request === 'string' ? new URL(request, SW_ORIGIN).href : request.url;
   }
 
-  async match(request: Request | string): Promise<Response | undefined> {
+  /** The keys of the copies that answer this request, which are also what a `put` replaces. */
+  #held(request: Request | string, ignoreVary = false): string[] {
+    const url = this.#key(request);
+    const asked = headersOf(request);
+    return [...this.entries].flatMap(([key, held]) => {
+      if (key !== url && !key.startsWith(`${url}#`)) return [];
+      const stored = this.#askedWith.get(key) ?? new Headers();
+      const answers = (name: string): boolean => asked.get(name) === stored.get(name);
+      return ignoreVary || varyOf(held).every(answers) ? [key] : [];
+    });
+  }
+
+  async match(
+    request: Request | string,
+    options: { readonly ignoreVary?: boolean } = {},
+  ): Promise<Response | undefined> {
+    const [first] = this.#held(request, options.ignoreVary);
     // A clone, as the real `Cache` hands out: one stored entry answers many requests.
-    return this.entries.get(this.#key(request))?.clone();
+    return first === undefined ? undefined : this.entries.get(first)?.clone();
   }
 
   /** Reads the WHOLE body before it resolves, as the real `Cache.put` does. */
@@ -76,22 +99,42 @@ export class StubCache {
     const bytes = await response.arrayBuffer();
     // Delete, then set: the real `put` drops the matching entry and appends the new one, so a
     // re-stored URL moves to the END of `keys()` — the order the pages cache's eviction reads.
-    this.entries.delete(this.#key(request));
-    if (response.redirected) this.redirected.add(this.#key(request));
-    else this.redirected.delete(this.#key(request));
+    for (const old of this.#held(request)) this.#drop(old);
+    const asked = headersOf(request);
+    const variant = varyOf(response).filter((name) => asked.has(name));
+    const key = [this.#key(request), variant.map((name) => `${name}=${asked.get(name)}`).join('&')]
+      .filter((part) => part !== '')
+      .join('#');
+    this.#askedWith.set(key, asked);
+    if (response.redirected) this.redirected.add(key);
     this.entries.set(
-      this.#key(request),
+      key,
       new Response(bytes, { status: response.status, headers: response.headers }),
     );
   }
 
-  async delete(request: Request | string): Promise<boolean> {
-    return this.entries.delete(this.#key(request));
+  /** Every copy that answers this request. Another variant of the page stays, unless told not to. */
+  async delete(
+    request: Request | string,
+    options: { readonly ignoreVary?: boolean } = {},
+  ): Promise<boolean> {
+    const held = this.#held(request, options.ignoreVary);
+    for (const key of held) this.#drop(key);
+    return held.length > 0;
   }
 
-  /** Insertion order, oldest first, as the real `Cache.keys()` answers. */
+  /** An entry goes with what is known of it. */
+  #drop(key: string): void {
+    this.entries.delete(key);
+    this.#askedWith.delete(key);
+    this.redirected.delete(key);
+  }
+
+  /** Insertion order, oldest first, as the real `Cache.keys()` answers: each as it was asked. */
   async keys(): Promise<Request[]> {
-    return [...this.entries.keys()].map((url) => new Request(url));
+    return [...this.entries.keys()].map(
+      (key) => new Request(key.replace(/#.*$/, ''), { headers: this.#askedWith.get(key) ?? {} }),
+    );
   }
 
   /** All-or-nothing, like the real one: a non-ok response rejects the whole install. */
@@ -104,6 +147,12 @@ export class StubCache {
     });
   }
 }
+
+const headersOf = (request: Request | string): Headers =>
+  typeof request === 'string' ? new Headers() : request.headers;
+
+const varyOf = (response: Response): readonly string[] =>
+  response.headers.get('vary')?.match(/[^\s,]+/g) ?? [];
 
 /** What the server says: nothing for its own page, or a promise, rejected when nobody answers. */
 type Answer = (request: Request) => Response | undefined | Promise<Response>;
@@ -127,7 +176,8 @@ export function swHarness() {
   const stamps: (string | null)[] = [];
   const messages: unknown[] = [];
   const windows: string[] = [];
-  const extended: Promise<unknown>[] = [];
+  /** What the worker's events still wait for. */
+  const extended = new Set<Promise<unknown>>();
   /**
    * `waitUntil` calls a real browser REFUSES: after the fetch event's `respondWith` settled with no
    * extension still pending, `waitUntil` throws `InvalidStateError` and the worker may be killed
@@ -144,8 +194,12 @@ export function swHarness() {
   let maxInFlight = 0;
   let slow = false;
   let offline = false;
-  /** The worker's clock, which a test moves. It never moves by itself. */
+  /** The worker's clock, which a test moves. It never moves by itself, and neither do its timers. */
   let now = Date.UTC(2026, 11, 24, 10);
+  let timers: { readonly at: number; readonly run: () => void }[] = [];
+  const setTimer = (run: () => void, ms: number): void => {
+    timers.push({ at: now + ms, run });
+  };
   let respond: Answer | undefined;
   const fetcher = async (request: Request | string): Promise<Response> => {
     // A worker resolves a bare string against its own scope, so the stub must too — otherwise an
@@ -226,19 +280,28 @@ export function swHarness() {
     },
     advance: (ms: number): void => {
       now += ms;
+      const due = timers.filter((timer) => timer.at <= now);
+      timers = timers.filter((timer) => timer.at > now);
+      for (const timer of due) timer.run();
     },
     answerWith: (fn: Answer): void => {
       respond = fn;
     },
-    load(source: string): void {
-      const factory = new Function('self', 'caches', 'fetch', 'Request', 'Date', source) as (
+    /** `realm` stands in for more of the worker's globals, where a test looks at what it keeps. */
+    load(source: string, realm: Readonly<Record<string, unknown>> = {}): void {
+      const names = ['self', 'caches', 'fetch', 'Request', 'Date', 'setTimeout'];
+      names.push(...Object.keys(realm));
+      const factory = new Function(...names, source) as (
         scope: typeof self,
         storage: typeof cacheStorage,
         fetcher: (request: Request | string) => Promise<Response>,
         request: typeof SwRequest,
         date: { now(): number },
+        timer: typeof setTimer,
+        ...more: readonly unknown[]
       ) => void;
-      factory(self, cacheStorage, fetcher, SwRequest, { now: () => now });
+      const clock = { now: () => now };
+      factory(self, cacheStorage, fetcher, SwRequest, clock, setTimer, ...Object.values(realm));
     },
     openWindows(...urls: string[]): void {
       windows.push(...urls);
@@ -281,9 +344,6 @@ export function swHarness() {
       let answer: Promise<Response> | undefined;
       let finished = false;
       let pending = 0;
-      const done = (): void => {
-        pending -= 1;
-      };
       listeners.get('fetch')?.({
         request: navigate ? new NavigationRequest(asked) : new SwRequest(asked),
         ...(preload === undefined ? {} : { preloadResponse: preload }),
@@ -293,8 +353,12 @@ export function swHarness() {
             throw new DOMException('the event handler is already finished', 'InvalidStateError');
           }
           pending += 1;
+          extended.add(p);
+          const done = (): void => {
+            pending -= 1;
+            extended.delete(p);
+          };
           p.then(done, done);
-          extended.push(p);
         },
         respondWith: (p) => {
           answer = p;
@@ -316,7 +380,7 @@ export function swHarness() {
     },
     /** Every `waitUntil` the worker has extended its events with, settled — the cache writes. */
     async settled(): Promise<void> {
-      await Promise.allSettled(extended.splice(0));
+      await Promise.allSettled(extended);
     },
     /** A request whose cache writes have landed before it returns — what most tests assert on. */
     async request(asked: string | SwRequest): Promise<Response> {

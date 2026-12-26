@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { errorDocsUrl, frameworkVersion, UltimateError, VERSION_DEFINE } from '@ultimat3/core';
 import { requireAppRoot } from './app-root';
 import { BUILD_CAPTURE_ENV } from './build-capture-env';
+import { recordsLastmod, refuseUnreadFlags } from './cmd-build-flags';
 import { buildSpec } from './cmd-build-spec';
 import { DEFAULT_IMAGE } from './cmd-deploy-compose';
 import { runVerify } from './cmd-verify';
@@ -19,9 +20,7 @@ import type { ExecResult } from './exec';
 import { execOutput } from './exec';
 import { msg } from './messages';
 import type { CommandResult } from './output';
-import type { ParsedArgs } from './parse';
 import { flagString } from './parse';
-import { PREBUILT_DIR } from './serve-prebuilt-paths';
 import { quoteArg } from './shell-quote';
 import type { StaticReport } from './static-report';
 import {
@@ -30,6 +29,7 @@ import {
   renderStaticReport,
   staticReportData,
 } from './static-report';
+import { precachedRow } from './sw-precache-count';
 import { measurePace } from './verify-pace';
 import type { VerifyStepName } from './verify-step';
 
@@ -310,52 +310,13 @@ export function buildResult(input: {
       ...(result.ok
         ? report === undefined
           ? []
-          : renderStaticReport(report)
+          : [
+              ...renderStaticReport(report),
+              ...(report.precached === undefined ? [] : [precachedRow(report.precached)]),
+            ]
         : output.split('\n')),
     ],
   };
-}
-
-/** The flags only some targets read. */
-const TARGET_SCOPED_FLAGS = ['tag', 'out', 'platform', 'preflight', 'capture'] as const;
-
-type TargetScopedFlag = (typeof TARGET_SCOPED_FLAGS)[number];
-
-/** The optional flags each target READS. One table, so a flag cannot be read by one and ignored. */
-const TARGET_FLAGS: ReadonlyMap<BuildTarget, readonly TargetScopedFlag[]> = new Map([
-  ['docker', ['tag', 'preflight']],
-  ['binary', ['out', 'platform', 'preflight']],
-  ['static', ['out', 'preflight', 'capture']],
-  // The boot reads ONE place, and the image holds no devDependencies to run a gate with.
-  ['prebuilt', []],
-]);
-
-/** Why a target takes no `--<flag>`, in the words its refusal prints. */
-const UNREAD_BECAUSE: Readonly<Record<TargetScopedFlag, string>> = {
-  tag: 'only the docker target tags an image',
-  out: 'the docker target writes an image, not a path',
-  platform: 'only the binary target compiles an executable for a platform',
-  preflight: 'the prebuilt target runs no gate: `x verify` ran before `docker build` was called',
-  capture: 'only the static target photographs social cards',
-};
-
-/**
- * A flag the chosen target never reads is refused before the gate runs. Accepted and dropped, it
- * printed a green build: `--out dist` on `docker` and `--tag` on `binary` read as if they landed.
- */
-function refuseUnreadFlags(args: ParsedArgs, target: BuildTarget): void {
-  for (const flag of TARGET_SCOPED_FLAGS) {
-    if (!args.flags.has(flag) || TARGET_FLAGS.get(target)?.includes(flag) === true) continue;
-    throw new BadFlagError({
-      flag,
-      command: 'build',
-      reason:
-        target === 'prebuilt' && flag !== 'preflight'
-          ? `the prebuilt target writes ${PREBUILT_DIR}, the one place a container boots from, and takes no --${flag}`
-          : `--target ${target} never reads it: ${UNREAD_BECAUSE[flag]}`,
-      fix: `x build --target ${quoteArg(target)}`,
-    });
-  }
 }
 
 /**
@@ -402,11 +363,14 @@ export const buildCommand: CliCommand = {
   async run(ctx: CommandContext): Promise<CommandResult> {
     const root = requireAppRoot('build', ctx.cwd).dir;
     const target = readTarget(flagString(ctx.args, 'target'));
+    refuseUnreadFlags(ctx.args, target);
+    if (recordsLastmod(ctx.args)) {
+      return (await import('./sitemap-lastmod-record')).recordLastmod(root, ctx.runner);
+    }
     // Before the gate, not after: an entry the app does not have cannot be produced by a green
     // typecheck, and eight seconds of `tsc` ahead of "that file does not exist" is eight seconds
     // an agent spends on the wrong question.
     requireEntry(root, target);
-    refuseUnreadFlags(ctx.args, target);
     const platform = readPlatform(flagString(ctx.args, 'platform'));
     if (target === 'prebuilt') return buildPrebuilt(root);
 

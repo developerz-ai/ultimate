@@ -10,6 +10,7 @@ import { FLOOR_MESSAGES } from './messages-floor';
 import { GATE_MESSAGES } from './messages-gate';
 import { OPS_MESSAGES } from './messages-ops';
 import { PROCESSES_MESSAGES } from './messages-processes';
+import { REFRESH_MESSAGES } from './messages-refresh';
 import { REPRO_MESSAGES } from './messages-repro';
 import { RETIRE_MESSAGES } from './messages-retire';
 import { SHOT_MESSAGES } from './messages-shot';
@@ -24,6 +25,7 @@ const CATALOG = {
   'cli.commands.heading': 'commands',
   'cli.build.done': 'built {target}',
   'cli.build.failed': '{target} build failed',
+  'cli.build.precached': '  precached  {path}  {files} files, fetched ahead by every visitor',
   // A build-output line, so it belongs here rather than inline beside the emitter: `x build` is a
   // human surface and every other word it prints comes from this catalog.
   'cli.build.pushUnwired':
@@ -356,6 +358,7 @@ const CATALOG = {
   ...GATE_MESSAGES,
   ...OPS_MESSAGES,
   ...PROCESSES_MESSAGES,
+  ...REFRESH_MESSAGES,
   ...FLOOR_MESSAGES,
   ...STATUS_MESSAGES,
   ...RETIRE_MESSAGES,

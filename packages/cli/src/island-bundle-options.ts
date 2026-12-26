@@ -1,5 +1,6 @@
-// What a caller may ask of `buildIslands`: one island, the split, the cache, the realtime answer,
-// Solid as a vendor, and a coverage build. Split from `island-bundle.ts`, which builds.
+// What a caller may ask of `buildIslands`: one island, the split and what it folds, the cache, the
+// realtime answer, Solid as a vendor, and a coverage build. Split from `island-bundle.ts`, which
+// builds.
 
 export interface BuildIslandsOptions {
   /**
@@ -18,6 +19,12 @@ export interface BuildIslandsOptions {
    * seam a test asks both questions of one fixture through.
    */
   readonly sharedChunks?: boolean;
+  /**
+   * `app.config.ts`'s `islands.minChunkSize`, in source bytes; passed, it overrides the app's. Only
+   * a split build has a chunk to fold: an island built alone is the same files whatever it says,
+   * unless it defers an `import()`, which is built split.
+   */
+  readonly minChunkSize?: number;
   /**
    * Reuse a group's output from `.x/cache/islands/` while every file it read is unchanged
    * (`island-group-cache.ts`) — on by default. `false` is the seam a determinism test builds

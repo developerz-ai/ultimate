@@ -4,7 +4,7 @@
 // can knock too, naming a loopback Host itself — so the peer's own address is asked as well.
 
 import { proveSameOrigin, renderFixShellArg, UltimateError } from '@ultimat3/core';
-import type { UltimateRequest } from '@ultimat3/http';
+import type { RequestContext, UltimateRequest } from '@ultimat3/http';
 import {
   callerLocality,
   csrfBlocked,
@@ -56,10 +56,8 @@ const relayOf = (request: UltimateRequest): string | undefined =>
   RELAY_HEADERS.find((name) => request.header(name) !== null);
 
 /** The Host as sent, else the one the URL was built from — Bun builds it from the header. */
-const hostnameOf = (request: UltimateRequest): string | undefined => {
-  const header = request.header('host') ?? request.url.host;
-  return URL.parse(`http://${header}`)?.hostname;
-};
+const hostnameOf = (headers: Headers, url: URL): string | undefined =>
+  URL.parse(`http://${headers.get('host') ?? url.host}`)?.hostname;
 
 const refusal = (error: UltimateError, status: number): Response =>
   jsonResponse(
@@ -73,7 +71,7 @@ const refusal = (error: UltimateError, status: number): Response =>
  * `403` for a peer that is not this machine — the Host was right, the caller is not allowed.
  */
 export function hostRefusal(request: UltimateRequest, devUrl: string): Response | undefined {
-  const hostname = hostnameOf(request);
+  const hostname = hostnameOf(request.headers, request.url);
   if (hostname === undefined || !isLoopbackHostname(hostname)) {
     return refusal(new DevHostRefusedError({ devUrl }), 421);
   }
@@ -85,6 +83,13 @@ export function hostRefusal(request: UltimateRequest, devUrl: string): Response 
     new DevPeerRefusedError({ devUrl, ...(relay === undefined ? {} : { relay }) }),
     403,
   );
+}
+
+/** Whether `hostRefusal` lets this caller in: asked of a page, which names a `/_x` route or does not. */
+export function answeredHere(ctx: RequestContext): boolean {
+  const hostname = hostnameOf(ctx.requestHeaders, ctx.url);
+  if (hostname === undefined || !isLoopbackHostname(hostname)) return false;
+  return callerLocality({ ip: ctx.ip, headers: ctx.requestHeaders }) === 'local';
 }
 
 /**

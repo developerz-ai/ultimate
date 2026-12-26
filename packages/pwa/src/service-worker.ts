@@ -57,8 +57,8 @@ export interface ServiceWorkerConfig {
   readonly offlineFallbackBytes?: number;
   readonly vapid?: VapidConfig;
   /**
-   * Path prefixes of content-addressed assets the precache leaves out (`/islands/`), cached the
-   * first time a page asks for one — `cache-first`, runtime cache. See `assetRules`.
+   * Path prefixes of content-addressed assets the precache leaves out (`/islands/`, `/styles/`),
+   * cached the first time a page asks for one — `cache-first`, runtime cache. See `assetRules`.
    */
   readonly runtimeAssets?: readonly string[];
   /**
@@ -258,14 +258,45 @@ async function warm(href){
   const url=new URL(href);
   if(url.origin!==self.location.origin||NEVER_CACHE.some((p)=>url.pathname.startsWith(p)))return;
   const rule=ruleFor(url);
-  if(!rule||rule.c!=='pages')return;
+  if(!rule||rule.c==='runtime')return;
   const fn=STRATEGIES[rule.s];
   if(!fn)return;
   const req=new Request(url.href,{headers:withBuild(new Headers())});
   const copies=[];
-  // The plain offline document, never pageOffline: that one waits for THIS warm-up to finish.
-  try{await fn(req,cacheName(rule.c),()=>offlineFallback(req),(p)=>copies.push(p))}catch(e){}
+  // A precached page is here already: what it names is read off that copy. Any other gets the plain
+  // offline document, never pageOffline: that one waits for THIS warm-up to finish.
+  try{
+    const page=rule.c==='precache'?await(await openCache(PRECACHE)).match(req):
+      await fn(req,cacheName(rule.c),()=>offlineFallback(req),(p)=>copies.push(p));
+    if(page&&page.ok&&ours(page))await keepNamed(await page.text(),url);
+  }catch(e){}
   await Promise.all(copies);
+}
+// And what that page was loaded with, its stylesheet first of all: it arrived before the worker did
+// too, and a page answered offline without it has no style. Each by the asset rule it falls under,
+// one at a time; the browser's own cache usually has the bytes. NAMED is a guess at the tags that load
+// one: any link (the preload of an island's chunk is one), script or meta (one says where a worker
+// is), and the asset rule decides. Not an island's data-x-entry: that chunk is kept when it is asked
+// for, and one that waits to be seen or pressed may never be. Judged by its path, as the fetch
+// handler judges it, however it is spelled.
+const NAMED=/<(?:link|script|meta)\\b[^>]*?\\s(?:href|src|content)\\s*=\\s*["']?([^"'\\s>]+)/gi;
+async function keepNamed(html,page){
+  const listed=await caches.open(PRECACHE);const missing=new Set();
+  for(const u of new Set([...html.matchAll(NAMED)].map((m)=>m[1]))){
+    let url;try{url=new URL(u,page)}catch(e){continue}
+    if(url.origin!==page.origin||NEVER_CACHE.some((p)=>url.pathname.startsWith(p)))continue;
+    const rule=ROUTE_RULES.find((r)=>r.a&&new RegExp(r.p).test(url.pathname));
+    if(!rule)continue;
+    const req=new Request(url.href);const copies=[];
+    if(PRECACHED_ASSETS.has(req.url)){
+      if(!await listed.match(req,{ignoreVary:true}))missing.add(req.url);
+      continue
+    }
+    try{await STRATEGIES[rule.s](req,cacheName(rule.c),undefined,(p)=>copies.push(p))}catch(e){}
+    await Promise.all(copies);
+  }
+  // The install's to keep, and asked for again where it could not.
+  if(missing.size)await fill(PRECACHE_MANIFEST.filter((e)=>missing.has(new Request(e.url).url)));
 }`.trim();
 }
 
@@ -298,6 +329,8 @@ const SKEW_STATUS = 409;
  * worker from before 22.3.2 is the one answering in between.
  */
 function fetchBlock(personalPages: PersonalPages): string {
+  // Only the mode that keeps a member's pages has to know who answered.
+  const told = personalPages === 'last-member' ? '.then(whose(event))' : '';
   return `
 function ruleFor(url){
   for(const r of ROUTE_RULES){if(new RegExp(r.p).test(url.pathname))return r}
@@ -328,7 +361,7 @@ self.addEventListener('fetch',(event)=>{
   // A navigation's preload is the browser's own request, so it carries no build id: skew is read
   // off the ANSWER instead (seenBuild), which is the new build's document in one round trip.
   const pre=req.mode==='navigate'&&event.preloadResponse?Promise.resolve(event.preloadResponse).then((r)=>{if(r)seenBuild(r);return r}):undefined;
-  const answer=fn(tagged,cacheName(rule.c),fallbackFor(rule,req),(p)=>event.waitUntil(p),pre).then((res)=>{if(!rule.a&&FROM_NETWORK.has(res))heard(res);return healSkew(req,res)});
+  const answer=fn(tagged,cacheName(rule.c),fallbackFor(rule,req),(p)=>event.waitUntil(p),pre).then((res)=>{if(!rule.a&&FROM_NETWORK.has(res))heard(res);return healSkew(req,res)})${told};
   event.respondWith(answer);
   // After the answer, never before it: a visit THIS build served is when a missing entry can be had.
   if(isVisit(req))event.waitUntil(answer.then((res)=>{if(res.ok&&ours(res))return refill(FROM_NETWORK.has(res))}).catch(()=>{}));
@@ -339,7 +372,7 @@ self.addEventListener('fetch',(event)=>{
 // sign-in. Answer from the preload (net: an empty or failed one is the single fetch instead).
 function passThrough(event){
   if(event.request.mode!=='navigate'||!event.preloadResponse)return;
-  event.respondWith(net(event.request,event.preloadResponse));
+  event.respondWith(net(event.request,event.preloadResponse)${told});
 }
 // The build of the server's latest answer. Never a cached copy's, nor an asset's: the browser's own
 // cache hands those over with the headers they were stored with.
@@ -372,7 +405,7 @@ async function healSkew(req,res){
   SKEWED=server;
   const cs=await self.clients.matchAll({type:'window'});
   for(const c of cs)c.postMessage({type:${JSON.stringify(APP_UPDATE_MESSAGE)},to:server});
-  return fetch(new Request(req,{headers:withBuild(req.headers)}));
+  return net(new Request(req,{headers:withBuild(req.headers)}));
 }`.trim();
 }
 

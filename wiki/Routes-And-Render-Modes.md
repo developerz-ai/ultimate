@@ -32,7 +32,7 @@ export const config = defineRoute({
   render:     'isr',                  // static | isr | ssr | stream
   revalidate: { tags: [tag.post] },
   prerender:  () => listPostSlugs(),
-  offline:    'precache',             // precache | runtime | network-only
+  offline:    'runtime',              // runtime | precache (every visitor fetches it) | network-only
   hydrate:    'visible',              // idle | visible | interaction | never
   budget:     { js: '40kb' },
   load:       ({ params }) => loadPost(params['slug'] ?? ''),
@@ -51,7 +51,7 @@ export const config = defineRoute({
 
 | Aspect | Rule |
 |---|---|
-| Projects to | router entry, prerender list, `sw.js` precache/runtime rule, sitemap + RSS row, `<head>` + JSON-LD, per-route budget check |
+| Projects to | router entry, prerender list, `sw.js` precache/runtime rule, sitemap row, `<head>` + JSON-LD, per-route budget check |
 | Owns | render mode, hydration timing, metadata, offline strategy |
 | Never | touch the DB directly, hold business logic, or omit `meta.description` in `site/` — that is a build error |
 
@@ -512,11 +512,86 @@ A missing required property is a **type error**, not a Rich Results Test failure
 |---|---|---|
 | `sitemap.xml` | all indexable routes + `prerender()` results | one `<url>` per page per locale with `xhtml:link` alternates; `lastmod` and the locales a page is listed in from its `prerender()` entry (`{ params, lastmod: row.updatedAt, locales }`); an index of named sections by `seo.sitemap.sections`, else auto-split at 50k URLs — [SEO](SEO#robotstxt-and-sitemapxml) |
 | `robots.txt` | `seo.robots.disallow` and `seo.robots.groups` in `app.config.ts` | sitemap reference included; anything but `ULTIMATE_ENV=production` is `Disallow: /` |
-| `rss.xml` / `atom.xml` / `feed.json` | routes tagged as feed items | one declaration, three formats |
 | `llms.txt` | `site/` route titles + descriptions | machine-readable site summary for agents: `GET /llms.txt` and the static export, `seo.llms: false` to opt out ([SEO](SEO)) |
 | `404` / `500` | required routes | missing one is a build error |
 
 Nothing here is a plugin. Deleting a route removes it from the sitemap in the same build.
+
+### A feed is the app's: `buildFeed()`
+
+No route option makes a feed. `buildFeed()` from `@ultimat3/seo` answers RSS, Atom and JSON Feed from
+one item list, and the app serves them. Mount them in the running app **and** write them in the static
+export, from one module: with only the second, the feed a page links is a 404 from the container.
+
+```ts
+// apps/web/shared/news-feeds.ts
+import { join } from 'node:path';
+import { type Route, textResponse } from '@ultimat3/http';
+import { buildFeed, type FeedItem, type FeedUrls } from '@ultimat3/seo';
+
+/** Where each format is served; a page links these. */
+export const NEWS_FEEDS: FeedUrls = {
+  rss: '/news/rss.xml',
+  atom: '/news/atom.xml',
+  json: '/news/feed.json',
+};
+
+const FORMATS = [
+  ['rss', 'application/rss+xml'],
+  ['atom', 'application/atom+xml'],
+  ['json', 'application/feed+json'],
+] as const;
+
+/** Whatever the list page reads. */
+const newsItems = async (): Promise<readonly FeedItem[]> => [
+  { id: 'hello', url: '/news/hello', title: 'Hello', published: '2026-12-01T00:00:00Z' },
+];
+
+const newsFeed = async (siteUrl: string) =>
+  buildFeed(
+    {
+      title: 'News',
+      description: 'What changed',
+      siteUrl,
+      feedUrl: NEWS_FEEDS.rss,
+      feedUrls: NEWS_FEEDS,
+      language: 'en',
+    },
+    await newsItems(),
+  );
+
+/** The running app. */
+export const newsFeedRoutes = (siteUrl: string): readonly Route[] =>
+  FORMATS.map(([format, type]) => ({
+    method: 'GET',
+    path: NEWS_FEEDS[format],
+    meta: {
+      name: `news.${format}`,
+      auth: 'public',
+      cache: { mode: 'public', maxAgeSeconds: 3600 },
+    },
+    handler: async () =>
+      textResponse((await newsFeed(siteUrl))[format], {
+        headers: { 'content-type': `${type}; charset=utf-8` },
+      }),
+  }));
+
+/** The static export: the same three files, at the same paths under `out`. */
+export async function writeNewsFeeds(out: string, siteUrl: string): Promise<void> {
+  const feed = await newsFeed(siteUrl);
+  for (const [format] of FORMATS) await Bun.write(join(out, NEWS_FEEDS[format]), feed[format]);
+}
+```
+
+| Where | The one line |
+|---|---|
+| running app, `apps/web/runtime.ts` | `routes: newsFeedRoutes(Bun.env.APP_URL ?? 'http://localhost:3000'),` in `runtime` |
+| static export, `apps/web/prerender.ts` | `await writeNewsFeeds(out, report.origin);` after `prerenderSite()` |
+
+- `feedUrls` takes one address per format, and each document names its own. `feedUrl` alone is for an app that publishes one format.
+- Both answer the same bytes when `APP_URL` in the container and `SITE_ORIGIN` in the build are the same origin, and an item has a date: with none, an empty list included, the feed is dated by the clock. Give the channel an `updated` of its own where that can happen.
+- `x new`'s `apps/web/runtime.test.ts` expects an empty runtime: name the three paths there.
+- A page names its feeds in `meta.links` ([SEO](SEO)).
 
 ## i18n routing
 
@@ -636,7 +711,7 @@ in both.
 | | |
 |---|---|
 | a page that exists and answers 404 | not this page at all — `withStatus(404, data)` in the loader renders the route's own component with the status ([above](#a-route-that-answers-a-status)); the error page is for a **throw** |
-| override, one per status | `apps/web/site/errors/<status>.html` — served byte for byte, exact status match only; read per request under `x dev` (drop a file into the running server), once per status in a container |
+| override, one per status | `apps/web/site/errors/<status>.html` — exact status match only. A container serves it byte for byte, read once per status. `x dev` reads it per request (drop a file into the running server) and, for a browser on this machine, adds the script that [refreshes an open tab](CLI-Reference-Project#x-dev) |
 | static export | `404.html` is written by `x build --target static`, the app's file if present |
 | copy | the `errors.*` keys of the i18n catalog — an app translates or overrides by declaring them |
 | footer | links to the Ultimate repository and developerz.ai; an override replaces the whole page |

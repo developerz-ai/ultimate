@@ -2,7 +2,7 @@
 // ceiling; `role-start.ts` re-exports both, so every importer keeps its path.
 
 import type { DrainConfig, Role } from '@ultimat3/core';
-import type { Route, ServerHandle, ServerHooks } from '@ultimat3/http';
+import type { RequestContext, Route, ServerHandle, ServerHooks } from '@ultimat3/http';
 import type { Scheduler, Worker } from '@ultimat3/jobs';
 import type { LiveQueryRegistry, LiveReplicator } from '@ultimat3/realtime/server';
 import type { MetricsEndpoint } from './metrics-endpoint';
@@ -70,6 +70,8 @@ export interface StartRolesOptions {
    * production process never has a diagnostic to call (axiom 6).
    */
   readonly devNotices?: ServerHooks['devNotices'];
+  /** The end of the error overlay's `<head>` and of the app's own error page (`devHooks`). */
+  readonly devHead?: (ctx?: RequestContext) => string;
   /**
    * Where the scrape listener binds. Defaults to `DEFAULT_METRICS_PORT`, except when `port` is 0
    * — a caller asking the kernel for an ephemeral HTTP port is a test, and a test that grabbed
@@ -94,6 +96,11 @@ export interface StartRolesOptions {
    * `/metrics` — and the chart's startup probe — while it boots. Stopped with the roles.
    */
   readonly metrics?: MetricsEndpoint;
+  /**
+   * The web role's url, told before it can answer a request: later roles are still to start then, and
+   * what `startRoles` resolves to comes after them.
+   */
+  readonly onListen?: (url: string) => void;
 }
 
 export interface RunningRoles {

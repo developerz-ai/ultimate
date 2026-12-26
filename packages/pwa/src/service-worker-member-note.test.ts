@@ -1,0 +1,183 @@
+// `personalPages: 'last-member'`: whose the device is, for the worker the browser starts next. It
+// stops one within seconds and the kept pages stay, so the answer has to be on the device too, also
+// when the browser would not remove the pages of the member before. While one worker lives, the
+// order of answers is `service-worker-last-member.test.ts`'s.
+
+import { describe, expect, test } from 'bun:test';
+import type { StubCache } from './service-worker-harness-fixture';
+import { openBody, pageOf, sharedDevice, turns } from './service-worker-last-member-fixture';
+
+type Device = Awaited<ReturnType<typeof sharedDevice>>;
+
+const OFFLINE = 'bytes for /offline';
+const HERS = 'x-pages-build-1~ana';
+
+/** The browser removes no cache from here on, and ana's pages stay. */
+const removesNothing = ({ sw }: Device): void => {
+  sw.caches.delete = () => {
+    throw new DOMException('the disk is full', 'UnknownError');
+  };
+};
+
+/** Where the worker writes down whose the device is. */
+const notes = ({ sw }: Device): StubCache =>
+  sw.caches.get('x-runtime-build-1') ?? expect.unreachable('the worker has written nothing down');
+
+/** Runs once the worker has read that note, and before it hears what it says. */
+const whileReading = (device: Device, meanwhile: () => Promise<void>): void => {
+  const cache = notes(device);
+  const read = cache.match.bind(cache);
+  cache.match = async (request, options) => {
+    const found = await read(request, options);
+    cache.match = read;
+    await meanwhile();
+    return found;
+  };
+};
+
+describe("personalPages: 'last-member', in a worker the browser has stopped and started", () => {
+  test('the member before is not shown, though the browser kept her pages', async () => {
+    const device = await sharedDevice();
+    removesNothing(device);
+    await device.answer('/about', () => pageOf('ben', 'about ben'));
+    device.start();
+    expect(device.partitions()).toContain(HERS);
+    expect(await device.offline('/feed')).toBe(OFFLINE);
+  });
+
+  test('nor when the page that named the next member was lost on its way', async () => {
+    const device = await sharedDevice();
+    removesNothing(device);
+    const lost = openBody();
+    await device.answer('/about', () => pageOf('ben', lost.body));
+    lost.fail();
+    await turns();
+    device.start();
+    expect(await device.offline('/feed')).toBe(OFFLINE);
+  });
+
+  test('nor after a sign-out that could not remove them', async () => {
+    const device = await sharedDevice();
+    removesNothing(device);
+    await expect(device.sw.message({ type: 'clear-pages' })).rejects.toThrow('the disk is full');
+    device.start();
+    expect(device.partitions()).toContain(HERS);
+    expect(await device.offline('/feed')).toBe(OFFLINE);
+  });
+
+  test('nor when there was no room to write down who came next', async () => {
+    const device = await sharedDevice();
+    removesNothing(device);
+    notes(device).put = () => Promise.reject(new DOMException('no room', 'QuotaExceededError'));
+    await device.answer('/about', () => pageOf('ben', 'about ben'));
+    device.start();
+    expect(await device.offline('/feed')).toBe(OFFLINE);
+  });
+
+  test('a member who could not be written down is with their next answer', async () => {
+    const device = await sharedDevice();
+    const cache = notes(device);
+    const write = cache.put.bind(cache);
+    cache.put = () => Promise.reject(new DOMException('no room', 'QuotaExceededError'));
+    await device.answer('/feed', () => pageOf('ben', 'the feed of ben'));
+    cache.put = write;
+    await device.answer('/feed', () => pageOf('ben', 'the feed of ben, again'));
+    device.start();
+    expect(await device.offline('/feed')).toBe('the feed of ben, again');
+  });
+
+  test('when nothing says whose the device is, nobody’s page is shown', async () => {
+    const device = await sharedDevice();
+    device.sw.caches.delete('x-runtime-build-1');
+    device.start();
+    expect(device.partitions()).toEqual([HERS]);
+    expect(await device.offline('/feed')).toBe(OFFLINE);
+  });
+
+  test('nor when the browser cannot read it', async () => {
+    const device = await sharedDevice();
+    notes(device).match = () => Promise.reject(new DOMException('unreadable', 'UnknownError'));
+    device.start();
+    expect(await device.offline('/feed')).toBe(OFFLINE);
+  });
+
+  test('the member it belongs to still has their pages, however often it is started', async () => {
+    const device = await sharedDevice();
+    device.start();
+    expect(await device.offline('/feed')).toBe('the feed of ana');
+    await device.answer('/feed', () => pageOf('ben', 'the feed of ben'));
+    device.start();
+    device.start();
+    expect(await device.offline('/feed')).toBe('the feed of ben');
+  });
+
+  test.each([
+    ['ben answers', 'ben'],
+    ['the member signs out', undefined],
+  ] as const)('read while %s: what was written before it does not count', async (_when, next) => {
+    const device = await sharedDevice();
+    removesNothing(device);
+    device.start();
+    let read = false;
+    whileReading(device, async () => {
+      read = true;
+      device.sw.goOnline();
+      if (next !== undefined) return device.answer('/about', () => pageOf(next, 'about ben'));
+      await expect(device.sw.message({ type: 'clear-pages' })).rejects.toThrow('the disk is full');
+    });
+    device.sw.goOffline();
+    const shown = await device.sw.respond('/feed', true);
+    expect(await shown.text()).toBe(OFFLINE);
+    expect(read).toBe(true);
+    device.start();
+    expect(await device.offline('/feed')).toBe(OFFLINE);
+  });
+
+  test('two members a moment apart: the last one is written down, however slow the first was', async () => {
+    const device = await sharedDevice();
+    const cache = notes(device);
+    const write = cache.put.bind(cache);
+    let land: () => void = () => {};
+    const slow = new Promise<void>((resolve) => {
+      land = resolve;
+    });
+    cache.put = async (request, response) => {
+      cache.put = write;
+      await slow;
+      return write(request, response);
+    };
+    await device.answer('/feed', () => pageOf('ben', 'the feed of ben'));
+    await device.answer('/feed', () => pageOf('cleo', 'the feed of cleo'));
+    land();
+    await turns();
+    device.start();
+    expect(await device.offline('/feed')).toBe('the feed of cleo');
+  });
+
+  // Every step between an answer and what is written of it is one the other event can fall into.
+  test('a sign-out or the next member, at any step of ana’s answer, is what the next worker reads', async () => {
+    for (let step = 0; step < 40; step += 1) {
+      const out = await sharedDevice();
+      out.start();
+      removesNothing(out);
+      const last = await out.askLate('/news');
+      last.arrive(pageOf('ana', 'the news of ana'));
+      for (let turn = 0; turn < step; turn += 1) await Promise.resolve();
+      await out.sw.message({ type: 'clear-pages' }).catch(() => {});
+      await turns();
+      out.start();
+      expect([step, await out.offline('/feed')]).toEqual([step, OFFLINE]);
+
+      const next = await sharedDevice();
+      next.start();
+      const hers = await next.askLate('/news');
+      const his = await next.askLate('/feed');
+      hers.arrive(pageOf('ana', 'the news of ana'));
+      for (let turn = 0; turn < step; turn += 1) await Promise.resolve();
+      his.arrive(pageOf('ben', 'the feed of ben'));
+      await turns();
+      next.start();
+      expect([step, await next.offline('/feed')]).toEqual([step, 'the feed of ben']);
+    }
+  });
+});

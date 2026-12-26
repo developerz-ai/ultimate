@@ -19,6 +19,7 @@ import type { DevDashboardInput } from './dev-dashboard';
 import { devDashboardRoutes } from './dev-dashboard';
 import { devMigrateRoutes } from './dev-db-migrate';
 import { failedPageRoutes } from './dev-overlay';
+import type { DevRefresh } from './dev-refresh';
 import { errorPageStyleBodies } from './error-page-csp';
 import type { IslandBundle } from './island-bundle';
 import { islandHarnessRoutes } from './island-harness-route';
@@ -72,6 +73,8 @@ export interface DevRouteTableInput {
    * CDN-backed transform was first exercised in production.
    */
   readonly images?: ImageTransformDriver | undefined;
+  /** What refreshes an open tab after a save: its two routes, and its tag in every page's head. */
+  readonly refresh?: DevRefresh | undefined;
 }
 
 export interface DevRouteTable {
@@ -154,8 +157,12 @@ export async function devRouteTable(input: DevRouteTableInput): Promise<DevRoute
   const clientErrors = clientErrorsSurface(reporting, input.buildId);
   // Real-user timings: their own switch (`clientErrors.vitals.enabled`), the same door.
   const vitals = clientVitalsSurface(reporting?.vitals);
+  // Asked per document, unlike the theme's own tag: this one names the generation a page came from.
+  const themeHead = (): string => theme.head + (input.refresh?.tag() ?? '');
+  const page = (route: Route): Route => input.refresh?.page(route) ?? route;
   const routes: readonly Route[] = [
     ...devDashboardRoutes(input.dashboard),
+    ...(input.refresh?.routes ?? []),
     // `x db migrate` beside this process: applied here, by the one holder of the embedded database.
     ...devMigrateRoutes({
       root: input.root,
@@ -211,9 +218,11 @@ export async function devRouteTable(input: DevRouteTableInput): Promise<DevRoute
     // no admin — the registry is asked, the package is not imported.
     ...adminMountRoutes({
       buildId: input.buildId,
-      themeHead: theme.head,
+      get themeHead() {
+        return themeHead();
+      },
       ...(origin === undefined ? {} : { origin }),
-    }),
+    }).map(page),
     ...appRoutes({
       buildId: input.buildId,
       // The app root: the document resolves the app's own favicon from it, per render.
@@ -225,14 +234,16 @@ export async function devRouteTable(input: DevRouteTableInput): Promise<DevRoute
       ...(sync.head === undefined ? {} : { sync: sync.head }),
       persisted: sync.persisted,
       ...(navigation.head === undefined ? {} : { navigation: navigation.head }),
-      themeHead: theme.head,
+      get themeHead() {
+        return themeHead();
+      },
       ...(speculation === undefined ? {} : { speculationHead: speculation.head }),
       ...(origin === undefined ? {} : { origin }),
       ...(pwa === undefined
         ? {}
         : { pwaHead: (locale: string) => pwa.headFor(locale) + (serviceWorker?.head ?? '') }),
       ...clientScriptHeads(clientErrors, vitals, zone),
-    }),
+    }).map(page),
   ];
 
   return {

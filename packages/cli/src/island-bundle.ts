@@ -199,6 +199,8 @@ async function buildAll(
       target: 'browser',
       format: 'esm',
       splitting,
+      // Bun refuses it without `splitting`. Left out at 0, so the default build is asked as before.
+      ...(splitting && context.minChunkSize !== 0 ? { minChunkSize: context.minChunkSize } : {}),
       // `[dir]` keeps two islands sharing a filename apart and maps an output back to its island;
       // a chunk's Bun hash is only a placeholder — `island-link.ts` renames every one by its bytes.
       naming: { entry: '[dir]/[name].[ext]', chunk: 'chunk-[hash].[ext]' },
@@ -350,24 +352,16 @@ interface BuildContext {
   readonly coverage: boolean;
   /** `BuildIslandsOptions.development`: Solid's development build in every chunk. */
   readonly development: boolean;
+  /** `islands.minChunkSize`; 0 folds nothing. */
+  readonly minChunkSize: number;
 }
 
-/**
- * What `app.config.ts` says about the island build, off the one loader; nothing with no file.
- * `vendorSolid` absent is the app not having said, whatever the resolved config reads as.
- */
-async function loadIslandsConfig(root: string): Promise<{
-  readonly sharedChunks?: boolean | undefined;
-  readonly vendorSolid?: boolean | undefined;
-  readonly routed: readonly string[];
-}> {
+/** What `app.config.ts` says about the island build, off the one loader; nothing with no file. */
+async function loadIslandsConfig(
+  root: string,
+): Promise<Partial<IslandsConfig> & { readonly routed: readonly string[] }> {
   const config = await loadAppConfig(root);
-  const islands: Partial<IslandsConfig> = config?.islands ?? {};
-  return {
-    sharedChunks: islands.sharedChunks,
-    vendorSolid: islands.vendorSolidAuto === true ? undefined : islands.vendorSolid,
-    routed: config?.navigation.client ?? [],
-  };
+  return { ...config?.islands, routed: config?.navigation.client ?? [] };
 }
 
 /**
@@ -394,10 +388,12 @@ export async function buildIslands(
   // the caller can see on disk.
   if (only !== undefined && files.length === 0) throw onlyMissing(only, discovered);
   // Read only where an option leaves a question open: an app with no islands costs one glob.
-  const asks =
-    files.length > 0 && (options.sharedChunks === undefined || options.vendorSolid === undefined);
+  const said = [options.sharedChunks, options.vendorSolid, options.minChunkSize];
+  const asks = files.length > 0 && said.includes(undefined);
   const configured = asks ? await loadIslandsConfig(root) : undefined;
-  const vendorSaid = options.vendorSolid ?? configured?.vendorSolid;
+  // Undefined is the app not having said, whatever the resolved config reads as.
+  const appVendor = configured?.vendorSolidAuto === true ? undefined : configured?.vendorSolid;
+  const vendorSaid = options.vendorSolid ?? appVendor;
   const vendorSolid = files.length > 0 && (vendorSaid ?? false);
   const development = options.development === true;
   const context: BuildContext = {
@@ -409,6 +405,7 @@ export async function buildIslands(
       : undefined,
     coverage: options.coverage === true,
     development,
+    minChunkSize: options.minChunkSize ?? configured?.minChunkSize ?? 0,
   };
   let asked: Promise<boolean | undefined> | undefined;
   const persistsOnce = (): Promise<boolean | undefined> => {
@@ -448,6 +445,7 @@ export async function buildIslands(
       persists,
       vendor: context.vendor !== undefined,
       development,
+      minChunkSize: context.minChunkSize,
       ...(context.coverage ? { coverageFrom: process.cwd() } : {}),
     });
     const hit = await readGroup(root, key, ...cache.digests);

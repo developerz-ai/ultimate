@@ -200,6 +200,35 @@ async function weighPages(
   return unmeasured.map((one) => one.reason);
 }
 
+test('unit · the files of a bundle are gathered once, whatever number of routes is weighed', async () => {
+  await post({ js: '60kb' }, withRow);
+  const entry = routeFor('/posts/:id') ?? expect.unreachable('no route');
+  const declared = { moduleId: 'editor', src: './editor.island.tsx', propKeys: [], tag: 'div' };
+  let gathered = 0;
+  const islands: IslandBundle = {
+    get chunks() {
+      gathered += 1;
+      return [];
+    },
+    shared: [],
+    resolverFor: () => () => '',
+    realtime: new Map(),
+    queuesWrites: false,
+    chunkAt: () => undefined,
+    assetAt: () => undefined,
+  };
+  for (let route = 0; route < 3; route += 1) {
+    await weighRoute({
+      entry: { ...entry, config: { ...entry.config, islands: [declared] } },
+      paths: [],
+      islands,
+      render: () => expect.unreachable('no path to render'),
+      measure: () => expect.unreachable('no document to measure'),
+    });
+  }
+  expect(gathered).toBe(1);
+});
+
 describe('unit · a route weighed at several paths', () => {
   const [found, missing] = [
     { status: 200, jsBytes: 10, shows: true },
