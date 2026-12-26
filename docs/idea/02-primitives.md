@@ -265,10 +265,10 @@ A URL + render mode + metadata + offline strategy.
 ```ts
 // route
 export const config = defineRoute({
-  render:     'isr',                  // static | isr | ssr | stream | spa
+  render:     'isr',                  // static | isr | ssr | stream
   revalidate: { tags: [tag.post] },
   prerender:  () => db.posts.slugs(),
-  offline:    'precache',             // precache | runtime | network-only
+  offline:    'runtime',              // runtime | precache (every visitor fetches it) | network-only
   hydrate:    'visible',              // idle | visible | interaction | never
   budget:     { js: '40kb' },
   load:       ({ params }) => db.posts.bySlug(params.slug),   // once per render
@@ -282,7 +282,7 @@ export function Page(props: { data: Post }) { /* the SAME object meta was given 
 
 | Aspect | Rule |
 |---|---|
-| Projects to | router entry, prerender list, `sw.js` precache/runtime rule, sitemap + RSS row, `<head>` + JSON-LD, per-route budget check |
+| Projects to | router entry, prerender list, `sw.js` precache/runtime rule, sitemap row, `<head>` + JSON-LD, per-route budget check |
 | Owns | render mode, hydration timing, metadata, offline strategy |
 | Never | touch the DB directly, hold business logic, or omit `meta.description` in `site/` — that is a build error |
 

@@ -2,7 +2,7 @@
 
 Render mode is a per-route property. SEO is enforced by the build, not described in a guide.
 
-## Five render modes
+## Four render modes
 
 | Mode | Behavior | Use |
 |---|---|---|
@@ -10,17 +10,16 @@ Render mode is a per-route property. SEO is enforced by the build, not described
 | `isr` | static + background regen on tag/TTL | catalogs, profiles |
 | `ssr` | per-request full render | fresh SEO pages |
 | `stream` | static shell flushed instantly, holes streamed | **default for app pages** |
-| `spa` | shell only, client fetches | dashboards behind auth |
 
 Declared on the route, alongside everything else the router needs to know:
 
 ```ts
 // route
 export const config = defineRoute({
-  render:     'isr',                  // static | isr | ssr | stream | spa
+  render:     'isr',                  // static | isr | ssr | stream
   revalidate: { tags: [tag.post] },
   prerender:  () => db.posts.slugs(),
-  offline:    'precache',             // precache | runtime | network-only
+  offline:    'runtime',              // runtime | precache (every visitor fetches it) | network-only
   hydrate:    'visible',              // idle | visible | interaction | never
   budget:     { js: '40kb' },
   meta:       ({ post }) => ({ title: post.title, description: post.excerpt,
@@ -31,12 +30,12 @@ export const config = defineRoute({
 | Surface | Default | Allowed |
 |---|---|---|
 | `site/` | `static` | `static`, `isr`, `ssr` |
-| `app/` | `stream` | `stream`, `spa`, `ssr` |
+| `app/` | `stream` | `stream`, `ssr` |
 | `api/` | n/a | no rendering at all |
 
 ## Why `stream` is the app default
 
-An authed page needs fresh data and fast first paint. `ssr` gives freshness and a slow TTFB (the whole page waits for the slowest query). `spa` gives instant shell and a spinner farm plus no HTML for anything. `stream` gives both halves: shell now, data as it resolves.
+An authed page needs fresh data and fast first paint. `ssr` gives freshness and a slow TTFB (the whole page waits for the slowest query). A client-rendered shell is instant and has a spinner farm and no HTML for anything, which is why `spa`, the fifth mode, was deleted in 6.0.0. `stream` gives both halves: shell now, data as it resolves.
 
 ```tsx
 export function Page() {
@@ -101,11 +100,10 @@ meta: ({ post }) => ({ /* ... */ ld: ld.Article(post) })
 |---|---|---|
 | `sitemap.xml` | all indexable routes + `prerender()` results | `lastmod` from the entity's `updatedAt`; auto-split at 50k URLs into a sitemap index |
 | `robots.txt` | route `robots` fields + `app.config.ts` | sitemap reference included |
-| `rss.xml` / `atom.xml` / `feed.json` | routes tagged as feed items | one declaration, three formats |
 | `llms.txt` | `site/` route titles + descriptions | machine-readable site summary for agents; served and exported beside the sitemap, `seo.llms: false` opts out |
 | `404` / `500` | required routes | missing one is a build error |
 
-Nothing here is a plugin. Deleting a route removes it from the sitemap in the same build.
+Nothing here is a plugin. Deleting a route removes it from the sitemap in the same build. A feed is not on the list: the app serves its own over `buildFeed()`, one item list in three formats ([Routes and render modes](../../wiki/Routes-And-Render-Modes.md#a-feed-is-the-apps-buildfeed)).
 
 ### i18n
 

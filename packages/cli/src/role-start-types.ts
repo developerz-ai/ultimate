@@ -70,6 +70,8 @@ export interface StartRolesOptions {
    * production process never has a diagnostic to call (axiom 6).
    */
   readonly devNotices?: ServerHooks['devNotices'];
+  /** The end of the error overlay's `<head>`; `x dev`'s alone, as `devNotices` is. */
+  readonly devHead?: ServerHooks['devHead'];
   /**
    * Where the scrape listener binds. Defaults to `DEFAULT_METRICS_PORT`, except when `port` is 0
    * — a caller asking the kernel for an ephemeral HTTP port is a test, and a test that grabbed

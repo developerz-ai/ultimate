@@ -113,10 +113,22 @@ describe('holdUntilShutdown', () => {
     });
     const held = hold();
     const startedAt = systemClock.monotonic();
-    void drain('SIGTERM');
-
-    await held;
+    const lines: string[] = [];
+    const releaseLogSink = installLogSink((line) => lines.push(line));
+    try {
+      void drain('SIGTERM');
+      await held;
+    } finally {
+      releaseLogSink();
+    }
     const elapsed = systemClock.monotonic() - startedAt;
+    // The option the boot reads: a `configureLifecycle` call is overwritten by it (`serve-boot.ts`).
+    const said = lines.find((line) => line.includes('release was still running')) ?? '{}';
+    expect(JSON.parse(said)).toMatchObject({
+      code: 'X_SHUTDOWN_TIMEOUT',
+      fix: expect.stringMatching(/^drain: \{ deadlineMs: 600_000 \} .*app\.config\.ts/),
+    });
+    expect(said).not.toContain('configureLifecycle');
 
     // BOUNDED, and bounded by the floor: the whole point of a budget is that a teardown which will
     // never finish cannot outlive it. `apps/web/server.ts` is the one entry point with nothing

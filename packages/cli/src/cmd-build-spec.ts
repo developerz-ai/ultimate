@@ -8,7 +8,7 @@ export const buildSpec: CommandSpec = {
   summary:
     'build a container image, a single binary, a prerendered static site, or the store an image boots from',
   usage:
-    'x build --target docker|binary|static|prebuilt [--tag name] [--out path] [--platform bun-target] [--no-preflight] [--no-capture] [--json]',
+    'x build --target docker|binary|static|prebuilt [--tag name] [--out path] [--platform bun-target] [--no-preflight] [--no-capture] [--record-lastmod] [--json]',
   requiresApp: true,
   flags: [
     {
@@ -31,6 +31,12 @@ export const buildSpec: CommandSpec = {
       type: 'boolean',
       summary:
         '--no-preflight skips the six static gate steps (typecheck, lint, boundaries, filesize, package-shape, errors) — only when `x verify` runs right after, as in `x build --no-preflight && x verify`',
+    },
+    {
+      name: 'record-lastmod',
+      type: 'boolean',
+      summary:
+        "builds nothing: writes each page's git date to apps/web/.sitemap-lastmod.json, for an image x does not build (docker/build-push-action) — seo.sitemap.lastmod: 'git', from a full clone",
     },
     {
       name: 'capture',

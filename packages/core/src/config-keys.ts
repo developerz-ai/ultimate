@@ -5,6 +5,7 @@
 import type { AuthConfig, DatabaseConfig, JobsConfig } from './config';
 import type { AssetsRetainConfig } from './config-assets';
 import { BASE_FIX } from './config-fixes';
+import type { IslandsConfig } from './config-islands';
 import type { MailRetainMimeConfig } from './config-mail';
 import type { NavigationConfig, SpeculationConfig } from './config-navigation';
 import type {
@@ -78,6 +79,12 @@ export const SECTION_KEYS: Readonly<Record<string, readonly string[]>> = Object.
     'outboxRetentionMs',
   ]),
   site: keysOf<SiteConfig>()(['origin', 'favicon']),
+  islands: keysOf<IslandsConfig>()([
+    'sharedChunks',
+    'vendorSolid',
+    'vendorSolidAuto',
+    'minChunkSize',
+  ]),
   navigation: keysOf<NavigationConfig>()(['client', 'speculation']),
   'navigation.speculation': keysOf<SpeculationConfig>()(['prefetch', 'exclude']),
 });

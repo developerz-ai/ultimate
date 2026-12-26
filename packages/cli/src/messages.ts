@@ -10,6 +10,7 @@ import { FLOOR_MESSAGES } from './messages-floor';
 import { GATE_MESSAGES } from './messages-gate';
 import { OPS_MESSAGES } from './messages-ops';
 import { PROCESSES_MESSAGES } from './messages-processes';
+import { REFRESH_MESSAGES } from './messages-refresh';
 import { REPRO_MESSAGES } from './messages-repro';
 import { RETIRE_MESSAGES } from './messages-retire';
 import { SHOT_MESSAGES } from './messages-shot';
@@ -356,6 +357,7 @@ const CATALOG = {
   ...GATE_MESSAGES,
   ...OPS_MESSAGES,
   ...PROCESSES_MESSAGES,
+  ...REFRESH_MESSAGES,
   ...FLOOR_MESSAGES,
   ...STATUS_MESSAGES,
   ...RETIRE_MESSAGES,

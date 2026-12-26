@@ -1,0 +1,182 @@
+// An open tab shows a save by itself: the server half. One event stream under `/_x` says which
+// generation this process serves, and the script beside it (`dev-refresh-script.ts`) refreshes a page
+// rendered from another one. `x dev` alone passes it to `startDev`; `serve.ts` and `x build` have no
+// field to name it in, so nothing of it reaches a build.
+
+import { isDraining, onShutdown } from '@ultimat3/core';
+import type { Route, UltimateRequest } from '@ultimat3/http';
+import { applyCacheHeaders, NO_STORE, stream } from '@ultimat3/http';
+import { assetRouteMeta } from './asset-route-meta';
+import { assertSameOrigin, hostRefusal } from './dev-dashboard-guard';
+import {
+  REFRESH_BEAT_MS,
+  REFRESH_EVENTS_PATH,
+  REFRESH_SCRIPT_PATH,
+  refreshScript,
+  refreshTag,
+} from './dev-refresh-script';
+import { msg } from './messages';
+import { revalidatedResponse } from './revalidated-response';
+
+/**
+ * Streams held at once, whoever asks. HTTP/1.1 gives a browser six connections per host, shared by
+ * every tab: one stream for each of six tabs left none for the page a seventh request needs.
+ */
+export const REFRESH_STREAMS = 3;
+
+/**
+ * What the gate's e2e run hands the app it drives: `E2E_ROOT_ENV` of `@ultimat3/testing`, pinned to it
+ * by `dev-refresh.test.ts`. Spelled here because the import would load the test harness into `x dev`.
+ */
+export const E2E_RUN_ENV = 'ULTIMATE_E2E_ROOT';
+
+/** A test is on no page, so a save to one costs an open tab nothing. */
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+
+/** What a landed generation meant for the open tabs. `tabs` counts the streams it was sent to. */
+export interface RefreshOutcome {
+  readonly tabs: number;
+  /** The codes that keep the build red, each once. Empty: the tabs were told to refresh. */
+  readonly waitsFor: readonly string[];
+}
+
+/** What the terminal's reload line ends with: nothing when no tab is open. */
+export function refreshOutcomeText({ tabs, waitsFor }: RefreshOutcome): string {
+  if (tabs === 0) return '';
+  if (waitsFor.length === 0) return msg('cli.dev.refresh.told', { tabs });
+  return msg('cli.dev.refresh.waits', { tabs, codes: waitsFor.join(', ') });
+}
+
+export interface DevRefresh {
+  /** The tag for a document rendered now. Read per render: it names the generation. */
+  tag(): string;
+  readonly routes: readonly Route[];
+  /** A file the watcher saw change, before its events are gathered into one rebuild. */
+  touch(file: string): void;
+  /**
+   * A generation this process now serves, built for `file`. `waitsFor` is what keeps it red: such a
+   * one is not shown.
+   */
+  land(file: string, waitsFor: readonly string[]): RefreshOutcome;
+  /** Ends every stream and refuses new ones. */
+  close(): void;
+}
+
+/**
+ * Whether this `x dev` refreshes tabs. Not where it stands in for a deploy (`BUILD_ID`, the one build
+ * it serves whatever is saved), nor in the gate's e2e run: there the tab is the test's, and a save
+ * from the developer or from another agent would reload it in the middle of a step.
+ */
+export const refreshesTabs = (env: Readonly<Record<string, string | undefined>>): boolean =>
+  (env['BUILD_ID'] ?? '') === '' && (env[E2E_RUN_ENV] ?? '') === '';
+
+type Tab = ReadableStreamDefaultController<Uint8Array>;
+
+const encoder = new TextEncoder();
+const frame = (event: string, data: string): Uint8Array =>
+  encoder.encode(`event: ${event}\ndata: ${data}\n\n`);
+
+export function devRefresh(input: {
+  readonly devUrl: () => string;
+  /** The codes that keep the boot's own generation red. */
+  readonly waitsFor: readonly string[];
+}): DevRefresh {
+  // The process as well as its generation: a restart is a new page whatever its count says.
+  const boot = crypto.randomUUID().slice(0, 8);
+  let count = 0;
+  let waitsFor = input.waitsFor;
+  let closed = false;
+  const touched = new Set<string>();
+  const tabs = new Set<Tab>();
+
+  const generation = (): string => `${boot}.${String(count)}`;
+  const page = (): Uint8Array =>
+    frame('page', JSON.stringify({ generation: generation(), ready: waitsFor.length === 0 }));
+  const tell = (what: Uint8Array): void => {
+    for (const tab of tabs) tab.enqueue(what);
+  };
+  /** Room for one: a tab that has not read the last thing it was sent would queue these for good. */
+  const beat = setInterval(() => {
+    for (const tab of tabs) if ((tab.desiredSize ?? 0) > 0) tab.enqueue(frame('beat', ''));
+  }, REFRESH_BEAT_MS);
+  beat.unref();
+
+  const close = (): void => {
+    closed = true;
+    clearInterval(beat);
+    for (const tab of tabs) tab.close();
+    tabs.clear();
+  };
+  // At the drain's first phase: a stream never ends by itself, and a restart waited for each one
+  // until the drain's deadline cut it.
+  const unregister = onShutdown('dev-refresh', close, { phase: 'accept' });
+
+  /** The newest three keep their place: the tab opened or shown last is the one being looked at. */
+  const admit = (tab: Tab): void => {
+    for (const oldest of tabs) {
+      if (tabs.size < REFRESH_STREAMS) break;
+      tabs.delete(oldest);
+      oldest.enqueue(frame('rest', ''));
+      oldest.close();
+    }
+    tabs.add(tab);
+    tab.enqueue(page());
+  };
+
+  const events = (request: UltimateRequest): Response => {
+    const refused = hostRefusal(request, input.devUrl());
+    if (refused !== undefined) return refused;
+    assertSameOrigin(request);
+    if (closed || isDraining()) return new Response(null, { status: 204 });
+    let held: Tab | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(tab) {
+        held = tab;
+        admit(tab);
+      },
+      cancel() {
+        if (held !== undefined) tabs.delete(held);
+      },
+    });
+    return applyCacheHeaders(stream(body, { contentType: 'text/event-stream' }), NO_STORE);
+  };
+
+  return {
+    tag: () => refreshTag(generation()),
+    routes: [
+      {
+        method: 'GET',
+        path: REFRESH_SCRIPT_PATH,
+        meta: assetRouteMeta({ name: 'dev._x.refresh.script', auth: 'public' }),
+        handler: (request) =>
+          hostRefusal(request, input.devUrl()) ??
+          revalidatedResponse(request, refreshScript(), 'text/javascript; charset=utf-8'),
+      },
+      {
+        method: 'GET',
+        path: REFRESH_EVENTS_PATH,
+        meta: assetRouteMeta({ name: 'dev._x.refresh', auth: 'public' }),
+        handler: events,
+      },
+    ],
+    touch: (file) => {
+      touched.add(file);
+    },
+    land(file, next) {
+      // `file` too: a second event for one write builds again, and the build before it has already
+      // taken what was touched. A migration applied beside this process has only its own name here.
+      const onlyTests = [...touched, file].every((path) => TEST_FILE.test(path));
+      touched.clear();
+      const turned = (waitsFor.length === 0) !== (next.length === 0);
+      waitsFor = [...new Set(next)];
+      if (onlyTests && !turned) return { tabs: 0, waitsFor };
+      count += 1;
+      tell(page());
+      return { tabs: tabs.size, waitsFor };
+    },
+    close() {
+      unregister();
+      close();
+    },
+  };
+}

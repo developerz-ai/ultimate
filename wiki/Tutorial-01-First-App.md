@@ -160,6 +160,8 @@ What still ships broken: [Known gaps](Known-Gaps).
 bunx x dev
 ```
 
+Open the URL it prints. From then on a save shows in the open tab by itself ([which saves, and when it waits](CLI-Reference-Project#x-dev)).
+
 `--once` boots, reports and exits — the shape to paste into a smoke test:
 
 ```bash

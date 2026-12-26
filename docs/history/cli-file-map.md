@@ -178,6 +178,10 @@ a served `static` page: `304` on a matching `If-None-Match`, and (container only
 
 `x dev`: the command (re-exports `startDev`); the boot — every role in one process, `/_x`, the watcher; one save rebuilt as one generation (`dev-rebuild.ts`)
 
+## `dev-refresh.ts` / `dev-refresh-script.ts` / `messages-refresh.ts`
+
+an open tab shows a save: the event stream `/_x/refresh` and which generations it tells of, the text of `/_x/refresh.js`, their strings. `x dev` alone asks for it (`startDev({ refreshTabs })`); off under `BUILD_ID` and in the gate's e2e run
+
 ## `doctor-pooler.ts` / `runtime-statement-bound.ts`
 
 the applied bound on demand (`data.statementBound`), a pooler's refusal as the one database finding; the one boot line, total. `startDb` hands `poolerFromEnv(env)` to both pools
