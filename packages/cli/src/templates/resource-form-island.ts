@@ -13,6 +13,7 @@ import {
   formFields,
   formSignals,
   integerHelper,
+  LABELLED,
   labelLines,
   longLabelOf,
   postedBody,
@@ -22,6 +23,7 @@ import { upToAppRoot } from './island';
 import type { GeneratedFile, NameSet } from './naming';
 import type { RowShape } from './row-shape';
 import { hasType, labelOf, shapeOf } from './row-shape';
+import { wrapImport } from './wrap';
 
 /**
  * What the PAGE has to write, which is not what the island's own directory would suggest.
@@ -66,7 +68,7 @@ import type { JSX } from '@solidjs/web';
 import { render } from '@solidjs/web';
 import { clientTransport } from '@ultimat3/core';
 ${forMoney(shape, "import { fromDecimal } from '@ultimat3/money';\n")}import { mountOver } from '@ultimat3/render/client';
-import { Button, ${hasType(shape, 'boolean') ? 'Checkbox, ' : ''}Form, Input, setSolidRuntime, UiProvider } from '@ultimat3/ui';
+${wrapImport(['Button', ...(hasType(shape, 'boolean') ? ['Checkbox'] : []), 'Field', 'Form', 'Input', 'setSolidRuntime', 'UiProvider'], '@ultimat3/ui')}
 import {
   createContext,
   createEffect,
@@ -227,7 +229,13 @@ const formIslandTest = (
 
 import { join } from 'node:path';
 import { buildIslands } from '@ultimat3/cli';
-import { describeIslandState, expect, type MountedIsland, test } from '@ultimat3/testing';
+import {
+  describeIslandState,
+  expect,
+  type FakeElement,
+  type MountedIsland,
+  test,
+} from '@ultimat3/testing';
 import { ${feature.camel}FormStates } from './${feature.kebab}-form.island.states';
 
 const calls: { url: string; body: Record<string, unknown> }[] = [];
@@ -269,6 +277,7 @@ async function statusSettled(mounted: MountedIsland): Promise<void> {
   }
 }
 
+${LABELLED}
 // Each case sets the network's answer itself and asserts on what its own submit produced, so
 // none depends on the one before it.
 describeIslandState(${feature.camel}FormStates, 'idle', island, (mounted) => {
@@ -288,7 +297,7 @@ ${typedFields(shape, `First ${feature.camel}`)}
     };
     // Every value lands before the first event, as a browser's autofill does it.
     const fields = Object.entries(typed).map(([label, value]) => {
-      const field = mounted().find(\`input[aria-label="\${label}"]\`);
+      const field = labelled(mounted(), label);
       expect(field).not.toBeNull();
       if (field !== null) field.value = value;
       return field;
@@ -313,7 +322,7 @@ ${postedBody(shape, `First ${feature.camel}`)}
     // catch in \`send\` the status line stays on its last value and the rejection escapes.
     networkFails = true;
     // Another text: the one just saved, sent again this soon, is a double click.
-    const field = mounted().find('input[aria-label="${columnLabel(labelOf(shape))}"]');
+    const field = labelled(mounted(), '${columnLabel(labelOf(shape))}');
     if (field !== null) field.value = 'Another ${feature.camel}';
     expect(mounted().fire(field, 'input')).toBe(true);
     expect(mounted().fire('form', 'submit', { preventDefault: () => {} })).toBe(true);
@@ -329,8 +338,8 @@ describeIslandState(${feature.camel}FormStates, 'long-labels', island, (mounted)
   test('every label is the state’s own, in the locale it names', () => {
     // Whether they FIT is a picture's question — \`x shot --island ${feature.kebab}-form\`. What a
     // test can say is that the island was handed this state's text, and none of the idle one's.
-    expect(mounted().find('input[aria-label="${longLabelOf(shape)}"]')).not.toBeNull();
-    expect(mounted().find('input[aria-label="${columnLabel(labelOf(shape))}"]')).toBeNull();
+    expect(labelled(mounted(), '${longLabelOf(shape)}')).not.toBeNull();
+    expect(labelled(mounted(), '${columnLabel(labelOf(shape))}')).toBeNull();
     expect(mounted().text('button')).toBe('Änderungen speichern');
     expect(mounted().documentElement.getAttribute('lang')).toBe('de');
   });

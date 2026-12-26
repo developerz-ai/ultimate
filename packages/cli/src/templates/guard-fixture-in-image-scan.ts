@@ -1,21 +1,23 @@
 // What the two image guards (`fixture-in-image`, `image-excluded-import`) both read, as source text
-// each guard file carries — a guard imports nothing of the framework but types, so a helper is
-// embedded: the dockerignore's one reader (`guard-dockerignore-rules.ts`, as its own text), the
-// runtime imports of a file, and the image's packages and paths.
+// each guard file carries, for a guard imports nothing of the framework but types: which ignore file
+// the image is built with (`guard-dockerfile-in-use.ts`), its one reader (`guard-dockerignore-rules.ts`),
+// a file's runtime imports, and the image's packages and paths.
 
 // why: a template is built synchronously, and Bun reads a file only asynchronously.
 import { readFileSync } from 'node:fs';
 import { TS_BLANK_SOURCE } from './guard-raw-motion-ts-scan';
 
-const DOCKERIGNORE_READER = readFileSync(
-  new URL('./guard-dockerignore-rules.ts', import.meta.url),
-  'utf8',
-);
+/** `path` is written whole: `changelog-check` finds the guards a helper changes by its name. */
+const textOf = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-export const IMAGE_SCAN_SOURCE = `${DOCKERIGNORE_READER}
+export const IMAGE_SCAN_SOURCE = `${textOf('./guard-dockerignore-rules.ts')}
+${textOf('./guard-dockerfile-in-use.ts')}
 ${TS_BLANK_SOURCE}
-/** The ignore file BuildKit reads for \`docker/Dockerfile\`: what it drops, the image never has. */
-export const DOCKERIGNORE = 'docker/Dockerfile.dockerignore';
+/** What a finding says of the ignore file: which one was read, and what is not certain about it. */
+export type IgnoreName = Pick<IgnoreFile, 'path' | 'doubt'>;
+
+/** The one \`x new\` writes, for a caller that names none. */
+const SCAFFOLDED_IGNORE: IgnoreName = { path: 'docker/Dockerfile.dockerignore', doubt: '' };
 
 export interface ScriptFile {
   /** App-root-relative POSIX path, so the finding names the file an author opens. */
@@ -216,6 +218,7 @@ export interface WorkspacePackage {
 export interface Image {
   readonly files: readonly ScriptFile[];
   readonly ignored: (path: string) => boolean;
+  readonly ignore: IgnoreName;
   /** Packages a devDependency somewhere and a dependency nowhere: \`--production\` skips them. */
   readonly devOnly: ReadonlySet<string>;
   readonly packages: readonly WorkspacePackage[];
@@ -223,9 +226,9 @@ export interface Image {
   readonly paths: Readonly<Record<string, readonly string[]>>;
 }
 
-/** The image, read through the run's one walk; \`undefined\` when the app builds none. */
+/** The image, read through the run's one walk; \`undefined\` when no ignore file shapes one. */
 export async function imageOf(sources: GuardSources): Promise<Image | undefined> {
-  const [ignore] = await sources.files(DOCKERIGNORE);
+  const ignore = await ignoreFileInUse(sources);
   if (ignore === undefined) return undefined;
   const files: ScriptFile[] = [];
   // ONE glob per root: a brace alternative holding a \`/\` matches nothing on Bun 1.4.
@@ -273,6 +276,7 @@ export async function imageOf(sources: GuardSources): Promise<Image | undefined>
   return {
     files,
     ignored: ignoredBy(ignore.text),
+    ignore,
     devOnly: new Set([...dev].filter((name) => !prod.has(name))),
     packages,
     paths,

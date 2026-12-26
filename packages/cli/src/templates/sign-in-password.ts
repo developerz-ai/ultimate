@@ -15,6 +15,7 @@ import {
   signInPageSource,
   signInPageTest,
 } from './sign-in-pages';
+import { signInSeedFiles } from './sign-in-seed';
 import { AUTH_DIR, sharedSignInFiles } from './sign-in-shared';
 
 /** The master key seals the second-factor challenge between the two legs. */
@@ -173,6 +174,7 @@ export function passwordSignInFiles(options: SignInTemplateOptions): readonly Ge
       path: `${AUTH_DIR}/sign-in/second-factor/page.test.ts`,
       contents: signInPageTest(module, 'app.auth.secondFactor', POSTS_AT('confirmSession'), false),
     },
+    ...signInSeedFiles(),
     ...options.locales.map((locale) => ({
       path: catalogPath(locale),
       contents: catalogJson(CATALOG),

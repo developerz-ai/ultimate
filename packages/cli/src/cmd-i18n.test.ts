@@ -6,135 +6,23 @@
 // names this command and not the router — `ParsedArgs` still comes from the real `parseArgs`.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-// why: `node:` and not Bun: Bun has no API for a temporary directory (`mkdtempSync` + `tmpdir`) and
-// none for a recursive delete (`rmSync`). `node:path` comes with them — `Bun.write` takes the
-// joined path, but only `node:path` can build one.
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
-// why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
-import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
-import type { Catalog } from '@ultimat3/i18n';
-import { loadCatalog, registerCatalog, resetCatalogs } from '@ultimat3/i18n';
-import { REQUIRED_BUN } from './app-root';
+import { clearAdminMounts, defineAdmin } from '@ultimat3/admin';
+import { database, entity, memoryDriver, text, uuid } from '@ultimat3/entity';
+import { clearRoutes } from '@ultimat3/render';
 import { I18N_SUBCOMMANDS, i18nCommand } from './cmd-i18n';
-import type { CommandContext } from './command';
+import {
+  contextFor,
+  dropSeededApp,
+  readCatalog,
+  registerSeededCatalogs,
+  rejectedBy,
+  seedApp,
+} from './cmd-i18n-fixture';
 import { msg } from './messages';
-import { parseArgs } from './parse';
-import type { ThrownShape } from './thrown-by-fixture';
 
-let root = '';
-
-/**
- * A real app root: `app.config.ts` marker, one source file using two keys, and two catalogs — `en`
- * complete (plus one key nothing uses), `es` missing `farewell` and carrying a `greeting` whose
- * value differs from `en`'s, so `sync` has both a gap to close and a value it must not touch.
- * Both catalogs nest a `nav` branch, `es` with only one of its two leaves: a catalog whose leaves
- * were all top-level would pass every assertion below even if the merge went shallow.
- */
-async function seedApp(options: { readonly linked?: boolean } = {}): Promise<string> {
-  root = mkdtempSync(join(tmpdir(), 'x-i18n-cmd-'));
-  await Bun.write(join(root, 'app.config.ts'), "export const config = { name: 'fixture' };\n");
-  // The one dependency the app's i18n module imports, linked to this checkout's own copy (one
-  // realpath, so one registry): without it the module cannot load, and `add`/`sync` answer with
-  // that load finding — which is a failure, and is the subject of exactly one test below.
-  if (options.linked !== false) {
-    mkdirSync(join(root, 'node_modules/@ultimat3'), { recursive: true });
-    symlinkSync(join(import.meta.dir, '../../i18n'), join(root, 'node_modules/@ultimat3/i18n'));
-  }
-  await Bun.write(join(root, 'app/page.ts'), "t('greeting'); t('farewell');\n");
-  await Bun.write(
-    join(root, 'packages/i18n/catalogs/en.json'),
-    `${JSON.stringify(
-      {
-        greeting: 'Hello',
-        farewell: 'Bye',
-        extra: 'Unused key',
-        nav: { home: 'Home', about: 'About' },
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  await Bun.write(
-    join(root, 'packages/i18n/catalogs/es.json'),
-    `${JSON.stringify({ greeting: 'Hola distinta', nav: { home: 'Inicio' } }, null, 2)}\n`,
-  );
-  await Bun.write(
-    join(root, 'packages/i18n/src/index.ts'),
-    [
-      "import { defineCatalogs } from '@ultimat3/i18n';",
-      // The import lines matter: `i18nIndex` writes them, and they are what says a locale is
-      // REGISTERED as opposed to merely present on disk — `X_CATALOG_UNREGISTERED` branches on it
-      // to tell "the call is in a module nothing imports" from "this locale is not in the map".
-      // A stub without them is a shape no app `x new` produced has ever had.
-      "import en from '../catalogs/en.json';",
-      "import es from '../catalogs/es.json';",
-      "export const catalogs = defineCatalogs({ default: 'en', locales: { en, es } });",
-      '',
-    ].join('\n'),
-  );
-  return root;
-}
-
-/**
- * The half of a real boot a temp directory cannot perform: `packages/i18n/src/index.ts` there
- * cannot resolve `@ultimat3/i18n`, so nothing registers. Every test whose subject is the FILE
- * audit calls this first — without it the app is the one issue #249 reported, and the registration
- * finding is the correct answer rather than the one those tests are asking about.
- */
-async function registerSeededCatalogs(appRoot: string): Promise<void> {
-  for (const locale of ['en', 'es']) {
-    registerCatalog(
-      locale,
-      await readCatalog(join(appRoot, `packages/i18n/catalogs/${locale}.json`)),
-    );
-  }
-}
-
-function contextFor(appRoot: string, args: readonly string[]): CommandContext {
-  return {
-    args: parseArgs(['i18n', ...args], [i18nCommand.spec]),
-    cwd: appRoot,
-    runner: () =>
-      Promise.resolve({
-        command: ['true'],
-        code: 0,
-        ok: true,
-        stdout: '',
-        stderr: '',
-        durationMs: 0,
-      }),
-    env: {},
-    bunVersion: REQUIRED_BUN,
-  };
-}
-
-/**
- * The catalog as the framework reads it: `loadCatalog` validates the nested file and flattens it to
- * dot keys, so a malformed value fails here instead of being laundered by a type assertion — and
- * `nav.about` below is the key an assertion can name.
- */
-async function readCatalog(path: string): Promise<Catalog> {
-  const parsed: unknown = await Bun.file(path).json();
-  return loadCatalog(parsed);
-}
-
-/** `run()` rejects, it never returns an `ok: false` result for a bad flag or a conflict. */
-async function rejectedBy(call: () => Promise<unknown>): Promise<ThrownShape> {
-  try {
-    await call();
-  } catch (error) {
-    return error as ThrownShape;
-  }
-  return expect.unreachable('expected a rejection');
-}
-
-afterEach(() => {
-  if (root !== '') rmSync(root, { recursive: true, force: true });
-  root = '';
-  resetCatalogs();
-});
+afterEach(dropSeededApp);
 
 describe('unit · x i18n spec', () => {
   test('names all four subcommands, check first, and requires an app', () => {
@@ -202,6 +90,48 @@ describe('unit · x i18n check', () => {
     expect(result.lines?.some((line) => line.includes('extra'))).toBe(true);
     // The column that says the catalogs reached the RUNNING app, not just the disk.
     expect(result.lines?.some((line) => line.includes('registered'))).toBe(true);
+  });
+
+  // "never used" reads as "safe to delete", and a deleted one is a ⟦key⟧ in the admin's own header.
+  test('a key the admin or a framework component draws is not listed as never used', async () => {
+    const appRoot = await seedApp();
+    const memos = entity('cmd_i18n_memos', {
+      columns: { id: uuid().primaryKey(), body: text({ max: 80 }) },
+    });
+    defineAdmin({
+      basePath: '/i18n-admin',
+      entities: [memos],
+      db: database({ memos }, { driver: memoryDriver() }),
+    });
+    try {
+      for (const [locale, words] of [
+        ['en', { ...COMPLETE_ES, greeting: 'Hello' }],
+        ['es', COMPLETE_ES],
+      ] as const) {
+        const admin = { cmd_i18n_memos: { title: 'Memos', field: { body: 'Body' } } };
+        await Bun.write(
+          join(appRoot, `packages/i18n/catalogs/${locale}.json`),
+          JSON.stringify({ ...words, admin, ui: { copy: 'Copy it' } }),
+        );
+      }
+      await registerSeededCatalogs(appRoot);
+      const result = await i18nCommand.run(contextFor(appRoot, ['check']));
+      const data = result.data as {
+        readonly locales: readonly {
+          readonly locale: string;
+          readonly unused: readonly string[];
+        }[];
+      };
+      // `extra` and the nav, which nothing reads, are still named; the framework's three are not.
+      expect(data.locales.map((one) => one.unused)).toEqual([
+        ['extra', 'nav.about', 'nav.home'],
+        ['extra', 'nav.about', 'nav.home'],
+      ]);
+      expect(result.lines?.join('\n')).not.toMatch(/admin\.cmd_i18n_memos|ui\.copy/);
+    } finally {
+      clearAdminMounts();
+      clearRoutes();
+    }
   });
 
   test('a complete catalog that no module registered fails, where both guards were green', async () => {
@@ -398,103 +328,5 @@ describe('unit · x i18n sync', () => {
     const thrown = await rejectedBy(() => i18nCommand.run(contextFor(appRoot, ['sync', 'de'])));
     expect(thrown).toBeUltimateError('X_CLI_BAD_FLAG');
     expect(thrown.fix).toBe('x i18n add de');
-  });
-});
-
-describe('unit · x i18n add', () => {
-  test('seeds a new locale from the resolved default, sorted, every copied value marked', async () => {
-    const appRoot = await seedApp();
-    const result = await i18nCommand.run(contextFor(appRoot, ['add', 'fr']));
-
-    expect(result.ok).toBe(true);
-    expect(result.summary).toBe(msg('cli.i18n.added', { locale: 'fr', keys: 5, from: 'en' }));
-    expect(result.data).toEqual({
-      locale: 'fr',
-      from: 'en',
-      keys: 5,
-      path: 'packages/i18n/catalogs/fr.json',
-      // The second half of adding a locale: the index names it, so `x verify --only i18n` is
-      // green immediately instead of red with a fix naming an edit already made (#F4).
-      registered: true,
-    });
-
-    // Written nested, sorted, with the `nav` branch rebuilt from its two dot keys.
-    const written = await Bun.file(join(appRoot, 'packages/i18n/catalogs/fr.json')).text();
-    expect(written).toBe(
-      `${JSON.stringify(
-        {
-          extra: '⟦Unused key⟧',
-          farewell: '⟦Bye⟧',
-          greeting: '⟦Hello⟧',
-          nav: { about: '⟦About⟧', home: '⟦Home⟧' },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-  });
-
-  test('refuses an existing catalog with X_GENERATE_CONFLICT rather than overwriting it', async () => {
-    const appRoot = await seedApp();
-    const thrown = await rejectedBy(() => i18nCommand.run(contextFor(appRoot, ['add', 'es'])));
-    expect(thrown).toBeUltimateError('X_GENERATE_CONFLICT');
-    expect(thrown.fix).toBe('x i18n sync es');
-
-    const untouched = await readCatalog(join(appRoot, 'packages/i18n/catalogs/es.json'));
-    expect(untouched['greeting']).toBe('Hola distinta');
-  });
-
-  test('an app with no catalogs directory yet gets one — open() creates no parent', async () => {
-    const appRoot = await seedApp();
-    rmSync(join(appRoot, 'packages/i18n/catalogs'), { recursive: true, force: true });
-    // An app with no catalogs has an index importing none: the seeded one names `en.json` and
-    // `es.json`, and an index importing files that are not there is a load failure of its own.
-    rmSync(join(appRoot, 'packages/i18n/src/index.ts'));
-    // And one module for the scan to import, or the app reads as `X_APP_EMPTY`.
-    await Bun.write(join(appRoot, 'apps/web/shared/app-name.ts'), "export const NAME = 'i18n';\n");
-
-    const result = await i18nCommand.run(contextFor(appRoot, ['add', 'fr']));
-
-    // Nothing on disk to seed from, so the catalog is empty and `from` degrades to the locale
-    // itself — the file still has to exist, directory and all.
-    expect(result.ok).toBe(true);
-    expect(result.summary).toBe(msg('cli.i18n.added', { locale: 'fr', keys: 0, from: 'fr' }));
-    expect(await Bun.file(join(appRoot, 'packages/i18n/catalogs/fr.json')).text()).toBe('{}\n');
-  });
-
-  test('an i18n module that will not import fails add and sync, the file written all the same', async () => {
-    const appRoot = await seedApp({ linked: false });
-    const added = await i18nCommand.run(contextFor(appRoot, ['add', 'fr']));
-
-    // `@ultimat3/i18n` does not resolve here, so the app's own `defineCatalogs({ default: 'en' })`
-    // never runs and `from` is the framework's `en` standing in for it. The catalog is on disk,
-    // and the run is still red: a green exit over a finding is a gate nobody can read.
-    expect(added.ok).toBe(false);
-    expect(added.findings?.map((finding) => finding.at)).toContain('packages/i18n/src/index.ts');
-    expect(await Bun.file(join(appRoot, 'packages/i18n/catalogs/fr.json')).exists()).toBe(true);
-
-    const synced = await i18nCommand.run(contextFor(appRoot, ['sync', 'es']));
-    expect(synced.ok).toBe(false);
-    expect(synced.findings?.map((finding) => finding.at)).toContain('packages/i18n/src/index.ts');
-  });
-
-  // Same code as a bad flag, so the cause is what separates them: `--locale on "x i18n"` is what
-  // a MALFORMED locale reports (the test below), and it is exactly wrong for one that is absent —
-  // there is no `--locale` flag to supply.
-  test('a locale with no positional is refused before touching disk, naming the positional', async () => {
-    const appRoot = await seedApp();
-    const thrown = await rejectedBy(() => i18nCommand.run(contextFor(appRoot, ['add'])));
-    expect(thrown).toBeUltimateError('X_CLI_BAD_FLAG');
-    expect(thrown.cause).toBe('"x i18n add" needs a <locale> positional and got none');
-    expect(thrown.fix).toBe('x i18n add es');
-  });
-
-  test('a malformed BCP-47 locale is refused, and the fix names this command', async () => {
-    const appRoot = await seedApp();
-    const thrown = await rejectedBy(() => i18nCommand.run(contextFor(appRoot, ['add', '1234'])));
-    expect(thrown).toBeUltimateError('X_CLI_BAD_FLAG');
-    expect(thrown.fix).toBe('x i18n add es');
-    // The shared validator is `x g --locales`'s; the cause has to name what this caller typed.
-    expect(thrown.cause).toContain('--locale on "x i18n"');
   });
 });
