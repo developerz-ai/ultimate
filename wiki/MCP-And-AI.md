@@ -233,11 +233,18 @@ that is not named like one (a `note`) is echoed back to the caller who sent it, 
 `params` already are. A tool that declares `live` or `confirmed_by_user` in its own input has that
 nested field set to `true` in the echo, because the dispatcher reads the nested one first.
 `delete_resource` is the stricter door (`As of 2026-11`): a `write` action sent to it is previewed
-and confirmed the same way, and `write_resource` is never widened. `split: { fields, stricter, miss }`
+and confirmed the same way, and `write_resource` is never widened. `split: { fields, stricter, previewing, miss }`
 adds the app's own string fields to the dispatcher envelopes (a `reason`: validated there, handed
 to a tool as `door.fields`, never in the action input) and a hook that sends one call to
 `delete_resource` by its arguments — `X_MCP_WRONG_TOOL` naming it on the other two, and the one
-way a read runs there. `split.miss` (`As of 2026-12`) is asked when `{ resource, action }` locates
+way a read runs there. `split.previewing` (`As of 2026-12`) is asked with the same call before the
+framework answers in the tool's place, by its preview or by the confirmation prompt of an unconfirmed
+`live: true` call: a throw is the answer, rendered and audited as the same throw from the tool, so no
+user is asked to approve a call that never runs; returning changes nothing, byte for byte. Throw what
+the tool throws, from one function both call: a confirmed call is decided by the tool alone. It is
+asked only once the policy's actor half has admitted the caller, and never for an action that declares
+`live`: that one refuses in its own preview, so its unconfirmed `live: true` call gets the confirmation
+prompt first. `split.miss` (`As of 2026-12`) is asked when `{ resource, action }` locates
 nothing this caller can see, after the tenant step, with `McpSplitMiss` `{ caller, tool, resource,
 action, params }`: returning keeps the hidden not-found byte for byte, a throw is the answer,
 rendered and audited as a thrown refusal (its `callerFix` under `errorAudience: 'caller'`). It decides only from what the caller may already see plus
@@ -309,8 +316,14 @@ server's own business** (`As of 2026-10`): for the caller audience, a thrown 5xx
 `hasPublicCause` does not list (`X_DB_STATEMENT_FAILED` carries the Postgres message and the
 statement) renders a fixed sentence as its `cause` and `x errors explain <code> --json` (or its
 `callerFix`) as its `fix` — in a tool result and in a `resources/read` error's `data` alike, the
-verdict a production problem document gives. The developer audience keeps both. An app's own error takes the
-same two fields, plus `docs` — declared once with `defineError`:
+verdict a production problem document gives. The developer audience keeps both.
+
+**A route that asks the server in its own process** (`server.handle(body, caller)`, `As of 2026-12`) raises
+what `toolErrorOf(answer)` gives, never an error made from the answer: the monitor then counts one failure,
+with the tool's stack. For the caller audience it is a copy that says no more than the answer did, and it is
+`undefined` when no tool threw or the answer came from another process.
+
+An app's own error takes the same two fields, plus `docs` — declared once with `defineError`:
 
 ```ts
 import { defineError } from '@ultimat3/core/page';

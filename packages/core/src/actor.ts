@@ -143,6 +143,53 @@ export interface ActorInit {
 
 const NO_FACTS: ActorFactMap = Object.freeze({});
 
+/** Every fact map with a withheld fact in it: these cross to a new actor unread, never by a spread. */
+const WITHHELD = new WeakSet<object>();
+
+/**
+ * Facts an actor HAS and this process was not handed: a queue carries their names, never their
+ * values. Reading one calls `onRead`, through `actorFact()` and `actor.facts` alike, and `onRead`
+ * throws to refuse it, so a rule never takes "not carried" for "not set". Building an actor from the
+ * map, and `withFacts` on that actor, read nothing; a fact resolved again there replaces this one.
+ */
+export function withheldFacts(
+  names: readonly string[],
+  onRead: (fact: string) => undefined,
+): ActorFactMap {
+  // Enumerable, so a copy of the map is refused too: one that lost the fact would say "not set".
+  const facts = Object.fromEntries(
+    names.map((name) => [name, { get: () => onRead(name), enumerable: true }]),
+  );
+  return withheld(Object.defineProperties({}, facts));
+}
+
+const withheld = (facts: object): ActorFactMap => {
+  WITHHELD.add(facts);
+  return Object.freeze(facts);
+};
+
+/** Whether reading this fact is refused. Never on the barrel: a rule reads the fact, and is told. */
+export const isWithheldFact = (facts: ActorFactMap, name: string): boolean =>
+  WITHHELD.has(facts) && Object.getOwnPropertyDescriptor(facts, name)?.get !== undefined;
+
+/** The names of the facts that are set, a withheld one included. Reads no withheld fact. */
+export function factNames(
+  actor: { readonly facts?: ActorFactMap | undefined } | null | undefined,
+): readonly string[] {
+  return Object.entries(Object.getOwnPropertyDescriptors(actor?.facts ?? NO_FACTS))
+    .filter(([, own]) => own.get !== undefined || own.value !== undefined)
+    .map(([name]) => name);
+}
+
+/** One frozen map out of two, a later fact winning. */
+function joinFacts(base: ActorFactMap = NO_FACTS, later: ActorFactMap = NO_FACTS): ActorFactMap {
+  const crosses = (facts: ActorFactMap): boolean => WITHHELD.has(facts);
+  if (!crosses(base) && !crosses(later)) return Object.freeze({ ...base, ...later });
+  const own = (facts: ActorFactMap) =>
+    Object.getOwnPropertyDescriptors(crosses(facts) ? facts : { ...facts });
+  return withheld(Object.defineProperties({}, { ...own(base), ...own(later) }));
+}
+
 const ANONYMOUS: Actor = Object.freeze({
   kind: 'anonymous',
   id: 'anonymous',
@@ -163,7 +210,7 @@ function build(kind: ActorKind, init: ActorInit): Actor {
     // authz. Handing back the caller's array would let whoever still holds it `push` a grant into
     // a decision already made about a frozen actor.
     permissions: Object.freeze([...(init.permissions ?? [])]),
-    facts: Object.freeze({ ...init.facts }),
+    facts: joinFacts(init.facts),
     onBehalfOf: init.onBehalfOf === undefined ? undefined : Object.freeze({ ...init.onBehalfOf }),
     // Absent keys, not `undefined` ones: an actor is compared and serialised in tests and logs.
     ...(init.locale === undefined ? {} : { locale: init.locale }),
@@ -232,7 +279,7 @@ export function grantCovers(grant: string, wanted: string): boolean {
  * be edited under it; later facts win over earlier ones for the same key.
  */
 export function withFacts(actor: Actor, facts: ActorFactMap): Actor {
-  return Object.freeze({ ...actor, facts: Object.freeze({ ...actor.facts, ...facts }) });
+  return Object.freeze({ ...actor, facts: joinFacts(actor.facts, facts) });
 }
 
 /**

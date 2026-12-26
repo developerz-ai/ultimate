@@ -275,10 +275,10 @@ export function adminMcp(opts: AdminMcpOptions): AppMcp {
       //
       // Whatever `kind` the resolver set, the caller here IS an agent: this is the agent surface.
       //
-      // `orgId`, `scopes` and `onBehalfOf` are carried because this is the FIRST of the two hops
-      // between the app's resolver and an authz decision (`callerActor` is the second): dropped
-      // here, they are gone before any tool, catalog filter or child context can see them, and
-      // nothing downstream can put them back. `tokenScopes` is the token's, never `scopes`.
+      // `orgId`, `scopes`, `onBehalfOf` and `facts` are carried because this is the FIRST of the
+      // two hops between the app's resolver and an authz decision (`callerActor` is the second):
+      // dropped here, they are gone before any tool, catalog filter or child context can see them,
+      // and nothing downstream can put them back. `tokenScopes` is the token's, never `scopes`.
       return actor === null
         ? null
         : {
@@ -289,6 +289,7 @@ export function adminMcp(opts: AdminMcpOptions): AppMcp {
               scopes: actor.scopes ?? [],
               orgId: actor.orgId,
               onBehalfOf: actor.onBehalfOf,
+              facts: actor.facts,
             }),
             scopes: adminTokenScopes(actor.tokenScopes),
           };
