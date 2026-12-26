@@ -141,10 +141,10 @@ describe('unit · frozen-clock-limit · what is right', () => {
       "setFrozenClock('2026-01-02T00:00:00Z');",
       'await withFrozenClock(LATER, body);',
       'beforeEach(() => installDeterminism({ now: LATER }));',
-      'step(advanceClock);',
       "fixtureTest('a', ({ clock }) => { clock.advance('3d'); });",
       "clock.set('2026-01-02T00:00:00Z');",
       'jest.useFakeTimers();',
+      'jest.advanceTimersByTime(10);',
       'setSystemTime(LATER);',
       "spyOn(Date, 'now').mockReturnValue(5);",
       'Date.now = () => 5;',
@@ -153,6 +153,16 @@ describe('unit · frozen-clock-limit · what is right', () => {
       expect(found(`${limit}\n${move}`), move).toEqual([]);
       // Named in a comment alone, it moves nothing.
       expect(found(`${limit} // ${move}`), move).toEqual(LIMIT);
+    }
+    // An import is no call, and a name that only opens as one moves nothing either.
+    for (const other of [
+      "import { advanceClock } from '@ultimat3/testing';",
+      'await pager.advancePage();',
+      'advance(10);',
+      'cursor.advance(10);',
+      'clock.settle();',
+    ]) {
+      expect(found(`${other}\n${limit}`), other).toEqual(LIMIT);
     }
   });
 

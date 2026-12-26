@@ -57,46 +57,26 @@ const ZONED_ARGS = "(currentLocale(), { timeZone: 'UTC' })";
 const WITH_IMPORT =
   "with import { currentLocale } from '@ultimat3/i18n' (in an island: the locale its page passes it) — then: x verify --only boundaries";
 
-const THEN = 'Then: x verify --only boundaries';
-
-/** The options a call passes, on one line: what follows the first comma of its own, or \`''\`. */
-const optionsOf = (args: string): string => {
-  let depth = 0;
-  let at = 0;
-  for (const char of args) {
-    at += char.length;
-    if ('([{'.includes(char)) depth += 1;
-    else if (')]}'.includes(char)) depth -= 1;
-    else if (char === ',' && depth === 0) break;
-  }
-  return args.slice(at).trim().replace(/,$/, '').replaceAll(/\\s+/g, ' ');
-};
-
-/** The options with a zone among them, for a call whose options are no literal to add one to. */
-const zonedOptions = (options: string): string => {
-  if (options === 'undefined') return "{ timeZone: 'UTC' }";
-  return \`{ ...\${/^[\\w$.]+$/.test(options) ? options : \`(\${options})\`}, timeZone: 'UTC' }\`;
-};
+/** Arguments read at a glance: a locale by name or by tag, and after it maybe one flat literal. */
+const PLAIN = /^\\s*(?:[\\w$.]+|(['"])[\\w-]*\\1)\\s*(?:,\\s*(\\{[^{}]*\\}\\s*,?\\s*)?)?$/;
 
 /**
  * The zone, added to what the call already passes: a call written over it would lose a locale the
- * reader chose, or a 24-hour clock. \`undefined\` for a call that passes nothing.
+ * reader chose, or a 24-hour clock. Any other expression is its reader's, so words say what to do.
  */
-const zoneFor = (args: string, called: string, path: string): string | undefined => {
-  if (args.trim() === '') return undefined;
-  const options = optionsOf(args);
-  const passed = \`\${called} is passed in \${path}\`;
+const zoneFor = (args: string, called: string, path: string): string => {
+  const plain = PLAIN.exec(args);
   const code =
-    options === ''
-      ? \`{ timeZone: 'UTC' }   // after the locale \${passed}\`
-      : options.startsWith('{')
-        ? \`timeZone: 'UTC',   // into the options \${passed}\`
-        : \`\${zonedOptions(options)}   // in place of the options \${passed}\`;
+    plain === null
+      ? \`add timeZone: 'UTC' to the options \${called} is given in \${path}, its second argument\`
+      : plain[2] === undefined
+        ? \`{ timeZone: 'UTC' }   // after the locale \${called} is passed in \${path}\`
+        : \`timeZone: 'UTC',   // into the options \${called} is passed in \${path}\`;
   const number =
     called === 'toLocaleString'
       ? '. A NUMBER has no zone: new Intl.NumberFormat(…).format(n), with the arguments it has'
       : '';
-  return \`\${code}, or the IANA zone it is meant in\${number}. \${THEN}\`;
+  return \`\${code}, or the IANA zone it is meant in\${number}. Then: x verify --only boundaries\`;
 };
 
 export interface SourceFile {
@@ -160,12 +140,13 @@ export function unzonedDates(files: readonly SourceFile[]): readonly Finding[] {
         code: CODE,
         cause: \`\${file.path}:\${line} calls \${match[0].trim()}) with no timeZone — it formats in whatever zone the process happens to run in, so one row reads as two different days across two containers\`,
         fix:
-          zoneFor(args, called, file.path) ??
-          (zoned !== undefined
-            ? \`\${called}() has no zone option — in \${file.path} call \${zoned}\${ZONED_ARGS} instead, \${WITH_IMPORT}\`
-            : bare
-              ? \`in \${file.path}: a Date → pass an explicit IANA zone, toLocaleString\${ZONED_ARGS}; a NUMBER → new Intl.NumberFormat(currentLocale()).format(…) around it instead, \${WITH_IMPORT}\`
-              : \`pass an explicit IANA zone in \${file.path}: \${called}\${ZONED_ARGS}, \${WITH_IMPORT}\`),
+          args.trim() !== ''
+            ? zoneFor(args, called, file.path)
+            : zoned !== undefined
+              ? \`\${called}() has no zone option — in \${file.path} call \${zoned}\${ZONED_ARGS} instead, \${WITH_IMPORT}\`
+              : bare
+                ? \`in \${file.path}: a Date → pass an explicit IANA zone, toLocaleString\${ZONED_ARGS}; a NUMBER → new Intl.NumberFormat(currentLocale()).format(…) around it instead, \${WITH_IMPORT}\`
+                : \`pass an explicit IANA zone in \${file.path}: \${called}\${ZONED_ARGS}, \${WITH_IMPORT}\`,
         at: \`\${file.path}:\${line}\`,
       });
     }

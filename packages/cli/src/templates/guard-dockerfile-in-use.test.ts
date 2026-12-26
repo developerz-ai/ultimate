@@ -333,6 +333,23 @@ describe('unit · the Dockerfile in use · what names one', () => {
         'deploy/Dockerfile',
       ]);
     }
+    // Wherever its flags stand, the context is the word that is none, and the last one of several.
+    for (const words of [
+      'deploy --pull',
+      'deploy -t web',
+      'deploy --tag web --pull -q',
+      '--build-arg MODE=. deploy',
+      '--build-arg "TITLE=a b" deploy',
+      `deploy -t web:${LATER}`,
+      `-t ${LATER} deploy --push 2>&1`,
+    ]) {
+      expect(elsewhere(`docker build -f deploy/Dockerfile ${words}`), words).toEqual([
+        'deploy/Dockerfile',
+      ]);
+    }
+    expect(elsewhere('docker build deploy --file="$PWD/deploy/web.Dockerfile"')).toEqual([
+      'deploy/web.Dockerfile',
+    ]);
     for (const flag of ['-t', '--tag', '--target', '--platform'])
       expect(elsewhere(`docker build -f deploy/Dockerfile ${flag} deploy`), flag).toEqual([]);
     expect(elsewhere('docker build deploy')).toEqual(['deploy/Dockerfile']);

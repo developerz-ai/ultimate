@@ -43,8 +43,6 @@ const BUILDS = [
 /** The keys `file:`, `dockerfile:`, `dockerfilePath =` and `DOCKERFILE:`, whatever file they are in. */
 const KEY =
   /(?<![\w-])(\w*file(?:_?path)?)["']?\s*[:=]\s*["'`]?((?:\$\{\{[^}\n]{0,200}\}\}|[^\s"'`,\\])+)/gi;
-/** `-f x` and `--file=x`, read inside an image build alone: `test -f docker/Dockerfile` is none. */
-const FILE_FLAG = /\s(?:-f|--file)[\s=]+\\?["'`]?((?:\$\{\{[^}\n]{0,200}\}\}|[^\s"'`,\\])+)/;
 /** What stands before a path from the app's root: `./`, `../`, `$PWD/`, `${{ github.workspace }}/`. */
 const ROOTED = /^(?:(?:\$\{\{ ?github\.workspace ?\}\}|\$\{\w+\}|\$\w+|\$\(pwd\)|\.{1,2})?\/)+/;
 /** A path with nothing left to fill in: `$FILE`, the `-` of a stdin and a URL are none. */
@@ -55,9 +53,9 @@ const PLAIN = /^[\w.][\w.@+-]*(?:\/[\w.@+-]+)*$/;
  */
 const IMAGE_BUILD =
   /\b(?:docker|podman|nerdctl|depot|buildah)\s+(?:(?:buildx|image)\s+)?(?:--?[\w-]+(?:[= ][^\s;&|-]\S*)?\s+){0,4}(?:build|bud)\b((?:\$\{\{[^}\n]{0,200}\}\}|(?!"\s*[,}\]])[^\n;&|<>])*)/g;
-/** The flags of a build that take no value, so the word after one may be the context. */
-const SWITCH =
-  /^(?:-q|-D|--(?:check|compress|debug|force-rm|load|no-cache|pull|push|quiet|rm|squash))$/;
+/** One flag of a build with the value it takes; a switch takes none, and leaves the next word be. */
+const FLAG =
+  /\s(?:(?:-[qD]|--(?:check|compress|debug|force-rm|load|no-cache|pull|push|quiet|rm|squash))(?=\s|$)|(-[\w-]+)(?:=|\s+)(\S+))/g;
 const X_BUILD = /\bx\s+build\b[^\n]*--target[ =]docker\b/;
 
 /** What a build says of a path, from the app's root: `''` is the root, `undefined` one it fills in. */
@@ -79,19 +77,20 @@ function pathUnder(base: string | undefined, path: unknown): string | undefined 
   return parts.join('/');
 }
 
-/** The folder a command takes for its context; `''` for the app's root, and where it says none. */
-function contextOf(args: string): string {
-  // The digit is what is left of a `2>&1`.
+const unquoted = (word: string): string => word.replaceAll(/^["'`\\]+|["'`\\)]+$/g, '');
+
+/** What a command names: its `-f`, and the last word that is no flag's, `''` where it is the root. */
+function commandOf(args: string): { readonly context: string; readonly file: string | undefined } {
+  let file: string | undefined;
+  // An expression with spaces in it is one word; the digit is what is left of a `2>&1`.
   const words = args
+    .replaceAll(/\$\{\{[^}\n]{0,200}\}\}/g, (one) => one.replaceAll(' ', ''))
     .replace(/\s\d$/, '')
-    .split(/\s+/)
-    .map((word) => word.replaceAll(/^["'`\\]+|["'`\\)]+$/g, ''))
-    .filter((word) => word !== '');
-  if (words.some((word) => pathFrom(word) === '')) return '';
-  // After a flag it may be that flag's value: `docker build "$DIR" -t app` says nothing here.
-  const before = words.at(-2) ?? '';
-  const value = /^--?[\w-]+$/.test(before) && !SWITCH.test(before);
-  return value ? '' : (pathFrom(words.at(-1)) ?? '');
+    .replaceAll(FLAG, (_, flag: string | undefined, value: string) => {
+      if (flag === '-f' || flag === '--file') file = unquoted(value);
+      return ' ';
+    });
+  return { context: pathFrom(unquoted(words.trim().split(/\s+/).at(-1) ?? '')) ?? '', file };
 }
 
 const mapOf = (node: unknown): Readonly<Record<string, unknown>> | undefined =>
@@ -136,7 +135,8 @@ export function builtDockerfiles(builds: readonly TextFile[]): Built {
     const text = written.replaceAll(/(?:^|\s)#[^\n]*/g, '\n').replaceAll(/\\\r?\n/g, ' ');
     for (const [, key = '', value] of text.matchAll(KEY)) keyed(key, value, '');
     for (const [, args = ''] of text.matchAll(IMAGE_BUILD)) {
-      built(contextOf(args), FILE_FLAG.exec(args)?.[1]);
+      const { context, file } = commandOf(args);
+      built(context, file);
     }
     if (X_BUILD.test(text)) named.add(SCAFFOLDED);
   };
@@ -157,12 +157,10 @@ export function builtDockerfiles(builds: readonly TextFile[]): Built {
     // Every map and text once: an alias may lead back to the map it stands in.
     const nodes = new Set<unknown>(services === undefined ? [tree] : []);
     for (const node of nodes) {
-      const map = mapOf(node);
       if (typeof node === 'string') readText(node);
-      else if (map !== undefined) readMap(map);
-      if (typeof node === 'object' && node !== null) {
-        for (const child of Object.values(node)) nodes.add(child);
-      }
+      if (typeof node !== 'object' || node === null) continue;
+      readMap({ ...node });
+      for (const child of Object.values(node)) nodes.add(child);
     }
     // A compose file: a context from the file's own folder, a Dockerfile from that context.
     const folder = file.path.split('/').slice(0, -1).join('/');
@@ -189,17 +187,19 @@ export async function ignoreFileInUse(walk: Walk): Promise<IgnoreFile | undefine
   const read = async (globs: readonly string[]): Promise<readonly TextFile[]> =>
     (await Promise.all(globs.map((glob) => walk.files(glob)))).flat();
   const { named, elsewhere } = builtDockerfiles(await read(BUILDS));
+  /** What a build says of a Dockerfile: the app's, or another folder's. Its name says it otherwise. */
+  const said = new Map(elsewhere.map((path) => [path, false]));
+  for (const path of named) said.set(path, true);
   const files = new Map<string, string>();
   const beside = named.flatMap((path) => [path, `${path}${IGNORE_SUFFIX}`]);
   for (const file of await read([ROOT_IGNORE, ...DOCKERFILES, ...beside])) {
     files.set(file.path, file.text);
   }
-  const held = new Set<string>();
-  for (const path of files.keys()) {
-    const dockerfile = path.endsWith(IGNORE_SUFFIX) ? path.slice(0, -IGNORE_SUFFIX.length) : path;
-    const known = named.includes(dockerfile) || DOCKERFILE.test(dockerfile);
-    if (known && !elsewhere.includes(dockerfile)) held.add(dockerfile);
-  }
+  const held = new Set(
+    [...files.keys()]
+      .map((path) => (path.endsWith(IGNORE_SUFFIX) ? path.slice(0, -IGNORE_SUFFIX.length) : path))
+      .filter((path) => said.get(path) ?? DOCKERFILE.test(path)),
+  );
   const built = named.filter((path) => held.has(path));
   const ignoreOf = (path: string): string | undefined =>
     [`${path}${IGNORE_SUFFIX}`, ROOT_IGNORE].find((ignore) => files.has(ignore));

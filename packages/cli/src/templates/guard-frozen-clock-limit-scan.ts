@@ -109,12 +109,9 @@ const MESSAGE = /(?:^|\.)(?:unreachable|fail)$|Error$/;
 const BROWSER = /\.evaluate\w*$/;
 /** Hands the wall clock back, for a scope or for good: a difference there is time that passed. */
 const REAL_CLOCK = /(?:^|\.)(?:realClock|restoreDeterminism)$/;
-/**
- * Moves the test's clock, or puts another in its place, called or handed on: a limit in such a file
- * may be on time the test itself let pass, and which one it is on is not in the text.
- */
+/** A call that moves the test's clock, or puts another there: what a limit is on is not in the text. */
 const MOVES_CLOCK =
-  /(?<![\w$])(?:advanceClock|(?:set|with)FrozenClock|installDeterminism|setSystemTime|useFakeTimers)(?![\w$])|\.\s*advance\w*\s*\(|(?<![\w$])clock\s*\??\.\s*set\s*\(|(?<![\w$])spyOn\s*\(\s*Date\b|(?<![\w$])Date\s*\.\s*now\s*=(?!=)/;
+  /(?<![\w$])(?:(?:advanceClock|advanceTimersByTime|clock\.advance|clock\.set|installDeterminism|setFrozenClock|setSystemTime|useFakeTimers|withFrozenClock)\s*\(|spyOn\(Date\b|Date\.now\s*=(?!=))/;
 /** The callee alone, between `using _real =` and its `(`: the block it stands in ends it. */
 const CALLEE = /^[\w$.\s]*$/;
 /** What declares a name for its block alone; any other `=` writes the one that is there. */

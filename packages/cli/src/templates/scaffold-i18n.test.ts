@@ -124,7 +124,8 @@ describe('unit · the generated app catalog index', () => {
   test('no scaffold writes a key none of its own files reads, in any locale it ships', () => {
     const variants = scaffoldVariants();
     for (const { name, files } of variants) {
-      const { en = [], ...rest } = unread(files);
+      // Not defaulted: a scaffold with no English catalog has no `en` here, and is red.
+      const { en, ...rest } = unread(files);
       expect({ name, en, rest }).toEqual({ name, en: [], rest: 'es' in rest ? { es: [] } : {} });
     }
     expect(variants.some(({ files }) => 'es' in unread(files))).toBe(true);

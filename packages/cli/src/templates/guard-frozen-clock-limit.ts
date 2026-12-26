@@ -29,10 +29,11 @@ const source =
 // where the name was last bound to \`Date.now()\`, a difference of two such names, or a name holding
 // either, under \`toBeLessThan\`, \`not.toBeGreaterThan\`, \`<\`, an \`if (… >\`, or inside an error's
 // text. Right, and never listed: an exact value, a date in the past.
-// Left alone: a file that moves the clock itself (\`advanceClock\`, \`clock.set\`, fake timers), for its
-// limit may be on that; the block \`using _ = realClock()\` stands in, and a file that takes the real
-// clock any other way; a call of \`page.evaluate\`, on the browser's clock. Not read: a limit written
-// before the difference (\`5 > took\`), a start kept in a property, a difference a function returns.
+// Left alone: a file with a call that moves the clock (\`advanceClock\`, \`clock.set\`, fake timers),
+// for the text does not say which of its limits are on that; the block \`using _ = realClock()\`
+// stands in, and a file that takes the real clock any other way; a call of \`page.evaluate\`, on the
+// browser's clock. Not read: a limit written before the difference (\`5 > took\`), a start kept in a
+// property, a difference a function returns.
 
 import type { Finding, Guard } from '@ultimat3/cli';
 

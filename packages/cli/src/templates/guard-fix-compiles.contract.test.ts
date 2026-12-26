@@ -23,14 +23,12 @@ const UNZONED = [
   'new Intl.DateTimeFormat().format(at)',
 ] as const;
 
-/** With arguments of its own, which the fix adds the zone to. */
+/** With arguments read at a glance, which the fix adds the zone to. Any other is told in words. */
 const HALF_ZONED = [
   "at.toLocaleTimeString('en', { hour12: false })",
   "at.toLocaleDateString('en')",
-  "at.toLocaleDateString('en', undefined)",
   "at.toLocaleString('en', { dateStyle: 'short' })",
-  "at.toLocaleString('en', options)",
-  "at.toLocaleString('en', at.getTime() > 0 ? options : undefined)",
+  "at.toLocaleString('en', {  })",
   "new Intl.DateTimeFormat('en', { timeZoneName: 'short' }).format(at)",
 ] as const;
 
@@ -51,17 +49,16 @@ const zoned = (broken: string, fix: string): string => {
   return broken.replace(/(?:to\w+String|Intl\.DateTimeFormat)\(\)/, `${call[1]}${call[2]}`);
 };
 
-/** The code a fix opens with, put where its comment says. */
+/** The code a fix opens with, put where its comment says: among the options, or after the locale. */
 const withZone = (broken: string, fix: string): string => {
   const [code = '', where = ''] = fix.split('   // ');
-  if (where.startsWith('into the options')) return broken.replace('{ ', () => `{ ${code} `);
-  return where.startsWith('in place of the options')
-    ? broken.replace(/'en', .*\)$/, () => `'en', ${code})`)
+  return where.startsWith('into the options')
+    ? broken.replace('{ ', () => `{ ${code} `)
     : broken.replace("'en'", () => `'en', ${code}`);
 };
 
 const shown = (expression: string): string =>
-  `export const shown = (at: Date, options?: Intl.DateTimeFormatOptions): readonly unknown[] => [${expression}, options];\n`;
+  `export const shown = (at: Date): string => ${expression};\n`;
 
 describe('contract · a shipped guard’s fix compiles as printed', () => {
   test('in the app it was printed for, every form of both guards', async () => {

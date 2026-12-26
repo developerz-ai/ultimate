@@ -41,28 +41,33 @@ describe('unit · shipped guard · unzoned-date', () => {
       (await findingsFor(`export const t = (at: Date) => ${call};`))[0]?.fix ?? '';
     for (const call of [
       "at.toLocaleTimeString('en', { hour12: false })",
-      'at.toLocaleDateString(pick(a, b), { dateStyle: pick(a, b) } as const)',
+      'at.toLocaleDateString(row.locale, {\n  dateStyle: pick(a, b),\n})',
+      "at.toLocaleDateString('en', {})",
       "new Intl.DateTimeFormat('en', { timeZoneName: 'short' }).format(at)",
     ]) {
       const fix = await fixOf(call);
       expect(fix).toStartWith("timeZone: 'UTC',   // into the options ");
       expect(fix).not.toContain('currentLocale');
     }
-    for (const call of ["at.toLocaleDateString('en')", 'at.toLocaleTimeString(pick(a, b))']) {
+    for (const call of ["at.toLocaleDateString('en')", 'at.toLocaleTimeString(undefined, )']) {
       const fix = await fixOf(call);
       expect(fix).toStartWith("{ timeZone: 'UTC' }   // after the locale ");
       expect(fix).not.toContain('currentLocale');
     }
-    // Options that are no literal have no place for a key: pasted into `undefined`, it is no code.
-    for (const [passed, written] of [
-      ['undefined', "{ timeZone: 'UTC' }"],
-      ['options', "{ ...options, timeZone: 'UTC' }"],
-      ['row.options,', "{ ...row.options, timeZone: 'UTC' }"],
-      ['short\n ? a : b', "{ ...(short ? a : b), timeZone: 'UTC' }"],
-      ['pick(a, { b })', "{ ...(pick(a, { b })), timeZone: 'UTC' }"],
-    ] as const) {
-      const fix = await fixOf(`at.toLocaleDateString('en', ${passed})`);
-      expect(fix, passed).toStartWith(`${written}   // in place of `);
+    // Split at a comma or a `)` of a string, and printed again, the reader's own call was broken.
+    for (const passed of [
+      "'en', undefined",
+      "'en', options",
+      "'en', pick('a  b')",
+      "'en', pick(')')",
+      "'en', short ? { hour12: true } : { hour12: false }",
+      "region === 'a,b' ? 'en' : 'es', options",
+      "pick(a, b), { style: '}' } as const",
+      'pick(a, b)',
+    ]) {
+      expect(await fixOf(`at.toLocaleDateString(${passed})`), passed).toBe(
+        `add timeZone: 'UTC' to the options toLocaleDateString is given in ${PAGE}, its second argument, or the IANA zone it is meant in. Then: x verify --only boundaries`,
+      );
     }
     // A number formats with the arguments it has, and no zone among them.
     expect(await fixOf("count.toLocaleString('en', { style: 'percent' })")).toContain(

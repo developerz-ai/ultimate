@@ -51,7 +51,8 @@ const run = async (options: Partial<RouteE2eOptions>, visit: Visit): Promise<str
     .transformSync(source)
     .replace(/^import .*$/gm, '');
   const steps: string[] = [];
-  let doc = visit.online;
+  // Blank until something navigates, as a tab is.
+  let doc = BLANK;
   let cut = false;
   const show = async (): Promise<void> => {
     doc = cut ? visit.offline : visit.online;
@@ -109,17 +110,27 @@ describe('unit · what the generated offline test takes for the page', () => {
   const config = pwa();
 
   test.each([
-    ['a page on app/ and the offline document', {}, { config, online: OWN, offline: OFFLINE }],
+    [
+      'a page on app/ and the offline document',
+      {},
+      { config, online: OWN, offline: OFFLINE },
+      ['worker', 'offline'],
+    ],
     [
       "a page on app/ and its last member's copy",
       {},
       { config: pwa('last-member'), online: OWN, offline: OWN },
+      ['worker', 'offline'],
     ],
-    ['a page on site/ and itself', site, { config, online: OWN, offline: OWN }],
-  ] as const)('%s', async (_name, options, visit) => {
-    expect(await run(options, visit)).toEqual(
-      expect.arrayContaining(['worker', 'offline'] as string[]),
-    );
+    [
+      'a page on site/ and itself',
+      site,
+      { config, online: OWN, offline: OWN },
+      ['nobody', 'worker', 'offline'],
+    ],
+  ] as const)('%s', async (_name, options, visit, steps) => {
+    // In this order: a network cut before the worker is in control leaves it nothing to answer with.
+    expect(await run(options, visit)).toEqual([...steps]);
   });
 
   // An app that says nothing about `pwa` has no service worker: waiting for one is a red test about
