@@ -10,7 +10,6 @@ import { type RouteStats, routeStatsRow } from './budgets';
 import type { MeasuredJs } from './budgets-measure';
 import { NO_ROW } from './budgets-unmeasured';
 import type { IslandBundle, IslandChunk } from './island-bundle';
-import { islandFileOf } from './island-file';
 import { type MeasurePath, servedEdit } from './measure-paths';
 import { heaviestSource } from './prerender-heaviest';
 import type { UnmeasuredRoute } from './static-report';
@@ -90,10 +89,10 @@ export async function weighRoute(input: WeighInput): Promise<Weighed> {
   const { entry, islands, measure } = input;
   let heaviest: Heaviest | undefined;
   const statuses: number[] = [];
+  const resolve = islands.resolverFor(entry.file);
   const absent = new Map(
     entry.config.islands.flatMap((spec) => {
-      const file = islandFileOf(entry.file, spec.src);
-      const chunk = islands.chunks.find((one) => one.file === file);
+      const chunk = islands.chunkAt(resolve(spec.src));
       return chunk === undefined ? [] : [[spec.src, chunk] as const];
     }),
   );
