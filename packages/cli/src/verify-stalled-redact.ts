@@ -30,36 +30,35 @@ const HEAD =
 const named = (name: string): boolean =>
   isRedactedKey(name.replace(/^[-.]+/, '')) || isRedactedKey(name.slice(name.lastIndexOf('.') + 1));
 
-/** A quoted text up to the quote it closes on, wherever that is; one that never closes takes all. */
-const QUOTED = /(["'`])(?:\\[\s\S]|(?!\1)[^\\])*/y;
-/** What a line ends in whose value goes on below it, deeper in. */
-const GOES_ON = '[{(|>,';
+/** A quoted text that every language ends at the same quote: no other one in it, and no backslash. */
+const PLAIN = /"[^"'`\\]*"|'[^"'`\\]*'|`[^"'`\\]*`/g;
+/** What may go on below the line: any quote but those, a backslash, and what a block in YAML opens with. */
+const IN_DOUBT = /["'`\\]|[|>][-+]?\s*$/;
 
-const lineEnd = (text: string, from: number): number => {
-  const end = text.indexOf('\n', from);
-  return end < 0 ? text.length : end;
-};
-
-/** How far in the line at `start` begins; an empty one is part of what stands around it. */
-function indentOf(text: string, start: number): number {
-  let at = start;
-  while (text[at] === ' ' || text[at] === '\t') at += 1;
-  return at < text.length && text[at] !== '\n' ? at - start : Number.POSITIVE_INFINITY;
+/** Whether a value may go on below `rest`, which is what stands behind its name on that line. */
+function staysOpen(rest: string): boolean {
+  const left = rest.replace(PLAIN, '');
+  if (IN_DOUBT.test(left)) return true;
+  return ['[]', '{}', '()'].some(([open, close]) => {
+    let depth = 0;
+    for (const char of left) {
+      if (char === open) depth += 1;
+      else if (char === close && depth > 0) depth -= 1;
+    }
+    return depth > 0;
+  });
 }
 
-/** The end of the line the value at `at` ends on, which is its own but for a quoted text or a list. */
-function valueEnd(text: string, at: number): number {
-  QUOTED.lastIndex = at;
-  let end = lineEnd(text, QUOTED.test(text) ? QUOTED.lastIndex : at);
-  if (!GOES_ON.includes(text.slice(at, end).trimEnd().at(-1) ?? ' ')) return end;
-  const indent = indentOf(text, text.lastIndexOf('\n', at - 1) + 1);
-  while (end < text.length && indentOf(text, end + 1) > indent) end = lineEnd(text, end + 1);
-  return end;
-}
+const REST_NOT_SHOWN =
+  '[the rest is not shown: a credential above is not closed on its own line, and nothing here can tell where it ends]';
+/** For a reader: without the empty lines that keep the lines of a cut text beside the raw ones. */
+export const withoutGap = (text: string): string =>
+  text.replace(/(\[the rest is not shown: [^\n]*\n)\n+/g, '$1');
 
 /**
- * Whatever stands behind a secret name, hidden to the end of the line. A name that is NOT secret is
- * stepped past alone: in `log: API_KEY=sk-…` the value of `log` holds the assignment to find.
+ * Whatever stands behind a secret name, hidden to the end of the line; where it may go on below that,
+ * nothing more is shown. A name that is NOT secret is stepped past alone: in `log: API_KEY=sk-…` the
+ * value of `log` holds the assignment to find.
  */
 function cutNamed(text: string): string {
   let out = '';
@@ -67,9 +66,15 @@ function cutNamed(text: string): string {
   for (const match of text.matchAll(HEAD)) {
     const at = match.index + match[0].length;
     if (at < from || !named(match[1] ?? match[2] ?? match[3] ?? '')) continue;
-    const end = valueEnd(text, at);
-    out += text.slice(from, at) + hidden(text.slice(at, end));
-    from = end;
+    const end = text.indexOf('\n', at);
+    const value = text.slice(at, end < 0 ? text.length : end);
+    out += text.slice(from, at) + hidden(value);
+    from = at + value.length;
+    const below = text.slice(from + 1);
+    // `credentials:` and nothing more on its line: a list or a map in YAML, whose items stand below.
+    const list = value.trim() === '' && /:[ \t]*$/.test(match[0]) && /^(?:[ \t]|- )/.test(below);
+    if ((!list && !staysOpen(value)) || below.trim() === '') continue;
+    return `${out}\n${REST_NOT_SHOWN}${below.replace(/[^\n]+/g, '')}`;
   }
   return out + text.slice(from);
 }
@@ -91,9 +96,23 @@ function spellings(secret: string): readonly string[] {
   ];
 }
 
+/**
+ * The password of each URL in `value`, as it stands and as it is read, for a child may print it alone.
+ * A short one is left: `postgres` is the password of many a local URL, and a word of most output.
+ */
+const urlPasswords = (value: string): readonly string[] =>
+  [...value.matchAll(/:\/\/[^\s/:@]*:([^\s/@]+)@/g)]
+    .flatMap(([, written = '']) => [
+      written,
+      new URLSearchParams(`p=${written.replace(/[+&]/g, encodeURIComponent)}`).get('p') ?? '',
+    ])
+    .filter((password) => password.length >= MIN_KNOWN_LINE);
+
 const envSecrets = (env: Env): readonly string[] =>
   Object.entries(env).flatMap(([name, value]) =>
-    value === undefined || !isRedactedKey(name) ? [] : spellings(value),
+    value === undefined
+      ? []
+      : [...(isRedactedKey(name) ? spellings(value) : []), ...urlPasswords(value)],
   );
 
 /**
@@ -114,6 +133,9 @@ const argvSecrets = (argv: readonly string[]): readonly string[] =>
  */
 export const credentialInText = (argv: readonly string[]): boolean =>
   argv.some((arg, at) => {
+    // Before the exact ones: a URL is known as a whole, and its password alone is not.
+    const cut = redactUrlPassword(arg);
+    if (cut !== arg) return true;
     const from = hiddenFrom(arg, argv[at - 1]);
     if (from !== undefined && (from === 0 || !MAY_BE_LINE.test(arg))) return false;
     // A test file may have such a name, and that is all of it.
@@ -197,12 +219,15 @@ export const redactedOutput = (command: readonly string[], text: string): string
 /**
  * How a line read out of `raw` may be shown: as `shown`, the whole of it cut, has that line. Asked by
  * its words, for `bunOutputOnce` drops lines; of two that read alike, the one that was cut answers.
+ * One that is not shown at all is hidden here, for a list of lines has no line above it to say so.
  */
 export function lineAsShown(raw: string, shown: string): (line: string) => string {
   const cut = shown.split('\n');
   const changed = new Map<string, string>();
   for (const [at, one] of plainBunOutput(raw).split('\n').entries()) {
-    const as = (cut[at] ?? REDACTED).trimEnd();
+    const line = cut[at]?.trimEnd() ?? '';
+    const gone = line === '' || line === REST_NOT_SHOWN || line === NOT_SHOWN;
+    const as = gone && one.trim() !== '' ? REDACTED : line;
     if (as !== one.trimEnd()) changed.set(one.trimEnd(), as);
   }
   return (line) => changed.get(line.trimEnd()) ?? line.trimEnd();
@@ -277,7 +302,7 @@ export function redactedWords(argv: readonly string[], env?: Env): readonly stri
   return argv.map((arg, at) => {
     const from = hiddenFrom(arg, argv[at - 1]);
     if (from !== undefined) return arg.slice(0, from) + REDACTED;
-    const cut = redactedText(arg, env);
+    const cut = withoutGap(redactedText(arg, env));
     return cut === plainBunOutput(arg) ? arg : cut;
   });
 }

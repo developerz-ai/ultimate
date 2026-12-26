@@ -24,7 +24,7 @@ import {
   stoppedFacts,
   stoppedFix,
 } from './verify-stalled-progress';
-import { lineAsShown, redactedArgv, redactedOutput } from './verify-stalled-redact';
+import { lineAsShown, redactedArgv, redactedOutput, withoutGap } from './verify-stalled-redact';
 import type { VerifyStepName } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
 import { STEP_TIMEOUT_FIELD } from './verify-step-deadline';
@@ -185,7 +185,7 @@ export const stoppedOutput = (run: StoppedRun): string => {
 export function stalledOutput(expiry: StepExpiry): string | undefined {
   const settled = expiry.failed?.output ?? '';
   const stopped = expiry.inFlight
-    .map(stoppedOutput)
+    .map((run) => withoutGap(stoppedOutput(run)))
     .filter((text) => text !== '')
     .join('\n');
   if (settled === '' && stopped === '') return undefined;

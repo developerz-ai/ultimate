@@ -40,19 +40,24 @@ const both = (one: Ran, other: Ran): Ran => ({
 
 /** What a line prints is no command, unless a command in it writes that. */
 const PRINTS =
-  /(^|[\n;&|({]|\b(?:then|do|else)\s)\s*(?:echo|printf)\s(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\n;&|'"])*/g;
+  /(^|[\n;&|({]|\b(?:then|do|else)\s)[^\S\n]*(echo|printf)\s(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\n;&|'"])*/g;
 
-/** Shell text as commands: continued lines joined, comments and printed text out. */
-const shell = (run: string): string =>
+/**
+ * Shell text, a command each. Continued lines are joined. A comment ends its command, and one that
+ * prints stays without its words: either may be the last, which is what a script is handed goes to.
+ */
+const commandsOf = (run: string): readonly string[] =>
   run
     .replace(/\\\r?\n/g, ' ')
-    .replace(/(^|\s)#[^\n]*/g, '$1')
-    .replace(PRINTS, (all, head: string) => (/\$\(|`/.test(all) ? all : head))
-    .trimEnd();
+    .replace(/(^|\s)#[^\n]*/g, '$1\n')
+    .replace(PRINTS, (all, head: string, word: string) =>
+      /\$\(|`/.test(all) ? all : `${head}${word}`,
+    )
+    .split(/[\n;&|]/);
 
-/** `x verify`, however the binary is reached, or a script by its name; and what it is handed. */
+/** `x verify`, however the binary is reached, or a script by its name. */
 const CALL =
-  /(?:^|[\s;&|("'/])(?:(?:x|@ultimat3\/cli)\s+(?:--\s+)?verify(?![\w-])|bun\s+(?:run\s+)?(?!x\s+(?:--\s+)?verify)([\w:.-]+))(?=([^\n;&|]*))/g;
+  /(?:^|[\s("'/])(?:(?:x|@ultimat3\/cli)\s+(?:--\s+)?verify(?![\w-])|bun\s+(?:run\s+)?(?!x\s+(?:--\s+)?verify)([\w:.-]+))/g;
 /** The gate itself, read as a script of one command. */
 const STARTS_GATE: ScriptRead = { all: NOTHING, last: { args: '', before: NOTHING } };
 
@@ -77,30 +82,34 @@ export function commandReader(
     return { all, ...(first === undefined ? {} : { gate: first }) };
   };
   const read = (run: string): ScriptRead => {
-    const commands = shell(run);
     let so: ScriptRead = { all: NOTHING };
-    let from = 0;
-    let end = 0;
-    for (const { index, 0: call, 1: name, 2: args = '' } of commands.matchAll(CALL)) {
-      if (name !== undefined && !Object.hasOwn(scripts, name)) continue;
-      const own = name === undefined ? STARTS_GATE : script(name);
-      const { all, gate } = settled(so);
-      const before = both(all, seen(commands.slice(from, index)));
-      const first = gate ?? (own.gate && both(before, own.gate));
-      const last = own.last && {
-        args: `${own.last.args} ${args}`,
-        before: both(before, own.last.before),
-      };
-      so = {
-        all: both(before, own.all),
-        ...(first === undefined ? {} : { gate: first }),
-        ...(last === undefined ? {} : { last }),
-      };
-      [from, end] = [index, index + call.length + args.length];
+    for (const command of commandsOf(run)) {
+      // bun writes what a script is handed behind its whole text: only the last command takes it.
+      so = settled(so);
+      const calls = [...command.matchAll(CALL)].filter(
+        ([, name]) => name === undefined || Object.hasOwn(scripts, name),
+      );
+      let from = 0;
+      for (const [nth, { index, 0: call, 1: name }] of calls.entries()) {
+        const own = name === undefined ? STARTS_GATE : script(name);
+        const args = command.slice(index + call.length, calls[nth + 1]?.index);
+        const { all, gate } = settled(so);
+        const before = both(all, seen(command.slice(from, index)));
+        const first = gate ?? (own.gate && both(before, own.gate));
+        const last = own.last && {
+          args: `${own.last.args} ${args}`,
+          before: both(before, own.last.before),
+        };
+        so = {
+          all: both(before, own.all),
+          ...(first === undefined ? {} : { gate: first }),
+          ...(last === undefined ? {} : { last }),
+        };
+        from = index;
+      }
+      so = { ...so, all: both(so.all, seen(command.slice(from))) };
     }
-    // bun writes what a script is handed behind its whole text: only the last command takes it.
-    const kept = end === commands.length ? so : settled(so);
-    return { ...kept, all: both(so.all, seen(commands.slice(from))) };
+    return so;
   };
   return (run) => settled(read(run));
 }

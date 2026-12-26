@@ -38,17 +38,17 @@ const SHAPES = [
   // One line of a key the parent holds, and the whole of it as JSON writes it.
   `12 | LEAK-env-second-line`,
   JSON.stringify({ note: ENV.PROBE_PRIVATE_KEY }),
-  '{"user":"ada","password": "LEAK json \\" quoted","n":1}',
-  JSON.stringify({ log: JSON.stringify({ api_key: 'LEAK-"nested"-key', n: 1 }) }),
+  '{"user":"ada","password": "LEAK json","n":1}',
   'headers: { "set-cookie": ["LEAK-a", "LEAK-b"], authorization: "Bearer LEAK-c" }',
   'dial postgres://u:LEAK-url@db/x --token LEAK-flag',
   '\u001b[0m{ clientSecret: \u001b[0m\u001b[32m"LEAK-coloured"\u001b[0m }',
-  // Longer than the shown tail, so a cut lands in it wherever the tail begins.
-  `password="${many('quoted')}"`,
   `-----BEGIN PRIVATE KEY-----\n${many('pem')}\n-----END PRIVATE KEY-----`,
   // Lines bun could have printed itself, each with a credential in it.
   `\nsrc/${ENV.PROBE_API_TOKEN}.test.ts:`,
   `✗ ${ENV.PROBE_API_TOKEN}.test.ts (worker crashed: SIGKILL)`,
+  JSON.stringify({ log: JSON.stringify({ api_key: 'LEAK-"nested"-key', n: 1 }) }),
+  // Longer than the shown tail, so a cut lands in it wherever the tail begins.
+  `password="${many('quoted')}"`,
   'password="LEAK-one\n(pass) LEAK-two [1ms]\nsrc/LEAK-three.test.ts:\nLEAK-four"',
 ].join('\n');
 
@@ -159,6 +159,9 @@ test.skipIf(process.platform === 'win32').each(STOPS)(
     // The hung ones, whether or not they ended.
     expect(kept).toContain('$ sh -c tool --password [redacted]   # stopped after ');
     expect(kept.match(/^\[not shown: .*$/gm)).toHaveLength(1);
+    // Both streams of the red run, and what two of the hung ones printed on stdout.
+    expect(kept.match(/^\[the rest is not shown: .*$/gm)).toHaveLength(4);
+    expect(kept).not.toMatch(/\n{4}/);
     expect(kept).toContain('\n[redacted] is not accepted\n');
     expect(kept).toContain('\nc.test.ts:\n(fail) opens with ');
     expect(stop?.cause).toContain(ends ? '; everything it printed: ' : 'for one run never ended: ');

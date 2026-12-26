@@ -307,11 +307,11 @@ Credentials are hidden in the file and in the output shown below the finding (`A
 
 | What | Hidden |
 |---|---|
-| behind a credential's name or flag: `API_KEY=`, `"password":`, `--token` | the rest of the line, and a quoted value or a list that goes on below it |
+| behind a credential's name or flag: `API_KEY=`, `"password":`, `--token` | the rest of the line. Where it leaves a quote or a bracket open, or has a quote in it that is not plain, the value may go on below: nothing more of that output is shown, and one line says so and why |
 | `Bearer`, `Basic`, in any case | the word behind it |
 | a private key, the password in a URL | all of it |
 | the value of a credential variable, or of a credential argument a child of the run was started with | wherever it stands |
-| a command with a credential inside of a text, as in `sh -c 'tool --token …'` | all it printed; one line says so and why |
+| a command with a credential inside of a text, as in `sh -c 'tool --token …'`, or with a password in a URL | all it printed; one line says so and why |
 
 A value shorter than six characters is not looked for apart from its name, since it would be found
 everywhere: hand a credential over in the environment or a file, not as an argument, and make it longer.

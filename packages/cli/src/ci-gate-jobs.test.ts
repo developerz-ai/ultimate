@@ -7,6 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { tempTree } from '@ultimat3/testing';
 import { shallowGateJobs } from './ci-gate-jobs';
+import { commandReader } from './ci-gate-scripts';
 import { exec } from './exec';
 
 type Scripts = Readonly<Record<string, string>>;
@@ -49,6 +50,24 @@ describe('ci-gate-jobs · the scripts of an app', () => {
     expect(named({ a: 'bun run a' }, 'bun run a')).toBe(false);
   });
 
+  test('a line is read once, however many gates are named in it', () => {
+    let handed = 0;
+    const read = commandReader({}, (args) => {
+      handed += args.length;
+      return false;
+    });
+    const line = `sh -c ${'"x verify" '.repeat(500)}`;
+    expect(read(line).gate).toBeUndefined();
+    expect(handed).toBeLessThan(line.length);
+  });
+
+  test('a script behind a script is judged by its own arguments, and a fetch may end its command', () => {
+    const scripts = { queued: 'bun scripts/queue.ts', verify: 'x verify' };
+    expect(named(scripts, 'bun run queued bun run verify --only lint')).toBe(false);
+    expect(named(scripts, 'bun run queued bun run verify')).toBe(true);
+    expect(named(scripts, 'git fetch; bun run verify')).toBe(false);
+  });
+
   test('two words of one fetch, in two scripts', () => {
     const scripts = { base: 'git config a b && bun run get', get: 'authed fetch origin' };
     expect(named(scripts, 'bun run base && x verify')).toBe(false);
@@ -63,6 +82,9 @@ describe('ci-gate-jobs · what a script is handed', () => {
   test.each([
     ['its last command takes it', 'bun run report && x verify', false],
     ['a gate before the last command does not', 'x verify && bun run report', true],
+    ['nor one before a line that is printed', 'x verify && echo report', true],
+    ['nor one above it', 'x verify\necho report', true],
+    ['nor one before a comment, which swallows it', 'x verify # every step', true],
   ])('%s, as bun runs it', async (_what, verify, compares) => {
     const scripts = { verify, report: 'echo report' };
     expect(named(scripts, 'bun run verify --only lint')).toBe(compares);

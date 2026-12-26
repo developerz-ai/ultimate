@@ -4,7 +4,7 @@
 // than that, and another program's `(fail)` is never read as a failing test.
 
 import { bunOutputOnce, testFileHeader } from './bun-output';
-import { lineAsShown, redactedOutput, redactedText } from './verify-stalled-redact';
+import { lineAsShown, redactedOutput, redactedText, withoutGap } from './verify-stalled-redact';
 
 /** How much of the step's output a timed-out step keeps: what a reader of a red step looks at first. */
 export const OUTPUT_TAIL_CHARS = 4_000;
@@ -68,9 +68,10 @@ export function testFailures(from?: FailedTests): TestFailures {
 export interface FailedRunsTally {
   /**
    * One run that settled red: `command` is its argv, `text` everything it printed, raw. Nothing of it
-   * is kept but what was cut of credentials, before a line or a tail was taken.
+   * is kept but what was cut of credentials, before a line or a tail was taken: `safe`, line for line,
+   * where the caller has cut each of its streams apart.
    */
-  add(command: readonly string[], text: string): void;
+  add(command: readonly string[], text: string, safe?: string): void;
   /** Absent until a red run was added. */
   read(): FailedRuns | undefined;
 }
@@ -80,12 +81,12 @@ export function failedRunsTally(): FailedRunsTally {
   let output = '';
   const tests = testFailures();
   return {
-    add(command, text) {
+    add(command, text, safe = redactedOutput(command, text)) {
       runs += 1;
       if (text === '') return;
-      const safe = redactedOutput(command, text);
       if (isBunTest(command)) tests.scan(text, lineAsShown(text, safe));
-      output = clipTail(output === '' ? safe : `${output}\n${safe}`, OUTPUT_TAIL_CHARS);
+      const shown = withoutGap(safe);
+      output = clipTail(output === '' ? shown : `${output}\n${shown}`, OUTPUT_TAIL_CHARS);
     },
     read: () => (runs === 0 ? undefined : { ...tests.read(), output }),
   };

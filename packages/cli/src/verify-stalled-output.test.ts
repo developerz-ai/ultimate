@@ -76,11 +76,35 @@ describe('keepStoppedOutput', () => {
     expect(kept).not.toMatch(/line-secret-2|sk-live-123| next/);
   });
 
+  test('of a command with a credential in a text it keeps none, though nothing there says whose it is', async () => {
+    const command = ['sh', '-c', 'tool --token alpha-1'];
+    await keepStoppedOutput({
+      root,
+      step: 'job',
+      runId: '1a1b2c3d',
+      runs: [run('alpha-1', command)],
+    });
+    const kept = await read(`${STOPPED_OUTPUT_DIR}/job-1a1b2c3d.log`);
+    expect(kept).toStartWith(
+      '$ sh -c tool --token [redacted]   # stopped after 2.0 s\n[not shown: ',
+    );
+    expect(kept).not.toContain('alpha-1');
+  });
+
+  test('a value that goes on below ends the output there, with one line and no gap', async () => {
+    const runs = [run('password="a\nb\nc"\nd'), run('two')];
+    await keepStoppedOutput({ root, step: 'job', runId: '2a1b2c3d', runs });
+    expect(await read(`${STOPPED_OUTPUT_DIR}/job-2a1b2c3d.log`)).toMatch(
+      /2\.0 s\npassword=\[redacted\]\n\[the rest .*\]\n\n\$ .* s\ntwo\n$/,
+    );
+  });
+
   test('a credential of many lines is cut before the middle goes, not half of it after', async () => {
     const body = Array.from({ length: 400 }, (_, at) => `key-line-${String(at)}`).join('\n');
     const filler = 'said\n'.repeat(STOPPED_OUTPUT_CHARS / 10);
-    // Its first lines are in the half that stays, the rest and its closing quote are not.
-    const text = `${filler.slice(0, -200)}PRIVATE_KEY="${body}"\n${filler}${filler}the end`;
+    // Its first lines are in the half that stays, the rest and its closing line are not.
+    const key = `-----BEGIN PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----`;
+    const text = `${filler.slice(0, -200)}${key}\n${filler}${filler}the end`;
     const input = { root, step: 'e2e', runId: '0a1b2c3d', runs: [run(text)] };
     expect(await keepStoppedOutput(input)).toMatchObject({ clipped: true });
     const kept = await read(`${STOPPED_OUTPUT_DIR}/e2e-0a1b2c3d.log`);

@@ -7,7 +7,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { evictCacheFiles, renderThrowable } from '@ultimat3/core';
-import { redactedArgv, redactedOutput } from './verify-stalled-redact';
+import { redactedArgv, redactedOutput, withoutGap } from './verify-stalled-redact';
 
 /** Under the step's root, in the state directory every app and this repository ignore in git. */
 export const STOPPED_OUTPUT_DIR = '.x/verify-stopped';
@@ -67,7 +67,10 @@ export const keepStoppedOutput = (input: Kept): Promise<KeptOutput | undefined> 
 export async function writeStoppedOutput(input: Kept): Promise<KeptOutput | undefined> {
   if (input.runs.every((run) => run.text.trim() === '')) return undefined;
   const text = input.runs
-    .map((run) => `$ ${redactedArgv(run.command)}   # ${run.ended}\n${run.text.trimEnd()}\n`)
+    .map(
+      (run) =>
+        `$ ${redactedArgv(run.command)}   # ${run.ended}\n${withoutGap(run.text).trimEnd()}\n`,
+    )
     .join('\n');
   const name = `${input.step}-${input.runId}.log`;
   const dir = join(input.root, STOPPED_OUTPUT_DIR);

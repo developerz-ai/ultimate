@@ -20,6 +20,7 @@ import {
   redactedText,
   redactedWords,
   shownCommandLine,
+  withoutGap,
 } from './verify-stalled-redact';
 
 const ENV = {
@@ -56,6 +57,23 @@ describe('unit · redactedText', () => {
     expect(redactedText('using tok-from-env now', ENV)).toBe('using [redacted] now');
   });
 
+  test('the password of a URL in the environment is known alone, once it is too long to be a word', () => {
+    const long = 'aLongRandom%2BPassword';
+    const env = { DATABASE_URL: `postgres://app:${long}@db/app`, CACHE: 'redis://:postgres@db' };
+    expect(redactedText(`auth as aLongRandom+Password, sent ${long}`, env)).toBe(
+      'auth as [redacted], sent [redacted]',
+    );
+    expect(redactedText('postgres is ready', env)).toBe('postgres is ready');
+  });
+
+  test('a list or a map under a secret name alone on its line ends what is shown', () => {
+    for (const below of ['- alpha', '  alpha: beta', '\talpha'])
+      expect(redactedText(`ok\ncredentials:\n${below}`, {})).not.toContain('alpha');
+    // A name with nothing behind it and no list below it hides nothing.
+    for (const text of ['password:\nok 12', 'API_TOKEN=\n  at run', '--- token:\n-----'])
+      expect(redactedText(text, {})).toBe(text);
+  });
+
   // Where a value ends only its own language says, a shell's or JSON's or a printer's: none is read.
   test.each([
     ['a variable', 'API_KEY=sk-live-123 next', 'API_KEY=#'],
@@ -65,11 +83,9 @@ describe('unit · redactedText', () => {
     ['two flags', 'tool --password --token abc123 x', 'tool --password #'],
     ['a quote behind another', `tool --password 'al pha'"bravo charlie" x`, 'tool --password #'],
     ['a quote inside a word', "tool --password=alpha'bravo charlie' x", 'tool --password=#'],
-    ['a blank behind a backslash', 'tool --password alpha\\ bravo x', 'tool --password #'],
     ['a quote that is doubled', "password: 'it''s mine', n: 1", 'password: #'],
     ['a header', 'Authorization: Bearer eyJabc.def', 'Authorization: #'],
-    ['a JSON key', '{"n":1,"password":"a b\\"c","m":2}', '{"n":1,"password":#'],
-    ['JSON in JSON', String.raw`"{\"apiKey\":\"a\\\"b\",\"n\":1}"`, String.raw`"{\"apiKey\":#`],
+    ['a JSON key', '{"n":1,"password":"a [b","m":{}}', '{"n":1,"password":#'],
     ['an object as bun prints it', "{ 'x-api-key': 'a', n: 1 }", "{ 'x-api-key': #"],
     ['a map', 'Map { "token" => "a" }', 'Map { "token" => #'],
     ['an argv as a program prints it', '["tool","--password","a","3"]', '["tool","--password",#'],
@@ -79,29 +95,48 @@ describe('unit · redactedText', () => {
     );
   });
 
+  test('a value on the next line, or each on its own, is hidden there', () => {
+    expect(redactedText('{\n  "password":\n    "a",\n  "n": 1\n}', {})).toBe(
+      '{\n  "password":\n    [redacted]\n  "n": 1\n}',
+    );
+    const argv = "[\n  '--api-key',\n  '--token',\n  'a',\n  'x'\n]";
+    expect(redactedText(argv, {})).toBe("[\n  '--api-key',\n  [redacted]\n  [redacted]\n  'x'\n]");
+  });
+
+  // Where such a value ends is not asked, so what is below it may be the rest of it.
   test.each([
-    ['a quoted text', 'password="a\nb\n\nc" n\nend', 'password=#\n#\n\n#\nend'],
-    ['one that never closes', 'password="a\nb', 'password=#\n#'],
-    [
-      'a value on the next line',
-      '{\n  "password":\n    "a",\n  "n": 1\n}',
-      '{\n  "password":\n    #\n  "n": 1\n}',
-    ],
-    [
-      'an argv, a word a line',
-      "[\n  '--api-key',\n  '--token',\n  'a',\n  'x'\n]",
-      "[\n  '--api-key',\n  #\n  #\n  'x'\n]",
-    ],
-    [
-      'a list and what is in it',
-      '  "cookies": [\n    "a",\n    {\n      "b": 1\n    }\n  ],\n  "n": 1',
-      '  "cookies": #\n    #\n    #\n      #\n    #\n  ],\n  "n": 1',
-    ],
-    ['a block in YAML', 'token: |\n  a\n\n  b\nn: 1', 'token: #\n  #\n\n  #\nn: 1'],
-  ])('%s is hidden to its end, line for line', (_what, printed, shown) => {
-    // What a line begins with is shown or not: nobody asks.
-    const lines = (text: string) => text.split('\n').map((line) => line.trim());
-    expect(lines(redactedText(printed, {}))).toEqual(lines(shown.replaceAll('#', '[redacted]')));
+    ['a quoted text', 'password="a\nb"'],
+    ['the second of two', `tool --password 'a'"b\nc"`],
+    ['a quote inside a word', "PASSWORD=a'b\nc'"],
+    ['an escaped quote', 'password="a\\"\nb"'],
+    ['a quote in a quote', `password="it's" 'a\nb'`],
+    ['a line that goes on', 'tool --password a\\\nb'],
+    ['a list, its values no deeper in', '"cookies": [\n"a",\n"b"\n]'],
+    ['an object', '  "password": {\n    "a": "b"\n  }'],
+    ['a bracket in a quote and one that is open', 'secret: ["a]",\n"b"]'],
+    ['two kinds of brackets', 'secret: [f(a],\n"b")'],
+    ['a block in YAML', 'token: |\na\nb'],
+    ['one that never closes', 'token: "a\nb'],
+    ['a quote that was open before', '{"log":"{\\"token\\":\\"a\\"}"}\nb'],
+  ])('after %s nothing more of the output is shown, and one line says so', (_what, value) => {
+    const raw = `one\n${value}\n\ntwo\nlast`;
+    const shown = redactedText(raw, {});
+    const [first, name, notice, ...rest] = shown.split('\n');
+    expect([first, name]).toEqual([
+      'one',
+      expect.stringMatching(/^[^ab]*[A-Za-z"\\-]+.*\[redacted\]$/),
+    ]);
+    expect(notice).toStartWith('[the rest is not shown: ');
+    // As many lines as there were, for who reads the raw ones beside them; a reader is given none.
+    expect(rest.join('')).toBe('');
+    expect(shown.split('\n')).toHaveLength(raw.split('\n').length);
+    expect(withoutGap(`${shown}\nother output`)).toBe(
+      `one\n${name ?? ''}\n${notice ?? ''}\nother output`,
+    );
+  });
+
+  test('nothing is said to be left out where nothing was', () => {
+    expect(redactedText('one\npassword="a\n\n', {})).toBe('one\npassword=[redacted]\n\n');
   });
 
   test.each([
@@ -132,19 +167,23 @@ describe('unit · redactedText', () => {
     ]) {
       expect(redactedText(line, env)).toBe(line.replace('tok-from-env', '[redacted]'));
     }
-    expect(redactedText('password="a\n(pass) b [1ms]\nsrc/c.test.ts:\nd" n', {})).toBe(
-      'password=[redacted]\n[redacted]\n[redacted]\n[redacted]',
+    expect(redactedText('password="a\n(pass) b [1ms]\nsrc/c.test.ts:\nd" n', {})).toMatch(
+      /^password=\[redacted\]\n\[the rest .*\]\n\n$/,
     );
   });
 
   test('a line read raw is shown as the whole text has it, and as cut where two read alike', () => {
     const raw = '\u001b[1mone\u001b[0m\n(fail) two\npassword="\n(fail) two\n"\nlast token=a  ';
     const shown = lineAsShown(raw, redactedText(raw, {}));
-    expect(['one', '(fail) two', 'last token=a'].map(shown)).toEqual([
+    expect(['one', '(fail) two', 'last token=a', ''].map(shown)).toEqual([
       'one',
+      // Below a value that is open: gone from the text, and hidden here.
       '[redacted]',
-      'last token=[redacted]',
+      '[redacted]',
+      '',
     ]);
+    const cut = lineAsShown('a token=b c\n(fail) d', redactedText('a token=b c\n(fail) d', {}));
+    expect(['a token=b c', '(fail) d'].map(cut)).toEqual(['a token=[redacted]', '(fail) d']);
   });
 
   test('a megabyte of one word costs what any other megabyte does', () => {
@@ -160,6 +199,9 @@ describe('unit · redactedText', () => {
       'token=-"',
       'token:"\\',
       'token:[\n  ',
+      'token:"a" ',
+      'token:"a"\n',
+      'token:>',
       '//',
     ];
     for (const piece of pieces) {
@@ -289,6 +331,9 @@ describe('unit · what a child was started with', () => {
     ['one that a runner takes as it is', ['concurrently', 'API_KEY=alpha;tool']],
     ['a program’s text', ['bun', '-e', 'API_KEY="alpha"; run()']],
     ['a connection string', ['tool', 'Server=db;Password=alpha']],
+    ['a URL in a shell’s line', ['sh', '-c', 'psql postgres://u:alpha@db/x']],
+    ['a URL', ['psql', 'postgres://u:alpha@db/x']],
+    ['a URL behind a credential’s flag', ['tool', '--database-url=postgres://u:alpha@db/x']],
   ])('with a credential inside of %s, nothing of what it printed is shown', (_what, command) => {
     const result = {
       command,
@@ -316,6 +361,7 @@ describe('unit · what a child was started with', () => {
       ['bun', 'test', './token=postgres.test.ts', './src/Basic Auth.test.ts'],
       ['sh', '-c', 'sleep 1; echo token'],
       ['docker', 'run', '-e', 'API_KEY=alpha', 'image'],
+      ['git', 'clone', 'https://git@host/a:b'],
     ])
       expect(credentialInText(command)).toBe(false);
   });

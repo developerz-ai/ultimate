@@ -10,7 +10,12 @@ import type { ProcessEnviron } from './process-listing';
 import { PS_TIMEOUT_MS, procfsProcesses, psProcesses } from './process-listing';
 import type { FailedRuns } from './verify-failed-runs';
 import { failedRunsTally } from './verify-failed-runs';
-import { knowSecretsOf, redactedArgv, shownCommandLine } from './verify-stalled-redact';
+import {
+  knowSecretsOf,
+  redactedArgv,
+  redactedRun,
+  shownCommandLine,
+} from './verify-stalled-redact';
 import { STEP_TAG_ENV, taggedPids } from './verify-tagged';
 import { gateStops, unnamedStops } from './verify-worker-stops';
 
@@ -185,7 +190,7 @@ export function guardStep(
             runs: finished.runs + 1,
             slowestMs: Math.max(finished.slowestMs, result.durationMs),
           };
-          if (!result.ok) failed.add(command, execOutput(result));
+          if (!result.ok) failed.add(command, execOutput(result), execOutput(redactedRun(result)));
         }
         return result;
       } finally {

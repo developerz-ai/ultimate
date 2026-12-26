@@ -104,9 +104,9 @@ describe.skipIf(process.platform === 'win32')(
       ['a push, line alone', workflow(), false],
       ['a checkout in a folder', workflow(FOLDER), false],
       ['steps that start in a folder no step has made yet', `${ELSEWHERE}${workflow(ROOT)}`, false],
-      // Refused where the token does not reach it: `doctor-ci-checkout-token.test.ts`.
+      // This remote asks for no token. One that does: `doctor-ci-checkout-token.test.ts`.
       [
-        'a push, by the line that carries the job token',
+        'a push, a checkout that keeps no credential and a remote that asks for none',
         scaffolded.replace(CONTRACT_BASE_STEP, ''),
         false,
       ],
