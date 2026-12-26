@@ -61,6 +61,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
   ],
   'frozen-clock-limit': [
     ['10ibvu6fbfnt', 'warning'],
+    ['2a1roso0i64un', 'warning'],
     ['3do1pebjjtrip', 'warning'],
   ],
   'image-dimensions': [
