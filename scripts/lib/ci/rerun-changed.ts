@@ -76,48 +76,34 @@ export interface RerunPlan {
  */
 export function rerunPlan(paths: readonly string[], timings: Timings): RerunPlan {
   const files = paths.map((path) => path.replace(/^\.\//, ''));
-  const cost = costBy(files, timings);
-  // Per count of runs: what its files cost in one run, all of them and the dearest.
-  const sum = Array.from({ length: RERUN_MOST + 1 }, () => 0);
-  const dearest = Array.from({ length: RERUN_MOST + 1 }, () => 0);
-  const lasts = (times: number, all = sum[times] ?? 0, one = dearest[times] ?? 0): number =>
-    times * Math.max(all / AT_ONCE, one);
-  const estimate = (): number => sum.reduce((ms, _, times) => ms + lasts(times), 0);
-
-  const byCost = files.map((file, at) => ({ at, ms: cost(file) })).sort((a, b) => a.ms - b.ms);
+  const costs = files.map(costBy(files, timings));
   const runs = files.map(() => RERUN_LEAST);
-  for (const { ms } of byCost) {
-    sum[RERUN_LEAST] = (sum[RERUN_LEAST] ?? 0) + ms;
-    dearest[RERUN_LEAST] = Math.max(dearest[RERUN_LEAST] ?? 0, ms);
+  const estimate = (): number => {
+    // Per count of runs: what its files cost in one run, all of them and the dearest.
+    const sum = new Map<number, number>();
+    const dearest = new Map<number, number>();
+    costs.forEach((ms, at) => {
+      const times = runs[at] ?? RERUN_LEAST;
+      sum.set(times, (sum.get(times) ?? 0) + ms);
+      dearest.set(times, Math.max(dearest.get(times) ?? 0, ms));
+    });
+    return [...sum].reduce(
+      (all, [times, ms]) => all + times * Math.max(ms / AT_ONCE, dearest.get(times) ?? 0),
+      0,
+    );
+  };
+  const cheapestFirst = costs.map((ms, at) => ({ ms, at })).sort((a, b) => a.ms - b.ms);
+  for (const { at } of cheapestFirst) {
+    runs[at] = RERUN_MOST;
+    while ((runs[at] ?? 0) > RERUN_LEAST && estimate() > RERUN_WALL_MS)
+      runs[at] = (runs[at] ?? 0) - 1;
   }
-  let spent = estimate();
-  byCost.forEach(({ at, ms }, rank) => {
-    // Cheapest first, so what stays behind in the least group is every dearer file.
-    const leastSum = Math.max(0, (sum[RERUN_LEAST] ?? 0) - ms);
-    const leastDearest = rank === byCost.length - 1 ? 0 : (dearest[RERUN_LEAST] ?? 0);
-    for (let times = RERUN_MOST; times > RERUN_LEAST; times -= 1) {
-      const all = (sum[times] ?? 0) + ms;
-      const one = Math.max(dearest[times] ?? 0, ms);
-      const next =
-        spent -
-        lasts(RERUN_LEAST) -
-        lasts(times) +
-        lasts(RERUN_LEAST, leastSum, leastDearest) +
-        lasts(times, all, one);
-      if (next > RERUN_WALL_MS) continue;
-      [sum[RERUN_LEAST], dearest[RERUN_LEAST]] = [leastSum, leastDearest];
-      [sum[times], dearest[times]] = [all, one];
-      runs[at] = times;
-      spent = next;
-      return;
-    }
-  });
   const groups: RerunGroup[] = [];
   for (let times = RERUN_MOST; times >= RERUN_LEAST; times -= 1) {
     const some = paths.filter((_, at) => runs[at] === times);
     if (some.length > 0) groups.push({ times, paths: some });
   }
-  return { groups, estimateMs: Math.round(spent) };
+  return { groups, estimateMs: Math.round(estimate()) };
 }
 
 if (import.meta.main) {

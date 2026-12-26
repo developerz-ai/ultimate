@@ -141,6 +141,16 @@ describe('unit · ci · how often each changed test file runs', () => {
     });
   });
 
+  // The one that stayed at two runs was forgotten when the last file was judged: 226 s, it said.
+  test('a dear file that stays behind still counts when the next one is judged', () => {
+    const paths = many(2);
+    const plan = rerunPlan(
+      paths,
+      costing(paths, () => 60_000),
+    );
+    expect(plan).toEqual({ groups: [{ times: 2, paths }], estimateMs: 120_000 });
+  });
+
   test('two runs of everything may take longer than the time meant for it, and still all run', () => {
     const paths = many(900);
     const plan = rerunPlan(
