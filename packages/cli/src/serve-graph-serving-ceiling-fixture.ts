@@ -457,5 +457,9 @@
  * raised 1726 → 1727, measured 1727 (2026-12-26, sweep round 4): `storage/src/driver-local-object.ts`, a file
  * the OS refuses is no missing one.
  * raised 1727 → 1733, measured 1733 (2026-12-26, sweep round 4): the six on `MIGRATE_CEILING`.
+ * raised 1733 → 1741, measured 1741 (2026-12-26, sweep round 4): the three on `MIGRATE_CEILING`, and query ×5:
+ * a row its rule failed on (`row-tally.ts`), a rule that narrows nothing said once (`policy-warnings.ts`),
+ * how long a `null` is kept (`cache-lease.ts`), a `null` in a list refused where it is sent
+ * (`input-null-error.ts`), and which commit a kept answer has seen (`seen-commits.ts`).
  */
-export const SERVING_ROLE_CEILING = 1733;
+export const SERVING_ROLE_CEILING = 1741;

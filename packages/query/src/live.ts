@@ -9,6 +9,7 @@
 import { tagKeys } from '@ultimat3/cache';
 import type { Ctx } from '@ultimat3/core';
 import { appVersion } from '@ultimat3/core';
+import { withPrimaryReads, withReplicaReads } from '@ultimat3/db';
 import type { StandardSchemaV1 } from '@ultimat3/schema';
 import { assertLiveOrderCollation } from './live-collation';
 import type { Patch } from './matcher';
@@ -20,6 +21,7 @@ import { queryHash } from './query';
 import type { QueryLimitCaller } from './rate-limit-gate';
 import { spendReadLimit } from './rate-limit-gate';
 import { builtFor, queryName } from './read';
+import { assertLiveScope, readRelation } from './scope-compose';
 import { assertNoSealedKey } from './sealed-shape';
 import type { QueryShape, SeekKey } from './shape';
 import { seekKeyOf } from './shape';
@@ -74,7 +76,8 @@ export interface LiveQuery {
    * two descriptions of one read that are only equal by luck.
    *
    * It executes on every call rather than memoising: a client joining an existing subscription
-   * must see the rows as they are now, not the window someone else opened.
+   * must see the rows as they are now, not the window someone else opened. On the primary, whatever
+   * its `sql` asks for: a window is read because of a change, and a standby may not have it yet.
    */
   execute(): Promise<readonly object[]>;
   /** Per-subscriber authorization. Called on subscribe *and* on every fanout. */
@@ -163,6 +166,7 @@ export async function toLiveQuery<TInput extends StandardSchemaV1, TRow extends 
   const reads = [...new Set([shape.entity, ...tagKeys(target.cache?.tags ?? [])])].sort();
   // The query's own policy object, not a copy: the same authz a direct read runs.
   const policy = target.policy;
+  const relation = readRelation(shape.entity);
 
   return {
     name,
@@ -172,9 +176,11 @@ export async function toLiveQuery<TInput extends StandardSchemaV1, TRow extends 
     policy,
     sqlText: source.toSQL().sql,
     limit: shape.limit,
-    execute: () => source.execute(),
+    // A scope of its own, already closed to the standby: one the `sql` opens inside joins it.
+    execute: () => withReplicaReads(() => withPrimaryReads(() => source.execute())),
     authorize: async (subject) => {
       guardQuery(policy, subject, 'live');
+      assertLiveScope(policy, subject, relation);
     },
     initialCursor: (rows) => ({
       epoch,

@@ -116,6 +116,9 @@ two differ, and it is why a surface that decides on input alone needs no edit.
   than for safety — it fails closed, but with "no clause allowed this actor", a reason naming no
   clause; `deny('<reason>')` carries one. Refused where it is WRITTEN, the same call
   `@ultimat3/scraping`'s `allowHosts: []` and `discriminated-union.ts`'s unroutable member make.
+- **A throwing clause does not end an `or()`** (`As of 2026-12`): the others are asked, one that allows
+  decides; when none does an error is raised, never read as a denial: the first not about the row
+  (`isAboutRow`), or a read would drop a row for what fails every row (`or-throws.test.ts`).
 - **`not()` never inverts `X_UNAUTHENTICATED`, and `or()` is what makes that true of a TREE**
   (`As of 2026-08-25`). A null actor is not a fact about this actor's grants; inverting it makes
   `not(can('order:internal'))` a public door into the internal one. Any denial carrying that code
@@ -166,6 +169,11 @@ two differ, and it is why a surface that decides on input alone needs no edit.
   scope-gated policy test failed as a 500-shaped throw instead of as the denial it asserts. The one
   cast left is `orgId: null` — core declares `orgId?: string`, so nothing typed can mint the
   `null` that `@ultimat3/query`'s `orgless()` guards against, and that test needs a producer.
+- **`onRowRead` is a proof, so it errs one way** (`evaluate.ts`): `row` is an enumerable getter on plain
+  args, never a proxy, so a spread or a `structuredClone` counts as a read, and nothing throws for being
+  watched. A rule that never touched it decides the same about every row; a look at its descriptor is
+  the one it does not hear. A combinator that copied the args would
+  report a read nobody made; one that read `row` early, on every rule's behalf, the same.
 - No `any`. Never throw a bare `Error` — use `errors.ts`.
 - **This package owns `X_FORBIDDEN`** and registers its title with core. `http`, `auth`
   and every surface adapter reuse the code and must not re-register it.
@@ -193,7 +201,9 @@ reappearing there is a failing test.
 |---|---|
 | `policy.ts` | `can`/`canActor`/`allow`/`deny`/`and`/`or`/`not` + decision recording, and `policyPermissions` |
 | `non-answer.ts` | the denial of a predicate that answered nothing: marked, and warned about once per rule |
-| `scope.ts` | `scoped(policy, scope)` / `policyScope` — the rule's SQL projection: a `ScopeNode` tree (condition, `or`, `and`, `via`) in entity's `PredicateNode` shape restated structurally (same tier), frozen at every depth. Not tenancy; combinators carry none |
+| `scope.ts` | `scoped(policy, scope)` / `policyScope` — the rule's SQL projection: a `ScopeNode` tree (condition, `or`, `and`, `via`) in entity's `PredicateNode` shape restated structurally (same tier), frozen at every depth. Not tenancy. `and()` joins its clauses' (`conjoined`), `or`/`not` carry none and `policyScope` warns once per such clause (`policy.scope_discarded`; refusing it is a major's) |
+| `scope-fix.ts` | `scopedFix(rule)`: the `scoped(…)` line a warning prints, with `[]` for whoever a clause admits to every row by its permission (`markGrant`); a clause with its own scope is never read as one |
+| `row-error.ts` | `isAboutRow`: whether what a rule threw is about the row. `or()` and `@ultimat3/query` ask this one list |
 | `policy-anonymous.ts` | `admitsAnonymous` — the one question a SURFACE asks of a built tree, apart from the file that builds them |
 | `evaluate.ts` | the single entry point; builds the trace, emits the one decision event. `evaluateEach` is it once per row — no batch shortcut |
 | `decisions.ts` | the `policy.decision` bus event — built only while subscribed, one call site, never PII. No slot (`X_INSTRUMENT_SLOT_FORBIDDEN`) |

@@ -18,6 +18,7 @@ import { t } from '@ultimat3/schema';
 import { readOnce } from './cache';
 import { answersAfter, MEMO_CASES } from './memo-after-transaction-fixture';
 import { query } from './query';
+import { sourceFor } from './read';
 import { registerQuery, resetQueries } from './registry';
 import { from } from './source';
 
@@ -103,5 +104,23 @@ describe.skipIf(!hasPostgres)('live · postgres · a transaction the request rea
       expect(await plans({})).toMatchObject([{ price: 20 }]);
     });
     resetQueries();
+  });
+
+  // Bound to the context it was built in, which is not where the transaction is kept.
+  test('a source built before a transaction and run inside it reads what it wrote', async () => {
+    const list = registerQuery(
+      'pricesBuiltBefore',
+      query({ input: t.object({}), policy: allow('public'), sql: () => from(TABLE, rows) }),
+    );
+    const [builder, runner] = [ctxOf(), ctxOf()];
+    await write(client, 10);
+    const source = await runWithContext(builder, () => sourceFor(list, {}));
+    const inside = await runWithContext(runner, () =>
+      withTransaction(async () => {
+        await write(db(), 77);
+        return await source.execute();
+      }),
+    );
+    expect(inside).toEqual([{ id: 1, price: 77 }]);
   });
 });

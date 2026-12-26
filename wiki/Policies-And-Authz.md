@@ -53,9 +53,47 @@ Policies live in `<feature>/policy.ts` and are referenced by name from the featu
 | MCP tool call | before the tool body, same evaluation | tool error carrying `X_FORBIDDEN` + `fix` |
 | Live query **subscribe** | at subscribe time | subscription rejected with `X_FORBIDDEN` |
 | Live query **per delivered row** | on every patch, for every row, for the lifetime of the subscription | the row is not delivered; no partial object, no id leak |
+| The same `live: true` query read once — HTTP, MCP, a server call, `.page()` | per row, once its `sql` returned it (`As of 2026-12`) | the row is left out, by the rule the live screen asks. The rows can still differ: a live window is cut at its `.limit()` before a `scoped()` policy's conditions, a page after |
 | Admin visibility | screen and field level | the screen does not render, and its MCP tool is not listed |
 
 The decision is surface-blind. The surface selects only how a denial is *rendered* — never whether authz runs, and never how input was validated.
+
+**Which reads ask a rule about each row.** A rule is always asked once per read with `row: null` ("may this actor read this at all"). It is asked again per row where the read hands it rows:
+
+| The query | The rule sees `row` | Rows it refuses |
+|---|---|---|
+| `live: true` | on every surface | dropped |
+| any, with a `scoped()` policy | on every surface | dropped |
+| neither | never: `sql` alone decides which rows are served | served |
+
+A rule that reads `row` on a query of the last kind is logged once per query, `query.policy.row_unasked`, with the edit: `policy: scoped(rule, (actor) => […])` asks it per row (`[]` narrows nothing), or filter in `sql` and give that query a rule that does not read `row`. A `download` hands over no row either, and applies no scope: under `scoped()` it is logged the same way, whatever its rule reads. Load what this actor may see in `download.handle`. The rows served are unchanged, and the log line is the only effect.
+
+**Narrow in `sql` or with `scoped()`; the rule is the last line.** The rule runs after `.limit()`, so rows it refuses still take their place in it: with a limit of 20 and twenty newer rows of other members, a member's own rows are not in the answer at all. A filter in `sql`, or a `scoped()` condition on a read over HTTP, MCP or `.page()`, is applied before the cut. A live window is shared by its subscribers and cut before anyone's scope, so put what every subscriber shares (the tenant, the channel) in `sql`, or page the read; `query.policy.live_scope_after_cut` names a query that showed somebody fewer rows for it. A scope that names the time is asked again of a row that changes and of a window sent whole, not as time goes by.
+
+**What a rule may count on in a row** (`As of 2026-12`):
+
+| The row | What happens |
+|---|---|
+| lacks a column the rule reads, because `sql` did not select it | the rule sees `undefined`, so `row.hidden !== true` admits it, and only a log line may say so: `query.policy.column_unselected` names the query and the column once. It is a sample: the rule is asked once more about the first row it admits, refuses and throws on in a read, and a column that only another row's way through the rule reads is not named. Write the rule to ask for the value that admits, `row.hidden === false`, which refuses a row without the column, and select the column. Test it: `expect(evaluate(rule, { actor, input: {}, row: { id: 'p1' } }).allowed).toBe(false)` |
+| makes the rule throw an error about that row (`row.author.id` with no author, two prices in two currencies) | that row is left out on every surface, the live screen included, and the others are served. The error is reported per query, rule and code or class, `query.policy.rule_threw`, with the `id` of the row it is met on first, and again every ten minutes while it goes on, with `rows`, how many were left out since. The answer is not cached. Write the rule for the row it can meet |
+
+An error is about the row when it is a `TypeError`, `RangeError`, `SyntaxError` or `URIError`, or one of
+`X_CURRENCY_MISMATCH`, `X_CURRENCY_UNKNOWN`, `X_INSTANT_INVALID`, `X_MONEY_INPUT_INVALID`,
+`X_MONEY_NOT_INTEGER` and `X_VALIDATION_FAILED`. The read, or the subscribe, **fails** with the error when
+
+- it is any other: a fact, a service or a context this process has not, a closed database, an abort, a
+  code of your own. No row is at fault, and code that acts on "there is none" must not be handed a short
+  list. To leave a row out, return `false`;
+- the rule threw on more of the rows it was asked about than it let through: then it is the rule. A row
+  it refused does not count for it, since a rule may refuse before it comes to the part that fails. A
+  live screen that is open keeps the rows it shows and is brought up to date once the rule answers again;
+- it was thrown with `row: null`: nothing was decided about anybody's row.
+
+**`or()` holds when one clause holds, whichever is written first** (`As of 2026-12`). A clause that throws
+does not stop the ones after it, so `or(ownRow, can('post:admin'))` shows an admin a row that `ownRow`
+throws on. When no clause allows, an error is raised: "could not say" is not a denial. It is the first that is not
+about the row (a missing service, a closed database), which fails the read; else the first, which leaves
+the row out.
 
 ### Many rows in one action — `decide(rows)`
 
@@ -210,13 +248,16 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or undefined fo
   returns `from()` gets each condition as a filter and each `or`/`and`/`via` node on
   `RowWindow.nodes`, which a repository provider hands to `.andWhereNode(node)` —
   [Queries: a scoped policy narrows the read](Queries-And-Live-Queries#a-scoped-policy-narrows-the-read).
-  Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`), never served unscoped: another `SqlSource`, a tree on a live
-  read (the matcher patches a flat shape), and a `via` over `from()` given a list of rows.
+  Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`), not served without it: another `SqlSource`, a tree on a live
+  read (the matcher patches a flat shape), and a `via` over `from()` given a list of rows, or a function
+  that returns its rows and never looks into `window.nodes`: only the statement can answer the hop, so
+  that function has to apply them. That it applies what it reads is not checked.
 - **A custom store** (`defineDriver`) takes a tree only when it declares `predicate:or` /
   `predicate:via`; otherwise `X_DRIVER_UNSUPPORTED`, before the store is called.
-- **The scope belongs to the clause it is declared on.** `and`/`or`/`not` over a scoped policy
-  carry none: the conjunction of children's scopes is not the scope of `or`. Scope the outermost
-  policy.
+- **`and()` keeps its clauses' scopes**, joined: every clause must hold, so every scope must
+  (`As of 2026-12`). `or()` and `not()` hand none down, since a clause's scope is not the scope of the
+  whole. A read under one logs `policy.scope_discarded` once per such clause, naming the read: scope the
+  outermost policy.
 - **Tenant scoping is not scope.** Tenancy stays the entity layer's (the tenant predicate every
   repository applies, [below](#tenancy)); a scope narrows what one actor sees inside a tenant and
   never replaces it.

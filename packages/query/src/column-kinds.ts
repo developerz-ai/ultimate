@@ -5,6 +5,9 @@
 import type { ColumnKind } from '@ultimat3/entity';
 import { entityForTable } from '@ultimat3/entity';
 
+/** Kinds that hold several values, or bytes: two of them are compared by reference in memory. */
+const COMPOUND: ReadonlySet<ColumnKind> = new Set(['money', 'array', 'bytea']);
+
 /** A column's declared kind, or `undefined` when nothing declares one. */
 export type KindOf = (column: string) => ColumnKind | undefined;
 
@@ -24,5 +27,15 @@ export function kindsOf(relation: string): KindOf {
   return (column) => {
     const kind = Object.hasOwn(columns, column) ? columns[column]?.$meta.kind : undefined;
     return kind === 'money' ? undefined : kind;
+  };
+}
+
+/** Whether a column of `relation` holds a value no single comparison answers (`COMPOUND`). */
+export function compoundIn(relation: string): (column: string) => boolean {
+  const columns = entityForTable(relation)?.$columns;
+  if (columns === undefined) return () => false;
+  return (column) => {
+    const kind = Object.hasOwn(columns, column) ? columns[column]?.$meta.kind : undefined;
+    return kind !== undefined && COMPOUND.has(kind);
   };
 }

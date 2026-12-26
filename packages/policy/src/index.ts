@@ -81,6 +81,7 @@ export {
   roleDefinitions,
   rolesGranting,
 } from './roles';
+export { isAboutRow } from './row-error';
 export type {
   PolicyScope,
   ScopeAnd,
@@ -92,6 +93,7 @@ export type {
   ScopeVia,
 } from './scope';
 export { policyScope, scoped } from './scope';
+export { scopedFix } from './scope-fix';
 export type {
   DenialStatus,
   HttpDenial,

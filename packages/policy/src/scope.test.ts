@@ -2,7 +2,8 @@
 // chain's predicate shape, and changes nothing about how the policy decides. The composed predicate
 // is pinned for the three viewers a feed has: anonymous, a member, an admin.
 
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { resetInstrumentation, subscribe } from '@ultimat3/core';
 import { evaluate } from './evaluate';
 import { clearPermissions, definePermissions } from './permissions';
 import type { Policy } from './policy';
@@ -10,7 +11,15 @@ import { allow, and, can, not, or, policyPermissions } from './policy';
 import { admitsAnonymous } from './policy-anonymous';
 import { decideBeforeInput } from './pre-input';
 import { clearRoles, defineRoles } from './roles';
-import { policyScope, type ScopeCondition, type ScopeNode, scoped } from './scope';
+import {
+  policyScope,
+  resetScopeWarnings,
+  SCOPE_DISCARDED,
+  type ScopeCondition,
+  type ScopeNode,
+  scoped,
+} from './scope';
+import { scopedFix } from './scope-fix';
 import { testActor } from './test-kit';
 
 interface Post {
@@ -90,9 +99,25 @@ describe('scoped(policy, scope)', () => {
     expect(where?.every((condition) => Object.isFrozen(condition))).toBe(true);
   });
 
-  test('the scope belongs to the clause it is declared on: a combinator over it carries none', () => {
+  test('and() hands down every clause’s scope, in clause order: all of them must hold', () => {
     const inner = visible();
-    expect(policyScope(and(inner, allow('also')), null)).toBeUndefined();
+    const recent = scoped(allow<unknown, Post>('recent'), () => [
+      { column: 'id', op: 'gt', value: 'p5' },
+    ]);
+    const member$ = member();
+    expect(policyScope(and(inner, allow('also')), member$)).toEqual(policyScope(inner, member$));
+    expect(policyScope(and(inner, and(allow('also'), recent)), member$)).toEqual([
+      { column: 'deletedAt', op: 'is-null' },
+      { column: 'orgId', op: 'eq', value: 'org-1' },
+      { column: 'id', op: 'gt', value: 'p5' },
+    ]);
+    // Every clause admits everything: the empty conjunction, never "no scope".
+    expect(policyScope(and(inner, allow('also')), admin())).toEqual([]);
+    expect(policyScope(and(rule(), allow('also')), member$)).toBeUndefined();
+  });
+
+  test('or() and not() hand down no clause’s scope: it is not the scope of the whole', () => {
+    const inner = visible();
     expect(policyScope(or(inner, allow('also')), null)).toBeUndefined();
     expect(policyScope(not(inner), null)).toBeUndefined();
   });
@@ -165,5 +190,93 @@ describe('a scope tree: or groups and via hops', () => {
     expect(members.every((node) => Object.isFrozen(node))).toBe(true);
     expect(hop !== undefined && 'via' in hop && Object.isFrozen(hop.via)).toBe(true);
     expect(hop !== undefined && 'via' in hop && Object.isFrozen(hop.where[0])).toBe(true);
+  });
+});
+
+describe('a scope under or() or not()', () => {
+  let warned: Readonly<Record<string, unknown>>[] = [];
+  beforeEach(() => {
+    resetScopeWarnings();
+    warned = [];
+    subscribe('log.record', ({ payload }) => {
+      if (payload.message === SCOPE_DISCARDED) warned.push(payload.fields);
+    });
+  });
+  afterEach(() => resetInstrumentation());
+
+  test('is said once per rule when a read asks for it, naming the clause and the edit', () => {
+    const composed = or(visible(), allow<unknown, Post>('also'));
+    for (const actor of [null, member(), admin()]) policyScope(composed, actor);
+    policyScope(and(rule(), composed), member());
+    policyScope(not(visible()), member());
+
+    expect(warned.map((each) => each['rule'])).toEqual([composed.label, not(visible()).label]);
+    expect(String(warned[0]?.['cause'])).toContain(composed.label);
+    // Pasted over `or(<sees all>, scoped(…))` it is asked of everybody, so it narrows nobody.
+    expect(String(warned[0]?.['fix'])).toStartWith(`${scopedFix(composed)}   # rule is or(`);
+  });
+
+  test('two rules with one label are two rules, each said once and by the read that met it', () => {
+    // A label is only the permissions of the clauses: another scope under the same ones is another loss.
+    const first = or(rule(), visible());
+    const second = or(
+      rule(),
+      scoped(rule(), () => []),
+    );
+    expect(second.label).toBe(first.label);
+    for (const actor of [member(), admin()]) {
+      policyScope(first, actor, 'feed');
+      policyScope(second, actor, 'archive');
+      policyScope(and(rule(), second), actor, 'archive');
+    }
+    expect(warned.map((each) => each['reader'])).toEqual(['feed', 'archive']);
+    expect(String(warned[1]?.['cause'])).toContain('"archive"');
+  });
+
+  test('is said of every clause that drops one, whichever of them is met first', () => {
+    const [either, neither] = [or(visible(), allow<unknown, Post>('also')), not(visible())];
+    const composed = and(either, rule(), neither);
+    policyScope(composed, member(), 'feed');
+    policyScope(composed, admin(), 'feed');
+    expect(warned.map((each) => each['rule'])).toEqual([either.label, neither.label]);
+  });
+
+  test('is said of the clause that drops it, however deep, and of no other above it', () => {
+    const either = or(visible(), allow<unknown, Post>('also'));
+    policyScope(not(either), member(), 'feed');
+    policyScope(or(rule(), and(rule(), not(either))), member(), 'archive');
+    expect(warned.map((each) => each['rule'])).toEqual([either.label]);
+    // Each that drops one of its own is said.
+    const both = or(rule(), and(visible(), or(rule(), visible())));
+    policyScope(both, member(), 'both');
+    expect(warned.map((each) => each['rule']).slice(1)).toEqual([
+      both.label,
+      or(rule(), visible()).label,
+    ]);
+  });
+
+  test('is said again of the same rule once it is reset', () => {
+    const composed = or(visible(), allow<unknown, Post>('also'));
+    policyScope(composed, member());
+    policyScope(composed, member());
+    expect(warned).toHaveLength(1);
+    resetScopeWarnings();
+    policyScope(composed, member());
+    expect(warned).toHaveLength(2);
+  });
+
+  test('is not said when the whole rule is scoped, or when no clause is', () => {
+    const whole = scoped(or(visible(), allow<unknown, Post>('also')), () => []);
+    policyScope(whole, member());
+    policyScope(and(whole, allow('also')), member());
+    policyScope(or(rule(), allow('also')), member());
+    policyScope(and(visible(), allow('also')), member());
+    expect(warned).toEqual([]);
+  });
+
+  test('building or evaluating the rule says nothing: only a read hands a scope down', () => {
+    const composed = or(visible(), allow<unknown, Post>('also'));
+    evaluate(composed, { actor: member(), input: {} });
+    expect(warned).toEqual([]);
   });
 });

@@ -464,8 +464,11 @@
  * the steps an attempt still has running when its row goes back (`steps-in-flight.ts`, `execute-leave.ts`,
  * `watched-wait.ts`), the order a replay answers them in (`steps-order.ts`) and what became of a step, said
  * once (`steps-trace.ts`). `cli/src/runtime-queue-release.ts`: split off its file.
+ * raised 1103 → 1106, measured 1106 (2026-12-26, sweep round 4, new files named against main): core: what an
+ * answer cached for one actor is filed under (`actor-authority.ts`). policy ×2: the edit a read prints
+ * (`scope-fix.ts`), and which error of a rule is about its row (`row-error.ts`).
  */
-export const MIGRATE_CEILING = 1103;
+export const MIGRATE_CEILING = 1106;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

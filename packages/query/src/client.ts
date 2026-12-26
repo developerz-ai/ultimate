@@ -232,7 +232,7 @@ function methodsOf<TInput extends StandardSchemaV1, TRow extends object>(
  * into the page's store before handing back `data`, so the return type here never changed. The
  * `fetch` option is the transport's injected `fetchImpl`, never a call made here.
  */
-function read(
+async function read(
   base: string,
   options: QueryClientOptions,
   name: string,
@@ -245,9 +245,8 @@ function read(
   // search string carries the rest. A missing value is refused before any request exists.
   const filled = fillWire(path, input);
   if (!filled.ok) {
-    return Promise.reject(
-      new QueryHttpPathInvalidError({ name, path, reason: `:${filled.missing} ${filled.reason}` }),
-    );
+    const reason = `:${filled.missing} ${filled.reason}`;
+    throw new QueryHttpPathInvalidError({ name, path, reason });
   }
   const at = filled.url;
   const search = searchOf(filled.rest, page);

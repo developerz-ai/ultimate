@@ -4,11 +4,19 @@
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { isolateTiers, lruTier, registerTier, resetTiers } from '@ultimat3/cache';
-import { configureCursorSigning, ctxOf, resetCursorSigning, userActor } from '@ultimat3/core';
-import type { Actor as PolicyActor, ScopeCondition } from '@ultimat3/policy';
-import { can, scoped } from '@ultimat3/policy';
+import {
+  configureCursorSigning,
+  ctxOf,
+  resetCursorSigning,
+  resetInstrumentation,
+  subscribe,
+  userActor,
+} from '@ultimat3/core';
+import type { Actor as PolicyActor, ScopeCondition, ScopeNode } from '@ultimat3/policy';
+import { and, can, scoped } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { paginate } from './pagination';
+import { ROW_RULE_UNASKED, resetPolicyWarnings } from './policy-warnings';
 import { query } from './query';
 import { runQuery, sourceFor } from './read';
 import { resetQueries } from './registry';
@@ -115,6 +123,16 @@ describe('a scoped policy composed into the read', () => {
     ]);
   });
 
+  test('and() over a scoped clause narrows the read by that clause’s scope', async () => {
+    const seen: RowWindow[] = [];
+    const both = and(can<unknown, Row>('post:read'), byOrg);
+    const rows = await runQuery(feed(both, pushedDown(seen)), {}, { ctx: ctxFor('org-a') });
+
+    expect(rows.length).toBe(19);
+    expect(rows.every((row) => (row as Row).orgId === 'org-a')).toBe(true);
+    expect(seen[0]?.filters).toHaveLength(2);
+  });
+
   test('the rule still runs on every returned row', async () => {
     // A scope WIDER than its rule — every row of the org, hidden or not: the rule drops `r025`.
     const orgOnly = scoped(rule, (actor): readonly ScopeCondition<Row>[] => [
@@ -159,18 +177,106 @@ describe('a scoped policy composed into the read', () => {
     expect(source.toSQL().sql).toBe('select * from "scoped_rows" order by "rank" asc nulls last');
   });
 
+  describe('a via hop, which only the statement can answer', () => {
+    const friends = scoped(can<unknown, Row>('post:read'), (actor): readonly ScopeNode<Row>[] => [
+      {
+        via: { column: 'orgId', entity: 'friends', target: 'orgId' },
+        where: [{ column: 'userId', op: 'eq', value: actor?.id }],
+      },
+    ]);
+    const read = (provider: (window: RowWindow) => readonly Row[]) =>
+      runQuery(feed(friends, provider), {}, { ctx: ctxFor('org-a') });
+    const kept: unknown[] = [];
+
+    test.each<[string, (window: RowWindow) => unknown]>([
+      ['copied', (window) => ({ ...window })],
+      ['taken out', ({ nodes }) => nodes],
+      ['handed on', (window) => kept.push(window.nodes)],
+      ['compared with nothing', (window) => window.nodes === undefined],
+    ])('is not applied by a function that had the nodes %s', async (_how, look) => {
+      const rows = read((window) => {
+        look(window);
+        return ALL;
+      });
+      await expect(rows).rejects.toBeUltimateError('X_QUERY_SCOPE_UNCOMPOSABLE');
+    });
+
+    test.each<[string, (nodes: NonNullable<RowWindow['nodes']>) => number]>([
+      ['each of them', (nodes) => nodes.reduce((sum) => sum + 1, 0)],
+      ['an iterator', (nodes) => [...nodes].length],
+      ['the first', ([first]) => Number(first !== undefined)],
+      ['an index', (nodes) => Number(nodes[0] !== undefined)],
+      ['how many', (nodes) => nodes.length],
+    ])('is taken for applied by one that looked at %s', async (_how, look) => {
+      const rows = await read(({ nodes = [] }) => (look(nodes) === 1 ? ALL.slice(0, 2) : ALL));
+      expect(rows).toHaveLength(2);
+    });
+
+    test('and the refusal never says to take the scope off', async () => {
+      const refused = await read(() => ALL).catch((error: unknown) => error);
+      const { fix } = refused as { readonly fix: string };
+      expect(fix).toContain('.andWhereNode(node)');
+      expect(fix).not.toContain('drop');
+    });
+  });
+
+  test('a download applies no scope, and says so once whether or not its rule reads a row', async () => {
+    const onInput = can<unknown, Row>('post:read');
+    const download = (name: string, policy: typeof onInput) =>
+      query({
+        input: t.object({}),
+        policy,
+        download: {
+          handle: async () => ({
+            body: new Uint8Array([1]),
+            contentType: 'application/octet-stream',
+            filename: 'rows.bin',
+          }),
+        },
+      }).named(name);
+    const said: unknown[] = [];
+    resetPolicyWarnings();
+    subscribe('log.record', ({ payload }) => {
+      if (payload.message === ROW_RULE_UNASKED) said.push(payload.fields['query']);
+    });
+    const narrowed = scoped(onInput, (actor): readonly ScopeCondition<Row>[] => [
+      { column: 'orgId', op: 'eq', value: actor?.orgId },
+    ]);
+    const target = download('scopedFile', narrowed);
+    for (let call = 0; call < 2; call += 1) await target({}, { ctx: ctxFor('org-a') });
+    await download('plainFile', onInput)({}, { ctx: ctxFor('org-a') });
+    // A read under the same policy is narrowed by it.
+    await runQuery(feed(narrowed), {}, { ctx: ctxFor('org-a') });
+    resetInstrumentation();
+    expect(said).toEqual(['scopedFile']);
+  });
+
+  /** A source an app wrote itself: it takes no predicate. */
+  const opaque: SqlSource<Row> = {
+    toSQL: () => ({ sql: 'select 1', params: [] }),
+    execute: async () => ALL,
+    shape: () => ({
+      entity: 'scoped_rows',
+      filters: [],
+      orderBy: [],
+      limit: null,
+      unsupported: [],
+    }),
+  };
+
+  test('a scope of nothing asks nothing of the source, and the rule still runs on every row', async () => {
+    const everything = scoped(rule, (): readonly ScopeCondition<Row>[] => []);
+    for (const policy of [everything, and(can<unknown, Row>('post:read'), everything)]) {
+      resetQueries();
+      const target = query({ input: t.object({}), policy, sql: () => opaque }).named('scopedOpen');
+      const rows = await runQuery(target, {}, { ctx: ctxFor('org-a') });
+      // The rows of the other org and the hidden one are the rule's to refuse.
+      expect(rows.length).toBe(19);
+      expect(rows.every((row) => (row as Row).orgId === 'org-a')).toBe(true);
+    }
+  });
+
   test('a scope over a source that cannot take a predicate is refused, not dropped', async () => {
-    const opaque: SqlSource<Row> = {
-      toSQL: () => ({ sql: 'select 1', params: [] }),
-      execute: async () => ALL,
-      shape: () => ({
-        entity: 'scoped_rows',
-        filters: [],
-        orderBy: [],
-        limit: null,
-        unsupported: [],
-      }),
-    };
     const target = query({ input: t.object({}), policy: byOrg, sql: () => opaque }).named(
       'scopedOpaque',
     );

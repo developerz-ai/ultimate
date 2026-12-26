@@ -2,6 +2,7 @@
 // position and `hasMore` come from what the SOURCE read — never from what a per-row rule left of
 // it, or a rule stricter than its scope ended the listing at the first row it dropped.
 import { kindsOf } from './column-kinds';
+import { RowTally } from './row-tally';
 import type { RuleCheck } from './scope-compose';
 import { ruleCheckOf } from './scope-compose';
 import type { QueryShape, SeekKey } from './shape';
@@ -23,7 +24,10 @@ export interface PageWindow {
   readonly rows: readonly object[];
   /** The row the next page resumes after — the last SOURCE row consumed, admitted or not. */
   readonly position: object | undefined;
-  /** Source rows up to and including `position`: what a declared `.limit()` counts as served. */
+  /**
+   * What a declared `.limit()` counts as served: source rows up to and including `position`, or, for
+   * a page cut from the whole read, the rows themselves.
+   */
   readonly consumed: number;
   /** Another page follows. A cursor is minted exactly when this is true. */
   readonly more: boolean;
@@ -38,9 +42,39 @@ export function pageWindow(
   shape: QueryShape,
 ): Promise<PageWindow> {
   const check = ruleCheckOf(base);
-  return check === null
-    ? plainWindow(base, after, first, left, shape)
+  if (check === null) return plainWindow(base, after, first, left, shape);
+  return check.bounded
+    ? windowOfWhole(check, after, first, left, shape)
     : refilledWindow(check, after, first, left, shape);
+}
+
+/**
+ * The rows strictly after `after`, the next `limit` of them a call: pushed down, or cut from the ONE
+ * read of a source with no `seek()`, which answers all it has each time it is asked.
+ */
+function windowsAfter(
+  source: SqlSource<object>,
+  after: SeekKey | null,
+  shape: QueryShape,
+): (limit: number) => Promise<readonly object[]> {
+  const { seek } = source;
+  if (seek !== undefined) {
+    let last: object | undefined;
+    return async (limit) => {
+      const from = last === undefined ? after : seekKeyOf(last, shape);
+      const rows = await seek.call(source, from, limit).execute();
+      last = rows[rows.length - 1];
+      return rows;
+    };
+  }
+  let whole: readonly object[] | undefined;
+  let at = 0;
+  return async (limit) => {
+    whole ??= inTotalOrder(await source.execute(), after, shape);
+    const rows = whole.slice(at, at + limit);
+    at += rows.length;
+    return rows;
+  };
 }
 
 /** One read of `first + 1` rows: the extra row's presence *is* `hasMore`, with no count query. */
@@ -51,17 +85,53 @@ async function plainWindow(
   left: number,
   shape: QueryShape,
 ): Promise<PageWindow> {
-  const window = Math.min(left, first + 1);
-  const source = base.seek === undefined ? base : base.seek(after, window);
-  const executed = await source.execute();
-  const scoped =
-    base.seek === undefined ? inTotalOrder(executed, after, shape).slice(0, window) : executed;
+  const scoped = await windowsAfter(base, after, shape)(Math.min(left, first + 1));
   const rows = scoped.slice(0, first);
   return {
     rows,
     position: rows[rows.length - 1],
     consumed: rows.length,
     more: scoped.length > first,
+  };
+}
+
+/**
+ * One page cut from the WHOLE read. It costs what the read itself costs, which the read's declared
+ * `.limit()` bounds, and in return every page is full and the cursor is about served rows alone: it
+ * names one, and counts them. The rule is asked about the rows after the cursor until the page is full
+ * and one more is there, and about all of them where it threw on more of those than it let through:
+ * whether that is the rule or a few rows is the whole read's to say. A page that is full before it
+ * comes to them is served: every row on it was admitted, it says that more follow, and the page that
+ * meets them fails.
+ */
+async function windowOfWhole(
+  check: RuleCheck,
+  after: SeekKey | null,
+  first: number,
+  left: number,
+  shape: QueryShape,
+): Promise<PageWindow> {
+  const { unchecked } = check;
+  const whole = await (unchecked.total?.() ?? unchecked).execute();
+  const ahead = inTotalOrder(whole, after, shape);
+  const wanted = Math.min(left, first + 1);
+  const tally = new RowTally();
+  const asked = new Set<object>();
+  const admitted: object[] = [];
+  for (const row of ahead) {
+    if (admitted.length === wanted) break;
+    asked.add(row);
+    if (check.admits(row, tally)) admitted.push(row);
+  }
+  if (tally.undecided !== undefined) {
+    for (const row of whole) if (!asked.has(row)) check.admits(row, tally);
+  }
+  const rows = tally.settle(admitted.slice(0, first));
+  return {
+    rows,
+    position: rows[rows.length - 1],
+    consumed: rows.length,
+    more: admitted.length > first,
   };
 }
 
@@ -80,25 +150,27 @@ async function refilledWindow(
 ): Promise<PageWindow> {
   const read: object[] = [];
   const admitted: number[] = [];
-  let from = after;
+  const tally = new RowTally();
+  const page = (unread: boolean): PageWindow => {
+    const window = served(read, admitted, first, unread);
+    tally.settle(window.rows);
+    return window;
+  };
+  const next = windowsAfter(check.unchecked, after, shape);
   let budget = left;
   for (let pass = 0; pass <= RULE_REFILL_WINDOWS; pass += 1) {
     const window = Math.min(budget, first + 1);
-    const rows = await check.seekUnchecked(from, window).execute();
+    const rows = await next(window);
     for (const row of rows) {
       read.push(row);
-      if (check.admits(row)) admitted.push(read.length - 1);
+      if (check.admits(row, tally)) admitted.push(read.length - 1);
     }
     budget -= rows.length;
-    const tail = rows[rows.length - 1];
     // Ran out: the source had no more, or the declared limit has none left to give.
-    if (rows.length < window || budget <= 0 || tail === undefined) {
-      return served(read, admitted, first, false);
-    }
+    if (rows.length < window || budget <= 0) return page(false);
     if (admitted.length > first) break;
-    from = seekKeyOf(tail, shape);
   }
-  return served(read, admitted, first, true);
+  return page(true);
 }
 
 /** The page over what a refill read; `unread` says the source may hold rows past the last read. */
