@@ -14,6 +14,12 @@ const MIN_ENV_SECRET = 6;
 /** One line of a credential of several is one too, once it is too long to be a word of prose. */
 const MIN_ENV_SECRET_LINE = 16;
 
+/**
+ * Stands for a known value until every other rule has read the text: a letter like another, for the
+ * mask itself has brackets, which end a named value there and would leave its rest to be read.
+ */
+const KNOWN = '\uE000';
+
 /** Line for line, so that line 40 of the raw text is still line 40 of what is shown. */
 const hidden = (value: string): string => value.replace(/[^\n]+/g, REDACTED);
 
@@ -122,10 +128,13 @@ function envSecrets(env: Env): readonly string[] {
  */
 export function redactedText(text: string, env: Env = process.env): string {
   let out = plainBunOutput(text);
-  for (const secret of envSecrets(env)) out = out.replaceAll(secret, hidden);
+  for (const secret of envSecrets(env)) {
+    out = out.replaceAll(secret, (value) => value.replace(/[^\n]+/g, KNOWN));
+  }
   return cutNamed(redactUrlPassword(out.replace(PRIVATE_KEY, hidden)))
     .replace(BEARER, `$1$2${REDACTED}`)
-    .replace(LOWER_BEARER, `$1$2${REDACTED}`);
+    .replace(LOWER_BEARER, `$1$2${REDACTED}`)
+    .replaceAll(KNOWN, REDACTED);
 }
 
 /**

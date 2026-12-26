@@ -157,7 +157,11 @@ describe('unit · the offline assertion lands where the e2e step can find it', (
     expect(e2eOf('pricing', 'site')).not.toContain('cookieStore');
 
     const app = e2eOf('feed', 'app', '@notes/i18n');
-    expect(app).toContain('expect(shown).not.toBe(opened);');
+    // By the app's own word: under 'last-member' the page itself is the right answer.
+    expect(app).toContain("import { config } from '../../../../app.config';");
+    expect(app).toContain("config.pwa.offline.personalPages === 'last-member'");
+    expect(app).toContain('expect(shown === opened).toBe(keeps);');
+    expect(e2eOf('feed/[id]', 'app')).toContain(" from '../../../../../app.config';");
     expect(app).not.toContain('cookieStore');
     for (const source of [site, app]) expect(source).not.toContain('page.title()');
   });

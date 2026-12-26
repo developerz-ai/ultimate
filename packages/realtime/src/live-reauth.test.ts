@@ -174,17 +174,21 @@ describe('once it has', () => {
     expect(at.frames.map((frame) => frame.type)).toEqual(['snapshot', 'patch']);
   });
 
-  test('an earlier actor answered for late does not silence the page', async () => {
+  test.each([
+    ['admitted', () => lister('eve')],
+    ['refused', demoted],
+  ])('an earlier actor %s late takes nothing from the page', async (_answer, earlier) => {
     const at = await world();
-    const first = at.become(lister('eve'));
+    const first = at.become(earlier());
     await turns(1);
     const second = at.become(lister('ada'));
     await at.answer('newest');
     expect(await second).toEqual([]);
     expect(at.frames.map(shown)).toEqual([['a']]);
     await at.answer();
-    await first;
+    expect(await first).toEqual([]);
     await turns(2);
+    expect(at.registry.subscription(at.socket.id, 'one')).toBeDefined();
     at.frames.length = 0;
     await at.write('b');
     expect(at.frames.map((frame) => frame.type)).toEqual(['patch']);

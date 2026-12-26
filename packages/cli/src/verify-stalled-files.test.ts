@@ -271,6 +271,40 @@ describe('a parallel run', () => {
     ]);
   });
 
+  test('a closing line a test printed does not end the run', () => {
+    const child = '\n 4 pass\n 0 fail\nRan 4 tests across 4 files. [9.00ms]';
+    const inner = ABCD.map((file) => pass(`inner/${file}`)).join('\n');
+    // The summary alone, a whole run's output, and that before any file here had a result.
+    for (const text of [
+      `${pass('a.test.ts')}\n${child}`,
+      `${pass('a.test.ts')}\n${inner}\n${child}`,
+      `${inner}\n${child}`,
+    ]) {
+      expect(said(runOutcomes(parallel(ABCD, text)))).toEqual(
+        ABCD.map((file) => `${file} unknown`),
+      );
+    }
+    // Bun's own, of a process that stayed after it: skipped and crashed ones are counted as well.
+    const whole = [
+      '\na.test.ts:\n(pass) one [1ms]\n(skip) two\n(todo) three',
+      '\nb.test.ts:\n(fail) one [1ms]',
+      '\nc.test.ts:\n✗ c.test.ts (worker crashed: SIGSEGV)',
+      '\n 1 pass\n 1 skip\n 1 todo\n 2 fail\nRan 5 tests across 4 files. [9.00ms]',
+    ].join('\n');
+    expect(said(runOutcomes(parallel(ABCD, whole)))).toEqual([
+      'a.test.ts finished/passed',
+      'b.test.ts finished/failed',
+      'c.test.ts finished/failed',
+      'd.test.ts finished/none',
+    ]);
+    // A run that ended by itself printed that line last, however little it printed of its tests.
+    const quiet = `${pass('a.test.ts')}\n\n 9 pass\n 0 fail\nRan 9 tests across 4 files. [9.00ms]`;
+    expect(said(runOutcomes({ ...parallel(ABCD, quiet), stopped: false }))).toEqual([
+      'a.test.ts finished/passed',
+      ...ABCD.slice(1).map((file) => `${file} finished/none`),
+    ]);
+  });
+
   test('a file bun gave up for want of a worker never started, though the closing line counts it', () => {
     // To the line, as bun 1.5.0 answers when the workers it starts again are killed too.
     const text = [

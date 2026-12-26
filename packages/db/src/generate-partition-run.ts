@@ -8,7 +8,7 @@ import type { DbClient } from './client';
 import type { EntityDescriptionLike } from './entity-shape';
 import { type PartitionMaintenanceOptions, partitionMaintenance } from './generate-partition';
 import { setLocal } from './local-settings';
-import { partitionEnd, RETIRING_COMMENT } from './partition-function';
+import { RANGE_END, retiringComment } from './partition-function';
 import { partitionRoleRefused, partitionsLeftOpen } from './partition-refused';
 import { identifier, literal, raw, type SqlFragment, sql } from './sql';
 import { withTransaction } from './transaction';
@@ -88,32 +88,33 @@ interface Retention {
 }
 
 /**
- * Has what bears `name`, now that this transaction holds a lock on it, expired? By the end of its own
- * range and never by the name, which another partition may have taken since: so an older release's
- * function, which goes by the name, is answered here too.
+ * The end of the range of what bears `name`, now that this transaction holds a lock on it, if that
+ * has expired: of a partition of the table, or of one that was marked and stands alone. Never by the
+ * name, which another table may have taken since: so an older release's function, which goes by the
+ * name, is answered here too.
  */
-async function hasExpired(tx: DbTx, by: Retention, name: string): Promise<boolean> {
+async function expiredEnd(
+  tx: DbTx,
+  by: Retention,
+  name: string,
+  detached: boolean,
+): Promise<string | undefined> {
   await setLocal(tx, { datestyle: 'ISO, YMD', timezone: 'UTC' });
-  const row = await tx.one<{ readonly expired: boolean }>(sql`
-    select ${raw(partitionEnd('to'))} <= ${by.instant.toISOString()}::timestamptz at time zone 'UTC'
-        - make_interval(secs => ${by.keepMs}::double precision / 1000) as expired
-    from pg_class c join pg_inherits h on h.inhrelid = c.oid
-    where c.oid = to_regclass(${identifier(name).text}) and h.inhparent = to_regclass(${identifier(by.table).text})`);
-  return row?.expired === true;
-}
-
-/** Does it carry the mark of a retirement, and stand alone? The mark is the table's, not the name's. */
-async function isRetired(tx: DbTx, name: string): Promise<boolean> {
-  const row = await tx.one<{ readonly retired: boolean }>(sql`
-    select not c.relispartition and obj_description(c.oid, 'pg_class') = ${RETIRING_COMMENT} as retired
-    from pg_class c where c.oid = to_regclass(${identifier(name).text})`);
-  return row?.retired === true;
+  const row = await tx.one<{ readonly until: string }>(sql`
+    select (${raw(RANGE_END)})::text as until from pg_class c
+    left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = to_regclass(${identifier(by.table).text})
+    where c.oid = to_regclass(${identifier(name).text})
+    and case when ${detached} then not c.relispartition else h.inhrelid is not null end
+    and ${raw(RANGE_END)} <= ${by.instant.toISOString()}::timestamptz at time zone 'UTC'
+      - make_interval(secs => ${by.keepMs}::double precision / 1000)`);
+  return row?.until;
 }
 
 /**
  * The owner's way: the parent keeps serving, because `concurrently` never locks it exclusively. Each
  * step names a table, and between two of them the name can become another one's: so the mark goes on
- * a partition that has expired, and the drop takes what carries the mark. `false`: nothing was dropped.
+ * a partition that has expired, with the end of its range, and the drop takes what carries one that
+ * has. `false`: nothing was dropped.
  */
 async function retire(
   client: DbClient,
@@ -130,8 +131,9 @@ async function retire(
     const marked = await bounded(client, ms, async (tx) => {
       if (await gone(tx)) return false;
       await tx.execute(raw(`lock table only ${child} in share update exclusive mode`));
-      if (!(await hasExpired(tx, by, name))) return false;
-      await tx.execute(raw(`comment on table ${child} is ${literal(RETIRING_COMMENT).text}`));
+      const end = await expiredEnd(tx, by, name, false);
+      if (end === undefined) return false;
+      await tx.execute(raw(`comment on table ${child} is ${literal(retiringComment(end)).text}`));
       return true;
     });
     if (!marked) return false;
@@ -142,7 +144,7 @@ async function retire(
   return bounded(client, ms, async (tx) => {
     if (await gone(tx)) return false;
     await tx.execute(raw(`lock table only ${child} in access exclusive mode`));
-    if (!(await isRetired(tx, name))) return false;
+    if ((await expiredEnd(tx, by, name, true)) === undefined) return false;
     await tx.execute(raw(`drop table ${child}`));
     return true;
   });
@@ -176,20 +178,23 @@ export async function maintainPartitions(
     1,
   );
   try {
-    const { created: due, open } = await ask(client, ms, create);
-    // Every call makes what is due by then: the period can turn between two of them.
-    const created = [...due];
-    // After the partitions are there, and before anything is dropped: what is open is for a person.
-    if (open !== undefined) throw partitionsLeftOpen(entity.table, open);
+    const created: string[] = [];
+    // Every call makes what is due by then: the period can turn between two of them. What one finds
+    // open is for a person, and ends the run there: the partitions are made, and none is dropped.
+    const next = async (statement: SqlFragment): Promise<Answer> => {
+      const answer = await ask(client, ms, statement);
+      created.push(...answer.created);
+      if (answer.open !== undefined) throw partitionsLeftOpen(entity.table, answer.open);
+      return answer;
+    };
+    await next(create);
     const dropped: string[] = [];
     if (partition.retain === undefined || options.from !== undefined) return { created, dropped };
-    let answer = await ask(client, ms, judge);
-    created.push(...answer.created);
+    let answer = await next(judge);
     // The function retires one per call and stops answering any: every turn is a partition fewer.
     while (answer.dropped.length > 0) {
       dropped.push(...answer.dropped);
-      answer = await ask(client, ms, judge);
-      created.push(...answer.created);
+      answer = await next(judge);
     }
     const by = { table: entity.table, instant, keepMs: Math.trunc(partition.retain.afterMs) };
     for (const expired of answer.expired) {

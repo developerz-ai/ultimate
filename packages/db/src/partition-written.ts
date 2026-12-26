@@ -49,12 +49,10 @@ const typesOf = (args: string): string =>
     })
     .join(', ');
 
+const typesIn = (sql: string): string => typesOf(sql.slice(sql.indexOf('(') + 1));
+const TODAYS = typesIn(PARTITION_SIGNATURE);
 /** The function's own two, today's and the one before `since`: another list is another function. */
-const SIGNATURES: ReadonlySet<string> = new Set(
-  [PARTITION_SIGNATURE, PARTITION_FUNCTION_RETIRED_SQL].map((sql) =>
-    typesOf(sql.slice(sql.indexOf('(') + 1)),
-  ),
-);
+const OURS: ReadonlySet<string> = new Set([TODAYS, typesIn(PARTITION_FUNCTION_RETIRED_SQL)]);
 
 const VERB = /^(create|drop)\s+(?:or\s+replace\s+)?(?:function|routine)\s+(?:if\s+exists\s+)?/i;
 const NAMED = /^\s*(?:(?:"[^"]+"|[\w$]+)\s*\.\s*)?("[^"]+"|[\w$]+)\s*(\()?/;
@@ -66,7 +64,7 @@ const NAMED = /^\s*(?:(?:"[^"]+"|[\w$]+)\s*\.\s*)?("[^"]+"|[\w$]+)\s*(\()?/;
  */
 function touchesOurs(
   statement: string,
-): { readonly creates: boolean; readonly signature: string | null } | undefined {
+): { readonly creates: boolean; readonly argTypes: string | null } | undefined {
   const verb = VERB.exec(statement);
   if (verb === null) return undefined;
   const creates = verb[1]?.toLowerCase() === 'create';
@@ -75,9 +73,9 @@ function touchesOurs(
     const [opening = '', named = '', open] = NAMED.exec(item) ?? [];
     const name = named.startsWith('"') ? named.slice(1, -1) : named.toLowerCase();
     if (name !== PARTITION_FUNCTION) continue;
-    if (open === undefined) return { creates, signature: null };
-    const signature = typesOf(item.slice(opening.length));
-    if (SIGNATURES.has(signature)) return { creates, signature };
+    if (open === undefined) return { creates, argTypes: null };
+    const argTypes = typesOf(item.slice(opening.length));
+    if (OURS.has(argTypes)) return { creates, argTypes };
   }
   return undefined;
 }
@@ -94,16 +92,16 @@ const locksIt = (statement: string): boolean =>
 export function partitionSetupIn(
   migrations: readonly { readonly up: string }[],
 ): readonly string[] | undefined {
-  let held: { readonly signature: string; readonly setup: readonly string[] } | undefined;
+  let held: { readonly argTypes: string; readonly setup: readonly string[] } | undefined;
   let dropped = false;
   for (const { up } of migrations) {
     if (!up.toLowerCase().includes(PARTITION_FUNCTION)) continue;
     for (const statement of statementsOf(up).map(bare)) {
       const ours = touchesOurs(statement);
-      if (ours?.creates === true && ours.signature !== null) {
-        held = { signature: ours.signature, setup: [`${statement};`] };
+      if (ours?.creates === true && ours.argTypes !== null) {
+        held = { argTypes: ours.argTypes, setup: [`${statement};`] };
       } else if (ours !== undefined && held !== undefined) {
-        if (ours.signature !== null && ours.signature !== held.signature) continue;
+        if (ours.argTypes !== null && ours.argTypes !== held.argTypes) continue;
         held = undefined;
         dropped = true;
       } else if (held !== undefined && locksIt(statement)) {
@@ -113,6 +111,10 @@ export function partitionSetupIn(
   }
   return held?.setup ?? (dropped ? [] : undefined);
 }
+
+/** Whether `written` has today's argument list, so `create or replace` puts it back in place. */
+export const sameArguments = (written: readonly string[]): boolean =>
+  touchesOurs(written[0] ?? '')?.argTypes === TODAYS;
 
 /** Compared whole: one word more is another function. */
 export const sameSetup = (written: readonly string[], wanted: readonly string[]): boolean =>

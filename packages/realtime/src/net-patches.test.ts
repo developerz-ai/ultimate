@@ -98,6 +98,30 @@ describe('what several changes come to', () => {
     ]);
   });
 
+  test('is judged and told by the row as it ended, where what is retained does not reach that far', async () => {
+    const lsn = formatLsn(1);
+    const retained: RowPatch[] = [
+      { op: 'update', id: 'p1', row: { id: 'p1', owner: 'ann', title: 'a' }, lsn, index: 0 },
+    ];
+    // Handed on by a read whose own patch is not kept yet.
+    const rows = [{ id: 'p1', owner: 'bob', title: 'b', body: 'c' }];
+    const net = netPatches(retained, rows, null);
+    expect(net.map((patch) => patch.row)).toEqual([{ id: 'p1', owner: 'bob', title: 'b' }]);
+    const definition = {
+      visible: ({ row: { owner }, actor }) => owner === actor?.id,
+    } as LiveQueryDefinition;
+    const sent = (id: string, held: readonly string[]) =>
+      new SubscriberGate({}).filterPatches(
+        { qid: 'q', input: {}, definition, rows },
+        { sid: 's', actor: userActor({ id }) },
+        net,
+        new Set(held),
+      );
+    expect(await sent('ann', [])).toEqual([]);
+    expect(await sent('ann', ['p1'])).toEqual([{ op: 'delete', id: 'p1', row: null, lsn }]);
+    expect((await sent('bob', [])).map((patch) => patch.row)).toEqual(rows);
+  });
+
   test('says each row once, and names every write behind one that is there', () => {
     const at = (op: RowPatch['op'], id: string, lsn: number, more: Partial<RowPatch> = {}) => ({
       op,

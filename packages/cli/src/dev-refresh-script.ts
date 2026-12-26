@@ -36,8 +36,9 @@ export const refreshTag = (generation: string): string =>
  *   reload with the page from before it. A browser that blocks site data throws there: the reload
  *   goes ahead, since a tab that never refreshes is the worse of the two;
  * - `typed` is each field a person typed in (`inputType`) and what it held before that, so a page
- *   nobody wrote in never asks and an emptied field does. One taken out of the page stays listed: it
- *   may be put back, and the list ends with the page, at the next save;
+ *   nobody wrote in never asks and an emptied field does. An editable element holds its markup, since
+ *   bold changes no text; a lone `<br>` is what a browser leaves in an emptied one. A field taken out
+ *   of the page stays listed: it may be put back, and the list ends with the page, at the next save;
  * - `place` keeps the bar where it can be clicked: in the dialog on top, which is what a click in the
  *   corner lands on (its backdrop included), else in the page. A dialog that opens later, or is
  *   removed without closing, is found at the next beat;
@@ -53,8 +54,8 @@ export const refreshScript = (): string => `(() => {
   let source, timer, bar;
   let heard = 0, failed = 0, resting = false, told = mine, missed = false, red = false;
 
-  const textOf = (el) => el.isContentEditable ? el.textContent : el.value;
-  const written = () => [...typed].some(([el, before]) => el.isConnected && textOf(el) !== before);
+  const held = (el) => el.isContentEditable ? el.innerHTML.replace(/^<br>$/, '') : el.value;
+  const written = () => [...typed].some(([el, before]) => el.isConnected && held(el) !== before);
   const wrote = (before) => (event) => {
     const el = event.composedPath()[0];
     if (event.isTrusted && event.inputType && !typed.has(el)) typed.set(el, before(el));
@@ -150,7 +151,7 @@ export const refreshScript = (): string => `(() => {
   };
   const stale = () => Date.now() - heard > ${STALE_MS};
 
-  addEventListener('beforeinput', wrote(textOf), true);
+  addEventListener('beforeinput', wrote(held), true);
   addEventListener('input', wrote((el) => el.defaultValue || ''), true);
   document.addEventListener('close', place, true);
   document.addEventListener('visibilitychange', () => {

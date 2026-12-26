@@ -11,8 +11,14 @@ export const PARTITION_FUNCTION = 'ultimate_partitions';
 /** `_p20261101`: the suffix every partition carries — its lower bound, UTC, `YYYYMMDD`. */
 export const PARTITION_SUFFIX_BYTES = 10;
 
-/** What a retiring partition's comment says, so a detached orphan is known to be this package's. */
+/**
+ * How a retiring partition's comment begins, so a detached orphan is known to be this package's. The
+ * end of its range follows (`retiringComment`): the catalog forgets that with the detach.
+ */
 export const RETIRING_COMMENT = 'ultimate:partition-retiring';
+
+/** The whole comment. `end` is as Postgres writes a timestamp in ISO, in UTC. */
+export const retiringComment = (end: string): string => `${RETIRING_COMMENT} until ${end}`;
 
 /**
  * The widest range one call of the owner's may make partitions over, in intervals: 27 years of days.
@@ -52,6 +58,13 @@ export const PARTITION_LOCKDOWN = 'ultimate_partitions_lockdown';
  */
 export const partitionEnd = (end: 'from' | 'to'): string =>
   `(regexp_match(pg_get_expr(c.relpartbound, c.oid), '${end.toUpperCase()} \\(''([^'']+)''\\)'))[1]::timestamp`;
+
+/**
+ * Where the range of `c` ends, a partition or one that was marked and is detached. A mark of a release
+ * up to 33.3 holds no end: `null` like an open one, so no clock says that it has expired.
+ */
+export const RANGE_END = `case when c.relispartition then ${partitionEnd('to')}
+        else substring(obj_description(c.oid, 'pg_class') from '^${RETIRING_COMMENT} until ([-0-9:. ]+)$')::timestamp end`;
 
 const NAME = identifier(PARTITION_FUNCTION).text;
 
@@ -224,20 +237,18 @@ begin
         using errcode = '42501', detail = opened::text, hint = 'give it to the owner of the table, as its own owner or a superuser';
     end if;
   end if;
-  if keep_ms is not null then
+  if keep_ms is not null and opened = '[]' then
     cut := (case when owns then instant else least(instant, now()) end at time zone 'UTC')
       - make_interval(secs => keep_ms / 1000.0);
     for child in select c.oid as id, c.relname::text as name, case when h.inhrelid is null then 'detached'
       when h.inhdetachpending then 'pending' else 'attached' end as state,
-      case when h.inhrelid is null then to_date(right(c.relname, 8), 'YYYYMMDD')::timestamp + step
-        else ${partitionEnd('to')} end as until
+      ${RANGE_END} as until
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
       where n.nspname = home and c.relkind = 'r' and c.relowner = parent_owner
       and length(c.relname) = length(parent) + ${PARTITION_SUFFIX_BYTES}
       and left(c.relname, length(parent) + 2) = parent || '_p' and right(c.relname, 8) ~ '^[0-9]{8}$'
-      and (h.inhrelid is not null or (not c.relispartition and
-        obj_description(c.oid, 'pg_class') = '${RETIRING_COMMENT}')) order by c.relname loop
+      and (h.inhrelid is not null or not c.relispartition) order by c.relname loop
       continue when coalesce(child.until > cut, true);
       if owns then
         expired := expired || jsonb_build_object('name', child.name, 'state', child.state);
@@ -249,8 +260,7 @@ begin
       select h.inhdetachpending into pending from pg_class c
         left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
         where c.oid = child.id and c.oid = to_regclass(format('%I.%I', home, child.name))
-        and c.relowner = parent_owner and ((h.inhrelid is not null and ${partitionEnd('to')} <= cut) or (not c.relispartition and
-          obj_description(c.oid, 'pg_class') = '${RETIRING_COMMENT}'));
+        and c.relowner = parent_owner and (h.inhrelid is not null or not c.relispartition) and ${RANGE_END} <= cut;
       continue when not found;
       if pending is not null then
         execute format('alter table %I.%I detach partition %I.%I', home, parent, home, child.name)

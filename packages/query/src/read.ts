@@ -144,10 +144,9 @@ export function builtFor(
     const audit = auditFor(target, ctx, options);
     // A source handed out is executed by its caller — `@ultimat3/mcp`'s served tool among them —
     // so an audited read records per `execute()`, and a build that refuses records here.
-    // Built as a named actor or under a context handed in, it executes as that one: the caller's own
-    // may be another by then. A build that decided about nobody is run in its reader's (`live.ts`).
-    const named = options.ctx !== undefined && options.unenforced === undefined;
-    const bind = options.actor !== undefined || named ? ctx : undefined;
+    // Whoever its policy decided about, it executes as that one: the context it is run in may be
+    // another's by then. A build that decided about nobody is run in its reader's (`live.ts`).
+    const bind = options.actor !== undefined || options.unenforced === undefined ? ctx : undefined;
     if (audit === null) return boundTo(bind, await admitAndBuild(target, raw, ctx, options, null));
     let input: unknown;
     const source = await auditedBuild(audit, async () => {
@@ -225,7 +224,7 @@ function readRows(
   target: AnyQuery,
   raw: unknown,
   ctx: Ctx,
-  options: QueryOptions,
+  options: SourceOptions,
   trace: ReadTrace | null,
 ): Promise<readonly object[]> {
   const name = queryName(target);
@@ -264,7 +263,7 @@ async function readRowsIn(
   target: AnyQuery,
   raw: unknown,
   ctx: Ctx,
-  options: QueryOptions,
+  options: SourceOptions,
   trace: ReadTrace | null,
 ): Promise<readonly object[]> {
   const def = defOf(target);
@@ -305,7 +304,9 @@ async function readRowsIn(
   // entry a write earlier in the request already moved past.
   // Canned rows are never stored — not in the tier, not in the request memo (a `fresh` read
   // publishes into it): an entry filled from a stub would outlive its undo.
-  if (rowsOverrideOf(def) !== undefined) return await read();
+  // Nor are rows no rule was asked about, which are nobody's under a key that names the actor; and
+  // they are not taken from there, where the rule has left some out.
+  if (rowsOverrideOf(def) !== undefined || options.unenforced !== undefined) return await read();
   if (options.fresh === true) return await readFresh(ctx, key, read);
   // `cache:` buys the tier, never the memo: a read asked twice in one request is one execution
   // whether or not its author opted into caching.

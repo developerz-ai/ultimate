@@ -6,7 +6,7 @@
   - A red build is never shown: the tab stays, the terminal names the code it waits for, and the save
     that repairs it refreshes the tab. A page the save itself broke shows its error overlay, and leaves
     it with the repair.
-  - A page with typed text asks first. A save to a test file alone refreshes nothing, unless it
+  - A page with typed text asks first, and so does one whose rich text was only made bold. A save to a test file alone refreshes nothing, unless it
     is what turned the build red or green.
   - The server holds three event streams at most, so any number of tabs leaves the browser connections
     to load pages with. A tab past the third refreshes when it is looked at.

@@ -318,15 +318,17 @@ describe("buildSource's live surface: total() when the source implements it", ()
       'liveTotalFeed',
     );
 
-    // In the caller's own context: under one that is handed in, a source comes back bound to it.
+    // Told by what it answers: a source comes back bound to the context it was built in.
     const built = (surface: 'live' | 'server') =>
       runWithContext(allowedCtx, () => sourceFor(target, { orgId: ORG }, { surface }));
     const live = await built('live');
-    expect(live).toBe(totalSource);
+    expect(await live.execute()).toEqual([{ tag: 'total' }]);
+    expect(live.toSQL()).toEqual(totalSource.toSQL());
     expect(totalCalls).toBe(1);
 
     const server = await built('server');
-    expect(server).toBe(plainSource);
+    expect(await server.execute()).toEqual([{ tag: 'plain' }]);
+    expect(server.toSQL()).toEqual(plainSource.toSQL());
     expect(totalCalls).toBe(1); // unchanged — a non-live surface never calls total(), even present
   });
 
@@ -343,7 +345,9 @@ describe("buildSource's live surface: total() when the source implements it", ()
     const live = await runWithContext(allowedCtx, () =>
       sourceFor(target, { orgId: ORG }, { surface: 'live' }),
     );
-    expect(live).toBe(noTotalSource);
+    expect(await live.execute()).toEqual([{ tag: 'no-total' }]);
+    expect(live.toSQL()).toEqual(noTotalSource.toSQL());
+    expect(live.total).toBeUndefined();
   });
 });
 

@@ -3,9 +3,10 @@
 // some of it with a second session in between. Skips unless `TEST_DATABASE_URL`.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import type { DbClient } from './client';
+import type { DbClient, PostgresClient, ReservableClient } from './client';
 import { monthPartition, partitionsOf } from './generate-partition-fixture';
 import { maintainPartitions } from './generate-partition-run';
+import { partitionSetupSql } from './partition-function';
 import {
   openPartitionDatabase,
   type PartitionDatabase,
@@ -157,6 +158,61 @@ describe.skipIf(!hasPostgres)('live · postgres · a partition is what its bound
       await row();
       const [held] = await migrator.query(raw(`select count(*)::int as rows from ${month(0)}`));
       expect(held).toEqual({ rows: 2 });
+    },
+  );
+
+  test.each(runs)(
+    '%s keeps one whose run died after the detach until its own months have expired',
+    async (_, by) => {
+      const { partition: declared } = securedEvents;
+      if (declared === undefined) return expect.unreachable('the fixture is partitioned');
+      const keeping = (days: number) => {
+        const afterMs = days * 86_400_000;
+        const retain = { after: `${String(days)}d`, afterMs };
+        return { entity: { ...securedEvents, partition: { ...declared, retain } }, afterMs };
+      };
+      /** One run under a retention of `days`, with the function that a migration writes for it. */
+      const runKeeping = async (days: number): Promise<readonly string[]> => {
+        const { entity, afterMs } = keeping(days);
+        const listed = { table: 'events', kind: 'timestamptz', unit: 'month', ahead: 2 };
+        await run(migrator, ...partitionSetupSql([{ ...listed, keepMs: afterMs }]));
+        return (await maintainPartitions(by(), entity, now)).dropped;
+      };
+      const table = month(-9);
+      const there = async (): Promise<unknown> =>
+        (
+          await migrator.one<{ there: boolean }>(
+            raw(`select to_regclass('${table}') is not null as there`),
+          )
+        )?.there;
+      await run(migrator, partition(-9, -9, -3));
+      // Marked, detached, and dead before the drop: the fourth transaction of the owner's run.
+      let transactions = 0;
+      const dying: ReservableClient = {
+        query: (fragment) => migrator.query(fragment),
+        one: (fragment) => migrator.one(fragment),
+        execute: (fragment) => migrator.execute(fragment),
+        reserve: () => {
+          transactions += 1;
+          if (transactions === 4) return Promise.reject(new Error('the process died'));
+          return (migrator as PostgresClient).reserve();
+        },
+      };
+      await expect(maintain(dying)).rejects.toThrow();
+      expect(await partitionsOf(migrator, 'events')).not.toContain(table);
+
+      // The month of its name is past 200 days, the last one it holds is not.
+      expect(await runKeeping(200)).toEqual([]);
+      expect(await there()).toBe(true);
+      // The mark of an older release says no end, so the clock alone says nothing.
+      const [mark] = await migrator.query<{ text: string }>(
+        raw(`select obj_description('${table}'::regclass, 'pg_class') as text`),
+      );
+      await run(migrator, `comment on table ${table} is 'ultimate:partition-retiring'`);
+      expect(await runKeeping(60)).toEqual([]);
+      expect(await there()).toBe(true);
+      await run(migrator, `comment on table ${table} is '${mark?.text ?? ''}'`);
+      expect(await runKeeping(60)).toEqual([table]);
     },
   );
 

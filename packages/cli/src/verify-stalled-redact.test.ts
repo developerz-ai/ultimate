@@ -25,6 +25,15 @@ describe('unit · redactedText', () => {
     );
     expect(redactedText('Authorization: Bearer eyJabc.def', {})).toBe('Authorization: [redacted]');
     expect(redactedText('header Bearer eyJabc.def sent', {})).toBe('header Bearer [redacted] sent');
+    // A known secret that is only the start of a named value does not end that value.
+    const env = { API_TOKEN: 'abcdef123' };
+    for (const text of ['password=abcdef123-tail', 'https://u:abcdef123tail@db.test/x'])
+      expect(redactedText(text, env)).not.toContain('tail');
+    expect(redactedText('said abcdef123 aloud', env)).toBe('said [redacted] aloud');
+    // And one that holds a named value itself is known whole.
+    expect(redactedText('got token=abc;rest-of-it', { MY_SECRET: 'token=abc;rest-of-it' })).toBe(
+      'got [redacted]',
+    );
     // A scheme has no case. In lower case it is a word of prose too, and a test's name stays whole.
     expect(redactedText('sent bearer eyJabc.def', {})).toBe('sent bearer [redacted]');
     expect(redactedText('sent basic dXNlcjpwYXNz now', {})).toBe('sent basic [redacted] now');

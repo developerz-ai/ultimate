@@ -17,6 +17,7 @@ import {
   MINUTE,
   onRecord,
 } from './steps-in-flight-rig-fixture';
+import { WAIT_TIMED_OUT } from './steps-suspension';
 
 const DAY = 24 * HOUR;
 
@@ -136,6 +137,36 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
       }
       expect((await first.done).outcome).toBe('completed');
       expect(run.effects).toEqual([answer]);
+    });
+  }
+
+  // A stored timeout has nothing to parse, and waits its turn like any answer.
+  for (const listed of ['the wait', 'the quote']) {
+    test(`${label}: a wait that timed out after a quote does not beat it on a replay, ${listed} first`, async () => {
+      const run = await flow(async ({ step }, effects) => {
+        const answer = () =>
+          step
+            .waitForEvent('answer', 'answered', { schema: t.object({}), timeout: '1h' })
+            .then(() => 'timed out');
+        const quote = () => step.run('quote', onRecord).then(() => 'quote');
+        effects.push(
+          await Promise.race(listed === 'the wait' ? [answer(), quote()] : [quote(), answer()]),
+        );
+      });
+      const at = await harness.now(run.driver);
+      await run.written([['quote', at - 2]]);
+      await run.driver.steps.put({
+        runId: run.runId,
+        name: 'answer',
+        status: 'completed',
+        output: WAIT_TIMED_OUT,
+        event: 'answered',
+        startedAt: at - 2,
+        completedAt: at - 1,
+        attempts: 1,
+      });
+      expect((await (await run.attempt()).done).outcome).toBe('completed');
+      expect(run.effects).toEqual(['quote']);
     });
   }
 

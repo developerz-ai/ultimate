@@ -220,11 +220,42 @@ describe('partitionSetupIn', () => {
       expect(next.up).not.toContain('select "ultimate_partitions"(');
       expect(next.destructive).toBe(false);
       expect(statementsOf(next.down).map((statement) => `${statement};`)).toEqual([
-        `drop function if exists ${PARTITION_SIGNATURE};`,
         ...(setup ?? []),
       ]);
     }
   });
+
+  test(
+    'a grant given by hand outlives such a migration and its rollback',
+    async () => {
+      const client = pgliteClient();
+      try {
+        await ensureRowSecurityRoles(client);
+        await assumeRole(client, MIGRATOR_ROLE);
+        await applyScript(client, first.up);
+        await run(client, 'reset role', 'create role worker');
+        await assumeRole(client, MIGRATOR_ROLE);
+        await run(client, `grant execute on function ${PARTITION_SIGNATURE} to worker`);
+        const { partition = expect.unreachable('the fixture is partitioned') } = securedEvents;
+        const next = again(partitionSetupIn([first]), {
+          ...securedEvents,
+          partition: { ...partition, ahead: 5 },
+        });
+        for (const script of [next.up, next.down]) {
+          await applyScript(client, script);
+          const may = await client.one(
+            raw(
+              `select has_function_privilege('worker', '${PARTITION_SIGNATURE}', 'execute') as may`,
+            ),
+          );
+          expect(may).toEqual({ may: true });
+        }
+      } finally {
+        await client.close();
+      }
+    },
+    PGLITE_BOOT_MS,
+  );
 
   test(
     'an older argument list comes back alone, so a call of five arguments names one function',

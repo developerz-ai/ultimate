@@ -1,6 +1,7 @@
 // `page.e2e.test.ts`, what `x g route` writes to prove a page's offline promise in a real browser. In
 // its own file there because the gate types a test by its FILENAME: an `e2eTest` in `page.test.ts` is
-// a unit test. Two promises, by surface: a `site/` page is kept once opened, an `app/` page never is.
+// a unit test. Two promises, by surface: a `site/` page is kept once opened, an `app/` page never is,
+// unless the app's `personalPages` keeps it for its last member.
 
 import { devRoleCookie } from './scaffold-auth';
 
@@ -14,11 +15,11 @@ export interface RouteE2eOptions {
   readonly catalogModule: string | undefined;
 }
 
-const header = (path: string, promise: string): string =>
+const header = (path: string, promise: string, imports = ''): string =>
   `// /${path} on a train: ${promise}, asserted in a browser against
 // the BUILT output. Its own file because the gate types a test by its FILENAME — an e2eTest in
 // page.test.ts is a unit test. Without a browser it reports itself skipped, naming what to run.
-import { e2eTest, expect } from '@ultimat3/testing';
+import { e2eTest, expect } from '@ultimat3/testing';${imports}
 
 const heading = (): string => document.querySelector('h1')?.textContent ?? '';
 `;
@@ -65,23 +66,30 @@ e2eTest('/${path} opens offline', async ({ page, offline }) => {
 });
 `;
 
+/** From `apps/<app>/app/<path>/`, where the test lands. */
+const appRoot = (path: string): string =>
+  '../'.repeat(3 + path.split('/').filter((part) => part !== '').length);
+
 const appTest = ({ path, url }: RouteE2eOptions): string => `${header(
   path,
-  "the app's offline document, never a kept copy",
-)}
-e2eTest('/${path} is never kept', async ({ page, offline }) => {
+  "the offline document, or its last member's own copy",
+  `\nimport { config } from '${appRoot(path)}app.config';`,
+)}${KEPT}
+e2eTest('/${path} stays personal', async ({ page, offline }) => {
   await page.goto('/${url}');
   const opened = await page.evaluate(heading);
   // \`offline()\` cuts the service worker's network too, so the visit is answered from its cache
   // or not at all — which needs the worker in control of this page before the cut.
   await page.waitForServiceWorker();
+  // A page on app/ is made for whoever asked: kept, the next person on this device would read it.
+  // An app that says 'last-member' keeps it all the same, for the one who opened it last.
+  const keeps = config.pwa.offline.personalPages === 'last-member';
+  if (keeps) expect(await page.evaluate(kept)).toBe(true);
   await offline();
   await page.goto('/${url}');
-  // A page on app/ is made for whoever asked: kept, the next person on this device would read it.
-  // With \`pwa.offline.personalPages: 'last-member'\` it is kept: expect \`opened\` instead.
   const shown = await page.evaluate(heading);
   expect(shown).not.toBe('');
-  expect(shown).not.toBe(opened);
+  expect(shown === opened).toBe(keeps);
 });
 `;
 

@@ -181,21 +181,27 @@ function givenUp(
  * what is still held is said by the worker stops. Bun starts a worker again for each one killed, and
  * the stop kills those too, so only the first `width` of them name what was running. With fewer, and
  * no closing line, a worker went unreported, and any file printed so far may be the one it held.
+ * A stopped run's own closing line counts what was printed of its files, a worker that is gone too.
  */
 function parallelOutcomes(
-  run: ReadRun,
+  read: ReadRun,
+  stopped: boolean,
   width: number,
   gateStops: readonly string[] | undefined,
 ): readonly FileOutcome[] {
-  const stops = gateStopLines(run.lines, gateStops);
+  const files = new Set(read.files);
+  const stops = gateStopLines(read.lines, gateStops);
+  const headers = parallelHeaders(read.lines, files);
+  const sections = sectionsOf(read.lines, headers, new Set(stops));
+  const tests =
+    [...sections.values()].flat().filter((line) => markOf(line) !== undefined).length +
+    read.lines.filter((line) => line.startsWith('✗ ')).length;
+  const run = !stopped || read.closing?.tests === tests ? read : { ...read, closing: undefined };
   const held = new Set(
     stops.slice(0, width).map((at) => normalPath(workerStopPath(run.lines[at] ?? '') ?? '')),
   );
   const told = held.size >= Math.min(width, run.files.length) || run.closing !== undefined;
-  const files = new Set(run.files);
-  const headers = parallelHeaders(run.lines, files);
   const left = givenUp(run.lines, files);
-  const sections = sectionsOf(run.lines, headers, new Set(stops));
   // A file first printed after the stop is a restarted worker's: it had not started before it.
   const since = stops[0] ?? run.lines.length;
   const before = new Set(headers.filter(({ at }) => at < since).map(({ path }) => path));
@@ -225,7 +231,7 @@ export function runOutcomes(run: TestRunOutput): readonly FileOutcome[] {
   const width = widthOfRun(run.command);
   return width === undefined
     ? serialOutcomes(read, stopped)
-    : parallelOutcomes(read, width, run.gateStops);
+    : parallelOutcomes(read, stopped, width, run.gateStops);
 }
 
 /**

@@ -20,3 +20,4 @@
 - `@ultimat3/cli`: the warning `x dev` prints about its development viewer no longer says "because this app has no sign-in page yet" in an app that has one. `x upgrade` changes that sentence in your `authenticator.ts`, unless you worded it yourself.
 - `@ultimat3/cli`: `x i18n check` no longer lists keys as unused that a mounted admin or a framework component draws, and a new app has none left over.
 - `@ultimat3/testing`'s README example for a live island delivers the rows and runs: it stopped before the answer, and its `root` was one folder short.
+- `@ultimat3/cli`: the browser test `x g route` writes for a page on `app/` reads `pwa.offline.personalPages` from your `app.config.ts`. With `'last-member'` it expects the member's own copy offline; it expected the offline document, and was red on the right page.

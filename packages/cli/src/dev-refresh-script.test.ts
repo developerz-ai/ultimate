@@ -188,10 +188,7 @@ describe('typed text', () => {
     for (const [held, emptied] of [
       [field('as served', 'as served'), { value: '' }],
       [field('by a script'), { value: '' }],
-      [
-        { isContentEditable: true, textContent: 'as served', isConnected: true },
-        { textContent: '' },
-      ],
+      [{ isContentEditable: true, innerHTML: 'as served', isConnected: true }, { innerHTML: '' }],
     ] as const) {
       const at = tab();
       at.type(held, { inputType: 'deleteContentBackward' }, emptied);
@@ -256,12 +253,25 @@ describe('typed text', () => {
     expect(at.reloads()).toBe(1);
   });
 
-  test('an editable element is read by its text', async () => {
-    const at = tab();
-    at.type({ isContentEditable: true, textContent: 'a draft', isConnected: true });
-    at.stream().page('boot.2');
-    await settled();
-    expect(at.reloads()).toBe(0);
+  test('an editable element is read by its markup: bold leaves the text as it was', async () => {
+    const element = (innerHTML: string) => ({
+      isContentEditable: true,
+      innerHTML,
+      textContent: innerHTML.replace(/<[^>]+>/g, ''),
+      isConnected: true,
+    });
+    for (const [inputType, before, after, reloads] of [
+      ['insertText', '', 'a draft', 0],
+      ['formatBold', 'a draft', '<b>a draft</b>', 0],
+      // The line break a browser leaves where everything typed was taken out again.
+      ['deleteContentBackward', '', '<br>', 1],
+    ] as const) {
+      const at = tab();
+      at.type(element(before), { inputType }, element(after));
+      at.stream().page('boot.2');
+      await settled();
+      expect([inputType, at.reloads()]).toEqual([inputType, reloads]);
+    }
   });
 });
 

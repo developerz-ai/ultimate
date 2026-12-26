@@ -8,6 +8,7 @@ import {
   startedWhileHeld,
 } from './partition-live-fixture';
 import { run } from './partition-security-fixture';
+import { raw } from './sql';
 import { giveViewGrantsSql, keepViewGrantsSql } from './view-grants';
 
 const url = Bun.env['TEST_DATABASE_URL'];
@@ -38,6 +39,40 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
       await run(other, `grant select on rebuilt to ${tool}`);
       await run(database.as(tool), 'select one from rebuilt');
       await run(migrator, `drop ${kind} rebuilt`);
+    },
+  );
+
+  // A view reads with its owner's rights: a superuser's would read past every policy.
+  test.each(['view', 'materialized view'])(
+    'a %s of another owner that a superuser rebuilds stays that owner`s, grants and all',
+    async (kind) => {
+      const { serving, tool } = database;
+      const superuser = database.as();
+      const create = `create ${kind} rebuilt as select 1 as one`;
+      const state = (): Promise<unknown> =>
+        superuser.one(
+          raw(
+            `select pg_get_userbyid(relowner)::text as owner, relacl::text as acl from pg_class where relname = 'rebuilt'`,
+          ),
+        );
+      await run(
+        superuser,
+        create,
+        `alter table rebuilt owner to ${tool}`,
+        `grant select on rebuilt to ${serving}`,
+        `revoke insert on rebuilt from ${tool}`,
+      );
+      const before = await state();
+      expect(before).toMatchObject({ owner: tool });
+      await run(
+        superuser,
+        keepViewGrantsSql(['rebuilt']),
+        `drop ${kind} rebuilt`,
+        create,
+        giveViewGrantsSql(['rebuilt']),
+      );
+      expect(await state()).toEqual(before);
+      await run(superuser, `drop ${kind} rebuilt`);
     },
   );
 

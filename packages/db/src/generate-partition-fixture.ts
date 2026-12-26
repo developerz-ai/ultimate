@@ -16,7 +16,7 @@ import { generateMigration } from './generate';
 import { partitionMaintenance } from './generate-partition';
 import { maintainPartitions } from './generate-partition-run';
 import { introspectSchema } from './introspect';
-import { RETIRING_COMMENT } from './partition-function';
+import { retiringComment } from './partition-function';
 import { raw } from './sql';
 import { statementsOf } from './statement-split';
 
@@ -151,7 +151,9 @@ export async function provePartitioning(client: DbClient, table: string): Promis
   // A run that died after its detach left a marked, detached table: the next run drops it. An
   // unmarked table of the same shape of name is not this package's and is never touched.
   const third = monthPartition(table, now, 2);
-  await client.execute(raw(`comment on table "${third}" is '${RETIRING_COMMENT}'`));
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 3, 1)).toISOString();
+  const mark = retiringComment(end.slice(0, 19).replace('T', ' '));
+  await client.execute(raw(`comment on table "${third}" is '${mark}'`));
   await client.execute(raw(`alter table "${table}" detach partition "${third}"`));
   const stray = monthPartition(table, now, -30);
   await client.execute(raw(`create table "${stray}" (id int)`));

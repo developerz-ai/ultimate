@@ -58,11 +58,17 @@ export function inFlightRig(harness: EndingsHarness) {
     resetJobDriver();
   });
 
-  /** Turns of the event loop, and no time: the store answers when it answers. */
+  /** A question to the store of the latest flow. */
+  let ask = (): Promise<unknown> => Promise.resolve();
+
+  /**
+   * Turns of the event loop, and no time: the store answers when it answers. A round trip to it every
+   * tenth turn: 20,000 turns alone are 20 ms, and one commit on a busy server takes longer.
+   */
   const until = async (done: () => boolean | Promise<boolean>): Promise<void> => {
-    for (let turns = 0; !(await done()); turns += 1) {
+    for (let turns = 1; !(await done()); turns += 1) {
       if (turns > 20_000) expect.unreachable('the condition never held');
-      await time.flush(1);
+      await (turns % 10 === 0 ? ask() : time.flush(1));
     }
   };
 
@@ -108,6 +114,7 @@ export function inFlightRig(harness: EndingsHarness) {
       tenantId: ORG,
       maxAttempts: handle.retry.attempts,
     });
+    ask = () => driver.steps.list(runId);
     const claim = (workerId = 'w') =>
       driver.claim({ queues: ['default'], limit: 1, visibilityTimeoutMs: LEASE_MS, workerId });
     let held: { readonly claimed: ClaimedJob; readonly worker: AbortController } | undefined;

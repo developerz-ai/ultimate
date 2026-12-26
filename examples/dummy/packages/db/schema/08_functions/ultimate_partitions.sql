@@ -110,20 +110,19 @@ begin
         using errcode = '42501', detail = opened::text, hint = 'give it to the owner of the table, as its own owner or a superuser';
     end if;
   end if;
-  if keep_ms is not null then
+  if keep_ms is not null and opened = '[]' then
     cut := (case when owns then instant else least(instant, now()) end at time zone 'UTC')
       - make_interval(secs => keep_ms / 1000.0);
     for child in select c.oid as id, c.relname::text as name, case when h.inhrelid is null then 'detached'
       when h.inhdetachpending then 'pending' else 'attached' end as state,
-      case when h.inhrelid is null then to_date(right(c.relname, 8), 'YYYYMMDD')::timestamp + step
-        else (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp end as until
+      case when c.relispartition then (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp
+        else substring(obj_description(c.oid, 'pg_class') from '^ultimate:partition-retiring until ([-0-9:. ]+)$')::timestamp end as until
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
       where n.nspname = home and c.relkind = 'r' and c.relowner = parent_owner
       and length(c.relname) = length(parent) + 10
       and left(c.relname, length(parent) + 2) = parent || '_p' and right(c.relname, 8) ~ '^[0-9]{8}$'
-      and (h.inhrelid is not null or (not c.relispartition and
-        obj_description(c.oid, 'pg_class') = 'ultimate:partition-retiring')) order by c.relname loop
+      and (h.inhrelid is not null or not c.relispartition) order by c.relname loop
       continue when coalesce(child.until > cut, true);
       if owns then
         expired := expired || jsonb_build_object('name', child.name, 'state', child.state);
@@ -135,8 +134,8 @@ begin
       select h.inhdetachpending into pending from pg_class c
         left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
         where c.oid = child.id and c.oid = to_regclass(format('%I.%I', home, child.name))
-        and c.relowner = parent_owner and ((h.inhrelid is not null and (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp <= cut) or (not c.relispartition and
-          obj_description(c.oid, 'pg_class') = 'ultimate:partition-retiring'));
+        and c.relowner = parent_owner and (h.inhrelid is not null or not c.relispartition) and case when c.relispartition then (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp
+        else substring(obj_description(c.oid, 'pg_class') from '^ultimate:partition-retiring until ([-0-9:. ]+)$')::timestamp end <= cut;
       continue when not found;
       if pending is not null then
         execute format('alter table %I.%I detach partition %I.%I', home, parent, home, child.name)

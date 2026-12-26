@@ -132,7 +132,7 @@ export class JobTimeoutError extends UltimateError {
 export class JobAbortedError extends UltimateError {
   /**
    * `ended`: the attempt FINISHED — it was not cancelled — and a step it never awaited came late.
-   * `uncovered`: the `withLock` or `withLimiter` the step is inside of failed and has let go.
+   * `uncovered`: the `withLock` or `withLimiter` the step is inside of is over and has let go.
    */
   constructor(input: { job: string; step?: string; ended?: boolean; uncovered?: boolean }) {
     super({
@@ -141,13 +141,13 @@ export class JobAbortedError extends UltimateError {
         input.step === undefined
           ? `job "${input.job}" was cancelled — this attempt no longer owns the run`
           : input.uncovered === true
-            ? `step "${input.step}" of job "${input.job}" is inside a withLock or withLimiter call that has failed and let go, so another run may hold it by now`
+            ? `step "${input.step}" of job "${input.job}" is inside a withLock or withLimiter call that is over and has let go, so another run may hold it by now`
             : input.ended === true
               ? `job "${input.job}"'s attempt had already ended when step "${input.step}" finished — run() returned without awaiting it`
               : `job "${input.job}" was cancelled before step "${input.step}" could be recorded`,
       fix:
         input.uncovered === true
-          ? 'await Promise.allSettled([branchA(), branchB()])   // inside the withLock or withLimiter call, in place of Promise.all: it ends once its last branch has'
+          ? 'await Promise.allSettled([branchA(), branchB()])   // inside the withLock or withLimiter call, in place of Promise.all or Promise.race: it ends once its last branch has'
           : input.ended === true
             ? `await step.run('${input.step ?? '<name>'}', fn) inside run(); work meant to outlive the attempt (a flush, a deferred enqueue): runToCompletion(() => work) from @ultimat3/core`
             : 'throwIfAborted(ctx)   // before expensive work, or pass fetch(url, { signal: ctx.signal }) — the queue re-runs the job, so stop at the deadline instead of running past it; work meant to outlive the attempt: runToCompletion(() => work) from @ultimat3/core',

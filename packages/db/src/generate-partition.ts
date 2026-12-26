@@ -14,7 +14,7 @@ import {
   type PartitionRegistration,
   partitionSetupSql,
 } from './partition-function';
-import { sameSetup } from './partition-written';
+import { sameArguments, sameSetup } from './partition-written';
 import { identifier, literal, raw, type SqlFragment, sql } from './sql';
 
 export { PARTITION_FUNCTION } from './partition-function';
@@ -143,13 +143,12 @@ export function partitionPlan(
   const outdated = written !== undefined && !sameSetup(written, setup);
   if (calls.length === 0 && !outdated) return;
   plan.up.push(PARTITION_FUNCTION_RETIRED_SQL, ...setup, ...calls);
-  // `down` is reversed whole, so the earlier function goes in last statement first, after this one is
-  // gone: beside another argument list it would be a second function, and every call ambiguous.
-  if (written === undefined || outdated) {
-    plan.down.push(
-      ...[...(written ?? [])].reverse(),
-      `drop function if exists ${PARTITION_SIGNATURE};`,
-    );
+  // `down` is reversed whole, so the earlier function goes in last statement first. In place, so what
+  // was granted on it by hand stays. Of another argument list it would be a second function beside
+  // this one, and every call ambiguous: then this one goes before it.
+  if (written !== undefined && outdated) plan.down.push(...[...written].reverse());
+  if (written === undefined || (outdated && !sameArguments(written))) {
+    plan.down.push(`drop function if exists ${PARTITION_SIGNATURE};`);
   }
 }
 

@@ -415,10 +415,4 @@ export const SECRET_COMPARE_PINS: Readonly<Record<string, SecretComparePin>> = {
     reason:
       "A content hash of an app's guard copy against a released template's hash: public text from this repository's tags, never a credential.",
   },
-  'packages/db/src/partition-written.ts: ours.signature !== held.signature': {
-    // why: new 2026-12-26 (33.4.0): the partition helper is known by its own argument types.
-    count: 1,
-    reason:
-      'The argument types of a SQL function, read out of two committed migrations to tell one overload from another. Text of the repository, never a credential.',
-  },
 };

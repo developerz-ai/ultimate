@@ -9,7 +9,7 @@ import { generateMigration } from './generate';
 import { monthPartition, partitionedEvents, partitionsOf } from './generate-partition-fixture';
 import { maintainPartitions } from './generate-partition-run';
 import { migrate } from './migrate';
-import { PARTITION_SIGNATURE } from './partition-function';
+import { PARTITION_SIGNATURE, retiringComment } from './partition-function';
 import {
   openPartitionDatabase,
   type PartitionDatabase,
@@ -250,6 +250,41 @@ describe.skipIf(!hasPostgres)('live · postgres · the partition function and it
     });
   });
 
+  test('a partition left open between two calls of one run fails it, and nothing is dropped', async () => {
+    const other = `${database.name}_late`;
+    await maintainPartitions(migrator, securedEvents, now, { from: back(9) });
+    await run(database.server, `create role ${other}`);
+    let calls = 0;
+    const turning: ReservableClient = {
+      query: (fragment) => app.query(fragment),
+      one: (fragment) => app.one(fragment),
+      execute: (fragment) => app.execute(fragment),
+      reserve: async () => {
+        calls += 1;
+        if (calls === 2) {
+          await run(
+            database.server,
+            `alter table ${month(1)} disable row level security, owner to ${other}`,
+          );
+        }
+        return (app as PostgresClient).reserve();
+      },
+    };
+    try {
+      await expect(maintainPartitions(turning, securedEvents, now)).rejects.toMatchObject({
+        code: 'X_DB_ROW_SECURITY_DRIFT',
+      });
+      expect(await partitionsOf(migrator, 'events')).toContain(month(-9));
+    } finally {
+      await run(
+        database.server,
+        `alter table ${month(1)} owner to ${database.owner}`,
+        `drop role ${other}`,
+      );
+      await maintainPartitions(migrator, securedEvents, now);
+    }
+  });
+
   test('a partition that comes due between two calls of one run is reported as made', async () => {
     // The turn of a month, had from the other end: what was due is gone before the second call.
     let calls = 0;
@@ -407,7 +442,7 @@ describe.skipIf(!hasPostgres)('live · postgres · the partition function and it
       await run(
         app,
         `create table ${old} (id int)`,
-        `comment on table ${old} is 'ultimate:partition-retiring'`,
+        `comment on table ${old} is '${retiringComment('2001-02-03 00:00:00')}'`,
       );
       expect(await maintainPartitions(app, securedEvents, now)).toEqual({
         created: [month(2)],

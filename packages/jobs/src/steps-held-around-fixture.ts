@@ -172,6 +172,59 @@ export function stepsHeldAround(label: string, harness: EndingsHarness): void {
     }
   }
 
+  // The function answered, so it went back, and the branch that lost its race goes on in there. What it had
+  // on the wire ends and is recorded. The steps behind the call are nobody's but the body's.
+  for (const { name, around, stranger } of HOLDERS.slice(1)) {
+    test(`${label}: ${name}, once it has answered, covers no further step of the branch that lost`, async () => {
+      const wire = gate();
+      const between = gate();
+      const last = gate();
+      const refused: string[] = [];
+      const run = await flow(async (args, effects) => {
+        const { step } = args;
+        const loser = async (): Promise<void> => {
+          await step.run('reserve', () => wire.opened);
+          await between.opened;
+          refused.push(await codeOf(step.run('charge', () => effects.push('charge'))));
+        };
+        await around(args, () => Promise.race([step.run('quote', () => 0), loser()])).then(() =>
+          step.run('after', () => effects.push('after')),
+        );
+        await around(args, () => step.run('again', () => effects.push('again')));
+        await step.run('last', () => last.opened);
+      });
+      const first = await run.attempt();
+      await until(async () => (await run.step('again')) === 'completed:1');
+      wire.open();
+      await until(async () => (await run.step('reserve')) === 'completed:1');
+      await letIn(run, stranger);
+      between.open();
+      await until(() => refused.length > 0);
+      last.open();
+      expect((await first.done).outcome).toBe('completed');
+      expect([refused, run.effects]).toEqual([['X_ABORTED'], ['after', 'again']]);
+      expect(await run.step('charge')).toBeUndefined();
+    });
+  }
+
+  // Held around the body, not in it: the run is over, and what it did not await still runs, as without one.
+  test(`${label}: a step the body of a job with a limiter left behind still begins`, async () => {
+    const between = gate();
+    const run = await flow(
+      async ({ step }, effects) => {
+        void between.opened
+          .then(() => step.run('late', () => effects.push('late')))
+          .catch(() => 'nobody is left to record it');
+        await step.run('first', () => 0);
+      },
+      { limiter: vendor() },
+    );
+    expect((await (await run.attempt()).done).outcome).toBe('completed');
+    between.open();
+    await until(() => run.effects.length > 0);
+    expect(run.effects).toEqual(['late']);
+  });
+
   test(`${label}: a step that wants the lock a sleep was under gets it, and runs once`, async () => {
     const run = await flow(async ({ step }, effects) => {
       await Promise.all([

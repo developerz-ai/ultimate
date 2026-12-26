@@ -105,6 +105,25 @@ describe('a handed-out source executes as the actor it was built for', () => {
     expect(shown.map((row) => Reflect.get(row, 'id'))).toEqual(['u1']);
   });
 
+  test('built under the context around it, it executes in that one too', async () => {
+    const mine = query({
+      input: t.object({}),
+      policy: can<unknown, Row>(
+        'post:read',
+        ({ row }) => row === null || row.id === useContext().actor.id,
+      ),
+      live: true,
+      sql: () =>
+        from<Row>('posts', () => ['u1', 'u2'].map((id) => ({ id, rank: 1, seenBy: identity() })))
+          .orderBy('rank')
+          .limit(5),
+    }).named('mineAround');
+    const as = (id: string) =>
+      ctxOf({ actor: userActor({ id, orgId: 'org-a', permissions: ['post:read'] }) });
+    const source = await runWithContext(as('u1'), () => sourceFor(mine, {}));
+    expect(await runWithContext(as('u2'), () => read(source))).toEqual(['u1@u1@org-a']);
+  });
+
   test('a window built for nobody is read for whoever runs it', async () => {
     const live = await target()
       .named('window')

@@ -55,41 +55,37 @@ export async function reauthorizeSocket(
   deps.book.retenant(socket);
   for (const subscription of deps.book.ofSocket(socket.id)) {
     deps.decided?.();
+    const { sid, qid, input, definition } = subscription;
     let failed: { readonly error: unknown } | undefined;
     const asked = socket.actor;
     try {
-      await subscription.definition.authorize?.({ actor: asked, input: subscription.input });
+      await definition.authorize?.({ actor: asked, input });
     } catch (error) {
-      if (isPolicyDenial(error)) {
-        deps.unsubscribe(socket.id, subscription.sid);
-        // Said under the sid, as a refused subscribe is: unsaid, the client kept the rows on
-        // screen in state `live` for a subscription this node no longer serves.
-        refuseSubscription(socket, subscription.sid, error);
-        dropped.push(subscription.sid);
-        continue;
-      }
-      // Not a decision — the gate never reached one. Destroying the subscription would report a
-      // database timeout as a revoked grant, and a client does not resubscribe to a denial. It
-      // survives, desynced, and is served again: the row gate still decides every row under the
-      // new actor, from the same policy `authorize` consults. The failure is counted and reported
-      // rather than silently absorbed.
-      deps.gate.failedAuthorize(
-        subscription.qid,
-        { sid: subscription.sid, actor: socket.actor },
-        error,
-      );
-      if (isScopeRefusal(error)) {
-        deps.unsubscribe(socket.id, subscription.sid);
-        refuseSubscription(socket, subscription.sid, error);
-        continue;
-      }
       failed = { error };
     }
-    // Only if it is still the one the socket carries: an answer that comes after the next change says
-    // nothing of the actor that change brought, whose own pass is under way.
-    if (socket.actor === asked) subscription.admitted = asked;
+    const denied = failed !== undefined && isPolicyDenial(failed.error);
+    // Not a decision — the gate never reached one. Destroying the subscription would report a
+    // database timeout as a revoked grant, and a client does not resubscribe to a denial. It
+    // survives, desynced, and is served again: the row gate still decides every row under the
+    // new actor, from the same policy `authorize` consults. The failure is counted and reported
+    // rather than silently absorbed.
+    if (failed !== undefined && !denied) {
+      deps.gate.failedAuthorize(qid, { sid, actor: asked }, failed.error);
+    }
+    // An answer that comes after the next change decides nothing: it says nothing of the actor that
+    // change brought, whose own pass is under way.
+    if (socket.actor !== asked) continue;
+    if (failed !== undefined && (denied || isScopeRefusal(failed.error))) {
+      deps.unsubscribe(socket.id, sid);
+      // Said under the sid, as a refused subscribe is: unsaid, the client kept the rows on
+      // screen in state `live` for a subscription this node no longer serves.
+      refuseSubscription(socket, sid, failed.error);
+      if (denied) dropped.push(sid);
+      continue;
+    }
+    subscription.admitted = asked;
     if (await reseat(deps, socket, subscription, failed)) continue;
-    socket.markDesynced(subscription.sid);
+    socket.markDesynced(sid);
   }
   return dropped;
 }

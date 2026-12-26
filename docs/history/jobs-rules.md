@@ -144,7 +144,9 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   signal never aborts, and a hung step kept the lock for the life of the process (`JobScope.over`).
   Given back, it covers nothing: a branch that waited for something of its own between two steps, under a
   body that caught the failure, started its next one beside the new holder. It is refused (`Holder.over`).
-  Not after a function that ANSWERED: what it left running still runs, as documented.
+  After a function that ANSWERED too (2026-12-26): a race's loser began its next step beside the next
+  holder, on 33.3.0 as well. Not for the job's own `limiter`, held around the body and not in it: a step a
+  completed body left behind still runs, limiter or not.
 - **The wait is over once nothing could be recorded** (`StepWrites.recordable`): a cancel, a lost
   lease, a lost slot. The store knows up to a heartbeat before the signal: its first
   `X_JOB_LEASE_LOST` closes the attempt, or a body that catches it ran every step that was left.

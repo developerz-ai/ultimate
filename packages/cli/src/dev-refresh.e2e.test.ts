@@ -85,6 +85,7 @@ export function Page(props: { readonly data: readonly { readonly text: string }[
       <h1 id="greeting">{props.data[0]?.text}</h1>
       <Note />
       <form><label>Draft <input id="draft" name="draft" /></label></form>
+      <div id="rich" role="textbox" aria-label="Rich" contenteditable="true">a sentence</div>
       <dialog id="sure"><label>Name <input id="name" name="name" value="Ada" /></label></dialog>
       <dialog id="edit"><p>Under the other one, and after it in the page</p></dialog>
     </main>
@@ -266,6 +267,25 @@ describe.skipIf(noBrowser)('a save reaches the open tab', () => {
   );
 
   test(
+    'bold in an editable element is an edit too, though its text is the same',
+    async () => {
+      const rich = `document.getElementById('rich')`;
+      await page().evaluate(`${rich}.focus(); getSelection().selectAllChildren(${rich})`);
+      await page().press('Control+b');
+      expect(await page().evaluate(`${rich}.innerHTML`)).toBe('<b>a sentence</b>');
+      await save(NOTE, note('note seven'));
+      await shows(`document.querySelector('[data-x-dev-refresh] button') !== null`, 'the bar');
+      expect(await page().evaluate(text('note', 'note six'))).toBe(true);
+      // Taken back, it holds what it held: the next save refreshes the tab with no click.
+      await page().press('Control+b');
+      expect(await page().evaluate(`${rich}.innerHTML`)).toBe('a sentence');
+      await save(NOTE, note('note eight'));
+      await shows(text('note', 'note eight'), 'the refreshed page');
+    },
+    TEST_MS,
+  );
+
+  test(
     'eight tabs: no page waits for a connection, and each shows the save once it is looked at',
     async () => {
       const session = browser?.session ?? expect.unreachable('no browser');
@@ -282,10 +302,10 @@ describe.skipIf(noBrowser)('a save reaches the open tab', () => {
       );
       expect(answered).toEqual(tabs.map(() => 200));
 
-      await save(NOTE, note('note seven'));
+      await save(NOTE, note('note nine'));
       // The last tab is the one in front; closing it brings the one before it there.
       for (const tab of tabs.toReversed()) {
-        await tab.waitFor(text('note', 'note seven'), 'the edited component', SHOWN_MS);
+        await tab.waitFor(text('note', 'note nine'), 'the edited component', SHOWN_MS);
         if (tab !== page()) await tab.close();
       }
     },

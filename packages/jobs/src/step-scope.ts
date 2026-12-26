@@ -24,7 +24,7 @@ interface JobScope {
 interface Holder {
   /** Its steps still running. */
   readonly steps: Set<Promise<void>>;
-  /** What it was called for failed, and what it held went back: a branch may still go on. */
+  /** What it was called for is over, and what it held went back: a branch may still go on. */
   over: boolean;
 }
 
@@ -123,8 +123,8 @@ export const bodyFailed = (): boolean => {
 };
 
 /**
- * Whether something held around this branch has gone back, the call it was held for having failed: a
- * step started now would run beside the next holder's.
+ * Whether something held around this branch has gone back, the call it was held for being over: a step
+ * started now would run beside the next holder's.
  */
 export const heldNoMore = (): boolean =>
   scope.get()?.holders.some((holder) => holder.over) === true;
@@ -162,7 +162,9 @@ export async function askingAround<T>(ask: () => Promise<T>): Promise<T> {
  * Run `body` holding something for it, given back by `letGo`, which may be called twice and never
  * rejects. A `Promise.all` rejects with the steps beside the failed or parked one still on the wire:
  * then it is kept until they have ended, or the attempt has. Given back at once, a limiter's one place
- * let a second call out beside the first.
+ * let a second call out beside the first. A body that ANSWERED lets go at once, a race's loser still
+ * running, and that branch starts nothing more. Not so for what is held around the body of the job
+ * itself: what a completed one left behind still runs.
  */
 export async function holdingForSteps<T>(
   body: () => Promise<T>,
@@ -171,11 +173,14 @@ export async function holdingForSteps<T>(
   const at = scope.get();
   const holder: Holder = { steps: new Set(), over: false };
   const { steps } = holder;
+  const inside = at?.ends[0] !== undefined && bodies.has(at.ends[0]);
   let kept = false;
   try {
-    return await (at === undefined
+    const answer = await (at === undefined
       ? body()
       : scope.run({ ...at, holders: [...at.holders, holder] }, body));
+    holder.over = inside;
+    return answer;
   } catch (error) {
     kept = steps.size > 0;
     holder.over = !kept;
