@@ -242,6 +242,28 @@ describe('the emitted activate block, executed', () => {
     ]);
   });
 
+  test('what stands in a comment is not kept, one that never closes included', async () => {
+    const { since } = await openedFirst(
+      '<!-- <link rel="stylesheet" href="/styles/old.css"> --><link rel="stylesheet" href="/styles/a.css">' +
+        '<!--\n<script src="/_x/assets/old.js"></script>\n--><script src="/_x/assets/b.js"></script>' +
+        '<!-- <link rel="stylesheet" href="/styles/open.css">',
+    );
+    expect(since).toEqual(['/styles/a.css', '/_x/assets/b.js']);
+  });
+
+  test.each([
+    ['<base href="/styles/">', ['/styles/theme.css', '/styles/b.css']],
+    ["<BASE target=_top href='/styles/dark/'>", ['/styles/dark/theme.css', '/styles/b.css']],
+    // Its sheets are the other origin's, and only an address in full is this one's.
+    ['<base href="https://cdn.test/styles/">', []],
+    ['<!-- <base href="/styles/"> -->', ['/styles/b.css']],
+  ])('a relative address is one under the page’s %s', async (base, kept) => {
+    const { since } = await openedFirst(
+      `${base}<link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="/styles/b.css">`,
+    );
+    expect(since).toEqual(kept);
+  });
+
   test('a network-only route, another origin and a window with no URL are left alone', async () => {
     const sw = swHarness();
     sw.load(generateServiceWorker(runtimeRoutes, config, 'build-1').source);

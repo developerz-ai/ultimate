@@ -112,11 +112,67 @@ describe('what a tab hears', () => {
   });
 });
 
+describe('from a save until the build that has it landed, no tab is ready', () => {
+  const OTHER = 'apps/web/app/posts/list.tsx';
+
+  test('a page is not shown while it is built, and what is saved meanwhile is waited for too', async () => {
+    const of = started();
+    const tab = await open(of);
+    const { generation } = await pageOf(tab);
+    of.touch(PAGE);
+    of.touch(TEST);
+    // Once, however many files a save has: the next word is the landing's.
+    expect(await pageOf(tab)).toEqual({ generation, ready: false });
+    of.take();
+    of.touch(OTHER);
+    // Nothing is said to be told yet: the tabs refresh with the build that has the later save.
+    expect(of.land(PAGE, [])).toEqual({ tabs: 0, waitsFor: [] });
+    const first = await pageOf(tab);
+    expect([first.ready, first.generation === generation]).toEqual([false, false]);
+    of.take();
+    expect(of.land(OTHER, [])).toEqual({ tabs: 1, waitsFor: [] });
+    expect(await pageOf(tab)).toEqual({ generation: generationIn(of.tag()), ready: true });
+  });
+
+  test('a test file alone ends as it began: the same page, ready again', async () => {
+    const of = started();
+    const tab = await open(of);
+    const { generation } = await pageOf(tab);
+    of.touch(TEST);
+    expect(await pageOf(tab)).toEqual({ generation, ready: false });
+    of.take();
+    expect(of.land(TEST, [])).toEqual({ tabs: 0, waitsFor: [] });
+    expect(await pageOf(tab)).toEqual({ generation, ready: true });
+  });
+
+  test('a page that waited for a test saved after it is told of when that one lands', async () => {
+    const of = started();
+    await open(of);
+    of.touch(PAGE);
+    of.take();
+    of.touch(TEST);
+    expect(of.land(PAGE, []).tabs).toBe(0);
+    of.take();
+    expect(of.land(TEST, []).tabs).toBe(1);
+  });
+
+  // The process says no more of it: it retires its worker, however long a job takes, and drains.
+  test('a save that restarts the server is never ready here, for a tab that comes late either', async () => {
+    const of = started();
+    const tab = await open(of);
+    await pageOf(tab);
+    of.touch(PAGE);
+    of.take();
+    expect((await pageOf(tab)).ready).toBe(false);
+    expect((await pageOf(await open(of))).ready).toBe(false);
+  });
+});
+
 describe('which saves count', () => {
   test('a test file alone leaves the tab be; beside a page it does not', async () => {
     const of = started();
-    const tab = await open(of);
-    const before = (await pageOf(tab)).generation;
+    await open(of);
+    const before = generationIn(of.tag());
     of.touch(TEST);
     of.touch('apps/web/e2e/posts.e2e.test.ts');
     of.take();
@@ -129,7 +185,7 @@ describe('which saves count', () => {
     of.touch(TEST);
     of.take();
     expect(of.land(TEST, []).tabs).toBe(1);
-    expect((await pageOf(tab)).generation).not.toBe(before);
+    expect(generationIn(of.tag())).not.toBe(before);
   });
 
   test('a page saved while a build runs is the next one’s, whichever file that is named for', async () => {
@@ -149,6 +205,7 @@ describe('which saves count', () => {
     const tab = await open(of);
     const { generation } = await pageOf(tab);
     of.touch(PAGE);
+    expect(await pageOf(tab)).toEqual({ generation, ready: false });
     of.take();
     of.fail(['X_BUILD_FAILED']);
     expect(await pageOf(tab)).toEqual({ generation, ready: false });

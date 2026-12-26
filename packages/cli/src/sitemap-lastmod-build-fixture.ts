@@ -106,7 +106,7 @@ export const gitButFor =
   (which?: string): Runner =>
   async (argv, options) =>
     which !== undefined &&
-    (argv[1] === 'log' ? argv.at(-1) === which : argv.slice(1).join(' ').startsWith(which))
+    (argv.includes('log') ? argv.at(-1) === which : argv.slice(1).join(' ').startsWith(which))
       ? { command: argv, code: 128, ok: false, stdout: '', stderr: 'fatal: ', durationMs: 1 }
       : exec(argv, { ...options, env: tree.gitEnv });
 

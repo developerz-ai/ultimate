@@ -93,7 +93,7 @@ function guarded(c,cn){
       // the offline page. An asset (the runtime cache) is named by its content, whoever answers it.
       if(cn!==RUNTIME&&!ours(r))return;
       if(cn===RUNTIME)return c.put(req,plain(r));
-      return visited(req)?putPage(await caches.open(PAGES),req,r,asked):putPage(c,req,r,asked,cn===PRECACHE)
+      return cn===PRECACHE&&!visited(req)?putPage(c,req,r,asked,true):putPage(await opened(),req,r,asked)
     }
   }
 }
@@ -130,10 +130,17 @@ function fallbackFor(rule,req){return rule.c==='pages'?()=>pageOffline(req):()=>
 // Requests are numbered as they are ASKED, which is when the cookie went with them. No page asked for
 // before the last sign-out, cleared, is kept, whoever is signed in by the time it is answered.
 let asks=0,cleared=0;
-// Every build's pages cache, and every per-member partition.
-async function dropPages(){
-  const names=await caches.keys();
-  await Promise.all(names.filter((n)=>n.startsWith(PAGES_PREFIX)).map((n)=>caches.delete(n)));
+// Every build's pages cache, and every per-member partition. The browser may take its time: a page
+// asked for since the sign-out goes into a cache opened after it, never into one on its way out.
+let clearing=Promise.resolve();
+const opened=()=>clearing.then(()=>caches.open(PAGES));
+function dropPages(before){
+  const dropped=(async()=>{
+    await before;
+    const names=await caches.keys();
+    await Promise.all(names.filter((n)=>n.startsWith(PAGES_PREFIX)).map((n)=>caches.delete(n)))
+  })();
+  clearing=dropped.catch(()=>{});return dropped
 }`;
 
 const NEVER = `// A private response (\`private\`/\`no-store\`, or carrying the scope header) is never stored,
@@ -161,7 +168,7 @@ function pagesCache(){const asked=++asks;return{
     // Whose it is, before whether it is kept: a copy that fails, or is not made, says it as well.
     const theirs=present(r.headers.get(SCOPE_HEADER),asked);
     if(!strayed(req,r)&&ours(r)){
-      if(!isPrivate(r))return putPage(await caches.open(PAGES),req,r,asked);
+      if(!isPrivate(r))return putPage(await opened(),req,r,asked);
       // Its own event waits for it, or the browser may stop the worker with the copy half made. No other
       // request does: a private document is usually a stream, and one may never end. The offline read
       // waits for those in KEEPING.
@@ -235,10 +242,9 @@ function whose(event){
   }
 }
 // The app's sign-out.
-async function clearPages(){
+function clearPages(){
   since=cleared=++asks;
-  await arrive(null);
-  await dropPages()
+  return dropPages(arrive(null))
 }
 /** Offline only: the shared copy, then the most recent member's own copy, then the offline document. */
 async function pageOffline(req){

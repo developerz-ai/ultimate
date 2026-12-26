@@ -15,7 +15,7 @@ import type { PwaArtifacts } from './pwa-artifacts';
 import type { StyleBundle } from './style-bundle';
 import { STYLE_BASE_PATH } from './style-bundle';
 import type { RenderedDocument } from './sw-precache-plan';
-import { localePrefixes, precacheAssets, pwaRoutes } from './sw-precache-plan';
+import { localePrefixes, precacheAssets, pwaRoutes, withOfflineRoute } from './sw-precache-plan';
 import { FRAMEWORK_ASSET_BASE_PATH } from './worker-bundle';
 
 export type { RenderedDocument, RoutedLocales } from './sw-precache-plan';
@@ -181,14 +181,7 @@ export function serviceWorkerArtifacts(
   // The set the manifests were built from (`PwaArtifacts.locales`), never the ambient locale
   // config: one answer, so a locale an installed manifest names is always one the worker prefixes.
   const locales = pwa.locales;
-  // `generateServiceWorker` precaches `fallback` itself, at that one address: with `runtime` on the
-  // route, `/en/offline` waited for a visit nobody makes, and offline that visitor got the default
-  // locale's page.
-  const routes = input.routes.map((route) =>
-    route.path === fallback && route.offline === 'runtime'
-      ? { ...route, offline: 'precache' as const }
-      : route,
-  );
+  const routes = withOfflineRoute(input.routes, fallback);
   const output = generateServiceWorker(
     pwaRoutes(routes, documents, locales),
     {

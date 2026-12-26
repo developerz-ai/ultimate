@@ -140,7 +140,7 @@ are told at once, any other when it is shown or focused, and one with text you t
 | the save broke this page | shows the error overlay, and refreshes with the repair |
 | the page moved to another address | shows the 404 page, the app's own `errors/404.html` too, and refreshes when a page is there again |
 | the page's `GET` does something: an open recorded, a token used up | refreshes like any other. It runs once more, as when you refresh by hand, and never twice |
-| somebody typed text in it that is not sent | asks first: "This page changed", with a Refresh button, off while the build is red or the server is away |
+| somebody typed text in it that is not sent | asks first: "This page changed", with a Refresh button, off from a save until its build is served, while the build is red, and while the server is away |
 | the save was to a `*.test.ts(x)` or `*.spec.ts(x)` file alone | stays, unless that save turned the build red or green |
 | the server restarts, or is stopped and started by hand | asks twice a second for a minute, then every 5 s, and refreshes when it answers. A hidden tab stops asking after that minute, until it is shown |
 | more than three tabs | the three that connected last are told at once, the others when they are shown or focused. A tab connects when it loads, and when you come back to it after it lost its place; coming back to one that is still connected does not move it up. One stream per tab would use up the six connections a browser opens to a host |

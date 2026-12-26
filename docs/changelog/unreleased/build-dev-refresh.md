@@ -10,7 +10,7 @@
   - A refresh is one `GET`, as by hand: the page is not asked for beforehand, so a token in its address
     is not used up twice.
   - A page with typed text asks first, and so does one whose rich text was only made bold. Its Refresh
-    button is off while the build is red or the server is away. A save to a test file alone refreshes
+    button is off from a save until its build is served, while that is red, and while the server is away. A save to a test file alone refreshes
     nothing, unless it is what turned the build red or green.
   - The server holds three event streams at most, so any number of tabs leaves the browser connections
     to load pages with. A tab that lost its place refreshes when it is shown or focused.

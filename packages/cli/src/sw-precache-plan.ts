@@ -3,6 +3,7 @@
 // composes the worker; this file decides its inputs.
 
 import { localeSegment, localizePath } from '@ultimat3/core';
+import { httpRouter, matchRoute } from '@ultimat3/http';
 import type { PrecacheAsset, PwaRoute } from '@ultimat3/pwa';
 import { strategyFor } from '@ultimat3/pwa';
 import type { RouteDescriptor } from '@ultimat3/render';
@@ -84,10 +85,41 @@ export const localePrefixes = (locales: RoutedLocales): readonly string[] =>
     .map(localeSegment)
     .filter((segment) => segment !== localeSegment(locales.fallback));
 
+/**
+ * The route table with a row for the offline document's own address, as the route that serves it
+ * says it is drawn. That route is the server's answer (`matchRoute`), which goes by the pattern: with
+ * `/docs` for a fallback and `/docs/*path` in the table, comparing the two texts found no route, and
+ * the document was fetched ahead without its stylesheet and in the default locale alone.
+ *
+ * `generateServiceWorker` precaches the address itself, once: with `runtime` on the route, `/en/offline`
+ * waited for a visit nobody makes, and offline that visitor got the default locale's page.
+ */
+export function withOfflineRoute(
+  routes: readonly RouteDescriptor[],
+  fallback: string,
+): readonly RouteDescriptor[] {
+  const pages = routes.filter(navigable);
+  const table = httpRouter(
+    pages.map(({ path, file }) => ({
+      method: 'GET',
+      path,
+      meta: { name: file, auth: 'public' },
+      handler: () => new Response(null),
+    })),
+  );
+  const match = matchRoute(table, 'GET', fallback);
+  const served = match.ok ? pages.find((route) => route.path === match.route.path) : undefined;
+  if (served === undefined) return routes;
+  const offline = served.offline === 'runtime' ? 'precache' : served.offline;
+  const own: RouteDescriptor = { ...served, path: fallback, dynamic: false, offline };
+  return [...routes.filter((route) => route.path !== fallback), own];
+}
+
 const precached = (route: PwaRoute): boolean =>
   route.offline === 'precache' && route.dynamic !== true && strategyFor(route) !== 'network-only';
 
 export interface PrecacheAssetInput {
+  /** The table `withOfflineRoute` answers: the offline document's address has a row in it. */
   readonly routes: readonly RouteDescriptor[];
   readonly documents: ReadonlyMap<string, RenderedDocument>;
   readonly locales: RoutedLocales;

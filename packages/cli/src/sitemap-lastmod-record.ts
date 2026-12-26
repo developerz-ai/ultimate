@@ -29,7 +29,7 @@ const undated = ({ cause, fix }: Undated): CommandResult =>
 
 export async function recordLastmod(root: string, runner: Runner): Promise<CommandResult> {
   // First, so that no refusal below leaves an earlier run's dates for the image to copy.
-  await dropLastmodRecord(root);
+  await dropLastmodRecord(root, LASTMOD_RECORD);
   const asked = await lastmodAsked(root);
   if (typeof asked === 'object') return undated(asked);
   if (asked !== 'git') {
@@ -45,7 +45,7 @@ export async function recordLastmod(root: string, runner: Runner): Promise<Comma
   const { findings } = await loadApp(root);
   if (findings.length > 0) return refused(findings);
 
-  const recorded = await writeLastmodRecord(root, git);
+  const recorded = await writeLastmodRecord(root, LASTMOD_RECORD, git);
   if ('cause' in recorded) return undated(recorded);
   return {
     ok: true,

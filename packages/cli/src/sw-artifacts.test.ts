@@ -260,6 +260,42 @@ describe('the precache manifest', () => {
   });
 });
 
+// The server answers the page's address by a pattern, not by its text: a catch-all owns the bare prefix.
+test.each([
+  ['/docs', '/docs/*path'],
+  ['/help/offline', '/help/:page'],
+])(
+  'an offline document at %s, which %s serves, has its stylesheet and its other languages',
+  (fallback, path) => {
+    const styles = styleBundleOf([
+      { surface: 'site', css: '.a{}' },
+      { surface: 'app', css: '.b{}' },
+    ]);
+    const built = serviceWorkerArtifacts({
+      pwa: pwa({
+        locales: { routed: ['es', 'en'], fallback: 'es' },
+        offline: { ...pwa().offline, fallback },
+      }),
+      buildId: BUILD_ID,
+      routes: [
+        routeDescriptor({
+          path,
+          surface: 'site',
+          mode: 'static',
+          offline: 'runtime',
+          dynamic: true,
+        }),
+        routeDescriptor({ path: '/feed', surface: 'app', mode: 'ssr', offline: 'runtime' }),
+      ],
+      islands: islandBundle([]),
+      styles,
+    });
+    expect(built?.precache.entries.map((entry) => entry.url).sort()).toEqual(
+      [`/en${fallback}`, fallback, styles.hrefFor('site') ?? ''].sort(),
+    );
+  },
+);
+
 // What the container hands over, which knows no document yet: the head its documents will name.
 test('the client router is fetched ahead for a precached page of a surface that uses it', () => {
   const router = { url: '/_x/assets/navigation/9a8b7c6d.js', bytes: 9_000 };

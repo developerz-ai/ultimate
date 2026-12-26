@@ -158,18 +158,22 @@ test(
         kept += decoder.decode(read.value, { stream: true });
       }
     };
-    expect(await heard()).toContain(before);
+    const said = (generation: string, ready: boolean): string =>
+      `data: {"generation":"${generation}","ready":${String(ready)}}`;
+    expect(await heard()).toBe(said(before, true));
 
+    // Each save takes the verdict back, and its build gives one again: here of the same page.
     const quiet = await save(PAGE_TEST, '// nothing a page shows\n');
     expect(quiet).toEqual({ tabs: 0, waitsFor: [] });
     expect((await page('/hello')).from).toBe(before);
+    expect([await heard(), await heard()]).toEqual([said(before, false), said(before, true)]);
 
     const source = DEV_FIXTURE_FILES[PAGE] ?? expect.unreachable('no page in the fixture');
     expect(await save(PAGE, source.replace('one', 'two'))).toEqual({ tabs: 1, waitsFor: [] });
     const after = await page('/hello');
     expect(after.text).toContain('generation two');
     expect(after.from).not.toBe(before);
-    expect(await heard()).toBe(`data: {"generation":"${after.from}","ready":true}`);
+    expect([await heard(), await heard()]).toEqual([said(before, false), said(after.from, true)]);
 
     // One rebuild for both, named for the test, which was saved last.
     const both = Promise.withResolvers<readonly [file: string, RefreshOutcome]>();
@@ -179,12 +183,19 @@ test(
     expect(await both.promise).toEqual([PAGE_TEST, { tabs: 1, waitsFor: [] }]);
     const shown = await page('/hello');
     expect(shown.text).toContain('generation three');
-    expect(await heard()).toBe(`data: {"generation":"${shown.from}","ready":true}`);
+    expect([await heard(), await heard()]).toEqual([
+      said(after.from, false),
+      said(shown.from, true),
+    ]);
 
-    // An island that does not bundle fails the whole build: the page stays, and the tab is told.
+    // An island that does not bundle fails the whole build: the page stays, and the tab is told at
+    // the save and again at the failure.
     const island = 'apps/web/app/hello/late.island.tsx';
     await Bun.write(join(ROOT, island), 'export function mount( {\n');
-    expect(await heard()).toBe(`data: {"generation":"${shown.from}","ready":false}`);
+    expect([await heard(), await heard()]).toEqual([
+      said(shown.from, false),
+      said(shown.from, false),
+    ]);
     const repaired = await save(island, 'export function mount(): void {}\n');
     expect(repaired).toEqual({ tabs: 1, waitsFor: [] });
     expect(await heard()).toContain('"ready":true');
@@ -192,7 +203,8 @@ test(
     const broken = await save(PAGE, `${source}\nconst x = ;\n`);
     expect(broken.tabs).toBe(1);
     expect(broken.waitsFor).not.toEqual([]);
-    expect(await heard()).toContain('"ready":false');
+    const red = (await page('/hello')).from;
+    expect([await heard(), await heard()]).toEqual([expect.any(String), said(red, false)]);
     await stream?.cancel();
   },
   BOOT_TIMEOUT_MS,

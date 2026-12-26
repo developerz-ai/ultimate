@@ -270,6 +270,51 @@ describe('the clear-pages message', () => {
     },
   );
 
+  // The browser takes its time to delete, and the next member is quick. Until it has, a page of theirs
+  // would go into the very cache that is being deleted.
+  test.each(['never', 'last-member'] as const)(
+    'a page asked for after it is kept, however long the deletion takes (%s)',
+    async (personalPages) => {
+      const sw = swHarness();
+      const pages: readonly PwaRoute[] = [
+        { path: '/about', surface: 'site', mode: 'isr', offline: 'runtime' },
+        { path: '/feed', surface: 'app', mode: 'stream', offline: 'runtime' },
+      ];
+      const offline = { ...config.offline, personalPages };
+      sw.load(generateServiceWorker(pages, { ...config, offline }, 'build-1').source);
+      await sw.install();
+      let who = 'ana';
+      sw.answerWith((request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === '/about') return new Response(`about, as ${who} saw it`);
+        if (pathname !== '/feed') return undefined;
+        return new Response(`feed of ${who}`, { headers: { 'x-ultimate-scope': who } });
+      });
+      await sw.request('/about');
+      await sw.request('/feed');
+      let deleted: () => void = () => {};
+      const slow = new Promise<void>((resolve) => {
+        deleted = resolve;
+      });
+      const remove = sw.caches.delete.bind(sw.caches);
+      // The harness waits for what this answers, as the page does for the browser.
+      sw.caches.delete = ((name: string) => slow.then(() => remove(name))) as never;
+      const settle = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+      const left = sw.message({ type: 'clear-pages' });
+      who = 'ben';
+      await sw.respond('/about');
+      await sw.respond('/feed');
+      for (let turn = 0; turn < 10; turn += 1) await settle();
+      deleted();
+      await left;
+      await sw.settled();
+      sw.goOffline();
+      expect(await (await sw.request('/about')).text()).toBe('about, as ben saw it');
+      const feed = await (await sw.respondNavigate('/feed')).text();
+      expect(feed).toBe(personalPages === 'never' ? 'bytes for /offline' : 'feed of ben');
+    },
+  );
+
   test('leaves the precache alone — the marketing pages still answer offline', async () => {
     const sw = swHarness();
     sw.load(generateServiceWorker(routes, config, 'build-1').source);

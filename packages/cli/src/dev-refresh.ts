@@ -56,7 +56,11 @@ export interface DevRefresh {
   /** `route`, whose document loses the tag on its way to such a caller. */
   page(route: Route): Route;
   readonly routes: readonly Route[];
-  /** A file the watcher saw change, before its events are gathered into one rebuild. */
+  /**
+   * A file the watcher saw change, before its events are gathered into one rebuild. From here until
+   * the build that has it lands no tab is ready, whichever way that goes: a build that fails or a
+   * restart lands nothing.
+   */
   touch(file: string): void;
   /**
    * A build starts: what was touched until now is its. What is touched while it runs is the next
@@ -116,9 +120,13 @@ export function devRefresh(input: {
   const building = new Set<string>();
   const tabs = new Set<Tab>();
 
+  /** A generation the tabs were not told to refresh for, since more had been saved when it landed. */
+  let untold = false;
+
   const generation = (): string => `${boot}.${String(count)}`;
+  const ready = (): boolean => waitsFor.length === 0 && touched.size === 0 && building.size === 0;
   const page = (): Uint8Array =>
-    frame('page', JSON.stringify({ generation: generation(), ready: waitsFor.length === 0 }));
+    frame('page', JSON.stringify({ generation: generation(), ready: ready() }));
   const tell = (what: Uint8Array): void => {
     for (const tab of tabs) tab.enqueue(what);
   };
@@ -202,7 +210,9 @@ export function devRefresh(input: {
       },
     ],
     touch: (file) => {
+      const was = ready();
       touched.add(file);
+      if (was) tell(page());
     },
     take() {
       for (const file of touched) building.add(file);
@@ -215,10 +225,14 @@ export function devRefresh(input: {
       building.clear();
       const turned = (waitsFor.length === 0) !== (next.length === 0);
       waitsFor = [...new Set(next)];
-      if (onlyTests && !turned) return { tabs: 0, waitsFor };
-      count += 1;
+      if (!onlyTests || turned) {
+        count += 1;
+        untold = true;
+      }
       tell(page());
-      return { tabs: tabs.size, waitsFor };
+      const told = untold && touched.size === 0;
+      if (told) untold = false;
+      return { tabs: told ? tabs.size : 0, waitsFor };
     },
     fail(why) {
       waitsFor = [...new Set(why)];

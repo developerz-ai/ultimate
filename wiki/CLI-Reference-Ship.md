@@ -39,9 +39,9 @@ Runs the static verify steps first (`typecheck`, `lint`, `boundaries`, `filesize
 
 ### An image `x` does not build
 
-With `seo.sitemap.lastmod: 'git'` each page's git date goes into the image in `apps/web/.sitemap-lastmod.json`, because an image has no history to ask. `--target docker` writes the file and removes it when the build ends; `data.warnings` says when a clone is shallow or holds no history (`As of 2026-12`).
+With `seo.sitemap.lastmod: 'git'` each page's git date goes into the image in a file, because an image has no history to ask. `--target docker` writes its own, `apps/web/.sitemap-lastmod.image.json`, and removes it when the build ends; `data.warnings` says when a clone is shallow or holds no history (`As of 2026-12`).
 
-`docker/build-push-action`, or a `docker build` of your own, needs the file written before it:
+`docker/build-push-action`, or a `docker build` of your own, needs `apps/web/.sitemap-lastmod.json` written before it:
 
 ```yaml
 - uses: actions/checkout@v5

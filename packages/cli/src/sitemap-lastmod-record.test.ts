@@ -12,10 +12,12 @@ import type { CommandContext } from './command';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 import { siteSeo } from './site-seo';
-import { LASTMOD_RECORD, resetLastmodCache } from './sitemap-lastmod';
+import { LASTMOD_RECORD, lastmodOf, resetLastmodCache } from './sitemap-lastmod';
 import {
   app,
+  build,
   commit,
+  datesIn,
   FIRST,
   git,
   gitButFor,
@@ -97,6 +99,35 @@ describe('x build --record-lastmod, for an image x does not build', () => {
       ['https://dated.test', FIRST],
       ['https://dated.test/prices', SECOND],
     ]);
+  });
+
+  test('a docker build of x beside it takes its own record away, and leaves this one', async () => {
+    await app('git');
+    await record();
+    const kept = Bun.file(join(root, LASTMOD_RECORD));
+    const written = await kept.text();
+    // Its dates are older news than the build's own, which the image reads first.
+    await Bun.write(join(root, LASTMOD_RECORD), written.replaceAll(FIRST, SECOND));
+    const image = join(tree.path, 'image');
+    expect((await build(image)).result.ok).toBe(true);
+    expect(datesIn(image)).toEqual([FIRST, SECOND]);
+    expect(await kept.text()).toBe(written.replaceAll(FIRST, SECOND));
+    expect(await git(root, FIRST, 'status', '--porcelain')).toBe(`?? ${LASTMOD_RECORD}\n`);
+  });
+
+  // git reads `[slug]` as one of four letters, and `s` is one of them.
+  test('a page under [slug] has its own date, not that of a newer page beside it', async () => {
+    await app('git');
+    const [slug, letter] = ['[slug]', 's'].map((name) => `apps/web/site/blog/${name}/page.tsx`);
+    await commit(FIRST, String(slug), page('A post'));
+    await commit(SECOND, String(letter), page('The letter s'));
+    const { result } = await record();
+    expect((result.data as { pages: unknown }).pages).toContainEqual({
+      file: slug,
+      lastmod: FIRST,
+    });
+    resetLastmodCache();
+    expect(lastmodOf(String(slug), 'git', root)).toBe(FIRST);
   });
 
   test('without it the same context has no date to give', async () => {
@@ -241,7 +272,9 @@ describe('x build --record-lastmod, for an image x does not build', () => {
       {
         code: 'X_BUILD_FAILED',
         cause: expect.stringContaining(`git log failed for ${HOME},`),
-        fix: expect.stringMatching(new RegExp(`^git log -1 .*-- ${HOME} {3}# `)),
+        fix: expect.stringMatching(
+          new RegExp(`^git --literal-pathspecs log -1 .*-- ${HOME} {3}# `),
+        ),
       },
     ]);
   });

@@ -182,14 +182,20 @@ describe.skipIf(chrome === undefined && !required)('a device two members share',
     }
   }, E2E_BROWSER_OPEN_MS);
 
-  // In this order: each starts with what the one before left on the device.
-  test('offline shows the member their own page', async () => {
+  /** A member signs in and opens their feed: what each case starts with, whatever ran before it. */
+  const signIn = async (name: string): Promise<void> => {
+    signedIn = name;
     await page.goto('/feed');
-    expect(await untilHeld('ana /feed')).toBe('ana /feed');
+    expect(await untilHeld(`${name} /feed`)).toBe(`${name} /feed`);
+  };
+
+  test('offline shows the member their own page', async () => {
+    await signIn('ana');
     expect(await offline('/feed')).toBe('feed of ana');
   }, 45_000);
 
   test('the next member’s first page breaks off, and the one before is gone all the same', async () => {
+    await signIn('ana');
     signedIn = 'ben';
     // Asked for, not gone to: Chrome never reports a document that broke off as loaded.
     const read = `fetch('/broken').then((answer) => answer.text()).catch(() => 'broke off')`;
@@ -200,7 +206,9 @@ describe.skipIf(chrome === undefined && !required)('a device two members share',
   }, 45_000);
 
   test('a page that stays open does not keep the member’s next one off the device', async () => {
+    await signIn('ana');
     await page.goto('/');
+    signedIn = 'ben';
     // Both in one tab, which stays: going to another page would end the first of them.
     const both = `(async () => {
       const live = await fetch('/live');
@@ -216,6 +224,7 @@ describe.skipIf(chrome === undefined && !required)('a device two members share',
   }, 45_000);
 
   test('the next member’s first page is one never stored, and the one before is gone all the same', async () => {
+    await signIn('ben');
     signedIn = 'cleo';
     await page.goto('/pay');
     expect(await heading()).toBe('pay of cleo');

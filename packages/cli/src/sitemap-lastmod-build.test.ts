@@ -6,7 +6,7 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import { join } from 'node:path';
 import { loadApp } from './app-load';
 import { exec } from './exec';
-import { LASTMOD_RECORD } from './sitemap-lastmod';
+import { IMAGE_RECORD } from './sitemap-lastmod';
 import { gitAt, writeLastmodRecord } from './sitemap-lastmod-build';
 import {
   app,
@@ -45,7 +45,7 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
     await app('git');
     await loadApp(root);
     const asked = gitAt(root, (argv, options) => exec(argv, { ...options, env: tree.gitEnv }));
-    await writeLastmodRecord(root, async (argv) => {
+    await writeLastmodRecord(root, IMAGE_RECORD, async (argv) => {
       const said = await asked(argv);
       if (argv.includes(HOME)) await commit(SECOND, HOME, page('Home, again'));
       return said;
@@ -86,7 +86,7 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
       return Object.assign(file, { bytes });
     }) as typeof Bun.file);
     try {
-      expect(await writeLastmodRecord(root, asked)).toEqual({
+      expect(await writeLastmodRecord(root, IMAGE_RECORD, asked)).toEqual({
         pages: [{ file: PRICES, lastmod: SECOND }],
         undated: [HOME],
       });
@@ -110,7 +110,7 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
   test('a failed build leaves no record behind', async () => {
     await app('git');
     expect((await build(join(tree.path, 'image'), root, 'down')).result.ok).toBe(false);
-    expect(await Bun.file(join(root, LASTMOD_RECORD)).exists()).toBe(false);
+    expect(await Bun.file(join(root, IMAGE_RECORD)).exists()).toBe(false);
   });
 
   test('a shallow clone records nothing and says so once', async () => {
@@ -119,13 +119,13 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
     await git(tree.path, FIRST, 'clone', '-q', '--depth', '1', `file://${root}`, clone);
     await installed(clone);
     // What a build killed in this clone would have left: it is not this one's to hand on.
-    await Bun.write(join(clone, LASTMOD_RECORD), '{}');
+    await Bun.write(join(clone, IMAGE_RECORD), '{}');
     const image = join(tree.path, 'image');
     const { result, warnings } = await build(image, clone);
     expect(result.ok).toBe(true);
     expect(warnings).toEqual([expect.stringMatching(/shallow.* — fix: git fetch --unshallow$/)]);
     expect(result.lines?.filter((line) => line.includes('shallow'))).toHaveLength(1);
-    expect(await Bun.file(join(image, LASTMOD_RECORD)).exists()).toBe(false);
+    expect(await Bun.file(join(image, IMAGE_RECORD)).exists()).toBe(false);
     expect(datesIn(image)).toEqual([undefined, undefined]);
   });
 
@@ -136,9 +136,9 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
     const { result, warnings } = await build(image, root, 'up', 'docker', PRICES);
     expect(result.ok).toBe(true);
     expect(warnings).toEqual([
-      expect.stringMatching(new RegExp(`failed for ${PRICES},.* — fix: git log .*-- ${PRICES} `)),
+      expect.stringMatching(new RegExp(`failed for ${PRICES},.* — fix: git .*log .*-- ${PRICES} `)),
     ]);
-    expect(await Bun.file(join(image, LASTMOD_RECORD)).exists()).toBe(false);
+    expect(await Bun.file(join(image, IMAGE_RECORD)).exists()).toBe(false);
   });
 
   test('a static export from a shallow clone says so too: it reads git itself', async () => {
@@ -165,6 +165,6 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
     const { result, asked, warnings } = await build(image);
     expect([result.ok, warnings]).toEqual([true, undefined]);
     expect(asked.filter((line) => line.startsWith('git'))).toEqual([]);
-    expect(await Bun.file(join(image, LASTMOD_RECORD)).exists()).toBe(false);
+    expect(await Bun.file(join(image, IMAGE_RECORD)).exists()).toBe(false);
   });
 });

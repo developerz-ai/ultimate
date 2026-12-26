@@ -381,7 +381,7 @@ async function bootDev(
   roles = running.roles;
 
   // Told from `onReload` alone: it is called once this process serves the generation, and never for a
-  // restart, whose fresh process the tabs find by themselves.
+  // restart. The tabs have not been ready since the save, and find the fresh process by themselves.
   const onReload = (file: string, durationMs: number): void => {
     const tabs = refresh?.land(file, waitsFor()) ?? { tabs: 0, waitsFor: [] };
     options.onReload?.(file, durationMs, tabs);

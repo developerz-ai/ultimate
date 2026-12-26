@@ -14,8 +14,8 @@ import { loadSiteSettings } from './site-config';
 import {
   gitDateArgs,
   historyOf,
+  IMAGE_RECORD,
   isoOf,
-  LASTMOD_RECORD,
   revisionOf,
   SHALLOW_QUESTION,
   UNDATED,
@@ -37,9 +37,9 @@ export interface BuildLastmod {
 /** `git log` children at once. */
 const AT_ONCE = 8;
 
-/** Whatever a build left here is not this checkout's word on its pages. */
-export async function dropLastmodRecord(root: string): Promise<void> {
-  const record = Bun.file(join(root, LASTMOD_RECORD));
+/** Whatever an earlier run left at `path` is not this checkout's word on its pages. */
+export async function dropLastmodRecord(root: string, path: string): Promise<void> {
+  const record = Bun.file(join(root, path));
   if (await record.exists()) await record.delete();
 }
 
@@ -125,7 +125,11 @@ const unanswered = (files: readonly string[]): Undated => {
  * Asked after the app is loaded: the pages dated are the route table's. The record's one writer, and
  * it writes none when git did not answer for a page: every page's date, or no record.
  */
-export async function writeLastmodRecord(root: string, git: Git): Promise<RecordedPages | Undated> {
+export async function writeLastmodRecord(
+  root: string,
+  path: string,
+  git: Git,
+): Promise<RecordedPages | Undated> {
   // One commit for every question: a page is dated when the bytes read here are that commit's, and
   // the image takes the date for those bytes alone, whatever is saved or committed meanwhile.
   const commit = (await git(NEWEST_COMMIT))?.trim();
@@ -162,7 +166,7 @@ export async function writeLastmodRecord(root: string, git: Git): Promise<Record
   const record = Object.fromEntries(
     pages.map(({ file, lastmod, revision }) => [file, { date: lastmod, revision }]),
   );
-  await Bun.write(join(root, LASTMOD_RECORD), `${JSON.stringify(record, null, 2)}\n`);
+  await Bun.write(join(root, path), `${JSON.stringify(record, null, 2)}\n`);
   return { pages: pages.map(({ file, lastmod }) => ({ file, lastmod })), undated: undated.sort() };
 }
 
@@ -180,7 +184,7 @@ export async function lastmodForBuild(
   runner: Runner,
 ): Promise<BuildLastmod> {
   const release = async (): Promise<void> => {
-    if (image) await dropLastmodRecord(root);
+    if (image) await dropLastmodRecord(root, IMAGE_RECORD);
   };
   const warned = ({ cause, fix }: Undated): BuildLastmod => ({
     warnings: [`${cause} — fix: ${fix}`],
@@ -195,7 +199,7 @@ export async function lastmodForBuild(
   const git = gitAt(root, runner);
   const missing = await historyMissing(git);
   if (missing !== undefined) return warned(missing);
-  const recorded = image ? await writeLastmodRecord(root, git) : undefined;
+  const recorded = image ? await writeLastmodRecord(root, IMAGE_RECORD, git) : undefined;
   if (recorded !== undefined && 'cause' in recorded) return warned(recorded);
   return { warnings: [], release };
 }
