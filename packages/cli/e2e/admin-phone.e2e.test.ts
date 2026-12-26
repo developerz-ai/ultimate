@@ -71,6 +71,9 @@ interface Measured {
   readonly page: number;
 }
 
+// In file scope: a skipped file is evaluated too, and what it registers would stay for the next one.
+afterAll(() => clearAdminMounts());
+
 describe.skipIf(chrome === undefined && !required)('the admin shell at 390×844', () => {
   let server: ReturnType<typeof Bun.serve> | undefined;
   let session: ShotSession | undefined;
@@ -121,7 +124,6 @@ describe.skipIf(chrome === undefined && !required)('the admin shell at 390×844'
   afterAll(async () => {
     await session?.close();
     server?.stop(true);
-    clearAdminMounts();
   }, E2E_BROWSER_OPEN_MS);
 
   test(
