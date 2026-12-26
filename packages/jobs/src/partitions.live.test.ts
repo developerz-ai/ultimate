@@ -172,6 +172,14 @@ describe.skipIf(!hasPostgres)('live · postgres · partitions()', () => {
     const clock = frozenClock(new Date(monthStart(2).getTime() + 14 * DAY_MS));
     const retry = { attempts: 5, backoff: 'fixed', delay: 1_000, jitter: 'none' } as const;
     const refused: string[] = [];
+    // A retry comes after its delay, when what it met is over. This queue's clock is moved by hand, so
+    // that is said here: two that retried at once would meet at each partition, until one gives up.
+    let before: Promise<unknown> = Promise.resolve();
+    const inTurn = <T>(retried: boolean, attempt: () => Promise<T>): Promise<T> => {
+      const run = retried ? before.then(attempt) : attempt();
+      before = Promise.allSettled([before, run]);
+      return run;
+    };
     const untilCompleted = async (handle: AnyJobHandle): Promise<void> => {
       const queueClock = frozenClock(clock.now());
       const driver = memoryJobDriver({ clock: queueClock });
@@ -186,7 +194,9 @@ describe.skipIf(!hasPostgres)('live · postgres · partitions()', () => {
         });
         if (claimed === undefined) return expect.unreachable('a run that failed is due again');
         const ctx = ctxOf({ role: 'worker', actor: userActor({ id: 'worker-1' }) });
-        const execution = await executeJob({ driver, claimed, handle, ctx, clock: queueClock });
+        const execution = await inTurn(claimed.attempt > 1, () =>
+          executeJob({ driver, claimed, handle, ctx, clock: queueClock }),
+        );
         if (execution.outcome === 'completed') return;
         expect(execution.outcome).toBe('retried');
         refused.push(String(execution.error));
