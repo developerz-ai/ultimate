@@ -5,9 +5,11 @@
 // two drivers are free to disagree about.
 
 import { afterAll, describe, expect, test } from 'bun:test';
+import { type JsonValue, t } from '@ultimat3/schema';
 import { keyOf } from './batch-read';
 import { conflictKeyOf, conflictKeys, upsertPlan } from './bulk-write';
 import { integer, money, text, timestamp, uuid } from './columns';
+import { json } from './columns-data';
 import { entity } from './entity';
 import { EntityError } from './errors';
 import { invariant } from './invariants';
@@ -343,6 +345,16 @@ describe('the key a collision is judged on', () => {
     expect(conflictKeyOf(items, ['unitPrice'], priced(1n))).toBe(
       conflictKeyOf(items, ['unitPrice'], priced(1n)),
     );
+  });
+
+  test('a json() cell is its value, as `jsonb` tells them apart: no text, and keys in any order', () => {
+    const tagged = entity('upsert_tagged', {
+      columns: { id: uuid().primaryKey(), tag: json(t.json()) },
+    });
+    const keyed = (tag: JsonValue) => conflictKeyOf(tagged, ['tag'], { tag });
+    expect(keyed('5')).not.toBe(keyed(5));
+    expect(keyed('{"a":1}')).not.toBe(keyed({ a: 1 }));
+    expect(keyed({ a: 1, b: 2 })).toBe(keyed({ b: 2, a: 1 }));
   });
 
   test('a null in the target is no key at all — a default unique index is NULLS DISTINCT', () => {

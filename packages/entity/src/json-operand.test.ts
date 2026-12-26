@@ -63,7 +63,7 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
 
   const labels = async (
     column: 'data' | 'note',
-    op: 'eq' | 'neq' | 'in' | 'contains',
+    op: 'eq' | 'neq' | 'in' | 'contains' | 'contained-by',
     value: unknown,
   ) => (await db.docs.andWhere(column, op, value).all()).map((row) => row.label).sort();
 
@@ -135,7 +135,9 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     const five = await db.docs.where({ label: 'number' }).one();
     try {
       expect(await db.docs.andWhere('data', 'eq', '5').deleteAll()).toBe(1);
-      expect(await db.docs.where({ label: 'digits' }).count()).toBe(1);
+      const left = (await db.docs.all()).map((row) => row.label).sort();
+      const others = HELD.map(([label]) => label).filter((label) => label !== 'number');
+      expect(left).toEqual(others.sort());
     } finally {
       warn.mockRestore();
       if (five !== null) await db.docs.insert(five);
@@ -208,6 +210,45 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     }
   });
 
+  test('a property that answers another value each time is read once, and that value is compared', async () => {
+    const others = HELD.map(([label]) => label).filter((label) => label !== 'object');
+    for (const op of ['eq', 'neq', 'in', 'contains'] as const) {
+      for (const then of [() => 2, () => () => 1, () => expect.unreachable('read twice')]) {
+        let reads = 0;
+        const turning = {
+          get a() {
+            reads += 1;
+            return reads === 1 ? 1 : then();
+          },
+        };
+        const found = await labels('data', op, op === 'in' ? [turning] : turning);
+        expect([op, found]).toEqual([op, op === 'neq' ? others.sort() : ['object']]);
+        expect(reads).toBe(1);
+      }
+    }
+  });
+
+  test('a Map that says what its JSON is, is that value', async () => {
+    const told = Object.assign(new Map([['a', 1]]), { toJSON: () => ({ a: 1 }) });
+    expect(await labels('data', 'eq', told)).toEqual(['object']);
+    expect(await labels('data', 'contains', told)).toEqual(['object']);
+  });
+
+  test('JSON null is asked for by `contained-by`, with no JSON text and with no notice', async () => {
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      expect(await labels('data', 'contained-by', null)).toEqual(['null']);
+      expect(warn.mock.calls).toEqual([]);
+      // The notice says so where the text is `null`: `eq` with `null` itself is the NULL test.
+      expect(await labels('data', 'eq', 'null')).toEqual(['null']);
+      expect(warn.mock.calls.map(([, said]) => said)).toMatchObject([
+        { fix: expect.stringContaining("andWhere('data', 'contained-by', null)") },
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   const cycle: Record<string, unknown> = {};
   cycle['self'] = cycle;
   test.each([
@@ -224,6 +265,10 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     ['a hole', Object.assign([], { length: 1 })],
     ['a date that is none', { at: new Date(Number.NaN) }],
     ['a Map', new Map([['a', 1]])],
+    // Written as `{"b":2}` and as `{}`: another value than the Map, and one every object contains.
+    ['a Map with a property of its own', Object.assign(new Map([['a', 1]]), { b: 2 })],
+    ['a Map with a property nobody set', { a: Object.assign(new Map(), { b: undefined }) }],
+    ['a Set with a property of its own', Object.assign(new Set([1]), { b: 2 })],
     ['a boxed NaN', { a: Object(Number.NaN) }],
     ['a boxed NUL', [Object('\u0000')]],
     ['a RegExp', { a: /x/ }],

@@ -1,17 +1,23 @@
-// Single responsibility: the writes of a seed's `upsert` whose natural key holds a NULL. A unique
-// index is `NULLS DISTINCT`, so `on conflict` never matches such a row and inserted one more copy on
-// every changed replay; the row the seed has read is written by its primary key instead, and the
-// first one is inserted under a lock, since no index settles which of two runs does.
+// Single responsibility: the writes of a seed's `upsert` whose natural key holds a NULL, and the lock
+// all seeds share. A unique index is `NULLS DISTINCT`, so `on conflict` never matches such a row: the
+// one a seed has read is written by its primary key, and the first is inserted under that lock,
+// since no index settles which of two runs does.
 
-import { driverError, SQLSTATE } from '@ultimat3/db';
+import { currentTx, driverError, SQLSTATE } from '@ultimat3/db';
 import { upsertPlan } from './bulk-write';
+import { kindOf } from './cursor';
 import type { EntityCore } from './entity';
 import { isNullish } from './is-null';
+import { literalJson } from './json-operand';
 import { SEED_LOCK } from './lock-key';
 import type { Repo, RepoOptions, Tx } from './repo';
 import type { Predicate } from './tenancy';
 import { touch } from './touch';
 import type { RowPatch } from './types';
+
+/** One part of a row's own key, as the predicate that finds the row again compares it. */
+export const keyOperand = <Row>(entity: EntityCore<Row>, property: string, part: unknown) =>
+  kindOf(entity, property) === 'jsonb' && !isNullish(part) ? literalJson(part) : part;
 
 /** Whether the natural key holds a NULL, so that no `on conflict` can match it. */
 export const holdsNullKey = <Row>(row: Row, by: readonly (keyof Row & string)[]): boolean =>
@@ -54,6 +60,30 @@ export const nullKeyTurns = () => {
     const turn = last.then(locked, locked);
     last = turn;
     return turn;
+  };
+};
+
+/**
+ * The seeds' lock, held by a seed in an open transaction from its FIRST write, whatever it writes, to
+ * that transaction's end. Taken only by the write that needs it, it closed a circle: one seed held
+ * it and waited for a row another had written, and that one waited for the lock (`40P01`). What a
+ * seed will still write is not known at its first write, so every seed in a transaction takes it.
+ *
+ * Answers whether this call took it: it may have waited, and what the caller has read is then old.
+ * With no transaction open each write commits alone, and holds nothing another seed could wait for.
+ * Made once for each run; a savepoint is a transaction of its own here, since its rollback releases
+ * the lock.
+ */
+export const seedLockHolder = () => {
+  const held = new WeakMap<object, Promise<void>>();
+  return async <Row>(repo: Repo<Row>): Promise<boolean> => {
+    const open = currentTx();
+    if (open === undefined || repo.holdKey === undefined) return false;
+    const known = held.get(open);
+    const taken = known ?? repo.holdKey('seed', SEED_LOCK);
+    held.set(open, taken);
+    await taken;
+    return known === undefined;
   };
 };
 

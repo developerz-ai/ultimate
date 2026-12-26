@@ -52,9 +52,13 @@ interface Filed {
 
 /**
  * For a caller who judges row by row with no pass to name (`matchesPredicate`): by the predicate
- * asked, within one tick, and compared with the caller's list each time, since it may change.
+ * asked, and compared with the caller's list each time, since it may change between two rows.
  */
 const filed = new WeakMap<Predicate, Filed>();
+
+/** A `Date` or an object may change in place, which its identity does not show. */
+const isFixed = (value: unknown): boolean =>
+  value === null || (typeof value !== 'object' && typeof value !== 'function');
 
 const sameItems = (left: readonly unknown[], right: readonly unknown[]): boolean => {
   if (left.length !== right.length) return false;
@@ -63,8 +67,9 @@ const sameItems = (left: readonly unknown[], right: readonly unknown[]): boolean
 };
 
 /**
- * The list of `asked`, filed by the first row of a pass and reused by the rest of it. `operands`
- * answers the list as the drivers read it (`operandFor`) and is asked only when it is filed.
+ * The list of `asked`, filed by the first row of a pass and reused by the rest of it; with no pass,
+ * kept only while every value in it is one that cannot change. `operands` answers the list as the
+ * drivers read it (`operandFor`) and is asked only when it is filed.
  */
 export const inListOf = <Row>(
   entity: EntityCore<Row>,
@@ -84,9 +89,6 @@ export const inListOf = <Row>(
     return known.list;
   }
   const list = fileList(column, operands());
-  filed.set(asked, { entity, from: [...given], list });
-  // A `Date` or an object in the list may change in place, which its identity does not show: the
-  // next read files it again.
-  queueMicrotask(() => filed.delete(asked));
+  if (given.every(isFixed)) filed.set(asked, { entity, from: [...given], list });
   return list;
 };

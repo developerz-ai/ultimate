@@ -86,7 +86,11 @@ export interface MoneyUnit {
  * CURRENCIES are narrowed by a predicate on the currency. One currency at several SCALES is not —
  * `{ minor: 5, currency: 'USD' }` is five cents and the same at `scale: 6` is five millionths of a
  * dollar, a filter on `'USD'` keeps both, and the scale is not a part a predicate can name
- * (`MONEY_PARTS`) — so those rows are folded in the app, at a scale somebody chose.
+ * (`MONEY_PARTS`) — so those rows are folded in the app, at a scale somebody chose. Both at once is
+ * both repairs: a call for each currency of one scale, and the fold for the rest.
+ *
+ * Each fix goes on the chain that was refused, from its first `.` after the table: the app's own name
+ * for the table and the filters it already had are not known here.
  */
 export const mixedCurrency = (
   entityName: string,
@@ -95,19 +99,30 @@ export const mixedCurrency = (
   units: readonly MoneyUnit[],
 ): EntityError => {
   const currencies = [...new Set(units.map((unit) => unit.currency))].sort();
-  const [only] = currencies;
-  if (currencies.length === 1 && only !== undefined) {
+  const fold = `db.${entityName}.inBatches(1000)   // on your chain: for await (const rows of …), fold row.${property} at ONE scale in the app — the scale is not a part a predicate can name`;
+  if (currencies.length === 1) {
     const scales = units.map((unit) => (unit.scale === null ? 'the currency default' : unit.scale));
     return new EntityError({
       code: 'X_AGGREGATE_MIXED_CURRENCY',
-      cause: `${entityName}.${fn}('${property}') covers ${scales.length} scales of ${only} (${scales.join(', ')}) — one minor unit is a different amount at each, so they have no common unit`,
-      fix: `db.${entityName}.inBatches(1000)   // for await (const rows of …): fold row.${property} at ONE scale in the app — the scale is not a part a predicate can name`,
+      cause: `${entityName}.${fn}('${property}') covers ${scales.length} scales of ${currencies[0]} (${scales.join(', ')}) — one minor unit is a different amount at each, so they have no common unit`,
+      fix: fold,
     });
   }
+  const scalesOf = (currency: string): number =>
+    new Set(units.filter((unit) => unit.currency === currency).map((unit) => unit.scale)).size;
+  const alone = currencies.filter((currency) => scalesOf(currency) === 1);
+  const mixed = currencies.filter((currency) => scalesOf(currency) > 1);
+  const rest =
+    mixed.length === 0
+      ? ''
+      : ` — ${mixed.join(', ')} has rows at several scales, which no filter parts: fold those from inBatches(1000)`;
   return new EntityError({
     code: 'X_AGGREGATE_MIXED_CURRENCY',
     cause: `${entityName}.${fn}('${property}') covers ${currencies.length} currencies (${currencies.join(', ')}) — they have no common unit`,
-    fix: `db.${entityName}.andWhere('${property}.currency', 'eq', '${only}').${fn}('${property}')   // one currency per call: ${currencies.join(', ')}`,
+    fix:
+      alone.length === 0
+        ? fold
+        : `db.${entityName}.andWhere('${property}.currency', 'eq', '${alone[0]}').${fn}('${property}')   // on your chain, one call per currency: ${alone.join(', ')}${rest}`,
   });
 };
 
@@ -247,9 +262,15 @@ export const aggregateMinor = <Row>(
   if (units <= BigInt(Number.MAX_SAFE_INTEGER) && units >= BigInt(-Number.MAX_SAFE_INTEGER)) {
     return Number(units);
   }
+  const bound =
+    units > 0n ? `'lte', ${Number.MAX_SAFE_INTEGER}` : `'gte', -${Number.MAX_SAFE_INTEGER}`;
   throw new EntityError({
     code: 'X_AGGREGATE_UNSUPPORTED',
     cause: `${entity.$name}.${fn}('${property}') is ${total} minor units, past ±2^53 — no JS number holds it and MoneyValue.minor is one`,
-    fix: `db.${entity.$name}.andWhere(…).${fn}('${property}')   // narrow the rows, or read the total as text with a hand-written statement`,
+    // Rows that each fit add up to one that does not; a smallest or a largest IS one row, past it.
+    fix:
+      fn === 'sum'
+        ? `db.${entity.$name}.inBatches(1000)   // on your chain: for await (const rows of …), total += BigInt(row.${property}.minor) from 0n`
+        : `db.${entity.$name}.andWhere('${property}.minor', ${bound}).${fn}('${property}')   // on your chain: the rows a MoneyValue can hold`,
   });
 };

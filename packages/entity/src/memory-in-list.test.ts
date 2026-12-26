@@ -1,13 +1,14 @@
 // An `in` list on the memory driver is looked up, not walked: read once per list, one lookup per row.
 // The lookup may not change an answer, so every kind is held to what `eq` says of each value alone.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { t } from '@ultimat3/schema';
 import { boolean, integer, money, text, timestamp, uuid } from './columns';
 import { arrayOf, bigint, bytes, date, decimal, json } from './columns-data';
 import { entity } from './entity';
 import { docs, EQUAL, HELD, NOT_EQUAL } from './json-operand-fixture';
-import { matchesPredicate } from './memory-match';
+import { inListOf } from './memory-in-list';
+import { matchesPredicate, rowMatcher } from './memory-match';
 import { memoryRepo } from './memory-repo';
 import { clearRegistry } from './registry';
 import type { Predicate } from './tenancy';
@@ -166,11 +167,8 @@ describe('a list is read once', () => {
   };
   const readsFor = (rows: number): number => {
     reads = 0;
-    const predicate: Predicate = { column: 'data', op: 'in', value: [counted] };
-    for (let at = 0; at < rows; at += 1) {
-      const answer = matchesPredicate(kinds, rowOf('data', { a: at }), predicate);
-      expect(answer).toBe(at === 1);
-    }
+    const holds = rowMatcher(kinds, [{ column: 'data', op: 'in', value: [counted] }]);
+    for (let at = 0; at < rows; at += 1) expect(holds(rowOf('data', { a: at }))).toBe(at === 1);
     return reads;
   };
   let once = 0;
@@ -222,15 +220,61 @@ describe('a list is read once', () => {
     expect([holds(1), holds(2), holds(3)]).toEqual([false, true, true]);
   });
 
-  test('a value the caller changes in place between two reads is the changed value', async () => {
+  test.each(['eq', 'neq', 'contains'] as const)(
+    'a json() operand under %s is parsed once for 200 rows',
+    (op) => {
+      const asked = { a: 1, wide: Array.from({ length: 50 }, (_, at) => at) };
+      const text = JSON.stringify(asked);
+      const parse = spyOn(JSON, 'parse');
+      try {
+        const holds = rowMatcher(kinds, [{ column: 'data', op, value: asked }]);
+        for (let at = 0; at < 200; at += 1) {
+          expect(holds(rowOf('data', { a: at }))).toBe(op === 'neq');
+        }
+        expect(parse.mock.calls.filter(([given]) => given === text)).toHaveLength(1);
+      } finally {
+        parse.mockRestore();
+      }
+    },
+  );
+
+  test('a value the caller changes in place between two rows is the changed value, in the same tick', () => {
     const wanted = new Date(AT);
-    const predicate: Predicate = { column: 'at', op: 'in', value: [wanted] };
-    expect(matchesPredicate(kinds, rowOf('at', AT), predicate)).toBe(true);
-    // A read ends before its caller goes on, so the next one is always a tick later.
-    await Promise.resolve();
+    const at: Predicate = { column: 'at', op: 'in', value: [wanted] };
+    expect(matchesPredicate(kinds, rowOf('at', AT), at)).toBe(true);
     wanted.setTime(0);
-    expect(matchesPredicate(kinds, rowOf('at', AT), predicate)).toBe(false);
-    expect(matchesPredicate(kinds, rowOf('at', new Date(0)), predicate)).toBe(true);
+    expect(matchesPredicate(kinds, rowOf('at', AT), at)).toBe(false);
+    expect(matchesPredicate(kinds, rowOf('at', new Date(0)), at)).toBe(true);
+
+    const value = { a: 1 };
+    for (const data of [
+      { column: 'data', op: 'in', value: [value] },
+      { column: 'data', op: 'eq', value },
+    ] as const) {
+      value.a = 1;
+      expect(matchesPredicate(kinds, rowOf('data', { a: 1 }), data)).toBe(true);
+      value.a = 2;
+      expect(matchesPredicate(kinds, rowOf('data', { a: 1 }), data)).toBe(false);
+      expect(matchesPredicate(kinds, rowOf('data', { a: 2 }), data)).toBe(true);
+    }
+  });
+
+  test('asked row by row with no pass, a list is kept while no value in it can change', () => {
+    const column = { kind: 'text', elementKind: undefined } as const;
+    const filings = (list: readonly unknown[]): number => {
+      const predicate: Predicate = { column: 'label', op: 'in', value: list };
+      let filed = 0;
+      const operands = () => {
+        filed += 1;
+        return list;
+      };
+      for (let at = 0; at < 50; at += 1) {
+        inListOf(kinds, predicate, list, column, operands, undefined);
+      }
+      return filed;
+    };
+    expect(filings(['a', 7, 7n, true, null, undefined])).toBe(1);
+    expect(filings(['a', new Date(AT)])).toBe(50);
   });
 
   test('one predicate asked of two entities is read as each column declares it', () => {

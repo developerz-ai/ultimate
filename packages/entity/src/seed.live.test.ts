@@ -17,7 +17,7 @@ import { integer, money, text, timestamp, uuid } from './columns';
 import { entity } from './entity';
 import { postgresDriver } from './pg-driver';
 import { clearRegistry } from './registry';
-import { defineSeed } from './seed';
+import { defineSeed, type SeedContext } from './seed';
 
 // `TEST_DATABASE_URL` only: this file drops its own tables, so falling back to `DATABASE_URL` would
 // point it at whatever database a developer had exported.
@@ -209,6 +209,32 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
     expect(await countOf('seed_live_regions')).toBe(1);
   });
 
+  /** A session waits for the seeds' lock, whichever other lock another file's test waits for. */
+  const seedParked = async (): Promise<boolean> =>
+    (
+      await client.query(
+        raw(
+          `select from pg_locks where locktype = 'advisory' and not granted and objsubid = 1 and database = (select oid from pg_database where datname = current_database()) and (classid::bigint << 32) | objid::bigint = hashtextextended('ultimate:seed-null-key', 0)`,
+        ),
+      )
+    ).length > 0;
+
+  /** Until the other run waits for the seeds' lock, or has come as far as `reached`. */
+  const untilParkedOr = async (reached: Promise<unknown>): Promise<void> => {
+    let there = false;
+    const arrive = () => {
+      there = true;
+    };
+    void reached.then(arrive, arrive);
+    const since = performance.now();
+    while (!there && !(await seedParked())) {
+      if (performance.now() - since > 4_000)
+        expect.unreachable('the other run neither waits nor writes');
+      // real-clock: Postgres queues the lock, in another process
+      await Bun.sleep(10);
+    }
+  };
+
   test('two first runs at once leave one row for a key that holds a NULL', async () => {
     const written = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -220,21 +246,13 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
       return metrics;
     });
     await Promise.race([written.promise, first]);
-    let settled = false;
-    const second = everywhere(200).finally(() => {
-      settled = true;
-    });
-    const parked = async (): Promise<boolean> =>
-      (
-        await client.query(
-          raw(
-            `select from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database())`,
-          ),
-        )
-      ).length > 0;
-    // real-clock: Postgres queues the lock, in another process
-    while (!settled && !(await parked())) await Bun.sleep(10);
-    release.resolve();
+    const second = everywhere(200);
+    try {
+      await untilParkedOr(second);
+    } finally {
+      release.resolve();
+      await Promise.allSettled([first, second]);
+    }
     expect(await first).toEqual({ inserted: 1, updated: 0, skipped: 0 });
     expect(await second).toEqual({ inserted: 0, updated: 1, skipped: 0 });
     expect(await client.query(raw('select price from "seed_live_regions"'))).toEqual([
@@ -242,31 +260,80 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
     ]);
   });
 
-  test('two seeds that fill two tables the other way round both finish', async () => {
-    const met = Promise.withResolvers<void>();
-    let first = 0;
-    /** In a transaction each, as `x db seed` runs them; the second write waits for both firsts. */
-    const run = (order: 'regions' | 'limits', region: string) =>
-      withTransaction(async () => {
-        const seed = defineSeed(`seed_live_${order}_first`, async ({ upsert }) => {
-          const writes = [
-            () =>
-              upsert(regions, { by: ['region', 'code'] }, { region: null, code: region, price: 1 }),
-            () => upsert(limits, { by: ['region'] }, { region: null, seats: 1 }),
-          ];
-          const [one, other] = order === 'regions' ? writes : writes.reverse();
-          await one?.();
-          first += 1;
-          if (first === 2) met.resolve();
-          // real-clock: one that waits for the other's commit never gets here
-          await Promise.race([met.promise, Bun.sleep(300)]);
-          await other?.();
+  describe('two seeds in a transaction each, crossing', () => {
+    type Write = (context: SeedContext) => Promise<unknown>;
+    const region =
+      (code: string, price: number): Write =>
+      ({ upsert }) =>
+        upsert(regions, { by: ['region', 'code'] }, { region: null, code, price });
+    const limit: Write = ({ upsert }) =>
+      upsert(limits, { by: ['region'] }, { region: null, seats: 1 });
+    const plan =
+      (minor: number): Write =>
+      ({ upsert }) =>
+        upsert(
+          plans,
+          { by: ['code', 'currency'] },
+          { code: 'team', currency: 'EUR', monthly: { minor, currency: 'EUR' } },
+        );
+    const org: Write = ({ insert, id }) =>
+      insert(orgs, [{ id: id('org:both'), slug: 'both', name: 'Both' }]);
+    const wipe: Write = ({ deleteWhere }) => deleteWhere(regions, { code: 'x' });
+
+    /** The first pauses between its writes until the second waits, or has made its own first one. */
+    const crossed = async (
+      [one, other]: readonly [Write, Write],
+      [their, theirOther]: readonly [Write, Write],
+    ) => {
+      const paused = Promise.withResolvers<void>();
+      const met = Promise.withResolvers<void>();
+      const run = (name: string, before: Write, between: () => Promise<void>, after: Write) =>
+        withTransaction(async () => {
+          const seed = defineSeed(name, async (context) => {
+            await before(context);
+            await between();
+            await after(context);
+          });
+          return (await seed.run({ driver: postgresDriver() })).metrics;
         });
-        return (await seed.run({ driver: postgresDriver() })).metrics;
-      });
-    const runs = await Promise.all([run('regions', 'a'), run('limits', 'b')]);
-    expect(runs.map((metrics) => metrics.inserted + metrics.skipped)).toEqual([2, 2]);
-    expect([await countOf('seed_live_regions'), await countOf('seed_live_limits')]).toEqual([2, 1]);
+      const pause = async () => {
+        paused.resolve();
+        await untilParkedOr(met.promise);
+      };
+      const first = run('seed_live_first', one, pause, other);
+      await Promise.race([paused.promise, first]);
+      const second = run('seed_live_second', their, async () => met.resolve(), theirOther);
+      void second.catch(() => {}).finally(met.resolve);
+      return Promise.allSettled([first, second]);
+    };
+
+    // Each is a circle when the seeds' lock is taken by the write that needs it: the second holds
+    // it and waits for a row the first wrote, and the first waits for the lock (`40P01`).
+    test.each([
+      [
+        'an update of a stored row',
+        [region('x', 2), region('z', 1)],
+        [region('y', 1), region('x', 3)],
+      ],
+      ['two tables, the other way round', [region('a', 1), limit], [limit, region('b', 1)]],
+      ['a key with no NULL in it', [plan(2), region('z', 1)], [region('y', 1), plan(3)]],
+      ['a row the seed owns the id of', [org, region('z', 1)], [region('y', 1), org]],
+      ['a wipe', [wipe, region('z', 1)], [region('y', 1), region('x', 3)]],
+    ] as const)('%s: both finish, one after the other', async (_, mine, theirs) => {
+      await everywhere(1);
+      await client.execute(raw(`update "seed_live_regions" set code = 'x'`));
+      const runs = await crossed(mine, theirs);
+      expect(runs.map((run) => (run.status === 'rejected' ? run.reason : 'done'))).toEqual([
+        'done',
+        'done',
+      ]);
+    });
+
+    test('the second reads its key again once it has the lock: what the first wrote is not `inserted` twice', async () => {
+      const [first, second] = await crossed([plan(2), limit], [plan(2), limit]);
+      expect(first).toMatchObject({ value: { inserted: 2, updated: 0, skipped: 0 } });
+      expect(second).toMatchObject({ value: { inserted: 0, updated: 0, skipped: 2 } });
+    });
   });
 
   test('a key another tenant holds is skipped by the dry run, as the real run skips it', async () => {

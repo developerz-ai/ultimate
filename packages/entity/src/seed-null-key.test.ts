@@ -4,8 +4,17 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { generateMasterKey } from '@ultimat3/core';
-import { generateMigration, pgliteClient, raw, setDbClient, statementsOf } from '@ultimat3/db';
+import {
+  generateMigration,
+  pgliteClient,
+  raw,
+  setDbClient,
+  statementsOf,
+  withTransaction,
+} from '@ultimat3/db';
+import { type JsonValue, t } from '@ultimat3/schema';
 import { integer, text, timestamp, uuid } from './columns';
+import { json } from './columns-data';
 import { type Database, type Driver, database, memoryDriver } from './database';
 import { entity } from './entity';
 import type { EntityError } from './errors';
@@ -64,6 +73,17 @@ const locked = entity('seed_null_locked', {
   indexes: [{ on: ['region'], unique: true }],
 });
 
+/** The same key with a part that holds any JSON, a string that spells a number among it. */
+const tagged = entity('seed_null_tagged', {
+  columns: {
+    id: uuid().primaryKey(),
+    region: text({ max: 10 }).nullable(),
+    data: json(t.json()),
+    price: integer(),
+  },
+  indexes: [{ on: ['region', 'data'], unique: true }],
+});
+
 const client = pgliteClient();
 const KEY_ENV = 'ULTIMATE_SECRETS_KEY';
 const previousKey = process.env[KEY_ENV];
@@ -72,7 +92,7 @@ beforeAll(async () => {
   process.env[KEY_ENV] = generateMasterKey();
   setDbClient(client);
   const migration = generateMigration({
-    entities: [plans, owned, sealed, locked].map((each) => each.$describe()),
+    entities: [plans, owned, sealed, locked, tagged].map((each) => each.$describe()),
     name: 'seed null key',
     now: new Date('2026-12-25T00:00:00.000Z'),
   });
@@ -81,7 +101,9 @@ beforeAll(async () => {
 
 beforeEach(() =>
   client.execute(
-    raw('truncate seed_null_plans, seed_null_owned, seed_null_sealed, seed_null_locked'),
+    raw(
+      'truncate seed_null_plans, seed_null_owned, seed_null_sealed, seed_null_locked, seed_null_tagged',
+    ),
   ),
 );
 
@@ -149,6 +171,18 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     expect(more).toEqual([]);
     expect(after).toMatchObject({ id: before.id, label: 'edited', price: 200, createdAt: CREATED });
     expect(after?.updatedAt.getTime()).toBeGreaterThan(CREATED.getTime());
+  });
+
+  test('of two rows left with one key, the one with the lowest id is kept up to date', async () => {
+    const ids = ['c', 'a', 'b'].map((last) => `00000000-0000-7000-8000-00000000000${last}`);
+    for (const id of ids) await db.plans.insert({ id, region: null, code: 'pro', price: 1 });
+    for (const price of [2, 3]) expect(await seeded(null, price)).toBe('updated');
+    expect(await seeded(null, 3)).toBe('skipped');
+    expect((await stored()).map((row) => [row.id.slice(-1), row.price])).toEqual([
+      ['a', 3],
+      ['b', 1],
+      ['c', 1],
+    ]);
   });
 
   test('a row of another key with the same NULL is not touched', async () => {
@@ -293,6 +327,33 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     expect(rows.map((row) => `${row.code}=${row.price}`).sort()).toEqual(['free=1', 'pro=2']);
   });
 
+  test.each([null, 'eu'])(
+    'a JSON string in the key is that string, and never the value it spells: region %p',
+    async (region) => {
+      const run = async (data: JsonValue, price: number) => {
+        const seed = defineSeed('tagged', async ({ upsert }) => {
+          await upsert(tagged, { by: ['region', 'data'] }, { region, data, price });
+        });
+        return (await seed.run({ driver })).metrics;
+      };
+      const inserted = { inserted: 1, updated: 0, skipped: 0 };
+      for (const [data, price] of [
+        [5, 1],
+        ['5', 2],
+        [{ a: 1 }, 3],
+        ['{"a":1}', 4],
+      ] as const) {
+        expect(await run(data, price)).toEqual(inserted);
+      }
+      expect(await run('5', 20)).toEqual({ inserted: 0, updated: 1, skipped: 0 });
+      expect(await run('{"a":1}', 4)).toEqual({ inserted: 0, updated: 0, skipped: 1 });
+      const rows = (await driver.repo(tagged).findMany({})).rows;
+      expect(rows.map((row) => `${JSON.stringify(row.data)}=${row.price}`).sort()).toEqual(
+        ['5=1', '"5"=20', '{"a":1}=3', '"{\\"a\\":1}"=4'].sort(),
+      );
+    },
+  );
+
   test('a driver that has no locks writes as it did', async () => {
     const calm = driver;
     driver = {
@@ -352,5 +413,49 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     await driver.repo(locked).insert(locked.$parse({ region: null, price: 1 }));
     const update = (await run(2).catch((error: unknown) => error)) as EntityError;
     expect(update.code).toBe('X_ENTITY_VERSION_INVALID');
+  });
+});
+
+describe('the seeds` lock, in a transaction', () => {
+  /** What a seed of three writes did, and how often it took the lock. */
+  const run = async (open: () => Driver, options: { readonly dryRun?: boolean } = {}) => {
+    let held = 0;
+    const calm = open();
+    const driver: Driver = {
+      ...calm,
+      repo: (target) => {
+        const repo = calm.repo(target);
+        return {
+          ...repo,
+          holdKey: async (key, given) => {
+            held += 1;
+            return repo.holdKey?.(key, given);
+          },
+        };
+      },
+    };
+    const seed = defineSeed('three', async ({ upsert }) => {
+      await Promise.all(
+        ['a', null, 'b'].map((region) =>
+          upsert(plans, { by: ['region', 'code'] }, { region, code: 'pro', price: 1 }),
+        ),
+      );
+    });
+    return { ...(await seed.run({ driver, ...options })).metrics, held };
+  };
+
+  test('is taken once, before the first write; by no run that writes nothing or has none open', async () => {
+    const wrote = { inserted: 3, updated: 0, skipped: 0 };
+    expect(await run(postgresDriver, { dryRun: true })).toEqual({ ...wrote, held: 1 });
+    expect(await run(postgresDriver)).toEqual({ ...wrote, held: 0 });
+    const kept = await withTransaction(() => run(postgresDriver));
+    expect(kept).toEqual({ inserted: 0, updated: 0, skipped: 3, held: 0 });
+    await client.execute(raw('truncate seed_null_plans'));
+    expect(await withTransaction(() => run(postgresDriver))).toEqual({ ...wrote, held: 1 });
+  });
+
+  test('is none of the memory driver`s, whose seed runs inside a database transaction too', async () => {
+    const ran = await withTransaction(() => run(memoryDriver));
+    expect(ran).toMatchObject({ inserted: 3, updated: 0, skipped: 0 });
   });
 });

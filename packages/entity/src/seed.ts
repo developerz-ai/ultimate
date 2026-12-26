@@ -14,8 +14,10 @@ import type { Tx } from './repo';
 import {
   holdsNullKey,
   keyNeverHeld,
+  keyOperand,
   MAX_KEY_READS,
   nullKeyTurns,
+  seedLockHolder,
   updateByNullKey,
 } from './seed-null-key';
 import type { Predicate } from './tenancy';
@@ -314,9 +316,11 @@ export const defineSeed = (
         const undoIn = (open: Tx | undefined) => (open === undefined ? {} : { tx: open });
         const undo = undoIn(tx);
         const inTurn = nullKeyTurns();
+        const holdLock = seedLockHolder();
         /**
-         * One read of the key and the write it asks for; `undefined` when the row went in between.
-         * `alone` is the transaction that holds the lock of `nullKeyTurns`.
+         * One read of the key and the write it asks for; `undefined` when the row went in between, or
+         * may have changed while the seeds' lock was waited for: the caller reads again. `alone` is
+         * the transaction that holds the lock of `nullKeyTurns`.
          */
         const upsertOnce = async <Row, C extends ColumnMap>(
           entity: EntityCore<Row, C>,
@@ -328,7 +332,12 @@ export const defineSeed = (
           const row = entity.$parse(values);
           const repo = driver.repo(entity);
           const where = equalityPredicates(
-            Object.fromEntries(key.by.map((property) => [property, cellOf(row, property)])),
+            Object.fromEntries(
+              key.by.map((property) => [
+                property,
+                keyOperand(entity, property, cellOf(row, property)),
+              ]),
+            ),
           );
           // `includeDeleted`: a stamped row is still the row the key names. Read without it, it
           // was absent, the write landed on it with `deleted_at` spared, and every replay said
@@ -357,6 +366,7 @@ export const defineSeed = (
           ) {
             return 'skipped';
           }
+          if (alone === undefined && (await holdLock(repo))) return undefined;
           if (stored === undefined && alone === undefined && holdsNullKey(row, key.by)) {
             const write = inTurn(repo, undo, (held) => upsertOnce(entity, key, values, held));
             if (write !== undefined) return write;
@@ -398,7 +408,9 @@ export const defineSeed = (
               if (missing !== undefined) throw generatedKey(entity, missing, position);
             }
             const parsed = rows.map((row) => entity.$parse(row));
-            const written = await driver.repo(entity).upsertAll(parsed, {
+            const repo = driver.repo(entity);
+            await holdLock(repo);
+            const written = await repo.upsertAll(parsed, {
               ...undo,
               onConflict: primaryKeyTarget(entity),
               // Never `'update'`: a do-nothing conflict needs no tenant column in the target, so this
@@ -428,7 +440,9 @@ export const defineSeed = (
 
           deleteWhere: async (entity, where) => {
             if (entity.$softDelete) throw softDeleteWipe(entity);
-            return driver.repo(entity).deleteWhere(where, undo);
+            const repo = driver.repo(entity);
+            await holdLock(repo);
+            return repo.deleteWhere(where, undo);
           },
 
           id: seedId,

@@ -15,8 +15,13 @@ const unboxed = (part: unknown): unknown =>
     ? part.valueOf()
     : part;
 
-/** An object of some class that JSON writes as `{}`: a `Map`, a `Set`, a `RegExp`, a `Promise`. */
+/**
+ * An object of some class that JSON writes as `{}`: a `RegExp`, a `Promise`. A `Map` and a `Set` are
+ * two whatever properties they carry: `{ b: 2 }` is not what a `Map` with a `b` holds. One with a
+ * `toJSON` of its own never gets here, its answer does.
+ */
 const writesNothing = (part: object): boolean => {
+  if (part instanceof Map || part instanceof Set) return true;
   const kind: unknown = Object.getPrototypeOf(part);
   const plain = kind === Object.prototype || kind === null || Array.isArray(part);
   return !plain && Object.keys(part).length === 0;
@@ -35,12 +40,43 @@ const isLost = (part: unknown, listed: boolean): boolean =>
   (listed && part === undefined) ||
   (typeof part === 'object' && part !== null && writesNothing(part));
 
+/** A list or an object as its properties are NOW: a getter is asked here and nowhere else. */
+const copyOf = (part: object): object => {
+  const from = part as Readonly<Record<string, unknown>>;
+  return Array.isArray(part)
+    ? Array.from(part as readonly unknown[])
+    : Object.fromEntries(Object.keys(from).map((key) => [key, from[key]]));
+};
+
+/**
+ * Hands `JSON.stringify` a copy of each list and object it comes to, which it and the judge then
+ * read. `undefined` for one that is inside itself: the copies hide that from `JSON.stringify`.
+ */
+const readingOnce = () => {
+  const path: { readonly copy: object; readonly from: object }[] = [];
+  const within = new Set<object>();
+  return (holder: unknown, part: unknown): unknown => {
+    if (typeof part !== 'object' || part === null) return part;
+    for (let last = path.at(-1); last !== undefined && last.copy !== holder; last = path.at(-1)) {
+      within.delete(last.from);
+      path.pop();
+    }
+    if (within.has(part)) return undefined;
+    const copy = copyOf(part);
+    path.push({ copy, from: part });
+    within.add(part);
+    return copy;
+  };
+};
+
 /**
  * The value as JSON text, or `undefined` when no `jsonb` holds it. `whole` is an OPERAND's rule:
- * nothing the caller named may be lost on the way.
+ * nothing the caller named may be lost on the way, and a getter is asked once, so what is judged
+ * here is what is sent.
  */
 const textOf = (value: unknown, whole = false): string | undefined => {
   let held = true;
+  const read = readingOnce();
   const judge = function (this: unknown, key: string, given: unknown): unknown {
     const part = unboxed(given);
     if (!storable(key) || (typeof part === 'string' && !storable(part))) held = false;
@@ -50,7 +86,11 @@ const textOf = (value: unknown, whole = false): string | undefined => {
     const before = (this as Readonly<Record<string, unknown>>)[key];
     if (whole && part === null && before instanceof Date) held = false;
     if (whole && part === undefined && before !== undefined) held = false;
-    return part;
+    if (!whole) return part;
+    // Once refused, nothing below is asked for its value.
+    const copy = held ? read(this, part) : null;
+    if (copy === undefined && part !== undefined) held = false;
+    return copy;
   };
   try {
     const text = JSON.stringify(value, judge);
@@ -107,14 +147,34 @@ const spelledBy = (value: unknown): Spelled | undefined => {
   }
 };
 
+/** A number by its digits, as `numeric` holds it: a JS number rounds past 2^53. */
+const tagged: SourceReviver = (_key, part, { source }) => {
+  if (typeof part === 'string') return `s${part}`;
+  if (typeof part !== 'number') return part;
+  const digits = source ?? String(part);
+  // `0e5000` is zero, and `canonicalDecimal` reads no exponent that long.
+  if (/^-?[0.]+(?:e|$)/i.test(digits)) return 'n0';
+  return `n${canonicalDecimal(digits) ?? digits}`;
+};
+
+/** One spelling per `jsonb` value: equal keys are what Postgres calls equal. */
+const keyOfText = (text: string): string => canonicalJson(parsedBy(text, tagged));
+
 /**
  * An operand that was judged, as the text it was judged by. `toJSON` may answer another value the
  * next time, so nothing reads the caller's own again: a `neq` would compare with what nobody judged.
+ * Its key is made once, however many rows are compared with it, and the text it is made of never
+ * changes.
  */
 export class JudgedJson {
   readonly text: string;
+  private keyed: string | undefined;
   constructor(text: string) {
     this.text = text;
+  }
+  get key(): string {
+    this.keyed ??= keyOfText(this.text);
+    return this.keyed;
   }
 }
 
@@ -130,18 +190,14 @@ export const jsonOperand = (asked: unknown): string | undefined => {
   return spelled.held ? spelled.text : undefined;
 };
 
-/** A number by its digits, as `numeric` holds it: a JS number rounds past 2^53. */
-const tagged: SourceReviver = (_key, part, { source }) => {
-  if (typeof part === 'string') return `s${part}`;
-  if (typeof part !== 'number') return part;
-  const digits = source ?? String(part);
-  // `0e5000` is zero, and `canonicalDecimal` reads no exponent that long.
-  if (/^-?[0.]+(?:e|$)/i.test(digits)) return 'n0';
-  return `n${canonicalDecimal(digits) ?? digits}`;
+/**
+ * A value as an operand that asks for that value and is no text a caller wrote: the string `'5'` is
+ * the JSON string, which a row holds beside the number.
+ */
+export const literalJson = (value: unknown): unknown => {
+  const text = jsonText(value);
+  return text === undefined ? value : new JudgedJson(text);
 };
-
-/** One spelling per `jsonb` value: equal keys are what Postgres calls equal. */
-const keyOfText = (text: string): string => canonicalJson(parsedBy(text, tagged));
 
 /** The key of a stored value; `undefined` for one Postgres could not have stored. */
 export const jsonKey = (held: unknown): string | undefined => {
@@ -151,6 +207,7 @@ export const jsonKey = (held: unknown): string | undefined => {
 
 /** The key of what an operand asks for; `undefined` for one no row equals. */
 export const jsonOperandKey = (asked: unknown): string | undefined => {
+  if (asked instanceof JudgedJson) return asked.key;
   const text = jsonOperand(asked);
   return text === undefined ? undefined : keyOfText(text);
 };
@@ -163,15 +220,23 @@ export const sameJson = (held: unknown, asked: unknown): boolean => {
 
 const said = new Set<string>();
 
+/** `eq` with `null` itself is the NULL test: only JSON's `null` is contained by JSON's `null`. */
+const jsonNullCall = (entity: string, property: string): string =>
+  `db.${entity}.andWhere('${property}', 'contained-by', null)   // JSON's null; 'eq' with null itself is SQL NULL`;
+
 /** Once per column, and only for a string that is JSON text. */
 export const sayJsonText = (entity: string, property: string, asked: unknown): void => {
   const column = `${entity}.${property}`;
-  if (said.has(column) || spelledBy(asked) === undefined) return;
+  const spelled = said.has(column) ? undefined : spelledBy(asked);
+  if (spelled === undefined) return;
   said.add(column);
   logger.warn('entity.json.text_operand', {
     column,
     cause: `a filter on ${column} compares it with a string that is JSON text, which finds the value the text spells and not that very string; 34.0.0 finds the string only`,
-    fix: `db.${entity}.andWhere('${property}', 'eq', { a: 1 })   // the value itself, never JSON.stringify(value); a string the row holds, such as '5', is asked for as '"5"' until 34.0.0`,
+    fix:
+      spelled.text.trim() === 'null'
+        ? jsonNullCall(entity, property)
+        : `db.${entity}.andWhere('${property}', 'eq', { a: 1 })   // the value itself, never JSON.stringify(value); a string the row holds, such as '5', is asked for as '"5"' until 34.0.0`,
   });
 };
 

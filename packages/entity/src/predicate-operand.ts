@@ -91,8 +91,12 @@ const ARRAY_BOUND_KINDS: ReadonlySet<ColumnKind | undefined> = new Set<ColumnKin
   'jsonb',
 ]);
 
+/**
+ * A `jsonb` list always does, past its one value: two lists of 32,767 with a limit beside them are
+ * more than one statement binds. The planner joins the list, by the column's index where it has one.
+ */
 export const bindsAsArray = (kind: ColumnKind | undefined, length: number): boolean =>
-  length >= IN_LIST_AS_ARRAY_FROM && ARRAY_BOUND_KINDS.has(kind);
+  kind === 'jsonb' ? length > 1 : length >= IN_LIST_AS_ARRAY_FROM && ARRAY_BOUND_KINDS.has(kind);
 
 /** A digit string is a cursor's MICROSECOND count to `instantMicros`, and no instant to Postgres. */
 const DIGITS = /^\s*-?\d+\s*$/;
@@ -376,6 +380,8 @@ export const operandFor = <Row>(entity: EntityCore<Row>, predicate: Predicate): 
   if (predicate.op === 'in' && Array.isArray(predicate.value)) {
     return { ...predicate, value: inList(entity, predicate, kind, predicate.value) };
   }
+  // No list, so no row (`inListSql`): it is judged as no JSON value, which nobody compares it with.
+  if (predicate.op === 'in' && kind === 'jsonb') return noRow(predicate);
   const value = scalarOperand(entity, predicate, kind, predicate.value);
   const ranged = RANGE.has(predicate.op);
   const side = ranged ? beyondRange(kind, value) : 0;

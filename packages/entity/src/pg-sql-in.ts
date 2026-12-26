@@ -1,5 +1,6 @@
 // Single responsibility: compile an `in` list to SQL — the `in ($1, …)` it always was, or one array
-// parameter once the list is long enough to spend the statement's bind budget on its own.
+// parameter once the list is long enough to spend the statement's bind budget on its own. A
+// `json()` list is one parameter at any length.
 
 import { join, type SqlFragment, sql } from '@ultimat3/db';
 import { jsonOperand } from './json-operand';
@@ -22,7 +23,7 @@ export const jsonBind = (text: string): SqlFragment => sql`${text}::text::jsonb`
 const jsonTexts = (list: readonly unknown[]): readonly string[] =>
   list.map(jsonOperand).filter((text) => text !== undefined);
 
-/** One bind per value. */
+/** One bind per value: a `jsonb` list of one, which an index on the column serves as `=` does. */
 const bindsOf = (kind: ColumnKind | undefined, list: readonly unknown[]): readonly SqlFragment[] =>
   kind === 'jsonb' ? jsonTexts(list).map(jsonBind) : list.map((each) => sql`${each}`);
 

@@ -10,6 +10,7 @@ import { columnFor } from './column';
 import { valueAt } from './cursor';
 import { type EntityCore, SOFT_DELETE_COLUMN } from './entity';
 import { crossTenantUpsert, EntityError, invariantViolated } from './errors';
+import { jsonKey } from './json-operand';
 import { allColumns, columnsOf } from './pg-row';
 import type { RowPatch } from './types';
 import { uniqueConstraints } from './unique-constraints';
@@ -252,6 +253,8 @@ export const upsertPlan = <Row>(
  */
 const cellKey = (kind: string, value: unknown): string | undefined => {
   if (value === null || value === undefined) return undefined;
+  // `jsonb` keeps the string `'5'` beside the number 5, and `{ a, b }` is `{ b, a }`.
+  if (kind === 'jsonb') return `json:${jsonKey(value) ?? String(value)}`;
   if (value instanceof Date) return `date:${value.getTime()}`;
   if (typeof value === 'object') {
     return `json:${JSON.stringify(value, (_, part) => (typeof part === 'bigint' ? `${part}n` : part))}`;

@@ -35,10 +35,10 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
 - **A numeric key has one spelling** (`keyOf`): batches, conflict targets and memory's uniques. **A null test on a whole money property reads `<p>.minor`; any other predicate on it, or an unknown operator, is refused at plan time (`predicate-screen.ts`).** Why: `docs/history/entity.md` (31.0.0).
 - **A PREDICATE's meaning is decided by the column's KIND** (`memory-match.ts`; `compareByKind` /
   `sameValueOfKind` exported for query); ONE numeric comparison, `numericOrder`; `LIKE` never a regex. †
-- **An operand Postgres would refuse is decided in `operandFor`, never bound** (`As of 2026-11`): what
+- **An operand Postgres would refuse is decided in `operandFor`, never bound**: what
   the kind cannot hold equals no row (`operand-value.ts`); `like` and containment by kind; an
   instant crosses in years 0001–9999 (writes too, `instant-range.ts` — never on read); an `in` list
-  ≥ `IN_LIST_AS_ARRAY_FROM` is one array bind (`pg-sql-in.ts`). `readByIds` isolates a class-22 id.
+  ≥ `IN_LIST_AS_ARRAY_FROM` is one array bind, a `json()` one always (`pg-sql-in.ts`). `readByIds` isolates a class-22 id.
 - **`avg` is `averageSql`** — `averageDecimalText`'s integer arithmetic; never `round(avg())`.
 - **The Postgres driver is proved against a real Postgres** (`pg-driver.live.test.ts`, skipped without
   `TEST_DATABASE_URL`). A new operator, kind or write path is not done until it round-trips.
@@ -173,7 +173,7 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
   (`assertShared`, `describe.ts`); the reach check is the CLI's `exercise-static.ts`
   (`X_ENTITY_TENANT_UNDECLARED`), over `EntityDescription.shared`.
 - **`scan: '<why>'`**: a table read whole (`assertScan`).
-- **A seed is replayable**; a dry run is the real run rolled back (`Driver.transactor()`). †
+- **A seed is replayable**; a dry run is the real one rolled back; in a transaction it holds `SEED_LOCK` from its first write. †
 - **`row-observer.ts` emits committed row changes above the driver** as `entity.row` on core's bus
   (`EntityRowEvent`), applied by `database()`; one map read per write with no subscriber, `before`
   only when the PK is `id`, a filtered write is `entity.bulk`. No slot (v31,
@@ -236,7 +236,7 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
 
 - **An entity row on the client is a RECORD, derived** (`row-schema.ts`); the browser path is
   `@ultimat3/entity/record`, importing `entity-error.ts`, never `errors.ts`. †
-- Never throw a bare `Error` — use `errors.ts`. `X_DB_DRIFT` is `@ultimat3/db`'s, factory included.
+- `X_DB_DRIFT` is `@ultimat3/db`'s, factory included.
 - **Tests restore the registry with a FILE-scope `afterAll(() => { clearRegistry(); })`** — matched on
   exact text by `live-registry-cleanup.test.ts`; never inside a skippable suite's teardown.
 

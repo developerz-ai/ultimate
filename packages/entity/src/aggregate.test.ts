@@ -140,6 +140,12 @@ describe('which kinds each function takes', () => {
   });
 });
 
+/** A printed call, comment and all, from its first `.` on: what goes on the chain that was refused. */
+const pasted = (chain: unknown, fix: string): unknown => {
+  const call = fix.replace(/^db\.aggregate_test_ledger/, '');
+  return (new Function('chain', `return chain${call}`) as (on: unknown) => unknown)(chain);
+};
+
 describe('one amount is one unit', () => {
   test('two currencies have no common unit', () => {
     const error = caught(() =>
@@ -164,6 +170,30 @@ describe('one amount is one unit', () => {
         ]),
       ),
     ).toBeUltimateError('X_AGGREGATE_MIXED_CURRENCY');
+  });
+
+  test('a currency at two scales beside another one is not in the calls the fix prints', () => {
+    const fixOf = (...units: readonly (readonly [string, number | null])[]): string =>
+      (
+        caught(() =>
+          assertOneUnit(
+            ledger,
+            'sum',
+            'amount',
+            units.map(([currency, scale]) => ({ currency, scale })),
+          ),
+        ) as EntityError
+      ).fix;
+    const some = fixOf(['EUR', null], ['EUR', 6], ['GBP', null], ['USD', null]);
+    expect(some).toStartWith(
+      "db.aggregate_test_ledger.andWhere('amount.currency', 'eq', 'GBP').sum('amount')",
+    );
+    expect(some).toContain('one call per currency: GBP, USD');
+    expect(some).toContain('EUR has rows at several scales');
+    // None of them can be asked for alone.
+    const none = fixOf(['EUR', null], ['EUR', 6], ['USD', null], ['USD', 4]);
+    expect(none).toStartWith('db.aggregate_test_ledger.inBatches(1000)');
+    expect(none).not.toContain('andWhere');
   });
 
   test('a scale mix says SCALES, and its fix does not filter on the currency it already shares', () => {
@@ -193,26 +223,24 @@ describe('one amount is one unit', () => {
     expect(error.fix).not.toContain('@');
   });
 
-  test('the fix for a currency mix is a call that answers, and names every currency to repeat it for', async () => {
-    // Under the entity's own name, which is the one a refusal knows.
-    const db = database({ aggregate_test_ledger: ledger }, { driver: memoryDriver() });
-    const books = db.aggregate_test_ledger;
-    await books.insertAll([
+  test('the fix for a currency mix goes on the chain that was refused, whatever the app calls the table', async () => {
+    // `books` is the app's name for it, and a refusal knows the entity's alone.
+    const db = database({ books: ledger }, { driver: memoryDriver() });
+    await db.books.insertAll([
       { label: 'a', rate: '1', amount: { minor: 5, currency: 'USD' } },
-      { label: 'b', rate: '1', amount: { minor: 7, currency: 'EUR' } },
+      { label: 'a', rate: '1', amount: { minor: 7, currency: 'EUR' } },
+      { label: 'b', rate: '1', amount: { minor: 9, currency: 'EUR' } },
     ]);
-    const { fix } = (await books.sum('amount').catch((error: unknown) => error)) as EntityError;
+    const chain = db.books.where({ label: 'a' });
+    const { fix } = (await chain.sum('amount').catch((error: unknown) => error)) as EntityError;
     // `countBy('amount.currency')` was offered here, and no count is keyed by half of an amount.
     expect(fix).toBe(
-      "db.aggregate_test_ledger.andWhere('amount.currency', 'eq', 'EUR').sum('amount')   // one currency per call: EUR, USD",
+      "db.aggregate_test_ledger.andWhere('amount.currency', 'eq', 'EUR').sum('amount')   // on your chain, one call per currency: EUR, USD",
     );
-    // The line as printed, comment and all: it runs here, and `test-typecheck-gate` compiles its call.
-    const pasted = new Function('db', `return ${fix}`) as (on: typeof db) => Promise<unknown>;
+    // As printed, comment and all: it runs here, and `test-typecheck-gate` compiles the call below.
     const wanted = { minor: 7, currency: 'EUR' };
-    expect(await pasted(db)).toEqual(wanted);
-    expect(
-      await db.aggregate_test_ledger.andWhere('amount.currency', 'eq', 'EUR').sum('amount'),
-    ).toEqual(wanted);
+    expect(await pasted(chain, fix)).toEqual(wanted);
+    expect(await chain.andWhere('amount.currency', 'eq', 'EUR').sum('amount')).toEqual(wanted);
     await expect(memoryRepo(ledger).countBy('amount.currency')).rejects.toBeUltimateError(
       'X_INVARIANT_VIOLATED',
     );
@@ -240,5 +268,36 @@ describe('the minor unit an aggregate answers with', () => {
     expect(
       caught(() => aggregateMinor(ledger, 'sum', 'amount', '-9007199254740992')),
     ).toBeUltimateError('X_AGGREGATE_UNSUPPORTED');
+  });
+
+  test('the fix is a call that answers: a fold for a sum, and a bound for the largest', async () => {
+    const db = database({ books: ledger }, { driver: memoryDriver() });
+    const half = { minor: Number.MAX_SAFE_INTEGER, currency: 'EUR' };
+    await db.books.insertAll([
+      { label: 'a', rate: '1', amount: half },
+      { label: 'b', rate: '1', amount: half },
+    ]);
+    const refusal = (await db.books.sum('amount').catch((error: unknown) => error)) as EntityError;
+    expect(refusal.fix).toBe(
+      'db.aggregate_test_ledger.inBatches(1000)   // on your chain: for await (const rows of …), total += BigInt(row.amount.minor) from 0n',
+    );
+    let total = 0n;
+    const batches = pasted(db.books, refusal.fix) as ReturnType<typeof db.books.inBatches>;
+    for await (const rows of batches) for (const row of rows) total += BigInt(row.amount.minor);
+    expect(total).toBe(18_014_398_509_481_982n);
+
+    // A row no write of ours stores: SQL put it there.
+    const past = caught(() => aggregateMinor(ledger, 'max', 'amount', '9007199254740992'));
+    expect((past as EntityError).fix).toStartWith(
+      "db.aggregate_test_ledger.andWhere('amount.minor', 'lte', 9007199254740991).max('amount')   //",
+    );
+    expect(await pasted(db.books, (past as EntityError).fix)).toEqual(half);
+    expect(await db.books.andWhere('amount.minor', 'lte', 9007199254740991).max('amount')).toEqual(
+      half,
+    );
+    const below = caught(() => aggregateMinor(ledger, 'min', 'amount', '-9007199254740992'));
+    expect((below as EntityError).fix).toStartWith(
+      "db.aggregate_test_ledger.andWhere('amount.minor', 'gte', -9007199254740991).min('amount')   //",
+    );
   });
 });

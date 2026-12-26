@@ -10,6 +10,7 @@ import {
   type PgliteClient,
   pgliteClient,
   raw,
+  recordingClient,
   statementsOf,
 } from '@ultimat3/db';
 import { t } from '@ultimat3/schema';
@@ -284,14 +285,32 @@ describe('in: a list longer than one statement can bind', () => {
     expect(await both({ column: 'big', op: 'in', value: bigs })).toEqual([[0], [0]]);
   }, 60_000);
 
-  test('a json() list binds one parameter per value, JSON text among them', async () => {
-    // Two per value, 40,000 of these were 80,000 binds on Postgres and an answer in memory.
-    const texts = Array.from({ length: 40_000 }, (_, at) => String(at));
-    expect(await both({ column: 'data', op: 'in', value: [...texts, { k: 'v' }] })).toEqual([
+  test('a json() list is one parameter however short, and one value is compared as `eq` compares it', async () => {
+    const client = recordingClient();
+    const sent = async (...where: readonly Predicate[]) => {
+      await postgresRepo(rows, { client }).count({ where });
+      return client.statements.at(-1);
+    };
+    const mixed = [{ k: 'v' }, '{"k":"w"}', 5, null, 'draft'];
+    const short = await sent({ column: 'data', op: 'in', value: mixed });
+    expect(short?.values).toEqual(['[{"k":"v"},{"k":"w"},5,"draft"]']);
+    const one = await sent({ column: 'data', op: 'in', value: [{ k: 'v' }] });
+    expect(one).toEqual(await sent({ column: 'data', op: 'eq', value: { k: 'v' } }));
+    expect(one?.values).toEqual(['{"k":"v"}']);
+    // Bound one by one, two lists that each fit were past what a statement binds.
+    const long = Array.from({ length: 32_767 }, (_, at) => ({ k: String(at) }));
+    const list: Predicate = { column: 'data', op: 'in', value: long };
+    const full = await sent(
+      list,
+      { ...list, value: [...long] },
+      { column: 'n', op: 'eq', value: 1 },
+    );
+    expect(full?.values).toHaveLength(3);
+    expect(await both({ column: 'data', op: 'in', value: mixed })).toEqual([
       [0, 1, 2],
       [0, 1, 2],
     ]);
-  }, 60_000);
+  });
 
   test('long json() lists leave a statement room for its limit, and for each other', async () => {
     const values = Array.from({ length: 65_535 }, (_, at) => ({ k: String(at) }));
@@ -318,6 +337,8 @@ describe('contains and contained-by on json(): the operand is read as JSON', () 
     ['a function', { k: () => 1 }],
     ['no number', { k: Number.NaN }],
     ['a Map', new Map([['k', 'v']])],
+    ['a Map with a property of its own', Object.assign(new Map(), { k: 'v' })],
+    ['a Set with a property nobody set', Object.assign(new Set(), { k: undefined })],
     ['a bigint', { k: 1n }],
     ['a value whose toJSON answers nothing', { k: { toJSON: () => undefined } }],
   ])(
@@ -338,6 +359,14 @@ describe('contains and contained-by on json(): the operand is read as JSON', () 
     expect(await both({ column: 'data', op, value })).toEqual([expected, expected]);
   });
 });
+
+// `in` reads a list or nothing, on every kind: 33.3.0 answered no row, whatever the scalar was.
+test.each([5n, new Map(), '{"k":"v"}', { k: 'v' }, undefined])(
+  'an `in` on a json() column whose operand is no list answers no row in both: %p',
+  async (value) => {
+    expect(await both({ column: 'data', op: 'in', value })).toEqual([[], []]);
+  },
+);
 
 describe('an operand is judged when the read begins, whatever rows there are', () => {
   const bad: readonly Predicate[] = [
