@@ -14,6 +14,9 @@
 // sets. `cdp-browser.e2e.test.ts` carries the reason.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+// why: Bun has no turn from a file URL to a path.
+import { fileURLToPath } from 'node:url';
+import { clientNavigationTags, renderHead } from '@ultimat3/render';
 import { findChrome } from '@ultimat3/scraping/cdp';
 // The browser is `@ultimat3/testing`'s since 22.0.0; this file stays in cli because what it drives
 // is cli's own emitted service worker, and `testing` may not import cli.
@@ -30,9 +33,15 @@ import { islandBundle } from '../src/island-bundle';
 import type { PwaArtifacts } from '../src/pwa-artifacts';
 import { styleBundleOf } from '../src/style-bundle';
 import { SERVICE_WORKER_PATH, SW_REGISTER_PATH, serviceWorkerArtifacts } from '../src/sw-artifacts';
+import { buildNavigationScript } from '../src/worker-bundle';
 import { routeDescriptor } from './route-descriptor-fixture';
 
 const BUILD_ID = 'sw-e2e-build';
+
+const router = await buildNavigationScript(process.cwd(), {
+  entry: fileURLToPath(new URL('../../render/src/navigation-entry.ts', import.meta.url)),
+});
+if (router === undefined) expect.unreachable('the client router did not build');
 
 /** Exactly what `loadPwaArtifacts` answers for an installable app, minus the manifest bytes. */
 const pwa: PwaArtifacts = {
@@ -65,6 +74,8 @@ const artifacts = serviceWorkerArtifacts({
     // owns its bare prefix; a precache entry another build answered is not this build's copy.
     routeDescriptor({ path: '/precios-españa', surface: 'site', mode: 'ssr', offline: 'runtime' }),
     routeDescriptor({ path: '/docs/*path', surface: 'site', mode: 'ssr', offline: 'runtime' }),
+    // Never cached, and the client router runs on it.
+    routeDescriptor({ path: '/live', surface: 'app', mode: 'ssr', offline: 'network-only' }),
     routeDescriptor({ path: '/stale', surface: 'site', mode: 'static', offline: 'precache' }),
   ],
   islands: islandBundle([]),
@@ -78,6 +89,7 @@ const MARKER = {
   feed: 'feed-document',
   encoded: 'encoded-document',
   docs: 'docs-document',
+  live: 'live-document',
 } as const;
 
 /** Every document names itself, so an assertion can say WHICH one the browser resolved. */
@@ -85,6 +97,11 @@ const documentFor = (marker: string): string =>
   `<!doctype html><html lang="en"><head><title>${marker}</title>` +
   `<script src="${SW_REGISTER_PATH}" defer></script></head>` +
   `<body><h1>${marker}</h1></body></html>`;
+
+/** The head of a page the client router runs on, as `runtime-render.ts` writes it. */
+const ROUTED = `${renderHead(
+  clientNavigationTags({ surface: 'web:app', buildId: BUILD_ID, scriptUrl: router.url }),
+)}</head>`;
 
 const html = (body: string): Response =>
   new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -113,6 +130,10 @@ const server = Bun.serve({
     if (path === '/offline') return html(documentFor(MARKER.offline));
     if (path === '/feed') return html(documentFor(MARKER.feed));
     if (path === '/precios-espa%C3%B1a') return html(documentFor(MARKER.encoded));
+    if (path === router.url) {
+      return new Response(router.code, { headers: { 'content-type': 'text/javascript' } });
+    }
+    if (path === '/live') return html(documentFor(MARKER.live).replace('</head>', ROUTED));
     if (path === '/docs') return html(documentFor(MARKER.docs));
     if (path === '/stale') {
       const stale = html(documentFor('stale-document'));
@@ -265,6 +286,29 @@ describe.skipIf(chrome === undefined && !required)(
         try {
           expect(await asked('soft')).toBe(`200 ${MARKER.offline}`);
           expect(await asked('refresh')).toBe('503 undefined');
+        } finally {
+          await browser?.page.offline?.(false);
+        }
+      },
+      TEST_TIMEOUT_MS,
+    );
+
+    test(
+      'offline, a refresh by the router itself keeps the page, and a visit by it does not',
+      async () => {
+        await page.goto('/live');
+        const read = (expression: string) => browser?.page.evaluate(expression);
+        await read('document.querySelector("h1").dataset.typed = "half a word"');
+        const kept = 'document.querySelector("h1").dataset.typed';
+        await browser?.page.offline?.(true);
+        try {
+          expect(await read('window.__xNavigation.refresh()')).toBe('failed');
+          expect([await heading(), await read(kept)]).toEqual([MARKER.live, 'half a word']);
+          await read('void window.__xNavigation.navigate(location.origin + "/live?again")');
+          await browser?.page.waitFor?.(
+            `document.querySelector("h1")?.textContent === "${MARKER.offline}"`,
+            'the offline page',
+          );
         } finally {
           await browser?.page.offline?.(false);
         }

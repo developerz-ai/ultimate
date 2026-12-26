@@ -17,7 +17,7 @@ export interface NavigateOptions {
   /** The URL's hash addressed it: a modal, or nothing — never a page (`presentation`). */
   readonly fromHash?: boolean;
   /** The page on screen again, for the same visitor (`navigation-refresh.ts`). */
-  readonly refresh?: RefreshRun;
+  readonly refresh?: RefreshRun | undefined;
 }
 
 export interface NavigationRouter {

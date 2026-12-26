@@ -64,8 +64,20 @@ describe('unit · a read of the page that threw', () => {
       thrownIn({ exceptionDetails: { text: 'Uncaught', ...(exception ? { exception } : {}) } });
     expect(thrown({ type: 'string', value: 'broken' })).toBe('broken');
     expect(thrown({ type: 'number', value: 7 })).toBe('7');
+    expect(thrown({ type: 'string', value: '\nbroken\r\n    at noon' })).toBe(
+      String.raw`\nbroken\r\n    at noon`,
+    );
+    expect(thrown({ type: 'string', value: '' })).toBe('Uncaught');
     expect(thrown()).toBe('Uncaught');
     expect(thrownIn({ result: { value: 1 } })).toBeUndefined();
+  });
+
+  test('an error is said whole and without its frames, on one line', () => {
+    const description = 'Error: two\nlines\n    at <anonymous>:1:7\n    at <anonymous>:1:9';
+    const exception = { type: 'object', subtype: 'error', description };
+    expect(thrownIn({ exceptionDetails: { text: 'Uncaught', exception } })).toBe(
+      String.raw`Error: two\nlines`,
+    );
   });
 
   test('names the line that asked, above the driver’s own', async () => {

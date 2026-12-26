@@ -22,10 +22,18 @@ export type RefreshHold = { readonly mark: FocusMark | null; readonly run: Refre
 /**
  * Taken at the swap, while the focused control is still in the document. `null`: the refresh is
  * held NOW, so nothing is swapped and `refresh()` answers `false` for its caller to owe it again.
+ * One a redirect `moved` lands as an ordinary navigation does: another page is a new place.
  */
-export function holdFor(doc: Document, run: RefreshRun | undefined): RefreshHold | null {
+export function holdFor(
+  doc: Document,
+  run: RefreshRun | undefined,
+  moved: boolean,
+): RefreshHold | null {
   if (run === undefined) return undefined;
-  return run.held?.() === true ? null : { mark: markFocus(doc), run };
+  if (run.held?.() === true) return null;
+  if (!moved) return { mark: markFocus(doc), run };
+  run.settled = true;
+  return undefined;
 }
 
 /**

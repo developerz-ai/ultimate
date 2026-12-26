@@ -201,8 +201,9 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
 
   // A poll that THROWS is a poll that does not hold yet, not a refusal: a click that navigates
   // leaves the next poll reading a document whose `<body>` is not parsed, and
-  // `document.body.textContent` throws there once and holds a poll later. The last throw is kept
-  // and named at the deadline, so an expression that can never evaluate still says why.
+  // `document.body.textContent` throws there once and holds a poll later. What the LAST poll threw is
+  // named at the deadline, so an expression that can never evaluate still says why; one that threw
+  // and then answered `false` is a condition that did not hold.
   //
   // A poll the browser REFUSED because the document committed under it is the same "not yet"
   // (#774) — but only while the tab is still there: a closed tab answers with the same text, and

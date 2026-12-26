@@ -25,6 +25,33 @@ export function parseSpelled(text: string): JsonObject | undefined {
 /** The string that `spelled` stands for. */
 export const readSpelled = (spelled: string): string => JSON.parse(`"${spelled}"`);
 
+/** `value` with every key and string in it as `JSON.parse` says it: what two spellings share. */
+export function readDeep(value: unknown): unknown {
+  if (typeof value === 'string') return readSpelled(value);
+  if (Array.isArray(value)) return value.map(readDeep);
+  if (!isJsonObject(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, held]) => [readSpelled(key), readDeep(held)]),
+  );
+}
+
+/** Each key of `side` by what it says, with how it is spelled there. The last of two stands. */
+export const spellings = (side: JsonObject): ReadonlyMap<string, string> =>
+  new Map(Object.keys(side).map((key) => [readSpelled(key), key]));
+
+/** `value` with its keys spelled as `like` spells them, where `like` has them. */
+export function keysSpelledAs(value: JsonObject, like: JsonObject): JsonObject {
+  const known = spellings(like);
+  return Object.fromEntries(
+    Object.entries(value).map(([key, held]) => {
+      const spelled = known.get(readSpelled(key)) ?? key;
+      const there = Object.hasOwn(like, spelled) ? like[spelled] : undefined;
+      const inner = isJsonObject(held) && isJsonObject(there) ? keysSpelledAs(held, there) : held;
+      return [spelled, inner];
+    }),
+  );
+}
+
 /** A file's text from what `parseSpelled` read: two spaces of indent and a last newline. */
 export const printSpelled = (value: unknown): string =>
   `${JSON.stringify(value, null, 2).replace(STRING, (_, quoted: string) => `"${readSpelled(quoted)}"`)}\n`;

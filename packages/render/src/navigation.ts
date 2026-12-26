@@ -200,7 +200,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       else loadInstead(url);
       return;
     }
-    if (refreshYields(options.refresh, inflight)) return;
+    // Its own next hop yields to nobody: what is in flight there is the hop before it.
+    if (hops === 0 && refreshYields(options.refresh, inflight)) return;
     const detail = { url, method };
     if (!doc.dispatchEvent(new CustomEvent(NAVIGATE_EVENT, { detail, cancelable: true }))) return;
     inflight?.abort();
@@ -268,6 +269,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
             // Out of a modal, a redirect's target takes the modal's entry: Back never reopens it.
             history: options.history === 'none' || modal.address !== undefined ? 'replace' : 'push',
             hops: hops + 1,
+            // Still a refresh: a target that fails says nothing of the page on screen either.
+            refresh: options.refresh,
           });
           return;
         case 'hand-over':
@@ -320,7 +323,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         modal.dismiss();
         let swapped: ReturnType<typeof swapDocument> | undefined;
         let scrolled: (() => boolean) | undefined;
-        const hold = holdFor(doc, options.refresh);
+        const hold = holdFor(doc, options.refresh, hops > 0);
         if (hold === null) return;
         await swapIn(
           win,

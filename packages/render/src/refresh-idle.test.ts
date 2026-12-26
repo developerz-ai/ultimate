@@ -280,6 +280,34 @@ describe('scheduleRefresh', () => {
     expect(tab.refreshes()).toBe(3);
   });
 
+  test('a tab hidden and shown again does not cut that pause short', async () => {
+    const tab = fakeTab();
+    const schedule = refreshIdleOn(tab.win, tab.clock, () => 0);
+    schedule();
+    await tab.settle('failed');
+    for (let shown = 0; shown < 3; shown += 1) {
+      tab.state.hidden = true;
+      tab.emit('visibilitychange');
+      tab.advance(1_000);
+      tab.state.hidden = false;
+      tab.emit('visibilitychange');
+      expect(tab.refreshes()).toBe(1);
+    }
+    tab.advance(RETRY_MS - 3_001);
+    expect(tab.refreshes()).toBe(1);
+    tab.advance(1);
+    expect(tab.refreshes()).toBe(2);
+    // Hidden past the end of it: paid when shown, as anything owed is.
+    await tab.settle('failed');
+    tab.state.hidden = true;
+    tab.emit('visibilitychange');
+    tab.advance(RETRY_MS);
+    expect(tab.refreshes()).toBe(2);
+    tab.state.hidden = false;
+    tab.emit('visibilitychange');
+    expect(tab.refreshes()).toBe(3);
+  });
+
   test('a refresh that never settles is given up after REFRESH_TIMEOUT_MS, and the next ask runs', async () => {
     const tab = fakeTab();
     const schedule = refreshIdleOn(tab.win, tab.clock);

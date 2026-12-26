@@ -263,9 +263,49 @@ describe('refresh()', () => {
   });
 
   test('a click that is answered by a failure is still the browser’s to load', async () => {
-    const { win } = tab({ '/b': () => new Response('', { status: 503 }) });
-    await currentRouter()?.navigate('http://app.test/b');
+    const { win, calls } = tab({ '/b': () => new Response('', { status: 503 }) });
+    await currentRouter()?.navigate('https://app.test/b');
     await settle();
-    expect(win.assigned).toEqual(['http://app.test/b']);
+    expect(calls).toEqual(['GET /b soft']);
+    expect(win.assigned).toEqual(['https://app.test/b']);
+  });
+
+  describe('handed on by a redirect', () => {
+    const moved = () =>
+      new Response(null, { status: 204, headers: { 'x-ultimate-location': '/b' } });
+
+    test('is still a refresh there: a target that fails keeps the page', async () => {
+      const { doc, win, calls } = tab({
+        '/a': moved,
+        '/b': () => new Response('', { status: 503 }),
+      });
+      const before = doc.body;
+      expect(await currentRouter()?.refresh()).toBe('failed');
+      await settle();
+      expect(calls).toEqual(['GET /a refresh', 'GET /b refresh']);
+      expect([win.assigned, doc.body === before, doc.title]).toEqual([[], true, 'A']);
+    });
+
+    test('lands as a visit does: the title read out, the focus on <main>', async () => {
+      const { doc, win } = tab(
+        { '/a': moved, '/b': () => htmlAnswer('page:B', withInput('B')) },
+        withInput('A'),
+      );
+      doc.getElementById('q')?.focus();
+      expect(await currentRouter()?.refresh()).toBe(true);
+      await settle();
+      expect([doc.title, doc.activeElement?.tagName]).toEqual(['B', 'MAIN']);
+      expect([win.assigned, win.location.href]).toEqual([[], 'https://app.test/b']);
+    });
+
+    test('is held at its landing too, while the visitor types', async () => {
+      const { doc } = tab(
+        { '/a': moved, '/b': () => htmlAnswer('page:B', withInput('B')) },
+        withInput('A'),
+      );
+      expect(await currentRouter()?.refresh(() => true)).toBe(false);
+      await settle();
+      expect(doc.title).toBe('A');
+    });
   });
 });

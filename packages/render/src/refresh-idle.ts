@@ -43,6 +43,8 @@ interface IdleState {
   running: boolean;
   owed: boolean;
   timer: number | undefined;
+  /** One that was skipped or failed is not asked again before this, whatever wakes `pump`. */
+  notBefore: number;
   lastInput: number;
   pressedAt: number | undefined;
   readonly schedule: () => void;
@@ -75,12 +77,15 @@ export function refreshIdleOn(
     running: false,
     owed: false,
     timer: undefined,
+    notBefore: 0,
     // Far enough back that a page nobody touched is quiet from the start.
     lastInput: clock.monotonic() - QUIET_MS,
     pressedAt: undefined,
     schedule: (): void => {
       if (sessionIsLost()) return;
       state.owed = true;
+      // A change is news: it does not wait for the retry of the one before it.
+      state.notBefore = 0;
       pump();
     },
   };
@@ -121,7 +126,7 @@ export function refreshIdleOn(
     if (!state.owed || state.running || sessionIsLost()) return;
     win.clearTimeout(state.timer);
     state.timer = undefined;
-    const wait = heldFor();
+    const wait = Math.max(heldFor(), state.notBefore - clock.monotonic());
     if (wait === Number.POSITIVE_INFINITY) return;
     if (wait > 0) {
       state.timer = win.setTimeout(pump, wait);
@@ -146,8 +151,9 @@ export function refreshIdleOn(
       // still owed, and asked again after a quiet second rather than spun on at once. Failed: the
       // page on screen is the old one, so it is owed too, at a pace an outage can bear.
       state.owed = true;
-      const wait = ran === 'failed' ? RETRY_MS + random() * RETRY_JITTER_MS : QUIET_MS;
-      state.timer = win.setTimeout(pump, wait);
+      const pause = ran === 'failed' ? RETRY_MS + random() * RETRY_JITTER_MS : QUIET_MS;
+      state.notBefore = clock.monotonic() + pause;
+      pump();
     };
     if (router === undefined) {
       done(true);

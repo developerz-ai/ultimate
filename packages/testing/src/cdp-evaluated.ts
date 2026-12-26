@@ -6,13 +6,23 @@ import { CdpCallFailedError } from '@ultimat3/scraping/cdp';
 import { axRecord } from './ax-node';
 import { shown } from './cdp-console-capture';
 
+/**
+ * What was thrown, on one line. An error's frames are left out: they are positions in the expression
+ * the driver sent. Anything else that is thrown has none, so a line of it is a line of what it says.
+ */
+const sentence = (exception: unknown): string => {
+  const lines = (shown(exception) ?? '').split('\n');
+  const frames = lines.findIndex((line) => line.startsWith('    at '));
+  const described = axRecord(exception)?.['subtype'] === 'error' && frames !== -1;
+  return (described ? lines.slice(0, frames) : lines).join('\\n').replaceAll('\r', '\\r');
+};
+
 /** What the page threw, when `Runtime.evaluate` answered with an exception rather than a value. */
 export const thrownIn = (result: Record<string, unknown> | undefined): string | undefined => {
   const thrown = axRecord(result?.['exceptionDetails']);
   if (thrown === undefined) return undefined;
-  // Its first line: the frames below it are positions in the expression the driver sent.
-  const said = shown(thrown['exception'])?.split('\n')[0];
-  if (said !== undefined) return said;
+  const said = sentence(thrown['exception']);
+  if (said !== '') return said;
   const text = thrown['text'];
   return typeof text === 'string' ? text : 'the expression threw in the page';
 };

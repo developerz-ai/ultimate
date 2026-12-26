@@ -5,7 +5,7 @@
 import { isJsonObject } from '@ultimat3/core';
 import type { JsonObject } from './json-merge';
 import { sortJsonDeep } from './json-merge';
-import { parseSpelled, printSpelled, readSpelled } from './json-spelled';
+import { parseSpelled, printSpelled, readDeep, spellings } from './json-spelled';
 
 const CONFLICT = Symbol('conflict');
 const ABSENT = Symbol('absent');
@@ -18,8 +18,6 @@ function winner(base: unknown, ours: unknown, theirs: unknown): 'ours' | 'theirs
   return same(ours, base) ? 'theirs' : undefined;
 }
 
-const read = (value: unknown): unknown => (typeof value === 'string' ? readSpelled(value) : value);
-
 function mergeValue(base: unknown, ours: unknown, theirs: unknown): unknown {
   const sides = { ours, theirs };
   const spelled = winner(base, ours, theirs);
@@ -27,21 +25,52 @@ function mergeValue(base: unknown, ours: unknown, theirs: unknown): unknown {
   if (isJsonObject(ours) && isJsonObject(theirs)) {
     return mergeObject(isJsonObject(base) ? base : {}, ours, theirs);
   }
-  // One side only spelled the words anew: the other side's change is the wording.
-  const said = winner(read(base), read(ours), read(theirs));
+  // One side only spelled the words anew: the other side's change, a deletion too, is what stands.
+  const said = winner(readDeep(base), readDeep(ours), readDeep(theirs));
   return said === undefined ? CONFLICT : sides[said];
 }
 
+/** One side of a merge: its keys by what they say, since a key respelled is the same key. */
+interface Side {
+  readonly keys: ReadonlyMap<string, string>;
+  readonly value: (key: string) => unknown;
+}
+
+function sideOf(object: JsonObject): Side {
+  const keys = spellings(object);
+  return {
+    keys,
+    value: (key) => {
+      const spelled = keys.get(key);
+      return spelled === undefined ? ABSENT : object[spelled];
+    },
+  };
+}
+
+/** How a merged key is spelled: as the side that has it, or as the one that respelled it. */
+function spellingOf(key: string, base: Side, ours: Side, theirs: Side): string | undefined {
+  const [b, o, t] = [base.keys.get(key), ours.keys.get(key), theirs.keys.get(key)];
+  if (o === undefined || t === undefined) return o ?? t;
+  const side = winner(b, o, t);
+  return side === undefined ? undefined : { ours: o, theirs: t }[side];
+}
+
 function mergeObject(base: JsonObject, ours: JsonObject, theirs: JsonObject): unknown {
-  const merged: [string, unknown][] = [];
-  for (const key of new Set([...Object.keys(ours), ...Object.keys(theirs)])) {
-    const at = (side: JsonObject): unknown => (Object.hasOwn(side, key) ? side[key] : ABSENT);
-    const value = mergeValue(at(base), at(ours), at(theirs));
-    if (value === CONFLICT) return CONFLICT;
-    if (value !== ABSENT) merged.push([key, value]);
+  const [b, o, t] = [sideOf(base), sideOf(ours), sideOf(theirs)];
+  // One key on two lines of one file: which of them stays is not this file's to say.
+  if (o.keys.size < Object.keys(ours).length || t.keys.size < Object.keys(theirs).length) {
+    return CONFLICT;
   }
-  // One key in two spellings is one key, and which of its two lines stays is not this file's to say.
-  if (new Set(merged.map(([key]) => readSpelled(key))).size < merged.length) return CONFLICT;
+  const merged: [string, unknown][] = [];
+  for (const key of new Set([...o.keys.keys(), ...t.keys.keys()])) {
+    const value = mergeValue(b.value(key), o.value(key), t.value(key));
+    if (value === CONFLICT) return CONFLICT;
+    if (value === ABSENT) continue;
+    // Nor is it which of two new spellings stays.
+    const spelled = spellingOf(key, b, o, t);
+    if (spelled === undefined) return CONFLICT;
+    merged.push([spelled, value]);
+  }
   return Object.fromEntries(merged);
 }
 

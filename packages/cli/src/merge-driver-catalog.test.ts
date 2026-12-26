@@ -93,6 +93,38 @@ describe('unit · mergeCatalogText', () => {
     });
   });
 
+  describe('a key is the same key however it is escaped', () => {
+    const at = (spelled: string, value = 'old'): string => `{\n  "${spelled}": "${value}"\n}\n`;
+    const [ESCAPED, RAW, NONE] = ['caf\\u00e9', 'café', '{}\n'];
+    const both = (base: string, one: string, other: string) => [
+      mergeCatalogText(base, one, other),
+      mergeCatalogText(base, other, one),
+    ];
+
+    test('one side deletes it, the other only respells it: deleted', () => {
+      expect(both(at(ESCAPED), NONE, at(RAW))).toEqual([NONE, NONE]);
+    });
+
+    test('one side deletes what holds it, the other only respells it: deleted', () => {
+      const under = (key: string): string => json({ a: { x: 'X' } }).replace('x', key);
+      expect(both(under(ESCAPED), NONE, under(RAW))).toEqual([NONE, NONE]);
+    });
+
+    test('one side deletes it, the other respells and rewords it: a conflict', () => {
+      expect(both(at(ESCAPED), NONE, at(RAW, 'new'))).toEqual([undefined, undefined]);
+    });
+
+    test('one side rewords it, the other only respells it: both are kept', () => {
+      const merged = at(RAW, 'new');
+      expect(both(at(ESCAPED), at(ESCAPED, 'new'), at(RAW))).toEqual([merged, merged]);
+    });
+
+    test('a file that holds it twice is not merged', () => {
+      const twice = `{ "${ESCAPED}": "a", "${RAW}": "b" }`;
+      expect(both(at(ESCAPED), twice, at(ESCAPED))).toEqual([undefined, undefined]);
+    });
+  });
+
   test('two branches adding the first keys to an absent file merge from an empty base', () => {
     expect(mergeCatalogText('', json({ b: '1' }), json({ a: '2' }))).toBe(json({ a: '2', b: '1' }));
   });
