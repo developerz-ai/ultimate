@@ -456,7 +456,8 @@
  * raised 1725 → 1726, measured 1726 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
  * raised 1726 → 1727, measured 1727 (2026-12-26, sweep round 4): `storage/src/driver-local-object.ts`, a file
  * the OS refuses is no missing one.
- * raised 1727 → 1728, measured 1728 (2026-12-26, sweep round 4): `cli/src/messages-refresh.ts`, words of `x dev`,
+ * raised 1727 → 1733, measured 1733 (2026-12-26, sweep round 4): the six on `MIGRATE_CEILING`.
+ * raised 1733 → 1734, measured 1734 (2026-12-26, sweep round 4): `cli/src/messages-refresh.ts`, words of `x dev`,
  * part of the one catalog.
  */
-export const SERVING_ROLE_CEILING = 1728;
+export const SERVING_ROLE_CEILING = 1734;

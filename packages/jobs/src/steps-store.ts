@@ -45,6 +45,7 @@ export interface StepRecord {
    */
   readonly event?: string;
   readonly correlationKey?: string;
+  /** How often it was tried: one that began and was taken back before its function was called counts. */
   readonly attempts: number;
   readonly error?: string;
 }
@@ -57,6 +58,13 @@ export interface StepFence {
   readonly claim: number;
 }
 
+/**
+ * Whether `record` was sent before what is stored: a `started` of an attempt at this step that is over
+ * by now. Taken back or ended, a step has one attempt more than when it began.
+ */
+export const comesLate = (record: StepRecord, stored: StepRecord | undefined): boolean =>
+  record.status === 'started' && stored !== undefined && record.attempts < stored.attempts;
+
 export interface StepStore {
   get(runId: string, name: string): Promise<StepRecord | undefined>;
   /**
@@ -64,6 +72,10 @@ export interface StepStore {
    * same claim ordinal — `SQL_ACK`'s fence) and is `X_JOB_LEASE_LOST` otherwise: the in-process
    * signal cannot stop a body in ANOTHER process whose lease lapsed. Without it the write is
    * unfenced — a transfer (`x jobs drain`) or a runner driven by hand, with no row to hold.
+   *
+   * Under one claim a step only moves forward (`comesLate`): refused the same way, in the statement that
+   * writes it. A `started` nobody waited for any more came back over the `cleared` that took it back, and
+   * the next attempt asked a person about a step that never ran.
    */
   put(record: StepRecord, by?: StepFence): Promise<void>;
   list(runId: string): Promise<readonly StepRecord[]>;

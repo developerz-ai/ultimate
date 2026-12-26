@@ -102,6 +102,35 @@ describe('startQueue', () => {
     BOOT_TIMEOUT_MS,
   );
 
+  // An app's own queue is closed first, and its rejection ended the stop there: this process kept
+  // every connection of the pools behind it, and the data directory's lock with them.
+  test(
+    'a queue whose close rejects still gives back the database, and the rejection is the answer',
+    async () => {
+      const refused = dbUnavailable('the queue would not close');
+      const closing: string[] = [];
+      const queue = await bootQueue({
+        jobs: {
+          ...memoryJobDriver(),
+          close: () => {
+            closing.push('jobs');
+            return Promise.reject(refused);
+          },
+        },
+      });
+      const close = queue.db.close.bind(queue.db);
+      queue.db.close = async () => {
+        await close();
+        closing.push('db');
+      };
+      running = undefined;
+      await expect(queue.stop()).rejects.toBe(refused);
+      expect(closing).toEqual(['jobs', 'db']);
+      expect([dbClientInstalled(), jobDriver()]).toEqual([false, undefined]);
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
   // A driver handed in by the app keeps no `x_jobs` rows on this database, so a wake would find
   // none: the bus stays a poller and its waiters keep the 30 s backstop.
   test(

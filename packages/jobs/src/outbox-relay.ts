@@ -193,7 +193,8 @@ export function outboxRelay(options: RelayOptions): OutboxRelay {
       const settled = await settleAllBy(pass === undefined ? [] : [pass], budget);
       if (!settled) {
         logger.warn('jobs.outbox.drain-abandoned', {
-          fix: 'configureLifecycle({ deadlineMs: 60_000 })   // raise the drain budget past one publish — and set terminationGracePeriodSeconds to at least as many seconds',
+          // The relay runs in `ROLE=worker`, whose budget is `workerDeadlineMs` first.
+          fix: "drain: { workerDeadlineMs: 60_000 }   // in app.config.ts: a budget past one publish — and give the platform's kill timer at least as many seconds",
         });
       }
     } finally {
