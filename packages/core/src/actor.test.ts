@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Actor, ActorInit } from './actor';
+import type { Actor, ActorFactMap, ActorInit } from './actor';
 import {
   actorFact,
   actorLabel,
@@ -146,8 +146,12 @@ describe('withheld facts: known to be set, never handed to this process', () => 
     expect(actorFact(withFacts(queued(), { tier: 'paid' }), 'tier')).toBe('paid');
   });
 
-  test('factNames lists what is set, a withheld one included, and reads none of those', () => {
-    expect(factNames(withFacts(queued(), { friendIds: undefined }))).toEqual(['tier']);
+  test('factNames lists what is held, a withheld one and one that is undefined too, and reads none', () => {
+    // `Object.hasOwn(actor.facts ?? {}, 'friendIds')` is true of it, so a rule can tell.
+    expect(factNames(withFacts(queued(), { friendIds: undefined }))).toEqual(['tier', 'friendIds']);
+    // One under a symbol has no name to list.
+    const symbol = { tier: 'free', [Symbol('beta')]: true } as ActorFactMap;
+    expect(factNames(userActor({ id: 'ada', facts: symbol }))).toEqual(['tier']);
     expect(factNames(userActor({ id: 'ada', facts: { tier: 'free' } }))).toEqual(['tier']);
     expect(factNames(userActor({ id: 'ada' }))).toEqual([]);
     expect(factNames(null)).toEqual([]);

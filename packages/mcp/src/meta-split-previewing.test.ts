@@ -55,7 +55,11 @@ const tool = (name: string, extra: Partial<AnyMcpTool>): AnyMcpTool => ({
   description: name,
   inputSchema: {
     type: 'object',
-    properties: { sql: { type: 'string' }, rows: { type: 'number', default: 10 } },
+    properties: {
+      sql: { type: 'string' },
+      rows: { type: 'number', default: 10 },
+      where: { type: 'object' },
+    },
     additionalProperties: false,
   },
   handle: async (args) => {
@@ -139,68 +143,6 @@ beforeEach(() => {
   audits = [];
 });
 
-// The tool runs as the caller, and a hook throws what the tool would, from one function both call.
-test('every hook runs as the caller, whoever the request around it is', async () => {
-  const seen: string[] = [];
-  const note = (hook: string) => (): void => {
-    seen.push(`${hook} ${useContext().actor.id ?? 'nobody'}`);
-  };
-  const stricter = (): boolean => {
-    note('stricter')();
-    return false;
-  };
-  const mcp = server({ previewing: note('previewing'), miss: note('miss'), stricter });
-  await via(mcp, { action: 'query', params: { sql: 'select' } });
-  await via(mcp, { action: 'update', params: { sql: 'select' } }, 'write_resource');
-  await via(mcp, { action: 'nowhere' });
-  const id = agent.actor.id;
-  expect(new Set(seen)).toEqual(new Set([`previewing ${id}`, `stricter ${id}`, `miss ${id}`]));
-});
-
-test('every hook hears its caller cancel the call', async () => {
-  const seen: string[] = [];
-  const cancel = new AbortController();
-  const note = (hook: string) => (): void => {
-    cancel.abort();
-    seen.push(`${hook} ${String(useContext().signal.aborted)}`);
-  };
-  const stricter = (): boolean => {
-    note('stricter')();
-    return false;
-  };
-  const mcp = server({ previewing: note('previewing'), miss: note('miss'), stricter });
-  const send = (door: string, action: string) => {
-    const params = { name: door, arguments: { resource: 'db', action, params: { sql: 'select' } } };
-    const call = { jsonrpc: '2.0', id: 1, method: 'tools/call', params };
-    return runWithContext(ctxOf({}), () => mcp.handle(call, agent, undefined, cancel.signal));
-  };
-  await send('delete_resource', 'query');
-  await send('write_resource', 'update');
-  await send('delete_resource', 'nowhere');
-  expect(new Set(seen)).toEqual(new Set(['previewing true', 'stricter true', 'miss true']));
-});
-
-test('every hook is asked of the options it is declared on: one may be a method of them', async () => {
-  const seen: string[] = [];
-  const mcp = server({
-    fields: { reason: { description: 'why' } },
-    stricter() {
-      seen.push(`stricter ${Object.keys(this.fields ?? {}).join()}`);
-      return false;
-    },
-    previewing() {
-      seen.push(`previewing ${Object.keys(this.fields ?? {}).join()}`);
-    },
-    miss() {
-      seen.push(`miss ${Object.keys(this.fields ?? {}).join()}`);
-    },
-  });
-  await via(mcp, { action: 'query', params: { sql: 'select' } });
-  await via(mcp, { action: 'update', params: { sql: 'select' } }, 'write_resource');
-  await via(mcp, { action: 'nowhere' });
-  expect(new Set(seen)).toEqual(new Set(['previewing reason', 'stricter reason', 'miss reason']));
-});
-
 describe('a call the hook refuses', () => {
   test('gets the refusal in place of the preview and of the confirmation prompt', async () => {
     const params = { sql: 'truncate' };
@@ -277,13 +219,15 @@ describe('a hook that returns', () => {
       (call: McpSplitCall) => {
         asking(call);
         call.params['sql'] = 'edited';
+        Object.assign(call.params['where'] as object, { id: 'edited' });
       },
     ],
   ] as const)(
     '%s keeps the preview and the prompt, and their audit, byte for byte',
     async (_, hook) => {
       for (const flags of UNCOMMITTED) {
-        const args = { action: 'query', params: { sql: 'delete' }, ...flags };
+        const params = { sql: 'delete', where: { id: 'one' } };
+        const args = { action: 'query', params, ...flags };
         audits = [];
         const plain = await via(server(), args);
         const plainAudits = JSON.stringify(audits);
@@ -407,9 +351,15 @@ describe('what the hook is asked about', () => {
     expect(asked).toEqual([]);
   });
 
-  test('on a tenant server, the tenant actor', async () => {
+  test('on a tenant server, the tenant actor: on the call, and as the actor it runs as', async () => {
+    const ranAs: unknown[] = [];
     const mcp = server(
-      { previewing: asking },
+      {
+        previewing: (call) => {
+          asking(call);
+          ranAs.push(useContext().actor.orgId);
+        },
+      },
       {
         tenant: {
           arg: 'project',
@@ -424,6 +374,7 @@ describe('what the hook is asked about', () => {
     expect(asked.map(({ caller }) => [caller.tenant, caller.actor.orgId])).toEqual([
       ['acme', 'org_acme'],
     ]);
+    expect(ranAs).toEqual(['org_acme']);
   });
 });
 

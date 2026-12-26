@@ -6,34 +6,30 @@ import type { AuditLog } from './audit';
 import type { AdminActor } from './authz';
 
 /** Every declared field of an operator but their facts: a new one is a type error until it is here. */
-const LOGGED: Readonly<Record<Exclude<keyof AdminActor, 'facts'>, true>> = {
-  id: true,
-  kind: true,
-  scopes: true,
-  onBehalfOf: true,
-  orgId: true,
-  roles: true,
-  permissions: true,
-  locale: true,
-  timeZone: true,
+type Logged = {
+  readonly [Field in Exclude<keyof AdminActor, 'facts'>]-?: AdminActor[Field] | undefined;
 };
 
 /**
- * Who acted, copied without their facts: what the object holds itself, and each declared field by its
- * name. A copy of its own keys alone names nobody where an app's operator is a class that answers with
- * getters. No function goes along: a `toJSON` made for the operator still has the facts, and would
- * write them into a log that stores JSON.
+ * Who acted, field by field, and never a copy of the object: an app's operator holds what the app put
+ * there, its facts under a name of its own among it, and a log of JSON writes all it is given.
  */
-export function whoActed(actor: AdminActor): AdminActor {
-  const names = new Set([...Object.keys(actor), ...Object.keys(LOGGED)]);
-  names.delete('facts');
-  const held = actor as unknown as Readonly<Record<string, unknown>>;
-  const copied = [...names].flatMap((name) => {
-    const value = held[name];
-    return value === undefined || typeof value === 'function' ? [] : [[name, value] as const];
-  });
-  return { ...Object.fromEntries(copied), id: actor.id };
-}
+const whoActed = (actor: AdminActor): AdminActor => {
+  const { roles, scopes, permissions, onBehalfOf: origin } = actor;
+  const logged: Logged = {
+    id: actor.id,
+    kind: actor.kind,
+    orgId: actor.orgId,
+    roles: roles && [...roles],
+    scopes: scopes && [...scopes],
+    permissions: permissions && [...permissions],
+    onBehalfOf: origin && { actorId: origin.actorId, actorKind: origin.actorKind },
+    locale: actor.locale,
+    timeZone: actor.timeZone,
+  };
+  const held = Object.entries(logged).filter(([, value]) => value !== undefined);
+  return { ...Object.fromEntries(held), id: actor.id };
+};
 
 /**
  * `log` as every surface of one admin writes to it. A log may store `draft.actor` whole, in a table

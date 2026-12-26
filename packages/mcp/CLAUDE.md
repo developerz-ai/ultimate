@@ -80,7 +80,8 @@ import. The CLI wires it.
 - **Every refusal carries its instruction** (`As of 2026-09-07`). The 413 and the batch refusal
   carry `data: { code, fix }` built by the error class that owns the wording
   (`McpBodyTooLargeError`, shared with the stdio line cap; `McpProtocolError`). The `-32601` for a
-  tool carries no `data`, so its instruction rides in the MESSAGE, and it is `TOOL_UNKNOWN_FIX`, the same sentence on the absent and the hidden branch.
+  tool carries no `data`, so its instruction rides in the MESSAGE, and it is `TOOL_UNKNOWN_FIX`, or `META_UNKNOWN_FIX` for a meta caller:
+  the same sentence on the absent and the hidden branch.
 - **`ping` answers `{}` and `prompts/get` resolves, `As of 2026-09-23`.** A prompt's body is an
   injected `read(args)` (`promptFromPath` reads its file on each call); a prompt with none, an
   unknown name or a missing name is `-32602`. `prompts/list` sends `promptListEntry` — never the

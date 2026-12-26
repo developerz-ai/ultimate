@@ -7,10 +7,14 @@ import {
   type ActorInit,
   agentActor,
   anonymousActor,
+  ctxOf,
+  hasContext,
   isAnonymous,
+  runWithContext,
   serviceActor,
   tryUseContext,
   userActor,
+  withChildContext,
 } from '@ultimat3/core';
 import type { AdminActor } from './authz';
 
@@ -56,6 +60,19 @@ export const coreActorOf = (actor: AdminActor): Actor => {
   if (kind === 'agent') return agentActor(init);
   return kind === 'service' ? serviceActor(init) : userActor(init);
 };
+
+/**
+ * Run `run` with `actor` as the AMBIENT actor, which is where an entity's tenant guard and an app's
+ * services look: an MCP call, a queued chunk, and the check made before a chunk is queued.
+ *
+ * Two spellings, one rule: a child context when a request is already in flight (it keeps the
+ * parent's `requestId` and rebuilds the managed services against the child's actor), a fresh ROOT
+ * context over stdio — where `withChildContext` would throw `X_NO_CONTEXT`.
+ */
+export const asActor = <T>(actor: Actor, requestId: string, run: () => T): T =>
+  hasContext()
+    ? withChildContext({ actor }, run)
+    : runWithContext(ctxOf({ actor, requestId }), run);
 
 /**
  * `null` for anonymous, and that is a real answer rather than a missing one: every operation an

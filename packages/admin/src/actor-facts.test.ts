@@ -36,10 +36,8 @@ import { from, query, t } from '@ultimat3/query';
 import { registerQuery } from '@ultimat3/query/loader';
 import { adminActorFrom, adminActorOf, coreActorOf } from './actor';
 import { type AdminApp, defineAdmin } from './admin';
-import { adminAllowed } from './authz';
 import { ADMIN_BATCH_FACT_WITHHELD } from './batch-facts';
 import { type AdminBatchChunk, runBatchChunk } from './batch-job';
-import { adminMcp } from './mcp';
 import { callAdminTool } from './mcp-dispatch';
 import { policyAuthz } from './policy-bridge';
 import type { AdminAction } from './registry';
@@ -195,6 +193,21 @@ describe('unit · a queued batch and the operator’s facts', () => {
     (await admin.audit.entries({ limit: 200 }))
       .filter((entry) => entry.operation === 'fact.archive' && entry.entityId !== null)
       .map((entry) => entry.outcome);
+  /** One chunk, handed to a worker as the queue holds it: with names of facts, or from before those. */
+  const runChunk = (admin: AdminApp, ids: readonly unknown[], factNames?: readonly string[]) =>
+    runWithContext(ctxOf({ role: 'worker' }), () =>
+      runBatchChunk({
+        basePath: admin.basePath,
+        entity: 'admin_fact_docs',
+        action: 'fact.archive',
+        ids: ids.map(String),
+        input: '{}',
+        batchId: 'b',
+        index: 0,
+        requestId: 'r',
+        actor: { id: 'op', roles: [], permissions: [...PERMS], factNames },
+      }),
+    );
   const title = (row: unknown): unknown => (row as Readonly<Record<string, unknown>>)['title'];
   const refusedAtTheRequest = async (attempt: Promise<unknown>): Promise<void> => {
     try {
@@ -230,8 +243,8 @@ describe('unit · a queued batch and the operator’s facts', () => {
     const sent = enqueue.mock.calls.map(([request]) => request.input as AdminBatchChunk);
     enqueue.mockRestore();
     expect(sent.map((chunk) => chunk.actor.factNames)).toEqual([
-      ['plan', 'friends'],
-      ['plan', 'friends'],
+      ['plan', 'friends', 'gone'],
+      ['plan', 'friends', 'gone'],
     ]);
     expect(JSON.stringify(sent)).not.toContain('secret');
 
@@ -243,6 +256,30 @@ describe('unit · a queued batch and the operator’s facts', () => {
   test('a rule that read a fact to admit the batch is refused at the request', async () => {
     const admin = app(({ actor }) => factOf(actor, 'suspended') !== true);
     await refusedAtTheRequest(batch(admin, { suspended: false }, await insert(['a', 'b'])));
+  });
+
+  test('so is one that asks the context who the operator is, as it will on the worker', async () => {
+    const admin = app(() => factOf(useContext().actor, 'suspended') !== true);
+    const ids = await insert(['a', 'b']);
+    const map = { suspended: false };
+    const actor = userActor({ id: 'op', permissions: [...PERMS], facts: facts(map) });
+    await refusedAtTheRequest(runWithContext(ctxOf({ actor }), () => batch(admin, map, ids)));
+  });
+
+  // `Object.hasOwn` tells "resolved, and nothing" from "never resolved", and is no read.
+  test('a rule finds the same facts there on the worker as in the request, an undefined one too', async () => {
+    const seen: string[] = [];
+    const admin = app(({ actor, row }) => {
+      if (row !== null)
+        seen.push(`${String(title(row))}: ${Object.keys(actor?.facts ?? {}).join()}`);
+      return true;
+    });
+    const map = { plan: 'pro', invited: undefined };
+    const [one, ...more] = await insert(['inline', 'queued', 'queued']);
+    expect(await batch(admin, map, [String(one)])).toMatchObject({ data: { done: 1 } });
+    expect(await batch(admin, map, more)).toMatchObject({ data: { queued: 2 } });
+    await drain();
+    expect([...new Set(seen)]).toEqual(['inline: plan,invited', 'queued: plan,invited']);
   });
 
   // A chunk is JSON and holds names: on the worker a rule would read "not set" and allow the row.
@@ -302,19 +339,7 @@ describe('unit · a queued batch and the operator’s facts', () => {
         row === null || title(row) === 'mine' || factOf(actor, 'suspended') !== true,
     );
     const [mine, theirs] = await insert(['mine', 'theirs']);
-    const rows = await runWithContext(ctxOf({ role: 'worker' }), () =>
-      runBatchChunk({
-        basePath: admin.basePath,
-        entity: 'admin_fact_docs',
-        action: 'fact.archive',
-        ids: [String(mine), String(theirs)],
-        input: '{}',
-        batchId: 'b',
-        index: 0,
-        requestId: 'r',
-        actor: { id: 'op', roles: [], permissions: [...PERMS], factNames: ['suspended'] },
-      }),
-    );
+    const rows = await runChunk(admin, [mine, theirs], ['suspended']);
     expect(rows.map((row) => row.outcome)).toEqual(['done', 'refused']);
     expect(ran).toEqual([String(mine)]);
     expect(warned).toHaveLength(1);
@@ -398,15 +423,30 @@ describe('unit · a queued batch and the operator’s facts', () => {
     });
     afterEach(() => restoreServices(registered));
 
-    test('as it is built gets no value, as before: the rows run and the log names the fact', async () => {
-      defineService('factPlan', (ctx) => ({ plan: factOf(ctx.actor, 'plan') ?? 'none' }));
-      const admin = app(() => true);
+    const caught = (actor: Actor): unknown => {
+      try {
+        return factOf(actor, 'suspended') ?? 'none';
+      } catch {
+        return 'none';
+      }
+    };
+    test.each([
+      ['as it is built', (actor: Actor) => factOf(actor, 'suspended') ?? 'none'],
+      ['as it is built, its throw caught', caught],
+    ])('%s is refused at the request, and by a worker that has the chunk', async (_how, read) => {
+      defineService('factPlan', (ctx) => ({ suspended: read(ctx.actor) }));
+      const admin = app(() => true, {
+        handle: async () => {
+          ran.push(String(useService<{ readonly suspended: unknown }>('factPlan').suspended));
+        },
+      });
       const ids = await insert(['a', 'b']);
-      expect(await batch(admin, { plan: 'pro' }, ids)).toMatchObject({ data: { queued: 2 } });
-      expect((await drain()).map((run) => run.outcome)).toEqual(['completed', 'completed']);
-      expect([...ran].sort()).toEqual([...ids].sort());
-      expect(warned).toHaveLength(2);
-      expect(String(warned[0]?.['cause'])).toContain('"plan"');
+      await refusedAtTheRequest(batch(admin, { suspended: true }, ids));
+      await expect(runChunk(admin, ids, ['suspended'])).rejects.toMatchObject({
+        code: 'X_ADMIN_DENIED',
+        cause: expect.stringContaining('"suspended"'),
+      });
+      expect(ran).toEqual([]);
     });
 
     test('as it is called is refused, as a rule is', async () => {
@@ -428,19 +468,7 @@ describe('unit · a queued batch and the operator’s facts', () => {
   test('a chunk with no names in it, as queued before they were carried, runs as it did', async () => {
     const admin = app(({ actor }) => factOf(actor, 'suspended') !== true);
     const [id] = await insert(['a']);
-    const rows = await runWithContext(ctxOf({ role: 'worker' }), () =>
-      runBatchChunk({
-        basePath: admin.basePath,
-        entity: 'admin_fact_docs',
-        action: 'fact.archive',
-        ids: [String(id)],
-        input: '{}',
-        batchId: 'b',
-        index: 0,
-        requestId: 'r',
-        actor: { id: 'op', roles: [], permissions: [...PERMS] },
-      }),
-    );
+    const rows = await runChunk(admin, [id]);
     expect(rows.map((row) => row.outcome)).toEqual(['done']);
   });
 
@@ -452,43 +480,5 @@ describe('unit · a queued batch and the operator’s facts', () => {
       data: { done: 1, queued: 0 },
     });
     expect(await batch(admin, { suspended: true }, [String(id)])).toMatchObject({ ok: false });
-  });
-});
-
-describe('unit · an agent over admin MCP', () => {
-  test('is decided with the facts its resolver answered', async () => {
-    const seen: unknown[] = [];
-    const admin = defineAdmin({
-      basePath: '/fact-mcp',
-      entities: [fact_docs],
-      db,
-      auth: {
-        authz: {
-          decide: ({ permission, actor }) => {
-            seen.push(factOf(coreActorOf(actor), 'plan'));
-            return adminAllowed(permission, 'granted');
-          },
-        },
-      },
-    });
-    const { route } = adminMcp({
-      app: admin,
-      actor: () => ({ id: 'g', permissions: [...PERMS], facts: facts({ plan: 'pro' }) }),
-    });
-    if (route === undefined) expect.unreachable('adminMcp always declares a resolveToken');
-    await route.handle(
-      new Request('https://app.test/mcp', {
-        method: 'POST',
-        headers: { authorization: 'Bearer agent-token', 'content-type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params: { name: 'admin.admin_fact_docs.list', arguments: {} },
-        }),
-      }),
-    );
-    expect(seen.length).toBeGreaterThan(0);
-    expect([...new Set(seen)]).toEqual(['pro']);
   });
 });

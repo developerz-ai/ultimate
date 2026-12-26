@@ -2,21 +2,17 @@
 // past its declared threshold through the same per-row gate an inline batch uses. A job and not a
 // ninth kind of thing — `enqueue` and a declaration are all it uses of `@ultimat3/jobs`.
 
-import {
-  ACTOR_KINDS,
-  type ActorKind,
-  type ActorOrigin,
-  factNames,
-  failureFields,
-  logger,
-  withChildContext,
-} from '@ultimat3/core';
+import { ACTOR_KINDS, failureFields, logger } from '@ultimat3/core';
 import { type AnyJobHandle, getJob, job, t } from '@ultimat3/jobs';
-import { coreActorOf } from './actor';
 import { watched } from './audit-seam';
-import type { AdminActor } from './authz';
 import { type BatchEnqueue, type BatchRow, runBatchRows } from './batch';
-import { NamedFacts, refuseFactReads } from './batch-facts';
+import {
+  NamedFacts,
+  QUEUED_KINDS,
+  type QueuedOperator,
+  queuedOperator,
+  refuseFactReads,
+} from './batch-facts';
 import { AdminMountMissingError } from './errors';
 import { jsonText } from './json-text';
 import { adminMountAt, adminMounts } from './mounts';
@@ -35,9 +31,6 @@ const inputOf = (text: string): Readonly<Record<string, unknown>> => {
 
 /** The job's durable name: the queue key every queued chunk carries. Never renamed. */
 export const ADMIN_BATCH_JOB = 'admin.batch';
-
-/** Who can queue a chunk: anonymous never reaches the batch gate. */
-const QUEUED_KINDS = ['user', 'service', 'agent'] as const satisfies readonly ActorKind[];
 
 const chunkInput = t.object({
   basePath: t.string,
@@ -78,20 +71,7 @@ export interface AdminBatchChunk {
   readonly batchId: string;
   readonly index: number;
   readonly requestId: string;
-  readonly actor: {
-    readonly id: string;
-    readonly kind?: (typeof QUEUED_KINDS)[number] | undefined;
-    readonly roles: readonly string[];
-    readonly scopes?: readonly string[] | undefined;
-    readonly onBehalfOf?: ActorOrigin | undefined;
-    /** Direct grants: an operator who holds the permission with no role runs the batch too. */
-    readonly permissions?: readonly string[] | undefined;
-    readonly orgId?: string | undefined;
-    readonly locale?: string | undefined;
-    readonly timeZone?: string | undefined;
-    /** The facts the operator had, by name: a value of one is never queued. */
-    readonly factNames?: readonly string[] | undefined;
-  };
+  readonly actor: QueuedOperator;
 }
 
 /**
@@ -120,31 +100,17 @@ export async function runBatchChunk(chunk: AdminBatchChunk): Promise<readonly Ba
   if (action === undefined) {
     return chunk.ids.map((id) => ({ id, outcome: 'refused', reason: 'admin.actions.unknown' }));
   }
-  const names = chunk.actor.factNames ?? [];
-  const named = new NamedFacts(action.name, names);
-  const actor: AdminActor = {
-    id: chunk.actor.id,
-    ...(chunk.actor.kind === undefined ? {} : { kind: chunk.actor.kind }),
-    roles: chunk.actor.roles,
-    ...(chunk.actor.scopes === undefined ? {} : { scopes: chunk.actor.scopes }),
-    ...(chunk.actor.onBehalfOf === undefined ? {} : { onBehalfOf: chunk.actor.onBehalfOf }),
-    ...(chunk.actor.permissions === undefined ? {} : { permissions: chunk.actor.permissions }),
-    ...(chunk.actor.orgId === undefined ? {} : { orgId: chunk.actor.orgId }),
-    ...(chunk.actor.locale === undefined ? {} : { locale: chunk.actor.locale }),
-    ...(chunk.actor.timeZone === undefined ? {} : { timeZone: chunk.actor.timeZone }),
-    ...(names.length === 0 ? {} : { facts: named.facts }),
-  };
+  const named = new NamedFacts(action.name, chunk.actor);
   const audit = watched(app.audit);
   const ctx = {
-    ...app.ctx({ actor, requestId: chunk.requestId }),
+    ...app.ctx({ actor: named.operator, requestId: chunk.requestId }),
     authz: named.gate(app.authz),
     audit: audit.log,
   };
   const input = inputOf(chunk.input);
   // The operator is the ambient actor too, of their real kind, tenant included — what the
   // entity's tenant guard reads — exactly as `mcp.ts` installs an agent for its call.
-  const rows = await withChildContext({ actor: coreActorOf(actor) }, async () => {
-    named.refuse();
+  const rows = await named.run(chunk.requestId, async () => {
     const ran: BatchRow[] = [];
     for (const id of chunk.ids) {
       ran.push(...(await runBatchRows({ resource, action, ctx, ids: [id], input })));
@@ -191,17 +157,12 @@ export function adminBatchJob(): AnyJobHandle {
   }) as AnyJobHandle;
 }
 
-/** The kind a chunk carries; anonymous cannot have queued one, so it carries none. */
-const queuedKind = (kind: ActorKind | undefined): (typeof QUEUED_KINDS)[number] | undefined =>
-  kind === 'anonymous' ? undefined : kind;
-
 /** What `runAdminBatch` queues a chunk with: one `admin.batch` job, its id answered. */
 export const batchEnqueue =
   (basePath: string): BatchEnqueue =>
   async (chunk) => {
-    const { actor } = chunk.ctx;
-    const names = factNames(actor);
-    if (chunk.index === 0) refuseFactReads(chunk, names);
+    const actor = queuedOperator(chunk.ctx.actor);
+    if (chunk.index === 0) refuseFactReads(chunk, actor);
     const queued = await adminBatchJob().enqueue({
       basePath,
       entity: chunk.resource.name,
@@ -211,18 +172,7 @@ export const batchEnqueue =
       batchId: chunk.batchId,
       index: chunk.index,
       requestId: chunk.ctx.requestId,
-      actor: {
-        id: actor.id,
-        ...(queuedKind(actor.kind) === undefined ? {} : { kind: queuedKind(actor.kind) }),
-        roles: [...(actor.roles ?? [])],
-        ...(actor.scopes === undefined ? {} : { scopes: [...actor.scopes] }),
-        ...(actor.onBehalfOf === undefined ? {} : { onBehalfOf: { ...actor.onBehalfOf } }),
-        ...(actor.permissions === undefined ? {} : { permissions: [...actor.permissions] }),
-        ...(actor.orgId === undefined ? {} : { orgId: actor.orgId }),
-        ...(actor.locale === undefined ? {} : { locale: actor.locale }),
-        ...(actor.timeZone === undefined ? {} : { timeZone: actor.timeZone }),
-        ...(names.length === 0 ? {} : { factNames: names }),
-      },
+      actor,
     } satisfies AdminBatchChunk);
     return queued.id;
   };

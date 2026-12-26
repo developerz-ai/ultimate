@@ -42,6 +42,21 @@ describe('an actor with no facts', () => {
     expect(grantAuthority(actor)).toBe(plain);
   });
 
+  test.each([
+    ['the sign-in session', { sessionId: 's1' }, { sessionId: 's2' }],
+    ['a session and none', { sessionId: 's1' }, {}],
+    ['the saved language', { locale: 'en' }, { locale: 'ro' }],
+    ['the saved zone', { tz: 'UTC' }, { tz: 'Europe/Bucharest' }],
+    ['a language and a zone spelled alike', { locale: 'x' }, { tz: 'x' }],
+  ])('%s tells two actors apart, with facts or without', (_label, left, right) => {
+    for (const facts of [{}, { teamId: 't1' } as ActorFactMap]) {
+      const key = (own: object) => actorAuthority(userActor({ id: 'u1', facts, ...own }));
+      expect(key(left)).toBeString();
+      expect(key(left)).toBe(key({ ...left }));
+      expect(key(left)).not.toBe(key(right));
+    }
+  });
+
   test('anonymous is one key', () => {
     expect(actorAuthority(anonymousActor())).toBe(grantAuthority(anonymousActor()));
   });
@@ -122,8 +137,9 @@ describe('the facts are part of the key', () => {
     expect(keyOf({ member: row('a') })).toBe(keyOf({ member: row('a') }));
   });
 
-  test('the order the facts themselves were resolved in is no difference: each is read by name', () => {
-    expect(keyOf({ a: 1, b: { c: 1 } })).toBe(keyOf({ b: { c: 1 }, a: 1 }));
+  test('the order the facts themselves are held in is one: a rule may read the first', () => {
+    expect(keyOf({ a: 1, b: { c: 1 } })).toBe(keyOf({ a: 1, b: { c: 1 } }));
+    expect(keyOf({ a: 1, b: { c: 1 } })).not.toBe(keyOf({ b: { c: 1 }, a: 1 }));
   });
 
   test('no value of a fact is readable in it', () => {
@@ -159,6 +175,9 @@ describe('a fact no key can name', () => {
     ['a Map with one', Object.assign(new Map([['a', 1]]), { total: 9 })],
     ['a Date with one', Object.assign(new Date(0), { zone: 'UTC' })],
     ['an array item read by a getter', Object.defineProperty([], 0, { get: () => 'pro' })],
+    // It has the prototype of a Set and no items to give.
+    ['a value that throws when it is read', new Proxy(new Set(['a']), {})],
+    ['one of these in a list', [new Proxy(new Map(), {})]],
   ])('%s answers undefined: the caller keeps nothing', (_label, value) => {
     expect(keyOf({ viewer: value })).toBeUndefined();
   });
@@ -208,6 +227,10 @@ describe('a fact no key can name', () => {
     expect(keyOf({ a: [long, long], b: [long, long] })).toBeUndefined();
     expect(warned.map((fields) => fields['fact'])).toEqual(['notes', 'list', 'b']);
     expect(String(warned[0]?.['cause'])).toContain(String(MAX_RENDERED_FACTS));
+    // The names are in it as well, and a line about one does not print it whole.
+    expect(keyOf({ ['n'.repeat(MAX_RENDERED_FACTS)]: true })).toBeUndefined();
+    expect(keyOf({ ['n'.repeat(MAX_RENDERED_FACTS / 2)]: true })).toBeString();
+    expect(JSON.stringify(warned.at(-1)).length).toBeLessThan(1_500);
   });
 
   /** `leaf` wrapped `levels` times. */

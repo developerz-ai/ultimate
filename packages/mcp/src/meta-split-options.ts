@@ -263,24 +263,28 @@ async function refusalOf(
 }
 
 /** Ask the `miss` hook. `undefined`: keep the hidden not-found. */
-export const missRefusal = (
+export async function missRefusal(
   split: McpSplitOptions | undefined,
   call: McpSplitMiss,
   signal?: AbortSignal,
-): Promise<HookRefusal | undefined> =>
-  refusalOf(() => asked(call.caller, signal, () => split?.miss?.(own(call))));
+): Promise<HookRefusal | undefined> {
+  if (split?.miss === undefined) return undefined;
+  return refusalOf(() => asked(call.caller, signal, () => split.miss?.(own(call))));
+}
 
 /**
  * Ask the `previewing` hook. `undefined`: preview, or prompt, as without it. It is handed a copy of
  * the params too, so a hook that edits them cannot change the answer it let through.
  */
-export const previewRefusal = (
+export async function previewRefusal(
   split: McpSplitOptions | undefined,
   call: McpSplitCall,
   signal?: AbortSignal,
-): Promise<HookRefusal | undefined> =>
-  refusalOf(() =>
+): Promise<HookRefusal | undefined> {
+  if (split?.previewing === undefined) return undefined;
+  return refusalOf(() =>
     asked(call.caller, signal, () =>
-      split?.previewing?.({ ...own(call), params: structuredClone(call.params) }),
+      split.previewing?.({ ...own(call), params: structuredClone(call.params) }),
     ),
   );
+}

@@ -45,7 +45,11 @@ export interface AuditEntry {
 
 export interface AuditDraft {
   readonly requestId: string;
-  /** Who acted. Never their `facts`, always absent here: a log may store this whole (`audit-seam.ts`). */
+  /**
+   * Who acted. In the drafts a `defineAdmin({ audit })` log is handed, the declared fields and never
+   * their `facts`, so it may store this whole (`audit-seam.ts`). A draft you build yourself, with
+   * `deniedDraft()` too, holds the actor you gave it.
+   */
   readonly actor: AdminActor;
   readonly operation: string;
   readonly kind: 'operation' | 'action';

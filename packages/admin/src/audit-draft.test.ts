@@ -13,7 +13,7 @@ import { type AdminApp, defineAdmin } from './admin';
 import { type AuditDraft, type AuditLog, auditEntry, memoryAuditLog } from './audit';
 import { withoutFacts } from './audit-seam';
 import { type AdminActor, staticAuthz } from './authz';
-import { refuseFactReads } from './batch-facts';
+import { queuedOperator, refuseFactReads } from './batch-facts';
 import { ADMIN_BATCH_ENTRY_LOST } from './batch-job';
 import { callAdminTool } from './mcp-dispatch';
 
@@ -218,10 +218,25 @@ test('unit · admin · an operator that is a class with getters is still named i
   const log = withoutFacts(whole());
   await log.append({ ...draftBy(new Operator()) });
   expect(stored[0]?.actor).toEqual({ id: 'op-1', orgId: 'org-1', roles: ['admin'] });
-  // What a plain one holds beside the declared fields goes on reaching the log; a fact does not.
-  const plain = { id: 'op-2', badge: 7, facts: { plan: 'pro' } };
-  await log.append(draftBy(plain as unknown as AdminActor));
-  expect(stored[1]?.actor).toEqual({ id: 'op-2', badge: 7 });
+});
+
+// A log of JSON writes whatever the object holds itself, and an app names its own fields as it likes.
+test('unit · admin · the log gets the declared fields of an operator and nothing it holds beside them', async () => {
+  class Loaded implements AdminActor {
+    readonly id = 'op-2';
+    readonly roles = ['admin'];
+    readonly loaded = { plan: 'pro-secret' };
+    readonly onBehalfOf = { actorId: 'eng-7', actorKind: 'user', loaded: this.loaded } as const;
+    get facts(): ActorFactMap {
+      return this.loaded as unknown as ActorFactMap;
+    }
+  }
+  await withoutFacts(whole()).append(draftBy(new Loaded()));
+  expect(stored[0]?.actor).toEqual({
+    id: 'op-2',
+    roles: ['admin'],
+    onBehalfOf: { actorId: 'eng-7', actorKind: 'user' },
+  });
 });
 
 test('unit · admin · an operator’s own toJSON puts none of the facts back into a log of JSON', async () => {
@@ -259,7 +274,7 @@ test('unit · admin · a row scope is asked about that operator whole before a b
     handle: async () => {},
   };
   const ctx = { ...app.ctx({ actor: { id: 'x' }, requestId: 'r' }), actor: new OnPlan() };
-  refuseFactReads({ action, resource, ctx }, ['plan']);
+  refuseFactReads({ action, resource, ctx }, queuedOperator(ctx.actor));
   expect(seen.map(({ id, orgId }) => [id, orgId])).toEqual([['op-1', 'org-1']]);
 });
 
