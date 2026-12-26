@@ -32,6 +32,7 @@ import { stepOutputCeiling } from './steps-output';
 import { OWES_UNDO, OWES_UNDO_ONCE } from './steps-owed';
 import type { StepFence, StepRecord, StepStore } from './steps-store';
 import { StepSuspension, UnwindReached } from './steps-suspension';
+import { trace } from './steps-trace';
 import type { UnwindOptions } from './steps-unwind';
 import { compensationStack } from './steps-unwind';
 import { waitForEventStep } from './steps-wait';
@@ -51,6 +52,7 @@ export type { StepOutput } from './steps-output';
 export type { StepFence, StepRecord, StepStatus, StepStore } from './steps-store';
 export { isStepStatus, STEP_STATUSES } from './steps-store';
 export { isStepSuspension, StepSuspension } from './steps-suspension';
+export { MAX_TRACE_NAMES } from './steps-trace';
 
 export interface StepRunnerOptions {
   readonly runId: string;
@@ -98,6 +100,8 @@ export interface StepRunnerOptions {
    * left in flight by a body that returned without awaiting it. `executeJob` passes it.
    */
   readonly ended?: AbortSignal;
+  /** Of the claim: how long a step that failed waits for an earlier one the store has not answered. */
+  readonly leaseMs?: number;
 }
 
 export interface StepRunner {
@@ -134,6 +138,8 @@ export interface StepRunner {
    * of it starts or is recorded any more. Not asked of a run that is about to unwind.
    */
   leave(bounds: LeaveBounds): Promise<LeftBehind>;
+  /** How long a step's failure was kept from the body (`steps-order.ts`). */
+  heldMs(error: unknown): number;
   /** Until the body has every answer the run has for it: what a refusal outside a step comes after. */
   answered(): Promise<void>;
   /**
@@ -146,19 +152,6 @@ export interface StepRunner {
 
 /** Stands in for an absent run signal, so the fence has one shape and no `undefined` branch. */
 const NEVER_ABORTED = new AbortController().signal;
-
-/**
- * What one attempt's trace keeps. The trace is a diagnostic `x jobs show` renders, never the
- * run's record — `driver.steps.list(runId)` is that — and a `backfill()` over a million rows
- * claims 20,000 names in a single attempt, all of them carried to the end of the run.
- */
-export const MAX_TRACE_NAMES = 200;
-
-/** Most recent first out: the tail of a long run is the half an operator is reading. */
-function trace(into: string[], name: string): void {
-  into.push(name);
-  if (into.length > MAX_TRACE_NAMES) into.shift();
-}
 
 export function stepRunner(options: StepRunnerOptions): StepRunner {
   const { runId, jobName, store } = options;
@@ -182,7 +175,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
       : finiteOption('step.run', 'stepTimeoutMs', options.stepTimeoutMs);
   const outputCeiling = stepOutputCeiling(options.stepOutputMaxBytes);
   const runSignal = options.signal ?? NEVER_ABORTED;
-  const order = stepOrder(runSignal);
+  const order = stepOrder(runSignal, options.leaseMs);
 
   /**
    * This attempt's view of the run's persisted steps, hydrated from ONE `store.list(runId)` the
@@ -385,23 +378,29 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     if (unknown) throw new StepOutcomeUnknownError({ job: jobName, step: name });
     const why = unstartable(name);
     if (why !== undefined) throw why;
-    const prior = once ? await inFlight.recording(() => begin(name, existing, owes)) : existing;
-    return execute(name, prior, fn, {
-      owes,
-      ran: undo === undefined ? undefined : (output) => compensations.done(name, undo(output)),
+    // In an object: a promise would keep the caller for as long as the step runs.
+    const start = (prior: StepRecord | undefined) => ({
+      output: execute(name, prior, fn, {
+        owes,
+        ran: undo === undefined ? undefined : (output) => compensations.done(name, undo(output)),
+      }),
     });
+    if (!once) return start(existing).output;
+    return (await inFlight.recording(() => begin(name, existing, owes, start))).output;
   }
 
   /**
    * `started`, BEFORE a `once` step is called: from here on a replay cannot tell whether it ran, and
    * so never runs it. Given up on while that was on the wire, the step is not called and the record is
-   * taken back, or a person is asked whether it ran. Best effort: refused, one is.
+   * taken back, or a person is asked whether it ran. Best effort: refused, one is. `start` with no
+   * promise job after the question, or a stop in between began it all the same.
    */
-  async function begin(
+  async function begin<T>(
     name: string,
     existing: StepRecord | undefined,
     owes: string | undefined,
-  ): Promise<StepRecord> {
+    start: (started: StepRecord) => T,
+  ): Promise<T> {
     const started: StepRecord = {
       runId,
       name,
@@ -412,7 +411,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     };
     await put(started);
     const why = unstartable(name);
-    if (why === undefined) return started;
+    if (why === undefined) return start(started);
     await writes.takeBack(started).catch(() => undefined);
     throw why;
   }
@@ -466,6 +465,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     usedNames: () => [...used],
     replayedNames: () => [...replayed],
     leave: inFlight.leave,
+    heldMs: inFlight.heldMs,
     answered: () => order.settled('failure'),
     known: () =>
       hydrated === undefined

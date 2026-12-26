@@ -6,6 +6,7 @@ import { postgresJobDriver } from './driver-pg';
 import { embeddedPg } from './embedded-pg-fixture';
 import { useFakeTime } from './fake-time-fixture';
 import type { EndingsHarness } from './saga-endings-fixture';
+import { stepsCutShort } from './steps-cut-short-fixture';
 import { stepsHeldAround } from './steps-held-around-fixture';
 import { stepsInFlight } from './steps-in-flight-fixture';
 import { stepsLeftBehind } from './steps-left-behind-fixture';
@@ -39,4 +40,5 @@ describe('a step still running when its body is over, on the pg driver', () => {
   stepsHeldAround('pg', harness);
   stepsInOrder('pg', harness);
   stepsThatLose('pg', harness);
+  stepsCutShort('pg', harness);
 });

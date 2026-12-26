@@ -10,6 +10,8 @@ export interface ShallowGateJob {
   readonly job: string;
   /** How many commits its checkout holds. */
   readonly depth: number;
+  /** The checkout's folder in the workspace, where a step stands that says no other: `.`. */
+  readonly path: string;
   /** The checkout keeps no credential, so a later fetch brings its own. */
   readonly credential: boolean;
   /** The job has the step that fetches the base, under a matrix it does not have. */
@@ -174,6 +176,7 @@ export function shallowGateJobs(
       fields(job['strategy'])['matrix'] === undefined && needsMatrix(text(step['if']));
     if (brought.some((step) => !never(step))) return [];
     const kept = fields(checkout['with'])['persist-credentials'];
-    return [{ job: name, depth, credential: String(kept) === 'false', dead: brought.length > 0 }];
+    const credential = String(kept) === 'false';
+    return [{ job: name, depth, path: path(checkout), credential, dead: brought.length > 0 }];
   });
 }

@@ -33,6 +33,7 @@ class FakeStream extends Doors {
 interface Node {
   textContent: string;
   readonly children: Node[];
+  disabled?: boolean;
   isConnected: boolean;
   parentNode?: Home;
   click(): void;
@@ -41,6 +42,9 @@ interface Node {
 /** What the bar is put in: the page's body, or a dialog open over it. */
 export class Home {
   readonly nodes: Node[] = [];
+  constructor(readonly dialog = true) {}
+  readonly closest = (what: string): Home | null =>
+    this.dialog && what === 'dialog:modal' ? this : null;
   readonly append = (made: Node): void => {
     const from = made.parentNode?.nodes;
     from?.splice(from.indexOf(made), 1);
@@ -70,7 +74,8 @@ export function tab(
   let ids = 0;
   let reloads = 0;
   const every: { readonly ms: number; readonly run: () => void }[] = [];
-  const body = new Home();
+  const body = new Home(false);
+  /** The dialogs open over it, in the order they were opened: the last one alone takes a click. */
   const dialogs: Home[] = [];
   const node = (): Node => {
     const doors = new Doors();
@@ -85,7 +90,13 @@ export function tab(
       get firstChild(): Node | undefined {
         return made.children[0];
       },
-      click: () => doors.fire('click'),
+      get lastChild(): Node | undefined {
+        return made.children.at(-1);
+      },
+      // As a browser has it: a disabled button hears no click.
+      click: () => {
+        if (made.disabled !== true) doors.fire('click');
+      },
     };
     return made;
   };
@@ -94,7 +105,9 @@ export function tab(
     currentScript: { dataset: { generation: 'boot.1' } },
     addEventListener: documentDoors.addEventListener,
     createElement: node,
-    querySelector: (what: string) => (what === 'dialog:modal' ? (dialogs[0] ?? null) : null),
+    elementFromPoint: () => dialogs.at(-1) ?? body,
+    // In the order of the page, which need not be the order they were opened in.
+    querySelectorAll: () => dialogs.toReversed(),
     body,
   };
   const blocked = (): never => {

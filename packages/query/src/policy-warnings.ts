@@ -116,6 +116,16 @@ const leftOut = new Map<string, { said: number; rows: number }>();
 /** Every other kind a query's rules throw, counted as one once `MAX_DETAILS` are told apart. */
 const ANY_OTHER = 'any other';
 
+/** The `id` of a row, where it has one and says it: a column may be computed, and throw as the rule did. */
+const nameOf = (row: object): { readonly row?: string } => {
+  try {
+    const id: unknown = Reflect.get(row, 'id');
+    return typeof id === 'string' || typeof id === 'number' ? { row: String(id) } : {};
+  } catch {
+    return {};
+  }
+};
+
 /**
  * A rule threw on one row, which was left out: reported per query, rule and code or class, for the
  * row it is met on first, and again while it goes on, with how many were left out since. Never by the
@@ -136,12 +146,11 @@ export function reportRowRuleThrew(
   if (nowMs - count.said < SAY_AGAIN_MS) return;
   const { rows } = count;
   leftOut.set(key, { said: nowMs, rows: 0 });
-  const id: unknown = Reflect.get(met.row, 'id');
   logger.error(ROW_RULE_THREW, {
     query,
     rule,
     rows,
-    ...(typeof id === 'string' || typeof id === 'number' ? { row: String(id) } : {}),
+    ...nameOf(met.row),
     ...failureFields(met.error),
   });
   const source = met.surface === 'live' ? 'realtime' : 'http';

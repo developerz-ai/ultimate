@@ -1,0 +1,79 @@
+// Single responsibility: what was granted on a view by hand, kept over the `drop view` that takes it.
+// No snapshot records a grant and none is asked of the author: the migration reads them off the
+// catalog of the database it runs on, before the first drop, and gives them again after the last create.
+
+import { literal } from './sql';
+
+/** The label of both blocks below: what says, in a migration's text, that it is one of them. */
+export const VIEW_GRANTS = 'ultimate_view_grants';
+/** Where the first block leaves them for the second: a setting that ends with the transaction. */
+const KEPT = 'ultimate.view_grants';
+
+/** The names as one literal. `$` is escaped: a view may be named `a$grants$`, which ends the quote. */
+const namesOf = (views: readonly string[]): string =>
+  `select jsonb_array_elements_text(${literal(JSON.stringify(views).replaceAll('$', '\\u0024')).text}::jsonb)`;
+
+/** One block, on a path of its own (`partitionLockdownSql`'s reason), `views` as names of the schema. */
+const block = (views: readonly string[], declare: string, body: string): string =>
+  `do $grants$
+<<"${VIEW_GRANTS}">>
+declare
+  path text := pg_catalog.current_setting('search_path');
+  homes name[] := pg_catalog.current_schemas(false);
+  pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
+  ${declare}
+begin
+  for held in select distinct on (c.relname) c.oid, c.relname::text as name, c.relowner as owner, c.relacl as acl
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = any (homes) and c.relkind in ('v', 'm')
+    and c.relname in (${namesOf(views)})
+    order by c.relname, array_position(homes, n.nspname) loop
+${body}
+  end loop;
+  perform set_config('search_path', path, true);
+end $grants$;`;
+
+/** Every grant on each view and on its columns, to whom, and whether it may be handed on. */
+export const keepViewGrantsSql = (views: readonly string[]): string =>
+  block(
+    views,
+    `held record; kept jsonb := set_config('${KEPT}', '{}', true);`,
+    `    kept := kept || jsonb_build_object(held.name, (select coalesce(jsonb_agg(g), '[]') from (
+      select null::text as part, a.grantee::bigint as grantee, a.privilege_type as may, a.is_grantable as hands_on
+        from aclexplode(held.acl) a where a.grantee <> held.owner
+      union all select t.attname::text, a.grantee::bigint, a.privilege_type, a.is_grantable
+        from pg_attribute t, aclexplode(t.attacl) a where t.attrelid = held.oid and not t.attisdropped and a.grantee <> held.owner) g));
+    perform set_config('${KEPT}', kept::text, true);`,
+  );
+
+/**
+ * The same ones on the view as it is now, and no other: what the schema's default privileges gave the
+ * new one goes first, since a right taken from the old one by hand must not come back. A view that
+ * was not there before keeps its defaults. A grant on a column the new one does not have ends the
+ * migration: only a person knows whether another column took its place.
+ */
+export const giveViewGrantsSql = (views: readonly string[]): string =>
+  block(
+    views,
+    `held record; given record; kept jsonb := nullif(current_setting('${KEPT}', true), '');`,
+    `    if kept is null then
+      raise exception 'what was granted on view % is not known here: it was read in a transaction that has ended', held.name
+        using errcode = '25000', hint = 'run the whole script in one transaction, as x db migrate does';
+    end if;
+    continue when kept -> held.name is null;
+    for given in select distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end as who
+      from aclexplode(held.acl) a where a.grantee <> held.owner loop
+      execute format('revoke all on table %s from %s', held.oid::regclass, given.who);
+    end loop;
+    for given in select g.*, case when g.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(g.grantee::oid)) end as who
+      from jsonb_to_recordset(kept -> held.name) as g(part text, grantee bigint, may text, hands_on boolean)
+      where g.grantee <> held.owner::bigint loop
+      if given.part is not null and not exists (select from pg_attribute t
+        where t.attrelid = held.oid and t.attname = given.part and not t.attisdropped) then
+        raise exception 'view % has no column % any more, and % on it was granted to %', held.name, given.part, lower(given.may), given.who
+          using errcode = '42703', hint = format('revoke %s (%I) on %s from %s; run the migration again, and grant what the new column needs', lower(given.may), given.part, held.oid::regclass, given.who);
+      end if;
+      execute format('grant %s%s on table %s to %s%s', given.may, ' (' || quote_ident(given.part) || ')', held.oid::regclass,
+        given.who, case when given.hands_on then ' with grant option' end);
+    end loop;`,
+  );

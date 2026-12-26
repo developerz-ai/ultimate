@@ -5,6 +5,7 @@
 import type { ActorFactMap } from '@ultimat3/core';
 import { logger, renderFixLiteral, UltimateError, withheldFacts } from '@ultimat3/core';
 import { decideAction } from './action-gate';
+import { unnamedFacts } from './actor';
 import { type AdminActor, type AdminAuthz, type AdminDecision, adminDenied } from './authz';
 import { type BatchEnqueue, type BatchRow, MAX_BATCH_ROWS } from './batch';
 import { rowWhere } from './list-scope';
@@ -16,10 +17,14 @@ export const ADMIN_BATCH_FACT_WITHHELD = 'admin.batch.fact_withheld';
 const FACT_WITHHELD_REASON = 'admin.batch.fact-withheld';
 
 class AdminBatchFactError extends UltimateError {
-  constructor(action: string, fact: string) {
+  constructor(action: string, fact: string | symbol) {
+    const held =
+      typeof fact === 'string'
+        ? `it reads the operator's fact "${fact}": a queued chunk holds the name of a fact and no value`
+        : `the operator has a fact under ${String(fact)}: a queued chunk holds the names of facts, and a symbol is none`;
     super({
       code: 'X_ADMIN_DENIED',
-      cause: `the batch "${action}" is over its threshold, so it runs from the queue, and it reads the operator's fact "${fact}": a queued chunk holds the name of a fact and no value, so its rows would be decided without it`,
+      cause: `the batch "${action}" is over its threshold, so it runs from the queue, and ${held}, so its rows would be decided without it`,
       fix: `batch: true   # on the action ${renderFixLiteral(action, '<action>')} in defineAdmin's actions: it runs in the request, up to ${String(MAX_BATCH_ROWS)} rows at a time — or raise its batch.threshold, or select fewer rows`,
     });
   }
@@ -119,13 +124,17 @@ export class NamedFacts {
 
 /**
  * Asked before the first chunk is queued: a rule that reads a fact to admit the batch, or a `rows`
- * scope that does, would refuse every row on the worker, where the operator is no longer looking.
+ * scope that does, would refuse every row on the worker, where the operator is no longer looking. A
+ * fact under a symbol is refused unread: no rule there could be told that it was not carried.
  */
 export function refuseFactReads(
   chunk: Pick<Parameters<BatchEnqueue>[0], 'action' | 'resource' | 'ctx'>,
   names: readonly string[],
 ): void {
   const { action, resource, ctx } = chunk;
+  const [unnamed] = unnamedFacts(ctx.actor);
+  if (unnamed !== undefined) throw new AdminBatchFactError(action.name, unnamed);
+  if (names.length === 0) return;
   const named = new NamedFacts(action.name, names).refuse();
   const actor: AdminActor = { ...ctx.actor, facts: named.facts };
   try {

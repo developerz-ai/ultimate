@@ -78,6 +78,9 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
         `alter table posts enable row level security`,
         `alter table posts force row level security`,
         `alter table posts owner to ${migrator}`,
+        // The table `x db migrate` makes first: who owns it is who migrates.
+        `create table x_migrations (id text)`,
+        `alter table x_migrations owner to ${migrator}`,
         `grant create on schema public to public`,
         // The right three times over: a revoke that leaves one of them changes nothing.
         ...['a', 'b'].flatMap((group) => [
@@ -145,8 +148,41 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
       expect((await warned())[0]?.fix).toContain(
         `'grant create on schema aside to ${migrator}; revoke`,
       );
+      // Another tool's table under a policy says nothing of who migrates.
+      await server.execute(raw(`alter table posts owner to ${name}_a`));
+      expect((await warned())[0]?.fix).toContain(`to ${migrator}; revoke`);
+      // A schema of the migrator's path alone: where its functions and operators are looked up too.
+      await server.execute(raw('create schema "Fir\'st"'));
+      await server.execute(raw('grant create, usage on schema "Fir\'st" to public'));
+      const path = `set search_path = "$user", "Fir'st", public`;
+      for (const [set, reset] of [
+        [
+          `alter role ${migrator} in database ${name} ${path}`,
+          `alter role ${migrator} in database ${name} reset all`,
+        ],
+        [`alter role ${migrator} ${path}`, `alter role ${migrator} reset all`],
+        [`alter database ${name} ${path}`, `alter database ${name} reset all`],
+        // Set in its URL, where nothing in the database says so: the ledger is in the first of it.
+        [
+          'alter table x_migrations set schema "Fir\'st"',
+          'alter table "Fir\'st".x_migrations set schema public',
+        ],
+      ] as const) {
+        await server.execute(raw(set));
+        expect((await warned()).map((each) => /schema "([^"]+)"/.exec(each.cause)?.[1])).toEqual([
+          "Fir'st",
+          'aside',
+        ]);
+        // What the role owns there is the migration's to stop at, so it is named here first.
+        await server.execute(raw(`create type "Fir'st".mood as enum ('a')`));
+        await server.execute(raw(`alter type "Fir'st".mood owner to ${ROLE}`));
+        expect((await warned()).at(-1)?.cause).toContain(`owns type "Fir'st".mood`);
+        await server.execute(raw(`drop type "Fir'st".mood`));
+        await server.execute(raw(reset));
+        expect(await warned()).toHaveLength(1);
+      }
       // And where nothing says who it is, the command names nobody it cannot know.
-      await server.execute(raw('alter table posts disable row level security'));
+      await server.execute(raw('drop table x_migrations'));
       const fix = (await warned())[0]?.fix ?? '';
       expect(fix).toStartWith(
         `psql "$DATABASE_URL" -c 'revoke create on schema aside from public'   # `,

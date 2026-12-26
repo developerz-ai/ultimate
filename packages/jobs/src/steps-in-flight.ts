@@ -3,6 +3,7 @@
 // instant, the row's next attempt ran each of them again, because its record was refused.
 
 import { ambientClock } from '@ultimat3/core';
+import { JobAbortedError } from './errors';
 import { asStep, bodyReturned } from './step-scope';
 import type { StepOrder } from './steps-order';
 import type { StepSuspension } from './steps-suspension';
@@ -32,15 +33,17 @@ export interface LeftBehind {
 
 /** How long an attempt whose body is over may wait. */
 export interface LeaveBounds {
-  /** For the steps still running, counted from here. */
-  readonly limitMs: number;
+  /** For the steps still running, an instant of the ambient clock's monotonic time. */
+  readonly endsAt: number;
   /**
-   * The body FAILED, and its verdict must reach the row: once the attempt is cancelled the steps get
-   * this much longer. Absent for a run that parked, which waits until its row is taken from it.
+   * The body FAILED, and its verdict must reach the row: once the attempt is cancelled every wait ends
+   * at this instant at the latest. Absent for a run that parked, which waits until its row is taken.
    */
-  readonly cutMs?: () => number;
+  readonly cutAt?: () => number;
   /** For the record of a step that was never called, whatever ended the attempt. */
   readonly recordMs: number;
+  /** Told of a step the body comes to once this is over with nothing cut: no attempt starts that one. */
+  readonly late?: (step: string) => void;
 }
 
 export interface InFlightOptions {
@@ -61,7 +64,27 @@ export interface StepsInFlight {
   recording<T>(work: () => Promise<T>): Promise<T>;
   /** The body is over: wait for what it left running, then close. */
   leave(bounds: LeaveBounds): Promise<LeftBehind>;
+  /** How long a step's failure was kept from the body, for the answers that came before it. */
+  heldMs(error: unknown): number;
 }
+
+/** Asked all at once, so that one that does not answer, or fails, hides no other. */
+const anyYes = (asked: readonly Promise<boolean>[]): Promise<boolean> =>
+  new Promise((answer, refuse) => {
+    for (const one of asked) {
+      one.then(
+        (yes) => {
+          if (yes) answer(true);
+        },
+        () => undefined,
+      );
+    }
+    void Promise.allSettled(asked).then((all) => {
+      const failed = all.find((one) => one.status === 'rejected');
+      if (failed === undefined) answer(false);
+      else refuse(failed.reason);
+    });
+  });
 
 export function stepsInFlight(options: InFlightOptions): StepsInFlight {
   const { signal, order, now } = options;
@@ -72,6 +95,8 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
   let unheard: UnheardFailure | undefined;
   /** A step was told to stop, or not started, because the attempt was ending. */
   let interrupted = false;
+  let late: LeaveBounds['late'];
+  const held = new Map<unknown, number>();
 
   return {
     track: (step, work) =>
@@ -79,15 +104,21 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
         const id = Symbol(step);
         running.set(id, step);
         const askedAt = order.given();
+        const tooLate = late;
         try {
           const answer = await work();
           await order.answer(step, askedAt);
           return answer;
         } catch (error) {
+          if (error instanceof JobAbortedError) tooLate?.(step);
           // Either may end the body: what is on the record goes first, or a race that had its answer
           // would wait out the sleep that lost it, and one whose loser fails again would fail.
           const park = isStepSuspension(error);
+          const failedAt = ambientClock().monotonic();
           await order.settled(park ? 'park' : 'failure');
+          const ms = ambientClock().monotonic() - failedAt;
+          // Hardly ever: an attempt that catches many failures keeps none of them for this.
+          if (ms >= 1) held.set(error, ms);
           if (park) {
             parked.add(error);
           } else if (signal.aborted) {
@@ -109,64 +140,74 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
         return await record;
       } finally {
         recordings.delete(record);
+        wait.changed();
       }
     },
 
-    async leave({ limitMs, cutMs, recordMs }) {
+    async leave({ endsAt, cutAt, recordMs, late: tell }) {
       const clock = ambientClock();
-      const left = (until: number): number => until - clock.monotonic();
-      const endsAt = clock.monotonic() + limitMs;
       const lost = (): boolean => !options.recordable();
-      const cut = (): boolean => cutMs !== undefined && signal.aborted;
+      const over = (): boolean => running.size === 0 || lost();
       let waited = false;
 
-      /** Until no step runs, or `stop()`: `false` when `limit` came first. */
-      const quiet = async (stop: () => boolean, limit: number): Promise<boolean> => {
-        const done = (): boolean => running.size === 0 || stop();
+      /** `false` when `limit` came first, or the cut, which a cancel in the middle of this brings. */
+      const until = async (done: () => boolean, limit: number): Promise<boolean> => {
         for (;;) {
-          waited ||= !done();
-          if (!(await wait.until(done, left(limit)))) return false;
-          if (stop()) return true;
+          const cut = cutAt !== undefined && signal.aborted;
+          const ends = cut ? Math.min(limit, cutAt()) : limit;
+          const heard = (): boolean => done() || (cutAt !== undefined && !cut && signal.aborted);
+          const inTime = await wait.until(heard, ends - clock.monotonic());
+          if (!inTime || done()) return inTime;
+        }
+      };
+
+      const quiet = async (): Promise<boolean> => {
+        for (;;) {
+          waited ||= !over();
+          if (!(await until(over, endsAt))) return false;
+          if (lost()) return true;
           // A branch handed one step's answer starts its next within the turn: that one is waited
           // for too, or it would run with nobody left to record it.
           await loopTurn();
-          if (done()) return true;
+          if (over()) return true;
         }
       };
 
       let inTime: boolean;
       signal.addEventListener('abort', wait.changed);
       try {
-        inTime = await quiet(() => lost() || cut(), endsAt);
-        if (inTime && running.size > 0 && !lost()) {
-          inTime = await quiet(lost, Math.min(endsAt, clock.monotonic() + (cutMs?.() ?? 0)));
-        }
+        inTime = await quiet();
+        if (inTime && !lost()) late = tell;
+        options.close();
+        await until(() => recordings.size === 0, clock.monotonic() + recordMs);
       } finally {
         signal.removeEventListener('abort', wait.changed);
-        options.close();
       }
-      if (recordings.size > 0) await within(Promise.allSettled([...recordings]), recordMs);
       const wakes = [...parked].map((step) => step.resumeAt);
       // Nothing of that step failed: under a sleep of 30 days a deploy put it off for as long.
       if (interrupted) wakes.push(now());
       // A publish wakes the runs it finds parked, and this one was still running: what arrived
       // meanwhile is asked for once more, or it would wait for the backstop poll.
-      if (waited && cutMs === undefined) {
-        for (const { arrived } of parked) {
-          const came = arrived?.();
-          if (came !== undefined && (await within(came, left(endsAt)))) wakes.push(now());
-        }
+      if (waited && cutAt === undefined) {
+        const came = anyYes([...parked].map(async ({ arrived }) => (await arrived?.()) === true));
+        if (await within(came, endsAt - clock.monotonic())) wakes.push(now());
       }
       return {
         running: inTime ? [] : [...running.values()],
         resumeAt: wakes.length === 0 ? undefined : Math.min(...wakes),
         unheard,
         parked: async () => {
-          for (const { arrived, wake } of parked) {
-            if (wake !== undefined && (await arrived?.()) === true) return wake();
-          }
+          await anyYes(
+            [...parked].map(async ({ arrived, wake }) => {
+              if (wake === undefined || (await arrived?.()) !== true) return false;
+              await wake();
+              return true;
+            }),
+          );
         },
       };
     },
+
+    heldMs: (error) => held.get(error) ?? 0,
   };
 }

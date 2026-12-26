@@ -197,7 +197,7 @@ async function applyOutsideTransaction(session: DbClient, step: MigrationStep): 
           // statement, which may run as long as an index build.
           await announceSchemaChange(tx);
         },
-        { client: session },
+        { client: session, isolation: 'read committed' },
       ),
     ).catch((error: unknown) => {
       throw (
@@ -238,8 +238,9 @@ export async function applyMigrationStep(session: DbClient, step: MigrationStep)
         await step.record(tx);
       },
       // The lock's own session: a migration applied on another connection is not covered by the
-      // lock at all, and on `ROLE=migrate` there is no other connection to apply it on.
-      { client: session },
+      // lock at all, and on `ROLE=migrate` there is no other connection to apply it on. The level is
+      // named: a statement that waited for its table judges it as it is, not as it was at `BEGIN`.
+      { client: session, isolation: 'read committed' },
     ),
   );
 }

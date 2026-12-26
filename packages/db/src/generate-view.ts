@@ -10,6 +10,7 @@ import type { SchemaDescription, ViewDescription } from './introspect';
 import { declaredIndexes } from './invariant-ddl';
 import { referencesColumn } from './retype-dependents';
 import { identifier } from './sql';
+import { giveViewGrantsSql, keepViewGrantsSql } from './view-grants';
 
 /** Tables first, views second — the partition every arm of `generateMigration` reads. */
 export function splitViews(entities: readonly EntityDescriptionLike[]): {
@@ -65,7 +66,7 @@ export function viewSourceTouched(statement: string): string | undefined {
  * The views to rebuild: each one whose own statements moved, each that names a table `tableUp`
  * touches, and each that names one of those, as it was recorded or as it is declared. A view depends
  * on a relation only by naming it, so a name anywhere in its SQL counts and none is missed. The rest
- * stay as they are, with whatever was granted on them: `drop view` takes a grant with it.
+ * stay as they are.
  */
 function rebuilt(
   wanted: readonly ViewDescription[],
@@ -111,7 +112,8 @@ export interface ViewPlan {
  * Every view this migration can reach (`rebuilt`) is dropped, last declared first, and created again
  * in declaration order: a view reading another view is declared after it, and one left standing over
  * a rebuilt one is what `X_MIGRATION_VIEW_DEPENDS` looks like at deploy. A materialized view comes
- * back populated, so a rebuild costs one refresh, and nothing at all when nothing moved.
+ * back populated, so a rebuild costs one refresh, and nothing at all when nothing moved. What was
+ * granted on one is read before the first drop and given again after the last create, both ways.
  */
 export function viewPlan(
   views: readonly EntityDescriptionLike[],
@@ -124,6 +126,12 @@ export function viewPlan(
   const after: Plan = { up: [], down: [] };
   const touched = rebuilt(wanted, recorded, tableUp);
   const old = recorded.filter((view) => touched.has(view.name));
+  const back = wanted.filter((view) => old.some((each) => each.name === view.name));
+  const again = back.map((view) => view.name);
+  if (again.length > 0) {
+    before.up.push(keepViewGrantsSql(again));
+    before.down.push(giveViewGrantsSql(again));
+  }
   for (const view of [...old].reverse()) before.up.push(drop(view));
   // `down` is reversed whole by the caller, so it is written backwards here: what comes out is
   // every recorded view recreated in its own order, after every table is back.
@@ -131,6 +139,10 @@ export function viewPlan(
   for (const view of wanted.filter((each) => touched.has(each.name))) {
     after.up.push(...view.create);
     after.down.push(drop(view));
+  }
+  if (again.length > 0) {
+    after.up.push(giveViewGrantsSql(again));
+    after.down.push(keepViewGrantsSql(again));
   }
   return { before, after };
 }

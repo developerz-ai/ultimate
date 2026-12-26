@@ -12,6 +12,7 @@ import { SQL_JOBS_TABLE } from './driver-pg-sql';
 import { catalogOf } from './embedded-pg-fixture';
 import { useFakeTime } from './fake-time-fixture';
 import type { EndingsHarness } from './saga-endings-fixture';
+import { stepsCutShort } from './steps-cut-short-fixture';
 import { stepsHeldAround } from './steps-held-around-fixture';
 import { stepsInFlight } from './steps-in-flight-fixture';
 import { stepsLeftBehind } from './steps-left-behind-fixture';
@@ -77,4 +78,5 @@ describe.skipIf(url === '')('live · postgres · a step still running when its b
   stepsHeldAround('real pg', harness);
   stepsInOrder('real pg', harness);
   stepsThatLose('real pg', harness);
+  stepsCutShort('real pg', harness);
 });

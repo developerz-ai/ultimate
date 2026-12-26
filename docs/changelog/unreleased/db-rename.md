@@ -8,7 +8,8 @@
 
 ### Fixed
 
-- `@ultimat3/db`, `x db gen`: a migration that drops, retypes or renames a column, or drops a table, rebuilds the views that read that table, and the views that read those. It rebuilt every view of the app, and `drop view` takes with it what was granted on one by hand.
+- `@ultimat3/db`, `x db gen`: a migration that drops, retypes or renames a column, or drops a table, rebuilds the views that read that table, and the views that read those. It rebuilt every view of the app. A rebuilt view keeps what was granted on it by hand, which `drop view` used to take: `down` keeps it as well, and a grant on a column the new view does not have ends the migration and is named.
+- `@ultimat3/db`, `x db gen`: an index name that goes from one table to another is dropped first. A new index of that name was silently never built, since the old one still had it, and a renamed or a new table's one failed with `42P07`.
 - `@ultimat3/db`: `x db gen` after an entity or its table was renamed prints the line that keeps the rows first: `table: '<old name>'` on the entity. It printed only `--allow-destructive`, which drops the old table with every row in it, and still does so unasked when you give it. A rename is seen when the new table has every column of the old one, retired ones apart.
 - `@ultimat3/db`, `x db gen`: the first refusal of a required column's drop says to make it optional first. It printed `retired: ['title']`, which was then refused for being required. The line for an app that stops before it starts now holds the migration's own name in place of `<name>`, and a refusal over a missing `--allow-destructive` keeps the `--rolling-unsafe` you gave.
 - `@ultimat3/db`, `x verify`: a hand-written `rename column` or `rename to` that is refused because old and new pods run side by side is no longer answered with the steps that drop the column. The line names `.column('title')` or `table: 'posts'`, which keep every row.

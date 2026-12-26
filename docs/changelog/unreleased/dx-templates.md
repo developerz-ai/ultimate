@@ -1,6 +1,6 @@
 ### Added
 
-- `@ultimat3/cli`: `x g sign-in --password` writes the first person who can sign in, a development seed (`packages/db/seeds/sign-in.ts`), and ends with the lines still to paste, in order, down to the address and the password to type; an `x dev` that was running is started again on its own port. It ended at the number of files, and every try on the page it had written was a 401, since nobody had an account. The seed refuses production; the wiki's Auth page has the seed for the first person there.
+- `@ultimat3/cli`: `x g sign-in --password` writes the first person who can sign in, a development seed (`packages/db/seeds/sign-in.ts`), and ends with the lines to paste, in order, down to the address and the password to type. The lines migrate before they seed, so they work in a fresh clone too, and each does nothing where it is done; an `x dev` that was running is started again on its own port. An address that has an account already keeps it and its password: the seed says `1 already stored`. It ended at the number of files, and every try on the page it had written was a 401, since nobody had an account. The seed refuses production; the wiki's Auth page has the seed for the first person there.
 - `@ultimat3/cli`: `x docs` answers a question about signing in: `sign-in` and `log in` are read as one word, and a question that is a command line (`x g sign-in`, `x tasks run`) is answered by the page that says to run it. The wiki has a heading for the sign-in page and one for the first user.
 
 ### Changed

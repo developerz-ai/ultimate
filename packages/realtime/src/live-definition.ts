@@ -192,7 +192,7 @@ export function liveQueryDefinition(
       rowKey: records.key,
       read: async () => {
         const rows = await live.execute();
-        if (live.limit !== null && rows.length >= live.limit) cutAt = live.limit;
+        cutAt = live.limit !== null && rows.length >= live.limit ? live.limit : undefined;
         return rowsOf(name, rows);
       },
     };

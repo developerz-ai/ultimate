@@ -16,97 +16,10 @@ import { cdpShotDriver } from '../src/cdp-shot-driver';
 import { buildIslands } from '../src/island-bundle';
 import type { FixtureApp } from '../src/templates/island-fixture';
 import { fixtureAppRoot } from '../src/templates/island-fixture';
+import { documented, FIELDS, FILES, ISLANDS, type Page } from './ui-form-fields-fixture';
 
 // After `@ultimat3/render/server`: its `.tsx` loader is what compiles the components below.
 const { Checkbox, Input, Select, Slider, Textarea } = await import('@ultimat3/ui');
-
-const README = join(import.meta.dir, '..', '..', 'ui', 'README.md');
-/** The documented form, word for word: the block that exports it. */
-const documented = (await Bun.file(README).text())
-  .split('```tsx\n')
-  .map((block) => block.split('\n```')[0] ?? '')
-  .filter((block) => block.includes('export function CreatePostForm('));
-
-const RUNTIME =
-  'createContext, createEffect, createMemo, createRoot, createSignal, getOwner, onCleanup, runWithOwner, untrack, useContext';
-const island = (imports: string, body: string): string => `import { ${RUNTIME} } from 'solid-js';
-import { render } from '@solidjs/web';
-import { mountOver } from '@ultimat3/render/client';
-import * as UI from '@ultimat3/ui';
-${imports}
-export function mount(el: HTMLElement): () => void {
-  UI.setSolidRuntime({ ${RUNTIME} });
-  ${body}
-}
-`;
-
-const OPTIONS = [
-  { value: 'a', label: 'A' },
-  { value: 'b', label: 'B' },
-];
-/** Drawn by the server, then by the island over it: `error` and `label` are what changes beside. */
-const FIELDS = {
-  title: { name: 'title', id: 'title', value: 'stored' },
-  body: { name: 'body', value: 'stored' },
-  agree: { name: 'agree', label: 'Agree', checked: true },
-  pick: { name: 'pick', value: 'a', options: OPTIONS },
-  level: { name: 'level', label: 'Level', value: 10 },
-};
-
-const FILES = {
-  form: 'apps/web/site/readme-form.island.tsx',
-  fields: 'apps/web/site/fields.island.tsx',
-  keys: 'apps/web/site/keys.island.tsx',
-} as const;
-type Page = keyof typeof FILES;
-
-const ISLANDS: Readonly<Record<Page, string>> = {
-  form: island(
-    "import { CreatePostForm } from './create-post-form';",
-    `const refused = { code: 'X_INPUT_INVALID', meta: { issues: [{ path: 'title', message: 'too long', rule: 'string.max' }] } };
-  Object.assign(globalThis, { createPost: {}, api: { createPost: () => Promise.reject(refused) } });
-  return mountOver(el, (root) => render(() => <UI.UiProvider locale="en"><CreatePostForm /></UI.UiProvider>, root));`,
-  ),
-  fields: island(
-    '',
-    `const F: any = ${JSON.stringify(FIELDS)};
-  const [error, setError] = createSignal<string | undefined>(undefined);
-  const [day, setDay] = createSignal('2026-01-30');
-  const [max, setMax] = createSignal(100);
-  Object.assign(window, { setError, setDay, setMax });
-  const bad = () => error() !== undefined;
-  return mountOver(el, (root) => render(() => <UI.UiProvider locale="en">
-    <UI.Input {...F.title} aria-invalid={bad()} />
-    <UI.Textarea {...F.body} aria-invalid={bad()} />
-    <UI.Checkbox {...F.agree} aria-invalid={bad()} />
-    <UI.Select {...F.pick} aria-invalid={bad()} />
-    <UI.Radio name="tone" legend="Tone" value="a" options={F.pick.options} required={bad()} />
-    <UI.Slider {...F.level} max={max()} format={(n) => n + ' dB'} />
-    <UI.Combobox name="city" value="Bern" options={[{ value: 'Bern' }, { value: 'Oslo' }]} aria-invalid={bad()} />
-    <UI.Input name="due" type="date" aria-label="Due" aria-invalid={bad()} />
-    <UI.DatePicker name="day" aria-label="Day" value={day()} aria-invalid={bad()} />
-  </UI.UiProvider>, root));`,
-  ),
-  keys: island(
-    '',
-    `const all = Array.from({ length: 12 }, (_, i) => ({ id: 'r' + i, name: 'Row ' + i }));
-  const [at, setAt] = createSignal(0);
-  const [sort, setSort] = createSignal<any>(undefined);
-  const [day, setDay] = createSignal<string | undefined>(undefined);
-  const [broken, setBroken] = createSignal<unknown>(undefined);
-  Object.assign(window, { setBroken });
-  const cursor = (to: number) => (to >= 0 && to < 12 ? String(to) : undefined);
-  return mountOver(el, (root) => render(() => <UI.UiProvider locale="en">
-    <UI.Calendar value={day() ?? '2026-01-30'} onSelect={setDay}
-      isDisabled={(date) => day() !== undefined && date < day()!} />
-    <UI.DataTable caption="Rows" emptyTitle="None" rowKey={(row: any) => row.id} rows={all.slice(at(), at() + 5)}
-      columns={[{ key: 'name', header: 'Name', sortable: true, cell: (row: any) => row.name }]}
-      error={broken()} onRetry={() => {}} sort={sort()} onSortChange={setSort} onCursor={(to: string) => setAt(Number(to))}
-      nextCursor={cursor(at() + 5)} prevCursor={cursor(at() - 5)} />
-    <UI.SearchableSelect id="tags" name="tags" multiple value={['a', 'b']} options={${JSON.stringify(OPTIONS)}} />
-  </UI.UiProvider>, root));`,
-  ),
-};
 
 interface Sass {
   compileString(source: string, options: { readonly url: URL }): { readonly css: string };
@@ -283,6 +196,7 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
       pick: at('pick').value, tone: document.querySelector('[name="tone"]:checked')?.value,
       level: at('level').value + ' ' + document.querySelector('output').textContent,
       city: at('city').value, day: at('day').value,
+      zone: at('zone').value + ' ' + document.getElementById('zone').value,
     };
   })()`;
   const DRAWN = {
@@ -294,6 +208,7 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
     level: '10 10 dB',
     city: 'Bern',
     day: '2026-01-30',
+    zone: 'a A',
   };
 
   test(
@@ -320,6 +235,7 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
         level: '13 13 dB',
         city: 'Oslo',
         day: '2026-03-04',
+        zone: 'a A',
       };
       expect(await read(VALUES)).toEqual(entered);
       await run(`window.setError('refused')`);
@@ -349,8 +265,23 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
       const typed = { title: 'typed', body: 'typed', pick: 'b', city: 'Oslo', day: '2026-03-04' };
       await enter({ ...typed, level: '40' });
       await run(`window.__refuse = true; document.querySelector('[name="agree"]').click()`);
-      const entered = { ...typed, agree: false, tone: 'b', level: '40 40 dB' };
-      expect(await read(VALUES)).toEqual(entered);
+      const search = (text: string): Promise<void> =>
+        run(`(() => {
+          const zone = document.getElementById('zone');
+          zone.focus();
+          zone.value = '${text}';
+          zone.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+      await search('B');
+      await press('Enter');
+      await search('A');
+      const searching = `[...['[name="zone"]', '#zone'].map((at) => document.querySelector(at).value),
+        document.getElementById('zone').getAttribute('aria-expanded'), window.zones]`;
+      expect(await read(searching)).toEqual(['b', 'A', 'true', ['b']]);
+      await run(`document.querySelector('form').reset()`);
+      expect(await read(searching)).toEqual(['b', 'A', 'true', ['b']]);
+      const entered = { ...typed, agree: false, tone: 'b', level: '40 40 dB', zone: 'b B' };
+      // The press on the button leaves the field, and with it the search.
       await page().click('button[type="reset"]');
       await settle();
       // What is drawn again beside a field shows what the field was left with.
@@ -361,7 +292,28 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
       await page().click('button[type="reset"]');
       await settle();
       expect(await read(VALUES)).toEqual({ ...DRAWN, level: '5 5 dB' });
-      expect(await read('window.__errors')).toEqual([]);
+      expect(await read('[window.zones, window.__errors]')).toEqual([['b', 'a'], []]);
+    },
+    HOOK_TIMEOUT_MS,
+  );
+
+  test(
+    'a value the page gives as the form is reset, or right after, is what the fields show',
+    async () => {
+      const give = `window.setGiven({ pick: 'b', city: 'Oslo' })`;
+      const now = { ...DRAWN, pick: 'b', tone: 'b', city: 'Oslo', zone: 'b B' };
+      await visit('fields');
+      await mounted();
+      await run(`document.querySelector('form').reset(); ${give}`);
+      expect(await read(VALUES)).toEqual(now);
+
+      await visit('fields');
+      await mounted();
+      // By hand the listener's write is drawn first, and the browser's own reset comes over it.
+      await run(`document.querySelector('form').addEventListener('reset', () => ${give})`);
+      await page().click('button[type="reset"]');
+      await settle();
+      expect(await read(VALUES)).toEqual(now);
     },
     HOOK_TIMEOUT_MS,
   );

@@ -250,6 +250,26 @@ describe('a streamed response through the worker', () => {
     gate.finish();
   });
 
+  test('two answers for one page end in the wrong order: the later answer is the one kept', async () => {
+    const older = gatedBody();
+    let answer = (): Response => new Response(older.body);
+    const { sw, gate } = await warmedByAnOpenPage('never', (path) =>
+      path === '/about' ? answer() : undefined,
+    );
+    await sw.respond('/about');
+    answer = () => new Response('the new page');
+    await withinTurns(sw.respond('/about'));
+    for (let turn = 0; turn < 10; turn += 1) await settle();
+    older.finish();
+    for (let turn = 0; turn < 10; turn += 1) await settle();
+    // One that never ends has replaced nothing.
+    answer = () => new Response(gatedBody().body);
+    await sw.respond('/about');
+    sw.goOffline();
+    expect(await navigate(sw, '/about')).toBe('the new page');
+    gate.finish();
+  });
+
   test('a member’s own copy is found past that warm-up, and never the member’s before', async () => {
     const open = gatedBody();
     let member = 'ana';
@@ -269,12 +289,8 @@ describe('a streamed response through the worker', () => {
     member = 'ben';
     await withinTurns(sw.respond('/about'));
     sw.goOffline();
-    const answer = sw.respond('/feed', true).then((response) => response.text());
-    for (let wait = 0; wait < 2; wait += 1) {
-      expect(await withinTurns(answer)).toBe('held');
-      sw.advance(2_000);
-    }
-    expect(await withinTurns(answer)).toBe('bytes for /offline');
+    // Two copies still under way, one wait for both.
+    expect(await navigate(sw, '/feed')).toEqual(['held', 'bytes for /offline']);
     gate.finish();
     open.finish();
   });

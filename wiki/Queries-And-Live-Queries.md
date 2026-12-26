@@ -351,7 +351,7 @@ read:
 | another page opens the window and its read already holds a write whose change is still to come | the pages that are open are sent it too, as patches |
 | the read fails | it is made again after 0.1 s, then at most about a second apart for as long as it fails; many windows owed at once are asked for more slowly |
 | the read does not answer | it is given up after 10 s, cancelled in the database and made again. Until then it holds one of its own query's four places, and for its first second one of the node's eight as well: eight that hang at once hold up another query's reads for that second. One that never ends, because its `sql` awaits something of yours without a deadline, is counted for a minute after that: six of them, and the query is read again when the minute is over |
-| a page moves to another `sync` node | it is sent the window whole; that node reads it only if nobody there has it open |
+| a page moves to another `sync` node | it is sent the window whole. That node reads it only if nobody there has it open, or if the page has seen changes that the window there has not |
 
 The reads go to the primary, whatever `sql` asks for: a standby may not have the write yet.
 
@@ -360,7 +360,7 @@ The reads go to the primary, whatever `sql` asks for: a standby may not have the
 | give a live `sql` the index its `.where()` and `.orderBy()` ask for | it runs once a change, not once a visit |
 | put what its subscribers share in `.where()`: the room, the channel, the run | a change elsewhere then reads nothing |
 | read the database in it, not a cache | an answer cached before the change is what would be sent |
-| to take a value back everywhere, return `null` or a mask for it | a column a live query leaves out of a row leaves the screens that show it, unless another live query on the page still shows it. A refetch over HTTP blanks nothing it leaves out |
+| to take a value back everywhere, return `null` or a mask for it | a column a live query leaves out of a row leaves the screens that show it, as soon as no live query on the page still shows it. A refetch over HTTP blanks nothing it leaves out |
 
 ## A sealed column never rides on a row
 

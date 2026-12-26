@@ -49,17 +49,30 @@ interface Waiting {
   readonly settle: (passed: Promise<number>) => void;
 }
 
+/**
+ * Late transactions that are not kept by name. The first answer after them shows some, nobody can say
+ * which, so their tables are told of then; and once more when all of them are over.
+ */
+interface Overflow {
+  readonly tables: Set<string>;
+  /** The one numbered last. */
+  readonly last: string;
+  /** What was heard before the newest of them was late: it says nothing of that one. */
+  readonly since: number;
+  told: boolean;
+}
+
+/** The later of two transaction ids of a stream, which carries 32 bits of each and starts again. */
+const later = (a: string, b: string): string => (((Number(a) - Number(b)) | 0) < 0 ? b : a);
+
 export class CommitDoor {
   readonly #deps: CommitDoorDeps;
   /** In the order they came: a change goes through only after every one before it. */
   #waiting: Waiting[] = [];
   /** Transactions that were not seen in time, and the tables they wrote. */
   readonly #late = new Map<string, Set<string>>();
-  /**
-   * The tables of late transactions past that many. The first answer after them cannot say which it
-   * shows, so they are told of then, and again by one that comes after all that had begun by that time.
-   */
-  #more: { readonly tables: Set<string>; readonly since: number; by?: SeenCommits } | undefined;
+  /** The late transactions past that many, as one. */
+  #more: Overflow | undefined;
   #seen: SeenCommits = () => false;
   /** The question waited for. One given up may still be out. */
   #question: Promise<void> | undefined;
@@ -196,12 +209,9 @@ export class CommitDoor {
   #moreSeen(): Iterable<string> {
     const more = this.#more;
     if (more === undefined || this.#heard === more.since) return [];
-    if (more.by === undefined) {
-      more.by = this.#seen;
-      return more.tables;
-    }
-    if ((this.#seen.from ?? 0n) < (more.by.next ?? 0n)) return [];
-    this.#more = undefined;
+    if (this.#seen.over?.(more.last) ?? this.#seen(more.last)) this.#more = undefined;
+    else if (more.told) return [];
+    more.told = true;
     return more.tables;
   }
 
@@ -209,7 +219,10 @@ export class CommitDoor {
     const wrote = this.#late.get(txid);
     if (wrote !== undefined) wrote.add(table);
     else if (this.#late.size < MAX_LATE) this.#late.set(txid, new Set([table]));
-    // Anew each time: what was heard so far was heard before this one was late.
-    else this.#more = { tables: (this.#more?.tables ?? new Set()).add(table), since: this.#heard };
+    else {
+      const { tables = new Set<string>(), last = txid } = this.#more ?? {};
+      const since = this.#heard;
+      this.#more = { tables: tables.add(table), last: later(last, txid), since, told: false };
+    }
   }
 }

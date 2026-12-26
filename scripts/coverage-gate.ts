@@ -28,6 +28,7 @@ import { BadFlagError } from '../packages/cli/src/errors';
 import { withHeavy } from '../packages/cli/src/heavy';
 import { TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from '../packages/cli/src/heavy-weights';
 import { quoteArg } from '../packages/cli/src/shell-quote';
+import { redactedText } from '../packages/cli/src/verify-stalled-redact';
 import { failedTests } from './flake-hunt-parse';
 import { flagBool, flagString, parseScriptArgs } from './lib/args';
 import { testCommand } from './lib/coverage-command';
@@ -209,8 +210,24 @@ export function unitFailure(
   timeoutMs: number = UNIT_TIMEOUT_MS,
   files: readonly string[] = [],
 ): { code: string; cause: string; fix: string } | undefined {
-  if (ran.timedOut) return timedOutFinding(name, unitOf(name).test, ran.output, timeoutMs, files);
-  return suiteFailure(name, ran.code ?? 1, ran.output);
+  if (!ran.timedOut && ran.code === 0) return undefined;
+  // Whole, before a line is taken from it: the finding stands in a public CI log.
+  const output = redactedText(ran.output);
+  if (ran.timedOut) return timedOutFinding(name, unitOf(name).test, output, timeoutMs, files);
+  return suiteFailure(name, ran.code ?? 1, output);
+}
+
+/** A green run that left no lcov: nothing was measured. */
+export function noReport(
+  name: string,
+  ran: Pick<RunResult, 'output'>,
+): { code: string; cause: string; fix: string } {
+  const { test } = unitOf(name);
+  return {
+    code: 'X_COVERAGE_UNMEASURED',
+    cause: `bun test wrote no lcov report for ${test}: ${redactedText(ran.output).trim().split('\n').at(-1) ?? 'no output'}`,
+    fix: `bun test ${quoteArg(test)}   # fix the failure it reports; coverage cannot be read from a suite that did not finish`,
+  };
 }
 
 /** One scheduled name: a whole unit, or one part of a unit's plan. */
@@ -272,13 +289,7 @@ async function measure(
     throw new ScriptError({ ...failure, cause: `${failure.cause}${kept}` });
   }
   const file = Bun.file(join(dir, 'lcov.info'));
-  if (!(await file.exists())) {
-    throw new ScriptError({
-      code: 'X_COVERAGE_UNMEASURED',
-      cause: `bun test wrote no lcov report for ${unit.test}: ${ran.output.trim().split('\n').at(-1) ?? 'no output'}`,
-      fix: `bun test ${quoteArg(unit.test)}   # fix the failure it reports; coverage cannot be read from a suite that did not finish`,
-    });
-  }
+  if (!(await file.exists())) throw new ScriptError(noReport(item.unit, ran));
   const lcov = await file.text();
   rmSync(dir, { recursive: true, force: true });
   return { lcov, seconds: Math.round((performance.now() - started) / 100) / 10 };

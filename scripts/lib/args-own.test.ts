@@ -84,11 +84,36 @@ describe('live process · what nothing reads is refused before anything runs', (
     expect((await run('--base', 'HEAD', '--base=main', '--base=HEAD')).fix).toBe(
       keeps('--base=HEAD'),
     );
-    // A switch is kept bare: with its value it would be refused in its turn.
-    const { code, out } = await ran('scripts/log-levels.ts', ['--explain=no', '--explain']);
-    expect(code).toBe(1);
-    expect(out).toContain('--explain was given twice (no, then bare)');
-    expect(out).toMatch(/bun run scripts\/log-levels\.ts --explain$/m);
+  });
+
+  // Each of these came back as a command that writes. All are refused before anything runs.
+  test('a switch told two things, or something else than a switch, is handed no command', async () => {
+    const fixOf = async (script: string, argv: readonly string[]): Promise<string> => {
+      const { code, out } = await ran(script, argv);
+      expect(code, argv.join(' ')).toBe(1);
+      expect(out).toContain('X_CLI_BAD_FLAG');
+      return /(?:fix: +|"fix":")([^"\n]+)/.exec(out)?.[1] ?? '';
+    };
+    const apps = 'scripts/production-apps.ts';
+    for (const line of [
+      '--json --check --write --json=false',
+      '--write=src/a.ts',
+      '--write=no --write',
+      '--nowrite',
+    ])
+      expect(await fixOf(apps, line.split(' ')), line).toBe(`bun run ${apps} --help`);
+    // With `--json` alone on the line nothing was judged, and the last one won.
+    const help = 'scripts/help.ts';
+    expect(await fixOf(help, ['--json=false', '--json'])).toBe(`bun run ${help} --help`);
+    const levels = 'scripts/log-levels.ts';
+    for (const argv of [
+      ['--explain=no', '--explain'],
+      ['--explain', '--explain=no'],
+    ])
+      expect(await fixOf(levels, argv), argv.join(' ')).toBe(`bun run ${levels} --help`);
+    // A flag nobody knows is no wish to write, `--dry-run` least of all.
+    for (const script of ['scripts/advisory-floors.ts', 'scripts/ci-gate-matrix.ts'])
+      expect(await fixOf(script, ['--dry-run']), script).toStartWith(`bun run ${script} --json`);
   });
 
   test('a ratchet knows its own three flags and no other', async () => {

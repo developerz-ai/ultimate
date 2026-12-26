@@ -29,8 +29,11 @@ export const asStep = (command: string): string =>
  */
 export const BASE_FETCH = `git fetch --no-tags --deepen=100 ${DEFAULT_REMOTE} && git remote set-head ${DEFAULT_REMOTE} --auto`;
 
-/** For a push longer than that. Safe on a whole history, which `--unshallow` refuses. */
-export const DEEP_FETCH = `git fetch --no-tags --deepen=1000 ${DEFAULT_REMOTE}`;
+/**
+ * For a push longer than that. Safe on a whole history, which `--unshallow` refuses. The longer push
+ * still finds this line in the workflow already, so it names what has no limit too.
+ */
+export const DEEP_FETCH = `${asStep(`git fetch --no-tags --deepen=1000 ${DEFAULT_REMOTE}`)}; there already: fetch-depth: 0 on actions/checkout, which has no limit`;
 
 /** For a commit a force push took off its branch: a remote gives it by name while it still has it. */
 export const lostTip = (commit: string): string =>

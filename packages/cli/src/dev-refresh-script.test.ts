@@ -117,6 +117,32 @@ describe('a page the save broke', () => {
     await settled();
     expect(at.reloads()).toBe(1);
   });
+
+  test('a question that got no answer is asked again at the next beat, while it still stands', async () => {
+    const answers = ['lost', 'lost', 'page'];
+    const at = tab({
+      answer: () =>
+        answers.shift() === 'page'
+          ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('') })
+          : Promise.reject(new TypeError('Failed to fetch')),
+    });
+    at.stream().page('boot.2');
+    for (const asked of [1, 2]) {
+      await settled();
+      expect([at.asked.length, at.reloads()]).toEqual([asked, 0]);
+      at.stream().fire('beat');
+    }
+    await settled();
+    expect([at.asked.length, at.reloads()]).toEqual([3, 1]);
+
+    const red = tab({ answer: () => Promise.reject(new TypeError('Failed to fetch')) });
+    red.stream().page('boot.2');
+    await settled();
+    red.stream().page('boot.3', false);
+    red.stream().fire('beat');
+    await settled();
+    expect(red.asked).toHaveLength(1);
+  });
 });
 
 describe('typed text', () => {
@@ -131,6 +157,21 @@ describe('typed text', () => {
     expect(bar?.children[0]?.textContent).toBe(REFRESH_MESSAGES['cli.dev.refresh.typed']);
     bar?.children[1]?.click();
     expect(at.reloads()).toBe(1);
+  });
+
+  test('the click does not go to a red build, and does once it is green again', async () => {
+    const at = tab();
+    at.type(field('half a sentence'));
+    at.stream().page('boot.2');
+    await settled();
+    const button = at.body[0]?.children[1] ?? expect.unreachable('no bar');
+    at.stream().page('boot.3', false);
+    button.click();
+    expect([button.disabled, at.reloads()]).toEqual([true, 0]);
+    at.stream().page('boot.4');
+    await settled();
+    button.click();
+    expect([button.disabled, at.reloads()]).toEqual([false, 1]);
   });
 
   test('typed while the page was being asked for counts too', async () => {
@@ -190,10 +231,11 @@ describe('typed text', () => {
     at.dialogs.length = 0;
     at.shown.fire('close');
     expect([first.nodes.length, at.body.length]).toEqual([0, 1]);
-    // One opened over it, and one taken out of the page: no event says either.
-    at.dialogs.push(second);
+    // Two opened over it, the last of them alone in reach, and both taken out of the page: no event
+    // says any of it.
+    at.dialogs.push(first, second);
     at.pass(REFRESH_BEAT_MS);
-    expect([second.nodes.length, at.body.length]).toEqual([1, 0]);
+    expect([first.nodes.length, second.nodes.length, at.body.length]).toEqual([0, 1, 0]);
     at.dialogs.length = 0;
     at.pass(REFRESH_BEAT_MS);
     expect([second.nodes.length, at.body.length]).toEqual([0, 1]);

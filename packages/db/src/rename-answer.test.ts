@@ -75,6 +75,40 @@ describe('unit · the answer a migration`s name gives', () => {
     expect(printedRuns(flagless.fix)[0]?.name).toBe('rename title to headline, drop body, note');
   });
 
+  test('a column called like one of the two verbs is answered for all the same', () => {
+    const before = [posts('body', 'drop', 'rename')];
+    const after = [posts('content', 'archived')];
+    const both = refused({ before, after, name: 'rename body to content', rollingUnsafe: true });
+    expect(both.cause).toContain('"drop" left "posts"');
+    const name = 'rename body to content, drop to archived, drop rename';
+    const { up } = gen({ before, after, name, rollingUnsafe: true, allowDestructive: true });
+    expect(up.split('\n')).toEqual([
+      'alter table "posts" rename column "body" to "content";',
+      'alter table "posts" rename column "drop" to "archived";',
+      'alter table "posts" drop column "rename";',
+    ]);
+    // What is printed is read back as it was meant.
+    const flagless = refused({ before, after, name, allowDestructive: true });
+    expect(printedRuns(flagless.fix)[0]?.name).toBe(name);
+    const dropped = 'drop body, drop, rename';
+    expect(
+      gen({ before, after, name: dropped, rollingUnsafe: true, allowDestructive: true }).up,
+    ).not.toContain('rename column');
+  });
+
+  test('a rename offered in place of one table`s drop keeps what was said of the other', () => {
+    const notes = (name: string) => tableOf('notes', [textColumn(name)]);
+    const before = [posts('title'), notes('title')];
+    const after = [posts('headline'), notes('subject')];
+    for (const asked of ['drop posts.title, drop notes.title', 'drop title']) {
+      const [run] = printedRuns(refused({ before, after, name: asked, rollingUnsafe: true }).fix);
+      expect(run?.name).toBe('rename posts.title to headline, drop notes.title');
+      const { up } = gen({ before, after, ...run, name: run?.name ?? '', allowDestructive: true });
+      expect(up).toContain('alter table "posts" rename column "title" to "headline"');
+      expect(up).toContain('alter table "notes" drop column "title"');
+    }
+  });
+
   test('two tables that lose a column of one name to two fates are told apart', () => {
     const notes = (name: string) => tableOf('notes', [textColumn(name)]);
     const before = [posts('title'), notes('title')];

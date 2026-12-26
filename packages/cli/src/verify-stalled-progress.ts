@@ -75,8 +75,15 @@ export type StoppedFacts = {
   readonly outputFile?: string;
 };
 
+/** The last line a step's children printed. No `line`: it is known in part, and a part is not shown. */
+export interface LastLine {
+  readonly line?: string;
+}
+
 /** What `stopStep` found out about a stopped step, as its finding reads it. */
 export interface StoppedReport {
+  /** Absent when they had printed nothing. */
+  readonly last?: LastLine;
   readonly files?: readonly FileOutcome[];
   readonly output?: KeptOutput;
 }

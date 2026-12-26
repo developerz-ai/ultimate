@@ -324,6 +324,22 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
     await other?.until('held');
   }, 40_000);
 
+  // The lock is there for the order alone. A process stopped inside it (Ctrl-Z, a paused container)
+  // keeps it for as long as it stands, and everybody after it waited with no word and no deadline.
+  test('one that stops while it takes its place holds nobody else up', async () => {
+    const dir = scratch();
+    const lock = await tryLock();
+    prepareLedger(dir);
+    const stopped = await lockPath(join(dir, 'joining'), 'a stopped process', lock);
+    const run = { dir, capacityMb: 10, unitMb: 10, units: 1, cwd: '/w', pollMs: 5, tryLock: lock };
+    const held = await reserve({ ...run, label: 'next' });
+    await expect(reserve({ ...run, label: 'after', maxWaitMs: 100 })).rejects.toBeInstanceOf(
+      HeavyWaitExpiredError,
+    );
+    held.release();
+    stopped.release();
+  }, 10_000);
+
   // Two lines share one gate, so a run may find it taken by the other's check: that is no answer.
   test('one attempt is an attempt, also when another check has the gate', async () => {
     const dir = scratch();

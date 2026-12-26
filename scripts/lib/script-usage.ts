@@ -80,7 +80,10 @@ export function misuseOf(
   const names = usage.flags.map((flag) => flag.name);
   for (const name of given.flags.keys()) {
     if (name === 'json' || names.includes(name)) continue;
-    const near = nearestName(name, names, TYPO_EDITS);
+    const nearest = nearestName(name, names, TYPO_EDITS);
+    // `--nowrite`, `--pin`: something put before a name is another wish, often the opposite one.
+    const other = nearest !== undefined && (name.endsWith(nearest) || nearest.endsWith(name));
+    const near = other ? undefined : nearest;
     return {
       cause: `${shown(name, '--')} is a flag this script does not read, and ignoring it would answer for a run nobody asked for — ${takes}`,
       ...(near === undefined ? {} : { rename: { from: name, to: near } }),

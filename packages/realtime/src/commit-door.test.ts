@@ -1,8 +1,9 @@
 // A change waits until a read would hold it, in order, and never for ever: a database the test moves
 // by hand, on a clock and timers it steps.
 
-import { describe, expect, test } from 'bun:test';
-import type { SeenCommits } from '@ultimat3/query';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { recordingClient, setDbClient } from '@ultimat3/db';
+import { commitReader, type SeenCommits } from '@ultimat3/query';
 import { type ChangeEvent, formatLsn } from './changefeed';
 import { COMMIT_HOLD_MS, CommitDoor } from './commit-door';
 import { microtasks } from './turns-fixture';
@@ -18,6 +19,8 @@ const change = (txid: string, table = 'orders'): ChangeEvent => ({
   at: 1_000,
   write: null,
 });
+
+afterEach(() => setDbClient(undefined));
 
 /** A database, its node's clock, and a door between them. */
 function world(options: { reader?: boolean; read?: (table: string) => boolean } = {}) {
@@ -232,20 +235,49 @@ describe('a commit that is not seen in time', () => {
     void door.arrive(change(String(kept + 1), 'notes'));
     await step(COMMIT_HOLD_MS);
     // The database answers again, and the last commit of all is not one of those it shows.
-    const upTo = (last: number, next: number) => async () =>
-      Object.assign((txid: string) => Number(txid) <= last, {
-        from: BigInt(last + 1),
-        next: BigInt(next),
-      });
-    answerWith(upTo(kept, kept + 2));
+    const upTo = (last: number) => async () => {
+      const seen = (txid: string): boolean => Number(txid) <= last;
+      return Object.assign(seen, { over: seen });
+    };
+    answerWith(upTo(kept));
     await step(10_000);
     expect(late[0]).toContain('orders');
     late.length = 0;
     await step(10_000);
     expect(late).toEqual([]);
-    answerWith(upTo(kept + 1, kept + 2));
+    answerWith(upTo(kept + 1));
     await step(1_000);
     expect(late).toEqual([['notes']]);
+    expect(armed()).toBe(0);
+  });
+
+  // `xmax` is one past the newest transaction that is OVER: one that runs still may be numbered above it.
+  test('the last of them is waited for though the first answer had not come to its number', async () => {
+    const epoch = 2 ** 32;
+    const { door, step, answerWith, late, armed } = world({ read: () => true });
+    answerWith(() => new Promise<never>(() => undefined));
+    for (let txid = 1; txid <= 10_000; txid += 1) void door.arrive(change(String(txid)));
+    // Committed in another order than begun, and the count began again between them.
+    void door.arrive(change('20001', 'notes'));
+    void door.arrive(change(String(epoch - 5), 'orders'));
+    await step(COMMIT_HOLD_MS);
+    const at = (snapshot: string) => {
+      setDbClient(recordingClient().on('pg_current_snapshot', { rows: [{ snapshot }] }));
+      return commitReader();
+    };
+    const [open, before] = [String(epoch + 20_001), String(epoch + 20_000)];
+    answerWith(at(`${before}:${before}:`));
+    await step(10_000);
+    expect(late.flat()).toContain('notes');
+    late.length = 0;
+    // Everything before it is over, and it alone is not: the oldest that runs is itself.
+    answerWith(at(`${open}:${open}:`));
+    await step(10_000);
+    expect(late).toEqual([]);
+    expect(armed()).toBeGreaterThan(0);
+    answerWith(at(`${String(epoch + 20_002)}:${String(epoch + 20_002)}:`));
+    await step(1_000);
+    expect(late).toEqual([['notes', 'orders']]);
     expect(armed()).toBe(0);
   });
 

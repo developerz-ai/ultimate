@@ -91,7 +91,9 @@ An error is about the row when it is a `TypeError`, `RangeError`, `SyntaxError` 
 
 **`or()` holds when one clause holds, whichever is written first** (`As of 2026-12`). A clause that throws
 does not stop the ones after it, so `or(ownRow, can('post:admin'))` shows an admin a row that `ownRow`
-throws on. When no clause allows, the first error thrown is raised: "could not say" is not a denial.
+throws on. When no clause allows, an error is raised: "could not say" is not a denial. It is the first that is not
+about the row (a missing service, a closed database), which fails the read; else the first, which leaves
+the row out.
 
 ### Many rows in one action — `decide(rows)`
 

@@ -1,5 +1,6 @@
-// Nothing a short run started outlives its place: every process it started carries the hold's path in
-// its environment (`HEAVY_HOLD_ENV`), so they are found by that and never by a name or a kept pid.
+// Nothing a short run started outlives its place. Two things find it: the process group its command
+// leads, and the hold's path in the environment (`HEAVY_HOLD_ENV`) of whatever left that group. Only
+// what did both, `env -i setsid …`, is out of reach.
 //
 // Run as a program it is the WATCHER of one run (`verify-orphans.ts` is the gate's, and says why a
 // process and not a signal handler): it reads a pipe the wrapper holds open, and one that closes means
@@ -8,7 +9,17 @@
 import { HEAVY_HOLD_ENV } from './heavy-env';
 import { procfsProcesses, psProcesses } from './process-listing';
 
-/** The processes that run inside `hold`. */
+/** To the whole process group `pid` leads. False once no process is left in it. */
+export function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(-pid, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The processes whose environment names `hold`. */
 export async function holdersOf(hold: string): Promise<readonly number[]> {
   const marker = `${HEAVY_HOLD_ENV}=${hold}`;
   const processes = (await procfsProcesses(marker)) ?? (await psProcesses());
@@ -28,11 +39,18 @@ export async function endHolders(hold: string): Promise<number> {
   return inside.length;
 }
 
-/** Starts the watcher of `hold`; `over` ends it, and `lifeMs` whatever becomes of `over`. */
-export function watchHold(hold: string, over: AbortSignal, lifeMs: number): void {
+/**
+ * Starts the watcher of `hold`; `over` ends it, and `lifeMs` whatever becomes of `over`. It is there
+ * before the command is, so it answers what tells it the group the command leads.
+ */
+export function watchHold(
+  hold: string,
+  over: AbortSignal,
+  lifeMs: number,
+): (group: number) => void {
   try {
     // The running binary, never the `bun` on PATH: `over` kills this child, not a script around it.
-    Bun.spawn([process.execPath, import.meta.path, hold], {
+    const watcher = Bun.spawn([process.execPath, import.meta.path, hold], {
       // Not the caller's directory: its `bunfig.toml` may preload what a project needs, not this.
       cwd: import.meta.dir,
       // Its own session, so what ends the wrapper's whole process group does not end it.
@@ -41,9 +59,15 @@ export function watchHold(hold: string, over: AbortSignal, lifeMs: number): void
       signal: over,
       timeout: lifeMs,
       killSignal: 'SIGKILL',
-    }).unref();
+    });
+    watcher.unref();
+    return (group) => {
+      watcher.stdin.write(String(group));
+      void watcher.stdin.flush();
+    };
   } catch {
     // No process to be had: the run goes unwatched, and its wrapper still keeps the limit.
+    return () => undefined;
   }
 }
 
@@ -55,8 +79,11 @@ const HOLD = /\/holds\/\d+-[0-9a-f-]{36}$/;
 
 if (import.meta.main) {
   const hold = process.argv[2] ?? '';
-  await Bun.stdin.text();
+  const group = Number(await Bun.stdin.text());
   if (HOLD.test(hold)) {
+    // Once: a signal reaches all of a group, and later the number may be another's. Never 0 or 1,
+    // which are this watcher's own group and every process there is.
+    if (Number.isSafeInteger(group) && group > 1) signalGroup(group, 'SIGKILL');
     for (const wait of SWEEPS_AT_MS) {
       await Bun.sleep(wait);
       await endHolders(hold);

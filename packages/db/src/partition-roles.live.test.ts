@@ -284,6 +284,96 @@ describe.skipIf(!hasPostgres)('live · postgres · the partition function and it
     await run(migrator, 'drop table events_far');
   });
 
+  /** `client` started while a transaction of the owner's holds what `held` did, which commits then. */
+  const waitingFor = async (
+    held: readonly string[],
+    client: () => Promise<unknown>,
+  ): Promise<unknown> => {
+    const holder = database.as(database.owner);
+    await run(holder, 'begin', ...held);
+    const running = client().catch((error: unknown) => error);
+    const waiting = async (): Promise<boolean> =>
+      (
+        await database.server.one<{ n: number }>(
+          raw(
+            `select count(*)::int as n from pg_locks l join pg_database d on d.oid = l.database where d.datname = '${database.name}' and not l.granted`,
+          ),
+        )
+      )?.n === 1;
+    const limit = performance.now() + 4000;
+    while (!(await waiting())) {
+      if (performance.now() > limit) return expect.unreachable('the run never waited');
+      await Bun.sleep(10); // real-clock: Postgres queues the lock, in another process
+    }
+    await run(holder, 'commit');
+    return running;
+  };
+
+  describe('a table that got its policy while a run waited to make its partitions', () => {
+    const states = (): Promise<unknown> =>
+      migrator.query(
+        raw(
+          `select distinct relrowsecurity and relforcerowsecurity as closed from pg_class where relname like 'metrics_p%' and relkind = 'r'`,
+        ),
+      );
+    /** What the tenant migration does, sweep included, over the partitions it can see. */
+    const guard = async (how: 'enable' | 'disable'): Promise<readonly string[]> =>
+      ['metrics', ...(await partitionsOf(migrator, 'metrics'))].map(
+        (name) =>
+          `alter table ${name} ${how} row level security, ${how === 'enable' ? 'force' : 'no force'} row level security`,
+      );
+    afterEach(async () => {
+      await run(migrator, ...(await guard('disable')));
+      await run(
+        migrator,
+        ...[-1, -2, -3].map((at) => `drop table if exists ${month(at, 'metrics')}`),
+      );
+    });
+
+    test('has the ones made after it closed too, a backfill`s and the due ones', async () => {
+      for (const isolation of ['read committed', 'repeatable read']) {
+        await run(migrator, `drop table ${month(2, 'metrics')}`);
+        const session = database.as(database.owner);
+        await run(session, `set default_transaction_isolation to '${isolation}'`);
+        const outcome = await waitingFor(await guard('enable'), () =>
+          maintainPartitions(session, securedMetrics, now, { from: back(3) }),
+        );
+        const past = [-3, -2, -1].map((at) => month(at, 'metrics'));
+        expect(outcome).toEqual({ created: [...past, month(2, 'metrics')], dropped: [] });
+        expect(await states()).toEqual([{ closed: true }]);
+        await run(
+          migrator,
+          ...(await guard('disable')),
+          ...past.map((name) => `drop table ${name}`),
+        );
+      }
+    });
+
+    test('and one made over a snapshot older than the lock is refused, whoever asks', async () => {
+      await run(migrator, `drop table ${month(0, 'metrics')}`);
+      for (const role of [database.owner, database.serving]) {
+        const session = database.as(role);
+        await run(session, 'begin isolation level repeatable read');
+        await refused(run(session, ask('metrics')), '25000');
+        await run(session, 'rollback');
+      }
+      await maintainPartitions(migrator, securedMetrics, now);
+    });
+
+    test('a table replaced meanwhile gets no partition by the rights over the old one', async () => {
+      await run(migrator, `drop table ${month(2)}`);
+      const swap = [
+        'alter table events rename to events_old',
+        'create table events (like events_old) partition by range (at)',
+      ];
+      const outcome = await waitingFor(swap, () => maintainPartitions(app, securedEvents, now));
+      expect(outcome).toMatchObject({ meta: { sqlState: '40001' } });
+      expect(await partitionsOf(migrator, 'events')).toEqual([]);
+      await run(migrator, 'drop table events', 'alter table events_old rename to events');
+      await maintainPartitions(migrator, securedEvents, now);
+    });
+  });
+
   describe('a table that took an expired partition`s name while the run waited', () => {
     /** One transaction that holds the partition, then puts a table of its own under the name. */
     const swapWhile = async (
@@ -292,25 +382,12 @@ describe.skipIf(!hasPostgres)('live · postgres · the partition function and it
       const name = month(-4);
       await maintainPartitions(migrator, securedEvents, now, { from: back(4) });
       await run(migrator, ...[-1, -2, -3].map((offset) => `drop table ${month(offset)}`));
-      const swapper = database.as(database.owner);
-      await run(swapper, 'begin', `drop table ${name}`, `create table ${name} (kept text)`);
-      await run(swapper, `insert into ${name} values ('mine')`);
-      const running = client().catch((error: unknown) => error);
-      const waiting = async (): Promise<boolean> =>
-        (
-          await database.server.one<{ n: number }>(
-            raw(
-              `select count(*)::int as n from pg_locks l join pg_database d on d.oid = l.database where d.datname = '${database.name}' and not l.granted`,
-            ),
-          )
-        )?.n === 1;
-      const limit = performance.now() + 4000;
-      while (!(await waiting())) {
-        if (performance.now() > limit) return expect.unreachable('the run never waited');
-        await Bun.sleep(10); // real-clock: Postgres queues the lock, in another process
-      }
-      await run(swapper, 'commit');
-      return { outcome: await running, name };
+      const swap = [
+        `drop table ${name}`,
+        `create table ${name} (kept text)`,
+        `insert into ${name} values ('mine')`,
+      ];
+      return { outcome: await waitingFor(swap, client), name };
     };
     const kept = (name: string): Promise<unknown> =>
       migrator.query(

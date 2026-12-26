@@ -69,21 +69,18 @@ describe('followed', () => {
   });
 });
 
-test('a reset is told once it is over, with whether it was cancelled in the end', async () => {
-  const heard: unknown[] = [];
-  const listener = resetListener(() => {
-    heard.push('reset');
-    return (cancelled) => heard.push(cancelled);
-  });
-  const event = { defaultPrevented: false };
-  listener(event as Event);
-  expect(heard).toEqual(['reset']);
+test('a reset is acted on once it is over, and not at all when any listener cancelled it', async () => {
+  const over: string[] = [];
+  const hear = (name: string, event: { defaultPrevented: boolean }): void =>
+    resetListener(() => () => over.push(name))(event as Event);
+  const late = { defaultPrevented: false };
+  hear('not cancelled', { defaultPrevented: false });
+  hear('cancelled before', { defaultPrevented: true });
+  hear('cancelled after', late);
+  late.defaultPrevented = true;
+  expect(over).toEqual([]);
   await new Promise((done) => setTimeout(done, 0));
-  listener({ defaultPrevented: true } as Event);
-  listener(event as Event);
-  event.defaultPrevented = true;
-  await new Promise((done) => setTimeout(done, 0));
-  expect(heard).toEqual(['reset', false, 'reset', true]);
+  expect(over).toEqual(['not cancelled']);
 });
 
 describe('heldPick', () => {
@@ -92,7 +89,12 @@ describe('heldPick', () => {
     return { form, control: () => ({ form }) as unknown as HTMLSelectElement };
   };
 
-  test('the reader’s pick stands until the prop changes, and a form reset gives the first back', () => {
+  const over = async (): Promise<void> => {
+    await new Promise((done) => setTimeout(done, 0));
+    solid.flush();
+  };
+
+  test('the reader’s pick stands until the prop changes, and a form reset gives the first back', async () => {
     const [value, setValue] = solid.createSignal<string | undefined>('a');
     const { form, control } = inForm();
     const { made: held, dispose } = body(() => heldPick(value, control));
@@ -103,7 +105,7 @@ describe('heldPick', () => {
     solid.flush();
     expect(held.now()).toBe('c');
     form.dispatch('reset', {});
-    solid.flush();
+    await over();
     expect(held.now()).toBe('a');
     // Controlled, then not: nothing is picked, as in a control that never had a value.
     setValue(undefined);
@@ -125,11 +127,6 @@ describe('heldPick', () => {
     if (at === 'after') cancel();
     solid.flush();
   };
-  const over = async (): Promise<void> => {
-    await new Promise((done) => setTimeout(done, 0));
-    solid.flush();
-  };
-
   test.each(['before', 'after'] as const)(
     'a reset cancelled %s it is heard here takes no pick',
     async (at) => {
@@ -144,6 +141,21 @@ describe('heldPick', () => {
     },
   );
 
+  test('two resets in one turn: the one that was not cancelled counts, first or last', async () => {
+    for (const cancelled of ['first', 'last'] as const) {
+      const { form, control } = inForm();
+      const { made: held, dispose } = body(() => heldPick(() => 'a', control));
+      held.pick('b');
+      solid.flush();
+      if (cancelled === 'first') cancelledBy('after', form);
+      form.dispatch('reset', { defaultPrevented: false });
+      if (cancelled === 'last') cancelledBy('after', form);
+      await over();
+      expect([cancelled, held.now()]).toEqual([cancelled, 'a']);
+      dispose();
+    }
+  });
+
   test('a value given by whoever cancelled the reset, or right after one, stands', async () => {
     const [value, setValue] = solid.createSignal<string | undefined>('a');
     const { form, control } = inForm();
@@ -156,8 +168,13 @@ describe('heldPick', () => {
     form.dispatch('reset', {});
     setValue('d');
     solid.flush();
-    await over();
-    expect(held.now()).toBe('d');
+    // Given twice: the first value between the two is what the browser had put over it.
+    const seen: unknown[] = [];
+    for (let turn = 0; turn < 2; turn += 1) {
+      await over();
+      seen.push(held.now());
+    }
+    expect(seen).toEqual(['a', 'd']);
     dispose();
   });
 

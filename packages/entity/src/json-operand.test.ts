@@ -14,6 +14,9 @@ import { clearRegistry } from './registry';
 
 const PGLITE_BOOT_MS = 30_000;
 
+/** Eight characters, and the JSON text of the one no `text` holds. */
+const NUL_TEXT = '"\\u0000"';
+
 const client = pgliteClient();
 
 beforeAll(async () => {
@@ -137,6 +140,21 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     }
   });
 
+  test('a delete by JSON text of a NUL is refused, and the row holding that very text stays', async () => {
+    const row = { id: idOf(90), label: 'escape', data: NUL_TEXT, note: null };
+    await db.docs.insert(row);
+    try {
+      const refusal = await db.docs
+        .andWhere('data', 'eq', NUL_TEXT)
+        .deleteAll()
+        .catch((error: unknown) => (error as EntityError).code);
+      expect(refusal).toBe('X_INVARIANT_VIOLATED');
+      expect(await db.docs.where({ label: 'escape' }).count()).toBe(1);
+    } finally {
+      await db.docs.where({ label: 'escape' }).deleteAll();
+    }
+  });
+
   const cycle: Record<string, unknown> = {};
   cycle['self'] = cycle;
   test.each([
@@ -152,11 +170,23 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     ['a hole', Object.assign([], { length: 1 })],
     ['a date that is none', { at: new Date(Number.NaN) }],
     ['a Map', new Map([['a', 1]])],
+    ['a boxed NaN', { a: Object(Number.NaN) }],
+    ['a boxed NUL', [Object('\u0000')]],
+    ['a RegExp', { a: /x/ }],
+    ['a Promise', { a: Promise.resolve(1) }],
     ['a Set inside', { a: new Set([1]) }],
     ['a cycle', cycle],
     ['a NUL', 'a\u0000b'],
     ['a NUL in a key', { 'a\u0000': 1 }],
     ['half an emoji', ['\ud83d']],
+    // JSON text, of a value no `jsonb` holds. Read as the characters it is written with instead, a
+    // delete reached the row that holds those.
+    ['JSON text of a NUL', NUL_TEXT],
+    ['JSON text of a NUL inside', `{"a":${NUL_TEXT}}`],
+    ['JSON text of half an emoji', '"\\ud83d"'],
+    // One past what `numeric` holds, on either side of the point: `22003` there, no row in memory.
+    ['JSON text of a number too long before its point', '1e131072'],
+    ['JSON text of one too long after it', '[1e-16384]'],
   ])('%s is refused: no jsonb value holds it', async (_case, value) => {
     for (const op of ['eq', 'neq', 'in'] as const) {
       const refusal = (await labels('data', op, op === 'in' ? [value] : value).catch(

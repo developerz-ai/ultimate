@@ -17,7 +17,7 @@ import {
   stoppedFacts,
   stoppedFix,
 } from './verify-stalled-progress';
-import { redactedArgv, redactedOutput, redactedText } from './verify-stalled-redact';
+import { redactedArgv } from './verify-stalled-redact';
 import type { VerifyStepName } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
 import { STEP_TIMEOUT_FIELD } from './verify-step-deadline';
@@ -65,7 +65,10 @@ export type StepTimeoutMeta = {
   readonly finished: StepProgress;
 } & StoppedFacts;
 
-/** A run the stop ended, with the stream bun reports on told apart from the tests' own stdout. */
+/**
+ * A run the stop ended, with the stream bun reports on told apart from the tests' own stdout. Both
+ * texts are cut of credentials: `stopStep` makes these, and nothing here reads the guard's own.
+ */
 export type StoppedRun = InFlightRun & { readonly reported?: string };
 
 export interface StoppedExpiry extends StepExpiry {
@@ -155,18 +158,14 @@ export const stoppedOutput = (run: InFlightRun): string => {
 /**
  * The step's output: the tail of what its red runs printed before the deadline, then the tail of
  * what the stopped runs printed — one budget, of which the red ones keep at least half whenever
- * both printed, so a chatty stopped run cannot push an earlier failure's assertion out. Credentials
- * are cut first, out of all that was printed: a clip that went through one would leave a half that no
- * rule knows, however far before the shown tail the credential began.
+ * both printed, so a chatty stopped run cannot push an earlier failure's assertion out.
  */
 export function stalledOutput(expiry: StepExpiry): string | undefined {
-  const settled = redactedText(expiry.failed?.output ?? '');
-  const stopped = redactedOutput(
-    expiry.inFlight
-      .map(stoppedOutput)
-      .filter((text) => text !== '')
-      .join('\n'),
-  );
+  const settled = expiry.failed?.output ?? '';
+  const stopped = expiry.inFlight
+    .map(stoppedOutput)
+    .filter((text) => text !== '')
+    .join('\n');
   if (settled === '' && stopped === '') return undefined;
   if (stopped === '') return clipTail(settled, OUTPUT_TAIL_CHARS);
   if (settled === '') return clipTail(stopped, OUTPUT_TAIL_CHARS);
@@ -246,8 +245,7 @@ export const stepTimeoutFinding = (
     ...(deadline.pace === undefined ? {} : { pace: deadline.pace }),
     ...(deadline.capped === undefined ? {} : { capped: deadline.capped }),
     ...(deadline.within === undefined ? {} : { within: deadline.within }),
-    // A child's argv, cut of credentials before a published finding repeats it.
-    killed: expiry.killed.map((one) => ({ pid: one.pid, command: redactedText(one.command) })),
+    killed: expiry.killed.map(({ pid, command: line }) => ({ pid, command: line })),
     // A parallel run's files are confirmed worker stops; a serial run's header is only a lead.
     inFlight: runs.map((run) =>
       outgrew || run.command.includes(PARALLEL)

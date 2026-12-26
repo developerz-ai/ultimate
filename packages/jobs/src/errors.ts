@@ -1,7 +1,7 @@
 // The error classes @ultimat3/jobs throws. Every one names the command or code change that fixes
 // it — a job failure an agent cannot act on is a job failure that gets retried forever. The codes,
 // their titles and their registration are `./error-codes`, imported here for that side effect.
-import { renderFixShellArg, UltimateError } from '@ultimat3/core';
+import { ambientClock, renderFixShellArg, UltimateError } from '@ultimat3/core';
 import './error-codes';
 
 // No `docs:` on any class below, here or in `backfill-errors.ts`. `UltimateError` fills it from
@@ -167,8 +167,12 @@ export class JobAbortedError extends UltimateError {
  * drained attempt from a timed-out or lease-lost one — the drained one is handed back uncounted.
  */
 export class JobDrainedError extends UltimateError {
-  /** How long after this the worker hands the row back, whatever the run is doing. */
-  readonly handBackInMs: number;
+  /**
+   * On the ambient clock's monotonic time, half of what is left until the worker hands the row back: a
+   * verdict of the run's that is sent by then is there first. An instant and no length, since whatever
+   * the run still waits for shares it.
+   */
+  readonly verdictBy: number;
 
   constructor(input: { workerId: string; signal: string; handBackInMs?: number }) {
     super({
@@ -176,7 +180,7 @@ export class JobDrainedError extends UltimateError {
       cause: `worker "${input.workerId}" is draining (${input.signal}) — this attempt is cut short and the job handed back to the queue with the attempt uncounted`,
       fix: 'fetch(url, { signal: ctx.signal })   // nothing on the job: another worker claims it — to unwind inside the drain budget instead of being killed at it, pass ctx.signal to every outbound call and call throwIfAborted(ctx) between steps',
     });
-    this.handBackInMs = input.handBackInMs ?? 0;
+    this.verdictBy = ambientClock().monotonic() + (input.handBackInMs ?? 0) / 2;
   }
 }
 

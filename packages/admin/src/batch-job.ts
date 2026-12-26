@@ -201,7 +201,7 @@ export const batchEnqueue =
   async (chunk) => {
     const { actor } = chunk.ctx;
     const names = factNames(actor);
-    if (names.length > 0 && chunk.index === 0) refuseFactReads(chunk, names);
+    if (chunk.index === 0) refuseFactReads(chunk, names);
     const queued = await adminBatchJob().enqueue({
       basePath,
       entity: chunk.resource.name,

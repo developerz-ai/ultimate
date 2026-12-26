@@ -200,6 +200,18 @@ describe('a scope over a window its limit cut', () => {
     expect(String(cut()[0]?.['fix'])).toContain('.where({ ownerId })');
   });
 
+  test('is not said of one that was cut before, and holds all there is by now', async () => {
+    const page = await screen(
+      by(() => true, mine),
+      [owned('a', 1, 'alice'), owned('b', 2, 'alice')],
+      { limit: 2 },
+    );
+    expect(page.shown()).toEqual(['a', 'b']);
+    await page.write(owned('a', 1, 'bob'), [owned('a', 1, 'bob')]);
+    expect(page.shown()).toEqual(await page.http());
+    expect(cut()).toEqual([]);
+  });
+
   test('is not said of a window that holds all there is: then both show the same rows', async () => {
     const page = await screen(
       by(() => true, mine),

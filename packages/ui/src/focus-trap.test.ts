@@ -34,18 +34,20 @@ describe('focusTrap, past what cannot take the focus', () => {
     const inside = new FakeElement('button');
     const over = new FakeElement('dialog').append(inside);
     const dom = installFakeDom(new FakeElement('div').append(around, over));
-    let shown: FakeElement[] = [around];
-    Object.assign(dom.document, { querySelectorAll: () => shown });
+    // Both open from the start: which one is on top is read from where the key is pressed.
+    Object.assign(dom.document, { querySelectorAll: () => [around, over] });
+    const tabFrom = (target: FakeElement): boolean => {
+      target.focus();
+      const tab = Object.assign(keydown('Tab'), { target });
+      dom.document.dispatch('keydown', tab);
+      return tab.defaultPrevented;
+    };
     try {
       focusTrap(root as unknown as HTMLElement).activate();
-      inside.focus();
-      shown = [around, over];
-      const kept = keydown('Tab');
-      dom.document.dispatch('keydown', kept);
-      expect([kept.defaultPrevented, dom.document.activeElement]).toEqual([false, inside]);
-      shown = [around];
-      dom.document.dispatch('keydown', keydown('Tab'));
-      expect(dom.document.activeElement).toBe(first);
+      expect(tabFrom(inside)).toBe(false);
+      expect(dom.document.activeElement === inside).toBe(true);
+      expect(tabFrom(first)).toBe(true);
+      expect(dom.document.activeElement === first).toBe(true);
     } finally {
       dom.restore();
     }

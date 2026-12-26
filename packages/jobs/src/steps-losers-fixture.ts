@@ -13,6 +13,7 @@ import {
   gate,
   HOUR,
   inFlightRig,
+  LEASE_MS,
   MINUTE,
   onRecord,
 } from './steps-in-flight-rig-fixture';
@@ -288,4 +289,52 @@ export function stepsThatLose(label: string, harness: EndingsHarness): void {
       expect(run.effects).toEqual(['good', 'good']);
     });
   }
+
+  // With no `timeout` on the job nothing else ended that wait: the run kept its slot for good.
+  // Two failures wait for it together, not one behind the other.
+  test(`${label}: failures wait one lease for a record that never comes, and are then what the body hears`, async () => {
+    const landed = gate();
+    const fail = gate();
+    const run = await flow(async ({ step }) => {
+      const fails = (name: string) =>
+        step.run(name, async () => {
+          await fail.opened;
+          throw new CarrierDown();
+        });
+      const both = Promise.allSettled([fails('bad'), fails('worse')]);
+      await Promise.all([
+        step.run('lost', () => 0),
+        step.run('good', () => time.flush(2)),
+        both.then(([one]) => (one.status === 'rejected' ? Promise.reject(one.reason) : undefined)),
+      ]);
+    });
+    const { steps } = run.driver;
+    const { put } = steps;
+    steps.put = async (record, fence) => {
+      if (record.name === 'lost') return never();
+      await put.call(steps, record, fence);
+      if (record.name === 'good') landed.open();
+    };
+    const first = await run.attempt();
+    let over = false;
+    const ends = first.bodyOver.then(() => {
+      over = true;
+    });
+    await landed.opened;
+    await run.idle(first.watched);
+    fail.open();
+    // Each waits from the instant its own failure is recorded: time moved before that would not count.
+    for (const step of ['bad', 'worse'])
+      await until(async () => (await run.step(step)) === 'failed:1');
+    await run.idle(first.watched);
+    await run.pass(LEASE_MS - 1_000, 1_000);
+    expect(over).toBe(false);
+    await run.settlesWithin(ends, 5_000);
+    // That lease was the attempt's too: the step that is still running gets no second one.
+    const execution = await run.endsWithin(first, 1_000);
+    expect([execution.outcome, execution.error?.includes('carrier down')]).toEqual([
+      'retried',
+      true,
+    ]);
+  });
 }

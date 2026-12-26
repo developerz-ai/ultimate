@@ -14,10 +14,8 @@
 
 // why: Bun.file answers for files alone, and a path may name a directory.
 import { existsSync } from 'node:fs';
-// why: Bun ships no path primitive, and `packages/./cli` is `packages/cli`.
-import { posix } from 'node:path';
-import { renderFixShellArg } from '../packages/core/src/error-render';
-import { trimTrailingSlashes } from '../packages/core/src/trailing-slashes';
+// why: Bun ships no path primitive; `/tmp/foo` is no `tmp/foo` of this checkout.
+import { isAbsolute } from 'node:path';
 import { parseScriptArgs } from './lib/args';
 import { changedSinceBase } from './lib/changed-files';
 import { unreleasedCheck } from './lib/changelog-unreleased-git';
@@ -27,6 +25,7 @@ import { renderFinding, report } from './lib/log';
 import { insideRoot, toPosix } from './lib/posix-path';
 import { repoRoot, run } from './lib/run';
 import { ScriptError } from './lib/script-error';
+import { INERT } from './lib/script-usage';
 import { stopTreeOnSignal } from './lib/stop-tree';
 import { judgeParts } from './preflight-parts';
 import type { RerunTargets } from './preflight-plan';
@@ -75,11 +74,13 @@ const refused = (base: string | undefined, finding: Finding): Preflight => ({
 
 /**
  * A path as the diff spells it: `./packages/cli/`, `packages/./cli` and `/repo/packages/cli` are
- * `packages/cli`, and the root itself, `.` or in full, is `''`. One outside the root keeps its `..`.
+ * `packages/cli`, and the root itself, `.` or in full, is `''`. None for a place outside the root,
+ * and for a `..`: behind a symlink that is another folder than its spelling says.
  */
-const asChanged = (root: string, path: string): string => {
-  const plain = posix.normalize(`${toPosix(path)}/`);
-  return trimTrailingSlashes((insideRoot(root, plain) ?? plain).replace(/^\.\/$/, ''));
+const asChanged = (root: string, path: string): string | undefined => {
+  const inside = isAbsolute(path) ? insideRoot(root, `${path}/`) : toPosix(path);
+  const names = inside?.split('/').filter((name) => name !== '' && name !== '.') ?? ['..'];
+  return names.includes('..') ? undefined : names.join('/');
 };
 
 const under = (path: string, prefix: string): boolean =>
@@ -100,15 +101,21 @@ export async function preflight(
   const uninstalled = toolchainFinding(missing);
   if (uninstalled !== undefined) return refused(undefined, uninstalled);
   const whole = await changedSinceBase(root);
-  const named = scope.map((path) => asChanged(root, path));
-  const unchanged = named.filter((prefix) => !whole.changed.some((path) => under(path, prefix)));
-  const nowhere = unchanged.filter(
-    (path) => path.split('/')[0] === '..' || !existsSync(`${root}/${path}`),
-  );
+  const changedUnder = (prefix: string): boolean =>
+    whole.changed.some((path) => under(path, prefix));
+  const named: string[] = [];
+  const nowhere: string[] = [];
+  for (const typed of scope) {
+    const path = asChanged(root, typed);
+    if (path !== undefined && (changedUnder(path) || existsSync(`${root}/${path}`)))
+      named.push(path);
+    else nowhere.push(typed);
+  }
+  const unchanged = named.filter((prefix) => !changedUnder(prefix));
   if (whole.base !== undefined && nowhere.length > 0) {
     return refused(whole.base, {
       code: 'X_CLI_BAD_FLAG',
-      cause: `${nowhere.map((path) => renderFixShellArg(path, 'a path that is not one shell word')).join(', ')} names nothing in this checkout and nothing it deleted, so preflight would answer for a diff that is not there`,
+      cause: `${nowhere.map((path) => (INERT.test(path) ? path : 'a path that is not one shell word')).join(', ')} is no path of this checkout as git prints one, there or deleted, so preflight would answer for a diff that is not there`,
       fix: 'git status --short   # name paths as this prints them, then: bun run preflight <path>',
     });
   }

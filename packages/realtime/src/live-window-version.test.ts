@@ -291,6 +291,40 @@ describe('a page that comes back', () => {
     await there.deliver(change);
     expect(page.rows).toEqual(truth());
   });
+
+  test('to another node that is behind it, and is not taken back to what was there', async () => {
+    const [here, there] = [node(), node()];
+    const first = commit('update', 'a', { rank: 1 });
+    await Promise.all([here.deliver(first), there.deliver(first)]);
+    await new Page(there).open();
+    await new Page(here).open();
+    // Heard here, and on its way there: the window there still holds the row.
+    const change = commit('delete', 'b');
+    await here.deliver(change);
+    const back = await awayFrom(here);
+    const reads = made;
+    const page = await back(there);
+    expect(page.rows).toEqual(truth());
+    expect(made).toBe(reads + 1);
+    await there.deliver(change);
+    expect(page.rows).toEqual(truth());
+    // It has heard the change by now, so whoever comes next costs one read at most, however many come.
+    const more = [await awayFrom(here), await awayFrom(here), await awayFrom(here)];
+    const settled = made;
+    for (const come of more) expect((await come(there)).rows).toEqual(truth());
+    expect(made).toBeLessThanOrEqual(settled + 1);
+  });
+
+  test('to another node from one that had heard of no change yet: its cursor says nothing of when', async () => {
+    const [here, there] = [node(), node()];
+    await there.deliver(commit('update', 'a', { rank: 1 }));
+    await new Page(there).open();
+    const change = commit('delete', 'b');
+    const page = await (await awayFrom(here))(there);
+    expect(page.rows).toEqual(truth());
+    await there.deliver(change);
+    expect(page.rows).toEqual(truth());
+  });
 });
 
 test('an actor who becomes another while its rows are judged is never sent the first one’s', async () => {

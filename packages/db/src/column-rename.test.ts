@@ -298,8 +298,30 @@ describe('unit · the rename x db gen writes', () => {
       ['kind <> \'date\' and "my date" = date', 'kind <> \'date\' and "my date" = day'],
       ['at::date = date and updated > date(at)', 'at::date = day and updated > date(at)'],
       ["note <> 'it''s a date", "note <> 'it''s a date"],
+      ['date = "date"(date) and at < date (now())', 'day = "date"(day) and at < date (now())'],
+      [
+        'at::"date" = "date" and cast(at as date) = "x"."date"',
+        'at::"date" = "day" and cast(at as date) = "x"."day"',
+      ],
+      ['note collate "date" < "date"."date"', 'note collate "date" < "date"."day"'],
     ] as const;
     for (const [before, after] of cases) expect(respelled(before, 'date', 'day')).toBe(after);
+  });
+
+  test('a CHECK that calls another function now is written, though the columns are named like both', () => {
+    const cased = (column: string): EntityDescriptionLike =>
+      tableOf('posts', [
+        textColumn('title', { check: `title = "${column}"(title)` }),
+        textColumn(column),
+      ]);
+    const { up } = gen({
+      before: [cased('lower')],
+      after: [cased('upper')],
+      name: 'rename lower to upper',
+      rollingUnsafe: true,
+    });
+    expect(up).toContain('rename column "lower" to "upper"');
+    expect(up).toContain('check (title = "upper"(title))');
   });
 
   test('what else moved in the entity is the ordinary diff, on the new name', () => {

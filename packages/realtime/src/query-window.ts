@@ -278,9 +278,10 @@ export async function fillWindow(
         const landing = applyRead(entry, pending, result);
         // A forced read outranks a first one: what it replaced was known to be wrong.
         landed = forced || landed === 'forced' ? 'forced' : first ? 'first' : landed;
-        // Forced with nothing moved, the pages marked with it are still owed the window.
+        // Forced with nothing moved, the pages marked with it are still owed the window. What moved is
+        // told with nobody here too: it is retained for a page that is away.
         const owed = forced || landing.moved.length > 0;
-        if (owed && entry.subscribers.size > 0) await tell?.(landing);
+        if (owed && (!first || entry.subscribers.size > 0)) await tell?.(landing);
       } else if (isNewestRead(entry, pending)) {
         // Discarded: the window is already past this answer. Settled all the same, or `applied`
         // reads as a read still out and no repair ever trusts this window again.

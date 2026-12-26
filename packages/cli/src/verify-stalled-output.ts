@@ -1,11 +1,11 @@
 // Everything a stopped step printed, kept in a file under `.x/`: the finding shows the last 4,000
-// characters, and the verdicts above them were printed too. Credentials are cut as in the shown tail,
-// one file has a bounded size, and only the newest few stay.
+// characters, and the verdicts above them were printed too. One file has a bounded size, and only the
+// newest few stay.
 
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { evictCacheFiles, renderThrowable } from '@ultimat3/core';
-import { redactedArgv, redactedOutput } from './verify-stalled-redact';
+import { redactedArgv, redactedText } from './verify-stalled-redact';
 
 /** Under the step's root, in the state directory every app and this repository ignore in git. */
 export const STOPPED_OUTPUT_DIR = '.x/verify-stopped';
@@ -42,27 +42,35 @@ export function clipMiddle(text: string, chars: number): string {
   return `${head}[… ${String(left)} characters left out: this file holds the first and the last of ${String(text.length)} …]\n${tail}`;
 }
 
-/**
- * Writes it, and removes the oldest of the others. `undefined` when no child printed anything. A disk
- * that refuses is said in the finding and does not change the verdict: the step is red already.
- */
-export async function keepStoppedOutput(input: {
+interface Kept {
   readonly root: string;
   readonly step: string;
   /** The run's id: two gates in one checkout write two files. */
   readonly runId: string;
   readonly runs: readonly PrintedRun[];
-}): Promise<KeptOutput | undefined> {
+}
+
+/** For a caller with raw output of its own (the coverage gate): cut of credentials, then written. */
+export const keepStoppedOutput = (input: Kept): Promise<KeptOutput | undefined> =>
+  writeStoppedOutput({
+    ...input,
+    runs: input.runs.map((run) => ({ ...run, text: redactedText(run.text) })),
+  });
+
+/**
+ * Writes it, and removes the oldest of the others. Each `text` is cut of credentials already.
+ * `undefined` when no child printed anything. A disk that refuses is said in the finding and does not
+ * change the verdict: the step is red already.
+ */
+export async function writeStoppedOutput(input: Kept): Promise<KeptOutput | undefined> {
   if (input.runs.every((run) => run.text.trim() === '')) return undefined;
   const text = input.runs
     .map((run) => `$ ${redactedArgv(run.command)}   # ${run.ended}\n${run.text.trimEnd()}\n`)
     .join('\n');
-  // Before the middle goes: a credential of many lines cut in two leaves halves that no rule knows.
-  const cut = redactedOutput(text);
   const name = `${input.step}-${input.runId}.log`;
   const dir = join(input.root, STOPPED_OUTPUT_DIR);
   try {
-    await Bun.write(join(dir, name), clipMiddle(cut, STOPPED_OUTPUT_CHARS));
+    await Bun.write(join(dir, name), clipMiddle(text, STOPPED_OUTPUT_CHARS));
   } catch (error) {
     return { notKept: renderThrowable(error) };
   }
@@ -73,5 +81,5 @@ export async function keepStoppedOutput(input: {
     matches: (one) => NAME.test(one),
   });
   const path = `${STOPPED_OUTPUT_DIR}/${name}`;
-  return cut.length > STOPPED_OUTPUT_CHARS ? { path, clipped: true } : { path };
+  return text.length > STOPPED_OUTPUT_CHARS ? { path, clipped: true } : { path };
 }

@@ -15,7 +15,6 @@ import {
   STOPPED_OUTPUT_DIR,
   STOPPED_OUTPUT_KEPT,
 } from './verify-stalled-output';
-import { redactedOutput } from './verify-stalled-redact';
 
 let root = '';
 beforeAll(async () => {
@@ -125,13 +124,5 @@ describe('the size', () => {
     const file = await read(`${STOPPED_OUTPUT_DIR}/job-0a1b2c3d.log`);
     expect(file.length).toBeWithin(STOPPED_OUTPUT_CHARS / 2, STOPPED_OUTPUT_CHARS + 200);
     expect(file).toEndWith('line 999\n');
-  });
-
-  test('a word of data is left out by its length: the credential rules never read it', () => {
-    // 100,000 characters of `a.` took the rules 30 s.
-    const text = `before ${'a.'.repeat(50_000)} after`;
-    expect(redactedOutput(text, {})).toBe('before [100000 characters left out] after');
-    const secret = 's'.repeat(5_000);
-    expect(redactedOutput(`${secret}x`, { API_TOKEN: secret })).toBe('[redacted]x');
   });
 });

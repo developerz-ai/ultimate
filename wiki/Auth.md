@@ -165,9 +165,14 @@ Neither shape writes a sign-up page, so somebody has to be there before anybody 
 the run ends by printing what is still missing, in order, with the address and the password to type:
 
 ```sh
+x db migrate        # nothing to do where every migration is applied
 x db seed sign-in   # member@example.com / for development only
 x dev               # http://localhost:3000/auth/sign-in
 ```
+
+An app with no migration file yet runs `x db gen initial` first, and the run says so. The seed skips an
+address that has an account, which then keeps the password it has: `1 inserted` in its answer means the
+one above is the one to type.
 
 **In production** that seed is refused: it is a `dev` seed, and its password is in your repository. The
 first person there is a `reference` seed of your own, which reads both from the environment. Declare the

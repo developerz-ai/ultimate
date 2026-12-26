@@ -284,7 +284,7 @@ if (import.meta.main) {
       new ScriptError({
         code: 'X_CLI_BAD_FLAG',
         cause: `advisory-floors reads --write and --json only, and was given --${unknown.join(', --')}`,
-        fix: 'bun run scripts/advisory-floors.ts --write --json',
+        fix: 'bun run scripts/advisory-floors.ts --json   # then --write',
       }),
   });
   const root = repoRoot();

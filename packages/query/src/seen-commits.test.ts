@@ -32,11 +32,19 @@ describe('which commits a read begun now would hold', () => {
     expect(seenIn('')('740')).toBe(true);
   });
 
-  test('and it says from which on none had begun, and before which all are over', () => {
-    const { from, next } = seenIn('740:750:740,748');
-    expect([from, next]).toEqual([740n, 750n]);
-    // One nobody can read is behind no other and ahead of none.
-    expect([seenIn('').from, seenIn('').next]).toEqual([undefined, undefined]);
+  test('and it says whether all are over up to one, however the stream counts it', () => {
+    const { over } = seenIn('740:750:740,748');
+    expect(['739', '740', '741', '751'].map((txid) => over?.(txid))).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+    const epoch = 2n ** 32n;
+    const later = seenIn(`${String(epoch + 5n)}:${String(epoch + 5n)}:`);
+    expect(['4294967290', '4', '5'].map((txid) => later.over?.(txid))).toEqual([true, true, false]);
+    // Nobody can say so of a snapshot that cannot be read.
+    expect(seenIn('').over).toBeUndefined();
   });
 
   test('is asked of the database this process reads, and of none where there is none', async () => {

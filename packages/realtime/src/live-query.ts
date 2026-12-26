@@ -36,7 +36,7 @@ import { type Subscriber, SubscriberGate } from './subscriber-gate';
 import { SubscriptionBook, subscriptionKey } from './subscription-book';
 import type { Frame } from './sync-protocol';
 import { timeoutScheduler } from './thundering-herd';
-import { isPlaceHere, type Standing, standing, stateOf } from './window-version';
+import { isPlaceHere, reaches, type Standing, standing, stateOf } from './window-version';
 
 export {
   DEFAULT_MAX_ENTRIES,
@@ -281,8 +281,8 @@ export class LiveQueryRegistry {
         ? args.cursor
         : undefined;
     if (back !== undefined && isPlaceHere(entry, back.lsn)) {
-      // Taken before the retained patches are: what moves after it is in neither, and is seen below.
-      let { version } = stateOf(entry);
+      // Of what is retained, and taken before that is: what moved the window since is seen below.
+      let { retained: version } = stateOf(entry);
       const resumed = await resumeOnto(
         {
           source: this.#options.source,
@@ -308,9 +308,9 @@ export class LiveQueryRegistry {
       return this.#seat(entry, args, resumed, version);
     }
 
-    // A page of another node's, on a window this one keeps level: what it missed cannot be told from
-    // its cursor, and the rows are here, so it is sent them and no read is made or charged.
-    const kept = back !== undefined && entry.applied > 0;
+    // A page of another node's: what it missed cannot be told from its cursor, so it is sent the rows
+    // held here, and no read is made or charged. Not rows from before those it has: then it is read.
+    const kept = back !== undefined && reaches(entry, back.lsn);
     if (!kept) await pay();
     const from = kept ? standing(entry) : await this.#fill(entry);
     const { rows } = await this.#judged(entry, who, from);

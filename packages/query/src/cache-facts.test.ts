@@ -113,6 +113,16 @@ describe('a fact no key can name', () => {
     expect(readAuthority(one, 'actor')).not.toBe(readAuthority(unnamed('t1'), 'actor'));
     expect(readAuthority(one, 'global')).toBe('*');
   });
+
+  // No name to list, so an actor with nothing else passed for one with no facts at all.
+  test('is also one under a symbol, whose read nobody else of that id is handed', () => {
+    const TIER = Symbol('tier');
+    const tiered = (tier: string) => actorWith({ [TIER]: tier } as Facts);
+    const pro = tiered('pro');
+    expect(readAuthority(pro, 'actor')).toBe(readAuthority(pro, 'actor'));
+    expect(readAuthority(pro, 'actor')).not.toBe(readAuthority(tiered('free'), 'actor'));
+    expect(readAuthority(pro, 'actor')).not.toBe(readAuthority(actorWith({}), 'actor'));
+  });
 });
 
 describe('the request memo of a read with no cache:', () => {

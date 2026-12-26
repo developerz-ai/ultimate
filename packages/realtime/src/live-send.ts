@@ -11,7 +11,7 @@ import { encodePatchFrame, samePatches } from './live-patch-encode';
 import type { QueryEntry } from './query-window';
 import { type Subscriber, type WindowIndex, windowIndex } from './subscriber-gate';
 import { encode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
-import { floorHere, placeOf } from './window-version';
+import { floorHere, placeOf, retainedTo } from './window-version';
 import { FRAME_LIMITS } from './wire-version';
 
 /** What moved in a window that already holds it, and who made it. */
@@ -49,6 +49,7 @@ export async function sendMoved(
   }
   if (retained) {
     for (const patch of patches) deps.source.append(entry.qid, retain(patch, writes([patch])[0]));
+    retainedTo(entry);
   }
 
   const lsn = placeOf(entry);

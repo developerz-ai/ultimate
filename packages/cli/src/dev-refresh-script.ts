@@ -29,15 +29,18 @@ export const refreshTag = (generation: string): string =>
  * The script. What each part is for:
  * - `changed` asks for the page before it reloads: an answer that could not refresh itself again (the
  *   app's own `404.html`, which carries no script) is not gone to, and the tab waits for the next save.
- *   `told` is the last generation heard of, red ones too: an answer for another one is dropped;
+ *   `told` is the last generation heard of, red ones too: an answer for another one is dropped, and
+ *   a question that got none (`missed`) is asked again at the next beat;
+ * - `red` is that build's verdict: the bar's button is off while it holds;
  * - the pair in `sessionStorage` stops a second reload for one generation, when a cache answers the
  *   reload with the page from before it. A browser that blocks site data throws there: the reload
  *   goes ahead, since a tab that never refreshes is the worse of the two;
  * - `typed` is each field a person typed in (`inputType`) and what it held before that, so a page
  *   nobody wrote in never asks and an emptied field does. One taken out of the page stays listed: it
  *   may be put back, and the list ends with the page, at the next save;
- * - `place` keeps the bar where it can be clicked: in the open dialog, else in the page. A dialog that
- *   opens later, or is removed without closing, is found at the next beat;
+ * - `place` keeps the bar where it can be clicked: in the dialog on top, which is what a click in the
+ *   corner lands on (its backdrop included), else in the page. A dialog that opens later, or is
+ *   removed without closing, is found at the next beat;
  * - a tab opened hidden has no stream until it is shown. One hidden later keeps its own, so a save is
  *   there before it is looked at, until a newer tab takes its place; it stops asking for a server that
  *   is gone after the quick tries. A page that is left gives its stream back.
@@ -48,7 +51,7 @@ export const refreshScript = (): string => `(() => {
   const mine = document.currentScript.dataset.generation;
   const typed = new Map();
   let source, timer, bar;
-  let heard = 0, failed = 0, resting = false, told = mine;
+  let heard = 0, failed = 0, resting = false, told = mine, missed = false, red = false;
 
   const textOf = (el) => el.isContentEditable ? el.textContent : el.value;
   const written = () => [...typed].some(([el, before]) => el.isConnected && textOf(el) !== before);
@@ -59,7 +62,9 @@ export const refreshScript = (): string => `(() => {
 
   const place = () => {
     if (!bar) return;
-    const home = document.querySelector('dialog:modal') || document.body;
+    const over = document.elementFromPoint(0, 0);
+    const home = (over && over.closest('dialog:modal'))
+      || [...document.querySelectorAll('dialog:modal')].pop() || document.body;
     if (bar.parentNode !== home) home.append(bar);
   };
 
@@ -82,6 +87,7 @@ export const refreshScript = (): string => `(() => {
       bar.append(document.createElement('span'), button);
     }
     bar.firstChild.textContent = text;
+    bar.lastChild.disabled = red;
     place();
   };
 
@@ -92,7 +98,7 @@ export const refreshScript = (): string => `(() => {
       const page = await fetch(location.href, { headers: { accept: 'text/html' }, cache: 'no-store' });
       if (!page.ok && !(await page.text()).includes(${JSON.stringify(REFRESH_SCRIPT_PATH)})) status = page.status;
     } catch {
-      if (told === generation) told = mine;
+      if (told === generation) missed = true;
       return;
     }
     if (told !== generation) return;
@@ -112,13 +118,21 @@ export const refreshScript = (): string => `(() => {
     resting = false;
     heard = Date.now();
     source = new EventSource(${JSON.stringify(REFRESH_EVENTS_PATH)});
-    source.addEventListener('beat', () => { heard = Date.now(); });
+    source.addEventListener('beat', () => {
+      heard = Date.now();
+      if (!missed) return;
+      missed = false;
+      void changed(told);
+    });
     source.addEventListener('page', (event) => {
       heard = Date.now();
       failed = 0;
       const { generation, ready } = JSON.parse(event.data);
-      if (generation === told) return;
+      red = !ready;
+      if (bar) bar.lastChild.disabled = red;
+      if (generation === told && !missed) return;
       told = generation;
+      missed = false;
       if (ready && generation !== mine) void changed(generation);
     });
     source.addEventListener('rest', () => {

@@ -93,16 +93,12 @@ export interface StepActivity {
   readonly pids: readonly number[];
   /** Runs still in flight, spawned or not. */
   readonly inFlight: number;
-  /** The children's latest output, both streams, its last `TAIL_CHARS`: where the last line is. */
-  readonly tail: string;
 }
-
-const TAIL_CHARS = 2_048;
 
 export interface StepGuard {
   /** `runner`, with every child tagged — and refusing to start one once the step has expired. */
   readonly runner: Runner;
-  /** What the children are doing now: when they last did anything, and what they last printed. */
+  /** What the children are doing now, and when they last did anything. */
   activity(): StepActivity;
   /** Stop the step: no further child starts, every tagged process is killed, and what was in flight is told. */
   expire(): Promise<StepExpiry>;
@@ -135,7 +131,6 @@ export function guardStep(
   const failed = failedRunsTally();
   // real-clock: the idle limit judges a child's silence on the clock a test cannot pin.
   let lastAt = realPerformanceNow();
-  let tail = '';
   // Every child's pid, recorded the moment it exists and dropped when its run settles (a settled
   // pid may be reused). Windows reads no process's environment, so this is the step's only handle.
   const spawned = new Map<number, readonly string[]>();
@@ -170,7 +165,6 @@ export function guardStep(
         onOutput: (stream, text) => {
           printed[stream] += text.length;
           lastAt = realPerformanceNow();
-          tail = (tail + text).slice(-TAIL_CHARS);
           options.onOutput?.(stream, text);
         },
       });
@@ -200,7 +194,6 @@ export function guardStep(
       lastAt,
       pids: [...spawned.keys()],
       inFlight: inFlight.size,
-      tail,
     }),
     async expire(): Promise<StepExpiry> {
       expired = true;

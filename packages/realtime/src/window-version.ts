@@ -24,6 +24,11 @@ export class WindowVersions {
 export interface WindowState {
   /** Moves with `rows`, by `moveRows` alone. */
   version: number;
+  /**
+   * The version up to which what is retained tells of every move. Behind `version` between a read and
+   * its patches being kept, so this is the one a page that was sent retained patches is level with.
+   */
+  retained: number;
   /** Subscribes on their way to it: read for, and not seated yet. The window is kept for them. */
   arriving: number;
   readonly versions: WindowVersions;
@@ -57,7 +62,8 @@ export function adoptWindow(
   places: ReadPlaces | undefined,
 ): WindowState {
   const byRead = entry.matcher.byRead === true;
-  const state: WindowState = { version: versions.next(), arriving: 0, versions, byRead, places };
+  const version = versions.next();
+  const state = { version, retained: version, arriving: 0, versions, byRead, places };
   states.set(entry, state);
   return state;
 }
@@ -93,8 +99,24 @@ export function isPlaceHere(entry: QueryEntry, place: string): boolean {
   return !byRead || place.includes(`~${versions.mark}.`);
 }
 
+/**
+ * Whether the rows here hold every change that a cursor of another node, at `place`, had. One minted
+ * before its node had heard of any names no position, and so does not say how new its rows are.
+ */
+export function reaches(entry: QueryEntry, place: string): boolean {
+  const [position = ''] = place.split('~');
+  return position !== '' && !position.startsWith('!') && entry.lsn >= position;
+}
+
+/** What is retained for `entry` tells of every move of it up to `version`. */
+export function retainedTo(entry: QueryEntry, version = stateOf(entry).version): void {
+  const state = stateOf(entry);
+  state.retained = Math.max(state.retained, version);
+}
+
 /** What is retained for `entry` begins with the window as it stands: what moved it was not kept. */
 export function floorHere(source: ResumeSource, entry: QueryEntry): void {
+  retainedTo(entry);
   // A bare position is refused itself: a cursor at it may be from before the window moved there.
   source.floorAt?.(entry.qid, placeOf(entry), { exclusive: !stateOf(entry).byRead });
 }

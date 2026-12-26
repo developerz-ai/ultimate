@@ -243,7 +243,8 @@ Then ask as the app role, with its own `DATABASE_URL`:
 
 That same migration stops before its first change, `X_DB_ROW_SECURITY_BYPASSED`, when a serving role owns
 a table, a function or anything else there. **Another tool's role is a serving one when it may `insert`
-into a table under a policy or an `x_*` one**, by its own grant or through a role it is in:
+into a table under a policy or an `x_*` one**, by its own grant, through a role it is in, or by the
+default privileges on what the migrator makes:
 
 | The other tool | Give it |
 |---|---|

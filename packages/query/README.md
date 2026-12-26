@@ -396,7 +396,7 @@ every projection because `@ultimat3/entity` answers it as a server-only (non-enu
   left out, the others are served, and the error is reported per query, rule and code or class
   (`query.policy.rule_threw`, with the `id` of the row it is met on first), and again every ten minutes
   while it goes on, with how many `rows` were left out. Which errors those are is a closed
-  list, `isAboutRow` in `row-tally.ts`; any other fails the read. So does a rule that threw on more
+  list, `isAboutRow` in `@ultimat3/policy`; any other fails the read. So does a rule that threw on more
   rows than it let through: `RowTally`, the optional last argument, is how a caller that reads several rows
   hears it. An answer a row was left out of is served and stored nowhere, the request memo included, and over HTTP
   it is `no-store` with no `ETag`.

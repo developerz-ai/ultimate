@@ -192,6 +192,40 @@ describe.skipIf(!hasPostgres)('live · postgres · who may create where the migr
     expect(await ran()).toEqual([]);
   });
 
+  test.each(['before the ledger', 'after the ledger'])(
+    'the first tenant migration knows a serving role by its default grants alone, given %s',
+    async (when) => {
+      await ownSchema();
+      const { owner, tool } = database;
+      await run(migrator, 'drop table events, metrics', 'drop function "ultimate_partitions"');
+      await run(
+        database.as(tool),
+        `create function matches(a char, b char) returns boolean language sql as 'select true'`,
+      );
+      const first = { ...generate(base, { tables: [] }), id: '1_first' };
+      const upTo = (migrations: readonly (typeof first)[]): Promise<unknown> =>
+        migrate({ migrations, client: migrator, appVersion: 'test' });
+      if (when === 'after the ledger') await upTo([]);
+      await run(
+        migrator,
+        `alter default privileges for role ${owner} grant insert on tables to ${tool}`,
+      );
+      await expect(upTo([first])).rejects.toMatchObject({
+        code: 'X_DB_ROW_SECURITY_BYPASSED',
+        cause: expect.stringContaining(
+          `"${tool}" owns function public.matches(character,character)`,
+        ),
+      });
+      // The same function, and nothing says its owner will ever write to a table of the app's.
+      await run(
+        migrator,
+        `alter default privileges for role ${owner} revoke insert on tables from ${tool}`,
+        `revoke all on x_migrations from ${tool}`,
+      );
+      await upTo([first]);
+    },
+  );
+
   test('a function put in the way of the lockdown itself is not the one it calls', async () => {
     await ownSchema();
     const hijack = (name: string, args: string, returns: string): string =>
@@ -353,6 +387,7 @@ describe.skipIf(!hasPostgres)('live · postgres · who may create where the migr
     await run(
       server,
       `revoke all on all tables in schema public from ${database.serving}`,
+      `alter default privileges for role ${database.owner} in schema public revoke all on tables from ${database.serving}`,
       `grant insert on events to ${database.tool}`,
       `grant ${database.tool} to ${database.serving}`,
     );

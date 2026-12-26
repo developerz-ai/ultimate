@@ -172,7 +172,8 @@ describe.skipIf(NO_FLOCK)('a short run whose wrapper is killed', () => {
       import { withHeavy } from ${JSON.stringify(HEAVY)};
       import { runShort } from ${JSON.stringify(RUN)};
       await withHeavy(${JSON.stringify(requestIn(env))}, (child) => runShort({
-        command: ['sh', '-c', 'trap "" TERM HUP; echo $$; sleep 60 & echo $! .; wait'],
+        // The last has none of the run's environment: nothing but the process group finds it.
+        command: ['sh', '-c', 'trap "" TERM HUP; echo $$; sleep 60 & echo $!; env -i sleep 60 & echo $! .; wait'],
         env: { ...Bun.env, ...child.env }, cwd: '/', hold: child.short,
         stdio: ['ignore', 'inherit', 'inherit', ...child.fds],
       }));`;
@@ -192,7 +193,7 @@ describe.skipIf(NO_FLOCK)('a short run whose wrapper is killed', () => {
       }
       const run = printed.match(/\d+/g)?.map(Number) ?? [];
       pids.push(...run);
-      expect(run).toHaveLength(2);
+      expect(run).toHaveLength(3);
       process.kill(whom === 'the wrapper' ? wrapper.pid : -wrapper.pid, 'SIGKILL');
       await gone(run);
       // The file is a dead one's until somebody looks; the place is free at once.

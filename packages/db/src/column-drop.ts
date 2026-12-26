@@ -11,15 +11,17 @@ import { asDeclared, createIndex } from './index-ddl';
 import type { ColumnDescription, TableDescription } from './introspect';
 import { migrationIrreversible } from './migration-errors';
 import { migrationNameArg } from './primary-key';
-import { renameInstead } from './rename-answer';
+import { type Fate, renameInstead } from './rename-answer';
 import { contractsMarkerFor, standsInTheWay } from './retired';
 import { indexDependsOn } from './retype-dependents';
 import { columnDropNotRetired, columnRebuildNotRetired } from './rolling-errors';
 import { identifier } from './sql';
 
-/** The three `GenerateOptions` fields a drop reads: the migration's name and the two flags. */
+/** What a drop reads of `GenerateOptions`: the migration's name, what it answered, the two flags. */
 export interface DropConsent {
   readonly name: string;
+  /** Every column the name renames or drops (`renamedColumns`), for the lines that print it again. */
+  readonly fates?: readonly Fate[] | undefined;
   readonly allowDestructive?: boolean | undefined;
   readonly rollingUnsafe?: boolean | undefined;
 }
@@ -46,10 +48,7 @@ function admitted(
     consent.rollingUnsafe === true
       ? `x db gen ${name} --allow-destructive --rolling-unsafe`
       : `x db gen ${name} --allow-destructive`;
-  const instead =
-    unretired && !rebuilt
-      ? renameInstead(entity, live, column, consent.rollingUnsafe === true)
-      : '';
+  const instead = unretired && !rebuilt ? renameInstead(entity, live, column, consent) : '';
   if (unretired && consent.rollingUnsafe !== true) {
     throw rebuilt
       ? columnRebuildNotRetired(entity.name, entity.table, column.name, consent.name)

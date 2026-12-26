@@ -6,14 +6,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { MIN_SPLIT_PARTS, verifyPlan } from '../packages/cli/src/verify-plan';
 import { SHARDABLE_STEPS } from '../packages/cli/src/verify-shard';
 import { VERIFY_STEP_NAMES } from '../packages/cli/src/verify-step';
-import {
-  GROUP_SHARDS,
-  gateParts,
-  gateRows,
-  PART_SERVICES,
-  WRITE_MATRIX,
-  withGateRows,
-} from './ci-gate-matrix';
+import { GROUP_SHARDS, gateParts, gateRows, PART_SERVICES, withGateRows } from './ci-gate-matrix';
 import { partGaps } from './lib/ci-parts';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
@@ -96,7 +89,7 @@ describe('unit · ci-gate-matrix · the rewrite', () => {
     expect(withGateRows('# gate-matrix:end\n# gate-matrix:begin\n', [])).toBeUndefined();
   });
 
-  test('without --write the script writes nothing, and an unknown flag names the command', async () => {
+  test('without --write the script writes nothing, and an unknown flag is no wish to write', async () => {
     const run = async (...args: string[]) => {
       const child = Bun.spawn([process.execPath, 'scripts/ci-gate-matrix.ts', ...args, '--json'], {
         cwd: repoRoot(),
@@ -117,6 +110,7 @@ describe('unit · ci-gate-matrix · the rewrite', () => {
     expect(await Bun.file(`${repoRoot()}/.github/workflows/ci.yml`).text()).toBe(before);
     const bad = await run('--shards');
     expect(bad.code).not.toBe(0);
-    expect(`${bad.out}${bad.err}`).toContain(WRITE_MATRIX);
+    const [refused] = JSON.parse(bad.out).findings;
+    expect(refused.fix).toBe('bun run scripts/ci-gate-matrix.ts --json   # then --write');
   });
 });

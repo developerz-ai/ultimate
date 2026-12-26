@@ -14,7 +14,7 @@ import {
   userActor,
 } from '@ultimat3/core';
 import { installErrorReporter } from '@ultimat3/core/adapter';
-import { can, scoped } from '@ultimat3/policy';
+import { can, or, type Policy, scoped } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { paginate } from './pagination';
 import { resetPolicyWarnings } from './policy-warnings';
@@ -47,12 +47,13 @@ const actor = { ...userActor({ id: 'me', orgId: 'org-a' }), permissions: ['post:
 interface Declared {
   readonly scoped?: boolean;
   readonly limit?: number;
+  readonly rule?: Policy<unknown, Offer>;
 }
-const offers = ({ scoped: hasScope = false, limit = 10 }: Declared = {}) => {
-  const rule = can<unknown, Offer>(
-    'post:read',
-    ({ row }) => row === null || row.currency === 'EUR' || refuse(row),
-  );
+const plain = can<unknown, Offer>(
+  'post:read',
+  ({ row }) => row === null || row.currency === 'EUR' || refuse(row),
+);
+const offers = ({ scoped: hasScope = false, limit = 10, rule = plain }: Declared = {}) => {
   return registerQuery(
     'offers',
     query({
@@ -141,6 +142,26 @@ describe.each([
     expect(outcome).toEqual({ met: thrown });
     const page = paginate(target, {}, { first: 5, ctx: ctxOf({ actor }) });
     expect(await page.catch((met: unknown) => ({ met }))).toEqual({ met: thrown });
+  });
+
+  test('one clause throws over the row and another over a missing service: the read fails', async () => {
+    const missing = coded('X_SERVICE_MISSING');
+    const byRow = can<unknown, Offer>(
+      'post:read',
+      ({ row }) => row === null || row.currency === 'EUR' || byAuthor(row),
+    );
+    const byService = can<unknown, Offer>('post:read', ({ row }) => {
+      if (row?.currency !== 'USD') return row === null;
+      throw missing;
+    });
+    for (const rule of [or(byRow, byService), or(byService, byRow)]) {
+      resetQueries();
+      const target = offers({ ...declared, rule });
+      expect(await ask(target).catch((met: unknown) => ({ met }))).toEqual({ met: missing });
+    }
+    // Two that could not say for the row alone: the row is left out.
+    resetQueries();
+    expect(await ask(offers({ ...declared, rule: or(byRow, byRow) }))).toEqual(['a', 'c']);
   });
 
   test('a rule that throws on every row fails the read: that is the rule', async () => {

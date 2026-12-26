@@ -196,8 +196,21 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
     const above = [STEPS[0] ?? '', fetched, ...own, ...gate];
     const beside = [STEPS[0] ?? '', ...own, fetched, ...gate];
     for (const steps of [above, beside]) {
-      expect((await asked(workflow(steps)))[0]?.cause).toContain('checks out one commit');
+      const text = workflow(steps);
+      const warnings = await asked(text);
+      expect(warnings[0]?.cause).toContain('checks out one commit');
+      // The step stands in that checkout, so it is the one that counts.
+      expect(await asked(pasted(text, stepOf(warnings), '- working-directory: app'))).toEqual([]);
     }
+    const bare = [
+      '- uses: actions/checkout@v5',
+      '  with: { path: app, persist-credentials: false }',
+    ];
+    const [step] = Bun.YAML.parse(stepOf(await asked(workflow([...bare, ...gate])))) as [Finding];
+    expect(step).toMatchObject({
+      'working-directory': 'app',
+      env: { GH_TOKEN: expect.anything() },
+    });
     const inside = [...own, '- working-directory: app', '  run: git fetch origin main', ...gate];
     expect(await asked(workflow(inside))).toEqual([]);
     // Where the line itself says another folder, it may be the one.
@@ -366,8 +379,15 @@ describe.skipIf(process.platform === 'win32')(
       return { dir, env: pushed ? { GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: event } : {} };
     };
 
+    const FOLDER = [
+      '- uses: actions/checkout@v5',
+      '  with: { path: runner }',
+      '- working-directory: runner',
+      '  run: bun run verify',
+    ];
     test.each([
       ['a push, line alone', 'trunk', 'refs/remotes/origin/trunk', workflow(), undefined],
+      ['a checkout in a folder', 'trunk', 'refs/remotes/origin/trunk', workflow(FOLDER), undefined],
       [
         'a push, with the job token',
         'trunk',
@@ -384,14 +404,16 @@ describe.skipIf(process.platform === 'win32')(
       ],
     ])('%s: the break is seen after it', async (_name, ref, as, text, pull) => {
       const [step] = Bun.YAML.parse(stepOf(await asked(text))) as [
-        { readonly run: string; readonly env?: Readonly<Record<string, string>> },
+        { readonly run: string; readonly 'working-directory'?: string },
       ];
       const { dir, env: event } = await checkout(ref, as, pull === undefined);
       const env = { CI: 'true', ...event, ...pull };
       const before = await contractDiffOutcome(dir, exec, built('/posts'), env);
       expect(before.findings[0]?.cause).toStartWith('not judged, nothing was compared');
+      // A step stands where it says, from the workspace, which is the checkout unless that has a path.
+      const workspace = text.includes('path: runner') ? tree.path : dir;
       const ran = await exec(['bash', '-eo', 'pipefail', '-c', step.run], {
-        cwd: dir,
+        cwd: join(workspace, step['working-directory'] ?? '.'),
         env: TEMP_TREE_GIT_ENV,
       });
       expect([ran.code, ran.ok ? '' : ran.stderr]).toEqual([0, '']);

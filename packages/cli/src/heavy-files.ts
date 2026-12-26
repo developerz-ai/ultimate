@@ -337,10 +337,13 @@ function ticketName(queue: string): string {
 
 /** Between two looks at a lock that is held for one file's making. */
 const JOIN_POLL_MS = 5;
+/** What a join waits for that lock: past it, whoever has it was stopped and is not about to join. */
+const JOIN_LIMIT_MS = 1_000;
 
 /**
  * Stand in `line`. The place is chosen and shown under one lock: whoever paused between the two would
- * show an earlier place than one already seen, and pass it.
+ * show an earlier place than one already seen, and pass it. The lock keeps an order and guards no
+ * memory, so past the limit the place is taken without it: nobody waits for a stopped process.
  */
 export async function joinQueue(
   root: string,
@@ -348,18 +351,18 @@ export async function joinQueue(
   entry: LedgerEntry,
   tryLock: TryLock,
 ): Promise<(Held & { readonly name: string }) | undefined> {
-  const joining = await lockPath(
-    join(root, 'joining'),
-    entry.label,
-    tryLock,
-    undefined,
-    JOIN_POLL_MS,
-  );
+  const path = join(root, 'joining');
+  const until = performance.now() + JOIN_LIMIT_MS;
+  let joining = tryLockPath(path, entry.label, tryLock);
+  while (joining === undefined && performance.now() < until) {
+    await Bun.sleep(JOIN_POLL_MS);
+    joining = tryLockPath(path, entry.label, tryLock);
+  }
   try {
     const name = ticketName(join(root, QUEUES[line]));
     const ticket = createEntry(root, QUEUES[line], name, entry, tryLock);
     return ticket === undefined ? undefined : { ...ticket, name };
   } finally {
-    joining.release();
+    joining?.release();
   }
 }

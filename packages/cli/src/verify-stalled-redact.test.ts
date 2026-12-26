@@ -1,10 +1,10 @@
 // What a stopped step's finding may repeat of its children: their last line and their argv, with
 // every credential cut — a finding is published (CI annotations, `--json`, a PR comment), and a
-// child's text is data it never vetted.
+// child's text is data it never vetted. The roads that text takes: `verify-stalled-road.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
 import type { StepExpiry } from './verify-deadline';
-import { stalledOutput, stepTimeoutFinding } from './verify-stalled';
+import { stepTimeoutFinding } from './verify-stalled';
 import { stepStalledFinding } from './verify-stalled-idle';
 import { redactedArgv, redactedText, shownCommandLine } from './verify-stalled-redact';
 
@@ -31,6 +31,68 @@ describe('unit · redactedText', () => {
   test('a secret-named assignment is found anywhere in a line, inside another one’s value too', () => {
     expect(redactedText('log: API_KEY=sk-live-123', {})).toBe('log: API_KEY=[redacted]');
     expect(redactedText('step=seed TOKEN=abc123 done', {})).toBe('step=seed TOKEN=[redacted] done');
+  });
+
+  test.each([
+    ['a JSON key', '{"password": "a b\\"c","n":1}', '{"password": [redacted],"n":1}'],
+    [
+      'JSON in JSON',
+      String.raw`"{\"apiKey\":\"a\\\"b\",\"n\":1}"`,
+      String.raw`"{\"apiKey\":[redacted],\"n\":1}"`,
+    ],
+    [
+      'an object as bun prints it',
+      "{ 'x-api-key': 'a', n: 1 }",
+      "{ 'x-api-key': [redacted], n: 1 }",
+    ],
+    ['source text', 'const token = "a"; next', 'const token = [redacted]; next'],
+    ['a list and an object', 'secret: { a: ["}"], b: 2 }, n', 'secret: [redacted], n'],
+    ['a map', 'Map { "token" => "a" }', 'Map { "token" => [redacted] }'],
+    [
+      'a value of three lines',
+      'password="a\nb\nc" n',
+      'password=[redacted]\n[redacted]\n[redacted] n',
+    ],
+    ['one that never closes', 'password="a\nb', 'password=[redacted]\n[redacted]'],
+    ['no value', 'the password: \nnext', 'the password: \nnext'],
+    ['a name that hides nothing', '{"path": "a", "n": [1]}', '{"path": "a", "n": [1]}'],
+  ])('%s', (_name, printed, shown) => {
+    expect(redactedText(printed, {})).toBe(shown);
+  });
+
+  test('a key is cut from its first line to its last, in as many lines, whole or cut short', () => {
+    const key = '-----BEGIN RSA PRIVATE KEY-----\nMIIa\nMIIb\n-----END RSA PRIVATE KEY-----';
+    const cut = '[redacted]\n[redacted]\n[redacted]\n[redacted]';
+    expect(redactedText(`one\n${key}\ntwo`, {})).toBe(`one\n${cut}\ntwo`);
+    expect(redactedText('one\n-----BEGIN PRIVATE KEY-----\nMIIa', {})).toBe(
+      'one\n[redacted]\n[redacted]',
+    );
+    // One line of a key this process holds, wherever it stands; a short one would match anywhere.
+    const env = { SIGNING_KEY: 'first-line-of-the-key\nshort\n' };
+    expect(redactedText('3 | first-line-of-the-key, short', env)).toBe('3 | [redacted], short');
+  });
+
+  test('a verdict and a file’s name outlive the credential around them', () => {
+    // A value that never closed ends at bun's own line, so no failure is lost inside it.
+    expect(redactedText('password="a\n(fail) two [1ms]\nb', {})).toBe(
+      'password=[redacted]\n(fail) two [1ms]\nb',
+    );
+    // A password that is a word: the file keeps its name, or a fix would name none.
+    const env = { DB_PASSWORD: 'postgres' };
+    for (const line of [
+      'src/postgres.test.ts:',
+      '✗ src/postgres.test.ts (worker crashed: SIGKILL)',
+    ]) {
+      expect(redactedText(line, env)).toBe(line);
+    }
+    expect(redactedText('as postgres', env)).toBe('as [redacted]');
+  });
+
+  test('a megabyte of one word costs what any other megabyte does', () => {
+    // 100,000 characters of `a.` took 30 s: each rule read the word again from every dot in it.
+    for (const piece of ['a.', 'a:', 'token:[', 'token:"', '\\', '--token ', '//']) {
+      expect(redactedText(piece.repeat(1_000_000 / piece.length), {})).not.toBe('');
+    }
   });
 
   test('an argv is cut per argument: a value of several words is hidden whole', () => {
@@ -81,7 +143,8 @@ describe('unit · redactedText', () => {
 });
 
 const expiry = (command: readonly string[]): StepExpiry => ({
-  killed: [{ pid: 7, command: command.join(' ') }],
+  // As the guard hands it over (`verify-deadline.ts`).
+  killed: [{ pid: 7, command: redactedArgv(command) }],
   inFlight: [{ command }],
 });
 
@@ -91,14 +154,12 @@ describe('unit · a stopped step’s finding repeats no credential', () => {
   test('X_VERIFY_STEP_STALLED: neither its cause nor its meta', () => {
     const finding = stepStalledFinding(
       'unit',
-      { idleMs: 1_000, quietMs: 1_200, lastLine: 'dial postgres://u:line-secret-2@db/x' },
+      { idleMs: 1_000, quietMs: 1_200 },
       expiry(argv),
       'x verify',
     );
-    const text = JSON.stringify(finding);
-    expect(text).not.toContain('line-secret-2');
-    expect(text).not.toContain('argv-secret-1');
-    expect(finding.cause).toContain('postgres://u:[redacted]@db/x');
+    expect(JSON.stringify(finding)).not.toContain('argv-secret-1');
+    expect(finding.cause).toContain('its children had printed nothing at all');
     expect((finding.meta as { killed: { command: string }[] }).killed[0]?.command).toBe(
       'bun run seed.ts --token [redacted]',
     );
@@ -112,30 +173,6 @@ describe('unit · a stopped step’s finding repeats no credential', () => {
       'x verify',
     );
     expect(JSON.stringify(finding)).not.toContain('argv-secret-1');
-  });
-
-  test('its output: a credential the shown tail would have started in', () => {
-    const body = Array.from({ length: 2_000 }, (_, at) => `body-${String(at)}`);
-    const quoted = `PRIVATE_KEY="${body.join('\n')}"\nthe end`;
-    // A word of 17,000 characters, of which only the last could be in the shown tail.
-    const word = `API_KEY=${body.join('-')}\nthe end`;
-    for (const output of [quoted, word]) {
-      expect(output.length).toBeGreaterThan(16_000);
-      const shown = stalledOutput({ killed: [], inFlight: [{ command: ['bun', 'x.ts'], output }] });
-      expect(shown).not.toContain('body-');
-      expect(shown).toEndWith('\nthe end');
-    }
-  });
-
-  test('its last line, when the kept end of the output began in the middle of a credential', () => {
-    const secret = Array.from({ length: 600 }, (_, at) => `part${String(at)}`).join('-');
-    const lastLine = `API_KEY=${secret} refused`.slice(-2_048);
-    const inFlight = [{ command: ['bun', 'x.ts'], output: `dial\nAPI_KEY=${secret} refused\n` }];
-    const stall = { idleMs: 1_000, quietMs: 1_200, lastLine };
-    const { cause, meta } = stepStalledFinding('unit', stall, { killed: [], inFlight }, 'x verify');
-    expect(JSON.stringify([cause, meta])).not.toContain('part');
-    expect(cause).toContain('the last line printed was "[');
-    expect(cause).toContain(' refused"');
   });
 
   test('the stuck file is one rooted argv word, the same rule as the timeout’s', () => {

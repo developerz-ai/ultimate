@@ -125,17 +125,58 @@ describe('partitionSetupIn', () => {
   });
 
   test('the last one written counts, in any spelling, and no function is none', () => {
-    const own = 'CREATE FUNCTION public.ultimate_partitions(parent text) returns int as $$ $$';
+    const types =
+      'text, text, text, int, pg_catalog.int8, timestamp with time zone = now(), "since" timestamptz default null';
+    const own = `CREATE FUNCTION public.ultimate_partitions(${types}) returns int as $$ $$`;
     expect(partitionSetupIn([{ up: first.up }, { up: `-- mine\n${own};` }])).toEqual([`${own};`]);
     expect(partitionSetupIn([{ up: own }, { up: first.up }])).toHaveLength(2);
     // Postgres folds an unquoted name to lower case and keeps a quoted one: another function.
-    const upper =
-      'CREATE OR REPLACE FUNCTION ULTIMATE_PARTITIONS(parent text) returns int as $$ $$';
+    const upper = own.replace(
+      'CREATE FUNCTION public.ultimate_partitions',
+      'CREATE OR REPLACE\nFUNCTION ULTIMATE_PARTITIONS',
+    );
     expect(partitionSetupIn([{ up: first.up }, { up: `${upper};` }])).toEqual([`${upper};`]);
     const quoted = upper.replace('ULTIMATE_PARTITIONS', '"ULTIMATE_PARTITIONS"');
     expect(partitionSetupIn([{ up: first.up }, { up: `${quoted};` }])).toHaveLength(2);
     expect(partitionSetupIn([{ up: 'select 1; -- ultimate_partitions' }])).toBeUndefined();
     expect(partitionSetupIn([])).toBeUndefined();
+  });
+
+  test('a function of the name with other arguments is another function, written or dropped', () => {
+    const setup = partitionSetupIn([{ up: first.up }]);
+    for (const other of [
+      'create function public.ultimate_partitions(parent text) returns int as $$ $$;',
+      'drop function ultimate_partitions(text);',
+      'drop function if exists "ULTIMATE_PARTITIONS"(text, text, text, integer, bigint, timestamptz, timestamptz);',
+      'drop function if exists ultimate_partitions(text, text, text, integer, bigint, timestamptz);',
+    ]) {
+      expect(partitionSetupIn([{ up: first.up }, { up: other }])).toEqual(setup);
+    }
+  });
+
+  test.each([
+    `drop function if exists ${PARTITION_SIGNATURE};`,
+    'DROP\nFUNCTION public.ultimate_partitions CASCADE;',
+    'drop routine other(int, text), ultimate_partitions(text, text, text, int4, int8, timestamp with time zone, timestamptz);',
+  ])('dropped by a migration it is written again, and `down` drops it: %s', (up) => {
+    const setup = partitionSetupIn([{ up: first.up }, { up }]);
+    expect(setup).toEqual([]);
+    const step = again(setup);
+    expect(partitionSetupIn([step])).toEqual(partitionSetupIn([first]));
+    expect(step.down).toBe(`drop function if exists ${PARTITION_SIGNATURE};`);
+    // Unless nothing is left for it to maintain.
+    const {
+      partitioned: _,
+      partitionInterval: __,
+      ...plain
+    } = first.snapshot.tables[0] ?? expect.unreachable('no table');
+    const none = generateMigration({
+      entities: [{ ...securedEvents, partition: undefined }],
+      current: { ...first.snapshot, tables: [plain], partitionSetup: setup, schemaLocked: true },
+      name: 'plain',
+      rowSecurity: TENANTS,
+    });
+    expect(none.up).toBe('');
   });
 
   test('a `do` block of the author`s that calls the function is not taken for the lockdown', () => {

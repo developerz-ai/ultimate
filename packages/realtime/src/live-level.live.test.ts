@@ -33,6 +33,8 @@ const TABLE = 'x_level_notes';
 const SLOT = 'x_level_slot';
 const PUBLICATION = 'x_level_pub';
 const ROOMS = Array.from({ length: 25 }, (_, at) => at + 1);
+/** A room of nobody else, read by a statement of its own: the pages of the other rooms read on meanwhile. */
+const LOCKED = 27;
 
 const everyone: QueryPolicy = {
   kind: 'allow',
@@ -96,6 +98,9 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
   let target: Parameters<typeof liveQueryDefinition>[0];
   /** Told each time a node asked which commits a read would hold, with the answer. */
   let answered: (seen: SeenCommits) => void = () => undefined;
+
+  /** What the stream's changes set off, each a read of the table for every window it moves. */
+  const delivered: Promise<unknown>[] = [];
 
   /** A node: its own registry over the one query. */
   const node = (readDeadlineMs?: number): LiveQueryRegistry => {
@@ -163,7 +168,11 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
           from<LiveRow & { readonly room: number }>(
             TABLE,
             async () =>
-              await client.query(sql`select id, room, body from x_level_notes order by id`),
+              await client.query(
+                room === LOCKED
+                  ? sql`select id, room, body from x_level_notes order by id, body`
+                  : sql`select id, room, body from x_level_notes order by id`,
+              ),
           )
             .where({ room })
             .orderBy('id')
@@ -176,7 +185,7 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
     feed = postgresChangeFeed({ ...options, statusIntervalMs: 250 });
     await feed.start({
       onChange: (event) => {
-        void registry.deliver(event);
+        delivered.push(registry.deliver(event));
       },
     });
   });
@@ -184,6 +193,8 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
   afterAll(async () => {
     if (client === undefined) return;
     await feed?.stop();
+    // The last ones may still read, and the table goes next.
+    await Promise.all(delivered);
     await reset();
     setDbClient(undefined);
     await client.close();
@@ -246,7 +257,7 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
     const other = new Bun.SQL(url ?? '', { max: 1 });
     const waiting = async (): Promise<number> => {
       const [row] = await other.unsafe(
-        "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and query like '%from x_level_notes order by id%' and pid <> pg_backend_pid()",
+        "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and query like '%from x_level_notes order by id, body%' and pid <> pg_backend_pid()",
       );
       return row.waiting;
     };
@@ -259,16 +270,20 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
       await release.promise;
     });
     await locked.promise;
-    await expect(new Page(node(200), 1).open()).rejects.toBeUltimateError('X_TIMEOUT');
-    let left = await waiting();
-    for (let poll = 0; poll < 50 && left > 0; poll += 1) {
-      // real-clock: the server ends a cancelled statement on its own time
-      await Bun.sleep(20);
-      left = await waiting();
+    try {
+      await expect(new Page(node(200), LOCKED).open()).rejects.toBeUltimateError('X_TIMEOUT');
+      let left = await waiting();
+      for (let poll = 0; poll < 50 && left > 0; poll += 1) {
+        // real-clock: the server ends a cancelled statement on its own time
+        await Bun.sleep(20);
+        left = await waiting();
+      }
+      expect(left).toBe(0);
+    } finally {
+      // Whatever came of it: every other read of the table waits for this, the next file's too.
+      release.resolve();
+      await holding;
+      await Promise.all([blocker.close(), other.close()]);
     }
-    expect(left).toBe(0);
-    release.resolve();
-    await holding;
-    await Promise.all([blocker.close(), other.close()]);
   });
 });

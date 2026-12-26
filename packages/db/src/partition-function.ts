@@ -100,7 +100,11 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
  *
  * The table is locked before the partition, the order every query takes them in, so closing the ones
  * an older release made deadlocks nobody. It is locked before a partition is made or retired too, and
- * the catalog asked again: of two runs at once, one works and the other finds it done. What is
+ * the catalog asked again: of two runs at once, one works and the other finds it done. Whether it has
+ * row security is read once, after the last partition is made: a call that waited while a migration
+ * gave the table its policy closes what it made since, and one that waited while the table was
+ * replaced makes nothing by the rights it had over the old one. An isolation level that would answer
+ * from before the lock is refused, and the runner and the migrations name theirs. What is
  * dropped is judged again under its own lock, by its OID, and never by its name alone: the name may
  * be another table's by then. What has a partition's name and is none is an error, since the rows of
  * its period would have nowhere to go.
@@ -117,7 +121,7 @@ declare
   part text; part_oid oid; child record;
   created text[] := '{}'; dropped text[] := '{}'; expired jsonb := '[]'; opened jsonb := '[]';
 begin
-  select c.oid, c.relowner, c.relrowsecurity into parent_oid, parent_owner, guarded
+  select c.oid, c.relowner into parent_oid, parent_owner
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = home and left(home, 3) <> 'pg_' and c.relname = parent and c.relkind = 'p';
   if not found then
@@ -157,6 +161,10 @@ begin
     part := parent || '_p' || to_char(low, 'YYYYMMDD');
     part_oid := to_regclass(format('%I.%I', home, part));
     if part_oid is null then
+      if current_setting('transaction_isolation') not like 'read %' then
+        raise exception '${PARTITION_FUNCTION}: a partition is not made under %', current_setting('transaction_isolation')
+          using errcode = '25000', hint = 'begin isolation level read committed: the state of the table is read after its lock';
+      end if;
       execute format('lock table only %I.%I in access exclusive mode', home, parent);
       part_oid := to_regclass(format('%I.%I', home, part));
     end if;
@@ -173,6 +181,12 @@ begin
     end if;
     low := low + step;
   end loop;
+  select c.relrowsecurity into guarded from pg_class c
+    where c.oid = parent_oid and c.relowner = parent_owner and c.oid = to_regclass(format('%I.%I', home, parent));
+  if not found then
+    raise exception '${PARTITION_FUNCTION}: table % was replaced while this call waited for it', parent
+      using errcode = '40001', hint = 'make the same call again';
+  end if;
   if guarded then
     for child in with recursive tree as (select h.inhrelid from pg_inherits h where h.inhparent = parent_oid
         union select h.inhrelid from pg_inherits h join tree on h.inhparent = tree.inhrelid)

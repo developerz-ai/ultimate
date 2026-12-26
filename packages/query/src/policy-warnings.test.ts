@@ -375,6 +375,24 @@ describe('a row on which the rule throws', () => {
     expect(warned.map((line) => line['rows'])).toEqual([1, 4, 1]);
   });
 
+  test('a row whose id cannot be read is said without it, and the error is the rule’s own', () => {
+    // Computed, from an author this row has not.
+    const { author } = { author: undefined } as unknown as {
+      readonly author: { readonly id: string };
+    };
+    const row = {
+      get id(): string {
+        return author.id;
+      },
+    };
+    const error = new TypeError('row.author is null');
+    reportRowRuleThrew('posts', 'post:read', { row, error, surface: 'http' }, 0);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toMatchObject({ rows: 1 });
+    expect(warned[0]).not.toHaveProperty('row');
+    expect(reporter.events[0]?.error).toBe(error);
+  });
+
   test('more kinds than are told apart are said all the same, counted as one', () => {
     const minute = (at: number, kinds: readonly number[]): void => {
       for (const kind of kinds) {

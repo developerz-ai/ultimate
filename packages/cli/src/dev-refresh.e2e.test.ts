@@ -85,7 +85,8 @@ export function Page(props: { readonly data: readonly { readonly text: string }[
       <h1 id="greeting">{props.data[0]?.text}</h1>
       <Note />
       <form><label>Draft <input id="draft" name="draft" /></label></form>
-      <dialog id="edit"><label>Name <input id="name" name="name" value="Ada" /></label></dialog>
+      <dialog id="sure"><label>Name <input id="name" name="name" value="Ada" /></label></dialog>
+      <dialog id="edit"><p>Under the other one, and after it in the page</p></dialog>
     </main>
   );
 }
@@ -247,13 +248,15 @@ describe.skipIf(noBrowser)('a save reaches the open tab', () => {
     async () => {
       const bar = `document.querySelector('[data-x-dev-refresh]')?.parentNode`;
       await page().evaluate(
-        `document.getElementById('edit').showModal(); document.getElementById('name').select()`,
+        `document.getElementById('edit').showModal(); document.getElementById('sure').showModal(); document.getElementById('name').select()`,
       );
       await page().press('Backspace');
       expect(await page().evaluate(`document.getElementById('name').value`)).toBe('');
       await save(NOTE, note('note six'));
-      await shows(`${bar} === document.getElementById('edit')`, 'the bar in the open dialog');
+      await shows(`${bar} === document.getElementById('sure')`, 'the bar in the dialog on top');
       expect(await page().evaluate(text('note', 'note five'))).toBe(true);
+      await page().evaluate(`document.getElementById('sure').close()`);
+      await shows(`${bar} === document.getElementById('edit')`, 'the bar in the one under it');
       await page().evaluate(`document.getElementById('edit').close()`);
       await shows(`${bar} === document.body`, 'the bar in the page');
       await page().click('[data-x-dev-refresh] button');

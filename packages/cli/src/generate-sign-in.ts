@@ -263,7 +263,7 @@ export async function runSignIn(ctx: CommandContext, root: string): Promise<Comm
   const findings = [...follow.findings, ...swap.findings, ...configFindings, ...refreshed.findings];
   const wrote = { count: written.length, kind: 'sign-in', name: label };
   // Named only over a clean run, as `x g resource` does: a finding's own `fix:` comes first. And only
-  // by the run that wrote the person: `--oidc` writes none, whatever seed of that name is there.
+  // by the run that wrote the seed: `--oidc` writes none, whatever seed of that name is there.
   const seeded = report.written.includes(SIGN_IN_SEED_FILE);
   const next = findings.length === 0 && seeded ? await signInNext(root, ctx.env) : undefined;
   const steps = (next?.steps ?? []).map((step) => fixForReader(step, ctx.reader));
@@ -283,7 +283,9 @@ export async function runSignIn(ctx: CommandContext, root: string): Promise<Comm
     data: {
       files: written,
       removed: [...swap.remove],
-      ...(next === undefined ? {} : { next: steps, signIn: { url: next.url, ...person } }),
+      // The pair is the seed's to give, where it answers `inserted: 1`: an address that had an account
+      // is skipped, and signs in with the password it has.
+      ...(next === undefined ? {} : { next: steps, signIn: { url: next.url, ifInserted: person } }),
     },
     lines: fileLines(written, swap.remove),
     findings,

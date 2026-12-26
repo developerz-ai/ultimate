@@ -422,9 +422,21 @@ function overlayTable(fold: Fold, next: TableDescription, id: string): TableDesc
   if (held === undefined) return stated;
   const checks = mergedChecks(fold, next.name, held.checks ?? [], stated.checks ?? []);
   const indexes: readonly IndexDescription[] = union(held.indexes, stated.indexes);
-  const foreignKeys: readonly ForeignKeyDescription[] = union(held.foreignKeys, stated.foreignKeys);
+  // A key over a column this chain renamed or dropped, and one onto it, is the other branch's copy
+  // of what the chain has moved since.
+  const stale = (table: string, columns: readonly string[]): boolean =>
+    columns.some((column) => fold.gone.has(key('column', table, column)));
+  const foreignKeys: readonly ForeignKeyDescription[] = union(
+    held.foreignKeys,
+    stated.foreignKeys.map((foreign) =>
+      stale(foreign.referencedTable, foreign.referencedColumns)
+        ? (held.foreignKeys.find((each) => each.name === foreign.name) ?? foreign)
+        : foreign,
+    ),
+  );
   return {
     ...stated,
+    primaryKey: stale(next.name, stated.primaryKey) ? held.primaryKey : stated.primaryKey,
     columns: mergedColumns(held.columns, stated.columns),
     indexes,
     foreignKeys,

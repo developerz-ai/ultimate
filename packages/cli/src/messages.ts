@@ -164,9 +164,10 @@ const CATALOG = {
   'cli.generate.wrote': 'wrote {count} file(s) for {kind} {name}',
   // The run that declared a table: `{next}` is commands, joined with `&&`, that run as printed.
   'cli.generate.wroteNext': 'wrote {count} file(s) for {kind} {name} — next: {next}',
-  // `x g sign-in --password`: the commands, then the page they open and who signs in on it.
+  // `x g sign-in --password`: the commands, then the page they open and who signs in on it. The seed
+  // skips an address that has an account, and says which it did: the password is its own only then.
   'cli.generate.signInNext':
-    'wrote {count} file(s) for {kind} {name} — next: {next}   # then open {url} and sign in as {email}, password "{password}"',
+    'wrote {count} file(s) for {kind} {name} — next: {next}   # then open {url}: if the seed says 1 inserted, sign in as {email}, password "{password}"; if skipped, that account keeps its own password',
   // A distinct key, not the same sentence with a flag beside it: `--dry-run` reported "wrote 4
   // file(s)" while `data.dryRun` said nothing had landed, so an agent branching on `summary`
   // believed the files were on disk.

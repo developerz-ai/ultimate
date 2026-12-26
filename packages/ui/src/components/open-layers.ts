@@ -4,7 +4,7 @@
 // lives on the document under one `Symbol.for` key, as `use-hotkeys.ts` does.
 
 import { isComposingKey } from '../composing-key';
-import { modalOver } from '../modal-over';
+import { underModal } from '../modal-over';
 
 const SLOT: unique symbol = Symbol.for('ultimate.layers');
 
@@ -46,11 +46,10 @@ const popoverIn = (root: Element | undefined): boolean =>
 export function openLayer(root: () => Element | undefined, close: () => void): () => void {
   const layer = {};
   const letGo = holdLayer(layer);
-  const covered = modalOver();
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event)) return;
     if ((document as LayerHost)[SLOT]?.at(-1) !== layer) return;
-    if (popoverIn(root()) || covered(root())) return;
+    if (popoverIn(root()) || underModal(root(), event)) return;
     event.preventDefault();
     close();
   };

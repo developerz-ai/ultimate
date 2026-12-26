@@ -171,6 +171,34 @@ describe('RowWindows', () => {
     expect(windows.rows(feed)[0]).not.toHaveProperty('nick');
   });
 
+  test('and goes with the last window that shows it, however that one lets go of the row', () => {
+    const LEAVES: Readonly<Record<string, (windows: RowWindows, twin: Registration) => void>> = {
+      'the row leaves it': (windows, twin) =>
+        windows.patch(twin, [{ op: 'delete', id: 'p1', row: null, lsn: 'b' }]),
+      'a snapshot without the row': (windows, twin) => windows.snapshot(twin, 'posts', []),
+      'its rows are of another type': (windows, twin) =>
+        windows.snapshot(twin, 'notes', [{ id: 'p1', nick: 'a note’s own' }]),
+    };
+    for (const [what, leave] of [...Object.entries(LEAVES), ['it closes', undefined] as const]) {
+      const windows = new RowWindows(new RecordStore());
+      const [feed, twin] = [registration('liveFeed'), registration('liveFeed')];
+      windows.open(feed);
+      const close = windows.open(twin);
+      const whole = { id: 'p1', likes: 1, nick: 'shown', body: 'long' };
+      windows.snapshot(feed, 'posts', [{ id: 'p1', likes: 1, nick: 'shown' }]);
+      windows.snapshot(twin, 'posts', [whole]);
+      windows.snapshot(feed, 'posts', [{ id: 'p1', likes: 1 }]);
+      expect({ what, row: windows.rows(feed)[0] }).toEqual({ what, row: whole });
+      if (leave === undefined) close();
+      else leave(windows, twin);
+      // Only what a window was told is gone: nobody said that of the other column.
+      expect({ what, row: windows.rows(feed)[0] }).toEqual({
+        what,
+        row: { id: 'p1', likes: 1, body: 'long' },
+      });
+    }
+  });
+
   test('closing releases every row it held — an unmounted component is not a leak', () => {
     const map = new RecordStore();
     const windows = new RowWindows(map);

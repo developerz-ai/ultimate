@@ -147,6 +147,21 @@ describe('a fact no key can name', () => {
     expect(JSON.stringify(warned[0])).not.toContain('secret-team');
   });
 
+  test('a fact under a symbol is one: a rule reads it, and no key says it is there', () => {
+    const TIER = Symbol('tier');
+    const holding = (tier: string, more = {}) => withFactsOf({ ...more, [TIER]: tier } as never);
+    // It crosses to the next actor, so two of them can differ in it alone.
+    const next = withFacts(holding('pro'), { teamId: 't1' } as ActorFactMap);
+    expect((next.facts as Readonly<Record<symbol, unknown>>)[TIER]).toBe('pro');
+    for (const actor of [holding('pro'), holding('free'), holding('pro', { teamId: 't1' }), next]) {
+      expect(actorAuthority(actor)).toBeUndefined();
+    }
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toMatchObject({ fact: 'Symbol(tier)' });
+    expect(String(warned[0]?.['cause'])).toContain('is declared under a symbol');
+    expect(String(warned[0]?.['fix'])).toStartWith('withFacts(actor, { "tier": ');
+  });
+
   test('a withheld fact is one, unread and unsaid: nothing where it is resolved would change it', () => {
     const queued = withheldFacts(['teamId'], () =>
       expect.unreachable('a key read a withheld fact'),
@@ -173,6 +188,35 @@ describe('a fact no key can name', () => {
     expect(warned.map((fields) => fields['fact'])).toEqual(['tree', 'notes', 'list', 'b']);
     expect(String(warned[0]?.['cause'])).toContain(String(MAX_RENDERED_FACTS));
   });
+
+  /** `leaf` wrapped `levels` times. */
+  const wrapped = (levels: number, leaf: unknown, wrap: (inner: unknown) => unknown): unknown => {
+    let value = leaf;
+    for (let level = 0; level < levels; level += 1) value = wrap(value);
+    return value;
+  };
+
+  test.each([
+    ['an array', () => [], (inner: unknown) => [inner]],
+    ['an object', () => ({}), (inner: unknown) => ({ inner })],
+    ['a Set', () => new Set(), (inner: unknown) => new Set([inner])],
+    ['a Map', () => new Map(), (inner: unknown) => new Map([['k', inner]])],
+  ])('a chain of %s 20,000 deep has no key, and 200 deep it has one', (_kind, leaf, wrap) => {
+    expect(keyOf({ chain: wrapped(20_000, leaf(), wrap) })).toBeUndefined();
+    expect(keyOf({ chain: wrapped(200, leaf(), wrap) })).toBeString();
+  });
+
+  test.each([
+    ['an array', () => [], (inner: unknown) => [inner, inner]],
+    ['an object', () => ({}), (inner: unknown) => ({ a: inner, b: inner })],
+    ['a Map', () => new Map(), (inner: unknown) => new Map([[inner, inner]])],
+  ])(
+    '%s held twice at each of 60 levels has no key, though its leaves are empty',
+    (_k, leaf, wrap) => {
+      expect(keyOf({ tree: wrapped(60, leaf(), wrap) })).toBeUndefined();
+      expect(keyOf({ tree: wrapped(4, leaf(), wrap) })).toBeString();
+    },
+  );
 
   test('a long list of ids is well inside the bound', () => {
     const friends = new Set(Array.from({ length: 10_000 }, () => crypto.randomUUID()));

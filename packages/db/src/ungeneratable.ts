@@ -13,6 +13,7 @@ import { ROW_SECURITY_POLICY, SCHEMA_LOCKDOWN } from './row-security';
 import { stripSqlNoise } from './sql-noise';
 import { statementExcerpt } from './statement-excerpt';
 import { statementsOf } from './statement-split';
+import { VIEW_GRANTS } from './view-grants';
 
 /** One statement form `generateMigration` emits, matched on its leading verb phrase. */
 export interface GeneratableForm {
@@ -62,6 +63,8 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   { name: 'create materialized view', pattern: /^create\s+materialized\s+view\b/ },
   { name: 'drop view', pattern: /^drop\s+view\b/ },
   { name: 'drop materialized view', pattern: /^drop\s+materialized\s+view\b/ },
+  // What was granted on a rebuilt view, kept and given again (`view-grants.ts`): two `do` blocks.
+  { name: 'do … (view grants)', identifier: VIEW_GRANTS, pattern: /^do$/ },
   { name: 'add column', pattern: /^alter\s+table\s[\s\S]*?\badd\s+column\b/ },
   { name: 'drop column', pattern: /^alter\s+table\s[\s\S]*?\bdrop\s+column\b/ },
   // `column-rename.ts`: the column, and each index and constraint its name was in.

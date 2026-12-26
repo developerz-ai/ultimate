@@ -369,7 +369,6 @@ describe('preflight, over a real diff', () => {
       './packages/cli/src/a.ts',
       'packages/./cli',
       'packages//cli',
-      'packages/core/../cli',
       `${dir}/packages/./cli`,
     ])
       expect((await preflight(dir, quiet, [path])).touched, path).toEqual(['cli']);
@@ -396,9 +395,26 @@ describe('preflight, over a real diff', () => {
     expect(refused.ours.map((finding) => finding.code)).toEqual(['X_CLI_BAD_FLAG']);
     expect(refused.ours[0]?.cause).toContain('packages/cii');
     expect(refused.ours[0]?.cause).not.toContain('packages/cli,');
-    // A place outside the checkout exists, and nothing here can have changed under it.
-    const outside = await preflight(dir, never, ['packages/../..']);
-    expect(outside.ours.map((finding) => finding.code)).toEqual(['X_CLI_BAD_FLAG']);
+    // Outside the checkout, though a file of that name is inside it: `/tmp/foo` read as `tmp/foo`.
+    // And a `..`, which behind a symlink is another folder than its spelling says.
+    await Bun.write(`${dir}/tmp/foo`, 'inside\n');
+    await git(dir, 'add', 'tmp/foo');
+    await git(dir, 'commit', '-qm', 'foo');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    for (const path of [
+      '/tmp/foo',
+      '..',
+      'packages/../..',
+      'packages/core/../cli',
+      `${dir}/../x`,
+    ]) {
+      const outside = await preflight(dir, never, [path]);
+      expect(
+        outside.ours.map((finding) => finding.code),
+        path,
+      ).toEqual(['X_CLI_BAD_FLAG']);
+      expect(outside.ours[0]?.cause, path).toContain(path);
+    }
   });
 
   test('a deleted path still narrows the diff, and an unchanged one is said to be', async () => {

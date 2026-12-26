@@ -35,6 +35,7 @@ function Page() {
   const page = window as unknown as Record<string, unknown>;
   page['__ran'] = [];
   const [panel, setPanel] = createSignal(false);
+  page['__setPanel'] = setPanel;
   const [menu, setMenu] = createSignal(false);
   const [edit, setEdit] = createSignal(false);
   const [dialog, setDialog] = createSignal(false);
@@ -214,6 +215,29 @@ describe.skipIf(chrome === undefined && !required)('open layers in a browser', (
       await press('Escape');
       expect(await read(POPOVER)).toBe(false);
       expect(await read('document.activeElement.id')).toBe('filters');
+    },
+    STEP_MS * 2,
+  );
+
+  test(
+    'a dialog closed and opened again over a Popover has the keys, though it was open before it',
+    async () => {
+      const BESIDE = `document.getElementById('beside')`;
+      const at = `[...document.querySelectorAll('#beside button')].indexOf(document.activeElement)`;
+      await page().evaluate(`${BESIDE}.showModal()`);
+      await page().evaluate('window.__setPanel(true)');
+      await settled();
+      for (let time = 0; time < 2; time += 1) {
+        expect(await read(`[${POPOVER}, ${BESIDE}.open]`)).toEqual([true, true]);
+        await page().evaluate(`${BESIDE}.querySelector('button').focus()`);
+        await press('Tab');
+        expect(await read(at)).toBe(1);
+        await press('Escape');
+        expect(await read(`[${POPOVER}, ${BESIDE}.open]`)).toEqual([true, false]);
+        if (time === 0) await page().evaluate(`${BESIDE}.showModal()`);
+      }
+      await press('Escape');
+      expect(await read(POPOVER)).toBe(false);
     },
     STEP_MS * 2,
   );

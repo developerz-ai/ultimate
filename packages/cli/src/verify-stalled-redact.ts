@@ -1,89 +1,174 @@
-// A stopped step's child text as its finding may repeat it: the last line printed and each argv,
-// with every credential cut. A finding is published (`--json`, CI annotations, a PR comment), and
-// what a child printed or was started with is data the gate never vetted.
+// The one rule for what a stopped step's child printed, or was started with, before anything else
+// reads it: every credential cut, out of the whole text. A finding is published (`--json`, CI
+// annotations, a PR comment) and the kept file is a CI artifact, and the gate never vetted that text.
+// Two doors apply it, `recordRuns` and `failedRunsTally`; behind them nothing is raw.
 
 import { isRedactedKey, REDACTED, redactUrlPassword } from '@ultimat3/core';
+import { plainBunOutput } from './bun-output';
+import type { ExecResult } from './exec';
+import { markOf } from './verify-stalled-headers';
+
+type Env = Readonly<Record<string, string | undefined>>;
 
 /** Shorter than this, a secret-named env value is a flag (`true`, `3000`) that would match anywhere. */
 const MIN_ENV_SECRET = 6;
+/** One line of a credential of several is one too, once it is too long to be a word of prose. */
+const MIN_ENV_SECRET_LINE = 16;
 
-/** `NAME=value`, `NAME: value`, `--name=value`: the value a scheme word and its token, or one word. */
-const ASSIGNED =
-  /(?<![\w-])(-{0,2}[A-Za-z_][\w.-]*)(=|:[ \t]*)((?:Bearer|Basic|Token)[ \t]+\S+|"[^"]*"|'[^']*'|[^\s"',;]+)/gi;
-
-/** `--name value`: the next word, unless it is itself a flag. */
-const FLAG_VALUE = /(?<![\w-])(--?[A-Za-z][\w-]*)([ \t]+)(?!-)(\S+)/g;
+/** Line for line, so that line 40 of the raw text is still line 40 of what is shown. */
+const hidden = (value: string): string => value.replace(/[^\n]+/g, REDACTED);
 
 /**
- * Every `pattern` match whose name is secret-named, its value cut. A match whose name is NOT is
- * stepped past by its name and separator only, so the scan resumes INSIDE its value: in
- * `log: API_KEY=sk-…` the value of `log` holds the assignment that must be found.
+ * A name and what stands between it and its value: `NAME=`, `name: `, `"name": `, `\"name\":`,
+ * `name = `, `name => `, and `--name `, whose value is the next word unless that is a flag.
  */
-function cutNamed(text: string, pattern: RegExp): string {
-  const scan = new RegExp(pattern.source, pattern.flags);
+const HEAD =
+  /(?<![\w.-])(?:([\w.-]+)(?:\\*["'`])?[ \t]*(?::=?|=+>?)[ \t]*|(--?[A-Za-z][\w-]*)[ \t]+(?!-))/g;
+
+const named = (name: string): boolean =>
+  isRedactedKey(name.replace(/^[-.]+/, '')) || isRedactedKey(name.slice(name.lastIndexOf('.') + 1));
+
+const SCHEME_VALUE = /(?:Bearer|Basic|Token)[ \t]+\S+/iy;
+const WORD_VALUE = /[^\s"',;]+/y;
+const QUOTES = '"\'`';
+
+/** Where the quoted text that opens at `at` ends; one that never closes takes all there is. */
+function quotedEnd(text: string, at: number): number {
+  let open = at;
+  while (text[open] === '\\') open += 1;
+  const quote = text[open] ?? '';
+  const escapes = open - at;
+  // Forward by one at least, whatever stands there.
+  for (let next = open + 1; next < text.length; next += 1) {
+    if (text[next] !== quote) continue;
+    let slashes = 0;
+    while (text[next - 1 - slashes] === '\\') slashes += 1;
+    // Inside quoted text a quote has more backslashes than the ones around it.
+    if (escapes === 0 ? slashes % 2 === 0 : slashes <= escapes) return next + 1;
+  }
+  return text.length;
+}
+
+/** Where the value that starts at `at` ends: a quoted text, a list or an object whole, or one word. */
+function valueEnd(text: string, at: number): number {
+  let depth = 0;
+  let next = at;
+  while (next < text.length) {
+    const char = text[next] ?? '';
+    const quoted =
+      QUOTES.includes(char) || (char === '\\' && /^\\+["'`]/.test(text.slice(next, next + 8)));
+    if (quoted) next = quotedEnd(text, next);
+    else if (char === '[' || char === '{') depth += 1;
+    else if ((char === ']' || char === '}') && depth > 0) depth -= 1;
+    else if (depth === 0) {
+      for (const rule of [SCHEME_VALUE, WORD_VALUE]) {
+        rule.lastIndex = next;
+        if (rule.test(text)) return rule.lastIndex;
+      }
+      return next;
+    }
+    if (!quoted) next += 1;
+    if (depth === 0) return next;
+  }
+  return next;
+}
+
+/**
+ * Every value with a secret name, cut. A name that is NOT is stepped past alone, so the scan goes on
+ * INSIDE its value: in `log: API_KEY=sk-…` the value of `log` holds the assignment to find.
+ */
+function cutNamed(text: string): string {
   let out = '';
   let from = 0;
-  for (let match = scan.exec(text); match !== null; match = scan.exec(text)) {
-    const [whole, name = '', sep = ''] = match;
-    const head = match.index + name.length + sep.length;
-    if (named(name)) {
-      out += `${text.slice(from, head)}${REDACTED}`;
-      from = match.index + whole.length;
-      scan.lastIndex = from;
-    } else {
-      // Forward only: the head is past the match start, since a name holds one character at least.
-      scan.lastIndex = head;
-    }
+  HEAD.lastIndex = 0;
+  for (let match = HEAD.exec(text); match !== null; match = HEAD.exec(text)) {
+    if (!named(match[1] ?? match[2] ?? '')) continue;
+    const at = HEAD.lastIndex;
+    const end = valueEnd(text, at);
+    out += text.slice(from, at) + hidden(text.slice(at, end));
+    from = end;
+    HEAD.lastIndex = end;
   }
   return out + text.slice(from);
 }
 
+/** A private key as it is printed bare, or as JSON writes it; one cut short takes all there is. */
+const PRIVATE_KEY =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|$)/g;
 const BEARER = /\b(Bearer|Basic)([ \t]+)(?!\[redacted\])\S+/g;
 
-const named = (name: string): boolean => isRedactedKey(name.replace(/^-+/, ''));
-
-type Env = Readonly<Record<string, string | undefined>>;
-
-/** `text` without this process's secret-named env values: a child inherits them. */
-function cutEnvValues(text: string, env: Env): string {
-  const values = Object.entries(env)
-    .flatMap(([name, value]) =>
-      value !== undefined && value.length >= MIN_ENV_SECRET && isRedactedKey(name) ? [value] : [],
-    )
-    .sort((a, b) => b.length - a.length);
+/** Text with no line of bun's own in it, so a credential in it may run over several. */
+const cutText = (text: string, secrets: readonly string[]): string => {
   let out = text;
-  for (const value of values) out = out.replaceAll(value, REDACTED);
-  return out;
-}
-
-/** `text` without the credentials its own shape gives away. */
-function cutByShape(text: string): string {
-  const named = cutNamed(cutNamed(redactUrlPassword(text), ASSIGNED), FLAG_VALUE);
-  return named.replace(BEARER, `$1$2${REDACTED}`);
-}
-
-/**
- * `text` with credentials cut: this process's secret-named env values wherever they appear (a
- * child inherits them), a URL's password, a secret-named assignment or flag's value, and a
- * `Bearer`/`Basic` token. Core's one name rule (`isRedactedKey`) decides what a name hides.
- */
-export const redactedText = (text: string, env: Env = process.env): string =>
-  cutByShape(cutEnvValues(text, env));
-
-/** A word this long is data (base64, a minified file), not a sentence. */
-const LONGEST_WORD = 4_000;
-const WORD = /[^\s"',;]+/g;
-
-/**
- * `redactedText` over all that a step printed. The rules read a word again from each `.` and `:` in
- * it, 30 s for one of 100,000 characters, so a long one is left out and its length said.
- */
-export const redactedOutput = (text: string, env: Env = process.env): string =>
-  cutByShape(
-    cutEnvValues(text, env).replace(WORD, (word) =>
-      word.length > LONGEST_WORD ? `[${String(word.length)} characters left out]` : word,
-    ),
+  for (const secret of secrets) out = out.replaceAll(secret, hidden);
+  return cutNamed(redactUrlPassword(out.replace(PRIVATE_KEY, hidden))).replace(
+    BEARER,
+    `$1$2${REDACTED}`,
   );
+};
+
+/** This process's secret-named env values: a child inherits them, and may print one as JSON does. */
+function envSecrets(env: Env): readonly string[] {
+  const secrets = Object.entries(env).flatMap(([name, value]) => {
+    if (value === undefined || value.length < MIN_ENV_SECRET || !isRedactedKey(name)) return [];
+    const lines = value.split('\n').map((line) => line.trim());
+    return [
+      value,
+      JSON.stringify(value).slice(1, -1),
+      ...lines.filter((line) => line.length >= MIN_ENV_SECRET_LINE),
+    ];
+  });
+  return [...new Set(secrets)].sort((a, b) => b.length - a.length);
+}
+
+/**
+ * The file a line of bun's own names. Left as it is, or a password that is a word (`postgres`) would
+ * take the name out of `postgres.test.ts`, and the finding would send its reader to no file.
+ */
+const NAMES_FILE =
+  /^(?:(?:::group::)?[^\s:="'`][^:="'`]*\.(?:test|spec)\.[cm]?[jt]sx?:(?: \(run #\d+\))?|\s*✗ [^:="'`]+\.(?:test|spec)\.[cm]?[jt]sx? \([^"'=]*\))\s*$/;
+
+/**
+ * `text` with every credential cut: this process's secret-named env values, a URL's password, the
+ * value of a secret name, a private key, and what follows `Bearer` or `Basic`. Core's one name rule
+ * (`isRedactedKey`) decides what a name hides. Give it ALL that was printed, never a piece: half of a
+ * credential is what no rule knows. It has as many lines as `text`, and no colour. A verdict or a
+ * file's name on a line of its own ends a value that never closed, so none is lost inside one.
+ */
+export function redactedText(text: string, env: Env = process.env): string {
+  const plain = plainBunOutput(text);
+  const secrets = envSecrets(env).filter((secret) => plain.includes(secret));
+  const lines = plain.split('\n');
+  const out: string[] = [];
+  let from = 0;
+  const cutTo = (end: number): void => {
+    if (end > from) out.push(cutText(lines.slice(from, end).join('\n'), secrets));
+  };
+  for (const [at, line] of lines.entries()) {
+    const names = NAMES_FILE.test(line);
+    if (!names && markOf(line) === undefined) continue;
+    cutTo(at);
+    out.push(names ? line : cutText(line, secrets));
+    from = at + 1;
+  }
+  cutTo(lines.length);
+  return out.join('\n');
+}
+
+const cuts = new WeakMap<ExecResult, ExecResult>();
+
+/** `result` with both its streams cut, each whole. Once per result, however many ask. */
+export function redactedRun(result: ExecResult): ExecResult {
+  const known = cuts.get(result);
+  if (known !== undefined) return known;
+  const cut = {
+    ...result,
+    stdout: redactedText(result.stdout),
+    stderr: redactedText(result.stderr),
+  };
+  cuts.set(result, cut);
+  return cut;
+}
 
 /** A flag with no `=`, whose value is therefore the next argument. */
 const BARE_FLAG = /^--?[A-Za-z][\w-]*$/;

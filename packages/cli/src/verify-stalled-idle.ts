@@ -11,18 +11,17 @@ import type { StalledRun, StoppedExpiry } from './verify-stalled';
 import { failedBeforeDeadline, stalledOutput, stalledRun } from './verify-stalled';
 import type { CpuEntry, CpuReader } from './verify-stalled-cpu';
 import { cpuSince, readCpuTable, treeCpu } from './verify-stalled-cpu';
-import type { StoppedFacts, StoppedReport } from './verify-stalled-progress';
+import type { LastLine, StoppedFacts, StoppedReport } from './verify-stalled-progress';
 import { stoppedClause, stoppedFacts, stoppedFix } from './verify-stalled-progress';
-import { redactedArgv, redactedOutput, redactedText } from './verify-stalled-redact';
+import { redactedArgv } from './verify-stalled-redact';
 import type { StoppedStep } from './verify-stalled-stop';
 import type { StepOutcome, VerifyStepName } from './verify-step';
 import { IDLE_TIMEOUT_FIELD } from './verify-step-deadline';
 
-/** The quiet stretch that stopped a step: how long, and the last line any child printed. */
+/** The quiet stretch that stopped a step: how long it was, and the limit it passed. */
 export interface IdleStall {
   readonly idleMs: number;
   readonly quietMs: number;
-  readonly lastLine?: string;
 }
 
 /**
@@ -33,13 +32,6 @@ export interface IdleStall {
 export const IDLE_CPU_SHARE = 0.02;
 
 /** How often the limit is checked: a quarter of it, so a stall is stopped within 1.25× the limit. */
-/** The last non-blank line of what the children printed, trimmed. */
-export const lastLineOf = (tail: string): string | undefined =>
-  tail
-    .split('\n')
-    .map((line) => line.trim())
-    .findLast((line) => line !== '');
-
 const tickFor = (idleMs: number): number => Math.min(30_000, Math.max(25, Math.floor(idleMs / 4)));
 
 export interface IdleOptions {
@@ -99,12 +91,7 @@ export async function raceIdle<T>(
       // ran is newer than the snapshot above, and a stall is judged on what is true now.
       observe(realPerformanceNow(), guard.activity());
       if (cpu !== undefined && now - busyAt >= idleMs) {
-        const line = lastLineOf(guard.activity().tail);
-        resolve({
-          idleMs,
-          quietMs: Math.round(now - busyAt),
-          ...(line === undefined ? {} : { lastLine: line }),
-        });
+        resolve({ idleMs, quietMs: Math.round(now - busyAt) });
         return;
       }
       arm();
@@ -142,16 +129,11 @@ export type StepStalledMeta = {
   readonly inFlight: readonly StalledRun[];
 } & StoppedFacts;
 
-/**
- * The last line as a finding may repeat it. It comes from the end of what the children printed, so it
- * can start inside a credential, or be one line of one: where the whole output, cut of credentials,
- * no longer has it, that output's own last line is said.
- */
-function shownLastLine(line: string | undefined, runs: StoppedExpiry['inFlight']) {
-  if (line === undefined) return undefined;
-  const cut = redactedOutput(runs.map((run) => run.output ?? '').join('\n'));
-  const last = lastLineOf(cut);
-  return last === undefined || cut.includes(line) ? redactedText(line) : last;
+function lastLineClause(last: LastLine | undefined): string {
+  if (last === undefined) return '; its children had printed nothing at all';
+  return last.line === undefined
+    ? '; the last line printed is not shown: that run gave its output up only in part, and part of a credential is not known for one'
+    : `; the last line printed was ${renderCauseValue(last.line)}`;
 }
 
 /** The step that went quiet, on its own line: what it last printed, and what it waited on. */
@@ -165,11 +147,7 @@ export function stepStalledFinding(
   const runs = expiry.inFlight.flatMap((run) => stalledRun(run) ?? []);
   const stuck = runs.flatMap((run) => run.stuck);
   const waiting = expiry.inFlight[0];
-  const lastLine = shownLastLine(stall.lastLine, expiry.inFlight);
-  const said =
-    lastLine === undefined
-      ? '; its children had printed nothing at all'
-      : `; the last line printed was ${renderCauseValue(lastLine)}`;
+  const lastLine = report.last?.line;
   const on =
     stuck.length > 0
       ? `; still running: ${stuck.slice(0, 5).join(', ')}`
@@ -183,13 +161,13 @@ export function stepStalledFinding(
     idleMs: stall.idleMs,
     quietMs: stall.quietMs,
     ...(lastLine === undefined ? {} : { lastLine }),
-    killed: expiry.killed.map((one) => ({ pid: one.pid, command: redactedText(one.command) })),
+    killed: expiry.killed.map(({ pid, command: line }) => ({ pid, command: line })),
     inFlight: runs,
     ...stoppedFacts(report),
   };
   return {
     code: 'X_VERIFY_STEP_STALLED',
-    cause: `step "${step}" printed nothing and used under ${String(IDLE_CPU_SHARE * 100)}% of a CPU for ${String(Math.round(stall.quietMs / 1000))} s (its idle limit is ${String(stall.idleMs)} ms) while its deadline had not passed, so it was stopped and ${String(expiry.killed.length)} process(es) it had started were killed${said}${on}${stoppedClause(report)}`,
+    cause: `step "${step}" printed nothing and used under ${String(IDLE_CPU_SHARE * 100)}% of a CPU for ${String(Math.round(stall.quietMs / 1000))} s (its idle limit is ${String(stall.idleMs)} ms) while its deadline had not passed, so it was stopped and ${String(expiry.killed.length)} process(es) it had started were killed${lastLineClause(report.last)}${on}${stoppedClause(report)}`,
     fix: stoppedFix({
       ...(report.files === undefined ? {} : { files: report.files }),
       running: stuck,

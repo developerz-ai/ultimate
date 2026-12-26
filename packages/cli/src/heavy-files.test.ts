@@ -13,6 +13,8 @@ import { isHeld, prepareLedger, publishRevised } from './heavy-files';
 import { flockBinding } from './heavy-flock';
 import { readLedger, reserve } from './heavy-ledger';
 
+// flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
+const NO_FLOCK = process.platform === 'win32';
 const dirs: string[] = [];
 const scratch = (): string => {
   const dir = mkdtempSync(join(tmpdir(), 'heavy-files-'));
@@ -34,7 +36,7 @@ const tryLock = async () => {
 // A shrink publishes a live hold's smaller document while `x heavy status` and admission read it:
 // a reader mid-update sees the old charge or the new one, never a torn one that parses smaller
 // (200 cut to 150 reads 100 with one digit down), and the locked file never changes inode.
-describe('publishRevised', () => {
+describe.skipIf(NO_FLOCK)('publishRevised', () => {
   const admitted = async (dir: string) => {
     const hold = await reserve({
       dir,

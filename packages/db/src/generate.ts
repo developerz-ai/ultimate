@@ -24,6 +24,7 @@ import type { Regeneration } from './generated-column';
 import { generatedClause, isGenerated, regenerate } from './generated-column';
 import { createIndex, impliedByColumnClause } from './index-ddl';
 import { extensionStatements } from './index-extension';
+import { freeMovedNames } from './index-name-moved';
 import { indexPlan } from './index-plan';
 import {
   type ColumnDescription,
@@ -318,9 +319,10 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   const { tables, views } = splitViews(given.entities);
   // A renamed column is asked about and moved first: every arm below then reads one recorded schema,
   // with the new name on it, and writes only what changed besides the name.
-  const renames = renameColumns(tables, given.current ?? { tables: [] }, given);
-  const { current } = renames;
-  const options = { ...given, entities: withSameTenantIndexes(tables, current) };
+  const freed = freeMovedNames(tables, given.current ?? { tables: [] });
+  const renames = renameColumns(tables, freed.current, given);
+  const { current, fates } = renames;
+  const options = { ...given, fates, entities: withSameTenantIndexes(tables, current) };
   const plan: Plan = { up: [], down: [] };
   // Applied AFTER `plan`, outside its transaction, in a step of its own (`concurrent-plan.ts`).
   const concurrent = emptyConcurrentPlan();
@@ -449,6 +451,7 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
       ...schemaLockdown(rowSecurity),
       ...extensionStatements(options.entities, current),
       ...viewed.before.up,
+      ...freed.up,
       ...aroundRenames.up,
       ...renames.up,
       ...preAlters.up,
@@ -460,6 +463,7 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
     // ends have been retyped back, which is every other statement in the script.
     down: [
       ...viewed.before.down,
+      ...freed.down,
       ...aroundRenames.down,
       ...renames.down,
       ...preAlters.down,

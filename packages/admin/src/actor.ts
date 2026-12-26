@@ -15,6 +15,10 @@ import {
 } from '@ultimat3/core';
 import type { AdminActor } from './authz';
 
+/** The facts under a symbol: a rule reads one like any other, and `factNames` has no name for it. */
+export const unnamedFacts = (actor: Pick<AdminActor, 'facts'>): readonly symbol[] =>
+  Object.getOwnPropertySymbols(actor.facts ?? {});
+
 /**
  * Core's actor as the admin carries it — the ONE mapping in, used by the request actor below and
  * by `mcp.ts`'s caller. Kind, scopes, `onBehalfOf` and the app's facts cross with the grants and the
@@ -29,7 +33,7 @@ export const adminActorOf = (actor: Actor): AdminActor => ({
   ...(actor.scopes.length === 0 ? {} : { scopes: actor.scopes }),
   ...(actor.orgId === undefined ? {} : { orgId: actor.orgId }),
   ...(actor.onBehalfOf === undefined ? {} : { onBehalfOf: actor.onBehalfOf }),
-  ...(factNames(actor).length === 0 ? {} : { facts: actor.facts }),
+  ...(factNames(actor).length + unnamedFacts(actor).length === 0 ? {} : { facts: actor.facts }),
 });
 
 /**

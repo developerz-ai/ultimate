@@ -549,7 +549,14 @@ const newsItems = async (): Promise<readonly FeedItem[]> => [
 
 const newsFeed = async (siteUrl: string) =>
   buildFeed(
-    { title: 'News', description: 'What changed', siteUrl, feedUrl: NEWS_FEEDS, language: 'en' },
+    {
+      title: 'News',
+      description: 'What changed',
+      siteUrl,
+      feedUrl: NEWS_FEEDS.rss,
+      feedUrls: NEWS_FEEDS,
+      language: 'en',
+    },
     await newsItems(),
   );
 
@@ -581,7 +588,7 @@ export async function writeNewsFeeds(out: string, siteUrl: string): Promise<void
 | running app, `apps/web/runtime.ts` | `routes: newsFeedRoutes(Bun.env.APP_URL ?? 'http://localhost:3000'),` in `runtime` |
 | static export, `apps/web/prerender.ts` | `await writeNewsFeeds(out, report.origin);` after `prerenderSite()` |
 
-- `feedUrl` takes one address per format, and each document names its own. A plain string is for an app that publishes one format.
+- `feedUrls` takes one address per format, and each document names its own. `feedUrl` alone is for an app that publishes one format.
 - Both answer the same bytes when `APP_URL` in the container and `SITE_ORIGIN` in the build are the same origin.
 - `x new`'s `apps/web/runtime.test.ts` expects an empty runtime: name the three paths there.
 - A page names its feeds in `meta.links` ([SEO](SEO)).

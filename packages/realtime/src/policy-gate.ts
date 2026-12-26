@@ -43,7 +43,7 @@ export interface GateOptions {
 /** The shared window a scope is asked over. */
 export interface GateWindow {
   readonly relation: ReadRelation;
-  /** Its `.limit()`, once a read filled it: rows of this subscriber's may then be past its end. */
+  /** Its `.limit()`, while the last read filled it: rows of this subscriber's may then be past its end. */
   readonly cutAt?: number | undefined;
 }
 

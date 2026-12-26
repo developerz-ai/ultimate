@@ -1,6 +1,6 @@
 ### Added
 
-- `@ultimat3/seo`: `buildFeed()` takes one address per format, `feedUrl: { rss, atom, json }`, and each document names its own. With the one string, the Atom and the JSON document gave the RSS file as their address, and a reader that follows it landed on another format. A string is still the address of all three, for an app that publishes one. The new type is `FeedUrls`; code that reads `FeedChannel['feedUrl']` back as a string has to narrow it (#1905).
+- `@ultimat3/seo`: `buildFeed()` takes one address per format, `feedUrls: { rss, atom, json }` beside `feedUrl`, and each document names its own. With the one string, the Atom and the JSON document gave the RSS file as their address, and a reader that follows it landed on another format. `feedUrl` is still a string and the address of every document that `feedUrls` leaves out, so an app that publishes one format changes nothing. The new type is `FeedUrls` (#1905).
 
 ### Fixed
 

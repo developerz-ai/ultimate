@@ -47,6 +47,8 @@ export const EQUAL: readonly (readonly [unknown, readonly string[]])[] = [
   [{ a: null, b: { x: 'é"\\\n', y: [1, { p: 0.1, q: null }] } }, ['deep']],
   // A key holding `undefined` is a key no JSON has.
   [{ a: 1, gone: undefined }, ['object']],
+  // What `JSON.stringify` writes as the value it wraps is that value.
+  [{ a: Object(1) }, ['object']],
   // One number, however it is written: `1e21` is stored as its digits, and there is one zero.
   [1_000_000_000_000_000_000_000, ['big']],
   [-0, ['zero']],
@@ -73,6 +75,11 @@ export const JSON_TEXT: readonly (readonly [string, readonly string[]])[] = [
   ['9007199254740992', ['edge']],
   ['9007199254740993', []],
   ['1e400', []],
+  // The last a `numeric` holds on either side of its point, and a zero, which is one zero.
+  ['1e131071', []],
+  ['1e-16383', []],
+  ['0e999999', ['zero']],
+  ['{"a": 1.0}', ['object']],
 ];
 
 /** The near misses: another order of an array, a missing or extra key, another type. */

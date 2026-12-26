@@ -45,14 +45,15 @@ export interface StepOrder {
    * before it, one whose record is on its way included. At once, it would beat an answer the run had, or
    * will find on its record. Those that ask here leave in the order they came, and never reject.
    *
-   * A record still on its way is given `LANDS_WITHIN_MS`. A `failure` waits on for an answer that has
-   * landed and is only held back by such a one: the next replay gives it, whatever the body hears now.
-   * A `park` does not: no body acts on one, and that replay finds the answer.
+   * A record still on its way is given `LANDS_WITHIN_MS`. A `failure` waits on, one lease at most, for
+   * an answer that has landed and is only held back by such a one: the next replay gives it, whatever the
+   * body hears now. A `park` does not: no body acts on one, and that replay finds the answer.
    */
   settled(end: 'failure' | 'park'): Promise<void>;
 }
 
-export function stepOrder(signal: AbortSignal): StepOrder {
+/** `leaseMs`: that of the claim. Past it a store that has not answered is not going to. */
+export function stepOrder(signal: AbortSignal, leaseMs?: number): StepOrder {
   const entries: Entry[] = [];
   const byName = new Map<string, Entry>();
   const waiting = new Map<Entry, () => void>();
@@ -130,7 +131,8 @@ export function stepOrder(signal: AbortSignal): StepOrder {
     pumping = false;
   };
 
-  const everyoneBefore = async (kind: 'failure' | 'park', endsAt: number): Promise<void> => {
+  const everyoneBefore = async (kind: 'failure' | 'park', askedAt: number): Promise<void> => {
+    const left = (ms: number): number => askedAt + ms - ambientClock().monotonic();
     // One that ends in this very moment first: a sleep whose time had come before the attempt began.
     await promisesRun();
     const end = entries.length;
@@ -145,8 +147,9 @@ export function stepOrder(signal: AbortSignal): StepOrder {
       before = given;
       if (owed()) {
         signal.addEventListener('abort', quiet.changed);
-        const inTime = await quiet.until(() => !owed(), endsAt - ambientClock().monotonic());
-        if (!inTime) await quiet.until(() => !landed());
+        const inTime = await quiet.until(() => !owed(), left(LANDS_WITHIN_MS));
+        const held = leaseMs === undefined ? undefined : left(leaseMs);
+        if (!inTime) await quiet.until(() => !landed(), held);
         signal.removeEventListener('abort', quiet.changed);
         if (!inTime && owed()) return promisesRun();
       }
@@ -201,8 +204,8 @@ export function stepOrder(signal: AbortSignal): StepOrder {
       });
     },
     settled(end) {
-      const endsAt = ambientClock().monotonic() + LANDS_WITHIN_MS;
-      ending = ending.then(() => everyoneBefore(end, endsAt));
+      const askedAt = ambientClock().monotonic();
+      ending = ending.then(() => everyoneBefore(end, askedAt));
       return ending;
     },
   };

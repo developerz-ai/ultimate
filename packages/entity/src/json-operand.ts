@@ -9,6 +9,19 @@ import { asStored, hasNul } from './storable-text';
 /** `jsonb` keeps its strings as `text`: no NUL, no half of a surrogate pair. */
 const storable = (text: string): boolean => !hasNul(text) && asStored(text) === text;
 
+/** `new Number(5)` is written as 5, so it is judged as 5. */
+const unboxed = (part: unknown): unknown =>
+  part instanceof Number || part instanceof String || part instanceof Boolean
+    ? part.valueOf()
+    : part;
+
+/** An object of some class that JSON writes as `{}`: a `Map`, a `Set`, a `RegExp`, a `Promise`. */
+const writesNothing = (part: object): boolean => {
+  const kind: unknown = Object.getPrototypeOf(part);
+  const plain = kind === Object.prototype || kind === null || Array.isArray(part);
+  return !plain && Object.keys(part).length === 0;
+};
+
 /**
  * What `JSON.stringify` drops, or writes as `null` or `{}`, without a word: the operand would ask for
  * another value than the caller named. A KEY holding `undefined` is none of these: no JSON has that
@@ -19,9 +32,7 @@ const isLost = (part: unknown, listed: boolean): boolean =>
   typeof part === 'symbol' ||
   (typeof part === 'number' && !Number.isFinite(part)) ||
   (listed && part === undefined) ||
-  (part instanceof Date && Number.isNaN(part.getTime())) ||
-  part instanceof Map ||
-  part instanceof Set;
+  (typeof part === 'object' && part !== null && writesNothing(part));
 
 /**
  * The value as JSON text, or `undefined` when no `jsonb` holds it. `whole` is an OPERAND's rule:
@@ -29,11 +40,13 @@ const isLost = (part: unknown, listed: boolean): boolean =>
  */
 const textOf = (value: unknown, whole = false): string | undefined => {
   let held = true;
-  // `this` has the part as the caller wrote it: `toJSON` has made `null` of an invalid date by now.
-  const judge = function (this: unknown, key: string, part: unknown): unknown {
+  const judge = function (this: unknown, key: string, given: unknown): unknown {
+    const part = unboxed(given);
     if (!storable(key) || (typeof part === 'string' && !storable(part))) held = false;
-    const given = (this as Readonly<Record<string, unknown>>)[key];
-    if (whole && isLost(given, Array.isArray(this))) held = false;
+    if (whole && isLost(part, Array.isArray(this))) held = false;
+    // `toJSON` has made `null` of an invalid date by now; its holder still has the date.
+    const before = (this as Readonly<Record<string, unknown>>)[key];
+    if (whole && part === null && before instanceof Date) held = false;
     return part;
   };
   try {
@@ -51,43 +64,69 @@ const textOf = (value: unknown, whole = false): string | undefined => {
  */
 export const jsonText = (asked: unknown): string | undefined => textOf(asked, true);
 
+/** `JSON.parse` hands each number's own digits over: ES2025, in every Bun this package runs on. */
+type SourceReviver = (key: string, part: unknown, at: { readonly source?: string }) => unknown;
+const parsedBy = (text: string, reviver: SourceReviver): unknown =>
+  JSON.parse(text, reviver as (key: string, part: unknown) => unknown);
+
+/** `numeric` holds 131,072 digits before the point and 16,383 after it; `22003` past either. */
+const fitsNumeric = (source: string): boolean => {
+  const [mantissa = '', exponent = '0'] = source.toLowerCase().split('e');
+  const [whole = '', fraction = ''] = mantissa.replace('-', '').split('.');
+  const leading = (whole + fraction).search(/[1-9]/);
+  const before = leading === -1 ? 0 : whole.length + Number(exponent) - leading;
+  return before <= 131_072 && fraction.length - Number(exponent) <= 16_383;
+};
+
+interface Spelled {
+  readonly text: string;
+  /** Whether a `jsonb` holds the value: `"\u0000"` is JSON text, and Postgres refuses it. */
+  readonly held: boolean;
+}
+
 /**
  * What a string spells when it is JSON text itself: `{"a":1}` for `'{"a":1}'`. `JSON.stringify(value)`
  * was the only operand Postgres answered before the value itself was, so it still finds that value.
  * Removed in 34.0.0: a string is then only that string.
  */
-const spelledBy = (value: unknown): string | undefined => {
+const spelledBy = (value: unknown): Spelled | undefined => {
   if (typeof value !== 'string') return undefined;
+  let fits = true;
   try {
-    return textOf(JSON.parse(value)) === undefined ? undefined : value;
-  } catch {
-    // Not JSON text, so the string is only itself.
-    return undefined;
+    const parsed = parsedBy(value, (_key, part, { source }) => {
+      if (typeof part === 'number' && !fitsNumeric(source ?? String(part))) fits = false;
+      return part;
+    });
+    return { text: value, held: fits && textOf(parsed) !== undefined };
+  } catch (error) {
+    // Not JSON text, so the string is only itself. Text nested past the stack is JSON all the same.
+    return error instanceof SyntaxError ? undefined : { text: value, held: false };
   }
 };
 
 /**
  * The one `jsonb` an equality operand asks for, as text; `undefined` when nothing holds it. A string
- * that is JSON text asks for the value it spells and NOT for that very string beside it: a filtered
- * delete written that way would reach rows it never did.
+ * that is JSON text asks for the value it spells and NEVER for that very string, not beside the value
+ * and not in place of one no `jsonb` holds: a filtered delete would reach rows it never did.
  */
-export const jsonOperand = (asked: unknown): string | undefined =>
-  spelledBy(asked) ?? jsonText(asked);
-
-type SourceReviver = (key: string, part: unknown, at: { readonly source?: string }) => unknown;
+export const jsonOperand = (asked: unknown): string | undefined => {
+  const spelled = spelledBy(asked);
+  if (spelled === undefined) return jsonText(asked);
+  return spelled.held ? spelled.text : undefined;
+};
 
 /** A number by its digits, as `numeric` holds it: a JS number rounds past 2^53. */
 const tagged: SourceReviver = (_key, part, { source }) => {
   if (typeof part === 'string') return `s${part}`;
   if (typeof part !== 'number') return part;
   const digits = source ?? String(part);
+  // `0e5000` is zero, and `canonicalDecimal` reads no exponent that long.
+  if (/^-?[0.]+(?:e|$)/i.test(digits)) return 'n0';
   return `n${canonicalDecimal(digits) ?? digits}`;
 };
 
 /** One spelling per `jsonb` value: equal keys are what Postgres calls equal. */
-const keyOfText = (text: string): string =>
-  // The third argument is ES2025's and in every Bun this package runs on; the ES2023 types lack it.
-  canonicalJson(JSON.parse(text, tagged as (key: string, part: unknown) => unknown));
+const keyOfText = (text: string): string => canonicalJson(parsedBy(text, tagged));
 
 /** The key of a stored value; `undefined` for one Postgres could not have stored. */
 export const jsonKey = (held: unknown): string | undefined => {

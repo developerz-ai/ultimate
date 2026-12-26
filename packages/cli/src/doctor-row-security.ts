@@ -17,10 +17,13 @@ import {
 import {
   assertRowSecurityBinds,
   assertServingRoleOwnsNothing,
+  type DbClient,
   DbError,
+  LEDGER_TABLE,
   postgresClient,
   sql,
   statementTables,
+  withTransaction,
 } from '@ultimat3/db';
 import { describeTenancy } from '@ultimat3/entity';
 import { loadAppConfig } from './app-config-load';
@@ -77,18 +80,73 @@ export interface RowSecurityOffFact {
   readonly openings?: readonly Finding[] | undefined;
 }
 
-/** A schema of the serving role's path it may create in. */
+/** A schema of its own path or of the migrator's that the serving role may create in. */
 interface SchemaOpening {
   readonly schema: string;
-  /** As SQL spells it, and so are the two names below. */
+  /** As SQL spells it, and so is `holders`. */
   readonly spelled: string;
   readonly role: string;
   /** The schema's owner: the one role the revoke works for. */
   readonly owner: string;
   /** Every holder the role has the right from: PUBLIC, itself, each role it is a member of. */
   readonly holders: string;
-  /** Who owns the tables under a policy, here or else anywhere; `null` where there is none. */
-  readonly migrator: string | null;
+}
+
+/** The role `x db migrate` runs as, and the path it is configured with, as `search_path` takes one. */
+interface Migrator {
+  /** As SQL spells it. */
+  readonly spelled: string;
+  /** The schema its ledger is in: the first of its path when it ran, however that was set. */
+  readonly home: string;
+  readonly path: string | null;
+}
+
+/**
+ * Known by what nobody else makes: the ledger's owner. A table under a policy may be another tool's.
+ * The one on this role's path, else the only one there is; `undefined` where neither says who it is.
+ * Its configured path is read as Postgres picks it, the narrowest setting first.
+ */
+async function migratorOf(client: DbClient): Promise<Migrator | undefined> {
+  const rows = await client.query<Migrator & { readonly seen: boolean }>(sql`
+    select quote_ident(r.rolname) as spelled, quote_ident(n.nspname) as home,
+      c.oid = to_regclass(${LEDGER_TABLE}) as seen,
+      (select replace(substr(e, strpos(e, '=') + 1), '"$user"', quote_ident(r.rolname))
+        from pg_db_role_setting s, unnest(s.setconfig) e where e like 'search_path=%'
+        and s.setrole in (r.oid, 0) and s.setdatabase in (0, (select oid from pg_database where datname = current_database()))
+        order by s.setrole = 0, s.setdatabase = 0 limit 1) as path
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace join pg_roles r on r.oid = c.relowner
+    where c.relname = ${LEDGER_TABLE} and c.relkind = 'r' and r.rolname <> current_user`);
+  return rows.find((row) => row.seen) ?? (rows.length === 1 ? rows[0] : undefined);
+}
+
+/**
+ * Both questions, over this role's path and the migrator's behind it, set for one transaction: what
+ * the migration works in and the role does not name itself. A schema it may not use is on neither,
+ * and it can make nothing in one.
+ */
+async function openingsIn(client: DbClient): Promise<readonly Finding[]> {
+  const migrator = await migratorOf(client);
+  const more = [migrator?.path, migrator?.home].filter((each) => (each ?? '') !== '').join(', ');
+  if (more !== '') {
+    await client.query(sql`
+      select set_config('search_path', concat_ws(', ', nullif(current_setting('search_path'), ''), ${more}::text), true)`);
+  }
+  const rows = await client.query<SchemaOpening>(sql`
+    select n.nspname::text as schema, quote_ident(n.nspname) as spelled, current_user::text as role,
+      pg_get_userbyid(n.nspowner)::text as owner,
+      (select string_agg(distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end, ', ')
+        from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE'
+        and case when a.grantee = 0 then true else pg_has_role(a.grantee, 'USAGE') end) as holders
+    from pg_namespace n where n.nspname = any (current_schemas(false))
+    and has_schema_privilege(n.oid, 'CREATE') order by 1`);
+  const findings = rows.map((row) => openingFinding(row, migrator?.spelled ?? null));
+  try {
+    await assertServingRoleOwnsNothing(client);
+  } catch (error) {
+    if (!(error instanceof DbError) || error.code !== 'X_DB_ROW_SECURITY_BYPASSED') throw error;
+    findings.push(findingFrom(error));
+  }
+  return findings;
 }
 
 /**
@@ -105,24 +163,7 @@ async function schemaOpenings(
   const client = postgresClient({ url, role, env, applicationName: 'x-doctor' });
   try {
     await assertRowSecurityBinds(client);
-    const rows = await client.query<SchemaOpening>(sql`
-      select n.nspname::text as schema, quote_ident(n.nspname) as spelled, current_user::text as role,
-        pg_get_userbyid(n.nspowner)::text as owner,
-        (select string_agg(distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end, ', ')
-          from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE'
-          and case when a.grantee = 0 then true else pg_has_role(a.grantee, 'USAGE') end) as holders,
-        (select quote_ident(pg_get_userbyid(c.relowner)) from pg_class c where c.relrowsecurity
-          order by c.relnamespace = n.oid desc, 1 limit 1) as migrator
-      from pg_namespace n where n.nspname = any (current_schemas(false))
-      and has_schema_privilege(n.oid, 'CREATE') order by 1`);
-    const findings = rows.map(openingFinding);
-    try {
-      await assertServingRoleOwnsNothing(client);
-    } catch (error) {
-      if (!(error instanceof DbError) || error.code !== 'X_DB_ROW_SECURITY_BYPASSED') throw error;
-      findings.push(findingFrom(error));
-    }
-    return findings;
+    return await withTransaction(openingsIn, { client });
   } catch (error) {
     // Exempt, or the server did not answer: another probe's finding, both times.
     if (error instanceof DbError) return [];
@@ -132,8 +173,8 @@ async function schemaOpenings(
   }
 }
 
-function openingFinding(opening: SchemaOpening): Finding {
-  const { spelled, holders, migrator } = opening;
+function openingFinding(opening: SchemaOpening, migrator: string | null): Finding {
+  const { spelled, holders } = opening;
   const grant = `grant create on schema ${spelled} to `;
   const revoke = `revoke create on schema ${spelled} from ${holders}`;
   // Its own right first: a migrator may have had it through PUBLIC alone.

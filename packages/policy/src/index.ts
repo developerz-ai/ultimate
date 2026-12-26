@@ -81,6 +81,7 @@ export {
   roleDefinitions,
   rolesGranting,
 } from './roles';
+export { isAboutRow } from './row-error';
 export type {
   PolicyScope,
   ScopeAnd,

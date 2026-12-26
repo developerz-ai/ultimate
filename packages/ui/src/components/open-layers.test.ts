@@ -88,25 +88,43 @@ describe('openLayer', () => {
     expect(closed).toEqual(['popover']);
   });
 
-  test('a modal opened since closes first, in the layer or beside it; one from before does not', () => {
-    const inside = new FakeElement('dialog');
-    const root = new FakeElement('div').append(inside);
-    const around = new FakeElement('dialog').append(root);
-    const [before, beside] = [new FakeElement('dialog'), new FakeElement('dialog')];
-    // The dialog around may be shown only after the effect that opens this layer.
-    let shown: FakeElement[] = [before];
+  /** Modals open on the page, as the browser answers for them. */
+  const showing = (...modals: FakeElement[]): void => {
     Object.assign(dom.document, {
-      querySelectorAll: (selector: string) => (selector.includes('dialog:modal') ? shown : []),
+      querySelectorAll: (selector: string) => (selector.includes('dialog:modal') ? modals : []),
     });
-    open('popover', root);
+  };
+
+  test('a layer in no modal is under every open one, also one open before it and opened again', () => {
+    const inside = new FakeElement('dialog');
+    const beside = new FakeElement('dialog');
+    showing(beside);
+    open('popover', new FakeElement('div').append(inside));
     for (const over of [beside, inside]) {
-      shown = [before, around, over];
+      showing(over);
       // Not cancelled: the browser closes the dialog on the press only while nobody has.
       expect(pressEscape()).toBe(false);
+      showing();
     }
     expect(closed).toEqual([]);
-    shown = [before, around];
     expect(pressEscape()).toBe(true);
+    expect(closed).toEqual(['popover']);
+  });
+
+  test('a layer in a modal is under one opened inside that, or the one the key is pressed in', () => {
+    const root = new FakeElement('div');
+    const nested = new FakeElement('dialog');
+    const around = new FakeElement('dialog').append(root, nested);
+    const button = new FakeElement('button');
+    const beside = new FakeElement('dialog').append(button);
+    open('popover', root);
+    showing(around, nested);
+    expect(pressEscape({ target: null })).toBe(false);
+    showing(around, beside);
+    expect(pressEscape({ target: button })).toBe(false);
+    expect(closed).toEqual([]);
+    // Nobody is in it: it is the dialog this one was opened from.
+    expect(pressEscape({ target: null })).toBe(true);
     expect(closed).toEqual(['popover']);
   });
 

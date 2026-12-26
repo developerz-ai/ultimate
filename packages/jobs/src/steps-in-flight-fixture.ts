@@ -272,6 +272,63 @@ export function stepsInFlight(label: string, harness: EndingsHarness): void {
     expect([run.effects, await run.step('charge')]).toEqual([['charge'], 'completed:1']);
   });
 
+  // A call of the body's own is nothing the run knows of: it parks, and the step behind that call comes
+  // too late, at this wake and at every one after it. An app that asked a question there, and waited for
+  // the answer beside it, waited in silence.
+  for (const { what, ends, call, asked, named } of [
+    { what: 'a wait', ends: 'suspended', call: 'its own', asked: 0, named: 1 },
+    { what: 'a failure', ends: 'retried', call: 'its own', asked: 0, named: 0 },
+    // The edit the warning asks for.
+    { what: 'a wait', ends: 'suspended', call: 'a step', asked: 1, named: 0 },
+  ] as const) {
+    test(`${label}: a step behind ${call === 'a step' ? call : 'a call'} beside ${what} is started ${asked}x and named ${named}x`, async () => {
+      const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
+      const heard: unknown[] = [];
+      let vendor = gate();
+      const run = await flow(async ({ step }, effects) => {
+        const { opened } = vendor;
+        const ask = async () => {
+          await (call === 'a step' ? step.run('look up', () => opened) : opened);
+          await step.run('ask', () => {
+            effects.push('asked');
+          });
+        };
+        await Promise.all([
+          what === 'a wait'
+            ? step.waitForEvent('answer', APPROVED, { schema: t.object({}), timeout: '2h' })
+            : step.run('bad', () => {
+                throw new CarrierDown();
+              }),
+          ask()
+            .then(
+              () => heard.push('asked'),
+              (error: unknown) => heard.push((error as { code?: unknown }).code),
+            )
+            // A name taken twice is a mistake of its own, and the edit would not mend it.
+            .then(() => (what === 'a wait' ? step.run('answer', () => 0).catch(() => 0) : 0)),
+        ]);
+      });
+      const outcomes: string[] = [];
+      for (const attempt of [1, 2]) {
+        const now = await run.attempt();
+        await run.over(now);
+        vendor.open();
+        outcomes.push((await now.done).outcome);
+        await until(() => heard.length === attempt);
+        await time.flush(5);
+        vendor = gate();
+        await run.elapse(20 * MINUTE);
+      }
+      const said = warn.mock.calls.filter(([line]) => line === 'jobs.step.not-started');
+      warn.mockRestore();
+      expect(outcomes).toEqual([ends, ends]);
+      expect(heard).toEqual(asked === 1 ? ['asked', 'asked'] : ['X_ABORTED', 'X_ABORTED']);
+      expect(run.effects).toHaveLength(asked);
+      expect(said).toHaveLength(named);
+      for (const [, fields] of said) expect(fields).toMatchObject({ job: 'flow', step: 'ask' });
+    });
+  }
+
   /** A step that ends on its signal alone, beside one that sleeps: only the bound ends the wait. */
   const outlives = async (timeout?: number) => {
     const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
@@ -280,10 +337,12 @@ export function stepsInFlight(label: string, harness: EndingsHarness): void {
     const run = await flow(
       async ({ step }) => {
         await Promise.all([
-          step.run('charge', (heard) => {
-            signal = heard;
-            return new Promise((resolve) => heard.addEventListener('abort', () => resolve(null)));
-          }),
+          step
+            .run('charge', (heard) => {
+              signal = heard;
+              return new Promise((resolve) => heard.addEventListener('abort', () => resolve(null)));
+            })
+            .catch(() => step.run('receipt', () => null)),
           step.sleep('pause', '1h'),
         ]);
       },
@@ -302,7 +361,9 @@ export function stepsInFlight(label: string, harness: EndingsHarness): void {
     // Past the bound, and what the store took before the wait began.
     await run.endsWithin(first, 5_000);
     const { outcome } = await first.done;
-    const said = warn.mock.calls.filter(([line]) => line === 'jobs.step.abandoned');
+    await time.flush(20);
+    // The step after it is no second finding: the bound is what stopped that branch.
+    const said = warn.mock.calls.filter(([line]) => String(line).startsWith('jobs.step.'));
     warn.mockRestore();
     expect({ before, outcome, toldAtNack }).toEqual({
       before: undefined,

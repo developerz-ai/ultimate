@@ -7,10 +7,8 @@ import { ambientClient, sql, withStatementAttribution } from '@ultimat3/db';
 /** Whether a read begun now holds what transaction `txid` committed, as the change stream spells it. */
 export interface SeenCommits {
   (txid: string): boolean;
-  /** Every transaction numbered before it is over. Absent where the database did not say. */
-  readonly from?: bigint;
-  /** None numbered from it on had begun. */
-  readonly next?: bigint;
+  /** Whether every transaction numbered up to `txid` is over. Absent where the database did not say. */
+  readonly over?: (txid: string) => boolean;
 }
 
 /**
@@ -33,7 +31,10 @@ export function commitReader(): (() => Promise<SeenCommits>) | undefined {
   };
 }
 
-/** `xmin:xmax:running,…`: a commit is seen when it is below `xmax` and is not running any more. */
+/**
+ * `xmin:xmax:running,…`: a commit is seen when it is below `xmax` and is not running any more. `xmax`
+ * is one past the newest that is OVER, so one that runs may be numbered above it, and is not listed.
+ */
 const SNAPSHOT = /^(\d+):(\d+):([\d,]*)$/;
 
 /** Exported for its own test. A transaction id nobody can read is nothing to wait for. */
@@ -42,12 +43,12 @@ export function seenIn(snapshot: string): SeenCommits {
   if (from === undefined || next === undefined) return () => true;
   const xmax = BigInt(next);
   const open = new Set(running.split(',').filter((id) => id !== ''));
-  const seen = (txid: string): boolean => {
-    if (!/^\d{1,20}$/.test(txid)) return true;
-    const id = widened(BigInt(txid), xmax);
-    return id < xmax && !open.has(String(id));
-  };
-  return Object.assign(seen, { from: BigInt(from), next: xmax });
+  const numbered = (txid: string, holds: (id: bigint) => boolean): boolean =>
+    !/^\d{1,20}$/.test(txid) || holds(widened(BigInt(txid), xmax));
+  const seen = (txid: string): boolean =>
+    numbered(txid, (id) => id < xmax && !open.has(String(id)));
+  const xmin = BigInt(from);
+  return Object.assign(seen, { over: (txid: string) => numbered(txid, (id) => id < xmin) });
 }
 
 const EPOCH = 2n ** 32n;

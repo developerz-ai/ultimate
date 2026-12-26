@@ -6,6 +6,7 @@ import { frozenClock } from '@ultimat3/core';
 import { redisJobDriver } from './driver-redis';
 import { useFakeTime } from './fake-time-fixture';
 import type { EndingsHarness } from './saga-endings-fixture';
+import { stepsCutShort } from './steps-cut-short-fixture';
 import { stepsHeldAround } from './steps-held-around-fixture';
 import { stepsInFlight } from './steps-in-flight-fixture';
 import { stepsLeftBehind } from './steps-left-behind-fixture';
@@ -51,5 +52,6 @@ describe.skipIf(url === '')(
     stepsHeldAround('redis', harness);
     stepsInOrder('redis', harness);
     stepsThatLose('redis', harness);
+    stepsCutShort('redis', harness);
   },
 );

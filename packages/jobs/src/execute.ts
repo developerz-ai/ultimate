@@ -23,7 +23,7 @@ import { claimOf } from './driver';
 import { JobAbortedError } from './errors';
 import { eventBus } from './events';
 import { callerActor, callerServices, callerSignal, drainedBy } from './execute-ctx';
-import { leaveAttempt } from './execute-leave';
+import { leaseMs, leaveAttempt } from './execute-leave';
 import { reportAttemptFailure } from './execute-report';
 import type { JobExecution } from './execute-result';
 import type { UnwindSettleOptions } from './execute-unwind';
@@ -116,6 +116,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     // This attempt's OWN end — the deadline, the `finally` below — apart from the run's signal,
     // whose first reason may be the drain's: a drained step still records, an ended attempt never.
     ended: ended.signal,
+    leaseMs: leaseMs(claimed),
     // The DECLARED per-step ceiling and event poll. Passed here or nowhere: this is the only
     // production construction of a runner, so a `StepRunnerOptions` field it omits is a feature
     // no `job()` can reach — which both of these were until 2026-08.
@@ -336,7 +337,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     const deferMs =
       refusedMs ?? (unstarted ? unadmittedDeferralMs(handle.retry, claimed, error) : undefined);
     if (deferMs !== undefined) {
-      await leave('failed');
+      await leave('failed', error);
       landed(await driver.nack(claimed.id, { ...uncounted, delayMs: deferMs }), 'retried');
       const { id: jobId, attempt } = claimed;
       const line = { job: handle.name, jobId, attempt, delayMs: deferMs };
@@ -373,7 +374,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     if (!decision.retry && handle.compensates) {
       return await unwindAndSettle(unwinder(message), { thrown: error, recorded, stop });
     }
-    await leave('failed');
+    await leave('failed', error);
     const stack = failureStack(error);
     const settled = landed(
       await driver.nack(claimed.id, {

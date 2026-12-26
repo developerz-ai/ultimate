@@ -305,7 +305,7 @@ server:
   2. authorize(actor, input), then resolve the shape
   3. cursor === null              → snapshot frame
      cursor inside the window     → patch frame, re-filtered per subscriber   (zero DB work)
-     cursor of another node       → snapshot frame, out of the window (zero DB work if it is open here, else one bounded query)
+     cursor of another node       → snapshot frame, out of the window (zero DB work if it is open here and at the cursor's position, else one bounded query)
      cursor outside / over budget → snapshot frame at the current lsn       (one bounded query)
 ```
 

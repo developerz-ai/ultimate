@@ -129,13 +129,20 @@ export const ownedObjectsSql = (homes: string): string => `with owned as (
 /**
  * Whether `role` (an alias of `pg_roles`) is one the app serves with: `x_app`, or a role that may
  * INSERT, by a grant to it or to a role it is in, into a table of `homes` that is under a policy or
- * the framework's own. The one answer for the migration that stops at what it owns and for the doctor.
+ * the framework's own, or into each one the role that asks will make: before the first of them there
+ * is only its default grant to go by. The one answer for the migration that stops at what it owns and
+ * for the doctor.
  */
 export const servesSql = (role: string, homes: string): string =>
   `(${role}.rolname = '${APP_ROLE}' or exists (select from pg_class c, aclexplode(c.relacl) a
         where c.relnamespace in (select n.oid from pg_namespace n where n.nspname = any (${homes}))
         and c.relkind in ('r', 'p') and (c.relrowsecurity or left(c.relname, 2) = 'x_')
         and a.privilege_type = 'INSERT' and a.grantee <> 0 and a.grantee <> c.relowner
+        and pg_has_role(${role}.oid, a.grantee, 'MEMBER'))
+      or exists (select from pg_default_acl d, aclexplode(d.defaclacl) a
+        where d.defaclobjtype = 'r' and d.defaclrole = current_user::regrole
+        and (d.defaclnamespace = 0 or d.defaclnamespace in (select n.oid from pg_namespace n where n.nspname = any (${homes})))
+        and a.privilege_type = 'INSERT' and a.grantee <> 0 and a.grantee <> d.defaclrole
         and pg_has_role(${role}.oid, a.grantee, 'MEMBER')))`;
 
 /**

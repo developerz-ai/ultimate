@@ -73,33 +73,36 @@ export function heldPick(
 
 type FormControl = Pick<HTMLInputElement, 'form'>;
 
-/** What a component does at a form reset; the answer is what it does once the reset is over. */
-export type FormReset = () => (cancelled: boolean) => void;
+/** Called as the reset is heard; the answer runs once the form HAS been reset, never if it was not. */
+export type FormReset = () => () => void;
 
 /**
- * What is BOUND to a control is `first` again at once: written later, it would take back a value
- * given in the same breath as the reset. Cancelled after all, it is what it was.
+ * What is bound to a control goes back to `first`. A value the page gave in the same turn stands: it is
+ * given again, for the browser may have written its own first value over it.
  */
 export const backTo =
   <T>(rt: SolidRuntime, now: () => T, set: (next: T) => void, first: T): FormReset =>
   () => {
-    const held = rt.untrack(now);
-    set(first);
-    return (cancelled) => {
-      if (cancelled && rt.untrack(now) === first) set(held);
+    const found = rt.untrack(now);
+    return () => {
+      const given = rt.untrack(now);
+      set(first);
+      if (given !== found) setTimeout(() => set(given));
     };
   };
 
 /**
  * The event comes BEFORE the browser puts the first values back, and any listener still to come may
- * cancel it: whether one did, and what the control holds then, is known a task later.
+ * cancel it. Whether one did, and what the control holds then, is known a task later: nothing is
+ * done until then, so there is nothing to undo.
  */
 export const resetListener =
   (reset: FormReset) =>
   (event: Event): void => {
-    if (event.defaultPrevented) return;
     const over = reset();
-    setTimeout(() => over(event.defaultPrevented));
+    setTimeout(() => {
+      if (!event.defaultPrevented) over();
+    });
   };
 
 /**

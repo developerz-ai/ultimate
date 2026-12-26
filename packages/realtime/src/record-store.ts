@@ -194,13 +194,22 @@ export class RecordStore implements RecordSink {
     return row;
   }
 
-  /** Columns the server shows no more of a record that is here: the one way they leave it while held. */
-  withdraw(type: string, key: string, columns: readonly string[]): void {
-    const rk = recordKey(type, key);
-    const left = { ...this.#synced.get(rk) };
-    for (const column of columns) delete left[column];
-    this.#synced.set(rk, left);
-    this.#touchSynced(rk);
+  /**
+   * Takes each column off a record that one of `shown` says is gone, as `undefined`, and none of them
+   * has: the one way a column leaves a record that is held.
+   */
+  withdraw(rk: RecordKey, shown: readonly Row[]): void {
+    const row = { ...this.#synced.get(rk) };
+    const lost = Object.keys(row).filter(
+      (name) =>
+        shown.some((each) => name in each) &&
+        shown.every((each) => each[name] === undefined) &&
+        delete row[name],
+    );
+    if (lost.length) {
+      this.#synced.set(rk, row);
+      this.#touchSynced(rk);
+    }
   }
 
   retain(type: string, key: string): void {

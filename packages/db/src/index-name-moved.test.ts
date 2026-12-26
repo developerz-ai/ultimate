@@ -1,0 +1,152 @@
+// An index name that goes from one table to another in one diff, applied on the embedded engine: the
+// table that takes it has the index after `up`, the one that lost it has it back after `down`.
+
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import type { DbClient } from './client';
+import type { EntityDescriptionLike } from './entity-shape';
+import { type GeneratedMigration, generateMigration, snapshotOf } from './generate';
+import { lockHeavyStatements } from './migration-lock-lint';
+import { pgliteClient } from './pglite';
+import { tableOf, textColumn } from './rolling-fixture';
+import { raw } from './sql';
+import { statementsOf } from './statement-split';
+import { withTransaction } from './transaction';
+import { ungeneratableStatements } from './ungeneratable';
+
+const PGLITE_BOOT_MS = 60_000;
+
+/** A table of text columns with one index, `shared_idx` or another name, over the last of them. */
+const indexed = (
+  table: string,
+  columns: readonly string[],
+  name?: string,
+  more: { readonly unique?: boolean; readonly concurrently?: false } = {},
+): EntityDescriptionLike =>
+  tableOf(
+    table,
+    columns.map((column) => textColumn(column)),
+    {
+      indexes:
+        name === undefined
+          ? []
+          : [
+              {
+                name,
+                columns: columns.slice(-1),
+                unique: false,
+                where: null,
+                order: null,
+                ...more,
+              },
+            ],
+    },
+  );
+
+describe('embedded · an index name that moves to another table', () => {
+  const client = pgliteClient();
+  afterAll(() => client.close());
+  beforeEach(async () => {
+    for (const table of ['posts', 'notes', 'tags']) {
+      await client.execute(raw(`drop table if exists ${table}`));
+    }
+  });
+
+  const send = async (script: string, on: DbClient): Promise<void> => {
+    for (const statement of statementsOf(script)) await on.execute(raw(statement));
+  };
+  const inOne = (script: string): Promise<void> =>
+    withTransaction((tx) => send(script, tx), { client });
+  const indexes = async (): Promise<readonly string[]> =>
+    (
+      await client.query<{ at: string }>(
+        raw(
+          `select tablename || ' ' || indexname as at from pg_indexes where tablename in ('posts', 'notes', 'tags') and indexname not like '%pkey' order by 1`,
+        ),
+      )
+    ).map((row) => row.at);
+
+  const cases: Readonly<
+    Record<
+      string,
+      {
+        readonly before: readonly EntityDescriptionLike[];
+        readonly after: readonly EntityDescriptionLike[];
+        readonly name?: string;
+        readonly had: readonly string[];
+        readonly has: readonly string[];
+      }
+    >
+  > = {
+    'to an index a rename moves': {
+      before: [indexed('posts', ['title'], 'old_idx'), indexed('notes', ['b'], 'shared_idx')],
+      after: [indexed('posts', ['headline'], 'shared_idx'), indexed('notes', ['b'])],
+      name: 'rename title to headline',
+      had: ['notes shared_idx', 'posts old_idx'],
+      has: ['posts shared_idx'],
+    },
+    'from a table whose own column is renamed': {
+      before: [indexed('posts', ['a']), indexed('notes', ['title'], 'shared_idx')],
+      after: [indexed('posts', ['a'], 'shared_idx'), indexed('notes', ['headline'])],
+      name: 'rename title to headline',
+      had: ['notes shared_idx'],
+      has: ['posts shared_idx'],
+    },
+    'to a build in the concurrent step': {
+      before: [indexed('posts', ['a']), indexed('notes', ['b'], 'shared_idx')],
+      after: [indexed('posts', ['a'], 'shared_idx'), indexed('notes', ['b'])],
+      had: ['notes shared_idx'],
+      has: ['posts shared_idx'],
+    },
+    'to a build in the transaction': {
+      before: [indexed('posts', ['a']), indexed('notes', ['b'], 'shared_idx')],
+      after: [
+        indexed('posts', ['a'], 'shared_idx', { concurrently: false }),
+        indexed('notes', ['b']),
+      ],
+      had: ['notes shared_idx'],
+      has: ['posts shared_idx'],
+    },
+    'to a new table, off a unique one': {
+      before: [indexed('notes', ['b'], 'shared_key', { unique: true })],
+      after: [indexed('notes', ['b']), indexed('tags', ['c'], 'shared_key', { unique: true })],
+      had: ['notes shared_key'],
+      has: ['tags shared_key'],
+    },
+    'in an exchange': {
+      before: [indexed('posts', ['a'], 'one_idx'), indexed('notes', ['b'], 'two_idx')],
+      after: [indexed('posts', ['a'], 'two_idx'), indexed('notes', ['b'], 'one_idx')],
+      had: ['notes two_idx', 'posts one_idx'],
+      has: ['notes one_idx', 'posts two_idx'],
+    },
+  };
+
+  test.each(Object.entries(cases))(
+    '%s',
+    async (_, { before, after, name = 'move', had, has }) => {
+      await inOne(generateMigration({ entities: before, name: 'first' }).up);
+      expect(await indexes()).toEqual(had);
+      const step: GeneratedMigration = generateMigration({
+        entities: after,
+        current: snapshotOf(before),
+        name,
+        rollingUnsafe: true,
+      });
+      expect(lockHeavyStatements(step.up)).toEqual([]);
+      expect(ungeneratableStatements(step.up)).toEqual([]);
+      await inOne(step.up);
+      await send(step.followUp?.up ?? '', client);
+      expect(await indexes()).toEqual(has);
+      await send(step.followUp?.down ?? '', client);
+      await inOne(step.down);
+      expect(await indexes()).toEqual(had);
+      // What it records is what a second run finds nothing in.
+      const again = generateMigration({
+        entities: after,
+        current: step.followUp?.snapshot ?? step.snapshot,
+        name: 'again',
+      });
+      expect(again.up).toBe('');
+    },
+    PGLITE_BOOT_MS,
+  );
+});

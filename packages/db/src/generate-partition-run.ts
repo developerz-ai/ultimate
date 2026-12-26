@@ -42,14 +42,17 @@ const expiredOf = (value: unknown): readonly Expired[] =>
       : [];
   });
 
-/** One transaction whose every lock wait is bounded: a blocked DDL fails fast, the table keeps serving. */
+/**
+ * One transaction whose every lock wait is bounded: a blocked DDL fails fast, the table keeps serving.
+ * What is read after a wait is what is there then, whatever level the database defaults to.
+ */
 const bounded = <T>(client: DbClient, ms: number, work: (tx: DbTx) => Promise<T>): Promise<T> =>
   withTransaction(
     async (tx) => {
       await tx.execute(raw(`set local lock_timeout = ${ms}`));
       return work(tx);
     },
-    { client },
+    { client, isolation: 'read committed' },
   );
 
 interface Answer {

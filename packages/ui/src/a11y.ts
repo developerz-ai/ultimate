@@ -2,7 +2,7 @@
 // The decision logic is pure (and tested); only the thin shells touch the DOM.
 
 import type { Direction } from '@ultimat3/i18n';
-import { modalOver } from './modal-over';
+import { underModal } from './modal-over';
 import { handlesOwnArrowKeys } from './roving';
 
 // `:disabled`, not `[disabled]`: a `<fieldset disabled>` disables what is in it, and says so nowhere.
@@ -119,7 +119,6 @@ export interface FocusTrap {
  */
 export function focusTrap(root: HTMLElement): FocusTrap {
   let previous: HTMLElement | null = null;
-  let covered: ReturnType<typeof modalOver> = () => false;
 
   /**
    * The empty-panel fallback, and the reason it needs a line of its own: a plain `<div>` is not
@@ -135,7 +134,7 @@ export function focusTrap(root: HTMLElement): FocusTrap {
 
   function onKeyDown(event: KeyboardEvent): void {
     // Under a modal nothing here takes focus: a Tab taken from its reader moved nowhere.
-    if (event.key !== 'Tab' || covered(root)) return;
+    if (event.key !== 'Tab' || underModal(root, event)) return;
     const items = focusableWithin(root);
     if (items.length === 0) {
       event.preventDefault();
@@ -159,7 +158,6 @@ export function focusTrap(root: HTMLElement): FocusTrap {
     activate() {
       previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       document.addEventListener('keydown', onKeyDown);
-      covered = modalOver();
       const first = focusableWithin(root)[0];
       if (first === undefined) focusRoot();
       else first.focus();

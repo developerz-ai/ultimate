@@ -78,6 +78,11 @@ describe('unit · misuseOf names the first thing nobody would have read', () => 
     expect(misuse?.rename).toEqual({ from: 'wirte', to: 'write' });
   });
 
+  test('a flag with something put before a name is another flag, never a slip for that name', () => {
+    for (const name of ['nowrite', 'unwrite', 'pin'])
+      expect(misuseOf(usage, parsed({ [name]: true }))?.rename, name).toBeUndefined();
+  });
+
   test('a flag that resembles none is never corrected into one', () => {
     expect(misuseOf(usage, parsed({ 'no-such-flag': true }))?.rename).toBeUndefined();
     // Three edits from --write, and its opposite.

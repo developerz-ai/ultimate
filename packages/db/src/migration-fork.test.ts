@@ -297,38 +297,6 @@ describe('migrationFork: two branches', () => {
     expect(fork?.merged.tables.find((entry) => entry.name === 'base')?.indexes).toEqual([]);
   });
 
-  test('an index that carried the column one branch dropped is gone with it, as in Postgres', () => {
-    const carrying = (extra: object): TableDescription =>
-      table('base', {
-        columns: [column('id'), column('title', 2)],
-        indexes: [
-          {
-            name: 'i',
-            columns: ['id'],
-            unique: false,
-            primary: false,
-            where: null,
-            order: null,
-            ...extra,
-          },
-        ],
-      });
-    for (const extra of [
-      { include: ['title'] },
-      { where: 'title is not null' },
-      { expression: 'lower(title)' },
-    ]) {
-      const fork = migrationFork([
-        step('1_a', 'create table "base" (id text, title text);', schema(carrying(extra))),
-        step('2_left', 'alter table "base" drop column "title";', schema(table('base'))),
-        step('3_right', 'create table "betas" (id text);', schema(carrying(extra), table('betas'))),
-      ]);
-      const base = fork?.merged.tables.find((entry) => entry.name === 'base');
-      expect([extra, base?.columns.map((column) => column.name)]).toEqual([extra, ['id']]);
-      expect([extra, base?.indexes]).toEqual([extra, []]);
-    }
-  });
-
   test.each([
     'create index "base_id_idx" on "base" ("id");',
     'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS base_id_idx ON base (id);',

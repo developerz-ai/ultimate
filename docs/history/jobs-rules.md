@@ -111,6 +111,14 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   (`LeftBehind.unheard`) and is warned about, `jobs.step.failed-unheard`. **Known gap:** it runs again at
   the wake, 30 days on under `sleep('30d')`, and so does a step cut at the bound. Counting either needs
   to know whether a `catch` of the body's would have taken it, which a body that is over cannot say.
+- **A step behind a call that is no step is refused, and named** (`jobs.step.not-started`, 2026-12-26).
+  `Promise.all([step.waitForEvent('answer'), (async () => { await own(); await step.run('ask', fn) })()])`
+  parks while `own()` runs, at every attempt, and `ask` never starts: 4 of 6 jobs ended without their
+  answer. On 33.3.0 `ask` ran after the hand-back, its record refused: all 6 were answered, with 9 asks.
+  Not repaired but said, once per job and step. A repair would keep the step's name on the run without a
+  claim, wake one parked row by its id on every driver, a method `JobDriver` lacks, and hold the next
+  park back until that step began: the held park above, which changed what races answer. The call in a step
+  of its own is waited for as it is.
 - **A step a drain cut makes the run due now** (`interrupted`): nothing of it failed, and beside
   `sleep('30d')` a deploy put it off for as long.
 - **The bound is the job's `timeout`, counted from the attempt's start; with none, one lease**
@@ -120,9 +128,10 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   its slot wait for this. The price: a step longer than that beside a failure is cut and run again.
 - **Its failure is what goes back, before a drain takes the row.** The hand-back is uncounted and
   carries no error: a job of one attempt tried a wrong password once per deploy. The cut-off tells the
-  run how long it has (`JobDrainedError.handBackInMs`), and the verdict is sent at half of it, so that
-  a step told to stop still has its chance to be recorded. A process that is KILLED in the wait leaves
-  no verdict; the row ends as a lapsed lease.
+  run until when it has (`JobDrainedError.verdictBy`, half way to the hand-back), so that a step told to
+  stop still has its chance to be recorded. An instant and no length: counted afresh by each wait, a last
+  progress write of 800 ms and 500 ms for the steps came after a hand-back at 1 s. A process that is
+  KILLED in the wait leaves no verdict; the row ends as a lapsed lease.
 - **Nothing starts once the body failed** (`bodyFailed`, read off the attempt's scope at that instant).
   Asked only when the wait begins, a branch still started its charge during the last progress write.
 - **What is held around steps goes back when they have ended** (`holdingForSteps`): a `limiter`'s place,
@@ -139,7 +148,9 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   drain's cut-off: the row goes back within a second, and the next worker ran the same step beside
   it. One on the wire then is still recorded, and a sleep or a wait still parks.
 - **A `once` step cut while `started` is on the wire is taken back**, past the attempt's own end and
-  fenced by the claim (`takeBack`); `leave` does not close under it.
+  fenced by the claim (`takeBack`); `leave` does not close under it. The function is called in the same
+  promise job as the question whether it may be (`begin`): a stop that landed a job or two later began it
+  all the same.
 - **Known gap: a cancel or a lost lease while a `compensate` step is on the wire.** Its record is
   refused, so nothing says an undo is owed, and the row ends `cancelled` with the charge standing.
 
@@ -147,7 +158,8 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   asked once more after the attempt has waited, and again once the row IS parked (`LeftBehind.parked`): a
   publish wakes only the runs it finds `suspended`, so one that landed beside the nack waited out the
   15 min backstop. There the run wakes itself, with the statement a commit does (`EventLookup.wake`).
-  One more `find` per park on a waking bus.
+  One more `find` per park on a waking bus. Several waits are asked at once (`anyYes`): one lookup that
+  does not answer hid the event of the next.
 
 ## The order a replay answers in
 
@@ -166,10 +178,13 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   most for a record on its way: past it the attempt's own bounds count, not a `timeout` spent waiting.
   A FAILURE waits on while an answer that has landed is held back by such a record: that answer wins on
   the next replay whatever the body hears now, so heard first, the failure cost an attempt, or a body
-  that caught it went the other way. A park does not wait on: nothing acts on one.
+  that caught it went the other way. One lease at most, counted from the failure (2026-12-26): without
+  that a job with no `timeout` never ended, and it was dead in 45 ms on 33.3.0. The steps beside it get
+  what is left of that lease, not a second one (`heldMs`). A park does not wait on, nothing acts on one,
+  but it leaves behind a failure that came before it.
 - **An answer waits for the records before it without a bound.** A bound would let it overtake one that
-  lands later, and the next replay would differ. The price: a step nobody awaits, its record never
-  answered, holds the later ones until the lease is lost or `timeout` fails the job.
+  lands later, and the next replay would differ. The price: a step whose record is never answered,
+  awaited or not, holds the later ones until the lease is lost or `timeout` fails the job.
 - **`completedAt` is strictly increasing within a run** (`stamp`): `max(now, latest + 1)`. Two steps end in
   one millisecond, and the next worker's clock may be behind. No column was added: rows of an earlier
   release sort by the same instant, ties by `startedAt`, then by name.

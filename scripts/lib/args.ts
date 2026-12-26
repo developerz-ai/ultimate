@@ -2,8 +2,9 @@
 // handful of flags and must not grow a command tree — that is what `x` is for. What a script does
 // not read is refused as it is parsed (`script-argv.ts`), and `--help` prints its header.
 
-import type { Given, KnownFlags, ScriptArgs } from './script-argv';
+import type { KnownFlags, ScriptArgs } from './script-argv';
 import { judgeArgv, refuseBoth, refuseValue, unknownFlags } from './script-argv';
+import { timesOf, typedOf } from './script-typed';
 
 export type { KnownFlags, ScriptArgs } from './script-argv';
 export { scriptNameOf, scriptPathOf, unknownFlags } from './script-argv';
@@ -22,42 +23,15 @@ export function refuseUnknownFlags(
  * value the script does not read is refused, with `known`'s own refusal where it has one.
  */
 export function parseScriptArgs(argv: readonly string[], known?: KnownFlags): ScriptArgs {
-  const positionals: string[] = [];
-  const flags = new Map<string, string | boolean>();
-  // Each time a flag was typed, before the map keeps its last value alone.
-  const given = new Map<string, readonly Given[]>();
-  const set = (name: string, one: Given): void => {
-    given.set(name, [...(given.get(name) ?? []), one]);
-    flags.set(name, one.value);
-  };
-  let index = 0;
-  while (index < argv.length) {
-    const token = argv[index] ?? '';
-    const at = index;
-    index += 1;
-    if (!token.startsWith('--')) {
-      positionals.push(token);
-      continue;
-    }
-    const body = token.slice(2);
-    const eq = body.indexOf('=');
-    if (eq !== -1) {
-      set(body.slice(0, eq), { at, words: 1, value: body.slice(eq + 1) });
-      continue;
-    }
-    const next = argv[index];
-    if (next !== undefined && !next.startsWith('--')) {
-      set(body, { at, words: 2, value: next });
-      index += 1;
-      continue;
-    }
-    set(body, { at, words: 1, value: true });
-  }
+  const typed = typedOf(argv);
+  const positionals = typed.flatMap((one) => ('word' in one ? [one.word] : []));
+  // The last value of a flag. What it was given before is `judgeArgv`'s to refuse.
+  const flags = new Map(typed.flatMap((one) => ('word' in one ? [] : [[one.name, one.value]])));
   // `--json` is boolean in every script, so it is refused here rather than per caller.
-  const json = flags.get('json');
-  if (typeof json === 'string') refuseValue(argv, 'json', json);
-  const args: ScriptArgs = { positionals, flags, json: json === true, argv };
-  judgeArgv(args, known, given);
+  const json = timesOf(typed, 'json').find((one) => one.value !== true);
+  if (json !== undefined) refuseValue(argv, 'json', String(json.value));
+  const args: ScriptArgs = { positionals, flags, json: flags.has('json'), argv };
+  judgeArgv(args, known);
   return args;
 }
 

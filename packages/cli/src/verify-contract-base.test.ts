@@ -118,6 +118,8 @@ describe('contract-diff · a push of several commits', () => {
     const [finding] = outcome.findings;
     expect(finding?.cause).toStartWith('not judged as a whole: ');
     expect(finding?.cause).toContain(before.slice(0, 12));
+    // Whoever has that very line and pushes more than it brings is told what has no limit.
+    expect(finding?.fix).toContain('fetch-depth: 0');
     const ran = await exec(['sh', '-c', finding?.fix ?? ''], { cwd: dir, env: TEMP_TREE_GIT_ENV });
     expect(ran.ok).toBe(true);
     const after = await contractDiffOutcome(dir, exec, broken, env);

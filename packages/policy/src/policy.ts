@@ -13,6 +13,7 @@ import {
 } from './permissions';
 import { markPreInput, type PreInputRun, preInputRun } from './pre-input-brand';
 import type { Actor } from './roles';
+import { isAboutRow } from './row-error';
 import { conjoined, type PolicyScope } from './scope';
 import { markGrant } from './scope-fix';
 
@@ -422,7 +423,8 @@ const reportedDenial = (held: PolicyDecision, next: PolicyDecision): PolicyDecis
  * every clause after it went unevaluated.
  *
  * A clause that THROWS did not say no, so the others are still asked: one that allows decides, as it
- * would written first. If none does, the first throw is raised: "could not say" is not a denial.
+ * would written first. If none does, a throw is raised: "could not say" is not a denial. The first
+ * that is not about the row (`isAboutRow`), which would be so of every row, else the first.
  *
  * An empty clause list is refused for the reason `and`'s is — see `emptyClauseList`.
  */
@@ -441,7 +443,8 @@ export const or = <I, R = unknown>(...policies: readonly Policy<I, R>[]): Policy
           if (decision.allowed) return ALLOWED;
           denial = reportedDenial(denial, decision);
         } catch (error) {
-          threw ??= { error };
+          if (threw && (!isAboutRow(threw.error) || isAboutRow(error))) continue;
+          threw = { error };
         }
       }
       if (threw !== undefined) throw threw.error;

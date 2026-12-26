@@ -4,7 +4,7 @@
 // memory. A wrapper that is killed leaves both to its watcher (`heavy-short-watch.ts`).
 
 import { SHORT_LIMIT_MS } from './heavy-short';
-import { endHolders, holdersOf, watchHold } from './heavy-short-watch';
+import { endHolders, holdersOf, signalGroup, watchHold } from './heavy-short-watch';
 import type { HandOffChild } from './local-cli-handoff';
 import { handOff } from './local-cli-handoff';
 
@@ -31,16 +31,6 @@ export interface ShortRunResult {
   readonly code: number;
   /** It reached the limit and was stopped; `code` is then what the stop left it with. */
   readonly stopped: boolean;
-}
-
-/** To the whole process group `pid` leads. False once no process is left in it. */
-function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
-  try {
-    process.kill(-pid, signal);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function stopRun(pid: number, hold: string): Promise<void> {
@@ -70,6 +60,8 @@ export async function runShort(input: ShortRunInput): Promise<ShortRunResult> {
   const { cwd, hold, limitMs = SHORT_LIMIT_MS, stdio } = input;
   const lifeMs = limitMs + SETTLE_MS + STOP_GRACE_MS + BACKSTOP_MS;
   const over = new AbortController();
+  // Before the command: a wrapper killed in between leaves nothing unwatched.
+  const tellGroup = watchHold(hold, over.signal, lifeMs);
   let stopping: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const spawn = (
@@ -85,6 +77,7 @@ export async function runShort(input: ShortRunInput): Promise<ShortRunResult> {
       timeout: lifeMs,
       killSignal: 'SIGKILL',
     });
+    tellGroup(child.pid);
     timer = setTimeout(() => {
       stopping = stopRun(child.pid, hold);
     }, limitMs);
@@ -98,7 +91,6 @@ export async function runShort(input: ShortRunInput): Promise<ShortRunResult> {
       kill: (signal) => void signalGroup(child.pid, signal),
     };
   };
-  watchHold(hold, over.signal, lifeMs);
   try {
     const code = await handOff(input.command, input.env, {
       spawn,

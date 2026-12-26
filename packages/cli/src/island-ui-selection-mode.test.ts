@@ -80,9 +80,14 @@ test('unit · a table’s rows call back while the selection has an `onChange`, 
   const row = island.find('tr[data-row="1"]');
 
   expect([island.fire(box(), 'click'), controls()]).toEqual([false, [false, false, false]]);
+  // Ticks of the form's own, which no selection holds: the filter, and a row.
+  const all = () => island.find('input[name="all"]') ?? expect.unreachable('no filter box');
+  all().checked = true;
+  box().checked = true;
 
   take(true);
   expect(controls()).toEqual([true, true, true]);
+  expect([all().checked, box().checked]).toEqual([false, false]);
   const ticked = box();
   expect(island.fire(ticked, 'click', { shiftKey: false })).toBe(true);
   island.flush();
@@ -92,8 +97,7 @@ test('unit · a table’s rows call back while the selection has an `onChange`, 
   expect(island.fire(ticked, 'keydown', key)).toBe(true);
   island.flush();
   expect([heard, box() === ticked, ticked.checked]).toEqual([['1', ''], true, false]);
-  const matching = island.find('input[name="all"]');
-  expect(island.fire(matching, 'change', { currentTarget: { checked: true } })).toBe(true);
+  expect(island.fire(all(), 'change', { currentTarget: { checked: true } })).toBe(true);
   island.flush();
   expect(heard.at(-1)).toBe('matching');
 

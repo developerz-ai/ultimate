@@ -12,7 +12,7 @@ import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import { solid } from '../theme/solid-adapter';
 import { COMBOBOX_LIMIT } from './combobox-filter';
-import { backTo, resetListener } from './field-state';
+import { resetListener } from './field-state';
 import { keepFocus } from './focus-kept';
 import { makeRoomForList } from './list-room';
 import styles from './SearchableSelect.module.scss';
@@ -157,17 +157,18 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   );
   let held = false;
   let form: HTMLFormElement | null = null;
-  // As text: the pick handed back through `value` is another array.
-  const pickBack = backTo(
-    rt,
-    () => JSON.stringify(chosen()),
-    (picks) => commit(JSON.parse(picks) as readonly string[]),
-    JSON.stringify(initial),
-  );
+  /** As text: `value` read again is another array of the same picks. */
+  const picks = (): string => rt.untrack(() => JSON.stringify(chosen()));
   const reset = resetListener(() => {
-    setQuery(null);
-    setOpen(false);
-    return pickBack();
+    const found = picks();
+    return () => {
+      setQuery(null);
+      setOpen(false);
+      // A value the page gave in the same turn stands.
+      if (picks() === found) commit(initial);
+      // The browser has emptied the field, and a text that did not change is not written again.
+      if (input !== undefined) input.value = rt.untrack(text);
+    };
   });
   // A required control with nothing chosen refuses the submit; typed text never satisfies it.
   // Written only once `required` was ever asked for: an optional control has no refusal to clear.

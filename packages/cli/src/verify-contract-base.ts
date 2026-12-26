@@ -10,7 +10,7 @@ import type { Runner } from './exec';
 import { msg } from './messages';
 import { pushStart } from './verify-contract-push';
 import type { Unread } from './verify-contract-self';
-import { asStep, DEEP_FETCH, lostTip, selfCompared } from './verify-contract-self';
+import { DEEP_FETCH, lostTip, selfCompared } from './verify-contract-self';
 import { inCi } from './verify-skip-ceiling';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -106,7 +106,7 @@ async function pushed(repo: Checkout, env: Env): Promise<PublishedBaseline> {
   const notice = `${before.notice}\n${why}`;
   if (before.unread !== undefined) return { ...before, notice };
   // A whole history without it is a force push: no depth reaches the old tip, only its own name.
-  const fix = (await repo.shallow()) ? asStep(DEEP_FETCH) : lostTip(from);
+  const fix = (await repo.shallow()) ? DEEP_FETCH : lostTip(from);
   return { ...before, notice, unread: { why, fix } };
 }
 

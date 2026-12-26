@@ -19,9 +19,17 @@ import { BASE_FETCH } from './verify-contract-self';
 
 const PACKAGE = t.object({ scripts: t.optional(t.record(t.string)) });
 
-const ALONE = `- run: ${BASE_FETCH}`;
-/** A private repository answers no fetch without a token, and this one reaches that step alone. */
-const WITH_TOKEN = `- { env: { GH_TOKEN: "\${{ github.token }}" }, run: "git config credential.helper '!gh auth git-credential' && ${BASE_FETCH}" }`;
+/**
+ * The step to paste, in the folder of the checkout it is for. A private repository answers no fetch
+ * without a token, and the one a checkout did not keep reaches this step alone.
+ */
+function fetchStep({ path, credential }: ShallowGateJob): string {
+  if (path === '.' && !credential) return `- run: ${BASE_FETCH}`;
+  const folder = path === '.' ? '' : `working-directory: ${JSON.stringify(path)}, `;
+  return credential
+    ? `- { ${folder}env: { GH_TOKEN: "\${{ github.token }}" }, run: "git config credential.helper '!gh auth git-credential' && ${BASE_FETCH}" }`
+    : `- { ${folder}run: "${BASE_FETCH}" }`;
+}
 
 /** The repository `root` is in, or `root` where nothing above it is one. */
 function repositoryOf(root: string): string {
@@ -56,7 +64,8 @@ async function localActions(repository: string): Promise<ReadonlyMap<string, str
   return actions;
 }
 
-function warning(path: string, { job, depth, credential, dead }: ShallowGateJob): Finding {
+function warning(path: string, shallow: ShallowGateJob): Finding {
+  const { job, depth, dead } = shallow;
   const code = 'X_MANIFEST_BREAKING';
   const holds = depth === 1 ? 'one commit' : `${String(depth)} commits and not the base branch`;
   const why = dead
@@ -66,7 +75,7 @@ function warning(path: string, { job, depth, credential, dead }: ShallowGateJob)
     code,
     cause: `not judged: job ${singleLine(job)} of ${singleLine(path)} checks out ${holds}${why}, so contract-diff compares nothing there and a break of the published contract is green`,
     // The comment is YAML's too, so the whole line pastes.
-    fix: `${credential ? WITH_TOKEN : ALONE}   # in ${quoteArg(singleLine(path))}, job ${quoteArg(singleLine(job))}, above the step that runs the gate`,
+    fix: `${fetchStep(shallow)}   # in ${quoteArg(singleLine(path))}, job ${quoteArg(singleLine(job))}, above the step that runs the gate`,
     docs: errorDocsUrl(code),
     at: path,
     // Nothing is red without the line, on this major: `x upgrade` keeps it apart from what is owed.

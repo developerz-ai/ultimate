@@ -2,7 +2,12 @@
 // The `.snapshot.json` records that a table is partitioned and not which release's function
 // maintains it, or for which tables, so an outdated one looked right to `x db gen`.
 
-import { PARTITION_FUNCTION, PARTITION_LOCKDOWN } from './partition-function';
+import {
+  PARTITION_FUNCTION,
+  PARTITION_FUNCTION_RETIRED_SQL,
+  PARTITION_LOCKDOWN,
+  PARTITION_SIGNATURE,
+} from './partition-function';
 import { statementsOf } from './statement-split';
 
 /** The statement past its leading comments, on `\n` whatever the checkout's line ending is. */
@@ -13,15 +18,68 @@ const bare = (statement: string): string =>
     .trim()
     .replace(/;$/, '');
 
-/** `create function` in any spelling Postgres takes: quoted or not, with a schema or not. */
-const CREATES =
-  /^create (?:or replace )?function (?:(?:"[^"]+"|[\w$]+)\s*\.\s*)?("[^"]+"|[\w$]+)\s*\(/i;
+/** `text` at its commas, parentheses closed, up to the one that closes what it began inside. */
+function listed(text: string): readonly string[] {
+  const items = [''];
+  let depth = 0;
+  for (const char of text) {
+    if (char === '(') depth += 1;
+    if (char === ')') depth -= 1;
+    if (depth < 0) break;
+    if (char === ',' && depth === 0) items.push('');
+    else items.push(`${items.pop()}${char}`);
+  }
+  return items;
+}
 
-/** Ours, as Postgres names it: an unquoted identifier folds to lower case, a quoted one is kept. */
-function createsIt(statement: string): boolean {
-  const named = CREATES.exec(statement)?.[1];
-  if (named === undefined) return false;
-  return (named.startsWith('"') ? named.slice(1, -1) : named.toLowerCase()) === PARTITION_FUNCTION;
+const ALIASES: ReadonlyMap<string, string> = new Map([
+  ['int', 'integer'],
+  ['int4', 'integer'],
+  ['int8', 'bigint'],
+]);
+
+/** The types of an argument list, as `create`, `drop` and `PARTITION_SIGNATURE` spell them, in one. */
+const typesOf = (args: string): string =>
+  listed(args)
+    .map((arg) => {
+      const typed = arg.toLowerCase().replace(/(?:\bdefault\b|:?=)[\s\S]*$/, '');
+      const type = typed.replace(/\btimestamp\s+with\s+time\s+zone\b/, 'timestamptz').trim();
+      const word = /(?:^|[\s."])([\w$]+)"?$/.exec(type)?.[1] ?? type;
+      return ALIASES.get(word) ?? word;
+    })
+    .join(', ');
+
+/** The function's own two, today's and the one before `since`: another list is another function. */
+const SIGNATURES: ReadonlySet<string> = new Set(
+  [PARTITION_SIGNATURE, PARTITION_FUNCTION_RETIRED_SQL].map((sql) =>
+    typesOf(sql.slice(sql.indexOf('(') + 1)),
+  ),
+);
+
+const VERB = /^(create|drop)\s+(?:or\s+replace\s+)?(?:function|routine)\s+(?:if\s+exists\s+)?/i;
+const NAMED = /^\s*(?:(?:"[^"]+"|[\w$]+)\s*\.\s*)?("[^"]+"|[\w$]+)\s*(\()?/;
+
+/**
+ * Which of ours a statement creates or drops, by its argument types: `null` is a `drop` that names
+ * no list, so whichever there is. `undefined`: neither. An unquoted name folds to lower case, as in
+ * Postgres, and a quoted one is kept.
+ */
+function touchesOurs(
+  statement: string,
+): { readonly creates: boolean; readonly signature: string | null } | undefined {
+  const verb = VERB.exec(statement);
+  if (verb === null) return undefined;
+  const creates = verb[1]?.toLowerCase() === 'create';
+  const rest = statement.slice(verb[0].length);
+  for (const item of creates ? [rest] : listed(rest)) {
+    const [opening = '', named = '', open] = NAMED.exec(item) ?? [];
+    const name = named.startsWith('"') ? named.slice(1, -1) : named.toLowerCase();
+    if (name !== PARTITION_FUNCTION) continue;
+    if (open === undefined) return { creates, signature: null };
+    const signature = typesOf(item.slice(opening.length));
+    if (SIGNATURES.has(signature)) return { creates, signature };
+  }
+  return undefined;
 }
 
 /** The generated block and no other `do`: one that only calls the function is somebody's own. */
@@ -30,20 +88,30 @@ const locksIt = (statement: string): boolean =>
 
 /**
  * The last function written and what followed it, in the migrations' apply order. `declaredSchema`
- * adds it to the newest snapshot, as it adds `tenantPolicies`. `undefined`: no migration has one.
+ * adds it to the newest snapshot, as it adds `tenantPolicies`. Nothing in it: a migration dropped
+ * the last one. `undefined`: no migration has one.
  */
 export function partitionSetupIn(
   migrations: readonly { readonly up: string }[],
 ): readonly string[] | undefined {
-  let setup: readonly string[] | undefined;
+  let held: { readonly signature: string; readonly setup: readonly string[] } | undefined;
+  let dropped = false;
   for (const { up } of migrations) {
     if (!up.toLowerCase().includes(PARTITION_FUNCTION)) continue;
     for (const statement of statementsOf(up).map(bare)) {
-      if (createsIt(statement)) setup = [`${statement};`];
-      else if (setup !== undefined && locksIt(statement)) setup = [...setup, `${statement};`];
+      const ours = touchesOurs(statement);
+      if (ours?.creates === true && ours.signature !== null) {
+        held = { signature: ours.signature, setup: [`${statement};`] };
+      } else if (ours !== undefined && held !== undefined) {
+        if (ours.signature !== null && ours.signature !== held.signature) continue;
+        held = undefined;
+        dropped = true;
+      } else if (held !== undefined && locksIt(statement)) {
+        held = { ...held, setup: [...held.setup, `${statement};`] };
+      }
     }
   }
-  return setup;
+  return held?.setup ?? (dropped ? [] : undefined);
 }
 
 /** Compared whole: one word more is another function. */

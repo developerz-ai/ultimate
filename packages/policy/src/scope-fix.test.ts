@@ -2,6 +2,7 @@
 // row by the rule must see every row by the scope, whether a role or a permission says so.
 
 import { beforeEach, describe, expect, test } from 'bun:test';
+import type { Actor } from '@ultimat3/core';
 import { actorHas } from './grant-index';
 import { definePermissions } from './permissions';
 import type { Policy } from './policy';
@@ -64,20 +65,28 @@ describe('the printed scope', () => {
     expect(scope(both)).toEqual([]);
   });
 
-  test('is every row for whoever a clause scoped to every row admits', () => {
-    const every = () => [];
-    const scope = pasted(or(own(), scoped(can<unknown, Post>('post:admin'), every)));
-    for (const actor of [byPermission, byRole]) expect(scope(actor)).toEqual([]);
-    for (const actor of [reader, null]) expect(scope(actor)).toMatchObject(NARROWED);
-  });
-
-  test('and for nobody a clause’s own scope narrows: that is not for this edit to undo', () => {
-    const narrowed = (rule: Policy<unknown, Post>) =>
-      scoped(rule, (actor) => [{ column: 'ownerId', op: 'eq', value: actor?.id }]);
-    const admin = () => can<unknown, Post>('post:admin');
-    for (const rule of [or(own(), narrowed(admin())), or(own(), narrowed(or(own(), admin())))]) {
+  // Which rows a scope leaves an actor is a function's to say. No look at the function proves it.
+  test.each<[string, PolicyScope]>([
+    ['narrows', (actor) => [{ column: 'ownerId', op: 'eq', value: actor?.id }]],
+    [
+      'narrows whoever is signed in, and takes nobody by default',
+      (actor: Actor | null = null) =>
+        actor === null ? [] : [{ column: 'ownerId', op: 'eq', value: actor.id }],
+    ],
+    ['seems to leave every row', () => []],
+  ])('names nobody a clause admits whose own scope %s', (_what, scope) => {
+    const admin = () => scoped(can<unknown, Post>('post:admin'), scope);
+    for (const rule of [
+      or(own(), admin()),
+      or(own(), scoped(or(own(), can<unknown, Post>('post:admin')), scope)),
+      and(can<unknown, Post>('org:open'), admin()),
+    ]) {
       expect(scopedFix(rule)).toContain("actorHas(actor, '<permission>')");
     }
+    // Another clause that has none is still read.
+    const audit = pasted(or(admin(), can<unknown, Post>('post:audit')));
+    expect(audit(auditor)).toEqual([]);
+    expect(audit(byPermission)).toMatchObject(NARROWED);
   });
 
   test('nor for one whose scope cannot be asked with nobody in hand: that line is printed in a read', () => {

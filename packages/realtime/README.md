@@ -106,7 +106,7 @@ class — stay on `.`.
 | fanout | `./server` | `Transport`, `InProcessTransport`, `NatsTransport`, `selectTransport`, `subjectMatches`, `legacySubjectsFromEnv`; the bus namespace: `busNamespace`, `scopedSubject`, `unscopedSubject`, `APP_SUBJECT_ROOT`, `BUS_APP_HEADER` |
 | the bus, behind `NatsTransport` | `./server` | the port — `NatsClient`, `NatsMessage`, `NatsSubscription`, `NatsConnect`, `NatsTarget`, `parseNatsUrl` — plus `openNatsClient` (the `nats` adapter), `NatsKvSet`, `ensureKvBucket`, `kvGet`/`kvLast`/`kvWrite`, `assertBucket`, `encodeToken`/`decodeToken`, and `FakeNatsBroker`/`fakeNatsConnect` for tests |
 | reconnect | both | `LiveCursor`, `resumeFrom`, `shouldResnapshot`, `Scheduler` on `.`; `RingChangeBuffer`, `drainPlan`, `AcceptBudget`, `reconnectFrame` on `./server` — the node's half of the reconnect is the node's |
-| the page's record store | `.` | `RecordStore` — one record per `type:key`, synced truth plus the optimistic overlay — `recordKey`, `LocalTx`, `applyPatches`/`orderAfterPatches` |
+| the page's record store | `.` | `RecordStore` — one record per `type:key`, synced truth plus the optimistic overlay — `recordKey`, `LocalTx`, `applyPatches(rows, patches, rowKey?)`/`orderAfterPatches`: say `rowKey` where rows may share an `id` |
 | the outbox | `.` | `OfflineQueue` (its store is `./adapter`'s `QueueStore`) — replayed over HTTP from plan 101 slice 12. The conflict vocabulary is `ConflictPolicy` from `@ultimat3/core`; realtime declares none |
 | wire | `.` | `PROTOCOL_VERSION` (3), `encode`, `decode`, `Frame` |
 | the node | `./server` | `syncNode` / `listenSyncNode` (`sync` role) |
@@ -861,7 +861,7 @@ made it — a key already queued collapses as always, and nothing queued is ever
   newer one's gap repair, with `stale` already cleared and therefore nothing left to re-read.
 - **A denial drops a row, and so does a rule that throws on it** (`As of 2026-12`). A policy answer
   (`X_FORBIDDEN`, `X_UNAUTHENTICATED`) is a decision and costs the row, counted as `rowsDenied`. A row
-  the declared rule throws an error about (`isAboutRow` in `@ultimat3/query`) was not admitted: it
+  the declared rule throws an error about (`isAboutRow` in `@ultimat3/policy`) was not admitted: it
   costs that row alone, on every surface, counted the same and reported per query, rule and code or
   class (`query.policy.rule_threw`). What is no row's — a scope function that throws, any other
   error out of a rule, a rule that threw on more rows than it let through, a `visible` of a definition
@@ -876,7 +876,7 @@ made it — a key already queued collapses as always, and nothing queued is ever
   lane (`live-reread.ts`) and what moved between the two reads goes out as patches
   (`window-diff.ts`): deletes, then inserts and updates by ascending index, a moved row as one delete
   and one insert, and so is one that lost a column, since no update says that. A page drops such a column
-  unless another of its live queries shows it (`live-rows.ts`). Rows are told apart by record key. A read may be ahead of the change that asked for it: the window takes the position
+  as soon as none of its live queries shows it (`live-rows.ts`). Rows are told apart by record key. A read may be ahead of the change that asked for it: the window takes the position
   the read claims, a change the feed still brings from before it is not read for again
   (`coveredByRead`), and a keyed one sends the `id` of its row, so the page that made the write
   settles it. A node starts `REREAD_WIDTH` (8) reads at a time: one that takes over a second gives its place
@@ -890,9 +890,12 @@ made it — a key already queued collapses as always, and nothing queued is ever
   A change position cannot name what a window shows: a read returns what is committed, and the change
   that tells of it may be on its way. So whatever read replaces the rows (a change, a page that opens,
   a repair) sends the pages that are open what moved, a page seated while they moved is sent the window
-  at once, and the `lsn` of a frame and a cursor carries the version: `<position>~<node>.<version>`. It
+  at once, and the `lsn` of a frame and a cursor carries the version: `<position>~<node>.<version>`. One
+  that comes back is level with what was retained for it (`WindowState.retained`), not with the window: a
+  read moves the rows before its patches are kept, so every move is retained or floors the ring
+  (`live-resume-moment.test.ts`). It
   is opaque to the client. A cursor of another node names no version here and is answered with the
-  window this node holds. A definition whose matcher patches from the change (`matcher.byRead` unset)
+  window this node holds, if that is at the cursor's position or past it (`reaches`), else with a read. A definition whose matcher patches from the change (`matcher.byRead` unset)
   keeps bare positions.
 - **A read may claim only what it holds** (`commit-door.ts`). The feed tells of a commit before other
   sessions see it, long before behind a synchronous standby. `deliver()` holds a change until

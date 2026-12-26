@@ -191,7 +191,8 @@ const named = new WeakMap<Actor, string>();
  * per read — and an actor whose facts were resolved again is another object, hence another entry.
  */
 export function ownAuthority(actor: Actor): string {
-  if (Object.keys(actor.facts ?? {}).length === 0) return grantAuthority(actor);
+  // Symbols too: a rule reads a fact under one like any other.
+  if (Reflect.ownKeys(actor.facts ?? {}).length === 0) return grantAuthority(actor);
   let own = named.get(actor);
   if (own === undefined) {
     own = crypto.randomUUID();

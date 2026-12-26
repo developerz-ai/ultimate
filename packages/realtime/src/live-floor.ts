@@ -4,7 +4,7 @@
 
 import type { ResumeSource } from './cursor';
 import type { FilledWindow, QueryEntry } from './query-window';
-import { placeOf, stateOf } from './window-version';
+import { placeOf, retainedTo, stateOf } from './window-version';
 
 export interface NodePosition {
   /** The newest change this node has received; `''` before the first. */
@@ -33,7 +33,9 @@ export function floorAfterRead(
   const place = placeOf(entry, lsn, window.version);
   // Every rule below is for a cursor that names a position alone. One that names a version here was
   // sent everything the window retained since, whatever read moved it.
-  if (stateOf(entry).byRead) {
+  const { byRead } = stateOf(entry);
+  if (!byRead || window.landed === 'first') retainedTo(entry, window.version);
+  if (byRead) {
     if (window.landed === 'first') source.floorAt?.(entry.qid, place);
   } else if (window.landed === 'forced') {
     source.floorAt?.(entry.qid, place, { exclusive: true });

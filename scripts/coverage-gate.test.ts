@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { COVERAGE_BAR } from '../packages/cli/src/coverage-floor';
-import { judge, suiteFailure, unitFailure } from './coverage-gate';
+import { judge, noReport, suiteFailure, unitFailure } from './coverage-gate';
 import { COVERAGE_PINS, COVERAGE_TARGET, PIN_SLACK } from './lib/coverage-pins';
 import {
   readingOf,
@@ -222,6 +222,25 @@ describe('a suite that fails alone', () => {
   });
 
   // The defect: the exit code was never read, so a red suite with an lcov on disk passed.
+  // The finding stands in a public CI log, and GitHub masks only the secrets it was told of.
+  test('no finding repeats a credential the suite printed', () => {
+    const secret = 'sk-live-4f9a81c2';
+    const words = [
+      unitFailure('core', { code: null, output: `(pass) logs API_KEY=${secret}`, timedOut: true }),
+      unitFailure('core', { code: 1, output: `{"apiKey":"${secret}"}`, timedOut: false }),
+      unitFailure('core', {
+        code: 1,
+        output: `error: x\n+ "password": "${secret}"\n(fail) a [1.00ms]`,
+        timedOut: false,
+      }),
+      noReport('core', { output: `connect postgres://app:${secret}@db/app` }),
+    ];
+    for (const finding of words) {
+      expect(finding?.cause).toContain('[redacted]');
+      expect(JSON.stringify(finding)).not.toContain(secret);
+    }
+  });
+
   test('a non-zero exit is X_TEST_FAILED, naming the failing tests', () => {
     const stderr = [
       'error: expect(received).toBe(expected)',

@@ -6,10 +6,10 @@
 
 import type { Actor, Ctx } from '@ultimat3/core';
 import type { GuardSubject, Policy, PrimitiveSurface } from '@ultimat3/policy';
-import { guardPrimitive } from '@ultimat3/policy';
+import { guardPrimitive, isAboutRow } from '@ultimat3/policy';
 import { QueryDeniedError } from './errors';
 import { reportRowRuleThrew, warnColumnUnselected } from './policy-warnings';
-import { isAboutRow, type RowTally } from './row-tally';
+import type { RowTally } from './row-tally';
 
 /** Policies are opaque here: we evaluate them, we never introspect their rules. */
 export type QueryPolicy = Policy<unknown>;

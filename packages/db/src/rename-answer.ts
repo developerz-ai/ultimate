@@ -30,7 +30,7 @@ interface Answer {
 }
 
 /** A column that leaves, and what becomes of it: its new name, or `null` for a drop. */
-interface Fate {
+export interface Fate {
   readonly entity: EntityDescriptionLike;
   readonly from: string;
   readonly to: string | null;
@@ -39,7 +39,8 @@ interface Fate {
 /**
  * `rename a to b, c to d, drop e`: a verb holds until the next one. Anything else, an item with one
  * word more included, answers nothing and is asked again: a name is prose until it is exactly this.
- * An old column is named alone, or as `posts.title` where two tables lose one of that name.
+ * An old column is named alone, or as `posts.title` where two tables lose one of that name. What is
+ * whole under the verb that holds is that verb's: a column may be called `drop`.
  */
 export function answerIn(name: string): Answer {
   const renames: { from: string; to: string }[] = [];
@@ -47,16 +48,19 @@ export function answerIn(name: string): Answer {
   let verb = '';
   for (const item of name.split(',')) {
     const words = item.split(/\s+/).filter((word) => word !== '');
+    const whole = (): boolean =>
+      verb === 'rename'
+        ? words.length === 3 && words[1]?.toLowerCase() === 'to'
+        : verb === 'drop' && words.length === 1;
     const first = words[0]?.toLowerCase();
-    if (first === 'rename' || first === 'drop') {
+    if ((first === 'rename' || first === 'drop') && !whole()) {
       verb = first;
       words.shift();
     }
-    const [from = '', to = '', next = ''] = words;
-    if (verb === 'rename' && words.length === 3 && to.toLowerCase() === 'to') {
-      renames.push({ from, to: next });
-    }
-    if (verb === 'drop' && words.length === 1) drops.add(from);
+    if (!whole()) continue;
+    const [from = '', , to = ''] = words;
+    if (verb === 'rename') renames.push({ from, to });
+    else drops.add(from);
   }
   return { renames, drops };
 }
@@ -97,7 +101,9 @@ const isNamed = (asked: string, table: string, column: string): boolean =>
  */
 function answerName(fates: readonly Fate[]): string {
   const old = ({ entity, from, to }: Fate): string =>
-    fates.some((other) => other.from === from && other.entity !== entity && other.to !== to)
+    fates.some(
+      (other) => other.from === from && other.entity.table !== entity.table && other.to !== to,
+    )
       ? `${shown(entity.table)}.${from}`
       : from;
   const said = (kept: readonly Fate[], say: (each: Fate) => string): string =>
@@ -258,13 +264,14 @@ export const couldBecome = (
 
 /**
  * The line a drop's refusal opens with while a column it could have become stands beside it. A name
- * that says drop is an answer, but `x verify` prints that name for every column that left.
+ * that says drop is an answer, but `x verify` prints that name for every column that left. What the
+ * name answered for the other columns stays in it.
  */
 export function renameInstead(
   entity: EntityDescriptionLike,
   live: TableDescription,
   column: ColumnDescription,
-  rollingUnsafe: boolean,
+  { fates = [], rollingUnsafe }: DropConsent,
 ): string {
   const recorded = new Set(live.columns.map((each) => each.name));
   const [only, ...others] = couldBecome(
@@ -272,20 +279,25 @@ export function renameInstead(
     entity.columns.filter((next) => !recorded.has(next.column)),
   );
   if (only === undefined) return '';
+  const rest = fates.filter(
+    (each) => each.entity.table !== entity.table || each.from !== column.name,
+  );
   const to = others.length === 0 ? shown(only) : '<column>';
-  const name = migrationNameArg(`rename ${shown(column.name)} to ${to}`);
-  return `x db gen ${name}${rollingUnsafe ? ' --rolling-unsafe' : ''}   # if it was renamed: every value stays — dropped: `;
+  const name = answerName([...shownFates(rest), { entity, from: shown(column.name), to }]);
+  const flag = rollingUnsafe === true ? ' --rolling-unsafe' : '';
+  return `x db gen ${migrationNameArg(name)}${flag}   # if it was renamed: every value stays — dropped: `;
 }
 
 /**
  * The columns this migration renames, in every table where the name's old column left and its new
- * one arrived. Throws while a column that left could be one that arrived and nobody has said.
+ * one arrived, and the ones its name drops. Throws while a column that left could be one that
+ * arrived and nobody has said.
  */
 export function renamedColumns(
   entities: readonly EntityDescriptionLike[],
   current: SchemaDescription,
   consent: DropConsent,
-): readonly RenamedColumn[] {
+): { readonly renamed: readonly RenamedColumn[]; readonly dropped: readonly Fate[] } {
   const { renames, drops } = answerIn(consent.name);
   const answered: RenamedColumn[] = [];
   const dropped: Fate[] = [];
@@ -330,5 +342,5 @@ export function renamedColumns(
     throw renameOfNothing(slip.from, lost, [...answered, ...dropped]);
   }
   if (answered.length > 0 && !rollingUnsafe) throw renameNotRolling(answered, dropped);
-  return answered;
+  return { renamed: answered, dropped };
 }

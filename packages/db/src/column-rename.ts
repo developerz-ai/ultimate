@@ -10,23 +10,29 @@ import { foreignKeysOf, type Plan } from './foreign-key-plan';
 import { indexShape } from './index-ddl';
 import { findTable, type SchemaDescription, type TableDescription } from './introspect';
 import { declaredIndexes } from './invariant-ddl';
-import { renamedColumns } from './rename-answer';
+import { type Fate, renamedColumns } from './rename-answer';
 import { withSameTenantIndexes } from './same-tenant';
 import { identifier } from './sql';
 import { foldIdentifier, IDENTIFIER_CHAR, noiseAt } from './sql-scan';
 
+/** After these a name is a type's or a collation's, and before those a function's or a qualifier. */
+const NAMES_ANOTHER = { before: /(?:::|\bas|\bcollate)\s*$/i, after: /^\s*[(.]/ };
+
 /**
  * `expression` with the column under its new name, quoted or bare as it was. A literal is data, and
- * a word after `::` or before `(` is a type or a function that shares the column's name.
+ * what stands around a name says when it is a type, a function or a qualifier of the same name.
  */
 export function respelled(expression: string, from: string, to: string): string {
   let out = '';
+  const isColumn = (end: number): boolean =>
+    !NAMES_ANOTHER.before.test(out) && !NAMES_ANOTHER.after.test(expression.slice(end));
   let at = 0;
   while (at < expression.length) {
     const noise = noiseAt(expression, at);
     if (noise !== null) {
       const span = expression.slice(at, noise.end);
-      out += noise.kind === 'identifier' && span === `"${from}"` ? `"${to}"` : span;
+      const named = noise.kind === 'identifier' && span === `"${from}"` && isColumn(noise.end);
+      out += named ? `"${to}"` : span;
       at = noise.end;
       continue;
     }
@@ -38,8 +44,7 @@ export function respelled(expression: string, from: string, to: string): string 
       continue;
     }
     const word = expression.slice(at, end);
-    const named = foldIdentifier(word) === from && !out.endsWith('::') && expression[end] !== '(';
-    out += named ? to : word;
+    out += foldIdentifier(word) === from && isColumn(end) ? to : word;
     at = end;
   }
   return out;
@@ -159,6 +164,8 @@ function moveNames(entity: EntityDescriptionLike, live: TableDescription, plan: 
 export interface ColumnRenames extends Plan {
   /** What the diff runs against: the recorded schema as these statements leave it. */
   readonly current: SchemaDescription;
+  /** What the migration's name said of each column that leaves. */
+  readonly fates: readonly Fate[];
 }
 
 /** Nothing renamed answers `current` itself and no statement, so no other migration moves a byte. */
@@ -168,7 +175,8 @@ export function renameColumns(
   consent: DropConsent,
 ): ColumnRenames {
   const plan: Plan = { up: [], down: [] };
-  const columns = renamedColumns(entities, recorded, consent);
+  const { renamed: columns, dropped } = renamedColumns(entities, recorded, consent);
+  const fates: readonly Fate[] = [...columns, ...dropped];
   let current = recorded;
   for (const { entity, from, to } of columns) {
     const rename = (old: string, next: string): string =>
@@ -177,7 +185,7 @@ export function renameColumns(
     plan.down.push(rename(to, from));
     current = moved(current, entity.table, from, to);
   }
-  if (columns.length === 0) return { ...plan, current };
+  if (columns.length === 0) return { ...plan, current, fates };
   const touched = new Set(columns.map(({ entity }) => entity.table));
   for (const entity of withSameTenantIndexes(entities, current)) {
     const live = touched.has(entity.table) ? findTable(current, entity.table) : undefined;
@@ -188,5 +196,5 @@ export function renameColumns(
       tables: current.tables.map((table) => (table === live ? named : table)),
     };
   }
-  return { ...plan, current };
+  return { ...plan, current, fates };
 }

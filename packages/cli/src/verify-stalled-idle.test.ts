@@ -15,6 +15,7 @@ import { guardStep } from './verify-deadline';
 import { VERIFY_FLOOR_FILE } from './verify-floor';
 import { runVerify } from './verify-run';
 import { raceIdle, stalledOutcome } from './verify-stalled-idle';
+import { recordRuns } from './verify-stalled-stop';
 import type { StepOutcome, VerifyStep } from './verify-step';
 import { DEFAULT_IDLE_TIMEOUT_MS, stepIdleMs } from './verify-step-deadline';
 
@@ -45,9 +46,10 @@ describe('raceIdle, on real children', () => {
     'a child that goes quiet is stopped as stalled, its last line named, nothing left',
     async () => {
       const guard = guardStep(exec, `idle-quiet-${crypto.randomUUID().slice(0, 8)}`);
+      const record = recordRuns(guard.runner);
       const started = performance.now();
       const raced = await raceIdle(
-        guard.runner(bun(QUIET), { cwd: process.cwd() }),
+        record.runner(bun(QUIET), { cwd: process.cwd() }),
         guard,
         IDLE_MS,
       );
@@ -55,9 +57,11 @@ describe('raceIdle, on real children', () => {
       // Within the limit and a few ticks, never the child's 20 s.
       expect(performance.now() - started).toBeLessThan(10_000);
       if (!raced.stalled) return;
-      expect(raced.stall.lastLine).toBe('waiting on the socket');
       const pids = guard.activity().pids;
-      const stopped = { expiry: await guard.expire(), report: {} };
+      const last = record.last();
+      const expiry = await guard.expire();
+      expect(last?.()).toEqual({ line: 'waiting on the socket' });
+      const stopped = { expiry, report: { last: last?.() ?? {} } };
       const outcome = stalledOutcome('unit', raced.stall, stopped, 'x verify');
       expect(outcome.ok).toBe(false);
       const [finding] = outcome.findings;
@@ -102,7 +106,7 @@ describe('raceIdle, judged on what is true after the CPU read', () => {
     const start = realPerformanceNow();
     let lastAt = start;
     const guard = {
-      activity: (): StepActivity => ({ lastAt, pids: [], inFlight: 1, tail: 'tick' }),
+      activity: (): StepActivity => ({ lastAt, pids: [], inFlight: 1 }),
     };
     const raced = await raceIdle(
       // real-clock: raceIdle measures silence on realPerformanceNow, which no fake timer moves.
@@ -130,7 +134,6 @@ describe('raceIdle, judged on what is true after the CPU read', () => {
         lastAt: realPerformanceNow(),
         pids: [],
         inFlight: 1,
-        tail: '',
       }),
     };
     void raceIdle(new Promise<never>(() => undefined), guard, 100, {

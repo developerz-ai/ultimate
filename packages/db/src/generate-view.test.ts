@@ -4,6 +4,7 @@
 // nothing. The statements are applied as `migrate()` applies them, one at a time.
 
 import { afterAll, describe, expect, test } from 'bun:test';
+import type { DbClient } from './client';
 import { rowSecurityDifferences } from './drift-row-security';
 import type { ColumnDescriptionLike, EntityDescriptionLike } from './entity-shape';
 import { generateMigration } from './generate';
@@ -13,6 +14,8 @@ import { pgliteClient } from './pglite';
 import { parseSnapshot } from './snapshot-parse';
 import { raw } from './sql';
 import { statementsOf } from './statement-split';
+import { withTransaction } from './transaction';
+import { ungeneratableStatements } from './ungeneratable';
 
 const PGLITE_BOOT_MS = 30_000;
 
@@ -73,9 +76,11 @@ describe('embedded · pglite · x db gen emits views', () => {
     await client.close();
   });
 
-  const apply = async (script: string): Promise<void> => {
-    for (const statement of statementsOf(script)) await client.execute(raw(statement));
+  const each = async (script: string, on: DbClient = client): Promise<void> => {
+    for (const statement of statementsOf(script)) await on.execute(raw(statement));
   };
+  const apply = (script: string): Promise<void> =>
+    withTransaction((tx) => each(script, tx), { client });
   const read = (name: string) =>
     client.query<{ post_id: string; total: unknown }>(
       raw(`select post_id, total::int as total from ${name} order by post_id`),
@@ -167,6 +172,80 @@ describe('embedded · pglite · x db gen emits views', () => {
       // Declared the other way round, every one is built again: which reads which may have turned.
       expect(step([likes(), other, calm, TOTALS, TOP], first.snapshot).up).toContain('gv_calm');
       await apply(first.down);
+    },
+    PGLITE_BOOT_MS,
+  );
+
+  test(
+    'what was granted on a rebuilt view is on the new one, in both directions, and nothing else',
+    async () => {
+      const first = step([likes(), TOTALS, TOP]);
+      await apply(first.up);
+      const grants = async (): Promise<readonly unknown[]> =>
+        client.query(
+          raw(`select c.relname || '.' || coalesce(t.attname, '*') as at, case when a.grantee = 0 then 'public' else pg_get_userbyid(a.grantee) end || ' ' || a.privilege_type || case when a.is_grantable then '+' else '' end as may
+            from pg_class c left join pg_attribute t on false, aclexplode(c.relacl) a where c.relname in ('gv_totals', 'gv_top') and a.grantee <> c.relowner
+            union all select c.relname || '.' || t.attname, pg_get_userbyid(a.grantee) || ' ' || a.privilege_type from pg_class c
+            join pg_attribute t on t.attrelid = c.oid, aclexplode(t.attacl) a where c.relname in ('gv_totals', 'gv_top') order by 1, 2`),
+        );
+      for (const statement of [
+        'create role gv_reader',
+        'create role "gv Column"',
+        'create role gv_default',
+        'grant select on gv_top to gv_reader with grant option',
+        'grant select on gv_totals to public',
+        'grant select (total) on gv_top to "gv Column"',
+        // Given to every new relation from here on, and to neither of these two.
+        'alter default privileges grant select on tables to gv_default',
+      ]) {
+        await client.execute(raw(statement));
+      }
+      const before = await grants();
+      expect(before).toHaveLength(3);
+      // A renamed column: the view's own SQL names it, so the view is another one.
+      const scored = {
+        ...likes(),
+        columns: [...likes().columns.slice(0, 2), column('score', { kind: 'integer' })],
+      };
+      const second = generateMigration({
+        entities: [
+          scored,
+          view('gv_totals', COUNTS.replace('rank', 'score'), true, TOTALS.indexes),
+          TOP,
+        ],
+        current: first.snapshot,
+        name: 'rename rank to score',
+        rollingUnsafe: true,
+      });
+      expect(ungeneratableStatements(second.up)).toEqual([]);
+      expect(ungeneratableStatements(second.down)).toEqual([]);
+      await apply(second.up);
+      expect(await grants()).toEqual(before);
+      await apply(second.down);
+      expect(await grants()).toEqual(before);
+
+      // A column with a grant of its own that the new view has not: refused, with everything as it was.
+      const other = view('gv_top', 'select post_id, total as likes from gv_totals');
+      const third = step([likes(), TOTALS, other], first.snapshot);
+      await expect(apply(third.up)).rejects.toMatchObject({
+        cause: expect.stringContaining('view gv_top has no column total any more'),
+      });
+      expect(await grants()).toEqual(before);
+      await client.execute(raw('revoke select (total) on gv_top from "gv Column"'));
+      await apply(third.up);
+      expect(await grants()).toEqual(
+        before.filter((each) => !JSON.stringify(each).includes('Column')),
+      );
+      await apply(third.down);
+      // Statement by statement there is nothing to give them from: refused, never forgotten.
+      await expect(each(second.up)).rejects.toMatchObject({ meta: { sqlState: '25000' } });
+      await client.execute(raw('drop view gv_top'));
+      await client.execute(raw('drop materialized view gv_totals'));
+      await client.execute(raw('drop table gv_likes'));
+      for (const role of ['gv_reader', '"gv Column"', 'gv_default']) {
+        await client.execute(raw(`drop owned by ${role}`));
+        await client.execute(raw(`drop role ${role}`));
+      }
     },
     PGLITE_BOOT_MS,
   );

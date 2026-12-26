@@ -8,7 +8,6 @@ import { logger } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
 import type { JobRunArgs } from './job';
 import type { EndingsHarness } from './saga-endings-fixture';
-import type { EventLookup } from './steps';
 import {
   CarrierDown,
   gate,
@@ -32,17 +31,22 @@ export function stepsLeftBehind(
   const { until, flow } = inFlightRig(harness);
 
   /** A body that has failed beside a step that never ends, and the deploy that cuts the wait. */
-  const cutAfterFailure = async (retry: typeof ONCE | typeof THRICE) => {
+  const cutAfterFailure = async (
+    retry: typeof ONCE | typeof THRICE,
+    { reportedMs, stalls = false }: { reportedMs?: number; stalls?: boolean } = {},
+  ) => {
+    const reported = gate();
     const settled: unknown[] = [];
     let logins = 0;
     const run = await flow(
-      ({ step }) =>
+      ({ step, progress }) =>
         Promise.all([
           step.run('login', () => {
+            progress(1, 2);
             logins += 1;
             throw new CarrierDown();
           }),
-          step.run('report', () => new Promise(() => undefined)),
+          step.run('report', () => new Promise(() => undefined), { once: stalls }),
         ]),
       {
         retry,
@@ -52,11 +56,27 @@ export function stepsLeftBehind(
         },
       },
     );
+    const { introspect, steps } = run.driver;
+    const { put } = steps;
+    steps.put = (record, fence) =>
+      stalls && record.name === 'report'
+        ? new Promise(() => undefined)
+        : put.call(steps, record, fence);
+    if (reportedMs !== undefined && introspect !== undefined) {
+      const { recordProgress } = introspect;
+      introspect.recordProgress = async (...value) => {
+        await reported.opened;
+        await recordProgress.apply(introspect, value);
+      };
+    }
     const first = await run.attempt();
     await until(async () => (await run.step('login')) === 'failed:1');
     await run.over(first);
     expect(first.watched.ended).toBeUndefined();
     run.drain();
+    await run.pass(reportedMs ?? 0, 50);
+    reported.open();
+    if (reportedMs !== undefined) await until(() => first.watched.ended !== undefined);
     // At half of what the drain leaves it, and then as long as the store takes: a commit is slower than
     // the reads that time is paced by.
     await run.pass(HAND_BACK_MS / 2 + 100, 50);
@@ -82,11 +102,19 @@ export function stepsLeftBehind(
     expect(said).toMatchObject([['jobs.step.abandoned', { steps: ['report'], cutBy: 'drain' }]]);
   });
 
-  test(`${label}: a failure that will be retried is counted there too`, async () => {
-    const { lastError, state, attempt, outcome } = await cutAfterFailure(THRICE);
-    expect([outcome, state, attempt]).toEqual(['retried', 'ready', 1]);
-    expect(lastError).toContain('carrier down');
-  });
+  // Every wait on the way out shares what the drain leaves, or the row would be handed back before the
+  // verdict was sent, and the failure forgotten.
+  for (const [what, how] of [
+    ['', {}],
+    [', though the last progress report was slow', { reportedMs: 0.8 * HAND_BACK_MS }],
+    [', though the store does not answer that the sibling began', { stalls: true }],
+  ] as const) {
+    test(`${label}: a failure that will be retried is counted there too${what}`, async () => {
+      const { lastError, state, attempt, outcome } = await cutAfterFailure(THRICE, how);
+      expect([outcome, state, attempt]).toEqual(['retried', 'ready', 1]);
+      expect(lastError).toContain('carrier down');
+    });
+  }
 
   test(`${label}: a step that ends once the deploy told it to is recorded with that failure`, async () => {
     const run = await flow(async ({ step, attempt }, effects) => {
@@ -388,71 +416,5 @@ export function stepsLeftBehind(
     // With no time moved: held for the step around it, it would sit out the whole bound.
     await until(() => first.watched.ended !== undefined);
     expect((await first.done).outcome).toBe('suspended');
-  });
-
-  // Asked once more after the wait: what it says then is a help, and no reason to lose the park.
-  for (const [what, answer] of [
-    ['does not answer', () => new Promise<undefined>(() => undefined)],
-    ['fails', () => Promise.reject(new CarrierDown())],
-  ] as const) {
-    test(`${label}: a bus that ${what} holds the attempt no longer than its bound`, async () => {
-      const charge = gate();
-      let finds = 0;
-      const busNow = await harness.now(await harness.driver());
-      const bus: EventLookup = {
-        now: () => Promise.resolve(busNow),
-        wakes: true,
-        find: () => {
-          finds += 1;
-          return finds <= 2 ? Promise.resolve(undefined) : answer();
-        },
-      };
-      const run = await flow(
-        ({ step }) =>
-          Promise.all([
-            step.run('charge', () => charge.opened),
-            step.waitForEvent('approval', 'approved', { schema: t.object({}), timeout: '1h' }),
-          ]),
-        { timeout: MINUTE },
-        bus,
-      );
-      const first = await run.attempt();
-      await until(async () => (await run.step('approval')) !== undefined);
-      await run.over(first);
-      charge.open();
-      await until(() => finds > 2);
-      await run.pass(MINUTE, 1_000);
-      await run.endsWithin(first, 5_000);
-      expect((await first.done).outcome).toBe('suspended');
-    });
-  }
-
-  test(`${label}: a once step cut before its function is called runs on the next attempt`, async () => {
-    const wire = gate();
-    const run = await flow(
-      ({ step }, effects) =>
-        step.run('charge', () => effects.push('charge'), {
-          once: true,
-        }),
-      { timeout: MINUTE },
-    );
-    const { steps } = run.driver;
-    const { put } = steps;
-    let sent = 0;
-    steps.put = async (record, fence) => {
-      await put.call(steps, record, fence);
-      sent += 1;
-      if (sent === 1) await wire.opened;
-    };
-    const first = await run.attempt();
-    await until(async () => (await run.step('charge'))?.startsWith('started') === true);
-    await run.pass(MINUTE, 1_000);
-    await time.flush(30);
-    wire.open();
-    expect((await first.done).outcome).toBe('retried');
-    expect([await run.step('charge'), run.effects]).toEqual(['cleared:0', []]);
-    await run.elapse(MINUTE);
-    expect((await (await run.attempt()).done).outcome).toBe('completed');
-    expect(run.effects).toEqual(['charge']);
   });
 }

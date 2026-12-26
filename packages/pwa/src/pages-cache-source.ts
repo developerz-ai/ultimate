@@ -46,8 +46,8 @@ const COPY_WAIT_MS = 2_000;
 const SHARED = `// A cache copy the strategy does NOT await: handed to the event's waitUntil when there is one, and
 // never allowed to reject into nobody — a failed copy costs the copy, not the response.
 function later(wait,p){const settled=p.catch(()=>{});if(wait)wait(settled);return settled}
-// Whether a copy under way is done, asked for no longer than an offline reader can be kept waiting.
-function done(copy){return Promise.race([copy.then(()=>true),new Promise((r)=>setTimeout(()=>r(false),${String(COPY_WAIT_MS)}))])}
+// For copies under way, no longer than an offline reader can be kept waiting.
+function soon(copies){return Promise.race([copies,new Promise((r)=>setTimeout(r,${String(COPY_WAIT_MS)}))])}
 function isPrivate(r){
   if(r.headers.has(SCOPE_HEADER))return true;
   return /(^|,)\\s*(private|no-store)\\s*(,|$)/i.test(r.headers.get('cache-control')||'')
@@ -96,15 +96,20 @@ function guarded(c,cn){
 // One write at a time: a trim reads keys() and deletes by URL, so a refresh landing between the two
 // re-appended a page the trim then deleted — the page just written gone, an older one kept.
 const PAGES_MAX=${String(PAGES_CACHE_MAX)};
-// The body is read before the queue: one that never ends kept every page visited after it out.
-let paging=Promise.resolve();
+// The body is read before the queue: one that never ends kept every page visited after it out. So
+// answers end in any order, and the page kept is the latest ANSWER's: LATEST is which one wrote it.
+let paging=Promise.resolve(),answers=0;const LATEST=new Map();
 async function putPage(c,req,r){
+  const nth=++answers;
   await r.clone().blob();
-  const run=paging.then(()=>putTrim(c,req,r));paging=run.catch(()=>{});return run
+  const run=paging.then(()=>putTrim(c,req,r,nth));paging=run.catch(()=>{});return run
 }
-async function putTrim(c,req,r){
+async function putTrim(c,req,r,nth){
+  const key=pageKey(req);
+  if(LATEST.get(key.url)>nth)return;
   // plain (the install block's): a redirected copy is a network error to a later navigation.
-  await c.put(pageKey(req),plain(r));
+  await c.put(key,plain(r));
+  LATEST.set(key.url,nth);
   const keys=await c.keys();
   if(keys.length>PAGES_MAX)await Promise.all(keys.slice(0,keys.length-PAGES_MAX).map((k)=>c.delete(k)));
 }
@@ -121,7 +126,7 @@ const NEVER = `// A private response (\`private\`/\`no-store\`, or carrying the 
 function openCache(cn){return caches.open(cn).then((c)=>guarded(c,cn))}
 /** Offline only: the shared copy (a warm-up may have landed it late), then the offline document. */
 async function pageOffline(req){
-  await done(warming);
+  await soon(warming);
   const shared=await matchPage(await caches.open(PAGES),req);
   if(shared)return shared;
   return offlineFallback(req)
@@ -141,10 +146,11 @@ function pagesCache(){return{
     // Private with no scope: no principal to file it under, so it is not kept at all.
     if(scope===null)return;
     // In the background: a private document is usually a stream, and the offline read waits for it.
-    keeping=keeping.then(()=>keepScoped(req,r,PAGES+'~'+scope)).catch(()=>{});
+    arriving+=1;
+    keeping=keeping.then(()=>keepScoped(req,r,PAGES+'~'+scope)).catch(()=>{}).then(()=>{arriving-=1});
   }
 }}
-let keeping=Promise.resolve();
+let keeping=Promise.resolve(),arriving=0;
 async function keepScoped(req,r,name){
   await putPage(await caches.open(name),req,r);
   const names=await caches.keys();
@@ -152,12 +158,12 @@ async function keepScoped(req,r,name){
 }
 /** Offline only: the shared copy, then the most recent member's own copy, then the offline document. */
 async function pageOffline(req){
-  await done(warming);
+  await soon(warming.then(()=>keeping));
   const shared=await matchPage(await caches.open(PAGES),req);
   if(shared)return shared;
   // Another member's page may still be arriving, and the one before is only gone once it is kept:
   // not known whose copies these are, they are nobody's.
-  if(!await done(keeping))return offlineFallback(req);
+  if(arriving>0)return offlineFallback(req);
   for(const n of await caches.keys()){
     if(!n.startsWith(PAGES+'~'))continue;
     const hit=await matchPage(await caches.open(n),req);

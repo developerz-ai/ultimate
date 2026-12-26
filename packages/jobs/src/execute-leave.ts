@@ -38,27 +38,46 @@ export interface LeaveAttempt {
   /**
    * Wait for the steps still running, then close the attempt. The lease is renewed meanwhile: its
    * heartbeat stops at the settle, never before.
-   * `failed`: the body threw, and what it threw is the attempt's outcome. That goes back one lease
+   * `failed`: the body threw `error`, and that is the attempt's outcome. It goes back one lease
    * on at the latest, and before a drain takes the row: handed back by the drain it was forgotten, and
    * a job of one attempt logged in with the wrong password once per deploy.
    */
-  leave(how?: 'failed'): Promise<LeftBehind>;
+  leave(how?: 'failed', error?: unknown): Promise<LeftBehind>;
   /** The run parked itself: `leave`, then the row back, uncounted, until it is due. */
   suspend(suspension: StepSuspension): Promise<JobExecution>;
 }
 
-/** Half of what the drain leaves the run, so that the verdict is on the row when it is handed back. */
-const beforeHandBack = (signal: AbortSignal): number =>
-  signal.reason instanceof JobDrainedError ? signal.reason.handBackInMs / 2 : 0;
+/** When a verdict must be on its way: only a drain takes the row from an attempt that still has it. */
+const verdictBy = (signal: AbortSignal): number =>
+  signal.reason instanceof JobDrainedError ? signal.reason.verdictBy : Number.POSITIVE_INFINITY;
 
 /**
  * The length of the lease this claim bought. Both instants are written by the claim's one statement,
  * so they are one clock's on every driver; `claimedAt` is this process's own on Postgres.
  */
-const leaseMs = (claimed: ClaimedJob): number => {
+export const leaseMs = (claimed: ClaimedJob): number => {
   const ms = claimed.visibleAt - claimed.updatedAt;
   return Number.isFinite(ms) ? Math.max(0, ms) : 0;
 };
+
+/** The steps each job has been told of. Bounded: a name may carry the id of a row. */
+const NOT_STARTED_MAX = 100;
+const notStarted = new WeakMap<AnyJobHandle, Set<string>>();
+
+/** Once per job and step in this process: a run comes back to the same one at every wake. */
+function warnNotStarted(handle: AnyJobHandle, claimed: ClaimedJob, step: string): void {
+  const told = notStarted.get(handle) ?? new Set<string>();
+  if (told.has(step) || told.size >= NOT_STARTED_MAX) return;
+  notStarted.set(handle, told.add(step));
+  logger.warn('jobs.step.not-started', {
+    job: handle.name,
+    jobId: claimed.id,
+    attempt: claimed.attempt,
+    step,
+    cause: `the run had already parked for the sleep or the wait beside step '${step}': what the branch awaited before it is no step, so nothing waited for that, and every attempt parks before '${step}' until the sleep or the wait is over`,
+    fix: `await step.run('<a name for that call>', () => theCall())   // around what comes before step '${step}': a step is waited for, and '${step}' starts behind it in the same attempt`,
+  });
+}
 
 /** What to change so that a step this long is not cut again, by what cut it. */
 const CUT_FIX = {
@@ -80,20 +99,21 @@ export function leaveAttempt(options: LeaveAttemptOptions): LeaveAttempt {
   // Real or simulated, the clock the wait itself is on: `options.clock` may be frozen.
   const beganAt = ambientClock().monotonic();
 
-  const leave = async (how?: 'failed'): Promise<LeftBehind> => {
+  const leave = async (how?: 'failed' | 'parked', error?: unknown): Promise<LeftBehind> => {
     // What bounds a body bounds what it leaves: the job's `timeout`, counted from the attempt's
     // start. With none, one lease: a step that ends only on its signal would hold the slot for good.
-    // No more than that for a job that failed: its retry, its dead letter and its slot wait for this.
-    const timeLeft =
-      timeoutMs === undefined
-        ? Number.POSITIVE_INFINITY
-        : beganAt + timeoutMs - ambientClock().monotonic();
-    const byLease = timeoutMs === undefined || (how === 'failed' && recordMs < timeLeft);
-    const limitMs = byLease ? recordMs : timeLeft;
+    // No more than that for a job that failed: its retry, its dead letter and its slot wait for this,
+    // and may have waited for a part of it before the body heard of the failure.
+    const now = ambientClock().monotonic();
+    const timeLeft = timeoutMs === undefined ? Number.POSITIVE_INFINITY : beganAt + timeoutMs - now;
+    const lease = how === 'failed' ? Math.max(0, recordMs - runner.heldMs(error)) : recordMs;
+    const byLease = timeoutMs === undefined || (how === 'failed' && lease < timeLeft);
+    const limitMs = byLease ? lease : timeLeft;
     const left = await runner.leave({
-      limitMs,
+      endsAt: now + limitMs,
       recordMs,
-      ...(how === 'failed' ? { cutMs: () => beforeHandBack(signal) } : {}),
+      ...(how === 'failed' ? { cutAt: () => verdictBy(signal) } : {}),
+      ...(how === 'parked' ? { late: (step) => warnNotStarted(handle, claimed, step) } : {}),
     });
     if (left.running.length > 0) {
       const spent = !byLease ? 'timeout' : how === 'failed' ? 'failure' : 'lease';
@@ -122,7 +142,7 @@ export function leaveAttempt(options: LeaveAttemptOptions): LeaveAttempt {
   return {
     leave,
     async suspend(suspension) {
-      const left = await leave();
+      const left = await leave('parked');
       const resumeAt = left.resumeAt ?? suspension.resumeAt;
       const { driver, startedAt } = options;
       const at = nowMs(options.clock);

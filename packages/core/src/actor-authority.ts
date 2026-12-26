@@ -17,6 +17,9 @@ export const ACTOR_FACT_UNRENDERED = 'actor.fact_unrendered';
  */
 export const MAX_RENDERED_FACTS = 1_048_576;
 
+/** What an object is written with, whatever it holds: `Array()` and the separator. */
+const BRACKETS = 8;
+
 /** Sorted, de-duplicated: a set, so two orderings of one grant are one key. */
 const grantSet = (values: readonly string[]): readonly string[] => [...new Set(values)].sort();
 
@@ -50,6 +53,12 @@ export const grantAuthority = (actor: Actor): string => JSON.stringify(grantsOf(
  */
 export const actorAuthority = (actor: Actor): string | undefined => {
   const facts = actor.facts ?? {};
+  // A rule reads a fact under a symbol like any other, and no text says which symbol it was.
+  const [unnamed] = Object.getOwnPropertySymbols(facts);
+  if (unnamed !== undefined) {
+    warn(String(unnamed), 'is declared under a symbol', unnamed.description);
+    return undefined;
+  }
   const names = [...factNames(actor)].sort();
   if (names.length === 0) return grantAuthority(actor);
   const rendered: string[] = [];
@@ -85,17 +94,23 @@ const render = (value: unknown, walk: Walk): string | undefined => {
     return paid(walk, value === undefined ? 'undefined' : canonicalJson(value));
   }
   if (walk.open.has(value)) return undefined;
+  // Paid before the descent, an empty one too, and its depth with it: a chain of lists is at the
+  // bound some 1,400 levels down, long before the stack ends.
+  if (!pay(walk, BRACKETS + walk.open.size)) return undefined;
   walk.open.add(value);
   const text = renderObject(value, walk);
   walk.open.delete(value);
   return text;
 };
 
-/** One piece of text and the separator beside it, or `undefined` when the walk is over its bound. */
-const paid = (walk: Walk, text: string): string | undefined => {
-  walk.left -= text.length + 1;
-  return walk.left < 0 ? undefined : text;
+const pay = (walk: Walk, characters: number): boolean => {
+  walk.left -= characters;
+  return walk.left >= 0;
 };
+
+/** One piece of text and the separator beside it, or `undefined` when the walk is over its bound. */
+const paid = (walk: Walk, text: string): string | undefined =>
+  pay(walk, text.length + 1) ? text : undefined;
 
 const renderObject = (value: object, walk: Walk): string | undefined => {
   const kind: unknown = Object.getPrototypeOf(value);
@@ -152,13 +167,15 @@ const warned = new Set<string>();
 /** Test seam: the next fact that cannot be rendered warns again. */
 export const resetFactWarnings = (): void => warned.clear();
 
+const UNRENDERED = `holds a function, a class instance, a getter, a cycle, a list with properties of its own or more than ${MAX_RENDERED_FACTS} characters, nesting counted`;
+
 /** Once per fact per process, by NAME: a fact is app data, and no log line carries one. */
-const warn = (fact: string): void => {
+const warn = (fact: string, why = UNRENDERED, name = fact): void => {
   if (warned.has(fact)) return;
   warned.add(fact);
   logger.warn(ACTOR_FACT_UNRENDERED, {
     fact,
-    cause: `the actor fact "${fact}" holds a function, a class instance, a getter, a cycle, a list with properties of its own or more than ${MAX_RENDERED_FACTS} characters, which no cache key can name, so no answer is cached for an actor that has it`,
-    fix: `withFacts(actor, { ${JSON.stringify(fact)}: { id: value.id } })   # where that fact is resolved: a plain object, array, Set, Map, Date or primitive holding what the rules read`,
+    cause: `the actor fact "${fact}" ${why}, which no cache key can name, so no answer is cached for an actor that has it`,
+    fix: `withFacts(actor, { ${JSON.stringify(name)}: { id: value.id } })   # where that fact is resolved: a plain object, array, Set, Map, Date or primitive holding what the rules read`,
   });
 };

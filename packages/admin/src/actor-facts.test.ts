@@ -114,6 +114,13 @@ describe('unit · the facts cross both mappings', () => {
     }
   });
 
+  test('so does one whose only fact is under a symbol', () => {
+    const SUSPENDED = Symbol('suspended');
+    const actor = userActor({ id: 'u', facts: facts({ [SUSPENDED]: true } as never) });
+    const back = coreActorOf(adminActorOf(actor)).facts as Readonly<Record<symbol, unknown>>;
+    expect(back[SUSPENDED]).toBe(true);
+  });
+
   test('no facts stay absent, rather than an empty map', () => {
     expect(Object.keys(adminActorOf(userActor({ id: 'u' })))).not.toContain('facts');
     const unresolved = userActor({ id: 'u', facts: facts({ plan: undefined }) });
@@ -233,6 +240,19 @@ describe('unit · a queued batch and the operator’s facts', () => {
   test('a rule that read a fact to admit the batch is refused at the request', async () => {
     const admin = app(({ actor }) => factOf(actor, 'suspended') !== true);
     await refusedAtTheRequest(batch(admin, { suspended: false }, await insert(['a', 'b'])));
+  });
+
+  // A chunk is JSON and holds names: on the worker a rule would read "not set" and allow the row.
+  test('a fact under a symbol has no name to queue, so that batch is refused at the request', async () => {
+    const admin = app(() => true);
+    const held = { [Symbol('suspended')]: false } as never;
+    const sent = batch(admin, held, await insert(['a', 'b']));
+    await expect(sent).rejects.toMatchObject({
+      code: 'X_ADMIN_DENIED',
+      cause: expect.stringContaining('Symbol(suspended)'),
+      fix: expect.stringMatching(/^batch: true/),
+    });
+    expect(await queuedRows()).toBe(0);
   });
 
   test('so is a `rows` scope that reads one', async () => {
