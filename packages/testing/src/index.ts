@@ -149,6 +149,7 @@ export {
 } from './e2e-errors';
 export type { LocatablePage } from './e2e-locator';
 export { e2eLocator } from './e2e-locator';
+export { E2E_NAMED_OPT_OUT_ENV } from './e2e-named-files';
 export type { AxTreeRequest, E2eBrowserPage, E2ePageOptions, TabViewport } from './e2e-page';
 export { DEFAULT_E2E_TIMEOUT_MS, DEFAULT_SERVICE_WORKER_TIMEOUT_MS, e2ePage } from './e2e-page';
 export { consoleMessages, expectNoConsoleErrors, pressKey, setViewport } from './e2e-page-input';

@@ -47,7 +47,7 @@
 // why: Bun ships no path-join primitive; the timings cache lives under the run's root.
 import { join } from 'node:path';
 
-import { ISOLATED_ENV } from '@ultimat3/testing';
+import { E2E_NAMED_OPT_OUT_ENV, ISOLATED_ENV } from '@ultimat3/testing';
 import type { AffectedSelection } from './affected';
 import type { ExecResult, Runner } from './exec';
 import { msg } from './messages';
@@ -71,7 +71,7 @@ import { allSkippedFinding, failingFiles } from './test-verdict';
 import { skippedNeeds } from './test-verdict-needs';
 import { BATCH_FILES_PER_WORKER, SHARED_BATCH_FILES_PER_WORKER } from './test-workers';
 import { appE2eRun, drivesBrowser, type E2eRun, isAppRoot } from './verify-e2e';
-import { neverRanIn, withNeverRan } from './verify-summary';
+import { neverRanIn, verifySummary, withNeverRan } from './verify-summary';
 import { everyFileEnv, forReader, readableTestOutput } from './verify-test-output';
 import type { TestType } from './verify-tests';
 
@@ -271,12 +271,12 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
     const batches = !watching ? testBatches(files, pass.workers, filesPerWorker) : [files];
     // The e2e pass runs as the gate's `e2e` step does: in an app with a browser, under the e2e
     // preload that spawns the app (`verify-e2e.ts`). Elsewhere its browser cases skip, as there.
-    const launch =
-      pass.type === 'e2e' && (await drivesBrowser(isAppRoot(options.root), options.env ?? Bun.env));
+    const e2e = pass.type === 'e2e';
+    const launch = e2e && (await drivesBrowser(isAppRoot(options.root), env));
     const passRun = (command: readonly string[]): E2eRun =>
       launch
         ? appE2eRun({ root: options.root, command, env: envOverrides })
-        : { command, env: envOverrides };
+        : { command, env: e2e ? { ...envOverrides, [E2E_NAMED_OPT_OUT_ENV]: '1' } : envOverrides };
     const passEnv = passRun([]).env;
     const result = await runBatches({
       runner: options.runner,
@@ -319,6 +319,15 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
           env,
         });
     const passed = result.ok && (finished?.findings.length ?? 0) === 0;
+    const tests = countsOf(result.results);
+    const skipped =
+      e2e &&
+      !launch &&
+      passed &&
+      finished?.unfinished.size === 0 &&
+      tests.ran === 0 &&
+      tests.skipped > 0 &&
+      tests.errors === undefined;
     const shown = forReader(result.output, env);
     const narrowed = reached < pass.workers;
     const label = narrowed
@@ -329,6 +338,7 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
         result.processes > 1 ? msg('cli.test.batches', { batches: result.processes }) : ''
       }`,
       ok: passed,
+      ...(skipped ? { skipped: true, tests } : {}),
       durationMs: result.durationMs,
       // `output.ts` documents this field as absent for a NON-test step, so omitting it here made
       // `renderJson` describe the test step as one — recoverable only by parsing `name`.
@@ -350,12 +360,13 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
       ...(narrowed ? { peakWorkers: reached } : {}),
       ...(result.processes > 1 ? { batches: result.processes } : {}),
       ok: passed,
+      ...(skipped ? { skipped: true, tests: { ...tests } } : {}),
       exitCode: passed ? 0 : result.code || 1,
       reproduce: reproduceFor(plan),
     });
     ok = ok && passed;
     if (exitCode === 0 && !passed) exitCode = result.code || 1;
-    results.push(...result.results);
+    if (!skipped) results.push(...result.results);
   }
   const durationMs = Math.round(performance.now() - started);
   const fileCount = options.files.length;
@@ -384,7 +395,9 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
   const counts = countsOf(results);
   const skippedOnly = ok && !watching && counts.ran === 0 && counts.skipped > 0;
   if (skippedOnly) {
-    const paths = options.files.map((file) => file.path);
+    const paths = passes.flatMap((pass, index) =>
+      steps[index]?.skipped === true ? [] : pass.files.map((file) => file.path),
+    );
     const declared = await skippedNeeds(options.root, paths);
     const finding = allSkippedFinding({
       ...(options.type === undefined ? {} : { type: options.type }),
@@ -394,11 +407,9 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
       rerun: reproduceWords(plan),
       ...(declared === undefined ? {} : { declared }),
     });
-    timedSteps = timedSteps.map((step) => ({
-      ...step,
-      ok: false,
-      findings: [...step.findings, finding],
-    }));
+    timedSteps = timedSteps.map((step) =>
+      step.skipped === true ? step : { ...step, ok: false, findings: [...step.findings, finding] },
+    );
     ok = false;
     exitCode = 1;
   }
@@ -430,6 +441,7 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
     name: passes[index]?.type ?? type ?? 'test',
     ...(neverRan === undefined ? {} : { neverRan }),
   }));
+  const skipped = unproven.filter((_, index) => timedSteps[index]?.skipped === true);
   const summary = skippedOnly
     ? msg('cli.test.allSkipped', { label: type ?? 'test', skipped: counts.skipped })
     : ok
@@ -447,7 +459,15 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
   return {
     ok,
     command: 'test',
-    summary: withNeverRan(summary, unproven),
+    summary:
+      skipped.length === 0
+        ? withNeverRan(summary, unproven)
+        : verifySummary({
+            results: timedSteps,
+            failed: timedSteps.filter((step) => !step.ok).map((step) => step.name),
+            skipped: skipped.map((step) => step.name),
+            totalMs: durationMs,
+          }),
     steps: timedSteps,
     ...(sample === undefined
       ? {}

@@ -2,9 +2,10 @@
 // so on — so these helpers only prefix the reported name with its type, which is what makes a
 // failure line say which of the six steps it belongs to. See packages/cli/src/verify-tests.ts.
 
-import { test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { paced } from '@ultimat3/core/test-pace';
 import type { A11yOptions } from './e2e-a11y-run';
+import { E2E_NAMED_FILE_FIX, failsWithoutDriver } from './e2e-named-files';
 import { judgeEval } from './eval-verdict';
 import type { FixtureBody } from './fixtures';
 import { runWithFixtures } from './fixtures';
@@ -149,17 +150,9 @@ export type E2eDriver = (name: string, body: E2eBody, options?: E2eTestOptions) 
 let e2eDriver: E2eDriver | undefined;
 
 /**
- * Register the browser-backed driver. Without one, `e2eTest` skips loudly — the skipped test's own
- * NAME carries the reason and the command that would build what it drives.
- *
- * The gate's rule over that skip: a step whose suite reports `ran === 0` is SKIPPED, unless the
- * repo's `x.verify.json` requires the step — then it is `X_VERIFY_SUITE_VANISHED`
- * (`packages/cli/src/verify-run.ts`). Never a pass either way. This block used to say the opposite
- * and argue for it — that an exit code was the only channel, so the gate could not tell — which
- * `packages/cli/src/test-counts.ts` had already disproved by reading `bun test`'s own counts (#434).
- *
- * `As of 2026-08` there are zero registered drivers, so every `e2eTest` in the tree is a skip; the
- * framework's own `e2e` suites use plain `bun:test`.
+ * Register the browser-backed driver. Without one, a directly named Bun file fails with the
+ * command that runs it. Discovery and framework launches carry that command in the skip name.
+ * A required verify step still fails when it ran nothing (`verify-run.ts`).
  */
 export function useE2eDriver(driver: E2eDriver): void {
   e2eDriver = driver;
@@ -182,8 +175,14 @@ export const resetE2eDriver = (): void => {
 export const e2eTest = (name: string, body: E2eBody, options?: E2eTestOptions): void => {
   if (skippedFor('e2e', name, options)) return;
   if (e2eDriver === undefined) {
+    if (failsWithoutDriver()) {
+      test(testName('e2e', `${name} (no browser driver)`), () =>
+        expect.unreachable(`no browser driver: ${E2E_NAMED_FILE_FIX}`),
+      );
+      return;
+    }
     test.skip(
-      testName('e2e', `${name} (no browser driver: x build --target static && x e2e)`),
+      testName('e2e', `${name} (no browser driver: ${E2E_NAMED_FILE_FIX})`),
       () => undefined,
     );
     return;

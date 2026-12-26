@@ -93,11 +93,14 @@ export function psCmdline(pid: number = process.pid, probe: PsProbe = runPs): st
   return text === '' ? null : text.split(/\s+/).join('\0');
 }
 
-const readCmdline = (): string | null => {
+/** Read one PID. Callers that need exact argument boundaries must not use flattened `ps` output. */
+export const readCmdline = (pid = process.pid, exact = false): string | null => {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
   try {
-    return readFileSync('/proc/self/cmdline', 'utf8');
+    const text = readFileSync(`/proc/${pid === process.pid ? 'self' : pid}/cmdline`, 'utf8');
+    return text === '' ? null : text;
   } catch {
-    return psCmdline();
+    return exact ? null : psCmdline(pid);
   }
 };
 

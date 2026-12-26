@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path'; // why: Bun exposes no path-join primitive.
 import { APP_CONFIG_FILE, errorDocsUrl } from '@ultimat3/core';
 import { CHROME_PATH_ENV, chromeCandidates, findChrome } from '@ultimat3/scraping/cdp';
-import { E2E_ROOT_ENV } from '@ultimat3/testing';
+import { E2E_NAMED_OPT_OUT_ENV, E2E_ROOT_ENV } from '@ultimat3/testing';
 import type { ExecResult } from './exec';
 import type { Finding } from './output';
 import { floorRequires, readVerifyFloor, VERIFY_FLOOR_FILE } from './verify-floor';
@@ -35,6 +35,12 @@ export interface E2eRun {
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 
+// The framework names the e2e files itself, so the bare Bun failure does not apply to its children.
+const frameworkE2eEnv = (env: E2eRun['env']): E2eRun['env'] => ({
+  ...env,
+  [E2E_NAMED_OPT_OUT_ENV]: '1',
+});
+
 /** Add the app preload and its deterministic device zone after a browser was found. */
 export function appE2eRun(input: {
   readonly root: string;
@@ -44,7 +50,11 @@ export function appE2eRun(input: {
   const [bun = 'bun', test = 'test', ...rest] = input.command;
   return {
     command: [bun, test, '--preload', e2ePreload(), ...rest],
-    env: { ...input.env, [E2E_ROOT_ENV]: input.root, TZ: E2E_TIME_ZONE },
+    env: frameworkE2eEnv({
+      ...input.env,
+      [E2E_ROOT_ENV]: input.root,
+      TZ: E2E_TIME_ZONE,
+    }),
   };
 }
 
@@ -65,7 +75,10 @@ export async function withE2eApp(
   run: (e2e: E2eRun) => Promise<ExecResult>,
 ): Promise<ExecResult> {
   if (!(await drivesBrowser(input.isApp, input.hostEnv))) {
-    return run({ command: input.command, env: input.env });
+    return run({
+      command: input.command,
+      env: frameworkE2eEnv(input.env),
+    });
   }
   return run(appE2eRun({ root: input.root, command: input.command, env: input.env }));
 }

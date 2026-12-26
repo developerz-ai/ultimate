@@ -2,7 +2,7 @@
 // suite already told, the re-read a navigation earns, only a loaded document read, and the
 // refusals — a port with no tree, an `allow` with no reason, a page that never loads. The real browser half is `e2e-a11y.e2e.test.ts`.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, jest, spyOn, test } from 'bun:test';
 import { CdpCallFailedError, CdpTimeoutError } from '@ultimat3/scraping/cdp';
 import type { AxTreeNode } from './ax-node';
 import type { A11yAllow } from './e2e-a11y-run';
@@ -97,6 +97,25 @@ const verdictOf = (run: { verdict(): void }): unknown => {
     return error;
   }
   return undefined;
+};
+
+const realSetImmediate = setImmediate;
+// Drain promise continuations without advancing timers or hanging on a missing read or deadline.
+const nextTurn = () => new Promise<void>((resolve) => realSetImmediate(resolve));
+
+const withAuditClock = async (run: (advance: (ms: number) => void) => Promise<void>) => {
+  jest.useFakeTimers();
+  let now = 0;
+  const clock = spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    await run((ms) => {
+      now += ms;
+      jest.advanceTimersByTime(ms);
+    });
+  } finally {
+    clock.mockRestore();
+    jest.useRealTimers();
+  }
 };
 
 describe('startA11yRun', () => {
@@ -319,28 +338,27 @@ describe('what the audit tells, and how long it waits', () => {
     expect((refused as CdpTimeoutError).cause).not.toContain('<title>');
   });
 
-  test(
-    'a slow renderer that answers inside the audit budget is read, not refused at the slice',
-    async () => {
+  test('a slow renderer that answers inside the audit budget is read, not refused at the slice', () =>
+    withAuditClock(async (advance) => {
       const { page } = pageWith([titled]);
+      const answer = Promise.withResolvers<void>();
       const slow: E2eBrowserPage = {
         ...page,
-        evaluate: (expression) =>
-          new Promise<unknown>((resolve) => {
-            // real-clock: the renderer is another process; its answer arrives on its own clock.
-            setTimeout(() => resolve(page.evaluate(expression)), SETTLE_SLICE_MS + 400);
-          }),
+        evaluate: async (expression) => {
+          await answer.promise;
+          return page.evaluate(expression);
+        },
       };
       const run = startA11yRun(slow, [], new Set(), SETTLE_SLICE_MS * 4);
-      const outcome = await run.check().then(
+      const outcome = run.check().then(
         () => 'read',
         (error: unknown) => String(error),
       );
-      expect(outcome).toBe('read');
+      advance(SETTLE_SLICE_MS + 400);
+      answer.resolve();
+      expect(await Promise.race([outcome, nextTurn()])).toBe('read');
       expect(verdictOf(run)).toBeUndefined();
-    },
-    SETTLE_SLICE_MS * 8,
-  );
+    }));
 
   test('a renderer that never answers is refused inside the audit budget, naming the page', async () => {
     const { page } = pageWith([titled]);
@@ -365,87 +383,88 @@ describe('what the audit tells, and how long it waits', () => {
   // of it, and the stalled read is refused at the audit's deadline, never a whole budget later.
   const BUDGET_MS = 600;
   const SETTLE_SPENDS_MS = 450;
-  const stalledAt = async (stall: 'tree' | 'final state') => {
-    const { page } = pageWith([titled]);
-    const never = new Promise<never>(() => undefined);
-    const asked: AxTreeRequest[] = [];
-    const stalled: E2eBrowserPage = {
-      ...page,
-      accessibilityTree: (request) => {
-        asked.push(request);
-        return stall === 'tree' || page.accessibilityTree === undefined
-          ? never
-          : page.accessibilityTree(request);
-      },
-      // The settle read waits on `load`; the final one is the synchronous state read.
-      evaluate: (expression) => {
-        if (expression.includes('addEventListener')) {
-          // real-clock: the renderer is another process; its slow answer spends the audit's budget.
-          return Bun.sleep(SETTLE_SPENDS_MS).then(() => page.evaluate(expression));
-        }
-        return stall === 'final state' ? never : page.evaluate(expression);
-      },
-    };
-    const started = performance.now();
-    const refused = await startA11yRun(stalled, [], new Set(), BUDGET_MS)
-      .check()
-      .then(
-        () => undefined,
-        (error: unknown) => error,
-      );
-    return { refused, ms: performance.now() - started, asked };
-  };
+  for (const stall of ['accessibility tree read', 'final document-state read'] as const) {
+    test(`a stalled ${stall} gets only the budget left after settling`, () =>
+      withAuditClock(async (advance) => {
+        const { page } = pageWith([titled]);
+        const settled = Promise.withResolvers<void>();
+        const readStarted = Promise.withResolvers<void>();
+        const never = new Promise<never>(() => undefined);
+        const asked: AxTreeRequest[] = [];
+        const stallsTree = stall === 'accessibility tree read';
+        const stalled: E2eBrowserPage = {
+          ...page,
+          accessibilityTree: (request) => {
+            asked.push(request);
+            if (!stallsTree) return Promise.resolve([titled]);
+            readStarted.resolve();
+            return never;
+          },
+          evaluate: async (expression) => {
+            if (expression.includes('addEventListener')) {
+              await settled.promise;
+              return page.evaluate(expression);
+            }
+            readStarted.resolve();
+            return never;
+          },
+        };
+        const checked = startA11yRun(stalled, [], new Set(), BUDGET_MS)
+          .check()
+          .then(
+            () => 'passed',
+            (error: unknown) => error,
+          );
+        advance(SETTLE_SPENDS_MS);
+        settled.resolve();
+        expect(await Promise.race([readStarted.promise.then(() => 'started'), nextTurn()])).toBe(
+          'started',
+        );
+        expect(asked).toHaveLength(1);
+        if (stallsTree) expect(asked[0]?.signal?.aborted).toBe(false);
 
-  for (const stall of ['tree', 'final state'] as const) {
-    test(`a renderer that settles late and never answers the ${stall} read gets only the budget left`, async () => {
-      const { refused, ms } = await stalledAt(stall);
-      expect(refused).toBeUltimateError('X_CDP_TIMEOUT');
-      expect((refused as CdpTimeoutError).cause).toContain('http://app.test/feed');
-      expect(ms).toBeGreaterThanOrEqual(SETTLE_SPENDS_MS);
-      // A fresh budget for the stalled read would end near SETTLE_SPENDS_MS + BUDGET_MS.
-      expect(ms).toBeLessThan(BUDGET_MS + 250);
-    }, 4_000);
+        advance(BUDGET_MS - SETTLE_SPENDS_MS - 1);
+        expect(await Promise.race([checked, nextTurn()])).toBeUndefined();
+        advance(1);
+        const refused = await Promise.race([checked, nextTurn()]);
+        expect(refused).toBeUltimateError('X_CDP_TIMEOUT');
+        expect(refused).toHaveProperty(
+          'cause',
+          expect.stringContaining(`${stall} of ${page.url()}`),
+        );
+        // The issued tree request must stop describing nodes after the audit has given up.
+        if (stallsTree) expect(asked[0]?.signal?.aborted).toBe(true);
+      }));
   }
-
-  // Review #1797: the audit stopped waiting on a stalled tree, and the tab went on describing
-  // node after node of a page whose audit had already failed.
-  test('a tree read the audit gave up on is told to stop: its request signal is aborted', async () => {
-    const { refused, asked } = await stalledAt('tree');
-    expect(refused).toBeUltimateError('X_CDP_TIMEOUT');
-    expect(asked.map((request) => request.signal?.aborted)).toEqual([true]);
-  }, 4_000);
 
   // Review #1797: an answer already in hand won the zero-delay timer once the deadline had
   // passed, so a read made after the audit's budget was spent still passed.
   for (const burnedIn of ['settle', 'tree'] as const) {
-    test(`an answer in hand once the deadline has passed is refused (budget spent in the ${burnedIn} read)`, async () => {
-      const { page } = pageWith([titled]);
-      const burn = <T>(answer: T): T => {
-        // real-clock: a renderer whose answer is in hand only after the budget is spent.
-        Bun.sleepSync(60);
-        return answer;
-      };
-      const late: E2eBrowserPage = {
-        ...page,
-        // Not an HTML document, on a port with no state to compare: no read follows the settle,
-        // so its own clock is all that refuses a late answer there.
-        evaluate: (expression) =>
-          burnedIn === 'settle'
-            ? burn(Promise.resolve(JSON.stringify({ html: false })))
-            : page.evaluate(expression),
-        accessibilityTree: (request) => {
-          const answer = page.accessibilityTree?.(request) ?? Promise.resolve([]);
-          return burnedIn === 'tree' ? burn(answer) : answer;
-        },
-      };
-      const refused = await startA11yRun(late, [], new Set(), 40)
-        .check()
-        .then(
-          () => undefined,
-          (error: unknown) => error,
+    test(`an answer in hand once the deadline has passed is refused (budget spent in the ${burnedIn} read)`, () =>
+      withAuditClock(async (advance) => {
+        const { page } = pageWith([titled]);
+        const late: E2eBrowserPage = {
+          ...page,
+          evaluate: (expression) => {
+            if (burnedIn !== 'settle') return page.evaluate(expression);
+            advance(BUDGET_MS + 1);
+            // No audit read follows on this non-HTML port, so only the settle can refuse it.
+            return Promise.resolve(JSON.stringify({ html: false }));
+          },
+          accessibilityTree: () => {
+            advance(BUDGET_MS + 1);
+            return Promise.resolve([titled]);
+          },
+        };
+        const refused = await startA11yRun(late, [], new Set(), BUDGET_MS)
+          .check()
+          .catch((error: unknown) => error);
+        expect(refused).toBeUltimateError('X_CDP_TIMEOUT');
+        expect(refused).toHaveProperty(
+          'cause',
+          expect.stringContaining(burnedIn === 'settle' ? 'wait for' : 'accessibility tree read'),
         );
-      expect(refused).toBeUltimateError('X_CDP_TIMEOUT');
-    });
+      }));
   }
 });
 

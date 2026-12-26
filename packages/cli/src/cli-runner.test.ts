@@ -88,6 +88,9 @@ const NOT_PASTED: ReadonlySet<string> = new Set([
   'packages/cli/src/superseded-hand-rolled.ts x',
 ]);
 
+// Bun prints this guidance outside CLI rendering, in an installed app whose install links `x`.
+const BUN_E2E_GUIDANCE = "'bunx x test e2e --filter <file>'";
+
 describe('every command a package prints', () => {
   test.each([
     ['fix: `bunx --bun x verify`', ['x']],
@@ -102,15 +105,27 @@ describe('every command a package prints', () => {
 
   test('names no package a stranger could own: write x …, which its reader’s runner replaces', async () => {
     const found: string[] = [];
+    let e2eGuidance = 0;
     for await (const path of eachSourceFile(REPO)) {
       if (!path.startsWith('packages/') || isTest(path) || WRITTEN_INTO_APPS.test(path)) continue;
       const source = await Bun.file(join(REPO, path)).text();
       // Most files name no runner at all, and stripping the comments is what costs.
       if (source.search(RUN) === -1) continue;
-      for (const [, name = ''] of stripComments(source).matchAll(RUN)) {
-        if (!OURS.test(name)) found.push(`${path} ${name}`);
+      const code = stripComments(source);
+      for (const match of code.matchAll(RUN)) {
+        const name = match[1] ?? '';
+        if (
+          path === 'packages/testing/src/e2e-named-files.ts' &&
+          name === 'x' &&
+          code.startsWith(BUN_E2E_GUIDANCE, match.index - 1)
+        ) {
+          e2eGuidance++;
+        } else if (!OURS.test(name)) {
+          found.push(`${path} ${name}`);
+        }
       }
     }
+    expect(e2eGuidance).toBe(1);
     expect([...new Set(found)].sort()).toEqual([...NOT_PASTED].sort());
   }, 30_000);
 });

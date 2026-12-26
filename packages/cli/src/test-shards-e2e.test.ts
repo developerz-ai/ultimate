@@ -10,8 +10,9 @@ import { tmpdir } from 'node:os'; // why: Bun exposes no temp-directory root.
 import { join } from 'node:path'; // why: Bun exposes no path-join primitive.
 import { APP_CONFIG_FILE } from '@ultimat3/core';
 import { CHROME_PATH_ENV } from '@ultimat3/scraping/cdp';
-import { E2E_ROOT_ENV } from '@ultimat3/testing';
+import { E2E_NAMED_OPT_OUT_ENV, E2E_ROOT_ENV } from '@ultimat3/testing';
 import type { ExecOptions, Runner } from './exec';
+import { renderHuman, renderJson } from './output';
 import { runShards } from './test-shards';
 import { E2E_TIME_ZONE, e2ePreload } from './verify-e2e';
 
@@ -20,11 +21,20 @@ interface Call {
   readonly env: ExecOptions['env'];
 }
 
-const recorder = (): { calls: Call[]; runner: Runner } => {
+const recorder = (e2eVerdict: 'pass' | 'skip' | 'fail'): { calls: Call[]; runner: Runner } => {
   const calls: Call[] = [];
   const runner: Runner = async (command, options) => {
     calls.push({ command, env: options.env });
-    return { command, code: 0, ok: true, stdout: '', stderr: '', durationMs: 1 };
+    const verdict = command.includes('./e2e/home.e2e.test.ts') ? e2eVerdict : 'pass';
+    const code = verdict === 'fail' ? 1 : 0;
+    return {
+      command,
+      code,
+      ok: code === 0,
+      stdout: '',
+      stderr: ` ${verdict === 'pass' ? 1 : 0} pass\n ${verdict === 'skip' ? 1 : 0} skip\n ${code} fail\nRan 1 test across 1 file.\n`,
+      durationMs: 1,
+    };
   };
   return { calls, runner };
 };
@@ -55,12 +65,23 @@ const noBrowser = (dir: string) => ({
   [CHROME_PATH_ENV]: join(dir, 'no-such-browser'),
 });
 
-const run = async (dir: string, env: Readonly<Record<string, string | undefined>>) => {
-  const { calls, runner } = recorder();
-  await runShards({ root: dir, runner, env, files: FILES, workers: 2 });
+const run = async (
+  dir: string,
+  env: Readonly<Record<string, string | undefined>>,
+  verdict: 'pass' | 'skip' | 'fail' = 'pass',
+  type?: 'e2e',
+) => {
+  const { calls, runner } = recorder(verdict);
+  const result = await runShards({
+    root: dir,
+    runner,
+    env,
+    workers: 2,
+    ...(type === undefined ? { files: FILES } : { type, files: FILES.slice(0, 1) }),
+  });
   const e2e = calls.find((call) => call.command.includes('./e2e/home.e2e.test.ts'));
   const unit = calls.find((call) => call.command.includes('./apps/web/a.test.ts'));
-  return { e2e, unit };
+  return { e2e, unit, result };
 };
 
 describe('x test: the e2e pass drives a browser, as the gate does', () => {
@@ -69,17 +90,51 @@ describe('x test: the e2e pass drives a browser, as the gate does', () => {
     const { e2e, unit } = await run(dir, withBrowser);
     expect(e2e?.command.slice(0, 4)).toEqual(['bun', 'test', '--preload', e2ePreload()]);
     expect(e2e?.env?.[E2E_ROOT_ENV]).toBe(dir);
+    expect(e2e?.env?.[E2E_NAMED_OPT_OUT_ENV]).toBe('1');
     expect(e2e?.env?.['TZ']).toBe(E2E_TIME_ZONE);
     // The other pass is untouched: no app spawned beside a unit run.
     expect(unit?.command).not.toContain('--preload');
     expect(unit?.env?.[E2E_ROOT_ENV]).toBeUndefined();
+    expect(unit?.env?.[E2E_NAMED_OPT_OUT_ENV]).toBeUndefined();
   });
 
-  test('no browser: the suite runs as before, its browser cases skipping', async () => {
+  test('no browser: only the e2e pass is marked and skipped in a mixed run', async () => {
     const dir = root(true);
-    const { e2e } = await run(dir, noBrowser(dir));
+    const { e2e, unit, result } = await run(dir, noBrowser(dir), 'skip');
     expect(e2e?.command).not.toContain('--preload');
     expect(e2e?.env?.[E2E_ROOT_ENV]).toBeUndefined();
+    // The named files on this child's argv must not fail a bare `bun test` over them.
+    expect(e2e?.env?.[E2E_NAMED_OPT_OUT_ENV]).toBe('1');
+    expect(unit?.env?.[E2E_NAMED_OPT_OUT_ENV]).toBeUndefined();
+    expect(result.exitCode).toBe(0);
+    expect(result.steps?.[0]).toMatchObject({ ok: true });
+    expect(result.steps?.[0]?.skipped).not.toBe(true);
+    expect(result.steps?.[1]).toMatchObject({ skipped: true, tests: { ran: 0, skipped: 1 } });
+    expect(result.summary).toContain('1 of 2 steps passed');
+    expect(result.summary).toContain('1 skipped: e2e');
+  });
+
+  test('a browserless e2e-only run reports a skip, not a failure or pass', async () => {
+    const dir = root(true);
+    const { result } = await run(dir, noBrowser(dir), 'skip', 'e2e');
+    expect(result.exitCode).toBe(0);
+    expect(result.steps?.[0]).toMatchObject({ skipped: true, findings: [] });
+    expect(renderHuman(result)).toContain('- e2e');
+    expect(renderHuman(result)).not.toContain('✓ e2e');
+    expect(result.summary).toContain('0 of 1 steps passed');
+    expect(result.summary).toContain('1 skipped: e2e');
+    expect(JSON.parse(renderJson(result))).toMatchObject({
+      ok: true,
+      steps: [{ skipped: true, tests: { ran: 0, skipped: 1 }, findings: [] }],
+    });
+  });
+
+  test('a real e2e child failure is red even without a browser', async () => {
+    const dir = root(true);
+    const { result } = await run(dir, noBrowser(dir), 'fail', 'e2e');
+    expect(result.exitCode).toBe(1);
+    expect(result.steps?.[0]?.skipped).not.toBe(true);
+    expect(result.steps?.[0]?.findings[0]?.code).toBe('X_TEST_FAILED');
   });
 
   test('not an app: nothing to spawn, so no preload', async () => {
@@ -89,7 +144,7 @@ describe('x test: the e2e pass drives a browser, as the gate does', () => {
 
   test('x test e2e — the typed run — launches the same way', async () => {
     const dir = root(true);
-    const { calls, runner } = recorder();
+    const { calls, runner } = recorder('pass');
     const e2eOnly = FILES.filter((file) => file.path.startsWith('e2e/'));
     await runShards({
       root: dir,

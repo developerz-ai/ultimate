@@ -35,7 +35,9 @@ test('not an app: the suite runs as given, with no preload and no spawned app', 
     },
   );
 
-  expect(seen).toEqual([{ command: ['bun', 'test', 'e2e/'], env: {} }]);
+  expect(seen).toEqual([
+    { command: ['bun', 'test', 'e2e/'], env: { ULTIMATE_E2E_FRAMEWORK_NAMED: '1' } },
+  ]);
   expect(seen[0]?.command).not.toContain(e2ePreload());
 });
 
@@ -51,6 +53,7 @@ test('an app e2e invocation has one explicit non-UTC zone before its preload ope
     KEPT: 'yes',
     TZ: E2E_TIME_ZONE,
     ULTIMATE_E2E_ROOT: '/app',
+    ULTIMATE_E2E_FRAMEWORK_NAMED: '1',
   });
   expect(E2E_TIME_ZONE).not.toBe('UTC');
 });
@@ -140,21 +143,25 @@ describe('a floored e2e step on a machine with no browser', () => {
 
 test("an app's launch decision reads the step's own environment: a missing CHROME_PATH there is no browser", async () => {
   const seen: (readonly string[])[] = [];
+  const seenEnv: Readonly<Record<string, string | undefined>>[] = [];
   await withE2eApp(
     {
       root: '/app',
       isApp: true,
-      command: ['bun', 'test', 'e2e/'],
-      env: {},
+      command: ['bun', 'test', './e2e/home.e2e.test.ts'],
+      env: { KEPT: 'yes', TZ: 'UTC' },
       hostEnv: { CHROME_PATH: '/nonexistent/chrome-for-the-launch' },
     },
     async (run) => {
       seen.push(run.command);
+      seenEnv.push(run.env);
       return ok;
     },
   );
   // No browser found, so no preload: the suite runs as given.
-  expect(seen).toEqual([['bun', 'test', 'e2e/']]);
+  expect(seen).toEqual([['bun', 'test', './e2e/home.e2e.test.ts']]);
+  expect(seen[0]).not.toContain('--preload');
+  expect(seenEnv).toEqual([{ KEPT: 'yes', TZ: 'UTC', ULTIMATE_E2E_FRAMEWORK_NAMED: '1' }]);
 });
 
 test('a --shard slice defers the verdict: it stays green and carries the finding as a warning', async () => {
