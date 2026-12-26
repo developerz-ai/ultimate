@@ -31,7 +31,7 @@ export interface LinkedFile {
   readonly file?: string;
   /** `contentHash(code)`: `chunk-<identity>` shared, `<moduleId>-<identity>` an entry. */
   readonly identity: string;
-  /** The code with every import of another output rewritten to that output's final name. */
+  /** The code with every mention of another output rewritten to that output's final name. */
   readonly code: string;
   /** Final basenames of the outputs this one imports, statically or by `import()`, direct only. */
   readonly imports: readonly string[];
@@ -44,20 +44,44 @@ export interface LinkedFile {
 /** The final basename a shared chunk is served under — beside every entry, under one base path. */
 export const sharedChunkName = (identity: string): string => `chunk-${identity}.js`;
 
-/** Static imports and `import()` both: a browser fetches either before the island is whole. */
-const LOADS = new Set(['import-statement', 'dynamic-import']);
+/** How an output names another: imported as it loads, by `import()`, or in its preload table only. */
+type Named = 'load' | 'import()' | 'preload';
 
-/** Specifiers exactly as written, each naming another output of this build → imported at load. */
-function specifiersOf(
-  code: string,
-  byName: ReadonlyMap<string, BuiltOutput>,
-): ReadonlyMap<string, boolean> {
-  const specifiers = new Map<string, boolean>();
+/** Static imports and `import()` both: a browser fetches either before the island is whole. */
+const LOADS = new Map<string, Named>([
+  ['import-statement', 'load'],
+  ['dynamic-import', 'import()'],
+]);
+
+/**
+ * The preload table Bun writes into an island that has an `import()` anywhere behind it, as the
+ * arguments of one call: `(import.meta.url,["id",…],[["./x.js",2],["./chunk-ab.js"]],0)`. A row is a
+ * file and the rows it needs, the last argument is the island's own row. Before an `import()` the
+ * browser is told to fetch that file's row, and all it needs, at once.
+ */
+const PRELOAD_TABLE = /\(import\.meta\.url,\[[^\]]*\],(\[\[.*?\]\]),(\d+)\)/g;
+
+/** Every file of the preload tables in `code`, but for the island's own row: nobody asks for that. */
+const preloaded = (code: string): readonly string[] =>
+  [...code.matchAll(PRELOAD_TABLE)].flatMap(([, rows = '[]', own]) =>
+    (JSON.parse(rows) as readonly (readonly [string])[]).flatMap(([file], at) =>
+      at === Number(own) ? [] : [file],
+    ),
+  );
+
+/**
+ * Every relative file `code` names, exactly as it is written there. The one reader of them: what
+ * `linkOutputs` renames and what `refuseUnserved` looks for afterwards are the same names, so a file
+ * is never renamed in one place and left under its old name in another.
+ */
+export function filesNamedIn(code: string): ReadonlyMap<string, Named> {
+  const named = new Map<string, Named>(preloaded(code).map((file) => [file, 'preload']));
   for (const { kind, path } of new Bun.Transpiler({ loader: 'js' }).scan(code).imports) {
-    if (!LOADS.has(kind) || !byName.has(posix.basename(path))) continue;
-    specifiers.set(path, specifiers.get(path) === true || kind === 'import-statement');
+    const how = LOADS.get(kind);
+    if (how === undefined || !path.startsWith('.') || named.get(path) === 'load') continue;
+    named.set(path, how);
   }
-  return specifiers;
+  return named;
 }
 
 /**
@@ -78,12 +102,13 @@ export function linkOutputs(outputs: readonly BuiltOutput[]): readonly LinkedFil
     let code = output.code;
     const imports: string[] = [];
     const atLoad = new Set<string>();
-    for (const [spec, eager] of specifiersOf(output.code, byName)) {
+    for (const [spec, how] of filesNamedIn(output.code)) {
       const dep = byName.get(posix.basename(spec));
       if (dep === undefined) continue;
       const name = sharedChunkName(link(dep).identity);
-      imports.push(name);
-      if (eager) atLoad.add(name);
+      // The table names what its parts import too: those are theirs, found through them.
+      if (how !== 'preload') imports.push(name);
+      if (how === 'load') atLoad.add(name);
       // The quoted literal, whole: Bun writes every specifier double-quoted, and a chunk name is a
       // hash no program text contains by accident. Relative, so it resolves beside the importer
       // under any base path — `/islands/` served, a temp directory in `mountIsland`.
