@@ -2,7 +2,6 @@
 // scaffold, the generator run through the CLI, then the whole tree compiled by the real `tsc`, the
 // auth slice checked by the app's own Biome and its generated tests run under the app's own
 // preload. The OIDC shape is `generate-sign-in-oidc.contract.test.ts`: a file each, run in parallel.
-// slow: one shape, end to end — x new, x g, Biome, the generated tests and tsc on the scaffold; the generated tests' import cost is most of it, so no stub stands in.
 
 import { describe, expect, test } from 'bun:test';
 import { paced } from '@ultimat3/core/test-pace';
@@ -20,13 +19,21 @@ describe('contract · x g sign-in passes the app own first run', () => {
       const app = await generated(['sign-in', ...flags], 'x-sign-in-contract-');
       try {
         expect({ code: app.code, out: app.out }).toMatchObject({ code: 0 });
-        const run = await firstRun(app, ['apps/web/app/auth', 'apps/web/runtime']);
+        const run = await firstRun(app, [
+          'apps/web/app/auth',
+          'apps/web/runtime',
+          'packages/db/seeds',
+        ]);
         expect(run.diagnostics).toBe('');
         expect(run.lint).not.toContain('×');
         expect(run.tests.output).toMatch(/\b0 fail\b/);
         // Every generated test file ran: a filter that matched nothing would pass on zero.
         expect(run.tests.output).toMatch(/\b(1\d|[2-9]\d) pass\b/);
         expect(run.tests.code).toBe(0);
+        // The person the run writes, signed in: a seed of its own, outside the folders of the page.
+        expect(run.tests.passed).toContain(
+          'unit · the seeded person can sign in, and a second run writes nobody',
+        );
       } finally {
         await removeGenerated(app);
       }
