@@ -115,6 +115,12 @@ Every package (1).
 |---|---|---|
 | 1 | `engines.bun` `>=1.5.0`, `REQUIRED_BUN`, the scaffold's images | you run any Bun below 1.5.0 anywhere: `x` and `x doctor` refuse it with `X_BUN_VERSION`. Step 1 |
 
+### 33.4.0: not breaking, but you will see it
+
+| You have | What you see | What to do |
+|---|---|---|
+| test services that stay up between runs | nothing turns red. Each is asked every second whether it is healthy, for as long as it runs, and that costs about a tenth of a processor for each service. A new app asks each second only until the service answers, then twice a minute | in `docker/docker-compose.test.yml`: replace `interval: 1s` and the `retries:` of each `healthcheck` by `start_period: 60s`, `start_interval: 1s`, `interval: 30s` and `retries: 3`. Clones and worktrees whose file has the same `name:` share one stack, and two that disagree replace each other's Postgres: change those together, before the next `x verify` in any of them. The next `up -d --wait` starts new, empty services. It needs Docker Engine 25: with an older one Compose refuses the file by name, or ignores the line and `--wait` returns after 30 s |
+
 ### 33.3.0: not breaking, but you will see it
 
 `As of 2026-12-24`. A minor: nothing here stops your app compiling or booting. In this order:

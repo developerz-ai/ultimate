@@ -20,9 +20,10 @@ import {
 } from './catalog-errors';
 import { McpToolDuplicateError } from './errors';
 import type { AnyMcpTool, McpCaller, ToolListEntry } from './registry';
-import { jsonResult, withoutKey } from './registry';
+import { jsonResult } from './registry';
 import type { TenantSurface } from './tenant-discover';
 import { assertTenantDoors, LIST_TENANTS, tenantLister } from './tenant-discover';
+import { withoutKey } from './validate-args';
 import type { JsonSchema } from './wire';
 import { NO_ARGS } from './wire';
 

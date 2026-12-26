@@ -251,3 +251,26 @@ function anyOf(
 }
 
 const join = (path: string, key: string): string => (path === '' ? key : `${path}.${key}`);
+
+/**
+ * A copy of `args` without `key` — the ONE tenant-arg strip, shared by `tenantStep` (the server
+ * path) and `ToolRegistry.resolve` (a direct caller). Each remaining key lands through
+ * `defineProperty`, so `__proto__` and `constructor` are copied as data and never set the
+ * prototype of the object the schema then validates.
+ */
+export function withoutKey(
+  args: Readonly<Record<string, unknown>>,
+  key: string,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(args)) {
+    if (name === key) continue;
+    Object.defineProperty(out, name, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
+}

@@ -259,6 +259,7 @@ export {
   noteToolNames,
   registerToolGate,
   toolGateFor,
+  toolGateRevision,
 } from './tool-gate';
 /**
  * A mutator FACTORY, never a ninth primitive: `transition()` returns a `mutator`, so a move through
