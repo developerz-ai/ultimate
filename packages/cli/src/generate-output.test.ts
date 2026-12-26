@@ -177,7 +177,7 @@ describe('unit · what x g emits', () => {
       'apps/web/app/invoice/repo.ts',
       'apps/web/app/invoice/policy.ts',
       'apps/web/app/invoice/service.ts',
-      'apps/web/app/invoice/ui.tsx',
+      'apps/web/app/invoice/ui.module.scss',
       'apps/web/app/invoice/errors.ts',
     ]) {
       expect(paths).toContain(expected);

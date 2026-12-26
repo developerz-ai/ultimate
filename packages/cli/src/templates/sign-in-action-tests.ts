@@ -4,7 +4,7 @@
 // form is posted through the pipeline (`formPostSource`): its 303 is the action's `native:`.
 
 /** The app's migrated database installed under `db()` for the file, as `page-db.test.ts` does. */
-const DATABASE = `// A template restore is ~0.5 s; its first build (initdb plus every migration) is what this bounds.
+export const DATABASE = `// A template restore is ~0.5 s; its first build (initdb plus every migration) is what this bounds.
 const BOOT_MS = 120_000;
 
 const workerDatabase = reusableDatabase(() => migratedDatabase({ root: import.meta.dir }));

@@ -52,28 +52,35 @@ import { LINE_WIDTH, wrapImport } from './wrap';
  * 426 B. why: an island keeps what a visitor typed, picked or focused before it mounted
  * (`mountOver`, 33.2.0). ~3.4 kB of headroom again. A raise moves the old block's hash into
  * `codemods/island-budgets.ts`, or the apps that hold it stay on it.
+ *
+ * Raised to 104kb (106,496) on 2026-12-25, measured the same way: 102,606 B — the island 101,111 +
+ * inline 1,495, over 95kb by 5,326 B. why: every `Input` sits in `@ultimat3/ui`'s `Field`, so a
+ * label is its input's name, and a hint or an error added later is read out with it (a yes/no is a
+ * `Checkbox`, which carries its own label). `Field` is 1.8 kB of that, and `{...control}` 6,032 B:
+ * Solid's `merge`, once per island. No codemod: an app that holds 95kb keeps the form it has, which
+ * has no `Field` and weighs 94,686 B.
  */
-export const RESOURCE_PAGE_BUDGET = '95kb';
-export const RESOURCE_PAGE_MEASURED = '93,782 B';
+export const RESOURCE_PAGE_BUDGET = '104kb';
+export const RESOURCE_PAGE_MEASURED = '102,606 B';
 export const RESOURCE_PAGE_BUDGET_BLOCK = `  // measured: ${RESOURCE_PAGE_MEASURED} (\`x build --target static\`, Bun 1.5.0) — the form island and the
-  // \`visible\` runtime. why: the form is Solid, @ultimat3/ui's Form/Input/Button and the transport.
+  // \`visible\` runtime. why: the form is Solid, @ultimat3/ui's Form/Field/Input and the transport.
   // A raise states its own measured bytes and why here, in the same diff (\`X_BUDGET_EXCEEDED\`).
   budget: { js: '${RESOURCE_PAGE_BUDGET}' },`;
 
 /**
- * The block for named columns, whose form is another weight. Measured 2026-12-23 by `x build
- * --target static`: 78,648 B for one text column on 33.2.0, which is +2,591 B on 33.1.3; over seven
- * column sets there, +15,140 B when an amount brings `@ultimat3/money`, +1,455 B when a yes/no
- * brings `Checkbox`, about 130 B per further column. The budget is that sum plus the ~3 kB of headroom the default pair's has, so a
+ * The block for named columns, whose form is another weight. Measured 2026-12-25 by `x build
+ * --target static`: 87,446 B for one text column (`Field`, above, since 33.4.0); over eight column
+ * sets there, +15,000 B when an amount brings `@ultimat3/money`, +1,420 B when a yes/no brings
+ * `Checkbox`, about 160 B per further column. The budget is that sum plus the ~3 kB of headroom the default pair's has, so a
  * resource is not born over its own budget, and one with no amount is not handed 15 kB it never uses.
  */
 export const resourceBudgetBlock = (shape: RowShape): string => {
   if (isDefaultColumns(shape.columns)) return RESOURCE_PAGE_BUDGET_BLOCK;
   const bytes =
-    78_648 +
-    (hasType(shape, 'money') ? 15_140 : 0) +
-    (hasType(shape, 'boolean') ? 1_455 : 0) +
-    130 * (shape.columns.length - 1);
+    87_446 +
+    (hasType(shape, 'money') ? 15_000 : 0) +
+    (hasType(shape, 'boolean') ? 1_420 : 0) +
+    160 * (shape.columns.length - 1);
   return `  // about ${bytes.toLocaleString('en-US')} B, summed from what each kind of field was measured at — the form island and
   // the \`visible\` runtime. why: the form is Solid, @ultimat3/ui's fields and the transport.
   // \`x build --target static\` weighs yours: put its bytes here, and a raise's why beside them.
@@ -181,6 +188,9 @@ const pageSource = (options: ResourcePageOptions): string => {
 // are on screen before the read answers; the policy, the tenancy and the order are the query's.
 // The pager is links (\`listUrl\`), so paging needs no script; the form is the slice's island, the
 // one module of this page a browser downloads.
+// Read once per request, not live: a row saved elsewhere shows on the next load. For a live list,
+// \`x g island ${feature.kebab}-feed --feature ${feature.kebab}\`, and in it, from @ultimat3/realtime,
+// \`useQuery({ name: '${list}', live: true }, { limit: 50 })\`: about 100 kB more JS on this page.
 
 ${sortedImports([
   ...i18nImports(options.catalogModule),

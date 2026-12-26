@@ -11,6 +11,7 @@ export const SHIPPED_GUARD_NAMES = [
   'error-declared',
   'fixture-in-image',
   'focus-visible',
+  'frozen-clock-limit',
   'image-dimensions',
   'image-excluded-import',
   'internal-href',

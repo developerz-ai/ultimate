@@ -83,6 +83,43 @@ describe('unit · the generated page test asserts on what the page renders', () 
   });
 });
 
+describe('unit · a page is kept once opened, never fetched ahead for everybody', () => {
+  const written = (path: string, surface: 'site' | 'app', suffix: string): string => {
+    const file = routeFiles(path, { surface }).find((entry) => entry.path.endsWith(suffix));
+    return String(file?.contents);
+  };
+
+  // Copied from page to page, `precache` made one app fetch 36 documents ahead of a visitor who had
+  // opened one.
+  test.each([
+    ['pricing', 'site'],
+    ['blog/[slug]', 'site'],
+    ['help/offline', 'site'],
+    ['posts', 'app'],
+  ] as const)('%s on %s/ is runtime, and its test pins that', (path, surface) => {
+    expect(written(path, surface, 'page.tsx')).toContain("\n  offline: 'runtime',\n");
+    expect(written(path, surface, 'page.test.ts')).toContain(
+      "expect(page.config.offline).toBe('runtime');",
+    );
+  });
+
+  test('a site/ page says beside it what precache costs', () => {
+    expect(written('pricing', 'site', 'page.tsx')).toMatch(
+      /\/\/ .*'precache'.*every visitor.*\n.*locale.*\n {2}offline: 'runtime',/,
+    );
+  });
+
+  // What `X_PWA_NO_OFFLINE_FALLBACK` tells its reader to run: the one page nobody opens beforehand.
+  test('the offline document is precached', () => {
+    expect(written('/offline', 'site', 'page.tsx')).toMatch(/\/\/ .*\n {2}offline: 'precache',/);
+    expect(written('offline', 'site', 'page.test.ts')).toContain(
+      "expect(page.config.offline).toBe('precache');",
+    );
+    // Not on `app/`: a page there is rendered for someone, and is no offline document.
+    expect(written('offline', 'app', 'page.tsx')).toContain("offline: 'runtime',");
+  });
+});
+
 describe('unit · the offline assertion lands where the e2e step can find it', () => {
   // The gate types a test by its FILENAME. An `e2eTest` in `page.test.ts` was classified as a unit
   // test, so it could never reach the `e2e` step however it was driven.
@@ -96,6 +133,47 @@ describe('unit · the offline assertion lands where the e2e step can find it', (
     ]);
     expect(contentsOf('blog', 'page.test.ts')).not.toContain('e2eTest');
     expect(contentsOf('blog', 'page.e2e.test.ts')).toContain('e2eTest(');
+  });
+
+  const e2eOf = (path: string, surface: 'site' | 'app', catalogModule?: string): string =>
+    String(
+      routeFiles(path, {
+        surface,
+        ...(catalogModule === undefined ? {} : { catalogModule }),
+      }).find((file) => file.path.endsWith('page.e2e.test.ts'))?.contents,
+    );
+
+  // The offline document has a title of its own: "some title" was green over a page never kept.
+  test('a site/ page is itself again offline, as nobody; an app/ page never is', () => {
+    const site = e2eOf('pricing', 'site', '@notes/i18n');
+    expect(site).toContain('  await page.reload();\n');
+    // By the worker: the browser's own cache answered the reload of a page declared network-only.
+    expect(site).toContain('expect(await page.evaluate(kept)).toBe(true);\n  await offline();');
+    expect(site).toContain('expect(await page.evaluate(shown)).toMatchObject(own);');
+    // The cookie the scaffold's own dev viewer reads.
+    const [, cookie] = /cookieStore\.set\('(\w+)', 'nobody'\)/.exec(site) ?? [];
+    expect(cookie).toBe('notes_dev_role');
+    // An app with no `@<app>/i18n` has no such viewer to name.
+    expect(e2eOf('pricing', 'site')).not.toContain('cookieStore');
+
+    const app = e2eOf('feed', 'app', '@notes/i18n');
+    // By the app's own word: under 'last-member' the page itself is the right answer.
+    expect(app).toContain("import { config } from '../../../../app.config';");
+    expect(app).toContain("pwa.offline.personalPages === 'last-member'");
+    expect(app).toContain('const answer = keeps ? own : { route: pwa.offline.fallback };');
+    expect(e2eOf('feed/[id]', 'app')).toContain(" from '../../../../../app.config';");
+    expect(app).not.toContain('cookieStore');
+    for (const source of [site, app]) expect(source).not.toContain('page.title()');
+  });
+
+  // The path is in the line, so a title of any length wraps some path: this one leaves it 40 columns.
+  test('the test keeps its one line for a long path', () => {
+    const path = 'settings/notifications/[channel]/digest';
+    for (const surface of ['site', 'app'] as const) {
+      const [line = ''] = /^e2eTest\(.*$/m.exec(e2eOf(path, surface)) ?? [];
+      expect(line).toEndWith(' => {');
+      expect(line.length).toBeLessThanOrEqual(100);
+    }
   });
 
   test('the offline reload waits for the service worker to take control first', () => {

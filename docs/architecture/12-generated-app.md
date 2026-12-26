@@ -97,13 +97,12 @@ Feature-sliced, not layer-sliced. One folder per feature; each file one job.
 
 ```
 apps/web/app/<feature>/
-  entity.ts  repo.ts  service.ts  policy.ts  errors.ts  ui.tsx  ui.module.scss
+  entity.ts  repo.ts  service.ts  policy.ts  errors.ts  <feature>-form.island.tsx  ui.module.scss
   actions/<verb>-<feature>.ts    one action or mutator per file
   live/<name>.ts                 one subscribable query per file (`x g query --feature <slice> --live`)
   queries/<name>.ts              one plain query per file (`x g query --feature <slice>`)
   jobs/<verb>-<feature>.ts       one job per file
   tasks/<name>.ts                one cron trigger per file (`x g task`)
-  ui/<feature>-card.tsx          the feature's components
   admin/resource.ts              --admin only
 apps/web/app/<features>/page.tsx the route, at the plural URL
 ```
@@ -120,7 +119,7 @@ apps/web/app/<features>/page.tsx the route, at the plural URL
 | `queries/` | one `query` per file, not subscribable | writes |
 | `jobs/` | one `job` per file | inline slow work in an action |
 | `tasks/` | one `task` per file — a cron trigger that enqueues a job | doing the work itself |
-| `ui.tsx`, `ui/` | Solid components | fetching, business logic, its own authz |
+| `<feature>-form.island.tsx`, `ui.module.scss` | what a browser runs, and its styles; a component of your own goes beside them | fetching, business logic, its own authz |
 | `admin/resource.ts` | list columns, title key, page size | a second authz path |
 
 `x g` writes one primitive per file: `actions/<verb>-post.ts`, `live/<name>.ts`, `queries/<name>.ts`, `jobs/<verb>-post.ts`, `tasks/<name>.ts`, each named for its export in kebab case. **That directory form is the one layout** (`As of 2026-10`, owner decision 10 of #648): both tracked apps use it, and a primitive module beside its directory (`actions.ts` with `actions/`, or `live`, `queries`, `jobs`, `tasks`) is refused — `X_LAYOUT_SIBLING_MODULE`, in the `boundaries` step — because `./actions` resolves to the file and never the directory. A factory's kind decides its directory: a mutator, a `transition()` and an `llm()`/`agent()`/`hive()` call are actions; a `backfill()` keeps `backfills/`, and every other job factory is a job. A primitive is registered by `defineApi()` and found by the module scan, never by its filename ([Project layout](../../wiki/Project-Layout.md#feature-slicing-inside-a-surface) names the filenames that ARE enforced). The flat files are the ones there is exactly one of per feature.
@@ -172,8 +171,8 @@ refused at registration with `X_ROUTE_FILE_INVALID`, and `ROUTE_FILENAME` has no
 x g resource post --admin --locales en
 ```
 
-That invocation prints 42 files in a `--no-example` scaffold, 44 once `bun run setup` has run,
-`As of 2026-11-07` — 39 and 41 without `--admin`. The count is the slice plus what the command
+That invocation prints 40 files in a `--no-example` scaffold, 42 once `bun run setup` has run,
+`As of 2026-12-25` — 37 and 39 without `--admin`. The count is the slice plus what the command
 edits outside it (the role map, the API index, the db handle, two `package.json` files) and, after
 setup, the `x.manifest.json` and `openapi.json` it refreshes; `--admin` adds the override in row 12,
 its test and the admin index. Re-derive by counting `data.files` under `--dry-run --json`, plus
@@ -182,11 +181,11 @@ gate's `manifest` step. Each further locale in `--locales` adds its catalog to `
 merged file per locale.
 
 **`--locales` never starts a catalog** in an app that has any, `As of 2026-10-06`
-(`localiseCatalogs`, `packages/cli/src/generate-catalog-locales.ts`). `x new` ships `en` and `es`,
-so `--locales en,es` runs in a fresh app; a locale with no `packages/i18n/catalogs/<locale>.json`
+(`localiseCatalogs`, `packages/cli/src/generate-catalog-locales.ts`). `x new` ships `en`
+alone; `--shape content` ships `en` and `es`. A locale with no `packages/i18n/catalogs/<locale>.json`
 is refused with `X_CLI_BAD_FLAG`, `fix: x i18n add <locale>` — the one command that starts a
-catalog holding every existing key. Measured on a fresh `x new` app: `--locales en,fr` is refused
-naming `x i18n add fr`. A non-default locale's new keys land marked `⟦…⟧`, so `x i18n check`
+catalog holding every existing key: in any other fresh app `x i18n add es` comes before
+`--locales en,es`. A non-default locale's new keys land marked `⟦…⟧`, so `x i18n check`
 reports them until translated.
 
 The entity is the one declaration — `entity()` from `@ultimat3/entity` owns the table, the tenant
@@ -206,7 +205,7 @@ refuses to allow.
 | 6 | `apps/web/app/post/actions/{create,archive}-post.ts` | one `action` each: `input`, `output`, `policy`, `cache.invalidates`, `errors`. `archive` sets the row's `archivedAt` and the list reads the rows without one (`As of 2026-12`). No `mcp`: a tool needs a description somebody wrote |
 | 7 | `apps/web/app/post/live/post-list.ts` | `query({ live: true })`, ordered and bounded |
 | 8 | `apps/web/app/post/jobs/reindex-post.ts` | one job with the `idempotencyKey` the type requires: it clears the slice's cached reads after a write no action made (an import, a backfill) |
-| 9 | `apps/web/app/post/ui.tsx` + `ui.module.scss` + `ui/post-card.tsx` | server components, tokens only, `t()` only |
+| 9 | `apps/web/app/post/ui.module.scss` | the form's styles, tokens only |
 | 9a | `apps/web/app/post/post-form.island.tsx` | the slice's one CLIENT entry, `As of 2026-08-21`. The form is an island because that is the only shape the framework compiles for a browser: a plain `.tsx` with a signal and an `onSubmit` is not a smaller version of it — the island glob never discovers it, a server render drops every `on*` prop and reads each signal exactly once. It replaced `ui/post-form.tsx`, and its own test is the file the count above gained |
 | 10 | `apps/web/app/posts/page.tsx` + `page.module.scss` | `defineRoute`: `render`, `hydrate`, `offline`, `budget`, `meta` |
 | 11 | `packages/i18n/catalogs/<locale>.json`, or a split locale's `catalogs/<locale>/<namespace>.json` (`--locales`, default every locale the app has a catalog for, else `en`), merged into the existing file — a non-default locale's values marked `⟦…⟧` | every key the components and the route use — so the build is green |

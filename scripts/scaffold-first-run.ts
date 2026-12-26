@@ -155,7 +155,7 @@ export const plantHandWrittenSlices = async (dir: string): Promise<void> => {
  * | # | Step | What only this step can tell you |
  * |---|---|---|
  * | 1 | `g <kind>` x 20 | every generator runs |
- * | 2 | its `data.next`, after each, but `x verify` (`SKIPPED_NEXT_VERBS`) | the commands the generator tells its author to run — the migration of every entity it emitted, written and applied — so a generator that forgets one leaves the gate after this sweep red on `drift` |
+ * | 2 | its `data.next`, after each, but `x verify` and `x dev` (`SKIPPED_NEXT_VERBS`) | the commands the generator tells its author to run — the migration of every entity it emitted, written and applied — so a generator that forgets one leaves the gate after this sweep red on `drift` |
  *
  * The plan spells no `db` command (a test holds it): the sweep used to run one `db gen
  * "generated"` here, which is how it went green while the first-hour bench, which ran no such
@@ -256,10 +256,12 @@ export type Runner = (
  * The `x` verbs of a generator's `next` this sweep does NOT run: `x verify` changes no state the
  * gate after the sweep needs, and that gate (`scripts/scaffold-gate.ts`, the second pass) runs the
  * whole of it — following both `--changed --dirty` lines and `--only budgets` cost 103 s of a
- * 10-minute job (measured on `demoapp`, 2026-11-10). A SKIP list, not an allow list: a verb a
- * generator starts naming tomorrow is state until proven otherwise, so it is followed.
+ * 10-minute job (measured on `demoapp`, 2026-11-10). `x dev` serves until somebody stops it, so
+ * following it is a wait that always ends at the deadline: `scripts/scaffold-admin.ts` boots the same
+ * app, asks it for pages and stops it. A SKIP list, not an allow list: a verb a generator starts
+ * naming tomorrow is state until proven otherwise, so it is followed.
  */
-export const SKIPPED_NEXT_VERBS: ReadonlySet<string> = new Set(['verify']);
+export const SKIPPED_NEXT_VERBS: ReadonlySet<string> = new Set(['verify', 'dev']);
 
 /** The `x` verb of a next command — `bun x x <verb>` or `x <verb>` — or none for any other program. */
 const xVerb = (argv: readonly string[]): string | undefined =>

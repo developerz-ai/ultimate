@@ -70,7 +70,7 @@ describe.skipIf(process.platform === 'win32')('unit · the baseline of a pushed 
   const checkout = async (
     branch: string,
     depth: readonly string[] = ['--depth=1'],
-    from = origin,
+    { from = origin, base = 'trunk' }: { readonly from?: string; readonly base?: string } = {},
   ) => {
     await ready;
     made += 1;
@@ -81,7 +81,7 @@ describe.skipIf(process.platform === 'win32')('unit · the baseline of a pushed 
     const child = tree.track(
       Bun.spawn(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step().run ?? ''], {
         cwd: dir,
-        env: { ...Bun.env, ...TEMP_TREE_GIT_ENV, BASE: 'trunk' },
+        env: { ...Bun.env, ...TEMP_TREE_GIT_ENV, BASE: base, GITHUB_REF_NAME: branch },
         stdout: 'pipe',
         stderr: 'pipe',
       }),
@@ -93,7 +93,12 @@ describe.skipIf(process.platform === 'win32')('unit · the baseline of a pushed 
   test('only the part that runs contract-diff pays for it, and the base is the default branch', () => {
     expect(step().if).toBe("contains(matrix.only, 'contract-diff')");
     expect(step().env?.['BASE']).toBe(
-      ['$', '{{ github.base_ref || github.event.repository.default_branch }}'].join(''),
+      // A schedule's event names no repository, and an empty branch is no refspec: `ref_name` is the
+      // default branch there.
+      [
+        '$',
+        '{{ github.base_ref || github.event.repository.default_branch || github.ref_name }}',
+      ].join(''),
     );
   });
 
@@ -121,9 +126,17 @@ describe.skipIf(process.platform === 'win32')('unit · the baseline of a pushed 
     expect(await checkout('feature', [])).toMatchObject({ code: 0, said: '' });
   });
 
-  test('a fetch that fails is said and reds nothing: the gate runs as it did without it', async () => {
-    const { code, said } = await checkout('feature', ['--depth=1'], join(tree.path, 'gone'));
-    expect(code).toBe(0);
-    expect(said).toStartWith('::warning::');
+  test('the first push, before the default branch GitHub names exists: the pushed one is its own base', async () => {
+    const { dir, code, said } = await checkout('trunk', ['--depth=1'], { base: 'main' });
+    expect([code, said]).toEqual([0, '']);
+    const { notice } = await publishedBaseline(dir, exec, { CI: 'true' });
+    expect(notice).toBe('baseline: x.manifest.json at the commit before HEAD, the last one pushed');
+  });
+
+  test('a fetch that fails is red, with what to do: green, it compared the commit with itself', async () => {
+    const from = join(tree.path, 'gone');
+    const { code, said } = await checkout('feature', ['--depth=1'], { from });
+    expect(code).toBe(1);
+    expect(said).toMatch(/^::error::.*trunk.*Re-run this job.*install gh/);
   });
 });
