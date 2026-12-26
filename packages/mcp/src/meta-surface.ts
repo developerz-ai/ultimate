@@ -20,7 +20,7 @@ import { assertEffects, SPLIT_DISPATCHERS, SPLIT_TOOL_ENTRIES } from './meta-spl
 import type { McpSplitOptions } from './meta-split-options';
 import { assertSplit, splitEntries } from './meta-split-options';
 import type { AnyMcpTool, McpCaller, ToolListEntry } from './registry';
-import { visibleToCaller } from './registry';
+import { LayeredMap, visibleToCaller } from './registry';
 import type { JsonSchema } from './wire';
 import { NO_ARGS } from './wire';
 
@@ -147,10 +147,10 @@ export interface DescribedAction extends Omit<MetaAction, 'params'> {
 
 export class MetaSurface {
   readonly #option: McpSurfaceOption;
-  readonly #groups: ReadonlyMap<string, McpResourceGroup>;
+  readonly #groups: LayeredMap<McpResourceGroup>;
   /** Tool name → the resource that answers it. */
-  readonly #home: ReadonlyMap<string, string>;
-  readonly #tools: ReadonlyMap<string, AnyMcpTool>;
+  readonly #home: LayeredMap<string>;
+  readonly #tools: LayeredMap<AnyMcpTool>;
   /** Every grouped tool's effect was checked at boot, so `'meta-split'` may be served. */
   readonly #split: boolean;
   /** The app's `split:` — its envelope fields and hooks. Read by the split dispatch. */
@@ -158,9 +158,9 @@ export class MetaSurface {
 
   private constructor(
     option: McpSurfaceOption,
-    groups: ReadonlyMap<string, McpResourceGroup>,
-    home: ReadonlyMap<string, string>,
-    tools: ReadonlyMap<string, AnyMcpTool>,
+    groups: LayeredMap<McpResourceGroup>,
+    home: LayeredMap<string>,
+    tools: LayeredMap<AnyMcpTool>,
     split: boolean,
     options: McpSplitOptions | undefined,
   ) {
@@ -182,11 +182,7 @@ export class MetaSurface {
     readonly tools: readonly AnyMcpTool[];
     readonly split?: McpSplitOptions | undefined;
   }): MetaSurface | undefined {
-    for (const tool of input.tools) {
-      if (tool.listParams !== undefined) {
-        assertListParams(tool.name, tool.listParams, tool.inputSchema);
-      }
-    }
+    assertEveryListParams(input.tools);
     const option = input.surface ?? 'flat';
     const entries = Object.entries(input.groups ?? {});
     if (option === 'flat') {
@@ -205,33 +201,70 @@ export class MetaSurface {
           "surface can be 'meta' or 'meta-split', and groups: declares no resource, so list_resources would always answer empty",
       });
     }
-    const tools = new Map(input.tools.map((tool) => [tool.name, tool]));
+    return MetaSurface.#layer(option, entries, input.tools, input.split);
+  }
+
+  /**
+   * This surface with one catalog's tools and resources over it, held to the checks `build` makes.
+   * What is here already was checked at boot and is read through, never copied.
+   */
+  over(input: {
+    readonly groups?: McpResourceGroups | undefined;
+    readonly tools: readonly AnyMcpTool[];
+  }): MetaSurface {
+    assertEveryListParams(input.tools);
+    const entries = Object.entries(input.groups ?? {});
+    return MetaSurface.#layer(this.#option, entries, input.tools, this.split, this);
+  }
+
+  static #layer(
+    option: McpSurfaceOption,
+    entries: readonly (readonly [string, McpResourceGroup])[],
+    added: readonly AnyMcpTool[],
+    options: McpSplitOptions | undefined,
+    below?: MetaSurface,
+  ): MetaSurface {
+    const tools = new LayeredMap<AnyMcpTool>(below === undefined ? undefined : below.#tools);
+    for (const tool of added) tools.set(tool.name, tool);
     for (const name of META_TOOL_NAMES) {
       if (tools.has(name)) throw new McpToolDuplicateError({ name });
     }
-    const home = new Map<string, string>();
+    const groups = new LayeredMap<McpResourceGroup>(
+      below === undefined ? undefined : below.#groups,
+    );
+    const home = new LayeredMap<string>(below === undefined ? undefined : below.#home);
+    const grouped: AnyMcpTool[] = [];
     for (const [group, declared] of entries) {
+      groups.set(group, declared);
       for (const name of declared.tools) {
-        if (!tools.has(name)) {
-          throw new McpGroupUnknownError({ group, name, projected: [...tools.keys()].sort() });
+        const tool = tools.get(name);
+        if (tool === undefined) {
+          const projected = tools.entries().map(([known]) => known);
+          throw new McpGroupUnknownError({ group, name, projected: projected.sort() });
         }
         const claimed = home.get(name);
         if (claimed !== undefined) {
           throw new McpGroupConflictError({ name, groups: [claimed, group] });
         }
         home.set(name, group);
+        grouped.push(tool);
       }
     }
     // 'meta-split' is held to the split's contract at boot. A FUNCTION is held to it once any
     // grouped tool declares an effect — the app has opted in; until then it can only serve 'meta'
     // (`surfaceFor`), so an app written before the split boots exactly as it did.
-    const grouped = [...home.keys()].flatMap((name) => tools.get(name) ?? []);
+    const held = below === undefined ? false : below.#split;
     const split =
+      held ||
       option === 'meta-split' ||
       (typeof option === 'function' && grouped.some((tool) => tool.effect !== undefined));
-    if (split) assertEffects(grouped);
-    if (input.split !== undefined) assertSplit(input.split, split);
-    return new MetaSurface(option, new Map(entries), home, tools, split, input.split);
+    if (split) {
+      // The first effect over a surface that had none holds the tools below to the contract too.
+      const unheld = below === undefined || held ? [] : below.#home.entries();
+      assertEffects([...unheld.flatMap(([name]) => tools.get(name) ?? []), ...grouped]);
+    }
+    if (options !== undefined) assertSplit(options, split);
+    return new MetaSurface(option, groups, home, tools, split, options);
   }
 
   /**
@@ -291,7 +324,7 @@ export class MetaSurface {
   /** `list_resources`: only what this caller may see; a resource with nothing visible is absent. */
   listResources(caller: McpCaller): readonly MetaResource[] {
     const out: MetaResource[] = [];
-    for (const [name, group] of sorted(this.#groups)) {
+    for (const [name, group] of sorted(this.#groups.entries())) {
       const actions = this.#visibleActions(group, caller).map(actionOf);
       if (actions.length > 0) out.push({ name, description: group.description, actions });
     }
@@ -382,6 +415,14 @@ function headOf(tool: AnyMcpTool): Omit<MetaAction, 'params'> {
   };
 }
 
-function sorted<V>(map: ReadonlyMap<string, V>): readonly [string, V][] {
-  return [...map.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+function sorted<V>(entries: readonly (readonly [string, V])[]): readonly (readonly [string, V])[] {
+  return [...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function assertEveryListParams(tools: readonly AnyMcpTool[]): void {
+  for (const tool of tools) {
+    if (tool.listParams !== undefined) {
+      assertListParams(tool.name, tool.listParams, tool.inputSchema);
+    }
+  }
 }

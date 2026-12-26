@@ -202,6 +202,8 @@ describe('a sharded unit step', () => {
     const merged = mergeParts(parts, floor, ['unit'], { riders });
     expect(merged.ok).toBe(true);
     expect(merged.steps?.[0]?.output).toContain('100.0% of lines');
+    // The numbers, where a run that was not split has them.
+    expect(merged.data).toMatchObject({ coverage: { unit: { lines: 100, funcs: 100, files: 2 } } });
 
     // The floor one shard would have failed alone is failed by the merge when a shard is absent
     // from the fold — a split cannot skip the floor by saying nothing.
@@ -218,6 +220,54 @@ describe('a sharded unit step', () => {
     expect(red.steps?.[0]?.findings.map((finding) => finding.code)).toEqual([
       'X_COVERAGE_BELOW_FLOOR',
     ]);
+  });
+
+  test('a shard that never arrived is the one finding: no coverage is judged without it', async () => {
+    await floorFile({ coverage: { lines: 95, funcs: 95 } });
+    const { part } = await shardPart(1, 2);
+    const floor = {
+      steps: ['unit'],
+      problems: [],
+      coverage: { lines: 95, funcs: 95, exclude: [] },
+    };
+    const riders = await coverageRiders([part], root, floor);
+    expect(riders).toEqual({});
+    const merged = mergeParts([part], floor, ['unit'], { riders });
+    expect(merged.ok).toBe(false);
+    expect(merged.steps?.[0]?.findings.map((finding) => finding.code)).toEqual([
+      'X_VERIFY_MERGE_INCOMPLETE',
+    ]);
+    expect(merged.data).not.toHaveProperty('coverage');
+  });
+
+  test('a split the merge refuses gives no coverage: one file in two shards, or two corpora', async () => {
+    const [one, two] = [await shardPart(1, 2), await shardPart(2, 2)];
+    const floor = {
+      steps: ['unit'],
+      problems: [],
+      coverage: { lines: 95, funcs: 95, exclude: [] },
+    };
+    const again = (change: object) => ({
+      ...two.part,
+      steps: two.part.steps.map((step) => ({
+        ...step,
+        shard: step.shard === undefined ? undefined : { ...step.shard, ...change },
+      })),
+    });
+    const whole = one.part.steps.map(({ shard: _shard, ...step }) => step);
+    for (const [other, says] of [
+      [again({ files: one.part.steps[0]?.shard?.files }), 'in more than one shard'],
+      [again({ corpusHash: 'another' }), '2 different corpora'],
+      [again({ index: 1 }), 'more than once'],
+      [{ ...two.part, steps: [...two.part.steps, ...whole] }, 'is reported by 3 parts'],
+    ] as const) {
+      const parts = [one.part, other];
+      const riders = await coverageRiders(parts, root, floor);
+      const merged = mergeParts(parts, floor, ['unit'], { riders });
+      expect(merged.steps?.[0]?.findings.map((finding) => finding.cause).join()).toContain(says);
+      expect(riders).toEqual({});
+      expect(merged.data).not.toHaveProperty('coverage');
+    }
   });
 
   test('no floor stated is the merge’s finding too', async () => {

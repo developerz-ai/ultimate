@@ -24,7 +24,7 @@ import { McpToolDuplicateError } from './errors';
 import { narrowed } from './failure-report';
 import type { McpListParams } from './list-params';
 import type { ArgIssue } from './validate-args';
-import { validateArgs } from './validate-args';
+import { validateArgs, withoutKey } from './validate-args';
 import type { JsonSchema } from './wire';
 
 /** Arbitrary role identifier — apps own their role vocabulary, the framework does not. */
@@ -286,16 +286,58 @@ export type ToolResolution =
       readonly tool?: AnyMcpTool;
     };
 
+/** Test-only probe: what every layer ever wrote down. It climbs with a set's own size, once a set. */
+let layered = 0;
+export const layeredEntryCount = (): number => layered;
+
+/** Names over those of `below`, read through and never copied. Whoever adds one asks `has` first. */
+export class LayeredMap<V> {
+  readonly #own = new Map<string, V>();
+  readonly #below: LayeredMap<V> | undefined;
+
+  constructor(below?: LayeredMap<V>) {
+    this.#below = below;
+  }
+
+  get(name: string): V | undefined {
+    return this.#own.get(name) ?? this.#below?.get(name);
+  }
+
+  has(name: string): boolean {
+    return this.#own.has(name) || this.#below?.has(name) === true;
+  }
+
+  set(name: string, value: V): void {
+    this.#own.set(name, value);
+    layered += 1;
+  }
+
+  get size(): number {
+    return this.#own.size + (this.#below?.size ?? 0);
+  }
+
+  /** Every entry, the lowest layer first. */
+  entries(): readonly (readonly [string, V])[] {
+    return [...(this.#below?.entries() ?? []), ...this.#own];
+  }
+}
+
 export class ToolRegistry {
-  readonly #tools = new Map<string, AnyMcpTool>();
+  readonly #tools: LayeredMap<AnyMcpTool>;
   /**
    * The argument a `defineAppMcp({ tenant })` server reserves on every call — `tenant.arg`, the
    * NAME, given at construction because no caller carries it. Absent: this registry strips nothing.
    */
   readonly #tenantArg: string | undefined;
 
-  constructor(tenantArg?: string) {
+  /** `below`: a registry this one adds to. Its tools are read through, never copied. */
+  constructor(tenantArg?: string, below?: ToolRegistry) {
     this.#tenantArg = tenantArg;
+    this.#tools = new LayeredMap(below === undefined ? undefined : below.#tools);
+  }
+
+  get size(): number {
+    return this.#tools.size;
   }
 
   /** The reserved tenant argument's NAME, for an answer that hands a call back whole. */
@@ -331,7 +373,7 @@ export class ToolRegistry {
    * this catalog between runs and map insertion order is not a contract.
    */
   list(caller?: McpCaller): readonly ToolListEntry[] {
-    const all = [...this.#tools.values()];
+    const all = this.#tools.entries().map(([, tool]) => tool);
     const visible = caller === undefined ? all : all.filter((t) => visibleToCaller(t, caller));
     return visible
       .map(toolListEntry)
@@ -392,29 +434,6 @@ export class ToolRegistry {
     if (tool === undefined) return 'write';
     return tool.destructive === false ? 'read' : 'write';
   }
-}
-
-/**
- * A copy of `args` without `key` — the ONE tenant-arg strip, shared by `tenantStep` (the server
- * path) and `ToolRegistry.resolve` (a direct caller). Each remaining key lands through
- * `defineProperty`, so `__proto__` and `constructor` are copied as data and never set the
- * prototype of the object the schema then validates.
- */
-export function withoutKey(
-  args: Readonly<Record<string, unknown>>,
-  key: string,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [name, value] of Object.entries(args)) {
-    if (name === key) continue;
-    Object.defineProperty(out, name, {
-      value,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  }
-  return out;
 }
 
 /** Convenience constructor for a one-block text result. */

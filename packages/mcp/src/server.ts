@@ -100,10 +100,9 @@ export function mcpServer(input: McpServerInput = {}): McpServer {
     {
       catalog: input.catalog,
       tenant,
-      tools: all,
       surface: input.surface,
-      groups: input.groups,
       split: input.split,
+      views: new WeakMap(),
     },
   );
 }

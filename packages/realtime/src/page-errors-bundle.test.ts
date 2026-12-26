@@ -73,6 +73,7 @@ describe('the browser path to a record', () => {
       const modules = await retained(hookOnly(hook));
       expect(modules).toContain('realtime/src/page-errors.ts');
       expect(modules).not.toContain('realtime/src/errors.ts');
+      expect(modules).not.toContain('realtime/src/error-titles-server.ts');
     }, 60_000);
   }
 });
@@ -87,6 +88,8 @@ describe('what reaching the barrel costs an island that only follows a channel',
     const modules = await retained(hookOnly('useChannel'));
     expect(modules).toContain('realtime/src/error-titles.ts');
     expect(modules).toContain('realtime/src/use-channel.ts');
+    expect(modules).not.toContain('realtime/src/errors.ts');
+    expect(modules).not.toContain('realtime/src/error-titles-server.ts');
     expect(modules).not.toContain('core/src/core-error-codes.ts');
     expect(modules).not.toContain('core/src/schema-error-codes.ts');
     expect(modules).not.toContain('schema/src/error-codes.ts');
@@ -129,6 +132,7 @@ describe('what naming a channel adds to an island that follows it', () => {
   test('the ref, and no module of the sync node', async () => {
     const modules = await retained(NAMED_CHANNEL);
     expect(modules).toContain('realtime/src/channel-ref.ts');
+    expect(modules).toContain('realtime/src/error-titles.ts');
     expect(modules).toContain('realtime/src/use-channel.ts');
     expect(modules).toContain('realtime/src/page-errors.ts');
     expect(modules).not.toContain('realtime/src/errors.ts');

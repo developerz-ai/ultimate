@@ -6,7 +6,7 @@ import { type DbClient, withTransaction } from '@ultimat3/db';
 import { insertChunks } from './bulk-write';
 import type { EntityCore } from './entity';
 import { hasJsOnlyInvariant } from './invariants';
-import { decodeRow, type PhysicalRow } from './pg-row';
+import { decodeRows, type PhysicalRow } from './pg-row';
 import { type InsertShape, insertStatement } from './pg-write-sql';
 
 /**
@@ -44,7 +44,7 @@ export const writeChunks = async <Row>(
       const stored = await on.query<PhysicalRow>(
         insertStatement(entity, chunk, { ...shape, returning: true }),
       );
-      for (const row of stored) written.push(decodeRow(entity, row));
+      for (const row of decodeRows(entity, stored)) written.push(row);
     }
     if (judges) for (const row of written) entity.$assert(row);
     return written;

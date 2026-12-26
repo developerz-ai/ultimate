@@ -38,6 +38,9 @@ const IMAGES_BY_DIGEST_WHY =
 const TEST_PORTS_KEEPS_IMAGES_WHY =
   'it moves the same ports in the same files; what changed is that it reads three image names by tag alone too, as the scaffolds before 33.4.0 wrote them, so no app that ran it has anything left to move';
 
+const HEALTH_RARELY_WHY =
+  'a running test service is asked for its health twice a minute instead of each second; Compose replaces a container whose file differs, so an edit made by x upgrade in one checkout would take the test Postgres, all its databases in RAM, from the runs of the others, and theirs would take it back; wiki/Upgrading.md has the lines to change in every checkout at once';
+
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...[
     'docker/docker-compose.dev.yml',
@@ -47,6 +50,9 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
     'packages/cli/src/templates/scaffold-docs.ts',
     'packages/cli/src/templates/scaffold-test-services.ts',
   ].map((template) => ({ template, since: '33.4.0', none: IMAGES_BY_DIGEST_WHY })),
+  ...['docker/docker-compose.test.yml', 'packages/cli/src/templates/scaffold-test-services.ts'].map(
+    (template) => ({ template, since: '33.4.0', none: HEALTH_RARELY_WHY }),
+  ),
   {
     template: 'packages/cli/src/codemods/test-ports.ts',
     since: '33.4.0',

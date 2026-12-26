@@ -1,6 +1,9 @@
 // The per-caller catalog: what `tools/list` and `tools/call` read for ONE request, resolved per
-// request (never cached) and merged with the boot catalog into a fresh `ToolRegistry` and meta
-// surface, so every gate runs unchanged. A failure fails the request (`X_MCP_CATALOG_*`).
+// request (never cached) and laid over the boot catalog, which is read through and never copied, as
+// a `ToolRegistry` and meta surface of its own, so every gate runs unchanged.
+//
+// The merge is made once for an answer its source declares `settled`; it holds no caller. A failure
+// fails the request (`X_MCP_CATALOG_*`), and neither it nor the answer it refused is kept.
 //
 // Never a smaller catalog, never one name twice.
 
@@ -27,6 +30,23 @@ export interface McpResolvedCatalog {
   readonly groups?: McpResourceGroups | undefined;
 }
 
+const SETTLED = new WeakMap<McpResolvedCatalog, () => void>();
+
+/**
+ * Marks `resolved` as an answer that never changes: its source hands over this very object only for
+ * these tools and groups, and copied both. Any other answer is merged again on every request.
+ * `merged` is told once its view is made, so a source keeps no answer the merge refuses.
+ */
+export function settled(resolved: McpResolvedCatalog, merged: () => void): McpResolvedCatalog {
+  const fixed = Object.freeze({ ...resolved, tools: Object.freeze([...resolved.tools]) });
+  SETTLED.set(fixed, merged);
+  return fixed;
+}
+
+/** What to call once `resolved` is merged; `undefined` for an answer its source did not settle. */
+export const onMerged = (resolved: McpResolvedCatalog): (() => void) | undefined =>
+  SETTLED.get(resolved);
+
 /** `defineAppMcp({ catalog })`, already checked there (`runtimeTool()` only, scopes, confirmations). */
 export type McpCatalogSource = (caller: McpCaller) => Promise<McpResolvedCatalog>;
 
@@ -43,15 +63,23 @@ export type CatalogAnswer =
       readonly error: McpCatalogToolDuplicateError | McpCatalogUnresolvedError;
     };
 
+/**
+ * This server's merged view of each settled answer, for as long as its source keeps the answer, and
+ * over how many static tools: one registered since may take a name of the set, so it is merged again.
+ */
+export type MergedViews = WeakMap<
+  McpResolvedCatalog,
+  { readonly view: CatalogView; readonly statics: number }
+>;
+
 /** What `McpServer` reads per request beyond its boot catalog. */
 export interface PerCall {
   readonly catalog?: McpCatalogSource | undefined;
   readonly tenant?: McpTenant | undefined;
-  /** The boot tools (with `list_tenants`) and meta declaration a resolved catalog merges with. */
-  readonly tools: readonly AnyMcpTool[];
+  /** The declaration a `'flat'` server holds a resolved catalog to: it has no meta surface to ask. */
   readonly surface?: McpSurfaceOption | undefined;
-  readonly groups?: McpResourceGroups | undefined;
   readonly split?: McpSplitOptions | undefined;
+  readonly views: MergedViews;
 }
 
 export interface CatalogRefused {
@@ -67,12 +95,12 @@ export async function viewOf(
   if (perCall?.catalog === undefined) return boot;
   const answer = await catalogFor(
     {
-      tools: perCall.tools,
+      view: boot,
       surface: perCall.surface,
-      groups: perCall.groups,
       split: perCall.split,
       source: perCall.catalog,
       tenantArg: perCall.tenant?.arg,
+      views: perCall.views,
     },
     caller,
   );
@@ -115,20 +143,31 @@ export function catalogRefusal(
 }
 
 export interface CatalogBoot {
-  readonly tools: readonly AnyMcpTool[];
+  /** The boot tools (with `list_tenants`) and their meta surface, which every resolved view shares. */
+  readonly view: CatalogView;
   readonly surface: McpSurfaceOption | undefined;
-  readonly groups: McpResourceGroups | undefined;
   /** The app's `split:`, so a resolved view's dispatchers are the boot ones. */
   readonly split?: McpSplitOptions | undefined;
   readonly source: McpCatalogSource;
   /** `tenant.arg`, which no runtime tool may declare either. */
   readonly tenantArg: string | undefined;
+  readonly views: MergedViews;
 }
 
 /** Resolve `boot.source` for this caller and merge it, or the refusal — logged once, here. */
 export async function catalogFor(boot: CatalogBoot, caller: McpCaller): Promise<CatalogAnswer> {
   try {
-    return { ok: true, view: merge(boot, await boot.source(caller)) };
+    const resolved = await boot.source(caller);
+    const statics = boot.view.tools.size;
+    const known = boot.views.get(resolved);
+    if (known?.statics === statics) return { ok: true, view: known.view };
+    const view = merge(boot, resolved);
+    const merged = onMerged(resolved);
+    if (merged !== undefined) {
+      boot.views.set(resolved, { view, statics });
+      merged();
+    }
+    return { ok: true, view };
   } catch (thrown) {
     const error =
       thrown instanceof McpCatalogToolDuplicateError || thrown instanceof McpCatalogUnresolvedError
@@ -151,50 +190,49 @@ function merge(boot: CatalogBoot, resolved: McpResolvedCatalog): CatalogView {
       cause: 'the catalog resolver answered something other than { tools: [...] }',
     });
   }
-  // Every name already answered: static tools (and `list_tenants`), and the meta tools, reserved
-  // whatever the surface — a surface function may serve them to the next caller.
-  const taken = new Map<string, McpCatalogNameSource>();
-  for (const tool of boot.tools) {
-    taken.set(tool.name, tool.name === LIST_TENANTS ? 'list_tenants' : 'tools:');
-  }
-  for (const name of META_TOOL_NAMES) taken.set(name, 'a meta tool');
+  // Built with the reserved name, as the boot registry is: `params` reaches `resolve` through the
+  // meta dispatchers without passing `tenantStep`.
+  const tools = new ToolRegistry(boot.tenantArg, boot.view.tools);
   for (const tool of resolved.tools) {
-    const first = taken.get(tool.name);
+    const first = takenBy(tool.name, boot.view.tools, tools);
     if (first !== undefined) {
       throw new McpCatalogToolDuplicateError({ name: tool.name, kind: 'tool', first });
     }
-    taken.set(tool.name, 'catalog');
+    tools.register(tool);
     if (boot.tenantArg !== undefined) refused(() => assertArgFree(boot.tenantArg ?? '', tool));
   }
-  const all = [...boot.tools, ...resolved.tools];
-  // Built with the reserved name, as the boot registry is: `params` reaches `resolve` through the
-  // meta dispatchers without passing `tenantStep`.
-  const tools = new ToolRegistry(boot.tenantArg).registerAll(all);
-  return { tools, meta: metaOf(boot, resolved, all) };
+  return { tools, meta: metaOf(boot, resolved) };
 }
 
-/** The boot groups plus the resolved ones, held to every boot check `MetaSurface.build` makes. */
-function metaOf(
-  boot: CatalogBoot,
-  resolved: McpResolvedCatalog,
-  tools: readonly AnyMcpTool[],
-): MetaSurface | undefined {
-  const extra = resolved.groups === undefined ? [] : Object.entries(resolved.groups);
-  const groups = new Map(Object.entries(boot.groups ?? {}));
-  for (const [name, group] of extra) {
-    if (groups.has(name)) {
+/**
+ * Who answers `name` already: a meta tool, reserved whatever the surface (a surface function may
+ * serve them to the next caller), a static tool or `list_tenants`, or this catalog itself.
+ */
+function takenBy(
+  name: string,
+  boot: ToolRegistry,
+  merged: ToolRegistry,
+): McpCatalogNameSource | undefined {
+  if (META_TOOL_NAMES.includes(name)) return 'a meta tool';
+  if (boot.get(name) !== undefined) return name === LIST_TENANTS ? 'list_tenants' : 'tools:';
+  return merged.get(name) === undefined ? undefined : 'catalog';
+}
+
+/** The resolved groups over the boot ones, held to every boot check `MetaSurface.build` makes. */
+function metaOf(boot: CatalogBoot, resolved: McpResolvedCatalog): MetaSurface | undefined {
+  const { groups, tools } = resolved;
+  const meta = boot.view.meta;
+  // A flat server: `build` refuses groups no caller would see, and builds nothing.
+  if (meta === undefined) {
+    const { surface, split } = boot;
+    return refused(() => MetaSurface.build({ surface, groups, tools, split }));
+  }
+  for (const name of Object.keys(groups ?? {})) {
+    if (meta.hasResource(name)) {
       throw new McpCatalogToolDuplicateError({ name, kind: 'resource', first: 'groups:' });
     }
-    groups.set(name, group);
   }
-  return refused(() =>
-    MetaSurface.build({
-      surface: boot.surface,
-      groups: groups.size === 0 ? undefined : Object.fromEntries(groups),
-      tools,
-      split: boot.split,
-    }),
-  );
+  return refused(() => meta.over({ groups, tools }));
 }
 
 /**

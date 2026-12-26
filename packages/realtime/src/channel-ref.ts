@@ -1,7 +1,9 @@
 // A channel's CLIENT half: its name, params and catch-up read, and the one topic builder — no
 // entity, no policy, no registration. An island holds this; the server declares the same ref's
-// records and policy with `channel(ref, { … })`, so name and params are written once and a browser
-// chunk never carries `@ultimat3/entity`.
+// records and policy with `channel(ref, { … })`, so name and params are written once.
+//
+// The topic refusal comes from `page-errors.ts`, so this chunk carries neither `@ultimat3/entity`
+// nor the sync node's refusal classes, `errors.ts` or its server titles.
 
 import { assertCoded } from '@ultimat3/core/page';
 import { TopicForbiddenError } from './page-errors';

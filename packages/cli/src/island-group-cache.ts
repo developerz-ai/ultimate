@@ -32,7 +32,8 @@ export const ISLAND_CACHE_DIR = '.x/cache/islands';
 // 6: an entry names the packages it was built from, as installed.
 // 7: a group's effects and ownerless roots contain their errors, and it asks a vendor only for the
 // names it uses.
-const FORMAT = 7;
+// 8: an island's preload table names its files as they are served.
+const FORMAT = 8;
 
 /** An entry or a partial nobody read or wrote for this long is swept. */
 const SWEEP_AFTER_MS = 14 * 86_400_000;

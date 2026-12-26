@@ -9,13 +9,17 @@
 # two lines (.github/workflows/ci.yml), so a suite cannot be green there against a server a laptop
 # cannot start. Nothing here is required: with no `TEST_*_URL` set, every live suite skips.
 #
-# Three rules, on every service:
+# Four rules, on every service:
 #
 #   * RAM. The data directory is a tmpfs, so a run writes no block device and `down` leaves nothing
 #     behind — no volume to prune, and no state one run can leave for the next.
 #   * NO DURABILITY. A test database that survives a crash is a database nobody asked for:
 #     `fsync`, `synchronous_commit` and `full_page_writes` are off on every Postgres server, and
 #     Redis keeps no RDB snapshot and no AOF.
+#   * HEALTH IS ASKED AT THE START. Each second until a service answers, then twice a minute: the
+#     stack stays up for days, and a check a second costs a tenth of a processor for each service.
+#     `start_interval` is Docker Engine 25's (2024). With an older one Compose refuses the file by
+#     name, or ignores the line and `--wait` returns after 30 s.
 #   * SILENT. Each server is told to log nothing it can be told not to, and the container's log
 #     driver is `none`, so `docker logs` has nothing to read and the daemon keeps no JSON file. To
 #     watch a server that will not start, run it attached: `docker compose -f
@@ -74,9 +78,11 @@ x-postgres: &postgres
     # and that one listens on the socket only. A socket probe answers "accepting connections" for a
     # server that is about to be replaced; TCP is up only once the real one is.
     test: ['CMD-SHELL', 'pg_isready -U ultimate -h 127.0.0.1 -p 5432']
-    interval: 1s
+    start_period: 60s
+    start_interval: 1s
+    interval: 30s
     timeout: 3s
-    retries: 60
+    retries: 3
 
 # Each image is its tag — the series, for the reader — pinned to that series' multi-arch index
 # digest, which is what runs: a tag is a pointer its publisher can move. Held by
@@ -136,9 +142,11 @@ services:
     ports: ['127.0.0.1:15434:5432']
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U ultimate -h 127.0.0.1 -p 5432']
-      interval: 1s
+      start_period: 60s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 60
+      retries: 3
 
   # The ONE logical server: `wal_level` is a server argument, so the replication feed's live tests
   # — which decode a real WAL stream — need a server apart from `postgres`, whose template-database
@@ -218,9 +226,11 @@ services:
     # running reports, and it is true exactly when the server can start.
     healthcheck:
       test: ['CMD', 'test', '-s', '/docker/.tls/server.key']
-      interval: 1s
+      start_period: 60s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 3
 
   # A connection pooler in its STOCK transaction mode, between the suites and `postgres`, because the
   # failure it stands for is its stock config: `ignore_startup_parameters` does not name
@@ -250,9 +260,11 @@ services:
     ports: ['127.0.0.1:16432:5432']
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U ultimate -h 127.0.0.1 -p 5432']
-      interval: 1s
+      start_period: 60s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 60
+      retries: 3
 
   # The shared cache tier's two Lua scripts are the only thing a real Redis answers differently
   # from a fake. No snapshot, no append-only file, and a log level that prints nothing.
@@ -264,9 +276,11 @@ services:
     ports: ['127.0.0.1:16379:6379']
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
-      interval: 1s
+      start_period: 60s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 3
 
   # JetStream is what presence is built on — the KV bucket, its per-message TTL and its batch
   # direct reads. 2.11 is the floor (docker-compose.dev.yml says why). The stream store is the
@@ -279,9 +293,11 @@ services:
     ports: ['127.0.0.1:14222:4222']
     healthcheck:
       test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:8222/healthz']
-      interval: 1s
+      start_period: 60s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 3
 
   # The S3 endpoint `packages/storage/src/driver-s3.live.test.ts` drives. Versity S3 Gateway over a
   # POSIX directory: every directory under /data is a bucket, so mounting the tmpfs AT the bucket's
@@ -304,9 +320,11 @@ services:
     ports: ['127.0.0.1:19000:9000']
     healthcheck:
       test: ['CMD', 'nc', '-z', '127.0.0.1', '9000']
-      interval: 1s
+      start_period: 60s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 3
 
   # The SMTP server `mail-driver-conformance-smtp.live.test.ts` drives over STARTTLS and AUTH — a
   # real one, because the driver's own tests only ever meet a server written beside it (#1778).
@@ -329,6 +347,8 @@ services:
     ports: ['127.0.0.1:11025:1025']
     healthcheck:
       test: ['CMD', '/mailpit', 'readyz']
-      interval: 1s
+      start_period: 60s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 3

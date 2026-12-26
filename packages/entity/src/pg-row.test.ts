@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { boolean, integer, money, text, timestamp, uuid } from './columns';
 import type { EntityCore } from './entity';
 import { entity } from './entity';
-import { decodeRow } from './pg-row';
+import { decodeRow, decodeRows } from './pg-row';
 import { clearRegistry } from './registry';
 
 const ID = '0198c1a0-0000-7000-8000-000000000001';
@@ -114,5 +114,45 @@ describe('unit · decodeRow', () => {
       title: 'A',
     });
     expect(decodeRow(posts, { ...PHYSICAL, headline: 'ignored' }).title).toBe('Hello');
+  });
+});
+
+describe('unit · decodeRows, for the rows of one result', () => {
+  const NARROW = { id: ID, url_slug: 'hello' };
+
+  /** `row`, counting how often it is asked whether it has a column. */
+  const counting = (row: Record<string, unknown>, asked: string[]): Record<string, unknown> =>
+    new Proxy(row, {
+      has(target, key) {
+        asked.push(String(key));
+        return Reflect.has(target, key);
+      },
+    });
+
+  test('the columns a read left out are looked for once, not in every row', () => {
+    const asked: string[] = [];
+    const rows = Array.from({ length: 100 }, () => counting(NARROW, asked));
+    const columns = Object.keys(posts.$columns).length;
+    expect(decodeRows(posts, rows)).toHaveLength(100);
+    // Every column once in the first row, then the two that are there in each. It was 100 times all.
+    expect(asked.length).toBe(columns + 100 * Object.keys(NARROW).length);
+  });
+
+  test('each row decodes as it does alone, whole or narrowed', () => {
+    for (const rows of [
+      [PHYSICAL, { ...PHYSICAL, title: 'Second', note: 'kept' }],
+      [NARROW, { ...NARROW, url_slug: 'second' }],
+      // Not the entity's: a joined column stays the caller's to read.
+      [{ ...NARROW, role: 'admin' }],
+    ]) {
+      expect(decodeRows(posts, rows)).toEqual(rows.map((row) => decodeRow(posts, row)));
+    }
+    expect(decodeRows(posts, [])).toEqual([]);
+  });
+
+  test('a null in a not-null column is refused in any row', () => {
+    expect(() => decodeRows(posts, [NARROW, { ...NARROW, url_slug: null }])).toThrow(
+      expect.objectContaining({ code: 'X_INVARIANT_VIOLATED' }),
+    );
   });
 });
