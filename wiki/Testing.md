@@ -1904,7 +1904,8 @@ tells you what was running, not why it had not finished. Only workers the gate i
 count: a worker SIGKILLed before the deadline (an OOM kill) keeps bun's own
 `✗ <file> (worker crashed: SIGKILL)` line in the output and is not named. A serial run has no
 worker to stop, so the last file it printed stays a hang lead in `meta.inFlight[].stuck`. How far
-every file of the stopped suite got is in `meta.fileOutcomes` and on one line of the cause: [x verify](CLI-Reference-Gate#x-verify).
+the files of the stopped suite got is in `meta.fileOutcomes` and on one line of the cause: [x verify](CLI-Reference-Gate#x-verify).
+Read `meta.fileInventoryComplete` first: only with `true` is a file that is not listed no file of the suite.
 
 For an assertion failure, look beside the timeout for `X_TEST_FAILED`: its `at` names the file.
 Check the step output for the `(fail)` line and assertion diff. A completed batch or an interrupted
