@@ -294,12 +294,14 @@ describe('unit · the first commands a scaffold tells its author to run exist on
     actual: Readonly<Record<string, unknown>> | undefined,
     required: Readonly<Record<string, unknown>>,
   ): void => {
-    // Compat adds runtime pins at the root, not advisory floors a scaffold must inherit.
-    // Compare each required entry in full so missing or changed nested floors still fail.
+    // Compat adds two runtime pins at the root; every other entry is an advisory floor.
     expect(actual).toBeDefined();
-    for (const [name, override] of Object.entries(required)) {
-      expect(actual?.[name]).toEqual(override);
-    }
+    const floors = Object.fromEntries(
+      Object.entries(actual ?? {}).filter(
+        ([name]) => name !== 'solid-js' && name !== '@solidjs/web',
+      ),
+    );
+    expect(floors).toEqual(required);
   };
 
   test('the scaffold and this repository hold the same advisory overrides', async () => {
@@ -325,7 +327,7 @@ describe('unit · the first commands a scaffold tells its author to run exist on
     assertAdvisoryOverrides(prepared.overrides, scaffolded.overrides);
   });
 
-  test('advisory parity rejects missing or changed floors with and without runtime pins', () => {
+  test('advisory parity rejects missing, changed or root-only floors with and without runtime pins', () => {
     const scaffolded = JSON.parse(emitted('package.json')) as {
       overrides: Readonly<Record<string, unknown>>;
     };
@@ -334,6 +336,7 @@ describe('unit · the first commands a scaffold tells its author to run exist on
       {},
       { '@solidjs/babel-plugin': {} },
       { '@solidjs/babel-plugin': { parse5: '^7.1.2' } },
+      { ...scaffolded.overrides, tar: '^7.5.0' },
     ]) {
       const prepared = JSON.parse(withSolidOverride(JSON.stringify({ overrides }), '2.0.6')) as {
         overrides: Readonly<Record<string, unknown>>;
