@@ -104,12 +104,64 @@ export function stepsLateWrites(label: string, harness: EndingsHarness): void {
       expect(writes).toBe(1);
       cleared.open();
       const { outcome } = await run.endsWithin(first, 5_000);
-      expect([outcome, await run.step('charge')]).toEqual(['suspended', 'cleared:0']);
+      expect([outcome, await run.step('charge')]).toEqual(['suspended', 'cleared:1']);
       await run.elapse(HOUR + MINUTE);
       expect((await (await run.attempt()).done).outcome).toBe('completed');
       expect(run.effects).toEqual(['charge']);
     });
   }
+
+  // On its way all that time, it comes to the store behind the record that took it back, and before the
+  // hand-back. And says nothing of the claim: what ends beside it is recorded still.
+  test(`${label}: that a once step began does not come back behind the record that took it back`, async () => {
+    const other = gate();
+    const cleared = gate();
+    const replied = gate();
+    let refused: unknown;
+    let begin = (): Promise<void> => Promise.resolve();
+    const run = await flow(({ step }, effects) =>
+      Promise.all([
+        step.run('charge', () => effects.push('charge'), { once: true }),
+        step.run('other', () => other.opened.then(() => effects.push('other'))),
+        step.sleep('pause', '1h'),
+      ]),
+    );
+    const { steps } = run.driver;
+    const { put } = steps;
+    let held = false;
+    steps.put = async (record, fence) => {
+      if (record.status === 'started' && !held) {
+        held = true;
+        return new Promise((answer, refuse) => {
+          begin = () =>
+            put.call(steps, record, fence).then(answer, (error: unknown) => {
+              refused = error;
+              refuse(error);
+            });
+        });
+      }
+      await put.call(steps, record, fence);
+      if (record.status !== 'cleared') return;
+      cleared.open();
+      await replied.opened;
+    };
+    const first = await run.attempt();
+    await until(async () => (await run.step('pause')) !== undefined && held);
+    await run.over(first);
+    await run.pass(LEASE_MS, 1_000);
+    await run.pass(600, 50);
+    await cleared.opened;
+    await begin();
+    expect(refused).toMatchObject({ code: 'X_JOB_LEASE_LOST' });
+    other.open();
+    await until(async () => (await run.step('other')) !== undefined);
+    replied.open();
+    expect((await run.endsWithin(first, 5_000)).outcome).toBe('suspended');
+    expect(await run.step('charge')).toStartWith('cleared:');
+    await run.elapse(HOUR + MINUTE);
+    expect((await (await run.attempt()).done).outcome).toBe('completed');
+    expect(run.effects).toEqual(['other', 'charge']);
+  });
 
   // Refused each time by a store that answers, and not there: nothing of it can land. The step that ran is
   // not run again for it, as a failed attempt would.
@@ -163,9 +215,13 @@ export function stepsLateWrites(label: string, harness: EndingsHarness): void {
 
   // The wait is on the record, and is only asked for once more: its poll and its wake are the run's from
   // the moment it is stored. An event published before the hand-back found the row running.
-  // Answered by that look, it has no more to do with when the run wakes.
-  for (const stalls of [true, false]) {
-    const does = stalls ? 'stalls still wakes the run' : 'answers it leaves the wake to the sleep';
+  // Answered by that look, or failed by it, it has no more to do with when the run wakes.
+  for (const [look, does] of [
+    ['stalls', 'stalls still wakes the run'],
+    ['answers', 'answers it leaves the wake to the sleep'],
+    ['fails', 'fails it does too, the body having caught that'],
+  ] as const) {
+    const stalls = look === 'stalls';
     test(`${label}: a wait whose second look ${does}`, async () => {
       const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
       const woken: string[] = [];
@@ -178,13 +234,18 @@ export function stepsLateWrites(label: string, harness: EndingsHarness): void {
         find: async () => {
           finds += 1;
           if (finds === 2 && stalls) return never();
+          if (finds === 2 && look === 'fails') throw new CarrierDown();
           return finds === 1 ? undefined : { id: 'e', payload: {}, publishedAt: busNow + 1 };
         },
       };
       const run = await flow(
         ({ step }) =>
           Promise.all([
-            step.waitForEvent('payment', PAID, { schema: t.object({}), timeout: '60d' }),
+            step
+              .waitForEvent('payment', PAID, { schema: t.object({}), timeout: '60d' })
+              .catch((error: unknown) => {
+                if (!(error instanceof CarrierDown)) throw error;
+              }),
             step.sleep('pause', '30d'),
           ]),
         {},

@@ -240,7 +240,10 @@ export function waitForEventStep(core: RunnerCore) {
     const park = { step: name, resumeAt, reason: 'event', begun, arrived, wake } as const;
     const suspension = new StepSuspension(park);
     const unpark = core.parking(suspension);
-    const late = await search();
+    const late = await search().catch((error: unknown) => {
+      unpark();
+      throw error;
+    });
     if (late === undefined) throw suspension;
     unpark();
     return consume(late);

@@ -163,7 +163,11 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   all the same.
   A `started` whose answer was lost is written again like a completed step's, then taken back: the function
   had not been called, and the next replay said `X_STEP_OUTCOME_UNKNOWN`. One that gets no answer at all is
-  waited for 500 ms once the attempt closes, and taken back before the row goes (`recording`, `enough`).
+  waited for 500 ms once the attempt closes, and taken back before the row goes (`recording`, `enough`). It
+  may still come after that, so the store decides: under one claim a `started` with fewer `attempts` than
+  what is stored is refused (`comesLate`), taken back or ended a step having one more. In the statement, on
+  the row it locks, and in no new column. `jobDriverConformance` holds a driver of an app's own to it, as a
+  warning until the next major; without it such a step can still end as `X_STEP_OUTCOME_UNKNOWN`.
 - **Known gap: a cancel or a lost lease while a `compensate` step is on the wire.** Its record is
   refused, so nothing says an undo is owed, and the row ends `cancelled` with the charge standing.
 

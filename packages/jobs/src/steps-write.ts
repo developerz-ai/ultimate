@@ -141,7 +141,8 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
       'a durable step is written the instant it completes, one statement per step by design',
       () => store.put(record, fence),
     ).catch((error: unknown) => {
-      lost ||= leaseLost(error);
+      // Past `stop` a `started` may be refused for coming late, which says nothing of the claim.
+      lost ||= leaseLost(error) && !(stopped && record.status === 'started');
       throw error;
     });
 
@@ -315,7 +316,8 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
     recordable: () => open('body'),
     put,
     takeBack: async (record) => {
-      const cleared: StepRecord = { ...record, status: 'cleared' };
+      // One attempt more, as at any end of it: a `started` still on the wire comes late (`comesLate`).
+      const cleared: StepRecord = { ...record, status: 'cleared', attempts: record.attempts + 1 };
       if (fence === undefined) return put(cleared);
       await persist(cleared);
       options.remember(cleared);

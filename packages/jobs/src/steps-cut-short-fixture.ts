@@ -89,7 +89,7 @@ export function stepsCutShort(
     await time.flush(30);
     wire.open();
     expect((await first.done).outcome).toBe('retried');
-    expect([await run.step('charge'), run.effects]).toEqual(['cleared:0', []]);
+    expect([await run.step('charge'), run.effects]).toEqual(['cleared:1', []]);
     await run.elapse(MINUTE);
     expect((await (await run.attempt()).done).outcome).toBe('completed');
     expect(run.effects).toEqual(['charge']);
@@ -125,7 +125,7 @@ export function stepsCutShort(
         ]);
         await run.elapse(MINUTE);
       }
-      expect(await run.step('charge')).toBe('completed:1');
+      expect(await run.step('charge')).toBe(`completed:${outcomes.length}`);
     });
   }
 
@@ -211,7 +211,7 @@ export function stepsCutShort(
     expect((await first.done).outcome).toBe('suspended');
     expect([await run.step('charge'), await run.step('mail')]).toEqual([
       'completed:1',
-      'cleared:0',
+      'cleared:1',
     ]);
     await run.elapse(30 * 24 * HOUR + MINUTE);
     expect((await (await run.attempt()).done).outcome).toBe('completed');

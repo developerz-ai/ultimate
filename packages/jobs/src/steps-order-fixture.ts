@@ -353,9 +353,11 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
   ] as const) {
     test(`${label}: a store that ${what} does not hold back the step beside it`, async () => {
       const at = (await harness.now(await harness.driver())) - MINUTE;
-      const run = await flow(({ step }) =>
+      const run = await flow(({ step }, effects) =>
         Promise.all([
-          name === 'nap' ? step.sleep('nap', '1s') : step.run('page', () => 'page'),
+          name === 'nap'
+            ? step.sleep('nap', '1s')
+            : step.run('page', () => effects.push('page') && 'page'),
           step.run('beside', () => time.flush(2)),
         ]),
       );
@@ -381,6 +383,12 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
       };
       // Well within the lease a kept place would cost.
       expect((await run.endsWithin(await run.attempt(), 5_000)).outcome).toBe(outcome);
+      if (outcome === 'completed') return;
+      steps.put = put;
+      await run.elapse(MINUTE);
+      expect((await (await run.attempt()).done).outcome).toBe('completed');
+      // Once, where the store has it: nobody needed to be told for that.
+      expect(run.effects).toHaveLength(name === 'nap' ? 0 : landsFirst ? 1 : 2);
     });
   }
 
