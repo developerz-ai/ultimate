@@ -181,12 +181,14 @@ export class SubscriberGate {
     index: WindowIndex = windowIndex(target.rows),
   ): Promise<RowPatch[]> {
     const out: RowPatch[] = [];
+    // The rows `index` is of: outside the lane, the window may move while a rule is asked.
+    const { rows } = target;
     const holding = new Holding(held);
     const asked: Asked = { tally: new RowTally(), window: false };
     for (const patch of patches) {
       const allowed = await this.#decide(target, who, patch, holding.has(patch.id), index, asked);
       if (allowed === null) continue;
-      const placed = rebase(allowed, holding, target.rows, index);
+      const placed = rebase(allowed, holding, rows, index);
       holding.fold(placed);
       out.push(placed);
     }

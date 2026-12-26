@@ -7,6 +7,7 @@
 // as `caller.door.fields`, so no action input ever carries it. Boot check and the published
 // entries here; the dispatch is `meta-split-call.ts`.
 
+import { asCallerContext } from '@ultimat3/action';
 import { renderCauseValue } from '@ultimat3/core';
 import { McpSplitInvalidError } from './meta-errors';
 import type { McpEffectClass } from './meta-split';
@@ -214,7 +215,8 @@ export function fieldsOf(
 }
 
 /**
- * Ask the hook. Anything but the literal `false` demands the stricter door: a hook that forgets
+ * Ask the hook, as the caller it is about: it may ask `useContext()`, as the tool does that runs in
+ * their name, and the request around both can be somebody else's. Anything but the literal `false` demands the stricter door: a hook that forgets
  * to answer must not be the one that lets a call through the lighter one.
  */
 export async function demandsStricter(
@@ -222,7 +224,8 @@ export async function demandsStricter(
   call: McpSplitCall,
 ): Promise<boolean> {
   if (split?.stricter === undefined) return false;
-  return (await split.stricter(call)) !== false;
+  const { stricter } = split;
+  return (await asCallerContext(call.caller.actor, () => stricter(call))) !== false;
 }
 
 /** What a hook threw, boxed: a thrown `undefined` is still a refusal, never "it returned". */
@@ -245,7 +248,8 @@ async function refusalOf(
 export const missRefusal = (
   split: McpSplitOptions | undefined,
   call: McpSplitMiss,
-): Promise<HookRefusal | undefined> => refusalOf(() => split?.miss?.(call));
+): Promise<HookRefusal | undefined> =>
+  refusalOf(() => asCallerContext(call.caller.actor, () => split?.miss?.(call)));
 
 /**
  * Ask the `previewing` hook. `undefined`: preview, or prompt, as without it. It is handed a copy of
@@ -255,4 +259,8 @@ export const previewRefusal = (
   split: McpSplitOptions | undefined,
   call: McpSplitCall,
 ): Promise<HookRefusal | undefined> =>
-  refusalOf(() => split?.previewing?.({ ...call, params: structuredClone(call.params) }));
+  refusalOf(() =>
+    asCallerContext(call.caller.actor, () =>
+      split?.previewing?.({ ...call, params: structuredClone(call.params) }),
+    ),
+  );

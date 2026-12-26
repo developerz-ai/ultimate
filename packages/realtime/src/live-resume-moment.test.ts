@@ -67,12 +67,14 @@ function world() {
     who = 'staff',
   ) => {
     let { rows } = held;
+    const orders: string[] = [];
     sockets += 1;
     const ws: WsLike = {
       send: (data) => {
         const frame = decode(data);
         if (frame.type === 'snapshot') rows = frame.rows;
         if (frame.type === 'patch') rows = applyPatches(rows, frame.patches);
+        orders.push(rows.map((row) => row.id).join(''));
         return data.length;
       },
       close: () => undefined,
@@ -89,6 +91,8 @@ function world() {
     await registry.subscribe({ socket, name: 'orders', input: {}, sid: 'one', answer, ...more });
     return {
       shown: () => rows.map((row) => row.id),
+      /** What it showed after each frame. */
+      orders,
       leave: () => {
         const last = registry.subscription(id, 'one')?.cursor;
         registry.unsubscribeSocket(id);
@@ -110,7 +114,8 @@ function world() {
     write: (id: string, op: ChangeEvent['op'] = 'delete'): ChangeEvent => {
       position += 1;
       const before = { id };
-      table = op === 'delete' ? table.filter((row) => row.id !== id) : table;
+      if (op !== 'update') table = table.filter((row) => row.id !== id);
+      if (op === 'insert') table = [...table, before];
       // Of now: a page whose last change is old is sent the window whole, and resumes nothing.
       const at = systemClock.now().getTime();
       const facts = { txid: String(position), orgId: null, at, write: null };
@@ -181,6 +186,34 @@ describe.each(['with another page on it', 'with one still on its way to it'])(
     );
   },
 );
+
+test('a page that comes back shows no row out of place, at whichever moment of a read', async () => {
+  const wrong: string[] = [];
+  for (let moment = -30; moment < 30; moment += 1) {
+    const at = world();
+    await at.page();
+    await at.registry.deliver(at.write('b'));
+    const held = (await at.page()).leave();
+    // Kept for pages that are away; the one before it all is not, until its read has told of it.
+    await at.registry.deliver(at.write('b', 'insert'));
+    const read = at.holdReads();
+    const working = at.registry.deliver(at.write('0', 'insert'));
+    await turns(1);
+    if (moment >= 0) read();
+    await microtasks(moment);
+    const coming = at.page(held);
+    await microtasks(-moment);
+    read();
+    const back = await coming;
+    await working;
+    await turns(3);
+    expect(back.shown().join('')).toBe('0abc');
+    for (const order of back.orders) {
+      if (order !== [...order].sort().join('')) wrong.push(`${String(moment)}: ${order}`);
+    }
+  }
+  expect(wrong).toEqual([]);
+});
 
 test.each(['at once', 'after the next change'])(
   'a page that comes back %s is told what a read moved while nobody was on the window',

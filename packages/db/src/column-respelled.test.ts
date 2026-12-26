@@ -20,6 +20,11 @@ describe('unit · an expression over a renamed column', () => {
       ['note collate "date" < "date"."date"', 'note collate "date" < "date"."day"'],
       ['date = date /* of */ (at) -- date', 'day = date /* of */ (at) -- date'],
       ['at:: /* a type */ date = date -- (\n', 'at:: /* a type */ date = day -- (\n'],
+      ['at::app.date = app.date', 'at::app.date = app.day'],
+      [
+        'at:: "app" . "date" < cast(at as app.date) + date',
+        'at:: "app" . "date" < cast(at as app.date) + day',
+      ],
     ] as const;
     for (const [before, after] of cases) expect(respelled(before, 'date', 'day')).toBe(after);
   });

@@ -26,9 +26,10 @@ const hidden = (value: string): string => value.replace(/[^\n]+/g, REDACTED);
 /**
  * A name and what stands between it and its value: `NAME=`, `name: `, `"name": `, `\"name\":`,
  * `name = `, `name => `, and `--name `, whose value is the next word unless that is a flag.
+ * After a quoted name the value may stand on the next line, as a printer lays JSON out.
  */
 const HEAD =
-  /(?<![\w.-])(?:([\w.-]+)(?:\\*["'`])?[ \t]*(?::=?|=+>?)[ \t]*|(--?[A-Za-z][\w-]*)[ \t]+(?!-))/g;
+  /(?<![\w.-])(?:([\w.-]+)(?:\\*["'`][ \t]*(?::=?|=+>?)\s*|[ \t]*(?::=?|=+>?)[ \t]*)|(--?[A-Za-z][\w-]*)[ \t]+(?!-))/g;
 
 const named = (name: string): boolean =>
   isRedactedKey(name.replace(/^[-.]+/, '')) || isRedactedKey(name.slice(name.lastIndexOf('.') + 1));

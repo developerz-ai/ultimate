@@ -106,7 +106,7 @@ const shownRun = (run: InFlightRun, result?: ExecResult): StoppedRun => {
 };
 
 const cutRun = (run: StoppedRun) => {
-  const { command, gateStops, reported, output } = run;
+  const { command, gateStops, unnamedStops, reported, output } = run;
   const text = reported ?? output;
   return {
     test: {
@@ -114,6 +114,7 @@ const cutRun = (run: StoppedRun) => {
       stopped: true,
       ...(text === undefined ? {} : { text }),
       ...(gateStops === undefined ? {} : { gateStops }),
+      ...(unnamedStops === undefined ? {} : { unnamedStops }),
     },
     printed: {
       command,

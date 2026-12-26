@@ -36,6 +36,7 @@ async function world() {
   let table: readonly LiveRow[] = [{ id: 'a' }];
   let position = 1;
   const answers: (() => void)[] = [];
+  let judging: Promise<void> | undefined;
   let slow = false;
   let down = false;
   const target = registerQuery(
@@ -59,6 +60,10 @@ async function world() {
       if (slow) await new Promise<void>((resolve) => answers.push(resolve));
       if (down) void JSON.parse('{');
       await definition.authorize?.(asked);
+    },
+    visible: async (asked) => {
+      await judging;
+      return definition.visible(asked);
     },
   });
   // One that anybody may list.
@@ -101,6 +106,12 @@ async function world() {
       await turns(1);
       (which === 'oldest' ? answers.shift() : answers.pop())?.();
       await turns(2);
+    },
+    /** Every row waits for its rule until the returned is called. */
+    holdRows: (): (() => void) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      judging = promise;
+      return resolve;
     },
     outage: (is: boolean) => {
       down = is;
@@ -268,3 +279,21 @@ test('a refusal is of the subscription it was asked about, not of the next one o
   expect(at.registry.subscription(at.socket.id, 'one')).toBe(subscription);
   expect(at.frames).toEqual([]);
 });
+
+test.each(['as a patch', 'as the window whole'])(
+  'rows judged for a subscription are not sent %s to the next one of that name',
+  async (how) => {
+    const at = await world();
+    if (how === 'as the window whole') at.socket.markDesynced('one');
+    const judged = at.holdRows();
+    const delivering = at.write('b');
+    await turns(1);
+    at.registry.unsubscribe(at.socket.id, 'one');
+    await at.registry.subscribe({ socket: at.socket, name: 'notes', input: {}, sid: 'one' });
+    judged();
+    await delivering;
+    await turns(2);
+    expect(at.frames).toEqual([]);
+    expect(at.socket.desynced.has('one')).toBe(false);
+  },
+);

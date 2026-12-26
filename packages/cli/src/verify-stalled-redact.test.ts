@@ -25,6 +25,11 @@ describe('unit · redactedText', () => {
     );
     expect(redactedText('Authorization: Bearer eyJabc.def', {})).toBe('Authorization: [redacted]');
     expect(redactedText('header Bearer eyJabc.def sent', {})).toBe('header Bearer [redacted] sent');
+    // As a printer lays JSON out, the value may stand on the next line. After a word of prose it does not.
+    expect(redactedText('{\n  "password":\n    "hunter2-x",\n  "a": 1\n}', {})).toBe(
+      '{\n  "password":\n    [redacted],\n  "a": 1\n}',
+    );
+    expect(redactedText('checking the token:\nall 12 passed', {})).toContain('all 12 passed');
     // A known secret that is only the start of a named value does not end that value.
     const env = { API_TOKEN: 'abcdef123' };
     for (const text of ['password=abcdef123-tail', 'https://u:abcdef123tail@db.test/x'])

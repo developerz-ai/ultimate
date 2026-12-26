@@ -175,6 +175,32 @@ describe('a real bun test, stopped', () => {
 });
 
 describe('stopStep', () => {
+  test('a worker bun named no file for leaves the printed ones in doubt, in the finding too', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'x-stop-step-'));
+    roots.push(root);
+    const command = ['bun', 'test', '--parallel=2', './a.test.ts', './b.test.ts', './c.test.ts'];
+    const crash = (file: string): string => `✗ ${file} (worker crashed: SIGKILL)`;
+    const output = `\na.test.ts:\n(pass) one\n\nb.test.ts:\n(pass) one\n\na.test.ts:\n${crash('a.test.ts')}\n\nc.test.ts:\n${crash('c.test.ts')}`;
+    const record = recordRuns(() => new Promise(() => undefined));
+    void record.runner(command, { cwd: root });
+    const inFlight = [{ command, output, gateStops: ['a.test.ts', 'c.test.ts'], unnamedStops: 1 }];
+    const guard = { expire: async () => ({ killed: [], inFlight }) };
+    const step = await stopStep({
+      selecting: { root },
+      step: 'unit',
+      runId: RUN_ID,
+      guard,
+      record,
+    });
+    expect(statuses(step)).toEqual({
+      'a.test.ts': 'interrupted',
+      'b.test.ts': 'unknown',
+      'c.test.ts': 'unknown',
+    });
+    const read = finding(step).meta?.['inFlight'] as readonly { readonly interrupted: unknown }[];
+    expect(read[0]?.interrupted).toEqual(['./a.test.ts']);
+  });
+
   const answer = (command: readonly string[], over: Partial<ExecResult>): ExecResult => ({
     command,
     code: 0,

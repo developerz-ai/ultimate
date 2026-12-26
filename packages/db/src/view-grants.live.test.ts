@@ -18,6 +18,26 @@ import { giveViewGrantsSql, keepViewGrantsSql } from './view-grants';
 const url = Bun.env['TEST_DATABASE_URL'];
 const hasPostgres = typeof url === 'string' && url.length > 0;
 
+/** `sales`, whose rows a policy is to divide by `org`, or a view over it. */
+const entity = (over: Partial<EntityDescriptionLike>): EntityDescriptionLike => ({
+  name: 'sales',
+  table: 'sales',
+  primaryKey: ['id'],
+  columns: ['id', 'org'].map((name) => ({
+    property: name,
+    column: name,
+    kind: 'text',
+    notNull: true,
+    primaryKey: name === 'id',
+    unique: false,
+    hasDefault: false,
+    check: null,
+    references: null,
+  })),
+  indexes: [],
+  ...over,
+});
+
 describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is rebuilt', () => {
   let database: PartitionDatabase;
   beforeAll(async () => {
@@ -83,24 +103,6 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
   test('a materialized view of an owner that a policy binds holds that owner`s rows, and so does one over it', async () => {
     const { serving, tool } = database;
     const superuser = database.as();
-    const entity = (over: Partial<EntityDescriptionLike>): EntityDescriptionLike => ({
-      name: 'sales',
-      table: 'sales',
-      primaryKey: ['id'],
-      columns: ['id', 'org'].map((name) => ({
-        property: name,
-        column: name,
-        kind: 'text',
-        notNull: true,
-        primaryKey: name === 'id',
-        unique: false,
-        hasDefault: false,
-        check: null,
-        references: null,
-      })),
-      indexes: [],
-      ...over,
-    });
     const views = (more: string): readonly EntityDescriptionLike[] => [
       entity({}),
       entity({
@@ -141,6 +143,55 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
     await run(superuser, 'begin', ...statementsOf(second.down), 'commit');
     expect(await held()).toEqual(own);
     await run(superuser, 'drop materialized view above, orgs', 'drop table sales');
+  });
+
+  test('what was set on a view is on the rebuilt one before a grant is: its readers read as themselves', async () => {
+    const { migrator, serving } = database;
+    const views = (more: string): readonly EntityDescriptionLike[] => [
+      entity({}),
+      entity({ name: 'orgs', table: 'orgs', view: { sql: `select id, org from sales${more}` } }),
+      entity({
+        name: 'above',
+        table: 'above',
+        view: { sql: `select id, org from sales${more}`, materialized: true },
+      }),
+    ];
+    const step = (more: string, current?: SchemaDescription) =>
+      generateMigration({ entities: views(more), current, name: 'views' });
+    const first = step('');
+    const second = step(' where true', first.snapshot);
+    await run(migrator, ...statementsOf(first.up));
+    await run(
+      migrator,
+      `insert into sales values ('1', 'a'), ('2', 'b')`,
+      `alter table sales enable row level security`,
+      `create policy own on sales using (org = 'a')`,
+      `grant select on sales, orgs to ${serving}`,
+      'alter view orgs set (security_invoker = true, security_barrier = true, check_option = local)',
+      'alter materialized view above set (fillfactor = 70)',
+    );
+    const state = async () => {
+      const read = await database.as(serving).query<{ org: string }>(raw('select org from orgs'));
+      const set = await migrator.query<{ set: string }>(
+        raw(
+          `select relname || ': ' || array_to_string(reloptions, ', ') as set from pg_class where relname in ('orgs', 'above') order by 1`,
+        ),
+      );
+      return { read: read.map((row) => row.org), set: set.map((row) => row.set) };
+    };
+    const before = await state();
+    expect(before).toEqual({
+      read: ['a'],
+      set: [
+        'above: fillfactor=70',
+        'orgs: security_invoker=true, security_barrier=true, check_option=local',
+      ],
+    });
+    for (const script of [second.up, second.down]) {
+      await run(migrator, 'begin', ...statementsOf(script), 'commit');
+      expect(await state()).toEqual(before);
+    }
+    await run(migrator, 'drop view orgs', 'drop materialized view above', 'drop table sales');
   });
 
   // Given again it would be the migrator's grant, and outlive a revoke from the one who handed it on.

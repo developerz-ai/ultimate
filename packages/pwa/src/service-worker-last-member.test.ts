@@ -171,6 +171,39 @@ describe("personalPages: 'last-member', on a device two members share", () => {
     expect(await shown).toBe('bytes for /offline');
   });
 
+  // The browser has found the page and not said so yet: the answer is read across a wait.
+  test.each([
+    ['ben answers', 'ben'],
+    ['the member signs out', undefined],
+  ] as const)(
+    'an offline read that has found ana’s page as %s does not give it out',
+    async (_when, next) => {
+      const { sw, answer } = await sharedDevice();
+      const hers = sw.caches.get('x-pages-build-1~ana');
+      if (hers === undefined) return expect.unreachable('ana’s page is not on the device');
+      const find = hers.match.bind(hers);
+      let say: () => void = () => {};
+      const asked = new Promise<void>((resolve) => {
+        say = resolve;
+      });
+      let found: Response | undefined;
+      hers.match = async (request, options) => {
+        found = await find(request, options);
+        await asked;
+        return found;
+      };
+      sw.goOffline();
+      const shown = sw.respond('/feed', true).then((response) => response.text());
+      await turns();
+      expect(await found?.clone().text()).toBe('the feed of ana');
+      sw.goOnline();
+      if (next === undefined) await sw.message({ type: 'clear-pages' });
+      else await answer('/about', () => pageOf(next, 'about ben'));
+      say();
+      expect(await shown).toBe('bytes for /offline');
+    },
+  );
+
   test('signed out, an answer asked for before it brings no page back; the next sign-in is kept', async () => {
     const { sw, answer, askLate, offline, partitions } = await sharedDevice();
     const { late, arrive } = await askLate('/news');

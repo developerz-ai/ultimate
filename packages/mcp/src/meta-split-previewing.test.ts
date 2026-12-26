@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Actor } from '@ultimat3/core';
-import { agentActor, ctxOf, defineError, runWithContext } from '@ultimat3/core';
+import { agentActor, ctxOf, defineError, runWithContext, useContext } from '@ultimat3/core';
 import { clearPermissions, definePermissions } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { defineAppMcp } from './app-tools';
@@ -137,6 +137,24 @@ beforeEach(() => {
   ran = [];
   asked = [];
   audits = [];
+});
+
+// The tool runs as the caller, and a hook throws what the tool would, from one function both call.
+test('every hook runs as the caller, whoever the request around it is', async () => {
+  const seen: string[] = [];
+  const note = (hook: string) => (): void => {
+    seen.push(`${hook} ${useContext().actor.id ?? 'nobody'}`);
+  };
+  const stricter = (): boolean => {
+    note('stricter')();
+    return false;
+  };
+  const mcp = server({ previewing: note('previewing'), miss: note('miss'), stricter });
+  await via(mcp, { action: 'query', params: { sql: 'select' } });
+  await via(mcp, { action: 'update', params: { sql: 'select' } }, 'write_resource');
+  await via(mcp, { action: 'nowhere' });
+  const id = agent.actor.id;
+  expect(new Set(seen)).toEqual(new Set([`previewing ${id}`, `stricter ${id}`, `miss ${id}`]));
 });
 
 describe('a call the hook refuses', () => {

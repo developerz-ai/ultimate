@@ -15,6 +15,7 @@ import type { BridgeResult } from './matcher-bridge';
 import { type QueryEntry, queryEntry } from './query-window';
 import { SocketRegistry, SyncSocket, type WsLike } from './socket';
 import { SubscriberGate } from './subscriber-gate';
+import { subscriptionKey } from './subscription-book';
 import { decode, type Frame } from './sync-protocol';
 import { FRAME_LIMITS } from './wire-version';
 
@@ -98,7 +99,7 @@ function subscribe(entry: QueryEntry, socket: SyncSocket, sid: string): LiveSubs
     cursor: makeCursor(entry.qid, entry.lsn, entry.rows, 0),
     admitted: socket.actor,
   };
-  entry.subscribers.set(sid, subscription);
+  entry.subscribers.set(subscriptionKey(socket.id, sid), subscription);
   return subscription;
 }
 

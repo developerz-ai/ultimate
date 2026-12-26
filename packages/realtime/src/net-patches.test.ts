@@ -69,6 +69,20 @@ describe('what several changes come to', () => {
     }
   });
 
+  test('is placed among the rows a page holds, whatever came ahead of them untold', async () => {
+    const [a, x, b] = [row('a'), row('x'), row('b')];
+    const patches = diffWindows([a, b], [a, x, b], { lsn: formatLsn(1), rowKey: null });
+    const rows = [row('y'), a, x, b];
+    const definition = { visible: () => true } as unknown as LiveQueryDefinition;
+    const allowed = await new SubscriberGate({}).filterPatches(
+      { qid: 'q', input: {}, definition, rows },
+      { sid: 's', actor: null },
+      netPatches(patches, rows, null),
+      new Set(['a', 'b']),
+    );
+    expect(applyPatches([a, b], allowed)).toEqual([a, x, b]);
+  });
+
   test('goes by the record key, where a row of the same id is another record by now', () => {
     const rowKey = (one: LiveRow): string => `${String(one['org'])}:${one.id}`;
     const windows = [

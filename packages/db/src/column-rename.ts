@@ -15,9 +15,12 @@ import { withSameTenantIndexes } from './same-tenant';
 import { identifier } from './sql';
 import { foldIdentifier, IDENTIFIER_CHAR, noiseAt } from './sql-scan';
 
-/** After these a name is a type's, a collation's, or a part of a date: `extract(year from at)`. */
+/**
+ * After these a name is a type's or a collation's, with its schema or without, or a part of a date:
+ * `extract(year from at)`.
+ */
 const NAMES_ANOTHER =
-  /(?:::|\bas|\bcollate|\bextract\s*\(|\binterval\s*'[^']*'(?:\s*\w+\s+to)?)\s*$/i;
+  /(?:(?:::|\bas|\bcollate)\s*(?:(?:"[^"]*"|[^\s."()]+)\s*\.\s*)?|\bextract\s*\(|\binterval\s*'[^']*'(?:\s*\w+\s+to)?)\s*$/i;
 /** Before these it is a function's, a qualifier or an argument's. */
 const IS_ANOTHER = /^(?:[(.]|=>|:=)/;
 

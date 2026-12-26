@@ -17,6 +17,7 @@ import type { BridgeResult } from './matcher-bridge';
 import { type QueryEntry, queryEntry } from './query-window';
 import { SocketRegistry, SyncSocket, type WsLike } from './socket';
 import { SubscriberGate } from './subscriber-gate';
+import { subscriptionKey } from './subscription-book';
 import { decode, encode } from './sync-protocol';
 
 class RawWs implements WsLike {
@@ -88,7 +89,7 @@ function seat(entry: QueryEntry, sid: string, actorId: string): RawWs {
     actor: userActor({ id: actorId, orgId: 'o1' }),
   });
   new SocketRegistry().add(socket);
-  entry.subscribers.set(sid, {
+  entry.subscribers.set(subscriptionKey(socket.id, sid), {
     sid,
     qid: entry.qid,
     socket,
@@ -100,9 +101,13 @@ function seat(entry: QueryEntry, sid: string, actorId: string): RawWs {
   return ws;
 }
 
-/** The sig of the cursor a fanout left this subscriber on: what its frame must have carried. */
+/** The cursor a fanout left this subscriber on. */
+const seatedOn = (entry: QueryEntry, sid: string) =>
+  [...entry.subscribers.values()].find((held) => held.sid === sid)?.cursor;
+
+/** The sig of that cursor: what its frame must have carried. */
 function seatedSig(entry: QueryEntry, sid: string): string {
-  const sig = entry.subscribers.get(sid)?.cursor.sig;
+  const { sig } = seatedOn(entry, sid) ?? {};
   return sig ?? expect.unreachable(`subscriber ${sid} was seated on an unsigned cursor`);
 }
 
@@ -130,11 +135,11 @@ describe('a patch every subscriber may see whole is encoded once', () => {
     const { entry, deps } = rig(() => true);
     const ws = seat(entry, 'a', 'alice');
     await fanoutChange(deps, entry, change);
-    const seatedOn = entry.subscribers.get('a')?.cursor;
-    if (!seatedOn) return expect.unreachable('alice is seated');
+    const cursor = seatedOn(entry, 'a');
+    if (!cursor) return expect.unreachable('alice is seated');
     const who = { sid: 'a', actor: userActor({ id: 'alice', orgId: 'o1' }) };
-    expect(cursorVerdict(seatedOn, who)).toBe('signed');
-    expect(seatedOn.lsn).toBe('2');
+    expect(cursorVerdict(cursor, who)).toBe('signed');
+    expect(cursor.lsn).toBe('2');
     const frame = decode(ws.raw[0] ?? '');
     expect(frame.type === 'patch' ? frame.sig : null).toBe(seatedSig(entry, 'a'));
   });
@@ -142,10 +147,10 @@ describe('a patch every subscriber may see whole is encoded once', () => {
   test('a frame that never left seats nothing: the cursor keeps the position it had', async () => {
     const { entry, deps } = rig(() => true);
     const ws = seat(entry, 'a', 'alice');
-    const before = entry.subscribers.get('a')?.cursor;
+    const before = seatedOn(entry, 'a');
     ws.refuse = true;
     expect((await fanoutChange(deps, entry, change)).sent).toBe(0);
-    expect(entry.subscribers.get('a')?.cursor).toBe(before);
+    expect(seatedOn(entry, 'a')).toBe(before);
   });
 
   test('a write named on the frame is spelled as the unshared frame spells it', () => {

@@ -466,11 +466,12 @@ create }]`. A view whose query or index moved, one that names a table with a col
 or renamed or a table dropped, and each view that names one of those is dropped first and created
 again last. The others stay. What was granted on a rebuilt one by hand, on the view or on a column of
 it, is on the new one, and nothing else is (`view-grants.ts`): the migration reads it off the catalog
-before the first drop and gives it after the last create, in `down` too. A grant on a column the new
+before the first drop and gives it right after its create, in `down` too. A grant on a column the new
 view does not have ends the migration, which names it, and a `grant` from another session waits for
 the migration and fails. A view that goes for good takes its grants along: its `down` says so. A
 rebuilt view stays its owner's, and a materialized one is filled again with that role's rights where
-the migrator is another. A comment or an option set by hand is not kept.
+the migrator is another. What was set on it (`security_invoker`, `security_barrier`, `check_option`,
+a storage option) is set again before the first grant. A comment made by hand is not kept.
 The catalog reading never fills `views`, so drift never reports one.
 
 ## Append-only tables

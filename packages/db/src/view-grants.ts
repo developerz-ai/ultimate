@@ -23,7 +23,7 @@ declare
   pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
   ${declare}
 begin
-  for held in select distinct on (c.relname) c.oid, c.relname::text as name, c.relowner as owner, c.relkind as kind
+  for held in select distinct on (c.relname) c.oid, c.relname::text as name, c.relowner as owner, c.relkind as kind, c.reloptions as options
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = any (homes) and c.relkind in ('v', 'm')
     and c.relname in (${namesOf(views)})
@@ -34,7 +34,7 @@ ${body}
 end $grants$;`;
 
 /**
- * Whose each view is, and every right on it and on its columns: whose, and whether it may be handed
+ * Whose each view is, what is set on it, and every right on it and on its columns: whose, and whether it may be handed
  * on. A `grant` waits for no lock on a relation, so a revoke that changes nothing comes first: one
  * of another session then waits for this transaction and fails, where it would have been given to a
  * view that is dropped a moment later. A right that somebody but the owner handed on ends the
@@ -53,7 +53,7 @@ export const keepViewGrantsSql = (views: readonly string[]): string =>
       raise exception 'on view %, % handed % on to %, and a rebuilt view cannot have that from %', held.name, given.giver, lower(given.may), given.who, given.giver
         using errcode = '0LP01', hint = format('as %s, revoke it from %s; run the migration again, and hand it on again after', given.giver, given.who);
     end loop;
-    kept := kept || jsonb_build_object(held.name, jsonb_build_object('owner', held.owner::bigint, 'rights', (select coalesce(jsonb_agg(g), '[]') from (
+    kept := kept || jsonb_build_object(held.name, jsonb_build_object('owner', held.owner::bigint, 'options', to_jsonb(held.options), 'rights', (select coalesce(jsonb_agg(g), '[]') from (
       select null::text as part, a.grantee::bigint as grantee, a.privilege_type as may, a.is_grantable as hands_on
         from pg_class c, aclexplode(c.relacl) a where c.oid = held.oid
       union all select t.attname::text, a.grantee::bigint, a.privilege_type, a.is_grantable
@@ -66,12 +66,13 @@ const who = (grantee: string): string =>
   `case when ${grantee} = 0 then 'public' else quote_ident(pg_get_userbyid(${grantee})) end as who`;
 
 /**
- * The view as it is now, given back to its owner first: it reads with that role's rights, and a
- * migrator's would pass every policy. A materialized one was filled with the migrator's, so it is
+ * The view as it is now, with what was set on the old one before anybody may read it: without its
+ * `security_invoker` a reader would have the owner's rights. Then it is given back to its owner: it
+ * reads with that role's rights, and a migrator's would pass every policy. A materialized one was filled with the migrator's, so it is
  * filled again: a refresh runs as the owner. Then the same rights, and no other: what the schema's
  * default privileges gave the new one goes first, since a right taken from the old one by hand must
- * not come back. A view that was not there before keeps its defaults. A grant on a column the new one does not have ends the
- * migration: only a person knows whether another column took its place.
+ * not come back. A view that was not there before keeps its defaults. A grant on a column the new one
+ * does not have ends the migration: only a person knows whether another column took its place.
  */
 export const giveViewGrantsSql = (views: readonly string[]): string =>
   block(
@@ -82,6 +83,10 @@ export const giveViewGrantsSql = (views: readonly string[]): string =>
         using errcode = '25000', hint = 'run the whole script in one session, as x db migrate does';
     end if;
     continue when kept -> held.name is null;
+    for given in select format('%I = %L', split_part(o, '=', 1), substr(o, strpos(o, '=') + 1)) as option
+      from jsonb_array_elements_text(nullif(kept -> held.name -> 'options', 'null')) o loop
+      execute format('alter table %s set (%s)', held.oid::regclass, given.option);
+    end loop;
     if held.owner::bigint <> (kept -> held.name ->> 'owner')::bigint then
       execute format('alter table %s owner to %I', held.oid::regclass, pg_get_userbyid((kept -> held.name ->> 'owner')::oid));
       if held.kind = 'm' then

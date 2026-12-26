@@ -10,6 +10,7 @@ import type { FanoutDeps, FanoutResult } from './live-fanout';
 import { encodePatchFrame, samePatches } from './live-patch-encode';
 import type { QueryEntry } from './query-window';
 import { type Subscriber, type WindowIndex, windowIndex } from './subscriber-gate';
+import { subscriptionKey } from './subscription-book';
 import { encode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
 import { floorHere, placeOf, retainedTo } from './window-version';
 import { FRAME_LIMITS } from './wire-version';
@@ -171,15 +172,18 @@ function readerOf({ sid, socket, admitted }: LiveSubscription): Subscriber | nul
 }
 
 /**
- * Whether the socket carries another actor by now than the one `who` was judged for. What was let
- * through is not for the new one, who is owed the window judged anew.
+ * Whether what was judged for `who` has nobody to go to by now. The subscription may have ended, and
+ * its name be another one's; or the socket carries another actor, who is owed the window judged anew.
  */
 function gone(
   deps: FanoutDeps,
   entry: QueryEntry,
-  { socket, sid }: LiveSubscription,
+  subscription: LiveSubscription,
   who: Subscriber,
 ): boolean {
+  const { socket, sid } = subscription;
+  const held = entry.subscribers.get(subscriptionKey(socket.id, sid));
+  if (held !== subscription) return true;
   if (socket.actor === who.actor) return false;
   socket.markDesynced(sid);
   deps.owe?.(entry);

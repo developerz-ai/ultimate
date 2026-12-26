@@ -208,13 +208,63 @@ describe('a serial run', () => {
 });
 
 describe('a parallel run', () => {
-  test('the files the first stops name were cut; a worker bun started again held none before', () => {
+  test('a first worker that dies last is no replacement: its file is never passed', () => {
+    // To the line, from a worker that held 1.5 GB: the kernel took it apart while three
+    // replacements came and went. What a file printed before the first stop says whose it was.
+    const files = ['a.test.ts', 'c.test.ts', 'd.test.ts', 'late.test.ts'];
+    const text = [
+      pass('a.test.ts'),
+      pass('late.test.ts'),
+      stop('a.test.ts'),
+      pass('c.test.ts'),
+      '✗ c.test.ts (worker crashed: SIGKILL)',
+      stop('d.test.ts'),
+      stop('late.test.ts'),
+    ].join('\n');
+    const stops = ['a.test.ts', 'c.test.ts', 'd.test.ts', 'late.test.ts'];
+    const closing = '\n\n 0 pass\n 4 fail\nRan 4 tests across 4 files. [1297.00ms]';
+    for (const printed of [text, `${text}${closing}`]) {
+      expect(said(runOutcomes(parallel(files, printed, stops)))).toEqual([
+        'a.test.ts interrupted',
+        'c.test.ts never_started',
+        'd.test.ts never_started',
+        'late.test.ts interrupted',
+      ]);
+    }
+  });
+
+  test('of more stops than workers, a file nothing was printed of is not told apart', () => {
+    // One of the two was on the other first worker, and the order of the stops does not say which.
+    const text = [stop('a.test.ts'), stop('b.test.ts'), stop('c.test.ts')];
+    const stops = ['a.test.ts', 'b.test.ts', 'c.test.ts'];
+    expect(said(runOutcomes(parallel(ABCD, text.join('\n'), stops)))).toEqual([
+      'a.test.ts interrupted',
+      'b.test.ts unknown',
+      'c.test.ts unknown',
+      'd.test.ts never_started',
+    ]);
+  });
+
+  test('a killed worker bun named no file for may have held any that was printed', () => {
+    const text = [pass('a.test.ts'), pass('b.test.ts'), stop('a.test.ts'), stop('c.test.ts')];
+    const run = parallel(ABCD, text.join('\n'), ['a.test.ts', 'c.test.ts']);
+    expect(said(runOutcomes(run))[1]).toBe('b.test.ts finished/passed');
+    expect(said(runOutcomes({ ...run, unnamedStops: 1 }))).toEqual([
+      'a.test.ts interrupted',
+      'b.test.ts unknown',
+      'c.test.ts unknown',
+      'd.test.ts unknown',
+    ]);
+  });
+
+  test('the files printed before the stops were cut; a worker bun started again held none before', () => {
     const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => `${name}.test.ts`);
     // As bun 1.5.0 does it: each killed worker is replaced, handed the next file, and killed again.
     const text = [
       pass('a.test.ts'),
       '\nb.test.ts:\n(pass) one [1ms]\n(fail) two [1ms]',
       '\nc.test.ts:\n(pass) before the hang [1ms]',
+      '\nd.test.ts:\n(pass) before the hang [1ms]',
       stop('c.test.ts'),
       stop('d.test.ts'),
       'warn: test worker 1 exited during startup (SIGKILL), retrying',

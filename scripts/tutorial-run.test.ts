@@ -103,6 +103,8 @@ describe('runTutorials', () => {
     expect(divergence(step, { code: 0, output: '✓ a\n✓ b', cwd: '/' })).toEndWith(
       'printed ✓ a | ✓ b',
     );
+    const leaks = '✗ live 1.0s\n    cause: no answer from postgres://app:hunter2-x@db/app';
+    expect(divergence(step, { code: 1, output: leaks, cwd: '/' })).not.toContain('hunter2-x');
   });
 
   test('an answer the page shows whole is held whole, its … spans aside', () => {

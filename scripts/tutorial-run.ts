@@ -29,6 +29,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { quoteArg } from '../packages/cli/src/shell-quote';
 import { TEST_COMPOSE_PATH } from '../packages/cli/src/templates/scaffold-test-services';
+import { redactedText } from '../packages/cli/src/verify-stalled-redact';
 import { parseScriptArgs } from './lib/args';
 import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
@@ -154,7 +155,7 @@ export function divergence(step: TutorialStep, ran: StepRun): string | undefined
   if (missing.length > 0) {
     // What went red says more than what came last: a gate goes on to its last step all the same.
     const red = printed.filter((line) => line.startsWith('✗'));
-    const cause = /^\s*cause:\s*(.+)$/m.exec(ran.output)?.[1]?.slice(0, 400);
+    const cause = /^\s*cause:\s*(.+)$/m.exec(redactedText(ran.output))?.[1]?.slice(0, 400);
     const lines = (red.length === 0 ? printed.slice(-3) : red.slice(0, 3)).join(' | ');
     const shown = printed.length === 0 ? 'no ✓/✗ line' : lines;
     return `the page shows "${missing[0]}", and the run ended with ${String(ran.code)} and printed ${shown}${cause === undefined ? '' : `, its first cause: ${cause}`}`;

@@ -181,7 +181,8 @@ async function pageOffline(req){
   for(const n of await caches.keys()){
     if(!n.startsWith(PAGES+'~')||another(n))continue;
     const hit=await matchPage(await caches.open(n),req);
-    if(hit)return hit;
+    // Asked again: whose the device is may have changed while the page was looked up.
+    if(hit&&!another(n))return hit;
   }
   return offlineFallback(req)
 }`;

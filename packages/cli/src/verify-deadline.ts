@@ -12,7 +12,7 @@ import type { FailedRuns } from './verify-failed-runs';
 import { failedRunsTally } from './verify-failed-runs';
 import { redactedArgv, shownCommandLine } from './verify-stalled-redact';
 import { STEP_TAG_ENV, taggedPids } from './verify-tagged';
-import { gateStops } from './verify-worker-stops';
+import { gateStops, unnamedStops } from './verify-worker-stops';
 
 export { STEP_TAG_ENV, taggedPids } from './verify-tagged';
 
@@ -42,6 +42,8 @@ export interface InFlightRun {
    * killing its own worker — is the run's own crash. Absent is none.
    */
   readonly gateStops?: readonly string[];
+  /** Of the workers that kill found under this run, how many it printed no word of. Absent is none. */
+  readonly unnamedStops?: number;
 }
 
 /**
@@ -274,8 +276,14 @@ function settleAll(
       const after = `${result.stdout.slice(mark.stdout)}\n${result.stderr.slice(mark.stderr)}`;
       const alive = pid === undefined ? 0 : workers.filter((one) => one.parent === pid).length;
       const stops = gateStops(after, alive);
-      const own = stops.length === 0 ? {} : { gateStops: stops };
-      return { command, output: execOutput(result), runningMs, ...own };
+      const unnamed = unnamedStops(after, alive);
+      return {
+        command,
+        output: execOutput(result),
+        runningMs,
+        ...(stops.length === 0 ? {} : { gateStops: stops }),
+        ...(unnamed === 0 ? {} : { unnamedStops: unnamed }),
+      };
     }),
   );
 }

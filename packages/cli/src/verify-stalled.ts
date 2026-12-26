@@ -98,13 +98,14 @@ export function stalledRun(run: StoppedRun): StalledRun | undefined {
   };
   const age = run.runningMs === undefined ? {} : { runningMs: run.runningMs };
   if (files.length === 0) return { ...read, stuck: lastHeader(run.output, shownOf(run)), ...age };
-  const { command, gateStops } = run;
+  const { command, gateStops, unnamedStops } = run;
   const cut = new Set(
     runOutcomes({
       command,
       text: run.reported ?? run.output,
       stopped: true,
       ...(gateStops === undefined ? {} : { gateStops }),
+      ...(unnamedStops === undefined ? {} : { unnamedStops }),
     }).flatMap((file) => (file.status === 'interrupted' ? [file.path] : [])),
   );
   // As the caller handed each in, so the `fix:` reruns the very argument the run was given.

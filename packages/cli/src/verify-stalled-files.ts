@@ -35,6 +35,8 @@ export interface TestRunOutput {
   readonly stopped?: boolean;
   /** `InFlightRun.gateStops`. */
   readonly gateStops?: readonly string[];
+  /** `InFlightRun.unnamedStops`. */
+  readonly unnamedStops?: number;
 }
 
 const PARALLEL = '--parallel=';
@@ -191,8 +193,11 @@ function givenUp(
 /**
  * A `--parallel` run prints a header with a file's first result, so a header is no sign of the end:
  * what is still held is said by the worker stops. Bun starts a worker again for each one killed, and
- * the stop kills those too, so only the first `width` of them name what was running. With fewer, and
- * no closing line, a worker went unreported, and any file printed so far may be the one it held.
+ * the stop kills those too. Their order is no sign of which is which: a worker with much memory dies
+ * after its neighbour's replacement. A file printed before the first stop, or by it, was a first
+ * worker's; where these are not one for each worker, the rest cannot be told apart. With
+ * fewer stops than workers, or a killed worker that bun named no file for, and no closing line, any
+ * file printed so far may be the one that worker held.
  * A stopped run's own closing line counts what was printed of its files: one for each that was
  * crossed out, whatever it had printed before. One that counts more is another run's, or that of a
  * reporter that prints failures alone, and then no header is no sign that a file had not started.
@@ -201,7 +206,7 @@ function parallelOutcomes(
   read: ReadRun,
   stopped: boolean,
   width: number,
-  gateStops: readonly string[] | undefined,
+  { gateStops, unnamedStops = 0 }: Pick<TestRunOutput, 'gateStops' | 'unnamedStops'>,
 ): readonly FileOutcome[] {
   const files = new Set(read.files);
   const stops = gateStopLines(read.lines, gateStops);
@@ -216,18 +221,21 @@ function parallelOutcomes(
     stopped &&
     !['pass', 'skip', 'todo'].some((mark) => marks.has(mark)) &&
     (marks.has('fail') || (read.closing?.tests ?? 0) > tests);
-  const held = new Set(
-    stops.slice(0, width).map((at) => normalPath(workerStopPath(run.lines[at] ?? '') ?? '')),
-  );
-  const told = held.size >= Math.min(width, run.files.length) || run.closing !== undefined;
-  const left = givenUp(run.lines, files);
   // A file first printed after the stop is a restarted worker's: it had not started before it.
   const since = stops[0] ?? run.lines.length;
   const before = new Set(headers.filter(({ at }) => at < since).map(({ path }) => path));
+  const cut = stops.map((at) => normalPath(workerStopPath(run.lines[at] ?? '') ?? ''));
+  const first = new Set(cut.filter((path) => before.has(path)));
+  const most = Math.min(width, run.files.length);
+  const told = (cut.length >= most && unnamedStops === 0) || run.closing !== undefined;
+  // No more stops than workers and each of them named: nothing says that one was replaced.
+  const held = new Set(cut.length <= most && unnamedStops === 0 ? cut : first);
+  const left = givenUp(run.lines, files);
   const unprinted = silent(run, sections);
   return run.files.map((path) => {
     const lines = sections.get(path);
     if (held.has(path)) return open(path, 'interrupted', lines);
+    if (cut.includes(path) && held.size < most) return open(path, 'unknown', lines);
     const gone = left.get(path);
     if (gone !== undefined) return open(path, gone, lines);
     if (!told) return open(path, 'unknown', lines);
@@ -250,7 +258,7 @@ export function runOutcomes(run: TestRunOutput): readonly FileOutcome[] {
   const width = widthOfRun(run.command);
   return width === undefined
     ? serialOutcomes(read, stopped)
-    : parallelOutcomes(read, stopped, width, run.gateStops);
+    : parallelOutcomes(read, stopped, width, run);
 }
 
 /**
