@@ -64,7 +64,7 @@ beforeAll(async () => {
   const start = roles.startRoles;
   const held = spyOn(roles, 'startRoles').mockImplementation(async (options) => {
     const running = await start(options);
-    // The listener stands, and the boot has not been told so yet.
+    // The listener stands and `startDev` knows its url, but has not been given the roles yet.
     const url = running.url ?? expect.unreachable('no web role');
     allowHost(new URL(url).host);
     const stream = await fetch(url + REFRESH_EVENTS_PATH);

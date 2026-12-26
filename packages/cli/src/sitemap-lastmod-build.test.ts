@@ -404,16 +404,32 @@ describe('x build --record-lastmod, for an image x does not build', () => {
     ]);
   });
 
-  test('a git that cannot say which pages were edited is refused, not taken for none', async () => {
+  // Its path has a log, whose last commit is the one that took the old page away.
+  test('and a page deleted in one commit and written again, until it is committed', async () => {
     await app('git');
-    expect(await refused(root, 'diff')).toEqual([
-      {
-        code: 'X_BUILD_FAILED',
-        cause: expect.stringContaining('git diff failed'),
-        fix: expect.stringMatching(/^git diff --name-only .*HEAD {3}# /),
-      },
-    ]);
+    await git(root, SECOND, 'rm', '-q', HOME);
+    await git(root, SECOND, '-c', 'commit.gpgsign=false', 'commit', '-qm', 'gone');
+    await Bun.write(join(root, HOME), page('Home, again'));
+    const { result } = await record();
+    expect(result.data).toMatchObject({
+      pages: [{ file: PRICES, lastmod: SECOND }],
+      undated: [HOME],
+    });
   });
+
+  test.each(['diff', 'ls-tree'])(
+    'a git %s that failed is refused, not taken for a clean tree',
+    async (question) => {
+      await app('git');
+      expect(await refused(root, question)).toEqual([
+        {
+          code: 'X_BUILD_FAILED',
+          cause: expect.stringContaining(`git ${question} failed`),
+          fix: expect.stringMatching(new RegExp(`^git ${question} .*HEAD {3}# `)),
+        },
+      ]);
+    },
+  );
 
   test('a page git does not answer for is refused, and is no page nobody committed', async () => {
     await app('git');

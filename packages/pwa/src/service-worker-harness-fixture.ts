@@ -89,20 +89,9 @@ export class StubCache {
     request: Request | string,
     options: { readonly ignoreVary?: boolean } = {},
   ): Promise<Response | undefined> {
-    return (await this.matchAll(request, options))[0];
-  }
-
-  /** Every copy that answers, the one stored first ahead. */
-  async matchAll(
-    request: Request | string,
-    options: { readonly ignoreVary?: boolean } = {},
-  ): Promise<readonly Response[]> {
-    // Clones, as the real `Cache` hands out: one stored entry answers many requests. And frozen.
-    return Object.freeze(
-      this.#held(request, options.ignoreVary).flatMap(
-        (key) => this.entries.get(key)?.clone() ?? [],
-      ),
-    );
+    const [first] = this.#held(request, options.ignoreVary);
+    // A clone, as the real `Cache` hands out: one stored entry answers many requests.
+    return first === undefined ? undefined : this.entries.get(first)?.clone();
   }
 
   /** Reads the WHOLE body before it resolves, as the real `Cache.put` does. */
@@ -124,9 +113,12 @@ export class StubCache {
     );
   }
 
-  /** Every copy that answers this request. Another variant of the page stays. */
-  async delete(request: Request | string): Promise<boolean> {
-    const held = this.#held(request);
+  /** Every copy that answers this request. Another variant of the page stays, unless told not to. */
+  async delete(
+    request: Request | string,
+    options: { readonly ignoreVary?: boolean } = {},
+  ): Promise<boolean> {
+    const held = this.#held(request, options.ignoreVary);
     for (const key of held) this.#drop(key);
     return held.length > 0;
   }

@@ -6,7 +6,7 @@
   - A red build is never shown: the tab stays, the terminal names the code it waits for, and the save
     that repairs it refreshes the tab. A page the save itself broke shows its error overlay, one that
     moved away the 404 page, and both leave it with the repair. In `x dev` the app's own
-    `errors/404.html` ends with the script for that.
+    `errors/404.html` carries the script for that.
   - A refresh is one `GET`, as by hand: the page is not asked for beforehand, so a token in its address
     is not used up twice.
   - A page with typed text asks first, and so does one whose rich text was only made bold. Its Refresh

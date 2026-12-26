@@ -196,7 +196,7 @@ describe('the emitted activate block, executed', () => {
 
   test('a file is kept for the tag that loads it, however that is quoted, and not for a link to it', async () => {
     const { since } = await openedFirst(
-      "<link rel='stylesheet' href='/styles/one.css'><LINK rel=stylesheet href=/styles/two.css>" +
+      "<link rel='stylesheet' href = '/styles/one.css'><LINK rel=stylesheet href=/styles/two.css>" +
         '<link\n  rel="stylesheet"\n  href="/styles/three.css"><script defer src="/_x/assets/four.js"></script>' +
         '<a href="/styles/not.css">x</a><img src="/styles/nor.svg"><script data-src="/_x/assets/nor.js"></script>',
     );

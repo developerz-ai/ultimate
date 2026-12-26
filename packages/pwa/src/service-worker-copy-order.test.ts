@@ -1,6 +1,5 @@
-// Copies of pages end in any order, and the caches end as if they had not: of two answers one request
-// would get, the later is kept. What one request would get is a page, a cache, and the headers the
-// answer's `Vary` names. And of a copy that has ended the worker remembers nothing.
+// A page has one copy, the one answered last, in whatever order the copies end and whatever their
+// `Vary` names. And of a copy that has ended the worker remembers nothing.
 
 import { heapStats } from 'bun:jsc';
 import { describe, expect, test } from 'bun:test';
@@ -12,6 +11,7 @@ import type { PwaRoute } from './strategies';
 
 const ROUTES: readonly PwaRoute[] = [
   { path: '/about', surface: 'site', mode: 'isr', offline: 'runtime' },
+  { path: '/terms', surface: 'site', mode: 'isr', offline: 'precache' },
   { path: '/posts/:id', surface: 'site', mode: 'isr', offline: 'runtime', dynamic: true },
 ];
 
@@ -24,12 +24,17 @@ async function device(personalPages: PersonalPages = 'never', realm = {}) {
   const start = (): void => sw.load(generateServiceWorker(ROUTES, app, 'build-1').source, realm);
   start();
   await sw.install();
-  const about = (language: string): SwRequest =>
-    new SwRequest('/about', { headers: { 'accept-language': language } });
-  /** `/about` asked in a language and answered at once; its copy ends when its body does. */
-  const answer = async (language: string, body: BodyInit, headers: Record<string, string> = {}) => {
+  const about = (language: string, path = '/about'): SwRequest =>
+    new SwRequest(path, { headers: { 'accept-language': language } });
+  /** A page asked in a language and answered at once; its copy ends when its body does. */
+  const answer = async (
+    language: string,
+    body: BodyInit,
+    headers: Record<string, string> = {},
+    path = '/about',
+  ) => {
     sw.answerWith(() => new Response(body, { headers }));
-    await sw.respond(about(language));
+    await sw.respond(about(language, path));
     await turns();
   };
   const offlineIn = async (language: string): Promise<string> => {
@@ -43,71 +48,74 @@ async function device(personalPages: PersonalPages = 'never', realm = {}) {
 }
 
 const BY_LANGUAGE = { vary: 'Accept-Encoding, Accept-Language' };
+const OFFLINE = 'bytes for /offline';
 
-describe('copies that end in another order than their answers came', () => {
-  test('a slow page in one language is kept beside a later one in another', async () => {
-    const { answer, offlineIn } = await device();
-    const english = openBody();
-    await answer('en', english.body, BY_LANGUAGE);
-    await answer('fr', 'à propos', BY_LANGUAGE);
-    english.end();
-    await turns();
-    expect(await offlineIn('en')).toBe('first chunk');
-    expect(await offlineIn('fr')).toBe('à propos');
-  });
+type Told = { readonly in: string; readonly headers: Record<string, string> };
+const ENGLISH: Told = { in: 'en', headers: BY_LANGUAGE };
+const FRENCH: Told = { in: 'fr', headers: BY_LANGUAGE };
+const FOR_ALL: Told = { in: 'fr', headers: {} };
 
-  test('of one language the later answer is kept, and the other one is left alone', async () => {
-    const { answer, offlineIn } = await device();
-    const older = openBody();
-    await answer('en', older.body, BY_LANGUAGE);
-    await answer('fr', 'à propos', BY_LANGUAGE);
-    await answer('en', 'about us, corrected', BY_LANGUAGE);
-    older.end();
-    await turns();
-    expect(await offlineIn('en')).toBe('about us, corrected');
-    expect(await offlineIn('fr')).toBe('à propos');
-  });
+describe('a page has one copy, the one answered last', () => {
+  test.each([
+    ['in another language', ENGLISH, FRENCH, [OFFLINE, 'the later']],
+    ['in the same language', ENGLISH, ENGLISH, ['the later', OFFLINE]],
+    ['that varies by nothing', ENGLISH, FOR_ALL, ['the later', 'the later']],
+    ['that varies by more', FOR_ALL, ENGLISH, ['the later', OFFLINE]],
+  ] as const)(
+    'after a later answer %s, whichever of the two bodies ends last',
+    async (_what, first, then, shown) => {
+      for (const slow of [true, false]) {
+        const { sw, answer, offlineIn } = await device();
+        const older = openBody();
+        await answer(first.in, slow ? older.body : 'the older', first.headers);
+        await answer(then.in, 'the later', then.headers);
+        older.end();
+        await turns();
+        expect([slow, await offlineIn('en'), await offlineIn('fr')]).toEqual([slow, ...shown]);
+        expect([...(sw.caches.get('x-pages-build-1')?.entries.values() ?? [])]).toHaveLength(1);
+      }
+    },
+  );
 
-  test('a later answer that varies by nothing is every language’s', async () => {
-    const { answer, offlineIn } = await device();
-    const older = openBody();
-    await answer('en', older.body, BY_LANGUAGE);
-    await answer('fr', 'one page for all');
-    older.end();
-    await turns();
-    expect(await offlineIn('en')).toBe('one page for all');
-  });
-
-  test('and stands for a language that was stored before it', async () => {
-    const { answer, offlineIn } = await device();
-    await answer('en', 'about us', BY_LANGUAGE);
-    await answer('fr', 'one page for all');
-    expect(await offlineIn('en')).toBe('one page for all');
-    expect(await offlineIn('fr')).toBe('one page for all');
-  });
-
-  // Both are kept, and both answer one of the two: written last is not answered last.
-  test('an earlier answer that varies by nothing, stored last, stands for no later one', async () => {
-    const { answer, offlineIn } = await device();
-    const older = openBody();
-    await answer('fr', older.body);
-    await answer('en', 'about us', BY_LANGUAGE);
-    older.end();
-    await turns();
-    expect(await offlineIn('en')).toBe('about us');
-    expect(await offlineIn('fr')).toBe('first chunk');
-  });
-
-  test('the later answer is the later one also after the browser has started the worker again', async () => {
+  test.each([
+    ['as it was', 0],
+    ['set back an hour', -3_600_000],
+  ])('also after the browser has started the worker again, the clock %s', async (_clock, by) => {
     const { sw, start, answer, offlineIn } = await device();
-    await answer('fr', 'à propos');
-    await answer('en', 'about us', BY_LANGUAGE);
-    // The browser stopped it, and time has passed since.
-    sw.advance(60_000);
+    for (let n = 0; n < 5; n += 1) await answer('en', `about us, ${String(n)}`, BY_LANGUAGE);
+    sw.advance(by);
     start();
-    await answer('de', 'one page for all');
+    await answer('fr', 'one page for all');
     expect(await offlineIn('en')).toBe('one page for all');
     expect(await offlineIn('fr')).toBe('one page for all');
+  });
+
+  // The precache is written to by every visit, and holds one copy per page as well.
+  test('a precached page too', async () => {
+    const { sw, answer } = await device();
+    const older = openBody();
+    await answer('en', older.body, BY_LANGUAGE, '/terms');
+    await answer('fr', 'the later', BY_LANGUAGE, '/terms');
+    older.end();
+    await turns();
+    const kept = [...(sw.caches.get('x-precache-build-1')?.entries ?? [])].filter(([url]) =>
+      url.includes('/terms'),
+    );
+    expect(await Promise.all(kept.map(([, page]) => page.clone().text()))).toEqual(['the later']);
+  });
+
+  test('and a visit to one takes no other out, however many this build shipped', async () => {
+    const shipped = Array.from({ length: 60 }, (_, at): PwaRoute => {
+      return { path: `/page-${String(at)}`, surface: 'site', mode: 'static', offline: 'precache' };
+    });
+    const sw = swHarness();
+    sw.load(generateServiceWorker(shipped, config, 'build-1').source);
+    await sw.install();
+    const held = (): number => sw.caches.get('x-precache-build-1')?.entries.size ?? 0;
+    // Every one, and the offline document.
+    expect(held()).toBe(61);
+    await sw.request('/page-59');
+    expect(held()).toBe(61);
   });
 
   test('a later answer that could not be stored sets no earlier one aside', async () => {
@@ -134,8 +142,13 @@ describe('copies that end in another order than their answers came', () => {
       await answer('en', 'the later answer', second);
       slow.end();
       await turns();
-      return ['x-pages-build-1', 'x-pages-build-1~ana'].map((name) =>
-        sw.caches.get(name)?.entries.has(`${SW_ORIGIN}/about`),
+      return [undefined, 'ana'].map((member) =>
+        [...sw.caches].some(
+          ([name, { entries }]) =>
+            name.startsWith('x-pages-') &&
+            name.split('~')[1] === member &&
+            entries.has(`${SW_ORIGIN}/about`),
+        ),
       );
     };
     expect(await kept({}, mine)).toEqual([true, true]);

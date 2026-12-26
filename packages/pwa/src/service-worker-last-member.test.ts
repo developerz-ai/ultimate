@@ -101,16 +101,15 @@ describe("personalPages: 'last-member', on a device two members share", () => {
   ] as const)(
     'an offline read that has found ana’s page as %s does not give it out',
     async (_when, meanwhile) => {
-      const { sw, answer } = await sharedDevice();
-      const hers = sw.caches.get('x-pages-build-1~ana');
-      if (hers === undefined) return expect.unreachable('ana’s page is not on the device');
-      const find = hers.matchAll.bind(hers);
+      const { sw, answer, pagesFor } = await sharedDevice();
+      const hers = pagesFor('ana');
+      const find = hers.match.bind(hers);
       let say: () => void = () => {};
       const asked = new Promise<void>((resolve) => {
         say = resolve;
       });
-      let found: readonly Response[] = [];
-      hers.matchAll = async (request, options) => {
+      let found: Response | undefined;
+      hers.match = async (request, options) => {
         found = await find(request, options);
         await asked;
         return found;
@@ -118,7 +117,7 @@ describe("personalPages: 'last-member', on a device two members share", () => {
       sw.goOffline();
       const shown = sw.respond('/feed', true).then((response) => response.text());
       await turns();
-      expect(await found[0]?.clone().text()).toBe('the feed of ana');
+      expect(await found?.clone().text()).toBe('the feed of ana');
       sw.goOnline();
       for (const next of meanwhile) {
         if (next === undefined) await sw.message({ type: 'clear-pages' });
@@ -182,12 +181,39 @@ describe("personalPages: 'last-member', on a device two members share", () => {
   });
 
   test('a partition the browser would not remove is not read either', async () => {
-    const { sw, answer, offline } = await sharedDevice();
+    const { sw, answer, offline, partitions } = await sharedDevice();
     sw.caches.delete = () => {
       throw new DOMException('the disk is full', 'UnknownError');
     };
     await answer('/about', () => pageOf('ben', 'about ben'));
-    expect(sw.caches.has('x-pages-build-1~ana')).toBe(true);
+    expect(partitions()).toContain('x-pages-build-1~ana');
     expect(await offline('/feed')).toBe('bytes for /offline');
+    // His own are kept all the same.
+    expect(await offline('/about')).toBe('about ben');
   });
+
+  // The cache of before is hers by its member, and still on the disk: it is not the one she has now.
+  test.each([
+    ['ben was here', 'ben'],
+    ['she signed out', undefined],
+  ] as const)(
+    'nor when ana is back after %s: she gets the pages of since, and no other',
+    async (_when, between) => {
+      const { sw, start, answer, offline, pagesFor } = await sharedDevice();
+      sw.caches.delete = () => {
+        throw new DOMException('the disk is full', 'UnknownError');
+      };
+      if (between !== undefined) await answer('/about', () => pageOf(between, 'about ben'));
+      else await expect(sw.message({ type: 'clear-pages' })).rejects.toThrow('the disk is full');
+      await answer('/news', () => pageOf('ana', 'the news of ana'));
+      expect([...pagesFor('ana').entries.keys()].join()).toContain('/feed');
+      const shown = async () => [await offline('/feed'), await offline('/news')];
+      expect(await shown()).toEqual(['bytes for /offline', 'the news of ana']);
+      start();
+      expect(await shown()).toEqual(['bytes for /offline', 'the news of ana']);
+      // And the worker started since keeps on with the cache she has.
+      await answer('/about', () => pageOf('ana', 'about ana'));
+      expect(await shown()).toEqual(['bytes for /offline', 'the news of ana']);
+    },
+  );
 });

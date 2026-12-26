@@ -79,6 +79,54 @@ describe("personalPages: 'last-member', an answer that is not kept tells whose t
   });
 });
 
+describe("personalPages: 'last-member', what a member's pages cost the device", () => {
+  /** How often the worker has asked for the name of every cache there is. */
+  const listings = ({ sw }: Device): (() => number) => {
+    let asked = 0;
+    const names = sw.caches.keys.bind(sw.caches);
+    sw.caches.keys = () => {
+      asked += 1;
+      return names();
+    };
+    return () => asked;
+  };
+
+  test('the caches are gone through once, when the member changes, and not for a page of theirs', async () => {
+    const device = await sharedDevice();
+    const asked = listings(device);
+    await device.answer('/pay', () => pageOf('ana', 'pay ana'));
+    await device.answer('/feed', () => pageOf('ana', 'the feed of ana, again'));
+    expect(asked()).toBe(0);
+    // Kept by the strategy and heard by the event: one answer, and one change.
+    await device.answer('/feed', () => pageOf('ben', 'the feed of ben'));
+    expect(asked()).toBe(1);
+    await device.answer('/news', () => pageOf('ben', 'the news of ben'));
+    expect(asked()).toBe(1);
+    expect(device.partitions()).toEqual(HIS);
+  });
+
+  test('what the browser would not remove is asked for again with the next answer, till it is gone', async () => {
+    const device = await sharedDevice();
+    const remove = device.sw.caches.delete.bind(device.sw.caches);
+    device.sw.caches.delete = () => {
+      throw new DOMException('the disk is full', 'UnknownError');
+    };
+    await device.answer('/feed', () => pageOf('ben', 'the feed of ben'));
+    device.sw.caches.delete = remove;
+    await device.answer('/pay', () => pageOf('ben', 'pay ben'));
+    expect(device.partitions()).toEqual(HIS);
+    expect(await device.offline('/feed')).toBe('the feed of ben');
+  });
+});
+
+// The scope of a page rendered for nobody is there, and empty.
+test('a page for a visitor who has not signed in ends the member’s pages, and is kept for nobody', async () => {
+  const { answer, offline, partitions } = await sharedDevice();
+  await answer('/feed', () => pageOf('', 'sign in to see your feed'));
+  expect(await offline('/feed')).toBe(OFFLINE);
+  expect(partitions()).toEqual([]);
+});
+
 // Nobody can hear what the browser fetches past the worker. The next page of a member tells.
 test('an address the worker leaves to the browser says nothing: her pages stay until the next page', async () => {
   const { sw, answer, offline } = await sharedDevice();

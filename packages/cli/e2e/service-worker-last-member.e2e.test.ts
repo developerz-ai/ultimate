@@ -138,7 +138,7 @@ const held = async (): Promise<unknown> =>
     const found = [];
     for (const name of await caches.keys()) {
       if (!name.includes('~')) continue;
-      const whose = name.slice(name.indexOf('~') + 1);
+      const whose = name.split('~')[1];
       const pages = await (await caches.open(name)).keys();
       for (const kept of pages) found.push(whose + ' ' + new URL(kept.url).pathname);
     }

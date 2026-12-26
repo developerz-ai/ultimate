@@ -79,7 +79,15 @@ export interface RecordedPages {
 }
 
 /** Every file that differs from its commit, staged or not, by its path from the app's root. */
-const UNCOMMITTED = ['git', 'diff', '--name-only', '--relative', '-z', 'HEAD'] as const;
+const EDITED = ['git', 'diff', '--name-only', '--relative', '-z', 'HEAD'] as const;
+/** Every file the commit has. A page deleted once and written again is in no diff, and has a log. */
+const HELD = ['git', 'ls-tree', '-r', '--name-only', '-z', 'HEAD'] as const;
+
+/** Without either list, a page that is no commit's would be given the date of one. */
+const unlisted = (argv: readonly string[]): Undated => ({
+  cause: `git ${argv[1]} failed, so which pages are as their commit has them is not known, and no page's date was recorded`,
+  fix: `${argv.map(quoteArg).join(' ')}   # says why; then the same build again`,
+});
 
 /** A `git log` that failed is no page without a commit, and a record short of it says it is one. */
 const unanswered = (files: readonly string[]): Undated => {
@@ -107,20 +115,17 @@ export async function writeLastmodRecord(root: string, git: Git): Promise<Record
   // In this order: the bytes, then which of them are no commit's, then the dates. A page edited or
   // committed in between has other bytes in the image, and so no date there; asked for earlier, an
   // older date could be recorded for the newer bytes.
-  const changed = await git(UNCOMMITTED);
-  if (changed === undefined) {
-    return {
-      cause:
-        "git diff failed, so which pages are edited since their commit is not known, and no page's date was recorded",
-      fix: `${UNCOMMITTED.join(' ')}   # says why; then the same build again`,
-    };
-  }
-  const edited = new Set(changed.split('\0'));
+  const [differs, has] = await Promise.all([git(EDITED), git(HELD)]);
+  if (differs === undefined) return unlisted(EDITED);
+  if (has === undefined) return unlisted(HELD);
+  const edited = new Set(differs.split('\0'));
+  const held = new Set(has.split('\0'));
+  const isCommitted = (file: string): boolean => held.has(file) && !edited.has(file);
   const files = [...revisions].sort(([a], [b]) => (a < b ? -1 : 1));
   const pages: { file: string; lastmod: string; revision: string }[] = [];
-  const undated = files.map(([file]) => file).filter((file) => edited.has(file));
+  const undated = files.map(([file]) => file).filter((file) => !isCommitted(file));
   const failed: string[] = [];
-  const committed = files.filter(([file]) => !edited.has(file));
+  const committed = files.filter(([file]) => isCommitted(file));
   for (let from = 0; from < committed.length; from += AT_ONCE) {
     await Promise.all(
       committed.slice(from, from + AT_ONCE).map(async ([file, revision]) => {

@@ -41,7 +41,7 @@ describe("personalPages: 'last-member', in a worker the browser has stopped and 
     removesNothing(device);
     await device.answer('/about', () => pageOf('ben', 'about ben'));
     device.start();
-    expect(device.sw.caches.has(HERS)).toBe(true);
+    expect(device.partitions()).toContain(HERS);
     expect(await device.offline('/feed')).toBe(OFFLINE);
   });
 
@@ -61,7 +61,7 @@ describe("personalPages: 'last-member', in a worker the browser has stopped and 
     removesNothing(device);
     await expect(device.sw.message({ type: 'clear-pages' })).rejects.toThrow('the disk is full');
     device.start();
-    expect(device.sw.caches.has(HERS)).toBe(true);
+    expect(device.partitions()).toContain(HERS);
     expect(await device.offline('/feed')).toBe(OFFLINE);
   });
 

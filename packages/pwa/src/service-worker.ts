@@ -274,12 +274,14 @@ async function warm(href){
 }
 // And what that page was loaded with, its stylesheet first of all: it arrived before the worker did
 // too, and a page answered offline without it has no style. Each by the asset rule it falls under,
-// one at a time; the browser's own cache usually has the bytes. Named by a tag that loads it: a link
-// (the preload of an island's chunk is one), a script, or the meta that says where a worker is. Not
-// an island's data-x-entry: that chunk is kept when it is asked for, and one that waits to be seen or
-// pressed may never be. Judged by its path, as the fetch handler judges it, however it is spelled.
-const NAMED=/<(?:link|script|meta)\\b[^>]*?\\s(?:href|src|content)=["']?([^"'\\s>]+)/gi;
+// one at a time; the browser's own cache usually has the bytes. NAMED is a guess at the tags that load
+// one: any link (the preload of an island's chunk is one), script or meta (one says where a worker
+// is), and the asset rule decides. Not an island's data-x-entry: that chunk is kept when it is asked
+// for, and one that waits to be seen or pressed may never be. Judged by its path, as the fetch
+// handler judges it, however it is spelled.
+const NAMED=/<(?:link|script|meta)\\b[^>]*?\\s(?:href|src|content)\\s*=\\s*["']?([^"'\\s>]+)/gi;
 async function keepNamed(html,page){
+  const listed=await caches.open(PRECACHE);const missing=new Set();
   for(const u of new Set([...html.matchAll(NAMED)].map((m)=>m[1]))){
     let url;try{url=new URL(u,page)}catch(e){continue}
     if(url.origin!==page.origin||NEVER_CACHE.some((p)=>url.pathname.startsWith(p)))continue;
@@ -287,14 +289,14 @@ async function keepNamed(html,page){
     if(!rule)continue;
     const req=new Request(url.href);const copies=[];
     if(PRECACHED_ASSETS.has(req.url)){
-      // The install's to keep, and asked for again where it could not.
-      if(!await(await caches.open(PRECACHE)).match(req,{ignoreVary:true}))
-        await fill(PRECACHE_MANIFEST.filter((e)=>new Request(e.url).url===req.url));
+      if(!await listed.match(req,{ignoreVary:true}))missing.add(req.url);
       continue
     }
     try{await STRATEGIES[rule.s](req,cacheName(rule.c),undefined,(p)=>copies.push(p))}catch(e){}
     await Promise.all(copies);
   }
+  // The install's to keep, and asked for again where it could not.
+  if(missing.size)await fill(PRECACHE_MANIFEST.filter((e)=>missing.has(new Request(e.url).url)));
 }`.trim();
 }
 

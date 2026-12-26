@@ -136,8 +136,8 @@ are both compile errors, `As of 2026-08`.
 | `stream` | `network-first` | the shell names this deploy's chunks; the cached copy is the offline answer |
 
 **Every render mode is network-first by default, `As of 22.3.2`.** A route that says `offline:
-'network-only'` and a personal one (below) are answered by the network alone, and a per-route
-`strategy` overrides the mode. The table is for documents; a content-hashed asset has a
+'network-only'` is answered by the network alone, and so is a personal one unless the app declares
+`personalPages: 'last-member'` (both below); a per-route `strategy` overrides the mode. The table is for documents; a content-hashed asset has a
 `cache-first` rule of its own, ahead of them (below). Until 22.3.2 `static` was
 `cache-first` and `isr`/`stream` `stale-while-revalidate`, so an online navigation got the HTML the old
 worker held, naming the old deploy's CSS and islands, until the visitor pressed Shift+F5.
@@ -190,9 +190,10 @@ what is missing, after the page has its answer:
 
 A precached page visited with a query it may read is kept with the visited pages, inside their 50.
 Before, each address was a copy of its own in the precache, which has no limit: a hundred click ids
-were a hundred copies, and a campaign link had no offline answer beside the page itself. Two kept
-answers can match one request, when one of them varies by less (`Vary`): offline shows the one
-answered last, `As of 2026-12-26`, whichever body ended last.
+were a hundred copies, and a campaign link had no offline answer beside the page itself. The copy is
+the one answered last, `As of 2026-12-26`, whichever body ended last and whatever its `Vary` names:
+after a change of language, the copy an address had in the other language is not kept (`/en/precios`
+is an address of its own).
 
 **A rule matches the pathname the browser sends**, `As of 2026-10-02`: a literal segment is
 percent-encoded the way `url.pathname` spells it (`/precios-españa`, `/a b` were never handled), and a
@@ -245,8 +246,9 @@ What the first answer for another member does to the pages of the one before, `A
 |---|---|
 | Which answer | any the worker hears: also a page it never stores (`offline: 'network-only'`), a `404` or a `500`, and one that breaks off on its way |
 | Offline | none of them is shown from then on |
-| On the disk | the worker deletes them. A deletion the browser refuses leaves the bytes there, read by no page |
-| What the worker does not hear | a `POST`, an `api/` address, a hard reload, and a path under `neverCache`, unless the browser preloaded that navigation. The pages before stay until the next page, so sign-out is what ends them for certain |
+| On the disk | the worker deletes them. A deletion the browser refuses leaves the bytes there, read by no page, and is tried again with the member's next answer |
+| The member before comes back | with a cache of their own that is new: a page of before is not shown, also where the browser refused to delete it |
+| What the worker does not hear | a `POST`, a hard reload, and what a script fetches from `api/` or a path under `neverCache`. A navigation there is heard when the browser preloaded it. The pages before stay until the next page, so sign-out is what ends them for certain |
 
 | Message | Sent by | Worker does |
 |---|---|---|

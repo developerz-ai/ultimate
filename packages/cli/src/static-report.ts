@@ -258,9 +258,8 @@ export function parseStaticReport(value: unknown): StaticReport | undefined {
   ) {
     return undefined;
   }
-  if (precached !== undefined && !(typeof precached === 'number' && Number.isInteger(precached))) {
-    return undefined;
-  }
+  const counted = typeof precached === 'number' && Number.isSafeInteger(precached);
+  if (precached !== undefined && !(counted && precached >= 0)) return undefined;
   return {
     target,
     out,

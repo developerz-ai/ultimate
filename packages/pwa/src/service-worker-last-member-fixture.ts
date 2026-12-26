@@ -6,6 +6,7 @@
 import { expect } from 'bun:test';
 import type { ServiceWorkerConfig } from './service-worker';
 import { generateServiceWorker } from './service-worker';
+import type { StubCache } from './service-worker-harness-fixture';
 import { config, swHarness } from './service-worker-harness-fixture';
 import type { PwaRoute } from './strategies';
 
@@ -92,8 +93,18 @@ export async function sharedDevice() {
     sw.goOnline();
     return text;
   };
-  const partitions = (): string[] => [...sw.caches.keys()].filter((name) => name.includes('~'));
+  /** The members the device holds a cache of pages for: `x-pages-build-1~ana`, for each cache. */
+  const partitions = (): string[] =>
+    [...sw.caches.keys()].flatMap((name) => {
+      const [pages, member] = name.split('~');
+      return member === undefined ? [] : [`${pages}~${member}`];
+    });
+  /** The first cache of a member's pages. */
+  const pagesFor = (member: string): StubCache => {
+    const held = [...sw.caches].find(([name]) => name.split('~')[1] === member)?.[1];
+    return held ?? expect.unreachable(`the device holds no page for ${member}`);
+  };
   await answer('/feed', () => pageOf('ana', 'the feed of ana'));
   expect(await offline('/feed')).toBe('the feed of ana');
-  return { sw, start, answer, askLate, offline, partitions };
+  return { sw, start, answer, askLate, offline, partitions, pagesFor };
 }

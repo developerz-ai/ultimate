@@ -44,8 +44,9 @@ export interface DevHookOptions {
   readonly devNotices?: ServerHooks['devNotices'];
   /**
    * The end of the overlay's `<head>`: the script `x dev` refreshes a tab with. Passed likewise. The
-   * app's own error page ends with it too, or a tab whose page a save took away would stay on that
-   * file once the page is back; anybody may be answered that one, so it is told who asks.
+   * app's own error page has it too, or a tab whose page a save took away would stay on that file
+   * once the page is back. Anybody may be answered that one, so it is told who asks; the overlay is
+   * this machine's alone.
    */
   readonly devHead?: (ctx?: RequestContext) => string;
   /**
@@ -60,7 +61,11 @@ function errorPageOf({ errorPage, devHead }: DevHookOptions): ServerHooks['error
   if (errorPage === undefined || devHead === undefined) return errorPage;
   return async (status, ctx) => {
     const own = await errorPage(status, ctx);
-    return own === undefined ? own : own + devHead(ctx);
+    if (own === undefined) return own;
+    // In its head, as in any page: at the end, a comment the file never closes would hold it too.
+    const head = own.search(/<\/head\s*>/i);
+    const at = head < 0 ? own.length : head;
+    return own.slice(0, at) + devHead(ctx) + own.slice(at);
   };
 }
 
