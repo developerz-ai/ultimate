@@ -90,7 +90,7 @@ missing row to `null`. A surface that has no row passes `{ input, actor, ctx }` 
 | `canActor(p, predicate)` | `can(p, pred)` whose predicate reads only `{ actor, ctx }`, so it is decided **before the input parse** |
 | `allow()` / `deny(reason)` | terminal; `allow()` is how "public" is said out loud |
 | `and(...)` | first denial wins, its reason is the reason; **no clauses is `X_POLICY_CLAUSE_EMPTY`** |
-| `or(...)` | first allowance wins; otherwise the last denial — except one carrying `X_UNAUTHENTICATED`, or one from a predicate that gave no answer, which outranks a later one. **No clauses is `X_POLICY_CLAUSE_EMPTY`** |
+| `or(...)` | first allowance wins; otherwise the last denial — except one carrying `X_UNAUTHENTICATED`, or one from a predicate that gave no answer, which outranks a later one. A clause that throws does not stop the next (`As of 2026-12`): an error is raised only when no clause allows, the first that is not about the row (`isAboutRow`), else the first. **No clauses is `X_POLICY_CLAUSE_EMPTY`** |
 | `not(p)` | inverts — except `X_UNAUTHENTICATED` and a predicate that gave no answer (a Promise, `undefined`, `1`), which propagate unchanged |
 
 `not()` never turns "there is no actor" into an allow. `can()` denies a null actor with
@@ -231,8 +231,14 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or `undefined` 
   matcher patches a flat shape) and a `via` over `from()` given a list of rows.
 - **A `via` cannot cross tenants.** Its subselect is planned through the target's own tenant guard;
   an untenanted target behind a tenanted source must declare `shared:` or `global:` (`X_TENANCY_UNSCOPED`).
-- **A scope belongs to the clause it is declared on.** `and`/`or`/`not` over a scoped policy carry
-  none: the conjunction of children's scopes is not the scope of `or`. Scope the outermost policy.
+- **`scopedFix(rule)`** is the edit a warning prints for a rule whose scope is missing: `[]` for whoever a
+  clause of the rule admits to every row, by its permission. A clause with a scope of its own is not read:
+  whom that narrows cannot be told from outside, so the line leaves `<permission>` for you to name.
+- **`isAboutRow(error)`** says whether an error a rule threw is about the row it was asked about (a closed
+  list). A read leaves out a row for such a one alone, and fails for any other.
+- **`and()` keeps its clauses' scopes**, joined (`As of 2026-12`): all must hold. `or()` and `not()`
+  carry none, a clause's scope not being the scope of the whole: a read under one logs
+  `policy.scope_discarded`, once per such clause, naming the read. Scope the outermost policy.
 - **Not tenancy.** Tenant isolation is the entity layer's (`where({ orgId })`, the tenancy guard);
   a scope narrows what one actor sees inside it and never replaces it.
 - A scope that disagrees with its rule on the exercise seed is to be a finding
@@ -346,6 +352,10 @@ export const allowed = evaluateEach(ownPost, { input: {}, actor, rows }, { surfa
   .map((evaluation, index) => (evaluation.allowed ? rows[index] : undefined))
   .filter((row) => row !== undefined);
 ```
+
+`evaluate(policy, { …, onRowRead })` calls `onRowRead` when the rule reads `row`. A rule is pure, so
+one that decided without reading it decides the same about every row; that is how `@ultimat3/query`
+knows whether a live read owes its rule the rows.
 
 `evaluate()` once per row, in row order: one `PolicyEvaluation` and one `policy.decision` event
 each — never one verdict standing for the batch. A predicate that throws propagates, so a caller

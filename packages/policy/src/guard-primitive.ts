@@ -61,6 +61,8 @@ export interface InputStageSubject<I = unknown, R = unknown> extends SubjectBase
   readonly input: I;
   /** Omitted when nothing was loaded; `evaluate()` hands the predicate `null`. */
   readonly row?: R | undefined;
+  /** Called when the rule reads `row` — see `EvaluateArgs.onRowRead`. */
+  readonly onRowRead?: (() => void) | undefined;
 }
 
 export type GuardSubject<I = unknown, R = unknown> = ActorStageSubject | InputStageSubject<I, R>;
@@ -96,6 +98,7 @@ export function guardPrimitive<K extends GuardedPrimitive, I, R>(
           actor: subject.actor,
           ...(subject.row === undefined ? {} : { row: subject.row }),
           ...(subject.ctx === undefined ? {} : { ctx: subject.ctx }),
+          ...(subject.onRowRead === undefined ? {} : { onRowRead: subject.onRowRead }),
         });
   if (denial === undefined) return undefined;
   return {

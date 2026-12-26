@@ -381,5 +381,6 @@
  * raised 1930 → 1931, measured 1931 (2026-12-25, #1919): the one on `MIGRATE_CEILING`.
  * raised 1931 → 1933, measured 1933 (2026-12-25, #1938): the two on `MIGRATE_CEILING`.
  * raised 1933 → 1934, measured 1934 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
+ * raised 1934 → 1942, measured 1942 (2026-12-26, sweep round 4): the eight on `SERVING_ROLE_CEILING`.
  */
-export const WEB_ROLE_CEILING = 1934;
+export const WEB_ROLE_CEILING = 1942;

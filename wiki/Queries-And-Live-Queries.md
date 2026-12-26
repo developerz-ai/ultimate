@@ -37,7 +37,7 @@ export const liveFeed = query({
 | Field | Required | Rule |
 |---|---|---|
 | `input` | yes | Standard Schema; `t` re-exported from `@ultimat3/query`, so a query file imports one package. The shipped provider is `@ultimat3/schema`'s dependency-free builtin — ArkType, Zod and Valibot are optional swaps behind `configureSchemaProvider`, and no adapter ships. Parsed before `policy`, before `sql`. Becomes the GET query string, the client hook argument, and the MCP tool's JSON Schema |
-| `policy` | yes | `can('<perm>')`, optionally with a predicate over `{ input, actor }`. Evaluated at HTTP call, client hook, subscribe, **and per delivered row** |
+| `policy` | yes | `can('<perm>')`, optionally with a predicate over `{ input, actor, row }`. Evaluated at HTTP call, client hook, subscribe, **and per row** on every surface of a `live: true` query ([below](#row-level-policy-filtering)) |
 | `live` | no — default `false` | registers the query with the incremental matcher. Requires a deterministic, bounded `sql` |
 | `single` | no — default `false` | `true` declares a read of ONE object (a detail page's row by id or slug). Only the wire changes: the HTTP GET answers the first row `sql` returns as the body, **404 `X_NOT_FOUND`** when there is none (a list read answers `200 []`), refuses `_first`/`_after` (400), and `openapi.json` documents one object, a `404` and no page controls. The typed client answers `Promise<TRow>` and has no `.page`. The MCP tool answers as the route does — the row, or `X_NOT_FOUND` — over `tools/call` alike (`As of 2026-10`). Every in-process caller — `read(input)`, `.as()`, `.page()`, `.live()` — keeps `readonly TRow[]`. Anything but a boolean is `X_QUERY_SINGLE_INVALID`. `As of 2026-09-29` |
 | `sql` | yes, on a rows read — never beside `download` | `(input) => SqlSource`. `from()` (`@ultimat3/query`) wraps an already-resolved `@ultimat3/entity` repo call and restates `where`/`orderBy`/`limit` for the matcher to read back; `select`/`preload` happen inside that repo call, before `from()` ever sees a row. No ORM in the graph. SQL-transparent: `toSQL()` prints the statement verbatim so an agent can read it and self-correct |
@@ -119,7 +119,7 @@ Mounted for every registered query by `x dev` and by a container, from one compo
 | Fact | Rule |
 |---|---|
 | Method + path | `GET /_x/query/<kebab-export-name>`, the URL `.client()` derives with no server import — or the read's `http.path` pin, in its place |
-| Input | the search string, coerced at the boundary (`t.number` from `"12"`) then validated by the query's own schema. Repeated keys are an array, and keys are sorted so one input is one URL. The typed client sends a `Date` as its ISO instant, and names a member that is `null` or `[]` under a reserved key: `{ assignee: null, state: 'open', teams: [] }` is `?_null=assignee&state=open&_empty=teams` (`As of 2026-12`; until then both were dropped, so an empty filter answered every row). A member nobody sent is absent, and the schema decides; a **required** array alone reads as `[]`. `_null`, `_empty`, `_first`, `_after` and `_token` are no input member's name: `X_QUERY_INPUT_UNENCODABLE` at `query()` |
+| Input | the search string, coerced at the boundary (`t.number` from `"12"`) then validated by the query's own schema. Repeated keys are an array, and keys are sorted so one input is one URL. The typed client sends a `Date` as its ISO instant, and names a member that is `null` or `[]` under a reserved key: `{ assignee: null, state: 'open', teams: [] }` is `?_null=assignee&state=open&_empty=teams` (`As of 2026-12`; until then both were dropped, so an empty filter answered every row). A `null` or `undefined` inside a list has no spelling: the typed client and `query.url()` reject the call with `X_QUERY_INPUT_UNENCODABLE`, naming the member (`As of 2026-12`; it arrived as that word). Send it as a member of its own, `{ unowned: true, owners: ['ana'] }`. A call on the server reads the list as it is. A member nobody sent is absent, and the schema decides; a **required** array alone reads as `[]`. `_null`, `_empty`, `_first`, `_after` and `_token` are no input member's name: `X_QUERY_INPUT_UNENCODABLE` at `query()` |
 | Bad input | **400** `X_INPUT_INVALID`, with `x queries show <name> --json` as the fix — the same code and line every other surface of that read answers |
 | Authz | evaluated once, inside the read, from the parsed input. `auth: 'public'` only for `allow()` — anything else is `required`, and an anonymous caller is 401 before the policy is reached |
 | Caching | `no-store`. The URL names no actor while the rows are scoped to one, so a shared cache is something a CDN in front of the app configures knowingly. The read's own `cache:` tags ride along for a purge. `etag: true` is the declared exception: `private, no-cache` and a 304 for a held validator. The browser's own cache revalidates, so `useQuery` needs no code |
@@ -344,6 +344,7 @@ Policy is not a subscribe-time gate that then trusts the stream.
 |---|---|
 | Subscribe | `policy` evaluated against `{ input, actor }`. Denied → `X_FORBIDDEN`, no subscription created |
 | Initial snapshot | every row filtered through the same policy |
+| The same query over HTTP, MCP, on the server or by `.page()` | every row filtered through the same policy, `As of 2026-12`. The rows are the same ones unless the policy is `scoped()` and the window full: a page then goes on to rows past the live window's `.limit()` |
 | Each incremental patch | re-checked per row. A row that fails is **dropped, never sent** |
 | Actor change (role revoked, org left) | the subscription re-evaluates; rows that no longer pass are delivered as `delete` ops |
 | Actor moves to another org | the subscription is re-seated on that org's own window and sent its snapshot: a window is one tenant's, and two orgs never share one |
@@ -352,6 +353,17 @@ Policy is not a subscribe-time gate that then trusts the stream.
 
 One authz system. A live query cannot become a second door into your data — that is the failure mode that killed the `allow`/`deny` generation of frameworks ([The eight primitives](The-Eight-Primitives)).
 
+
+**What a page of a live query is.** Cut from the whole read (its `.limit()` rows) after the rule was
+asked, so a page is full while admitted rows are left, `nextCursor` names a row that was served, and
+the last page says `hasMore: false`. It costs one whole read per page, and the rule is asked about the
+rows of the page. A rule that decides without
+reading `row` is asked once and costs nothing per row or per page, and its read keeps the
+`cache.scope` it declares; one that reads it is cached per actor.
+
+**A query that is not live asks no rule per row.** Narrow it in `sql`, or wrap the rule in `scoped()`.
+A rule that reads `row` there is logged once per query as `query.policy.row_unasked`
+([which reads ask a rule about each row](Policies-And-Authz#where-a-policy-is-evaluated)).
 
 ## A scoped policy narrows the read
 
@@ -368,9 +380,7 @@ visible ones gets a short page.
 | a `sql` that returns a hand-written `SqlSource`, not `from()` | `X_QUERY_SCOPE_UNCOMPOSABLE` (500) on the call — never served unscoped |
 | a build with `sourceFor(…, { unenforced })`, and the shared live window a sync node reads per org | no scope: there is no admitted actor to scope by. Each subscriber's rows are still filtered by the rule, as above |
 
-Conditions are a conjunction only — no `or` group, by decision (`packages/policy/src/scope.ts`): the
-builder's filters, the live matcher's shape, `RowWindow.filters` and the entity chain are all
-conjunctive. A rule whose visibility is a disjunction stays unscoped and keeps the per-row filter.
+The top level is a conjunction, and `and()` over scoped clauses joins their scopes into one.
 
 ## NULL
 

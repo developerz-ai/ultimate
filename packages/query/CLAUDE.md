@@ -15,19 +15,19 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 | `query.ts` | the primitive: `query()`, `describeQuery`, `queryHash`; the front door for the read path |
 | `read.ts` | **the one read path** (`runQuery`, `sourceFor`) + the private declaration store `sql` lives in |
 | `parsed-input.ts` | `parsedQueryInput`: the parse alone, the input every `(query, input)` key hashes |
-| `rows-override.ts`, `adapter.ts` | `@ultimat3/query/adapter`'s `overrideRows(query, rows \| fn \| undefined)`: canned rows where `sql()` is, answered in `buildSource` AFTER the parse and the policy, never cached (`rows-override.test.ts`). Never on the barrel — `@ultimat3/testing`'s `stub()` is its one caller |
-| `contract-test.ts` | `.contract()`, the generated suite. The three `X_CONTRACT_*` codes and `X_CONTRACT_DRIFT` are borrowed (`QUERY_BORROWED_ERROR_CODES`) |
-| `exercise.ts` | the exercise twin. "Reached" means `sql()` built a source, read off the refusal (`beforeSql`), because `read.ts` keeps no counter. No transaction: a read writes nothing |
-| `exercise-declarations.ts` | action's twin: `.contract({ exercise })` takes the app's `defineExercise()` value and reads the entry by the query's name (`apps/web/exercise.ts`, the one home) |
+| `rows-override.ts`, `adapter.ts` | `@ultimat3/query/adapter`'s `overrideRows(query, rows \| fn \| undefined)`: canned rows where `sql()` is, AFTER the parse and the policy, never cached, no rule per row. Never on the barrel: `@ultimat3/testing`'s `stub()` is its one caller |
+| `contract-test.ts` | `.contract()`, the generated suite; its `X_CONTRACT_*` codes are borrowed (`QUERY_BORROWED_ERROR_CODES`) |
+| `exercise.ts` | the exercise twin. "Reached" is `sql()` built a source, read off the refusal (`beforeSql`). No transaction |
+| `exercise-declarations.ts` | action's twin: `.contract({ exercise })` reads the app's `defineExercise()` entry by the query's name |
 | `declared-errors.ts` | `judgedSql` / `judgedRead`, around `sql` and the source's `execute` in `read.ts`. `errors:` is checked where it is lifted (`facade.ts`), not in `query.ts` |
 | `declared-errors-contract.ts`, `openapi-errors.ts` | `.contract()`'s source scan; core's builder bound to http's status |
 | `http-pin.ts` | a read's pinned `http.path`, its check at `query()`, `servedQueryPath`, `queryHttpPinOf` |
-| `http-pin-error.ts` | `X_QUERY_HTTP_PATH_INVALID`, a leaf over `@ultimat3/core/page` so the browser client can raise it without `errors.ts`'s titles table |
-| `facade.ts` | the fluent surface — binds each projection to the query, re-implements none |
+| `http-pin-error.ts`, `input-null-error.ts` | what the browser client raises, without `errors.ts`'s titles |
+| `facade.ts` | the fluent surface: binds each projection, re-implements none |
 | `http.ts` | route projection (`GET /_x/query/<kebab>`, `enforcedBy: 'handler'`) |
 | `client.ts` | typed read client (browser-safe); dispatches through `@ultimat3/core`'s `clientTransport`, never `fetch` |
-| `client-scale-pins.ts` | compile-time pin: `queryClient` over 100 reads in 50 modules (list, `.page`, `single`) |
-| `record-answer.ts` | a read's HTTP answer: bare rows, or the record envelope when `rows:` is an entity's branded row schema |
+| `client-scale-pins.ts` | compile-time pin: `queryClient` over 100 reads in 50 modules |
+| `record-answer.ts` | a read's HTTP answer: bare rows, or the record envelope for an entity's branded `rows:` |
 | — | flight control is **`@ultimat3/core`**'s `client-flight.ts` + `client-wire.ts`, re-exported. No local copy |
 | `registry.ts` | export-name registration, `describeQueries()`, the `registerPrimitiveRegistrar('query', …)` announcement |
 | `live.ts` | `LiveQuery` descriptor + cursor arithmetic + `spendQueryLimit` (a live subscribe's spend) |
@@ -41,12 +41,16 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 | `input-shape.ts` | what a read's `input:` may be, given that its route is a query STRING |
 | `sql.ts` | `explainQuery()` / `describeSql()` |
 | `validate.ts`, `validate-unknown-keys.ts` | the input parse: `X_INPUT_INVALID`, `issues` + `issuesTruncated` on `meta`; an undeclared key is an issue (#1281) |
-| `cache.ts` · `cache-fill.ts` | the read path: the request memo · the fill through tiers |
-| `search.ts` | `search()` — the query FACTORY over an entity's `.searchable()` columns |
+| `cache.ts` · `cache-fill.ts` · `cache-lease.ts` | the read path: the request memo · the fill through tiers · its TTLs |
+| `search.ts` | `search()`, a query FACTORY over `.searchable()` columns |
 | `source.ts` | `SqlSource` contract + `from()` in-memory reference |
 | `shape.ts` | shared read vocabulary (filters, ordering, seek keys) |
 | `column-kinds.ts` | `kindsOf(relation)`: a column's DECLARED kind, from `QueryShape.entity` |
-| `policy-gate.ts` | **the only** file that touches `@ultimat3/policy` |
+| `policy-gate.ts` | **the only** file that asks `@ultimat3/policy` for a decision |
+| `scope-compose.ts`, `scope-tree.ts` | a scope in the source, the rule per row (`RuleChecked`); a live window's (`inLiveScope`) |
+| `policy-warnings.ts` | a policy a read could not apply |
+| `row-tally.ts` | a row rule that throws: the row is out, or the read fails |
+| `seen-commits.ts` | which commits a read holds |
 | `audit-gate.ts` | `audit: true` — **the only** file that calls an `AuditSink` (core's): one record per call, an audited source per `execute()` |
 | `audit-errors.ts` | `X_QUERY_AUDIT_SINK_MISSING` / `X_QUERY_AUDIT_SINK_FAILED` (titles in `errors.ts`) |
 | `download.ts` | `query({ download })`: the build, the in-process file, the mint, the serve — through `admittedCall` |
@@ -59,8 +63,11 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 ## Invariants — the read path
 
 - Every surface goes through `sourceFor`: the policy's actor half (`guardQueryBeforeInput`), parse input,
-  evaluate policy, build the source. A second
-  read path is the one unforgivable change here.
+  evaluate policy, build the source. A second read path is the one unforgivable change here.
+- **A `live: true` read asks its rule per row on EVERY surface**, as the socket does, when the rule READ
+  `row` on admission (`guardQueryReadsRow`); then its key is the actor's and a page is cut from the whole
+  read (`windowOfWhole`), so a cursor is about served rows alone. Neither live nor scoped: a warning,
+  rows unchanged until a major. A throw drops ITS row alone. `row-rule.test.ts`.
 - **An explicit `ctx` is INSTALLED, never merely passed** — the ambient context (which
   `@ultimat3/entity`'s tenant guard reads) must be the identity `guardQuery()` decided about.
   `read-context.test.ts` asserts ambient, `options.actor` and `options.ctx` are one caller.
@@ -70,17 +77,14 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
   `src/index.ts` — that omission is the enforcement. A query has no `.def`; outside the package read
   `.input`/`.policy`/`.cache`/`.mcp`/`.isLive` or `describe()`. A projection is reached through the
   query (`liveFeed.live()`); new methods are bound in `facade.ts`. **No MCP tool is projected
-  here** (O-tool, 25.0.0): `@ultimat3/mcp`'s `toolFrom` is the one projection, reading through
-  `sourceFor(…, { surface: 'mcp' })`. `.tool()`/`toQueryTool` coming back is red in `index.test.ts`,
-  `dsl.test.ts` and `type-pins.ts`.
+  here**: `@ultimat3/mcp`'s `toolFrom` is the one projection, through
+  `sourceFor(…, { surface: 'mcp' })` (`index.test.ts`, `dsl.test.ts`, `type-pins.ts`).
 - `src/index.ts` re-exports `t` from `@ultimat3/schema` **verbatim** (`index.test.ts` asserts identity).
 - **`LiveQuery` describes the read *and* runs it** (`execute()`, never memoised).
   `@ultimat3/realtime`'s shared window reads through it.
-- `isLive` is the declared boolean, `live()` the subscription. `QueryDescriptor.live` keeps its name
-  (`manifest` and `admin` read it).
-- `mcp` is opt-in; `openapi.ts` asks core's `isMcpExposed` directly — the `isExposed` wrapper is gone.
-- **A read has ONE tool name, the export name verbatim.** `toToolName` is deleted.
-  `index.test.ts` asserts the barrel exports nothing matching `/tool_?name/i`.
+- `isLive` is the declared boolean, `live()` the subscription.
+- `mcp` is opt-in: `openapi.ts` asks core's `isMcpExposed`.
+- **A read has ONE tool name, the export name verbatim** (`index.test.ts`: no `/tool_?name/i` export).
 - **`queryClient` is the map-wide read client (mirror of `rpc`)**; both spellings run
   `queryClientMethodFor`. **`toQueryRoute` and `client()` derive the same URL from core's `queryPath`, or from the read's pin, which both read from the declaration.**
 - **`QueryClient` typechecks at any app size, and a `.test.ts` cannot say so** (`tsconfig.json`
@@ -170,8 +174,8 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
   `DEFAULT_CLIENT_RETRY`, `isTransientFailure`, `isSuperseded` — `X_HELPER_COPY` refuses a value
   re-export; only the types `ClientFlight`/`ClientRetry` the options name). Fix the pipeline in `packages/core/src/client-flight.ts`. No new error
   code, curve, fence or retry loop here; `bun run flight-copies` says so.
-- **`isTransientFailure` INVERTS `retryDecision`'s unclassified default** — a caller's own
-  `AbortError` is terminal. Must survive.
+- **`isTransientFailure` INVERTS `retryDecision`'s unclassified default**: a caller's own
+  `AbortError` is terminal.
 - **`ClientFlight` is a TYPE inside `client.ts`, never a value.**
 - **Every read dispatches through core's `clientTransport`; `client.ts` calls no `fetch`.** The
   transport owns `Accept`, trace/budget headers, the principal fence, the error decode and the record
@@ -180,8 +184,7 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 - **`@ultimat3/query/client` is the read client without the barrel** — `client.ts`
   imports core from `@ultimat3/core/page`, the page keys live in the leaf `page-keys.ts`, and
   `client.ts` never imports `page-controls.ts` or `stable.ts`. `client-bundle.test.ts` fails on any
-  titles table in the graph or past 14.5 kB; `client-subpath.test.ts` pins the specifier. `./client`:
-  14,494 B minified (`As of 2026-11-05`; history: `docs/history/query.md`).
+  titles table in the graph or past its ceiling; `client-subpath.test.ts` pins the specifier.
 - **The record envelope is derived from `rows:`** — `answersRecords(rows)` (`hasEntityRows`,
   `@ultimat3/entity`), decided once at projection for `http.ts` and `openapi.ts`, sent on every
   answer. No `rows:` is byte-identical on the wire.
@@ -205,7 +208,7 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
   (`X_QUERY_SUBSCRIBES_INVALID`).
 - **A read's `input:` must survive a query STRING** (`input-shape.ts`, `X_QUERY_INPUT_UNENCODABLE`):
   refused are structural members (`object`, `record`, `money`, or an array/union of one), a REQUIRED
-  nullable member, and a non-object top level. An un-introspectable schema is left alone.
+  nullable member, a non-object top level; a `null` IN a list, when sent. No introspection: left alone.
 
 ## Invariants — ordering, cursors, the matcher
 
@@ -262,17 +265,16 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 ## Invariants — caching
 
 - **The request memo holds the read, not the rows**: `readOnce` publishes the in-flight promise
-  before its first await; a rejection is evicted. `requestMemo(ctx)` is `memoFlights(ctx,
-  'query')` (`@ultimat3/cache`): one store, 8 MiB per ctx. Never a second `WeakMap` here.
+  before its first await; a rejection is evicted. `requestMemo(ctx)` is `@ultimat3/cache`'s
+  `memoFlights`: one store, 8 MiB per ctx, never a second here.
 - **Every read is memoized; only a `cache:` read goes through the tier** (`readThrough`). One key
   function, `cacheKeyFor`, over the PARSED input `admitAndBuild` returns — never `raw`, or a
   stripped `?junk=N` is an entry and a read per N (`read-cache-key.test.ts`). Outside, a key
   hashes `parsedQueryInput(query, raw)`.
-- **A cache key carries the read's AUTHORITY**: `readAuthority(actor, scope)` is its one producer and
-  `cacheKeyFor`'s fourth argument is required. `scope` defaults to `'actor'`; `'tenant'` with no
-  `orgId` (`orgless()`) narrows to the actor. The authority is JSON.
-  **`'actor'` carries the grant set** (sorted roles, scopes, permissions, `onBehalfOf`): one id is
-  not one grant set (`cache-authority.test.ts`).
+- **A cache key carries the read's AUTHORITY** (`readAuthority`; `cacheKeyFor`'s fourth argument is
+  required). `scope` defaults to `'actor'`; `'tenant'` with no `orgId` narrows to the actor.
+  **`'actor'` is core's `actorAuthority`**: grant set and facts. `undefined` (`sharedAuthority`) skips
+  the tier; the memo is keyed by the actor object (`ownAuthority`). `cache-facts.test.ts`.
 - **`cache.ttlMs` is judged at `query()`** (`X_QUERY_CACHE_TTL_INVALID`). A `cache:` read always
   expires: `def.cache.ttlMs ?? DEFAULT_READ_CACHE_TTL_MS` (60 s); an unset TTL is OMITTED so the tier
   defaults.
@@ -283,8 +285,8 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 - **In a transaction: no tier, the memo keyed by `transactionRevision()` (memory's: none); over, one READ in moves it on** (`eraOf`).
 - **A tagged fill reads the primary** (`withPrimaryReads`), an untagged one the replica; neither takes a row from before a bust (`quietSince`), nor, nested, a near tier's.
 - **The memo holds an execution, never a decision**: `buildSource` (parse, guard, `sql()`) runs first,
-  on every call. The memo above it would be an authz bypass.
-- **`fresh: true` skips the memo on the way in, publishes on the way out.**
+  on every call.
+- **`fresh: true` skips the memo going in, publishes going out.**
 
 ## Commands
 

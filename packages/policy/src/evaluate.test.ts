@@ -2,12 +2,12 @@
 // policy-args.test.ts exercise it end to end through `can()`/combinators. This file covers
 // the pure helpers `codeOf()`/`reasonOf()` directly, since nothing else asserts on them in
 // isolation from a full evaluation.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { PolicyDecisionEvent } from '@ultimat3/core';
 import { resetInstrumentation, subscribe, userActor } from '@ultimat3/core';
 import { codeOf, evaluate, reasonOf, resetPolicyTracing } from './evaluate';
 import { clearPermissions, definePermissions } from './permissions';
-import { ALLOWED, can, denied, or } from './policy';
+import { ALLOWED, can, denied, or, type PolicyArgs } from './policy';
 import { clearRoles, defineRoles } from './roles';
 import { testActor } from './test-kit';
 
@@ -137,6 +137,42 @@ describe('the trace is opt-in in production', () => {
       actor: testActor('editor', { roles: ['editor'] }).actor,
     });
     expect(evaluation.trace).toHaveLength(1);
+  });
+});
+
+describe('a rule watched for whether it reads the row', () => {
+  beforeEach(() => void definePermissions(['post:publish'] as const));
+  afterEach(clearPermissions);
+  const asked = (rule: (args: PolicyArgs<object, { id: string }>) => boolean) => {
+    let reads = 0;
+    const actor = userActor({ id: 'u1', permissions: ['post:publish'] });
+    const args = { input: {}, actor, row: { id: 'r1' } };
+    const policy = can<object, { id: string }>('post:publish', rule);
+    const plain = evaluate(policy, args).allowed;
+    const onRowRead = (): void => {
+      reads += 1;
+    };
+    const watched = evaluate(policy, { ...args, onRowRead }).allowed;
+    return { plain, watched, read: reads > 0 };
+  };
+
+  test('is told of it, and answers as it does unwatched, however it looks', () => {
+    const looks: ((args: PolicyArgs<object, { id: string }>) => boolean)[] = [
+      ({ row }) => row?.id === 'r1',
+      (args) => Object.getOwnPropertyDescriptor(args, 'row')?.value?.id === 'r1',
+      ({ input: _input, ...rest }) => rest.row?.id === 'r1',
+      (args) => Object.values(args).some((one) => Object.hasOwn(Object(one), 'id')),
+      ({ actor: _actor, ...args }) => structuredClone(args).row?.id === 'r1',
+      (args) => structuredClone(args).row?.id === 'r1',
+    ];
+    for (const look of looks) {
+      expect(asked(look)).toEqual({ plain: true, watched: true, read: true });
+    }
+  });
+
+  test('is told of nothing where it reads the rest', () => {
+    const rest = asked(({ input, actor }) => actor?.id === 'u1' && Object.keys(input).length === 0);
+    expect(rest).toEqual({ plain: true, watched: true, read: false });
   });
 });
 

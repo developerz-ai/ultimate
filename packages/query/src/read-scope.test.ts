@@ -6,7 +6,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { isolateTiers, lruTier, registerTier, resetTiers } from '@ultimat3/cache';
 import { configureCursorSigning, ctxOf, resetCursorSigning, userActor } from '@ultimat3/core';
 import type { Actor as PolicyActor, ScopeCondition } from '@ultimat3/policy';
-import { can, scoped } from '@ultimat3/policy';
+import { and, can, scoped } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { paginate } from './pagination';
 import { query } from './query';
@@ -115,6 +115,16 @@ describe('a scoped policy composed into the read', () => {
     ]);
   });
 
+  test('and() over a scoped clause narrows the read by that clause’s scope', async () => {
+    const seen: RowWindow[] = [];
+    const both = and(can<unknown, Row>('post:read'), byOrg);
+    const rows = await runQuery(feed(both, pushedDown(seen)), {}, { ctx: ctxFor('org-a') });
+
+    expect(rows.length).toBe(19);
+    expect(rows.every((row) => (row as Row).orgId === 'org-a')).toBe(true);
+    expect(seen[0]?.filters).toHaveLength(2);
+  });
+
   test('the rule still runs on every returned row', async () => {
     // A scope WIDER than its rule — every row of the org, hidden or not: the rule drops `r025`.
     const orgOnly = scoped(rule, (actor): readonly ScopeCondition<Row>[] => [
@@ -159,18 +169,32 @@ describe('a scoped policy composed into the read', () => {
     expect(source.toSQL().sql).toBe('select * from "scoped_rows" order by "rank" asc nulls last');
   });
 
+  /** A source an app wrote itself: it takes no predicate. */
+  const opaque: SqlSource<Row> = {
+    toSQL: () => ({ sql: 'select 1', params: [] }),
+    execute: async () => ALL,
+    shape: () => ({
+      entity: 'scoped_rows',
+      filters: [],
+      orderBy: [],
+      limit: null,
+      unsupported: [],
+    }),
+  };
+
+  test('a scope of nothing asks nothing of the source, and the rule still runs on every row', async () => {
+    const everything = scoped(rule, (): readonly ScopeCondition<Row>[] => []);
+    for (const policy of [everything, and(can<unknown, Row>('post:read'), everything)]) {
+      resetQueries();
+      const target = query({ input: t.object({}), policy, sql: () => opaque }).named('scopedOpen');
+      const rows = await runQuery(target, {}, { ctx: ctxFor('org-a') });
+      // The rows of the other org and the hidden one are the rule's to refuse.
+      expect(rows.length).toBe(19);
+      expect(rows.every((row) => (row as Row).orgId === 'org-a')).toBe(true);
+    }
+  });
+
   test('a scope over a source that cannot take a predicate is refused, not dropped', async () => {
-    const opaque: SqlSource<Row> = {
-      toSQL: () => ({ sql: 'select 1', params: [] }),
-      execute: async () => ALL,
-      shape: () => ({
-        entity: 'scoped_rows',
-        filters: [],
-        orderBy: [],
-        limit: null,
-        unsupported: [],
-      }),
-    };
     const target = query({ input: t.object({}), policy: byOrg, sql: () => opaque }).named(
       'scopedOpaque',
     );

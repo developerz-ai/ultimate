@@ -8,7 +8,14 @@
 import type { CacheTag, MemoFlights } from '@ultimat3/cache';
 import { memoFlights, tagKeys } from '@ultimat3/cache';
 import type { Actor, Ctx } from '@ultimat3/core';
-import { assertNever, fingerprint, parentContext, tryUseContext } from '@ultimat3/core';
+import {
+  actorAuthority,
+  assertNever,
+  fingerprint,
+  grantAuthority,
+  parentContext,
+  tryUseContext,
+} from '@ultimat3/core';
 import { transactionLive, transactionRevision, withPrimaryReads } from '@ultimat3/db';
 import { memoryJournal } from '@ultimat3/entity';
 import {
@@ -147,6 +154,17 @@ const orgless = (orgId: string | null | undefined): boolean =>
  * that can spell a boundary can spell someone else's.
  */
 export function readAuthority(actor: Actor, scope: QueryCacheScope): string {
+  return sharedAuthority(actor, scope) ?? ownAuthority(actor);
+}
+
+/**
+ * `readAuthority` for a tier, or `undefined` when no key can say what this actor's rows depend on
+ * (`actorAuthority`: a fact that cannot be rendered) and the tier is skipped.
+ *
+ * `actor` is the actor AND its grant set AND its facts, because `sql(input, ctx)` may read all of
+ * them: one id is not one grant set, nor one set of facts, for the length of a `ttlMs`.
+ */
+export function sharedAuthority(actor: Actor, scope: QueryCacheScope): string | undefined {
   switch (scope) {
     case 'global':
       return '*';
@@ -164,24 +182,24 @@ export function readAuthority(actor: Actor, scope: QueryCacheScope): string {
   }
 }
 
-/**
- * The actor AND its grant set. One id is not one grant set — a role revoked inside a `ttlMs`, or a
- * shared dev identity holding two role sets — and `sql(input, ctx)` may read `ctx.actor.roles`, so
- * keying on the id alone served the narrower grant the wider grant's rows. Sorted copies: a set,
- * so two orderings of one grant are one entry.
- */
-const actorAuthority = (actor: Actor): string =>
-  JSON.stringify([
-    actor.kind,
-    actor.id,
-    actor.orgId ?? null,
-    grantSet(actor.roles),
-    grantSet(actor.scopes),
-    grantSet(actor.permissions),
-    actor.onBehalfOf === undefined ? null : [actor.onBehalfOf.actorKind, actor.onBehalfOf.actorId],
-  ]);
+/** What tells actors that carry facts apart without reading one: a name per actor OBJECT. */
+const named = new WeakMap<Actor, string>();
 
-const grantSet = (values: readonly string[]): readonly string[] => [...new Set(values)].sort();
+/**
+ * The authority of one actor object, which no other actor's equals. What the request memo is keyed
+ * by: it dies with its ctx, so no fact has to be rendered for it — a friend set would be hashed once
+ * per read — and an actor whose facts were resolved again is another object, hence another entry.
+ */
+export function ownAuthority(actor: Actor): string {
+  // Symbols too: a rule reads a fact under one like any other.
+  if (Reflect.ownKeys(actor.facts ?? {}).length === 0) return grantAuthority(actor);
+  let own = named.get(actor);
+  if (own === undefined) {
+    own = crypto.randomUUID();
+    named.set(actor, own);
+  }
+  return JSON.stringify([grantAuthority(actor), own]);
+}
 
 /**
  * Deterministic: same query + same input + same tags + same authority => same key.
