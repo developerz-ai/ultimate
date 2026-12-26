@@ -18,13 +18,14 @@ const NO_FILE = /^(?:warn|error): test worker \d+ exited during startup \(SIGKIL
 
 /**
  * How many of the `stopped` workers bun said nothing of in `afterKill`. One was idle, or had not died
- * when bun was killed in its turn, and then the file it held is any that was printed.
+ * when bun was killed in its turn, and then the file it held is any that was printed. More said than
+ * were stopped is a worker that had died by itself, and one of these may be missing behind it.
  */
 export function unnamedStops(afterKill: string, stopped: number): number {
   const told = afterKill
     .split('\n')
     .filter((line) => workerStopPath(line) !== undefined || NO_FILE.test(line)).length;
-  return Math.max(0, stopped - told);
+  return stopped > 0 && told > stopped ? 1 : Math.max(0, stopped - told);
 }
 
 /**

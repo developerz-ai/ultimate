@@ -154,7 +154,7 @@ export function guardStep(
         };
       }
       // Before it runs: what it prints is shown once it has settled, or the step was stopped.
-      knowSecretsOf(options.env);
+      knowSecretsOf(options.env, command);
       let pid: number | undefined;
       const printed = { stdout: 0, stderr: 0 };
       const run = runner(command, {

@@ -23,12 +23,12 @@ const PACKAGE = t.object({ scripts: t.optional(t.record(t.string)) });
  * The step to paste, in the folder of the checkout it is for. A private repository answers no fetch
  * without a token, and the one a checkout did not keep reaches this step alone.
  */
-function fetchStep({ path, credential }: ShallowGateJob): string {
-  if (path === '.' && !credential) return `- run: ${BASE_FETCH}`;
-  const folder = path === '.' ? '' : `working-directory: ${JSON.stringify(path)}, `;
+function fetchStep({ folder, credential }: ShallowGateJob): string {
+  if (folder === undefined && !credential) return `- run: ${BASE_FETCH}`;
+  const at = folder === undefined ? '' : `working-directory: ${JSON.stringify(folder)}, `;
   return credential
-    ? `- { ${folder}env: { GH_TOKEN: "\${{ github.token }}" }, run: "git config credential.helper '!gh auth git-credential' && ${BASE_FETCH}" }`
-    : `- { ${folder}run: "${BASE_FETCH}" }`;
+    ? `- { ${at}env: { GH_TOKEN: "\${{ github.token }}" }, run: "git config credential.helper '!gh auth git-credential' && ${BASE_FETCH}" }`
+    : `- { ${at}run: "${BASE_FETCH}" }`;
 }
 
 /** The repository `root` is in, or `root` where nothing above it is one. */

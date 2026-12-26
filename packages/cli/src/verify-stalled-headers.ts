@@ -22,16 +22,17 @@ const headersIn = (lines: readonly string[], files: ReadonlySet<string>): readon
 /**
  * A serial run takes its files in the order it was given them, so a header out of turn is a test's
  * own text, empty line or not. One with no empty line above (the file before it ended on text with
- * no newline) counts once the file after it has begun. Where the turns fit fewer than half of the
- * paths printed, the order is another (`randomize` in `bunfig.toml`) and says nothing. `doubted` are
- * the paths set apart as a header is that were taken for a test's own text: a shuffled run cut in its
- * second file prints the same.
+ * no newline) counts once the file after it has begun; until then it is `undecided`, a header or a
+ * test's text. Where the turns fit fewer than half of the paths printed, the order is another
+ * (`randomize` in `bunfig.toml`) and says nothing. `doubted` are the paths set apart as a header is
+ * that were taken for a test's own text: a shuffled run cut in its second file prints the same.
  */
 export function serialHeaders(
   lines: readonly string[],
   files: readonly string[],
 ): {
   readonly headers: readonly Header[];
+  readonly undecided: readonly Header[];
   readonly ordered: boolean;
   readonly doubted: ReadonlySet<string>;
 } {
@@ -49,17 +50,33 @@ export function serialHeaders(
   const alone = found.filter((header) => header.alone);
   const apart = new Set(alone.map(({ path }) => path));
   const ordered = headers.length * 2 >= apart.size;
-  if (!ordered) return { headers: alone, ordered, doubted: new Set() };
+  if (!ordered) {
+    const last = alone.at(-1)?.at ?? -1;
+    const undecided = found.filter(({ path, at }) => at > last && !apart.has(path));
+    return { headers: alone, undecided, ordered, doubted: new Set() };
+  }
   for (const { path } of headers) apart.delete(path);
-  return { headers, ordered, doubted: apart };
+  return { headers, undecided: doubtful, ordered, doubted: apart };
 }
 
 const MARK = /^\((pass|fail|skip|todo)\) /;
 /** Bun's line behind text a test wrote with no newline: told from that text by its duration. */
-const GLUED = /\((pass|fail)\) .+ \[\d+(?:\.\d+)?m?s\]$/;
+const DURATION = / \[\d+(?:\.\d+)?m?s\]$/;
+/** Longer than any duration: a line may be megabytes long, and only its end is asked first. */
+const DURATION_CHARS = 32;
+
+function gluedMark(line: string): string | undefined {
+  const duration = DURATION.exec(line.slice(-DURATION_CHARS))?.[0];
+  if (duration === undefined) return undefined;
+  const marks = ['pass', 'fail'].map((mark) => ({ mark, at: line.indexOf(`(${mark}) `) }));
+  // A name of one letter at least stands between the mark and the duration.
+  const ends = line.length - duration.length - '(pass) '.length;
+  const found = marks.filter(({ at }) => at >= 0 && at < ends).sort((a, b) => a.at - b.at);
+  return found[0]?.mark;
+}
+
 /** What bun says of one test on this line, if it does: `pass`, `fail`, `skip` or `todo`. */
-export const markOf = (line: string): string | undefined =>
-  (MARK.exec(line) ?? GLUED.exec(line))?.[1];
+export const markOf = (line: string): string | undefined => MARK.exec(line)?.[1] ?? gluedMark(line);
 
 /** What bun says of a file besides its tests: an error between them, a worker that is gone. */
 const BROKEN = /^# Unhandled error|^\s*✗ .+ \(worker crashed: /;

@@ -72,7 +72,12 @@ const HUNG = {
   stdout: SHAPES,
   stderr: `\nc.test.ts:\n(fail) opens with secret: "LEAK-name" [1ms]\n(fail) as ${HANDED.PROBE_CHILD_TOKEN} [1ms]\n${CUT_SHORT}`,
 };
-const TOOL = { command: ['tool', '--token', 'LEAK-argv'], stdout: SHAPES, stderr: CUT_SHORT };
+const TOOL = {
+  command: ['tool', '--token', 'LEAK-argv'],
+  // What it was started with, and nothing around it that says so.
+  stdout: `LEAK-argv is not accepted\n${SHAPES}`,
+  stderr: CUT_SHORT,
+};
 
 const STOPS = [
   { by: 'its deadline', ends: true, limits: { stepTimeoutMs: { unit: 300 } } },
@@ -129,20 +134,22 @@ test.skipIf(process.platform === 'win32').each(STOPS)(
       meta: {
         failed: [
           '(fail) signs in with token=[redacted] [1ms]',
-          ...(ends
-            ? ['(fail) opens with secret: [redacted] [1ms]', '(fail) as [redacted] [1ms]']
-            : []),
+          // What a run that never ended had said is no less true.
+          '(fail) opens with secret: [redacted] [1ms]',
+          '(fail) as [redacted] [1ms]',
         ],
       },
     });
     expect(kept).toContain('{"user":"ada","password": [redacted],"n":1}');
     expect(kept).toContain('dial postgres://u:[redacted]@db/x --token [redacted]');
     expect(kept).toContain('$ bun test ./a.test.ts ./b.test.ts   # exit 1 after 0.0 s');
+    // The hung ones, whether or not they ended.
+    expect(kept).toContain('\n[redacted] is not accepted\n');
+    expect(kept).toContain('\nc.test.ts:\n(fail) opens with ');
+    expect(stop?.cause).toContain(ends ? '; everything it printed: ' : 'for one run never ended: ');
     if (by === 'its deadline') return;
-    expect(stop?.cause).toContain(
-      ends ? '; the last line printed was "[redacted]"' : '; the last line printed is not shown: ',
-    );
-    expect(stop?.meta?.['lastLine']).toBe(ends ? '[redacted]' : undefined);
+    expect(stop?.cause).toContain('; the last line printed was "[redacted]"');
+    expect(stop?.meta?.['lastLine']).toBe('[redacted]');
   },
   30_000,
 );

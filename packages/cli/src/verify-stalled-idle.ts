@@ -132,7 +132,7 @@ export type StepStalledMeta = {
 function lastLineClause(last: LastLine | undefined): string {
   if (last === undefined) return '; its children had printed nothing at all';
   return last.line === undefined
-    ? '; the last line printed is not shown: that run gave its output up only in part, and part of a credential is not known for one'
+    ? '; the last line printed is not shown: it may be part of a credential'
     : `; the last line printed was ${renderCauseValue(last.line)}`;
 }
 
@@ -171,6 +171,7 @@ export function stepStalledFinding(
     fix: stoppedFix({
       ...(report.files === undefined ? {} : { files: report.files }),
       ...(report.partial === undefined ? {} : { partial: report.partial }),
+      ...(report.redRuns === undefined ? {} : { redRuns: report.redRuns }),
       running: stuck,
       rerun,
       longer,

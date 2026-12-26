@@ -144,6 +144,19 @@ describe.skipIf(NO_FLOCK)('a short run', () => {
     30_000,
   );
 
+  test.each(WHERE)(
+    'a child that ignores the stop is ended $where, though its parent went and it kept no mark',
+    async (at) => {
+      const { env } = ledger();
+      // Neither the environment nor the descriptor (3), and an orphan as soon as the parent is asked.
+      const child = `env -i sh -c 'trap "" TERM; echo $$; sleep 60 & wait' 3>&- &`;
+      const run = await shell(env, `trap "exit 1" TERM; ${child} wait`, 1_000, at.terminal);
+      expect(run).toMatchObject({ code: 1, stopped: true, printed: [expect.any(String)] });
+      expect(run.printed.map(Number).filter(isProcessRunning)).toEqual([]);
+    },
+    30_000,
+  );
+
   test.each([
     ['in its group', 'sleep 60 & echo $!; exit 3'],
     ['without its environment', 'env -i sleep 60 & echo $!; exit 3'],

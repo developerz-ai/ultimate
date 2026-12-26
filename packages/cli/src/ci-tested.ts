@@ -14,6 +14,8 @@ export const TESTED_CONDITIONS = [
   'subject',
   'merged',
   'fork',
+  // What the run says it tested was not read whole.
+  'record',
   'tree',
   'base',
   'run',
@@ -118,14 +120,10 @@ export function mergedPullOf(subject: string): number | undefined {
 /**
  * Did that run test `pushed`? What it recorded decides, also against a head whose tree is the pushed
  * one: the base of that run may have held a change main has reverted since. A run that recorded
- * nothing (a workflow without the artifact) is read by its head, as every run was before. A list cut
- * short proves nothing: what was not read may name another tree.
+ * nothing (a workflow without the artifact) is read by its head, as every run was before.
  */
-const testedTree = (pushed: string, head: string, recorded: RecordedTrees): boolean => {
-  if (!recorded.complete) return false;
-  if (recorded.trees.length > 0) return recorded.trees.every(({ tree }) => tree === pushed);
-  return head === pushed;
-};
+const testedTree = (pushed: string, head: string, { trees }: RecordedTrees): boolean =>
+  trees.length > 0 ? trees.every(({ tree }) => tree === pushed) : head === pushed;
 
 /**
  * Did that run see the change this push makes? A run that skips by its diff (a page moves no line of
@@ -179,6 +177,8 @@ export async function ciTested(input: {
     }
     const head = await reads.commit(pull.headSha);
     const recorded = await reads.trees(newest.id);
+    // A list cut short proves nothing: what was not read may name another tree.
+    if (!recorded.complete) return { tested: false, condition: 'record', pr, run: newest.id };
     if (!testedTree(pushed.tree, head.tree, recorded)) {
       return { tested: false, condition: 'tree', pr, run: newest.id };
     }

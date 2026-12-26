@@ -39,7 +39,7 @@ export interface TestRunOutput {
   readonly unnamedStops?: number;
 }
 
-const PARALLEL = '--parallel=';
+const PARALLEL = '--parallel';
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
 /** The files a `bun test` argv names, each once: a filter (`.e2e.test.`) names none. */
@@ -49,10 +49,16 @@ export const filesOfRun = (command: readonly string[]): readonly string[] => [
 
 const namesFiles = (run: TestRunOutput): boolean => filesOfRun(run.command).length > 0;
 
-/** `--parallel`'s width, and `undefined` for a serial run. */
+const parallelFlag = (command: readonly string[]): string | undefined =>
+  command.find((arg) => arg === PARALLEL || arg.startsWith(`${PARALLEL}=`));
+
+export const isParallel = (command: readonly string[]): boolean =>
+  parallelFlag(command) !== undefined;
+
+/** The width `--parallel=<n>` states: `undefined` where it states none, and for a serial run. */
 export const widthOfRun = (command: readonly string[]): number | undefined => {
-  const flag = command.find((arg) => arg.startsWith(PARALLEL));
-  return flag === undefined ? undefined : Math.max(1, Number(flag.slice(PARALLEL.length)) || 1);
+  const width = Number(parallelFlag(command)?.slice(PARALLEL.length + 1));
+  return width >= 1 ? width : undefined;
 };
 
 /**
@@ -93,7 +99,7 @@ const finished = (path: string, verdict: Verdict): FileOutcome => ({
 });
 
 /** A file that did not finish: a test that had failed in it stays failed. */
-const open = (path: string, status: FileOutcome['status'], lines?: readonly string[]) =>
+const unfinished = (path: string, status: FileOutcome['status'], lines?: readonly string[]) =>
   lines !== undefined && verdictOf(path, lines) === 'failed'
     ? ({ path, status, verdict: 'failed' } as const)
     : { path, status };
@@ -133,16 +139,22 @@ const silent = ({ files, closing }: ReadRun, printed: ReadonlyMap<string, unknow
 };
 
 /**
- * A serial run prints a file's header when the file STARTS: the last one is where it was. A run that
- * a test started prints a closing line too, of as many files perhaps. A stopped run's own comes when
- * each file has its header, and counts the tests that were printed.
+ * A serial run prints a file's header when the file STARTS: the last one is where it was, unless a
+ * name behind it may be a header or a test's text (`undecided`), and then it was in one of these. A
+ * run that a test started prints a closing line too, of as many files perhaps. A stopped run's own
+ * comes when each file has its header, and counts the tests that were printed.
  */
 function serialOutcomes(read: ReadRun, stopped: boolean): readonly FileOutcome[] {
-  const { headers, ordered, doubted } = serialHeaders(read.lines, read.files);
-  const sections = sectionsOf(read.lines, headers);
+  const { headers, undecided, ordered, doubted } = serialHeaders(read.lines, read.files);
+  const every = sectionsOf(read.lines, [...headers, ...undecided]);
   const tests = countedOf(read.lines);
-  const own = !stopped || (sections.size === read.files.length && read.closing?.tests === tests);
+  const own = !stopped || (every.size === read.files.length && read.closing?.tests === tests);
   const run = own ? read : { ...read, closing: undefined };
+  // Each file had its header where bun closed the run over all of them.
+  const over = run.closing !== undefined && run.closing.files >= read.files.length;
+  const open = new Set(over ? [] : undecided.map(({ path }) => path));
+  const begun = new Set(headers.map(({ path }) => path));
+  const sections = over ? every : new Map([...every].filter(([path]) => begun.has(path)));
   const last = run.closing === undefined ? headers.at(-1)?.path : undefined;
   const marks = new Set(run.lines.map(markOf));
   // A reporter set to print failures alone (`bunfig.toml`): its last header is the last failure, and
@@ -154,12 +166,13 @@ function serialOutcomes(read: ReadRun, stopped: boolean): readonly FileOutcome[]
   return run.files.map((path) => {
     const lines = sections.get(path);
     if (lines === undefined) {
-      const doubt = failuresOnly || mute || (stopped && doubted.has(path));
+      const doubt = failuresOnly || mute || open.has(path) || (stopped && doubted.has(path));
       return doubt ? { path, status: 'unknown' } : unprinted(path);
     }
+    if (path === last && open.size > 0) return unfinished(path, 'unknown', lines);
     if (path !== last || failuresOnly) return finished(path, verdictOf(path, lines));
     // A process that ended by itself and printed no summary died in this file.
-    return stopped ? open(path, 'interrupted', lines) : finished(path, 'failed');
+    return stopped ? unfinished(path, 'interrupted', lines) : finished(path, 'failed');
   });
 }
 
@@ -197,7 +210,7 @@ function givenUp(
  * after its neighbour's replacement. A file printed before the first stop, or by it, was a first
  * worker's; where these are not one for each worker, the rest cannot be told apart. With
  * fewer stops than workers, or a killed worker that bun named no file for, and no closing line, any
- * file printed so far may be the one that worker held.
+ * file printed so far may be the one that worker held. Where the run states no width, so may each.
  * A stopped run's own closing line counts what was printed of its files: one for each that was
  * crossed out, whatever it had printed before. One that counts more is another run's, or that of a
  * reporter that prints failures alone, and then no header is no sign that a file had not started.
@@ -205,7 +218,7 @@ function givenUp(
 function parallelOutcomes(
   read: ReadRun,
   stopped: boolean,
-  width: number,
+  width: number | undefined,
   { gateStops, unnamedStops = 0 }: Pick<TestRunOutput, 'gateStops' | 'unnamedStops'>,
 ): readonly FileOutcome[] {
   const files = new Set(read.files);
@@ -213,7 +226,8 @@ function parallelOutcomes(
   const headers = parallelHeaders(read.lines, files);
   const sections = sectionsOf(read.lines, headers, new Set(stops));
   const crossed = read.lines.flatMap((line) => crossedOut(line)?.path ?? []);
-  const ran = [...sections].flatMap(([path, lines]) => (crossed.includes(path) ? [] : lines));
+  const gone = new Set(crossed);
+  const ran = [...sections].flatMap(([path, lines]) => (gone.has(path) ? [] : lines));
   const tests = countedOf(ran) + crossed.length;
   const run = !stopped || read.closing?.tests === tests ? read : { ...read, closing: undefined };
   const marks = new Set([...sections.values()].flat().map(markOf));
@@ -226,22 +240,24 @@ function parallelOutcomes(
   const before = new Set(headers.filter(({ at }) => at < since).map(({ path }) => path));
   const cut = stops.map((at) => normalPath(workerStopPath(run.lines[at] ?? '') ?? ''));
   const first = new Set(cut.filter((path) => before.has(path)));
-  const most = Math.min(width, run.files.length);
+  const most = Math.min(width ?? Number.POSITIVE_INFINITY, run.files.length);
   const told = (cut.length >= most && unnamedStops === 0) || run.closing !== undefined;
   // No more stops than workers and each of them named: nothing says that one was replaced.
-  const held = new Set(cut.length <= most && unnamedStops === 0 ? cut : first);
+  const each = width !== undefined && cut.length <= most && unnamedStops === 0;
+  const held = new Set(each ? cut : first);
   const left = givenUp(run.lines, files);
+  const stoppedLate = new Set(cut);
   const unprinted = silent(run, sections);
   return run.files.map((path) => {
     const lines = sections.get(path);
-    if (held.has(path)) return open(path, 'interrupted', lines);
-    if (cut.includes(path) && held.size < most) return open(path, 'unknown', lines);
-    const gone = left.get(path);
-    if (gone !== undefined) return open(path, gone, lines);
-    if (!told) return open(path, 'unknown', lines);
+    if (held.has(path)) return unfinished(path, 'interrupted', lines);
+    if (stoppedLate.has(path) && held.size < most) return unfinished(path, 'unknown', lines);
+    const why = left.get(path);
+    if (why !== undefined) return unfinished(path, why, lines);
+    if (!told) return unfinished(path, 'unknown', lines);
     if (lines === undefined) return mute ? { path, status: 'unknown' } : unprinted(path);
     if (before.has(path)) return finished(path, verdictOf(path, lines));
-    const late = open(path, 'interrupted', lines);
+    const late = unfinished(path, 'interrupted', lines);
     return late.verdict === undefined ? { path, status: 'never_started' } : late;
   });
 }
@@ -255,32 +271,26 @@ export function runOutcomes(run: TestRunOutput): readonly FileOutcome[] {
     .map((line) => line.trimEnd());
   const stopped = run.stopped === true;
   const read = { files, lines, closing: closingOf(lines, files.length, stopped) };
-  const width = widthOfRun(run.command);
-  return width === undefined
-    ? serialOutcomes(read, stopped)
-    : parallelOutcomes(read, stopped, width, run);
+  return isParallel(run.command)
+    ? parallelOutcomes(read, stopped, widthOfRun(run.command), run)
+    : serialOutcomes(read, stopped);
 }
 
 /**
  * Every file of the step, by path: the ones it was to run (`expected`), which no run may have been
  * handed yet, and the ones its runs were. A run handed a filter may have been in any of the first.
- * A failure is the step's, whatever a later run says of that file.
+ * A failure is the step's, in a file that was cut short as well, whatever another run says of it.
  */
 export function fileOutcomes(
   expected: readonly string[],
   runs: readonly TestRunOutput[],
 ): readonly FileOutcome[] {
+  const status = runs.every(namesFiles) ? 'never_started' : 'unknown';
   const outcomes = new Map<string, FileOutcome>(
-    expected
-      .map(normalPath)
-      .map((path) => [
-        path,
-        { path, status: runs.every(namesFiles) ? 'never_started' : 'unknown' },
-      ]),
+    expected.map(normalPath).map((path) => [path, { path, status }]),
   );
   for (const one of runs.flatMap(runOutcomes)) {
-    const held = outcomes.get(one.path);
-    if (held?.status !== 'finished' || held.verdict !== 'failed') outcomes.set(one.path, one);
+    if (outcomes.get(one.path)?.verdict !== 'failed') outcomes.set(one.path, one);
   }
   return [...outcomes.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }

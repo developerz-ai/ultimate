@@ -2,7 +2,6 @@
 // besides HEAD. At HEAD the manifest and the code agree by construction once `x manifest` is
 // committed beside a break, so HEAD alone answers "nothing broke" about the commit that broke it.
 
-import { renderFixShellArg } from '@ultimat3/core';
 import type { Manifest } from '@ultimat3/manifest';
 import { MANIFEST_FILENAME, parseManifest } from '@ultimat3/manifest';
 import { DEFAULT_BASE, DEFAULT_REMOTE, defaultBase, fetchFixFor } from './affected-base';
@@ -10,7 +9,7 @@ import type { Runner } from './exec';
 import { msg } from './messages';
 import { pushStart } from './verify-contract-push';
 import type { Unread } from './verify-contract-self';
-import { DEEP_FETCH, lostTip, selfCompared } from './verify-contract-self';
+import { said } from './verify-contract-self';
 import { inCi } from './verify-skip-ceiling';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -28,15 +27,9 @@ export interface PublishedBaseline {
   readonly manifest?: Manifest;
   /** What the code is compared with, always said. */
   readonly notice: string;
-  /** Set where CI could not read all that was published, beside a `manifest` when part of it was. */
+  /** Why CI could not read all that was published, beside a `manifest` when part of it was. */
   readonly unread?: Unread;
 }
-
-/** A published file that is no manifest: what it is, and the command that shows it. */
-export const notManifest = (rev: string): Unread => ({
-  why: msg('cli.verify.contract.notManifest', { file, rev }),
-  fix: `git show ${renderFixShellArg(`${rev}:./${file}`, `<commit>:./${file}`)}`,
-});
 
 /** The questions one run asks of one checkout. */
 function checkout(root: string, runner: Runner, ci: boolean) {
@@ -44,13 +37,16 @@ function checkout(root: string, runner: Runner, ci: boolean) {
     (await gitOut(root, runner, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]))?.trim();
   return {
     commit,
-    /** The manifest at `rev`. No file there is nothing published; a damaged one is said, in CI. */
-    at: async (rev: string, notice: string): Promise<PublishedBaseline> => {
+    /** The manifest at `rev`. No file there is nothing published; a damaged one is a finding in CI. */
+    at: async (rev: string, looked: string): Promise<PublishedBaseline> => {
       const text = await gitOut(root, runner, ['show', `${rev}:./${file}`]);
-      if (text === undefined) return { notice };
-      const manifest = parseManifest(text);
-      if (manifest !== undefined) return { manifest, notice };
-      return ci ? { notice, unread: notManifest(rev) } : { notice };
+      const manifest = text === undefined ? undefined : parseManifest(text);
+      if (manifest !== undefined) return { manifest, notice: looked };
+      if (text === undefined) {
+        return { notice: `${looked}\n${msg('cli.verify.contract.uncommitted', { file, rev })}` };
+      }
+      const unread: Unread = { reason: 'notManifest', at: rev };
+      return ci ? { notice: looked, unread } : { notice: `${looked}\n${said(unread).why}` };
     },
     /**
      * Whether a commit came before HEAD, held here or not. Read off the commit itself: `HEAD^1` is
@@ -61,8 +57,6 @@ function checkout(root: string, runner: Runner, ci: boolean) {
       const raw = await gitOut(root, runner, ['cat-file', 'commit', 'HEAD']);
       return /^parent /m.test(raw?.split('\n\n', 1)[0] ?? '');
     },
-    shallow: async (): Promise<boolean> =>
-      (await gitOut(root, runner, ['rev-parse', '--is-shallow-repository']))?.trim() === 'true',
   };
 }
 
@@ -76,7 +70,7 @@ async function previous({ commit, at, hasParent }: Checkout): Promise<PublishedB
   if (!(await hasParent())) return { notice: msg('cli.verify.contract.head', { file }) };
   return {
     notice: msg('cli.verify.contract.previousUnfetched', { file }),
-    unread: selfCompared('this checkout holds one commit'),
+    unread: { reason: 'oneCommit', at: 'HEAD' },
   };
 }
 
@@ -102,12 +96,14 @@ async function pushed(repo: Checkout, env: Env): Promise<PublishedBaseline> {
     return { ...before, notice: `${notice}\n${before.notice}`, unread: started.unread };
   }
   const before = await previous(repo);
-  const why = `this push started from ${short}, which is not in this checkout, so only its last commit was compared`;
-  const notice = `${before.notice}\n${why}`;
-  if (before.unread !== undefined) return { ...before, notice };
-  // A whole history without it is a force push: no depth reaches the old tip, only its own name.
-  const fix = (await repo.shallow()) ? DEEP_FETCH : lostTip(from);
-  return { ...before, notice, unread: { why, fix } };
+  // Nothing before HEAD is here, wherever the push started.
+  if (before.unread?.reason === 'oneCommit') return before;
+  if (before.manifest === undefined) {
+    const unread: Unread = { reason: 'startUnfetchedAlone', at: from };
+    return { notice: said(unread).why, unread };
+  }
+  const unread: Unread = { reason: 'startUnfetched', at: from };
+  return { ...before, notice: `${before.notice}\n${said(unread).why}`, unread };
 }
 
 /**
@@ -143,7 +139,7 @@ export async function publishedBaseline(
     const fix = fetchFixFor(wanted);
     const notice = msg('cli.verify.contract.baseUnfetched', { ref: wanted, file, fix });
     if (!ci || !(await repo.hasParent())) return { notice };
-    return { notice, unread: selfCompared(`${wanted} is not in this checkout`) };
+    return { notice, unread: { reason: 'defaultUnfetched', at: wanted } };
   }
   if (ci && pushedTo(ref, env)) return pushed(repo, env);
   const fork = (await gitOut(root, runner, ['merge-base', 'HEAD', ref]))?.trim();

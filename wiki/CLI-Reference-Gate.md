@@ -275,29 +275,35 @@ failure, which can be in the same file.
 
 **A stopped suite says how far it got** (`As of 2026-12`): the cause of `X_VERIFY_STEP_TIMEOUT` and
 of `X_VERIFY_STEP_STALLED` holds one line such as `31 of 32 file(s) had finished: 30 passed, 1 failed
-(src/a.test.ts), 0 skipped; 1 interrupted, 0 never started`. `meta.fileOutcomes` has every file the
-step was to run, a serial run and a `--parallel` one alike, and `meta.fileCounts` is that list added up:
+(src/a.test.ts), 0 skipped; 1 interrupted, 0 never started`. `meta.fileOutcomes` lists the files the
+step was to run, a serial run and a `--parallel` one alike, and `meta.fileCounts` is that list added up.
+It is all of them only where `meta.fileInventoryComplete` is `true`: with `false` a file may be missing
+from it, and the line counts `known file(s)`.
 
 | `status` | The file |
 |---|---|
 | `finished` | ran to its end, with its `verdict`: `passed`, `failed`, `skipped` (it ran none of its tests) or `none` (it printed no test) |
 | `interrupted` | was running. `verdict: "failed"` when a test in it had failed by then |
 | `never_started` | had printed nothing. Under `--parallel` a file with no test in it prints nothing either, and reads as this unless the rest of the run had finished |
-| `unknown` | its run did not say. Any run: it prints failures alone (`onlyFailures`). Serial: the file's name was printed out of turn. Under `--parallel`: on Windows; `bun` was killed before it named what each worker held; or it named more files than it had workers, and this one may have been a replacement's |
+| `unknown` | its run did not say. Any run: it prints failures alone (`onlyFailures`), or it never ended. Serial: the file's name was printed out of turn, or right under a line of the file before it, and then both are. Under `--parallel`: on Windows; `bun` was killed before it named what each worker held; it named more files than it had workers, and this one may have been a replacement's; or `--parallel` states no width |
 
 The `fix:` runs the interrupted file alone when every other file had finished without a failure. If not,
 it names each file without a verdict, or the whole step when they are more than ten or no file had
 finished. A step whose batches were still finishing is told to run wider, as before.
 
-It names the whole step in two more cases. `meta.fileInventoryComplete` is `false`: the suite could not
-be listed in time, or a run was handed a file that is not in it, so `meta.fileOutcomes` may lack some. Or
-the path of a file it would name holds the value of a credential this process has in its environment:
-that part of the path is shown as `[redacted]`, and a cut name runs nothing.
+It names the whole step in three more cases. `meta.fileInventoryComplete` is `false`: the suite could not
+be listed in time, or a run was handed a file that is not in it. A `bun test` had failed and named no
+file, as when a preload throws: the cause says so too. Or the path of a file it would name holds the
+value of a credential that this process or a child of the run was given: that part of the path is shown
+as `[redacted]`, and a cut name runs nothing.
 
-Everything the step printed is in the file the cause ends on, `meta.outputFile`:
-`.x/verify-stopped/<step>-<run>.log`. Credentials are cut from it and from the output shown below the
-finding. It holds 4,000,000 characters, the first and the last of a longer output, and the newest ten
-such files stay. A CI job that wants it uploads that directory.
+What the step printed is in the file the cause ends on, `meta.outputFile`:
+`.x/verify-stopped/<step>-<run>.log`. It is everything where the cause says `everything it printed`. A
+run that never ends after the kill is there as far as it could be read, and the cause then says `what
+could be read of what it printed`. Credentials are cut from the file and from the output shown below the
+finding, and what may be one is cut too: the whole word behind a credential flag, whatever follows
+`Bearer` or `Basic`. It holds 4,000,000 characters, the first and the last of a longer output, and the
+newest ten such files stay. A CI job that wants it uploads that directory.
 
 Errors: `X_VERIFY_FAILED` (with the failing step names), plus each step's own code.
 

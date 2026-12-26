@@ -1,14 +1,17 @@
 // Nothing a short run started outlives its place. What finds it: the process group its command leads,
 // where it leads one, and for whatever is in no such group the hold's path in its environment
-// (`HEAVY_HOLD_ENV`), the hold's descriptor it inherited, or a parent found by one of these. Only what
-// dropped both and was left by its parent is out of reach.
+// (`HEAVY_HOLD_ENV`), the hold's descriptor it inherited, or a parent found by one of these, now or at
+// an earlier look. Only what dropped both and was left by its parent before any look is out of reach.
 //
 // Run as a program it is the WATCHER of one run (`verify-orphans.ts` is the gate's, and says why a
 // process and not a signal handler): it reads a pipe the wrapper holds open, and one that closes means
 // the wrapper is gone, with nobody left to keep the limit. It loads nothing but the listings.
 
+// why: a process ends between two reads, and Bun reads no file synchronously.
+import { readFileSync } from 'node:fs';
 import { fileWriters } from './file-writers';
 import { HEAVY_HOLD_ENV } from './heavy-env';
+import type { ProcessEnviron } from './process-listing';
 import { procfsProcesses, psProcesses } from './process-listing';
 
 /** To the whole process group `pid` leads. False once no process is left in it. */
@@ -21,13 +24,45 @@ export function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
   }
 }
 
-/** The run's processes: whose environment names `hold`, who has it open to write, and their children. */
-export async function holdersOf(hold: string): Promise<readonly number[]> {
+/**
+ * The processes of one run that a look has found, by pid, each with what tells it from a later one of
+ * the same number. The stop asks a parent to end first, and its child is then told by nothing else.
+ */
+export type SeenHolders = Map<number, string>;
+
+/** When `pid` started, in ticks since the machine did. Nothing for one that is over, reaped or not. */
+function startOf(pid: number): string | undefined {
+  try {
+    const stat = readFileSync(`/proc/${String(pid)}/stat`, 'utf8');
+    // The name in the second field may hold anything, a `)` too: the state is behind its last one.
+    const [state = 'X', ...rest] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    return /[ZX]/.test(state) ? undefined : rest[18];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The run's processes: whose environment names `hold`, who has it open to write, whom `seen` has from
+ * an earlier look, and their children. `seen` has all of them afterwards.
+ */
+export async function holdersOf(
+  hold: string,
+  seen: SeenHolders = new Map(),
+): Promise<readonly number[]> {
   const marker = `${HEAVY_HOLD_ENV}=${hold}`;
   // Every parent, so an empty marker: a child without the environment is told by nothing else.
-  const processes = (await procfsProcesses('')) ?? (await psProcesses());
+  const listed = await procfsProcesses('');
+  const processes = listed ?? (await psProcesses());
+  // `ps` gives its command and environment in one text, which does for a start time.
+  const which = ({ pid, environ }: ProcessEnviron): string | undefined =>
+    listed === undefined ? environ : startOf(pid);
   const found = new Set(
-    processes.flatMap((one) => (one.environ.includes(marker) ? [one.pid] : [])),
+    processes.flatMap((one) =>
+      one.environ.includes(marker) || (seen.has(one.pid) && seen.get(one.pid) === which(one))
+        ? [one.pid]
+        : [],
+    ),
   );
   for (const pid of await fileWriters(hold)) if (pid !== process.pid) found.add(pid);
   // The wrapper has the hold open itself. It and its watcher are no part of the run.
@@ -36,12 +71,20 @@ export async function holdersOf(hold: string): Promise<readonly number[]> {
     for (const { pid, parent } of processes)
       if (parent !== undefined && found.has(parent)) found.add(pid);
   }
+  for (const one of processes) {
+    const start = found.has(one.pid) ? which(one) : undefined;
+    if (start !== undefined) seen.set(one.pid, start);
+  }
   return [...found];
 }
 
 /** To each of them alone. False once there is none. */
-export async function signalHolders(hold: string, signal: NodeJS.Signals | 0): Promise<boolean> {
-  const inside = await holdersOf(hold);
+export async function signalHolders(
+  hold: string,
+  signal: NodeJS.Signals | 0,
+  seen?: SeenHolders,
+): Promise<boolean> {
+  const inside = await holdersOf(hold, seen);
   for (const pid of inside) signalOne(pid, signal);
   return inside.length > 0;
 }
@@ -58,8 +101,8 @@ function signalOne(pid: number, signal: NodeJS.Signals | 0): void {
  * Ends them with SIGKILL, and answers how many it found. One that leads a group is ended with all of
  * it: a child without the environment is found by nothing else once its leader is gone.
  */
-export async function endHolders(hold: string): Promise<number> {
-  const inside = await holdersOf(hold);
+export async function endHolders(hold: string, seen?: SeenHolders): Promise<number> {
+  const inside = await holdersOf(hold, seen);
   for (const pid of inside) {
     signalGroup(pid, 'SIGKILL');
     signalOne(pid, 'SIGKILL');

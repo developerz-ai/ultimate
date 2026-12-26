@@ -8,7 +8,13 @@ import type { Finding } from './output';
 import { normalPath } from './test-verdict';
 import type { InFlightRun, StepExpiry, StepProgress } from './verify-deadline';
 import { clipTail, isBunTest, OUTPUT_TAIL_CHARS, testFailures } from './verify-failed-runs';
-import { filesOfRun, gateStopLines, runOutcomes, widthOfRun } from './verify-stalled-files';
+import {
+  filesOfRun,
+  gateStopLines,
+  isParallel,
+  runOutcomes,
+  widthOfRun,
+} from './verify-stalled-files';
 import type { StoppedFacts, StoppedReport } from './verify-stalled-progress';
 import {
   isRooted,
@@ -33,8 +39,8 @@ export type StalledRun = {
   readonly command: string;
   /** Files the run was handed by name; 0 for a serial run that selects by filter. */
   readonly files: number;
-  /** `--parallel`'s width, and 1 for a serial run. */
-  readonly workers: number;
+  /** `--parallel`'s width, and 1 for a serial run. Absent where the flag stated none. */
+  readonly workers?: number;
   /** The files still running when the step was stopped, as bun named them: the lead to a hang. */
   readonly stuck: readonly string[];
   /**
@@ -69,15 +75,18 @@ export type StepTimeoutMeta = {
 /**
  * A run the stop ended. `output` and `reported`, the stream bun reports on told apart from the tests'
  * own stdout, are raw: they are read for where the run was. `shown` is `output` cut of credentials,
- * line for line, and all that is repeated of it.
+ * line for line, and all that is repeated of it. An `unended` one never ended for its runner: `output`
+ * is what it had streamed, which has failures to tell but not where the run was.
  */
-export type StoppedRun = InFlightRun & { readonly reported?: string; readonly shown?: string };
+export type StoppedRun = InFlightRun & {
+  readonly reported?: string;
+  readonly shown?: string;
+  readonly unended?: boolean;
+};
 
 export interface StoppedExpiry extends StepExpiry {
   readonly inFlight: readonly StoppedRun[];
 }
-
-const PARALLEL = '--parallel=';
 
 const shownOf = (run: StoppedRun): string => run.shown ?? redactedText(run.output ?? '');
 
@@ -89,13 +98,15 @@ const shownOf = (run: StoppedRun): string => run.shown ?? redactedText(run.outpu
  */
 export function stalledRun(run: StoppedRun): StalledRun | undefined {
   const [program, verb, ...rest] = run.command;
-  if (program !== 'bun' || verb !== 'test' || run.output === undefined) return undefined;
+  if (program !== 'bun' || verb !== 'test') return undefined;
+  if (run.output === undefined || run.unended === true) return undefined;
   const flags = rest.filter((arg) => arg.startsWith('--') && !arg.startsWith('--timings'));
   const files = filesOfRun(run.command);
+  const workers = isParallel(run.command) ? widthOfRun(run.command) : 1;
   const read = {
     command: redactedArgv(['bun', 'test', ...flags]),
     files: files.length,
-    workers: widthOfRun(run.command) ?? 1,
+    ...(workers === undefined ? {} : { workers }),
   };
   const age = run.runningMs === undefined ? {} : { runningMs: run.runningMs };
   if (files.length === 0) return { ...read, stuck: lastHeader(run.output, shownOf(run)), ...age };
@@ -153,7 +164,7 @@ const SETTLED_SHARE = OUTPUT_TAIL_CHARS / 2;
 /** A run's output with each of the gate's own worker stops said as one — and nothing else. */
 export const stoppedOutput = (run: StoppedRun): string => {
   const shown = shownOf(run);
-  if (!isBunTest(run.command) || !run.command.some((arg) => arg.startsWith(PARALLEL))) return shown;
+  if (!isBunTest(run.command) || !isParallel(run.command)) return shown;
   // Found in the raw text, said in the shown one: the two have the same lines.
   const stops = new Set(gateStopLines((run.output ?? '').split('\n'), run.gateStops));
   return shown
@@ -258,7 +269,7 @@ export const stepTimeoutFinding = (
     killed: expiry.killed.map(({ pid, command: line }) => ({ pid, command: line })),
     // A parallel run's files are confirmed worker stops; a serial run's header is only a lead.
     inFlight: runs.map((run) =>
-      outgrew || run.command.includes(PARALLEL)
+      outgrew || isParallel(run.command.split(' '))
         ? { ...run, stuck: [], interrupted: run.stuck }
         : run,
     ),
@@ -276,6 +287,7 @@ export const stepTimeoutFinding = (
       : stoppedFix({
           ...(report.files === undefined ? {} : { files: report.files }),
           ...(report.partial === undefined ? {} : { partial: report.partial }),
+          ...(report.redRuns === undefined ? {} : { redRuns: report.redRuns }),
           running: stuck,
           rerun,
           longer,

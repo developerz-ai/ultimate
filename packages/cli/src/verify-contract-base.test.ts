@@ -49,9 +49,12 @@ beforeEach(async () => {
 afterEach(() => tree.dispose());
 
 /** One commit on `main`, by its full id. */
-const commit = async (manifest: Manifest | string, message: string): Promise<string> => {
+const commit = async (
+  manifest: Manifest | string | undefined,
+  message: string,
+): Promise<string> => {
   if (typeof manifest === 'string') await Bun.write(join(origin, MANIFEST_FILENAME), manifest);
-  else await writeAppManifest(origin, manifest);
+  else if (manifest !== undefined) await writeAppManifest(origin, manifest);
   await Bun.write(join(origin, 'message.txt'), message);
   await git(origin, 'add', '-A');
   await git(origin, '-c', 'commit.gpgsign=false', 'commit', '-qm', message);
@@ -118,7 +121,9 @@ describe('contract-diff · a push of several commits', () => {
     const [finding] = outcome.findings;
     expect(finding?.cause).toStartWith('not judged as a whole: ');
     expect(finding?.cause).toContain(before.slice(0, 12));
-    // Whoever has that very line and pushes more than it brings is told what has no limit.
+    expect(finding?.cause).toEndWith('so only its last commit was compared');
+    // One commit by its name, however long the push; and what a workflow says to have it each time.
+    expect(finding?.fix).toStartWith(`git fetch --no-tags origin ${before} `);
     expect(finding?.fix).toContain('fetch-depth: 0');
     const ran = await exec(['sh', '-c', finding?.fix ?? ''], { cwd: dir, env: TEMP_TREE_GIT_ENV });
     expect(ran.ok).toBe(true);
@@ -126,29 +131,66 @@ describe('contract-diff · a push of several commits', () => {
     expect([after.findings, after.warnings]).toEqual([[], [SEEN]]);
   });
 
-  test('a start a force push took off the branch is told, and its fix brings that commit', async () => {
-    await commit(manifestless, 'the first');
-    const before = await commit(published, 'published');
-    // The page is gone two commits before the new tip: `HEAD^1` has no more of it than HEAD.
-    await git(origin, 'reset', '-q', '--hard', 'HEAD^1');
-    await commit(broken, 'the break');
-    await commit(broken, 'a readme');
-    const dir = await clone();
-    const env = await pushEnv(before);
-    const outcome = await contractDiffOutcome(dir, exec, broken, env);
-    expect([outcome.ok, outcome.warnings]).toEqual([true, undefined]);
-    const [finding, ...more] = outcome.findings;
-    expect(more).toEqual([]);
-    expect(finding?.cause).toStartWith('not judged as a whole: ');
-    expect(finding?.cause).toContain(`${before.slice(0, 12)}, which is not in this checkout`);
-    expect(outcome.output).toContain(`${before.slice(0, 12)}, which is not in this checkout`);
-    // The whole history is here: no depth reaches a commit that is on no branch.
-    expect(finding?.fix).not.toContain('--deepen');
-    const ran = await exec(['sh', '-c', finding?.fix ?? ''], { cwd: dir, env: TEMP_TREE_GIT_ENV });
-    expect([ran.ok, ran.ok ? '' : ran.stderr]).toEqual([true, '']);
-    const after = await contractDiffOutcome(dir, exec, broken, env);
-    expect([after.findings, after.warnings]).toEqual([[], [SEEN]]);
-  });
+  test.each([
+    ['the whole history', undefined],
+    ['two commits', 2],
+  ])(
+    'a start a force push took off the branch is told, and its fix brings that commit: %s',
+    async (_held, depth) => {
+      await commit(manifestless, 'the first');
+      const before = await commit(published, 'published');
+      // The page is gone two commits before the new tip: `HEAD^1` has no more of it than HEAD.
+      await git(origin, 'reset', '-q', '--hard', 'HEAD^1');
+      await commit(broken, 'the break');
+      await commit(broken, 'a readme');
+      const dir = await clone(depth);
+      const env = await pushEnv(before);
+      const outcome = await contractDiffOutcome(dir, exec, broken, env);
+      expect([outcome.ok, outcome.warnings]).toEqual([true, undefined]);
+      const [finding, ...more] = outcome.findings;
+      expect(more).toEqual([]);
+      expect(finding?.cause).toStartWith('not judged as a whole: ');
+      expect(finding?.cause).toContain(`${before.slice(0, 12)}, which is not in this checkout`);
+      expect(outcome.output).toContain(`${before.slice(0, 12)}, which is not in this checkout`);
+      // No depth reaches a commit that is on no branch.
+      expect(finding?.fix).not.toContain('--deepen');
+      const ran = await exec(['sh', '-c', finding?.fix ?? ''], {
+        cwd: dir,
+        env: TEMP_TREE_GIT_ENV,
+      });
+      expect([ran.ok, ran.ok ? '' : ran.stderr]).toEqual([true, '']);
+      const after = await contractDiffOutcome(dir, exec, broken, env);
+      expect([after.findings, after.warnings]).toEqual([[], [SEEN]]);
+    },
+  );
+
+  test.each([
+    ['no manifest', undefined],
+    ['a damaged one', DAMAGED],
+  ])(
+    'a start that is not here, and %s before HEAD: nothing was compared, and it says that',
+    async (_what, held) => {
+      const before = await commit(published, 'published');
+      if (held === undefined) await git(origin, 'rm', '-q', MANIFEST_FILENAME);
+      await commit(held, 'the manifest is gone');
+      await commit(broken, 'the break');
+      const dir = await clone(2);
+      const env = await pushEnv(before);
+      const outcome = await contractDiffOutcome(dir, exec, broken, env);
+      const [finding, ...more] = outcome.findings;
+      expect([outcome.ok, more, outcome.warnings]).toEqual([true, [], undefined]);
+      const why = `this push started from ${before.slice(0, 12)}, which is not in this checkout, and no ${MANIFEST_FILENAME} can be read right before HEAD`;
+      expect(finding?.cause).toBe(`not judged, nothing was compared: ${why}`);
+      expect(outcome.output).toBe(why);
+      const ran = await exec(['sh', '-c', finding?.fix ?? ''], {
+        cwd: dir,
+        env: TEMP_TREE_GIT_ENV,
+      });
+      expect([ran.ok, ran.ok ? '' : ran.stderr]).toEqual([true, '']);
+      const after = await contractDiffOutcome(dir, exec, broken, env);
+      expect([after.findings, after.warnings]).toEqual([[], [SEEN]]);
+    },
+  );
 
   test('one commit deep, the finding of a checkout with nothing to compare is the only one', async () => {
     const dir = await clone(await brokenEarlier().then(() => 1));
@@ -278,6 +320,7 @@ describe('contract-diff · a manifest at the base of a push that cannot be read'
     expect(branch.findings[0]?.cause).toContain('is not a manifest');
     const laptop = await contractDiffOutcome(dir, exec, broken);
     expect(laptop.findings).toEqual([]);
+    expect(laptop.output).toEndWith(' is not a manifest: no baseline');
   });
 
   test('a base with no manifest at all published nothing', async () => {
@@ -288,5 +331,7 @@ describe('contract-diff · a manifest at the base of a push that cannot be read'
     await commit(broken, 'the first manifest');
     const outcome = await contractDiffOutcome(await clone(), exec, broken, await pushEnv(before));
     expect([outcome.findings, outcome.warnings]).toEqual([[], undefined]);
+    // A baseline was looked for there and none was found: the output says both.
+    expect(outcome.output).toEndWith(`not committed at ${before}: nothing published to break`);
   });
 });

@@ -397,6 +397,12 @@ export const SECRET_COMPARE_PINS: Readonly<Record<string, SecretComparePin>> = {
   },
   // why: new with scripts/health.ts — row 5 re-reads the audit's rows to judge `npm-serves-tree`;
   // the word this rule holds as an OAuth state is this AuditState record.
+  'packages/cli/src/verify-stalled-redact.ts: !out.endsWith(secret.slice(0, size))': {
+    // why: 2026-12-26, #2048: output that was cut off may end in the first half of a known secret.
+    count: 1,
+    reason:
+      'Cuts the beginning of a known secret off the end of the gate’s own output before it is shown. The value is this process’s own and nobody hands in the text to guess it by: there is no caller to time the answer.',
+  },
   'packages/cli/src/codemods/runtime-pin-lines.ts: digest === image.digest': {
     // why: new 2026-11-15 (31.28.0) with the runtime-pin codemod.
     count: 1,

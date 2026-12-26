@@ -135,6 +135,25 @@ describe('the fix', () => {
     );
   });
 
+  test('claims nothing for the whole suite where the list may lack some of it', () => {
+    for (const files of [passed(3), [...passed(3), cut]]) {
+      const { fix, cause } = finding({ files, partial: true }, []);
+      expect(fix).toStartWith(
+        'x verify --only e2e --json   # not every file of the step is known, so the whole step; if it ',
+      );
+      expect(cause).toContain(`; 3 of ${String(files.length)} known file(s) had finished: `);
+    }
+  });
+
+  test('is the whole step when a run had failed and named no file, and the cause says so', () => {
+    const files = [...passed(3), cut];
+    const { fix, cause } = finding({ files, redRuns: 1 });
+    expect(fix).toStartWith(
+      'x verify --only e2e --json   # 1 test run(s) had failed and named no file, so the whole step; if it ',
+    );
+    expect(cause).toEndWith('0 never started; 1 test run(s) had failed and named no file');
+  });
+
   test('names no file when the name of one that was running is cut', () => {
     const say = { rerun: 'x verify --only e2e --json', longer: 'a longer limit' };
     const running = ['src/a-[redacted].test.ts', 'src/b.test.ts'];
@@ -169,6 +188,14 @@ test('a file that holds the start and the end is not said to hold everything', (
   const { cause, meta } = finding({ output: { path, clipped: true } });
   expect(cause).toEndWith(`; the start and the end of what it printed: ${path}`);
   expect(meta?.['outputFile']).toBe(path);
+});
+
+test('a file with a run in it that never ended is not said to hold everything', () => {
+  const path = '.x/verify-stopped/e.log';
+  for (const clipped of [{}, { clipped: true } as const])
+    expect(finding({ output: { path, ...clipped }, unended: true }).cause).toEndWith(
+      `; what could be read of what it printed, for one run never ended: ${path}`,
+    );
 });
 
 test('output that could not be kept is said, with the reason', () => {

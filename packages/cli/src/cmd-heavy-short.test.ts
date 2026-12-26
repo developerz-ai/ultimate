@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runHeavy } from './cmd-heavy';
 import { heavySpec } from './cmd-heavy-spec';
+import { inOneQueue } from './cmd-heavy-status';
 import type { CommandContext } from './command';
 import { exec } from './exec';
 import { CI_RUNNER_ENV } from './heavy-env';
@@ -242,7 +243,10 @@ describe.skipIf(NO_FLOCK)('x heavy status', () => {
     );
     expect(out).toMatch(/^short line: running: biome /m);
     expect(out).toMatch(/^short line: queued 1: next check /m);
-    expect(out).toMatch(/^running: gate /m);
+    // Each line's own figures and age stand above who is in it: the oldest of all may be in the other.
+    expect(out).toMatch(
+      /^9792 of 9792 MB reserved, 1 running, 1 queued; .*; oldest waiting \d+s\nrunning: gate /m,
+    );
     expect(out).toMatch(/^queued 1: next gate /m);
     expect(out).toMatch(
       /12288 of 12288 MB reserved, 2 running, 2 queued; .*; oldest waiting \d+s$/m,
@@ -250,6 +254,14 @@ describe.skipIf(NO_FLOCK)('x heavy status', () => {
     for (const pid of [main.pid, short.pid]) process.kill(pid, 'SIGKILL');
     await Promise.all(waits.map((one) => one.exited));
   }, 60_000);
+
+  // A clock set back gives whoever joins next an earlier time, and no earlier place.
+  test('the two queues are one list, each in its own order', () => {
+    const at = (...times: readonly number[]) => times.map((time) => ({ at: time }));
+    expect(inOneQueue(at(50, 10, 60), at(20, 55))).toEqual(at(20, 50, 10, 55, 60));
+    expect(inOneQueue(at(1), [])).toEqual(at(1));
+    expect(inOneQueue([], at(2, 1))).toEqual(at(2, 1));
+  });
 
   test('with nobody waiting there is no age, and with one line no second one', async () => {
     expect(await statusOf(ledgerEnv())).toMatchObject({

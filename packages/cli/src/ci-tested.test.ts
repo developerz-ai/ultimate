@@ -21,6 +21,7 @@ import {
   withDeadline,
 } from './ci-tested';
 import type { GhHost } from './gh';
+import { msg } from './messages';
 
 const SHA = 'a'.repeat(40);
 const HEAD = 'b'.repeat(40);
@@ -204,6 +205,7 @@ describe('unit · x ci tested · a push whose tree a green PR run already tested
       'subject',
       'merged',
       'fork',
+      'record',
       'tree',
       'base',
       'run',
@@ -228,6 +230,7 @@ describe('unit · x ci tested · the tree the run says it tested', () => {
     commits: { ...green.commits, [HEAD]: { subject: 'feat: a change', tree: OTHER, parent: null } },
   };
   const NO = { tested: false, condition: 'tree', pr: 972, run: 41 } as const;
+  const UNREAD = { ...NO, condition: 'record' } as const;
 
   test('the merge it tested is the tree that was pushed, though the head`s own is not', async () => {
     expect(await ask({ ...behind, recorded: { 41: only(TREE) } })).toEqual({
@@ -289,13 +292,21 @@ describe('unit · x ci tested · the tree the run says it tested', () => {
     expect(await ask(fork)).toEqual({ tested: false, condition: 'run', pr: 972 });
   });
 
-  test('two trees of one run, or a list cut short, prove nothing', async () => {
+  test('two trees of one run prove nothing', async () => {
     const two = { trees: [{ tree: TREE }, { tree: OTHER }], complete: true };
     expect(await ask({ ...green, recorded: { 41: two } })).toEqual(NO);
-    expect(await ask({ ...green, recorded: { 41: { trees: [], complete: false } } })).toEqual(NO);
+  });
+
+  // No tree was read, so none was found to differ: the answer names the reading.
+  test('a list cut short is its own reason, whatever the part that was read says', async () => {
+    const none = { trees: [], complete: false };
+    expect(await ask({ ...green, recorded: { 41: none } })).toEqual(UNREAD);
     // The part that was not read may name another tree.
     const cut = { trees: [{ tree: TREE }], complete: false };
-    expect(await ask({ ...green, recorded: { 41: cut } })).toEqual(NO);
+    expect(await ask({ ...green, recorded: { 41: cut } })).toEqual(UNREAD);
+    const named = { pr: 972, run: 41, workflow: 'ci.yml' };
+    expect(msg('cli.ci.tested.record', named)).toContain('was not read whole: over 100 artifacts');
+    expect(msg('cli.ci.tested.tree', named)).not.toContain('moved');
   });
 
   test('only a whole object id after the prefix is a tree', () => {
@@ -312,7 +323,7 @@ describe('unit · x ci tested · the tree the run says it tested', () => {
     for (const name of [`${TREE}-old`, `${TREE}-on-`, `${TREE}-on-${BASE}-x`, '']) {
       const recorded = recordedTrees({ total: 1, names: [`tested-tree-${name}`] });
       expect(recorded).toEqual({ trees: [], complete: false });
-      expect(await ask({ ...green, recorded: { 41: recorded } })).toEqual(NO);
+      expect(await ask({ ...green, recorded: { 41: recorded } })).toEqual(UNREAD);
     }
   });
 });

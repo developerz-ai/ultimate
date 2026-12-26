@@ -17,6 +17,7 @@ import { anchored } from './test-shards';
 import { guardStep } from './verify-deadline';
 import { runVerify } from './verify-run';
 import { failedBeforeDeadline, stepTimeoutFinding } from './verify-stalled';
+import { inOneRun } from './verify-stalled-redact';
 import type { StoppedStep } from './verify-stalled-stop';
 import { recordRuns, stopStep } from './verify-stalled-stop';
 import type { VerifyStep } from './verify-step';
@@ -46,7 +47,7 @@ async function stopped(
   running: number,
   flags: readonly string[],
   quick = QUICK,
-): Promise<StoppedStep & { readonly root: string }> {
+): Promise<StoppedStep & { readonly root: string; readonly ran: readonly string[] }> {
   const root = await mkdtemp(join(tmpdir(), 'x-stop-step-'));
   roots.push(root);
   for (const [name, source] of Object.entries(quick)) await Bun.write(join(root, name), source);
@@ -66,13 +67,17 @@ async function stopped(
       seen += text;
     },
   });
-  const ready = async (): Promise<boolean> =>
-    seen.includes('(skip) three') &&
-    (await Promise.all(marks.map((mark) => Bun.file(mark).exists()))).filter(Boolean).length ===
-      running;
-  for (let i = 0; i < 2_400 && !(await ready()); i += 1)
+  /** The files that say they are running: each hangs, so before the stop there are no others. */
+  const saying = async (): Promise<readonly string[]> => {
+    const said = await Promise.all(marks.map((mark) => Bun.file(mark).exists()));
+    return hang.filter((_name, at) => said[at]);
+  };
+  let ran = await saying();
+  for (let i = 0; i < 2_400 && !(seen.includes('(skip) three') && ran.length === running); i += 1) {
     // real-clock: a `bun test`, another process, gets to its hanging files on its own time
     await Bun.sleep(25);
+    ran = await saying();
+  }
   const step = await stopStep({
     selecting: { root },
     step: 'unit',
@@ -81,7 +86,7 @@ async function stopped(
     record,
   });
   await run;
-  return { ...step, root };
+  return { ...step, root, ran };
 }
 
 const finding = (step: StoppedStep) =>
@@ -142,11 +147,9 @@ describe('a real bun test, stopped', () => {
       'never_started',
       'never_started',
     ]);
-    // The two that were running are the two that said so.
-    for (const name of hang) {
-      const ran = await Bun.file(join(step.root, `${name}.running`)).exists();
-      if (rest[name] === 'interrupted') expect(ran).toBe(true);
-    }
+    // The two that were running are the two that had said so before the stop.
+    expect(step.ran).toHaveLength(2);
+    expect(hang.filter((name) => rest[name] === 'interrupted')).toEqual([...step.ran]);
     const { cause, meta } = finding(step);
     expect(cause).toContain(
       '; 3 of 8 file(s) had finished: 1 passed, 1 failed (b-fail.test.ts), 1 skipped; 2 interrupted, 3 never started; ',
@@ -266,7 +269,9 @@ describe('what bun reported is read as it was printed, and shown cut', () => {
     delete process.env['PROBE_DB_PASSWORD'];
   });
 
-  const told = async (command: readonly string[], stderr: string, settled = false) => {
+  /** Each a run of its own: what one was started with is nothing the next knows. */
+  const told = (...input: Parameters<typeof toldInRun>) => inOneRun(() => toldInRun(...input));
+  const toldInRun = async (command: readonly string[], stderr: string, settled = false) => {
     const root = await mkdtemp(join(tmpdir(), 'x-stop-step-'));
     roots.push(root);
     const done = ['bun', 'test', './postgres-done.test.ts'];

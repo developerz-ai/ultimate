@@ -94,6 +94,7 @@ const afterFix = async (dir: string, fix: string) => {
   expect([outcome.ok, outcome.findings]).toEqual([true, []]);
   return outcome.warnings;
 };
+const NO_OWN = `HEAD has no ${MANIFEST_FILENAME} that can be read`;
 const SEEN = [expect.stringMatching(/^X_MANIFEST_BREAKING .*\/about/)];
 
 describe.skipIf(process.platform === 'win32')('contract-diff · one commit in CI', () => {
@@ -163,8 +164,7 @@ describe.skipIf(process.platform === 'win32')('contract-diff · one commit in CI
     await writeAppManifest(dir, broken);
     const env = { ...CI, GITHUB_BASE_REF: 'main' };
     const { cause, fix } = await told(dir, broken, env);
-    expect(cause).toContain(`${MANIFEST_FILENAME} is not committed at HEAD`);
-    expect(cause).not.toContain('compared with itself');
+    expect(cause).toEndWith(`origin/main is not fetched, and ${NO_OWN}`);
     const ran = await exec(['sh', '-c', fix], { cwd: dir, env: TEMP_TREE_GIT_ENV });
     expect(ran.ok).toBe(true);
     const after = await contractDiffOutcome(dir, exec, broken, env);
@@ -173,6 +173,30 @@ describe.skipIf(process.platform === 'win32')('contract-diff · one commit in CI
       [expect.stringContaining('/about')],
     ]);
   });
+
+  // Fetched, and the commit under test: nothing to fetch it for, and no word of a missing fetch.
+  test.each([
+    ['none', undefined],
+    ['a damaged one', '<<<<<<< ours\n'],
+  ])(
+    'a pull request whose base is the commit under test, which commits no manifest: %s',
+    async (_what, held) => {
+      const from = await origin('main', undefined);
+      if (held !== undefined) await Bun.write(join(from, MANIFEST_FILENAME), held);
+      await commit(from, undefined, 'the head');
+      const dir = await checkout(from, 'main');
+      await writeAppManifest(dir, broken);
+      const env = { ...CI, GITHUB_BASE_REF: 'main' };
+      const { cause, outcome } = await told(dir, broken, env);
+      const why = `origin/main already holds the commit under test, and ${NO_OWN}`;
+      expect(cause).toEndWith(why);
+      expect(outcome.output).toEndWith(why);
+      await git(dir, 'update-ref', '-d', 'refs/remotes/origin/main');
+      expect((await told(dir, broken, env)).cause).toEndWith(
+        `origin/main is not fetched, and ${NO_OWN}`,
+      );
+    },
+  );
 
   test('printed, a green step says it whole and not as a count', async () => {
     const dir = await checkout(await origin('main', published, broken), 'main');
@@ -186,7 +210,25 @@ describe.skipIf(process.platform === 'win32')('contract-diff · one commit in CI
   test('a tree with no .git is its own contract', async () => {
     const dir = join(tree.path, 'tarball');
     await writeAppManifest(dir, broken);
-    expect((await told(dir)).cause).toContain('git reads no checkout here');
+    const { cause } = await told(dir);
+    expect(cause).toContain(
+      `git reads no checkout here, so ${MANIFEST_FILENAME} was read from disk`,
+    );
+    expect(cause).not.toContain('from the commit');
+    const laptop = await contractDiffOutcome(dir, exec, broken);
+    expect(laptop.findings).toEqual([]);
+  });
+
+  test('a tree with no .git, and a file in it that is no manifest', async () => {
+    const dir = join(tree.path, 'tarball');
+    await Bun.write(join(dir, MANIFEST_FILENAME), '<<<<<<< ours\n');
+    const { cause, outcome } = await told(dir);
+    expect(cause).toEndWith(
+      `git reads no checkout here, and ${MANIFEST_FILENAME} on disk is no manifest that can be read`,
+    );
+    expect(outcome.output).toBe(
+      `not a git checkout, and ${MANIFEST_FILENAME} on disk is no manifest that can be read: no baseline`,
+    );
     const laptop = await contractDiffOutcome(dir, exec, broken);
     expect(laptop.findings).toEqual([]);
   });

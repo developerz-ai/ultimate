@@ -10,8 +10,8 @@ export interface ShallowGateJob {
   readonly job: string;
   /** How many commits its checkout holds. */
   readonly depth: number;
-  /** The checkout's folder in the workspace, where a step stands that says no other: `.`. */
-  readonly path: string;
+  /** The checkout's folder in the workspace. Absent: a step that names none stands there. */
+  readonly folder?: string;
   /** The checkout keeps no credential, so a later fetch brings its own. */
   readonly credential: boolean;
   /** The job has the step that fetches the base, under a matrix it does not have. */
@@ -52,23 +52,19 @@ const shell = (run: string): string =>
 
 /** `x verify`, however the binary is reached, and what it is handed up to the next command. */
 const GATE = /(?:^|[\s;&|("'/])(?:x|@ultimat3\/cli)\s+(?:--\s+)?verify(?![\w-])([^\n;&|]*)/g;
-const SCRIPT = /(?:^|[\s;&|("'])bun\s+(?:run\s+)?([\w:.-]+)([^\n;&|]*)/g;
+const SCRIPT = /(^|[\s;&|("'])bun\s+(?:run\s+)?([\w:.-]+)/g;
 
-/** The arguments of every gate `run` starts, through the app's own scripts. */
-function gateRuns(
+/** `run` in the order it runs, each of the app's own scripts written out where it is called. */
+const commandsOf = (
   run: string,
   scripts: Readonly<Record<string, string>>,
   seen: readonly string[] = [],
-): readonly string[] {
-  const commands = shell(run);
-  const direct = [...commands.matchAll(GATE)].map(([, args = '']) => args);
-  const named = [...commands.matchAll(SCRIPT)].flatMap(([, name = '', args = '']) =>
+): string =>
+  shell(run).replace(SCRIPT, (all, head: string, name: string) =>
     Object.hasOwn(scripts, name) && !seen.includes(name)
-      ? gateRuns(scripts[name] ?? '', scripts, [...seen, name]).map((own) => `${own} ${args}`)
-      : [],
+      ? `${head}${commandsOf(scripts[name] ?? '', scripts, [...seen, name])}`
+      : all,
   );
-  return [...direct, ...named];
-}
 
 /** Whether a gate run with these arguments reaches `contract-diff`. */
 function comparesContract(args: string, job: Fields): boolean {
@@ -96,15 +92,6 @@ const inside = (root: string, at: string): string | undefined => {
   return path === '..' || path.startsWith('../') ? undefined : path || '.';
 };
 
-/** Whether `step`, run in `at`, fetches in the checkout at `root`. In doubt it does. */
-function fetches(step: Fields, at: string, root: string, sources: GateSources): boolean {
-  const uses = text(step['uses']);
-  if (uses.startsWith('./')) return fetching(shell(sources.action(uses) ?? ''));
-  const run = shell(text(step['run']));
-  if (!fetching(run)) return false;
-  return at.includes('$') || inside(root, at) !== undefined || MOVES.test(run);
-}
-
 const VALUE = 'matrix\\.[\\w.-]+';
 const WORD = "'[a-z_][^']*'";
 /** What is false without a matrix, whose every value is then empty. */
@@ -118,6 +105,10 @@ const needsMatrix = (condition: string): boolean =>
     .replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1')
     .split('||')
     .every((way) => way.split('&&').some((term) => FALSE.test(term.trim())));
+
+/** A step or a job that is switched off in so many words. */
+const off = (holder: Fields): boolean =>
+  /^\s*(?:false|\$\{\{\s*false\s*\}\})\s*$/.test(String(holder['if']));
 
 const directory = (holder: Fields): unknown =>
   fields(fields(holder['defaults'])['run'])['working-directory'];
@@ -142,9 +133,13 @@ export function shallowGateJobs(
   const file = fields(workflow);
   return Object.entries(fields(file['jobs'])).flatMap(([name, value]) => {
     const job = fields(value);
-    const steps = (Array.isArray(job['steps']) ? job['steps'] : []).map(fields);
-    const at = (step: Fields): string =>
-      text(step['working-directory'] ?? directory(job) ?? directory(file)) || '.';
+    if (off(job)) return [];
+    const steps = (Array.isArray(job['steps']) ? job['steps'] : [])
+      .map(fields)
+      .filter((step) => !off(step));
+    const starts = text(directory(job) ?? directory(file)) || '.';
+    const at = (step: Fields): string => text(step['working-directory']) || starts;
+    const commands = (step: Fields): string => commandsOf(text(step['run']), sources.scripts);
     const path = (checkout: Fields): string => text(fields(checkout['with'])['path']) || '.';
     /** The checkout a step stands in: the last one above it, of this repository, that holds it. */
     const under = (step: Fields, index: number): number =>
@@ -155,12 +150,14 @@ export function shallowGateJobs(
           fields(one['with'])['repository'] === undefined &&
           inside(path(one), at(step)) !== undefined,
       );
+    /** Where in a step's commands its first gate starts; -1 is nowhere. */
+    const starting = (step: Fields): number =>
+      [...commands(step).matchAll(GATE)].find(([, args = '']) => comparesContract(args, job))
+        ?.index ?? -1;
     const gate = steps.findIndex((step, index) => {
       const own = steps[under(step, index)];
       return (
-        own !== undefined &&
-        inside(path(own), at(step)) === sources.app &&
-        gateRuns(text(step['run']), sources.scripts).some((args) => comparesContract(args, job))
+        own !== undefined && inside(path(own), at(step)) === sources.app && starting(step) !== -1
       );
     });
     const from = under(steps[gate] ?? {}, gate);
@@ -169,14 +166,22 @@ export function shallowGateJobs(
     const depth = depthOf(checkout);
     // Two commits hold the one before a push. A pull request's base has no name in any depth.
     if (depth === undefined || depth === 0 || (depth > 1 && !gatesPulls(file['on']))) return [];
-    const brought = steps
-      .slice(from + 1, gate + 1)
-      .filter((step) => fetches(step, at(step), path(checkout), sources));
+    const folder = path(checkout);
+    /** Whether a step fetches in that checkout before the gate starts. In doubt it does. */
+    const brings = (step: Fields): boolean => {
+      const uses = text(step['uses']);
+      if (uses.startsWith('./')) return fetching(shell(sources.action(uses) ?? ''));
+      const run = commands(step).slice(0, step === steps[gate] ? starting(step) : undefined);
+      const stands = at(step).includes('$') || inside(folder, at(step)) !== undefined;
+      return fetching(run) && (stands || MOVES.test(run));
+    };
+    const brought = steps.slice(from + 1, gate + 1).filter(brings);
     const never = (step: Fields): boolean =>
       fields(job['strategy'])['matrix'] === undefined && needsMatrix(text(step['if']));
     if (brought.some((step) => !never(step))) return [];
     const kept = fields(checkout['with'])['persist-credentials'];
     const credential = String(kept) === 'false';
-    return [{ job: name, depth, path: path(checkout), credential, dead: brought.length > 0 }];
+    const named = inside(folder, starts) === '.' ? {} : { folder };
+    return [{ job: name, depth, ...named, credential, dead: brought.length > 0 }];
   });
 }

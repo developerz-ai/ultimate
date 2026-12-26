@@ -11,6 +11,7 @@
 // why: only opening it says whether a session has a terminal; Bun reads no file synchronously.
 import { closeSync, openSync } from 'node:fs';
 import { SHORT_LIMIT_MS } from './heavy-short';
+import type { SeenHolders } from './heavy-short-watch';
 import { endHolders, holdersOf, signalGroup, signalHolders, watchHold } from './heavy-short-watch';
 import type { HandOffChild, Schedule } from './local-cli-handoff';
 import { handOff } from './local-cli-handoff';
@@ -55,7 +56,9 @@ export function hasTerminal(): boolean {
 /** A signal to all of a run, or with 0 the question whether any of it is left. */
 type SignalRun = (signal: NodeJS.Signals | 0) => boolean | Promise<boolean>;
 
-async function stopRun(signalRun: SignalRun, hold: string): Promise<void> {
+async function stopRun(signalRun: SignalRun, hold: string, seen: SeenHolders): Promise<void> {
+  // Who is in it, before the first of them ends: a child is told by its parent, while that is there.
+  await holdersOf(hold, seen);
   const asked = performance.now();
   let alive = await signalRun('SIGTERM');
   while (alive && performance.now() - asked < STOP_GRACE_MS) {
@@ -65,14 +68,16 @@ async function stopRun(signalRun: SignalRun, hold: string): Promise<void> {
   await signalRun('SIGKILL');
   // What moved to a group of its own, until a look finds nobody.
   const until = performance.now() + BACKSTOP_MS;
-  while ((await endHolders(hold)) > 0 && performance.now() < until) await Bun.sleep(STOP_POLL_MS);
+  while ((await endHolders(hold, seen)) > 0 && performance.now() < until) {
+    await Bun.sleep(STOP_POLL_MS);
+  }
 }
 
 /** Stops what a command left running, once it had the time to end by itself. */
-async function stopRest(signalRun: SignalRun, hold: string): Promise<void> {
+async function stopRest(signalRun: SignalRun, hold: string, seen: SeenHolders): Promise<void> {
   const until = performance.now() + SETTLE_MS;
-  while ((await signalRun(0)) || (await holdersOf(hold)).length > 0) {
-    if (performance.now() >= until) return stopRun(signalRun, hold);
+  while ((await signalRun(0)) || (await holdersOf(hold, seen)).length > 0) {
+    if (performance.now() >= until) return stopRun(signalRun, hold, seen);
     await Bun.sleep(STOP_POLL_MS);
   }
 }
@@ -89,6 +94,7 @@ export async function runShort(input: ShortRunInput): Promise<ShortRunResult> {
   const over = new AbortController();
   // Before the command: a wrapper killed in between leaves nothing unwatched.
   const tellGroup = watchHold(hold, over.signal, lifeMs);
+  const seen: SeenHolders = new Map();
   let stopping: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const spawn = (
@@ -106,15 +112,15 @@ export async function runShort(input: ShortRunInput): Promise<ShortRunResult> {
     });
     if (!terminal) tellGroup(child.pid);
     const signalRun: SignalRun = (signal) =>
-      terminal ? signalHolders(hold, signal) : signalGroup(child.pid, signal);
+      terminal ? signalHolders(hold, signal, seen) : signalGroup(child.pid, signal);
     timer = setTimeout(() => {
-      stopping = stopRun(signalRun, hold);
+      stopping = stopRun(signalRun, hold, seen);
     }, limitMs);
     return {
       exited: child.exited.then(async (code) => {
         clearTimeout(timer);
         // Watched until the last of them is gone: the place is given back right after.
-        await (stopping ?? stopRest(signalRun, hold));
+        await (stopping ?? stopRest(signalRun, hold, seen));
         return code;
       }),
       kill: (signal) => void (terminal ? child.kill(signal) : signalGroup(child.pid, signal)),

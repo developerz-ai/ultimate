@@ -128,6 +128,23 @@ function reportOf(
   };
 }
 
+/**
+ * Both queues as one, the older head first. Each is in the order its runs will start in, which their
+ * times are not once the wall clock was set back: so they are never sorted, only merged.
+ */
+export function inOneQueue<T extends { readonly at: number }>(
+  one: readonly T[],
+  other: readonly T[],
+): readonly T[] {
+  const all: T[] = [];
+  const rest = [...other];
+  for (const entry of one) {
+    while (rest[0] !== undefined && rest[0].at < entry.at) all.push(...rest.splice(0, 1));
+    all.push(entry);
+  }
+  return [...all, ...rest];
+}
+
 const NO_LINE: LedgerView = { holds: [], queue: [] };
 
 export async function heavyStatus(ctx: CommandContext): Promise<CommandResult> {
@@ -154,7 +171,7 @@ export async function heavyStatus(ctx: CommandContext): Promise<CommandResult> {
   const mainView = state.on ? readLedger(state.dir, state.tryLock) : NO_LINE;
   // Read with one line too: an invocation with two may be at work on the same ledger.
   const shortView = state.on ? readLedger(state.dir, state.tryLock, 'short') : NO_LINE;
-  const queue = [...mainView.queue, ...shortView.queue].sort((a, b) => a.at - b.at);
+  const queue = inOneQueue(mainView.queue, shortView.queue);
   const waiting = new Set(queue.map((entry) => entry.pid));
   const rowsOf = (view: LedgerView): Promise<readonly Row[]> =>
     Promise.all(
@@ -207,6 +224,8 @@ export async function heavyStatus(ctx: CommandContext): Promise<CommandResult> {
         ? whole.lines
         : [
             ...[lines.short.summary, ...lines.short.lines].map((line) => `${SHORT_LINE}: ${line}`),
+            // Under the short line's, and with its own age: the oldest of all may stand in the other.
+            lines.main.summary,
             ...lines.main.lines,
           ]),
     ],

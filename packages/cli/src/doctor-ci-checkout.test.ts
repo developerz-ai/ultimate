@@ -1,68 +1,41 @@
 // The app's own workflow, read by `x doctor` and so by `x upgrade`: a job that runs the gate over a
-// checkout of one commit is named with the line it is missing. The line is pasted here as printed
-// and run in the clone a runner holds, and the break is seen after it.
+// checkout of one commit is named with the line it is missing, and one that needs no word gets none.
+// The line itself, run in the clone a runner holds: `doctor-ci-checkout-run.test.ts`.
 
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
-import type { RouteFact } from '@ultimat3/manifest';
-import { buildManifest, MANIFEST_FILENAME } from '@ultimat3/manifest';
+import { MANIFEST_FILENAME } from '@ultimat3/manifest';
 import type { TempTree } from '@ultimat3/testing';
-import { TEMP_TREE_GIT_ENV, tempTree } from '@ultimat3/testing';
-import { writeAppManifest } from './app-manifest';
+import { tempTree } from '@ultimat3/testing';
 import { reportDoctor } from './cmd-doctor';
 import { probe } from './cmd-doctor-fixture';
-import { git } from './cmd-upgrade-fixture';
 import { ciCheckoutWarnings } from './doctor-ci-checkout';
-import { exec } from './exec';
+import {
+  appIn,
+  askedOf,
+  expression,
+  GATE,
+  STEPS,
+  scaffolded,
+  stepOf,
+  workflow,
+} from './doctor-ci-checkout-fixture';
 import type { Finding } from './output';
 import { renderJson } from './output';
-import { CI_WORKFLOW_PATH, githubFiles } from './templates/github/ci.yml';
+import { CI_WORKFLOW_PATH } from './templates/github/ci.yml';
 import { CONTRACT_BASE_STEP } from './templates/github/ci-scope';
-import { names } from './templates/naming';
-import { contractDiffOutcome } from './verify-contract-diff';
-
-// Two cases spawn a dozen `git`s: seconds on a loaded runner, never bun's default five.
-setDefaultTimeout(60_000);
 
 let tree: TempTree;
 beforeEach(async () => {
   tree = tempTree('x-doctor-ci-');
   await Bun.write(join(tree.path, '.git/HEAD'), 'ref: refs/heads/main\n');
-  await app(tree.path);
+  await appIn(tree.path);
 });
 afterEach(() => tree.dispose());
 
-const app = async (dir: string, scripts: Readonly<Record<string, string>> = {}) => {
-  await Bun.write(join(dir, MANIFEST_FILENAME), '{}\n');
-  const all = { verify: 'x verify', ...scripts };
-  await Bun.write(join(dir, 'package.json'), JSON.stringify({ name: 'demo', scripts: all }));
-};
+const asked = (text: string): Promise<readonly Finding[]> => askedOf(tree.path, text);
 
-const asked = async (text: string, file = CI_WORKFLOW_PATH): Promise<readonly Finding[]> => {
-  await Bun.write(join(tree.path, file), text);
-  return ciCheckoutWarnings(tree.path);
-};
-
-/** `${{ … }}`, as a workflow spells it. */
-const expression = (text: string): string => ['$', `{{ ${text} }}`].join('');
-
-const STEPS = ['- uses: actions/checkout@v5', '- run: bun install', '- run: bun run verify'];
-/** A workflow of one job, `gate`. */
-const workflow = (steps: readonly string[] = STEPS, on = 'push', job = ''): string =>
-  `name: ci\non: ${on}\njobs:\n  gate:\n    runs-on: ubuntu-latest\n${job}    steps:\n${steps
-    .map((step) => `      ${step}\n`)
-    .join('')}`;
-
-const scaffolded = String(
-  githubFiles(names('demo-app')).find((one) => one.path === CI_WORKFLOW_PATH)?.contents,
-);
-
-/** The step a fix prints, which is the whole of it: what names the file is a comment of YAML's. */
-const stepOf = (warnings: readonly Finding[]): string => {
-  expect(warnings).toHaveLength(1);
-  return warnings[0]?.fix ?? expect.unreachable('the fix holds no step');
-};
 /** `text` with `step` pasted above the first line that runs the gate, at that line's indent. */
 const pasted = (text: string, step: string, gate: string): string =>
   text.replace(
@@ -130,6 +103,18 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
       {},
     ],
     ['a fetch below the gate', ['- run: bunx x verify', '- run: git fetch origin main'], {}],
+    ['a fetch behind the gate, in its step', ['- run: bunx x verify && git fetch origin main'], {}],
+    [
+      'a fetch behind the gate, in a script',
+      ['- run: bun run ci'],
+      { ci: 'bun run verify; git fetch origin main' },
+    ],
+    ['a fetch step switched off', ['- { if: false, run: git fetch origin main }', GATE], {}],
+    [
+      'a fetch step switched off by an expression',
+      [`- { if: "${expression('false')}", run: git fetch origin main }`, GATE],
+      {},
+    ],
     [
       'a comment that says fetch',
       ['- run: |', '    # git fetch origin main', '    bunx x verify'],
@@ -141,7 +126,7 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
       {},
     ],
   ])('%s', async (_name, gate, scripts) => {
-    await app(tree.path, scripts);
+    await appIn(tree.path, scripts);
     expect(await asked(workflow(['- uses: actions/checkout@v5', ...gate]))).toHaveLength(1);
   });
 
@@ -219,6 +204,30 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
     }
   });
 
+  test('the step names its checkout where the steps of the workflow start in another folder', async () => {
+    const starts = (folder: string, holder = ''): string =>
+      `${holder}defaults: { run: { working-directory: ${folder} } }\n`;
+    const gate = ['- working-directory: .', '  run: bun run verify'];
+    const root = workflow([STEPS[0] ?? '', ...gate]);
+    const folder = async (text: string): Promise<unknown> => {
+      const warnings = await asked(text);
+      expect(await asked(pasted(text, stepOf(warnings), '- working-directory: '))).toEqual([]);
+      return (Bun.YAML.parse(stepOf(warnings)) as [Readonly<Record<string, unknown>>])[0][
+        'working-directory'
+      ];
+    };
+    expect(await folder(root)).toBeUndefined();
+    expect(await folder(`${starts('dist')}${root}`)).toBe('.');
+    expect(await folder(workflow([STEPS[0] ?? '', ...gate], 'push', starts('dist', '    ')))).toBe(
+      '.',
+    );
+    // There already.
+    const own = ['- uses: actions/checkout@v5', '  with: { path: app }'];
+    const inside = workflow([...own, '- working-directory: app', '  run: bun run verify']);
+    expect(await folder(inside)).toBe('app');
+    expect(await folder(`${starts('./app')}${inside}`)).toBeUndefined();
+  });
+
   test('two commits serve a push and not a pull request, which has no base branch by name', async () => {
     const steps = [
       '- uses: actions/checkout@v5',
@@ -233,7 +242,7 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
 
   test('an app in a folder of the repository, by the path its reader opens', async () => {
     const dir = join(tree.path, 'apps/shop');
-    await app(dir);
+    await appIn(dir);
     const steps = [...STEPS.slice(0, 2), '- working-directory: apps/shop', '  run: bun run verify'];
     await Bun.write(join(tree.path, CI_WORKFLOW_PATH), workflow(steps));
     const [warning] = await ciCheckoutWarnings(dir);
@@ -279,6 +288,19 @@ describe('x doctor · a workflow with nothing to say about', () => {
     ],
     ['no gate', ['- uses: actions/checkout@v5', '- run: bun test']],
     [
+      'a fetch between a gate that is switched off and the one that runs',
+      [
+        '- uses: actions/checkout@v5',
+        '- { if: false, run: bunx x verify }',
+        '- run: git fetch origin main',
+        '- run: bun run verify',
+      ],
+    ],
+    [
+      'a gate that is switched off',
+      ['- uses: actions/checkout@v5', '- { if: false, run: bunx x verify }'],
+    ],
+    [
       'a gate without contract-diff',
       ['- uses: actions/checkout@v5', '- run: bun run verify --only typecheck,lint'],
     ],
@@ -312,12 +334,26 @@ describe('x doctor · a workflow with nothing to say about', () => {
     expect(await asked(workflow(steps))).toEqual([]);
   });
 
+  test('a script that fetches, called before the gate or by it', async () => {
+    await appIn(tree.path, { base: 'git fetch origin main', ci: 'bun run base && x verify' });
+    expect(await asked(workflow([STEPS[0] ?? '', '- run: bun run base', GATE]))).toEqual([]);
+    expect(await asked(workflow([STEPS[0] ?? '', '- run: bun run ci']))).toEqual([]);
+  });
+
+  test('a job that is switched off', async () => {
+    expect(await asked(workflow(STEPS, 'push', '    if: false\n'))).toEqual([]);
+  });
+
   test('a local action that fetches', async () => {
     const action =
       'runs:\n  using: composite\n  steps:\n    - run: git fetch origin main\n      shell: bash\n';
     await Bun.write(join(tree.path, '.github/actions/base/action.yml'), action);
     const steps = [STEPS[0] ?? '', '- uses: ./.github/actions/base', STEPS[2] ?? ''];
     expect(await asked(workflow(steps))).toEqual([]);
+    // Its steps stand where they say, which the workflow does not hold.
+    const own = ['- uses: actions/checkout@v5', '  with: { path: app }'];
+    const gate = ['- working-directory: app', '  run: bun run verify'];
+    expect(await asked(workflow([...own, steps[1] ?? '', ...gate]))).toEqual([]);
     expect(
       await asked(workflow([STEPS[0] ?? '', '- uses: ./.github/actions/gone', STEPS[2] ?? ''])),
     ).toHaveLength(1);
@@ -334,92 +370,3 @@ describe('x doctor · a workflow with nothing to say about', () => {
     expect(await ciCheckoutWarnings(tree.path)).toEqual([]);
   });
 });
-
-const route = (url: string): RouteFact => ({
-  url,
-  render: 'ssr',
-  offline: 'network-only',
-  hydrate: 'never',
-  revalidateTags: [],
-  surface: 'site',
-});
-const built = (...urls: readonly string[]) =>
-  buildManifest({ app: { name: 'fixture', version: '1.0.0' }, routes: urls.map(route) });
-
-describe.skipIf(process.platform === 'win32')(
-  'x doctor · its line, run as a runner runs it',
-  () => {
-    /**
-     * A repository, and what `actions/checkout` leaves of one ref of it at depth 1. `pushed` is a
-     * push of two commits with the break in the first, and the event file GitHub leaves of it.
-     */
-    const checkout = async (ref: string, as: string, pushed: boolean) => {
-      const origin = join(tree.path, 'origin');
-      await git(tree.path, 'init', '-q', '-b', 'trunk', origin);
-      const commit = async (message: string, ...urls: readonly string[]): Promise<string> => {
-        await writeAppManifest(origin, built(...urls));
-        await Bun.write(join(origin, 'message.txt'), message);
-        await git(origin, 'add', '-A');
-        await git(origin, '-c', 'commit.gpgsign=false', 'commit', '-qm', message);
-        return (await git(origin, 'rev-parse', 'HEAD')).trim();
-      };
-      const start = await commit('published', '/posts', '/about');
-      if (ref !== 'trunk') await git(origin, 'checkout', '-qb', ref);
-      await commit('the break', '/posts');
-      const event = join(tree.path, 'event.json');
-      if (pushed) {
-        await commit('a readme', '/posts');
-        await Bun.write(event, JSON.stringify({ ref: `refs/heads/${ref}`, before: start }));
-      }
-      const dir = join(tree.path, 'runner');
-      await git(tree.path, 'init', '-q', dir);
-      await git(dir, 'remote', 'add', 'origin', `file://${origin}`);
-      await git(dir, 'fetch', '-q', '--no-tags', '--depth=1', 'origin', `+refs/heads/${ref}:${as}`);
-      await git(dir, 'checkout', '-q', '--detach', as);
-      return { dir, env: pushed ? { GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: event } : {} };
-    };
-
-    const FOLDER = [
-      '- uses: actions/checkout@v5',
-      '  with: { path: runner }',
-      '- working-directory: runner',
-      '  run: bun run verify',
-    ];
-    test.each([
-      ['a push, line alone', 'trunk', 'refs/remotes/origin/trunk', workflow(), undefined],
-      ['a checkout in a folder', 'trunk', 'refs/remotes/origin/trunk', workflow(FOLDER), undefined],
-      [
-        'a push, with the job token',
-        'trunk',
-        'refs/remotes/origin/trunk',
-        scaffolded.replace(CONTRACT_BASE_STEP, ''),
-        undefined,
-      ],
-      [
-        'a pull request',
-        'feature',
-        'refs/remotes/pull/1/merge',
-        workflow(STEPS, 'pull_request'),
-        { GITHUB_BASE_REF: 'trunk' },
-      ],
-    ])('%s: the break is seen after it', async (_name, ref, as, text, pull) => {
-      const [step] = Bun.YAML.parse(stepOf(await asked(text))) as [
-        { readonly run: string; readonly 'working-directory'?: string },
-      ];
-      const { dir, env: event } = await checkout(ref, as, pull === undefined);
-      const env = { CI: 'true', ...event, ...pull };
-      const before = await contractDiffOutcome(dir, exec, built('/posts'), env);
-      expect(before.findings[0]?.cause).toStartWith('not judged, nothing was compared');
-      // A step stands where it says, from the workspace, which is the checkout unless that has a path.
-      const workspace = text.includes('path: runner') ? tree.path : dir;
-      const ran = await exec(['bash', '-eo', 'pipefail', '-c', step.run], {
-        cwd: join(workspace, step['working-directory'] ?? '.'),
-        env: TEMP_TREE_GIT_ENV,
-      });
-      expect([ran.code, ran.ok ? '' : ran.stderr]).toEqual([0, '']);
-      const { findings, warnings } = await contractDiffOutcome(dir, exec, built('/posts'), env);
-      const told = [...findings.map((one) => one.cause), ...(warnings ?? [])];
-      expect(told).toEqual([expect.stringContaining('/about')]);
-    });
-  },
-);

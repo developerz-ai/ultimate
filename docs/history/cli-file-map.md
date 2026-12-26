@@ -50,10 +50,11 @@ Which bus carries cache and ISR invalidations between replicas — one rule, one
 
 - a step past its deadline is `X_VERIFY_STEP_TIMEOUT`: its children carry `ULTIMATE_VERIFY_STEP` and are killed by that tag; a step that made no progress names the test file `bun test` had not finished, one that outgrew its deadline names none (`meta.inFlight[].interrupted`); tests failed before the stop are `X_TEST_FAILED`. Full rule: `docs/history/cli.md`
 - `verify-stalled-{stop,files,headers,progress,output}.ts`: every child a step starts is recorded, and at the stop bun's own text gives each file `finished` with a verdict, `interrupted`, `never_started` or `unknown`. A doubt is never `finished`:
-  - a header counts only where bun prints one: an empty line above; in turn, in a serial run; after a result, under `--parallel`
-  - of the worker stops only the first `--parallel` width name what was running: bun starts a worker again for each one killed
+  - a header counts only where bun prints one: an empty line above; in turn, in a serial run; after a result, under `--parallel`. The next file's name with no empty line above it, and nothing after it to confirm it: that file and the one before it are `unknown`
+  - bun starts a worker again for each one killed, and the order of the stops tells nobody apart: with more stops than workers, a stopped file that had printed before the first stop, or by it, was a first worker's, and the others are `unknown`. So is every printed file where a worker was killed with no word of its file, where more deaths are told than workers were stopped, and where `--parallel` states no width
   - a file bun gave up (`✗ a.test.ts (no live workers)`) never started, though the closing line counts it
-- `.x/verify-stopped/<step>-<run>.log`: what the step printed, redacted, at most 4,000,000 characters (the middle goes), the newest ten files
+- `verify-stalled-redact.ts`: the one rule for what is masked. The values a child is started with, in its environment or behind a credential flag of its argv, are known before it runs and to the whole run of the gate (`inOneRun`, opened by `withVerifyProgress`), and forgotten with it. In doubt it masks
+- `.x/verify-stopped/<step>-<run>.log`: what the step printed, redacted, at most 4,000,000 characters (the middle goes), the newest ten files. Of a run that never ended for its runner, what it had streamed, without the word it was cut in
 
 ## `runtime-render.ts` / `runtime-render-document.ts` / `runtime-isr-outcome.ts` / `route-islands.ts` / `runtime-assets.ts` / `runtime-storage.ts` / `runtime-hooks.ts` / `api-routes.ts`
 

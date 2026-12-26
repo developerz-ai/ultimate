@@ -292,7 +292,8 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
     prepareLedger(dir);
     const holder = reserver({ dir, capacityMb: 10, mb: 10, label: 'holder' });
     await holder.until('held');
-    const ready = join(dir, 'ready');
+    const refused = join(dir, 'refused');
+    const seen = join(dir, 'seen');
     const queued = (): number => readdirSync(join(dir, 'queue')).length;
     let passed: boolean | undefined;
     let other: ReturnType<typeof reserver> | undefined;
@@ -300,16 +301,23 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
       // The first lock taken with a file made and nothing to see of it yet: this run's own ticket.
       const joining = readdirSync(dir).some((name) => name.startsWith('tmp-join-'));
       if (joining && passed === undefined) {
-        const before = `require('node:fs').writeFileSync(${JSON.stringify(ready)}, '');`;
+        // It looks at its clock after every try at the lock. That one stands still until `seen`, so it
+        // never gives the lock up, however long this process is off the CPU; and after so many looks
+        // it says that it was refused.
+        const before = `const real = performance.now.bind(performance); const start = real();
+          let looks = 0;
+          performance.now = () => {
+            if (++looks === 20) appendFileSync(${JSON.stringify(refused)}, '');
+            return existsSync(${JSON.stringify(seen)}) ? real() : start;
+          };`;
         other = reserver({ dir, capacityMb: 10, mb: 5, label: 'second', before });
-        const until = (done: () => boolean, ms: number): void => {
-          for (const end = performance.now() + ms; !done() && performance.now() < end; )
-            // real-clock: another process joins meanwhile, and a lock is taken without a turn
-            Bun.sleepSync(5);
-        };
-        until(() => existsSync(ready), 20_000);
-        until(() => queued() > 0, 500);
+        for (const end = performance.now() + 20_000; performance.now() < end; ) {
+          if (existsSync(refused) || queued() > 0) break;
+          // real-clock: another process joins meanwhile, and a lock is taken without a turn
+          Bun.sleepSync(5);
+        }
         passed = queued() > 0;
+        writeFileSync(seen, '');
       }
       return lock(fd);
     };
