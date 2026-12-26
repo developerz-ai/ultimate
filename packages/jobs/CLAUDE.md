@@ -134,13 +134,12 @@ any rule with no `†` and no other named long form is at [`docs/history/jobs.md
   re-arms at the floor. †
 - **Every timer body catches before it finalises.**
 - Cancellation, deadlines, `traceparent`, suspension vs shed, wiring throws:
-  `docs/history/jobs-worker-cancellation.md` (moved 2026-11-09).
+  `docs/history/jobs-worker-cancellation.md`.
 - **`step.run` hydrates from ONE `store.list(runId)`**; `claimName` reads a Set. †
-- **`step.waitForEvent` on a bus with `stored === false` is REFUSED outside development and
-  test** (`steps-wait.ts` reads `bus?.stored === false && !isLocal({ fallback: 'production' })`) with `X_DRIVER_UNAVAILABLE`:
-  the aging cohort parks to its 24 h timeout and resolves `undefined`, silently, nothing being
-  written before the timeout. The mirror that got it right is `eventPrompt()`
-  (`@ultimat3/scraping` `src/event-prompt.ts`). †
+- **`step.waitForEvent` on a bus with `stored === false` is REFUSED outside `isLocal()`** with
+  `X_DRIVER_UNAVAILABLE` (`steps-wait.ts`): parked, it times out unsaid. †
+- **A row goes back once the steps its body left running are recorded, or cut at their bound**:
+  a park `timeout`, a failure one lease (`execute-leave.ts`); none STARTS past a throw. †
 
 ## Rules — long form
 
@@ -200,6 +199,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `register.ts` | `registerJobs`/`registerTasks` over a module namespace + the registrar announcements; an `action-job` projection is `X_ACTION_JOB_UNBRIDGED` |
 | `describe.ts` | one handle's JSON projection; `describeJobs()` maps it |
 | `steps.ts` / `-core.ts` / `-wait.ts` / `-unwind.ts` / `step-scope.ts` | replay runner; core; `waitForEvent`; compensation; `currentStep()`, `onGivenUp` |
+| `steps-in-flight.ts` / `steps-order.ts` / `watched-wait.ts` | steps in flight; replay order; bounded wait |
 | `steps-timeout.ts` / `-suspension.ts` | a step's ceiling; `StepSuspension`, `UnwindReached`, timeout marker |
 | `steps-owed.ts` / `-write.ts` | the steps still to undo; one body run and recorded |
 | `cancel-pg.ts` / `-memory.ts` / `-end.ts` | a cancel of a run that owes an undo |
@@ -225,7 +225,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `retry.ts` / `retry-default.ts` | the dead-letter decision; the app's default, resolved when `handle.retry` is READ |
 | `retry-classification.ts` | what the thrown error says, and the stop reason |
 | `retry-jitter.ts` | `retry.jitter` refused at `job()` unless a `JitterMode` |
-| `execute-unwind.ts` / `execute-ctx.ts` | a saga failed for good; caller ctx |
+| `execute-unwind.ts` / `-leave.ts` / `-ctx.ts` | a saga failed for good; the wait before a hand-back; caller ctx |
 | `execute-report.ts` | a failed attempt's visibility: dead letter to the tracker, retry to `jobs_retried_total` |
 | `execute.ts` (+`-result.ts`) / `run-deadline.ts` | `executeJob`: one claimed job run and settled; its deadline: cancel, then fail |
 | `heartbeat.ts` / `job-lease.ts` | one claimed job's lease: the renewal interval and the loss it reports; `args.lease`, the body's view of it |

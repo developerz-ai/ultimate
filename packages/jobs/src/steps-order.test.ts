@@ -1,0 +1,132 @@
+// What holds an answer back in `steps-order.ts`, and what lets it go again: the store, a refused write,
+// the end of the attempt. What a body sees of the order is `steps-order-fixture.ts`, on every store.
+
+import { expect, test } from 'bun:test';
+import { stepOrder } from './steps-order';
+import { loopTurn } from './watched-wait';
+
+const turns = async (count = 20): Promise<void> => {
+  for (let turn = 0; turn < count; turn += 1) await loopTurn();
+};
+
+/** Two steps asked for together, the first of them on its way to a store that does not answer. */
+const behind = () => {
+  const attempt = new AbortController();
+  const order = stepOrder(attempt.signal);
+  order.recorded([]);
+  const askedAt = order.given();
+  const said: string[] = [];
+  const stamps = [order.stamp('first', 100), order.stamp('second', 100)];
+  const answered = (name: string): void => {
+    void order.answer(name, askedAt).then(() => said.push(name));
+  };
+  return { attempt, order, said, stamps, answered };
+};
+
+test('each completed step gets an instant of its own, and the same one when it is asked again', () => {
+  const { order, stamps } = behind();
+  expect(stamps).toEqual([100, 101]);
+  expect([order.stamp('first', 500), order.stamp('third', 90)]).toEqual([100, 102]);
+});
+
+test('a later answer waits for the record before it, and both come in order', async () => {
+  const { order, said, answered } = behind();
+  order.landed('second');
+  answered('second');
+  await turns();
+  expect(said).toEqual([]);
+  order.landed('first');
+  answered('first');
+  await turns();
+  expect(said).toEqual(['first', 'second']);
+});
+
+test('a record that is refused holds nothing back', async () => {
+  const { order, said, answered } = behind();
+  order.landed('second');
+  answered('second');
+  order.gone('first');
+  await turns();
+  expect(said).toEqual(['second']);
+});
+
+test('nor does a store that never answers, once the attempt is over', async () => {
+  const { attempt, order, said, answered } = behind();
+  order.landed('second');
+  answered('second');
+  await turns();
+  attempt.abort();
+  await turns();
+  expect(said).toEqual(['second']);
+});
+
+test('a record on its way holds back no answer that is on the record before it', async () => {
+  const order = stepOrder(new AbortController().signal);
+  const step = { runId: 'r', status: 'completed', startedAt: 1, attempts: 1 } as const;
+  order.recorded([
+    { ...step, name: 'before', completedAt: 1 },
+    { ...step, name: 'asked for later', completedAt: 2 },
+    { ...step, name: 'after', completedAt: 3 },
+  ]);
+  const said: string[] = [];
+  const answered = (name: string): void => {
+    void order.answer(name, -1).then(() => said.push(name));
+  };
+  answered('after');
+  await turns();
+  order.stamp('on its way', 4);
+  order.stamp('behind it', 5);
+  order.landed('behind it');
+  answered('behind it');
+  await turns();
+  answered('asked for later');
+  await turns();
+  expect(said).toEqual(['after', 'asked for later']);
+  order.landed('on its way');
+  await turns();
+  expect(said).toEqual(['after', 'asked for later', 'behind it']);
+});
+
+// Passed over while the body did work of its own: asked for late, it is still before the ones after it.
+test('an answer that has a verdict to pass is not overtaken, asked for late as well', async () => {
+  const order = stepOrder(new AbortController().signal);
+  const step = { runId: 'r', status: 'completed', startedAt: 1, attempts: 1 } as const;
+  order.recorded(
+    ['event', 'before', 'after'].map((name, at) => ({ ...step, name, completedAt: at })),
+  );
+  const said: string[] = [];
+  const answered = (name: string): Promise<unknown> =>
+    order.answer(name, -1).then(() => said.push(name));
+  await answered('before');
+  let pass = (): void => undefined;
+  const verdict = new Promise<void>((resolve) => {
+    pass = resolve;
+  });
+  void order.judged('event', () => verdict).then(() => answered('event'));
+  void answered('after');
+  await turns();
+  expect(said).toEqual(['before']);
+  pass();
+  await turns();
+  expect(said).toEqual(['before', 'event', 'after']);
+});
+
+test('steps one after another are answered at once', async () => {
+  const order = stepOrder(new AbortController().signal);
+  const steps = Array.from({ length: 50 }, (_, index) => ({
+    runId: 'r',
+    name: `page ${index}`,
+    status: 'completed' as const,
+    startedAt: index,
+    completedAt: index,
+    attempts: 1,
+  }));
+  order.recorded(steps);
+  let turned = 0;
+  void loopTurn().then(() => {
+    turned += 1;
+  });
+  for (const { name } of steps) await order.answer(name, order.given());
+  // Not one turn of the loop for all fifty: a backfill replays thousands.
+  expect(turned).toBe(0);
+});
