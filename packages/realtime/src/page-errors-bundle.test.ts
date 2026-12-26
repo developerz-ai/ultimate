@@ -23,7 +23,11 @@ async function chunk(hook: string, minify: boolean): Promise<string> {
   const entry = join(FIXTURE_DIR, `${hook}.ts`);
   await Bun.write(
     entry,
-    `import { ${hook} } from '@ultimat3/realtime';\nglobalThis.probe = ${hook};\n`,
+    hook === 'channelRef'
+      ? `import { channelRef, useChannel } from '@ultimat3/realtime';
+globalThis.probe = () => useChannel(channelRef('feed', { params: ['orgId'] }), { orgId: 'one' });
+`
+      : `import { ${hook} } from '@ultimat3/realtime';\nglobalThis.probe = ${hook};\n`,
   );
   const built = await Bun.build({ entrypoints: [entry], target: 'browser', format: 'esm', minify });
   const output = built.outputs[0];
@@ -51,6 +55,7 @@ describe('the browser path to a record', () => {
       const modules = await retained(hook);
       expect(modules).toContain('realtime/src/page-errors.ts');
       expect(modules).not.toContain('realtime/src/errors.ts');
+      expect(modules).not.toContain('realtime/src/error-titles-server.ts');
     }, 60_000);
   }
 });
@@ -61,10 +66,22 @@ describe('the browser path to a record', () => {
 // Measured 2026-10-10, Bun 1.4.2, `minify: true`, an island whose whole body is `useChannel`:
 // 12,692 B (5,407 gzip) → 8,121 B (3,658 gzip) with the registration through `@ultimat3/core/page`.
 describe('what reaching the barrel costs an island that only follows a channel', () => {
+  test('useChannel with channelRef retains no server refusals or titles', async () => {
+    const modules = await retained('channelRef');
+    expect(modules).toContain('realtime/src/channel-ref.ts');
+    expect(modules).toContain('realtime/src/use-channel.ts');
+    expect(modules).toContain('realtime/src/page-errors.ts');
+    expect(modules).toContain('realtime/src/error-titles.ts');
+    expect(modules).not.toContain('realtime/src/errors.ts');
+    expect(modules).not.toContain('realtime/src/error-titles-server.ts');
+  }, 60_000);
+
   test('realtime titles its own codes, and brings no other package table', async () => {
     const modules = await retained('useChannel');
     expect(modules).toContain('realtime/src/error-titles.ts');
     expect(modules).toContain('realtime/src/use-channel.ts');
+    expect(modules).not.toContain('realtime/src/errors.ts');
+    expect(modules).not.toContain('realtime/src/error-titles-server.ts');
     expect(modules).not.toContain('core/src/core-error-codes.ts');
     expect(modules).not.toContain('core/src/schema-error-codes.ts');
     expect(modules).not.toContain('schema/src/error-codes.ts');
