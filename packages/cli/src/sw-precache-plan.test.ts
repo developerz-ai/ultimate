@@ -191,7 +191,7 @@ describe('every route, once per routed locale', () => {
  * see the site assets), the build id as the revision unless the URL is content-addressed.
  */
 describe('the offline placeholders', () => {
-  const plan = (placeholders: readonly string[]) =>
+  const plan = (placeholders: readonly string[], buildId = 'build-1') =>
     precacheAssets({
       routes: ROUTES,
       documents: new Map(),
@@ -200,7 +200,7 @@ describe('the offline placeholders', () => {
       styles: styleBundleOf([]),
       scripts: [],
       fallback: '/offline',
-      placeholders: { urls: placeholders, buildId: 'build-1' },
+      placeholders: { urls: placeholders, buildId },
     });
 
   test('a configured image and font appear in the precache manifest', () => {
@@ -212,6 +212,19 @@ describe('the offline placeholders', () => {
       revision: '/assets/fonts/fallback.0a1b2c3d.woff2',
       bytes: 0,
     });
+  });
+
+  // The worker copies an entry from an earlier build when its revision is its url. A url that was
+  // stamped with a build id once must never become one of those: its old bytes would stay.
+  test('whether a url is its own revision is the same in every build', () => {
+    const urls = ['/offline.png', '/icons/offline.png', '/assets/fonts/fallback.0a1b2c3d.woff2'];
+    const own = (buildId: string) =>
+      plan(urls, buildId)
+        .filter(({ url, revision }) => urls.includes(url) && url === revision)
+        .map(({ url }) => url);
+    for (const build of ['build-1', 'build-2']) {
+      expect(own(build)).toEqual(['/assets/fonts/fallback.0a1b2c3d.woff2']);
+    }
   });
 
   test('deduped: one URL configured twice, or already precached as a chunk, is one entry', () => {

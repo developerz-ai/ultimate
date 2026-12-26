@@ -118,7 +118,7 @@ describe('serviceWorkerArtifacts', () => {
   test('the head names the register script, and the register script is external', () => {
     const artifacts = build();
 
-    expect(artifacts.head).toBe(`<script src="${SW_REGISTER_PATH}" defer></script>`);
+    expect(artifacts.head).toBe(`<script src="${SW_REGISTER_PATH}" async></script>`);
     // NEVER inline: `startWeb` computes a `script-src` sha256 per inline script, so an unhashed
     // one is blocked in the container while passing report-only under `x dev` — which is how the
     // hydration runtime shipped broken once already.
