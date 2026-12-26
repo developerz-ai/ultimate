@@ -168,6 +168,44 @@ join and it reads `joining` for as long as it is held.
 
 ## Channel events from a job or an action
 
+For page-backed events-only channels, capture a position **before** reading page state. Carry the
+JSON-safe string in island props, then pass it to the browser's subscription:
+
+```ts
+import { allow } from '@ultimat3/policy';
+import { channel, channelRef, useChannel } from '@ultimat3/realtime';
+import { captureChannelPosition } from '@ultimat3/realtime/server';
+
+// Browser-safe ref, in the application's channel-ref module.
+const orgFeedRef = channelRef('page-feed', { params: ['orgId'] });
+// Server declaration, in a separate server-only module.
+const orgFeed = channel(orgFeedRef, { policy: allow('public'), events: true });
+
+async function loadPage<State>(orgId: string, readPageState: (id: string) => Promise<State>) {
+  const position = await captureChannelPosition(orgFeed, { orgId });
+  const state = await readPageState(orgId);
+  return { position, state, orgId }; // Render as island props.
+}
+
+// Island module imports only the ref and browser hook. The application supplies scheduleRefresh.
+function holdPage(props: { position: string; orgId: string }, scheduleRefresh: () => void) {
+  return useChannel(orgFeedRef, { orgId: props.orgId }, {
+    position: props.position,
+    onEvent: () => scheduleRefresh(),
+    onGap: () => scheduleRefresh(),
+  });
+}
+```
+
+As of 2026-12, a fixed shared member per topic retains a unique opaque token for 24 hours.
+Application publishes replace it before live delivery, even with no subscribers; presence does
+not advance it. After installing the live bridge, a position-bearing events-only join compares
+the captured token. Changed or missing/expired state sends one explicit invalidation, not exact
+event replay. An unchanged token causes no extra page read. Shared-state failures reject rather
+than claiming a trustworthy resume. Custom transports must implement shared state consistently
+across their nodes through `Transport.shared`; positions are neither timestamps nor node sequences.
+Legacy subscriptions without `position` and records `since` cursors keep their existing behavior.
+
 The `ChannelHub` lives in the `sync` role. Everything else publishes an event with
 `publishChannelEvent` (`./server`), on the bus the boot installed for the process — every role's
 `startServices` installs the process's transport (`installChannelTransport`, `./adapter`): `runtime.ts`'s `transport`, else
@@ -772,7 +810,7 @@ made it — a key already queued collapses as always, and nothing queued is ever
 - **Backpressure drops patch frames.** That is safe *only* because a re-snapshot is cheap: the drop
   is recorded on the socket (`desynced`) and the next delivery re-snapshots rather than diverging.
 - **A dropped `events` frame is not repaired** (a dropped `records` frame is: `replay-gap` once the
-  socket drains). An event has no cursor, no mark and no re-snapshot, so tier 1's `events` are
+  socket drains). An event has no replay cursor or re-snapshot, so tier 1's live `events` are
   **at most once**. Every refusal is counted — the series
   `channel_frames_dropped_total` (no labels: a topic is client-chosen, so a per-topic label is
   unbounded series one socket can mint), the log line `channel.frames_dropped` at `warn` carrying
@@ -781,7 +819,9 @@ made it — a key already queued collapses as always, and nothing queued is ever
   and removed — a per-socket count leaves exactly when loss is worst. Distinct from
   `SyncSocket.droppedFrames`, which counts every kind of frame one connection lost and dies with it.
   `records` frames carry a per-node `seq`/`epoch`, which is what lets them be repaired; `events`
-  carry none. **Anything that must arrive belongs on a live query or a `records` channel.**
+  carry no records cursor. Opt-in `eventPosition` metadata invalidates page state on a later join,
+  but never replays lost events or repairs a dropped live frame immediately.
+  **Anything that must arrive belongs on a live query or a `records` channel.**
 - **Bun's native WS pub/sub is not used.** `subscribeTopic` does not call `ws.subscribe` and the
   websocket config declares no `publishToSelf`; every channel message is one filtered `send` per
   socket through `SocketRegistry.deliver`, reading a per-topic index rather than walking the socket

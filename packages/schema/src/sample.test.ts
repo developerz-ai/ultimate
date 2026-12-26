@@ -268,11 +268,12 @@ describe('sampleGaps', () => {
  * instead.
  */
 describe('a foreign format is looked up in the table, never on Object.prototype', () => {
-  const foreignFormat = (format: string): AnySchema =>
-    ({
+  const foreignFormat = (format: string): AnySchema => {
+    return {
       node: { kind: 'string', format },
       '~standard': { version: 1, vendor: 'other', validate: (value: unknown) => ({ value }) },
-    }) as unknown as AnySchema;
+    } as unknown as AnySchema;
+  };
 
   test('an unknown format samples the ordinary string, whatever the word is', () => {
     for (const format of ['constructor', 'valueOf', 'toString', 'invented-by-a-provider']) {
@@ -294,8 +295,8 @@ describe('a foreign format is looked up in the table, never on Object.prototype'
  * computed key (`t.object({ [name]: t.string })`) or a provider whose IR came from JSON.
  */
 describe('a required field named after a prototype member becomes an own key', () => {
-  const withField = (field: string): AnySchema =>
-    ({
+  const withField = (field: string): AnySchema => {
+    return {
       node: {
         kind: 'object',
         properties: Object.fromEntries([
@@ -304,7 +305,8 @@ describe('a required field named after a prototype member becomes an own key', (
         ]),
       },
       '~standard': { version: 1, vendor: 'other', validate: (value: unknown) => ({ value }) },
-    }) as unknown as AnySchema;
+    } as unknown as AnySchema;
+  };
 
   // Held in a const, not written as a literal member access: `sample.__proto__` is the deprecated
   // ACCESSOR (biome's `noProto`), and the whole point is that this is an ordinary own key.

@@ -17,6 +17,7 @@ export interface ChannelSubscribeTarget {
   readonly channel: string;
   readonly params: Readonly<Record<string, string>>;
   readonly since?: ChannelSince;
+  readonly eventPosition?: string;
 }
 
 /** type → record key → row: the same keyed shape as core's `RecordEnvelope.records`. */
@@ -53,6 +54,7 @@ export interface ChannelEventsFrame {
   readonly v: number;
   readonly channel: string;
   readonly event: JsonObject;
+  readonly eventPosition?: string;
 }
 
 /** "Your copy of this channel is wrong since `epoch`": re-run its catch-up read, then resume. */
@@ -61,6 +63,7 @@ export interface ReplayGapFrame {
   readonly v: number;
   readonly channel: string;
   readonly epoch: string;
+  readonly eventPosition?: string;
 }
 
 export type ChannelWireFrame = ChannelRecordsFrame | ChannelEventsFrame | ReplayGapFrame;

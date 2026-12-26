@@ -2,18 +2,186 @@
 // never runs. `channelRef('feed', { params })` declares it; a gap on it restarts the cursor with no
 // read; a server half that adds `records` to a ref with no read is refused where it is written.
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, spyOn, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
 import { clearRegistry, entity, uuid } from '@ultimat3/entity';
+import { ChannelHub } from './channel';
 import { channel } from './channel-decl';
+import {
+  captureChannelPosition,
+  installChannelTransport,
+  publishChannelEvent,
+} from './channel-publish';
 import { catchUpReadOf, channelRef } from './channel-ref';
 import { clearChannels } from './channel-registry';
 import { ChannelBook } from './client-channels';
+import { InProcessTransport } from './fanout';
 import { OPEN_POLICY } from './policy-fake-fixture';
 import { RecordStore } from './record-store';
-import { PROTOCOL_VERSION } from './sync-protocol';
+import { SocketRegistry, SyncSocket, type WsLike } from './socket';
+import { decode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
 
 const rows = entity('events_only_rows', { columns: { id: uuid().primaryKey(), orgId: uuid() } });
+
+test('page captures detect subscriber-free changes, last-member drops, and bridge-opening changes', async () => {
+  const feed = channel(channelRef('page-position', { params: ['orgId'] }), {
+    policy: OPEN_POLICY,
+    events: true,
+  });
+  const params = { orgId: 'o1' };
+  const transport = new InProcessTransport();
+  const release = installChannelTransport(transport);
+  const sockets = new SocketRegistry();
+  const hub = new ChannelHub({ transport, sockets, channels: [feed] });
+  const frames: Frame[] = [];
+  const ws: WsLike = {
+    send: (data) => {
+      frames.push(decode(data));
+      return data.length;
+    },
+    close: () => undefined,
+    subscribe: () => undefined,
+    unsubscribe: () => undefined,
+    getBufferedAmount: () => 0,
+  };
+  const socket = new SyncSocket({ ws, clientBuildId: 'b', serverBuildId: 'b', actor: null });
+  sockets.add(socket);
+  const join = (eventPosition: string) =>
+    hub.subscribeChannel(socket, { kind: 'channel', channel: feed.name, params, eventPosition });
+  const gaps = () => frames.filter((frame) => frame.type === 'replay-gap');
+  try {
+    const initial = await captureChannelPosition(feed, params);
+    await join(initial);
+    expect(gaps()).toEqual([]);
+    hub.unsubscribe(socket, feed.topic(params));
+    await transport.shared.drop(`channel-position:${feed.topic(params)}`, 'position');
+    await join(initial);
+    expect(gaps()).toHaveLength(1);
+    hub.unsubscribe(socket, feed.topic(params));
+    for (let round = 0; round < 2; round += 1) {
+      const position = await captureChannelPosition(feed, params);
+      await publishChannelEvent(feed, params, { changed: round });
+      frames.length = 0;
+      await join(position);
+      expect(gaps()).toHaveLength(1);
+      expect(gaps()[0]).toHaveProperty('eventPosition');
+      hub.unsubscribe(socket, feed.topic(params));
+    }
+    const position = await captureChannelPosition(feed, params);
+    const entered = Promise.withResolvers<void>();
+    const proceed = Promise.withResolvers<void>();
+    const subscribe = transport.subscribe.bind(transport);
+    const spy = spyOn(transport, 'subscribe').mockImplementation(async (...args) => {
+      entered.resolve();
+      await proceed.promise;
+      return subscribe(...args);
+    });
+    try {
+      frames.length = 0;
+      const joining = join(position);
+      await entered.promise;
+      await publishChannelEvent(feed, params, { changed: 'during-open' });
+      proceed.resolve();
+      await joining;
+      expect(gaps()).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  } finally {
+    release();
+    await hub.close();
+    await transport.close();
+  }
+});
+
+test('failed shared comparisons reject and release the bridge', async () => {
+  const feed = channel(channelRef('failed-position', { params: [] }), {
+    policy: OPEN_POLICY,
+    events: true,
+  });
+  const transport = new InProcessTransport();
+  const failure = new TypeError('shared unavailable');
+  const spy = spyOn(transport.shared, 'entries').mockRejectedValue(failure);
+  const sockets = new SocketRegistry();
+  const hub = new ChannelHub({ transport, sockets, channels: [feed] });
+  const socket = new SyncSocket({
+    ws: {
+      send: (data) => data.length,
+      close: () => undefined,
+      subscribe: () => undefined,
+      unsubscribe: () => undefined,
+      getBufferedAmount: () => 0,
+    },
+    clientBuildId: 'b',
+    serverBuildId: 'b',
+    actor: null,
+  });
+  sockets.add(socket);
+  try {
+    await expect(
+      hub.subscribeChannel(socket, {
+        kind: 'channel',
+        channel: feed.name,
+        params: {},
+        eventPosition: 'before',
+      }),
+    ).rejects.toBe(failure);
+    expect(socket.topics.size).toBe(0);
+    expect(hub.topicCount).toBe(0);
+  } finally {
+    spy.mockRestore();
+    await hub.close();
+    await transport.close();
+  }
+});
+
+test('denied joins never read or leak the shared position', async () => {
+  const denied = channel(channelRef('denied-position', { params: [] }), {
+    events: true,
+    policy: {
+      ...OPEN_POLICY,
+      run: () => ({ allowed: false, reason: 'denied', code: 'X_FORBIDDEN' }),
+    },
+  });
+  const transport = new InProcessTransport();
+  const spy = spyOn(transport.shared, 'entries');
+  const sockets = new SocketRegistry();
+  const hub = new ChannelHub({ transport, sockets, channels: [denied] });
+  const frames: string[] = [];
+  const socket = new SyncSocket({
+    ws: {
+      send: (data) => {
+        frames.push(data);
+        return data.length;
+      },
+      close: () => undefined,
+      subscribe: () => undefined,
+      unsubscribe: () => undefined,
+      getBufferedAmount: () => 0,
+    },
+    clientBuildId: 'b',
+    serverBuildId: 'b',
+    actor: null,
+  });
+  sockets.add(socket);
+  try {
+    await expect(
+      hub.subscribeChannel(socket, {
+        kind: 'channel',
+        channel: denied.name,
+        params: {},
+        eventPosition: 'private',
+      }),
+    ).rejects.toMatchObject({ code: 'X_TOPIC_FORBIDDEN' });
+    expect(spy).not.toHaveBeenCalled();
+    expect(frames).toEqual([]);
+    expect(hub.topicCount).toBe(0);
+  } finally {
+    spy.mockRestore();
+    await hub.close();
+    await transport.close();
+  }
+});
 
 afterAll(() => {
   clearChannels();

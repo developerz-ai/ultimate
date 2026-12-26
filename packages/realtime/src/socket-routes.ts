@@ -122,11 +122,9 @@ export class PortRouter {
     }
     if (held.ports.has(attached.id)) return;
     held.ports.add(attached.id);
-    // Forwarded as a BEAT (no `since`): to the node it is the seat it already holds, repeated, and
-    // what a seated socket is answered with is the room's roster — the only frame an events-only
-    // channel ever gets, so unforwarded this tab read `joining` until the next beat, and with no
-    // presence on the node, until the first app event.
-    this.#deps.send(withoutSince(held.add));
+    // Repeat the seat without a records cursor, but validate this port's own page position on
+    // the node: another tab's earlier add cannot describe what this page read.
+    this.#deps.send(withoutSince(frame, true));
     // A beat is never answered with the `replay-gap` a fresh seat gets, so the engine says it.
     // With no epoch yet, the node's own answer to the first add is on its way and reaches this
     // port too.
@@ -167,9 +165,15 @@ export class PortRouter {
   }
 }
 
-/** A channel's `add` without its resume point — the beat repeats a membership, it resumes nothing. */
-function withoutSince(add: SubscribeFrame): SubscribeFrame {
+/** Beats resume nothing; a joining port still needs its own application position checked. */
+function withoutSince(add: SubscribeFrame, keepPosition = false): SubscribeFrame {
   if (add.target.kind !== 'channel') return add;
-  const { since: _since, ...target } = add.target;
-  return { ...add, target };
+  const { since: _since, eventPosition, ...target } = add.target;
+  return {
+    ...add,
+    target: {
+      ...target,
+      ...(keepPosition && eventPosition !== undefined ? { eventPosition } : {}),
+    },
+  };
 }

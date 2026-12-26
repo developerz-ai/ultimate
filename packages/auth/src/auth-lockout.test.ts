@@ -163,13 +163,10 @@ describe('a success does not clear the address that produced the failures', () =
     // reset in place this loop ran 160 times and never locked.
     const codes: (string | undefined)[] = [];
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      codes.push(
-        (
-          await caught(() =>
-            login(auth, { email: 'a@corp.test', password: 'wrong-password-entirely', ip: IP }),
-          )
-        )?.code,
+      const failure = await caught(() =>
+        login(auth, { email: 'a@corp.test', password: 'wrong-password-entirely', ip: IP }),
       );
+      codes.push(failure?.code);
     }
     expect(codes).toEqual(['X_UNAUTHENTICATED', 'X_ACCOUNT_LOCKED']);
     // The address, not the account: `a@corp.test` has two failures of its own against a cap of 5.
