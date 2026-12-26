@@ -12,9 +12,10 @@ name: codeql
 # still read everything. Before: 8-13 minutes for any diff, 195 s of them extracting 13,935 files
 # again, and on 13 of 19 pull request heads of 2026-12-25 this was the last check to end, up to six
 # minutes after `ci`. The two variables are how the pinned action spells the feature its default
-# setup has on; if a bump drops them, or the cache has no base, the whole tree is analysed as before.
-# The base is the daily run's alone: one from every push, at about 1.1 GB each, filled the 10 GB cache
-# in November. `actions-cache.yml` deletes the older ones an hour and a half later.
+# setup has on; if a bump drops them, the cache has no base, or the diff has 300 files or more, the
+# whole tree is analysed as before. The base is the daily run's alone: one from every push filled the
+# 10 GB cache in November, at 1.4 GB each now. `actions-cache.yml` deletes the older ones an hour and
+# a half later.
 #
 # Default setup must be OFF for this file's uploads to be accepted: the two conflict. The switch is
 # a repository setting this file cannot flip (`gh api -X PATCH
@@ -52,8 +53,7 @@ jobs:
   analyze:
     name: analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
-    # A whole scan takes 12 to 15 minutes; the one that also writes the base was cut off at 20 with 76
-    # of 89 queries done (2026-12-25).
+    # A whole scan takes 7 to 15 minutes; the one that also writes the base took 28 (2026-12-25).
     timeout-minutes: 45
     permissions:
       contents: read
