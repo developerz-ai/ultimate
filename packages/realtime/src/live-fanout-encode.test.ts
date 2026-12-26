@@ -95,6 +95,7 @@ function seat(entry: QueryEntry, sid: string, actorId: string): RawWs {
     input: entry.input,
     definition: entry.definition,
     cursor: makeCursor(entry.qid, entry.lsn, entry.rows, 0),
+    admitted: socket.actor,
   });
   return ws;
 }

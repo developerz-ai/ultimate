@@ -75,7 +75,8 @@ export interface ReserveInput {
   readonly short?: {
     /** Written into the hold: how the run inside it is started in the main line instead. */
     readonly again: string;
-    readonly taken: (holds: readonly LedgerEntry[]) => Taken;
+    /** `head`: who is next in the main line. */
+    readonly taken: (holds: readonly LedgerEntry[], head: LedgerEntry | undefined) => Taken;
     /** What a hold that does not parse is charged: enough that nothing here fits beside it. */
     readonly unreadableMb: number;
   };
@@ -96,6 +97,9 @@ const takenInMain = (all: readonly LedgerEntry[]): Taken => {
   const holds = all.filter((one) => !isShort(one));
   return { usedMb: sumMb(holds), holds };
 };
+
+/** For a run bigger than the main share: it starts when nothing else runs, short runs included. */
+const takenInBoth = (all: readonly LedgerEntry[]): Taken => ({ usedMb: sumMb(all), holds: all });
 
 /** Past `maxWaitMs`, for a gate that another line's check has: until then nothing was asked. */
 const GATE_BUSY_MS = 1_000;
@@ -161,11 +165,12 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
     ...(input.short === undefined ? {} : { again: input.short.again }),
   };
   const line: LedgerLine = input.short === undefined ? 'main' : 'short';
-  const takenIn = input.short?.taken ?? takenInMain;
+  const takenIn = input.short?.taken ?? (baseMb + unitMb > capacityMb ? takenInBoth : takenInMain);
   const unreadableMb = input.short?.unreadableMb ?? capacityMb;
   const taken = (sweep: boolean): Taken =>
     takenIn(
       liveEntries(join(dir, 'holds'), tryLock, sweep, unreadableMb).map((one: Live) => one.entry),
+      line === 'main' ? undefined : liveEntries(join(dir, QUEUES.main), tryLock, false)[0]?.entry,
     );
   const ticket = await joinQueue(
     dir,

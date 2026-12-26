@@ -87,6 +87,30 @@ test('a record on its way holds back no answer that is on the record before it',
   expect(said).toEqual(['after', 'asked for later', 'behind it']);
 });
 
+// Passed over while the body did work of its own: asked for late, it is still before the ones after it.
+test('an answer that has a verdict to pass is not overtaken, asked for late as well', async () => {
+  const order = stepOrder(new AbortController().signal);
+  const step = { runId: 'r', status: 'completed', startedAt: 1, attempts: 1 } as const;
+  order.recorded(
+    ['event', 'before', 'after'].map((name, at) => ({ ...step, name, completedAt: at })),
+  );
+  const said: string[] = [];
+  const answered = (name: string): Promise<unknown> =>
+    order.answer(name, -1).then(() => said.push(name));
+  await answered('before');
+  let pass = (): void => undefined;
+  const verdict = new Promise<void>((resolve) => {
+    pass = resolve;
+  });
+  void order.judged('event', () => verdict).then(() => answered('event'));
+  void answered('after');
+  await turns();
+  expect(said).toEqual(['before']);
+  pass();
+  await turns();
+  expect(said).toEqual(['before', 'event', 'after']);
+});
+
 test('steps one after another are answered at once', async () => {
   const order = stepOrder(new AbortController().signal);
   const steps = Array.from({ length: 50 }, (_, index) => ({

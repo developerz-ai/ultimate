@@ -25,8 +25,9 @@ export function mount(el: HTMLElement): () => void {
   const [value, setValue] = createSignal(UI.NO_SELECTION);
   const [taking, setTaking] = createSignal(false);
   const [broken, setBroken] = createSignal(undefined);
+  const [matching, setMatching] = createSignal({ name: 'all', filter: 'q', count: 9 });
   const heard: string[] = [];
-  Object.assign(globalThis, { __selection: { setTaking, setBroken, clear: () => setValue(UI.NO_SELECTION), heard } });
+  Object.assign(globalThis, { __selection: { setTaking, setMatching, setBroken, clear: () => setValue(UI.NO_SELECTION), heard } });
   const onChange = (next) => {
     heard.push(next.kind === 'keys' ? next.keys.join() : next.kind);
     setValue(next);
@@ -36,7 +37,7 @@ export function mount(el: HTMLElement): () => void {
       columns={[{ key: 'name', header: 'Name', cell: (row) => row.name }]}
       selection={{
         name: 'ids', value: value(), label: (row) => 'Select ' + row.name,
-        matching: { name: 'all', filter: 'q', count: 9 },
+        matching: matching(),
         onChange: taking() ? onChange : undefined,
       }} />
   ), el);
@@ -46,6 +47,7 @@ export function mount(el: HTMLElement): () => void {
 interface Handle {
   setTaking(on: boolean): void;
   setBroken(error: unknown): void;
+  setMatching(matching: { name: string; filter: string; count: number }): void;
   clear(): void;
   readonly heard: readonly string[];
 }
@@ -121,4 +123,22 @@ test('unit · a table that failed and came back has its tick-all box, and goes o
   island.fire(island.find('input[value="2"]'), 'click', { shiftKey: false });
   island.flush();
   expect([heard.at(-1), Reflect.get(all, 'indeterminate')]).toEqual(['2', true]);
+});
+
+test('unit · a tick on "all matching" is for the filter it was made on, whatever the count', () => {
+  const island = mounted ?? expect.unreachable('not mounted');
+  const { setTaking, setMatching, clear } = handle();
+  clear();
+  setTaking(false);
+  island.flush();
+  const all = island.find('input[name="all"]') ?? expect.unreachable('no filter box');
+  all.checked = true;
+  const matching = (filter: string, count: number): unknown[] => {
+    setMatching({ name: 'all', filter, count });
+    island.flush();
+    const now = island.find('input[name="all"]');
+    return [now === all, now?.checked, now?.getAttribute('value') ?? now?.value];
+  };
+  expect(matching('q', 12)).toEqual([true, true, 'q']);
+  expect(matching('q=closed', 12)).toEqual([true, false, 'q=closed']);
 });

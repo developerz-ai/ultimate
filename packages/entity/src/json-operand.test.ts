@@ -139,7 +139,7 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     }
   });
 
-  test('a hop compares what is stored: the string "5" finds itself, and neither the number nor a notice', async () => {
+  test('a hop compares what is stored: the string "5" finds itself, as a JSON null does, with no notice', async () => {
     const warn = spyOn(logger, 'warn').mockImplementation(() => {});
     const alike = async (label: string) =>
       (
@@ -151,7 +151,7 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
           .all()
       ).map((row) => row.label);
     try {
-      for (const label of ['digits', 'number', 'object', 'deep']) {
+      for (const label of ['digits', 'number', 'object', 'deep', 'null']) {
         expect(await alike(label)).toEqual([label]);
       }
       expect(warn.mock.calls).toEqual([]);

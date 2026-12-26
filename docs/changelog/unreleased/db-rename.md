@@ -1,6 +1,6 @@
 ### Added
 
-- `@ultimat3/db`, `x db gen`: a column can be renamed with its values. `x db gen "rename title to headline" --rolling-unsafe` writes one `alter table … rename column`, renames the indexes and constraints named after the column, and its `down` brings the old name back with every value. It is for an app that was never deployed, or that stops before it starts. For a rolling deploy the refusal prints the other way, which needs no migration: `.column('title')` on the renamed property. Where two tables lose a column of one name, the name says whose: `rename posts.title to headline, notes.title to subject`.
+- `@ultimat3/db`, `x db gen`: a column can be renamed with its values. `x db gen "rename title to headline" --rolling-unsafe` writes one `alter table … rename column`, renames the indexes and constraints named after the column, and its `down` brings the old name back with every value. It is for an app that was never deployed, or that stops before it starts. For a rolling deploy the refusal prints the other way, which needs no migration: `.column('title')` on the renamed property. Where two tables lose a column of one name, the name says whose: `rename posts.title to headline, notes.title to subject`. Two new names for one column are refused.
 
 ### Changed
 

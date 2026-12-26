@@ -29,8 +29,9 @@ export interface ReauthDeps {
 
 /**
  * Actor changed mid-connection (login, logout, role change): re-run subscribe-time authz and drop
- * what is no longer allowed. Survivors are marked desynced, so each is sent its window whole under
- * the new actor's row policy: the registry does it as this returns. Returns the sids that were dropped — a denial and nothing
+ * what is no longer allowed. Until a subscription is decided it is sent nothing (`live-send.ts`).
+ * Survivors are marked desynced, so each is sent its window whole under the new actor's row policy:
+ * the registry does it as this returns. Returns the sids that were dropped — a denial and nothing
  * else, so a caller may tell the client "you may no longer see this" and be right.
  *
  * An actor whose SCOPE the live window cannot serve is refused as their subscribe would be: the
@@ -55,11 +56,9 @@ export async function reauthorizeSocket(
   for (const subscription of deps.book.ofSocket(socket.id)) {
     deps.decided?.();
     let failed: { readonly error: unknown } | undefined;
+    const asked = socket.actor;
     try {
-      await subscription.definition.authorize?.({
-        actor: socket.actor,
-        input: subscription.input,
-      });
+      await subscription.definition.authorize?.({ actor: asked, input: subscription.input });
     } catch (error) {
       if (isPolicyDenial(error)) {
         deps.unsubscribe(socket.id, subscription.sid);
@@ -71,9 +70,9 @@ export async function reauthorizeSocket(
       }
       // Not a decision — the gate never reached one. Destroying the subscription would report a
       // database timeout as a revoked grant, and a client does not resubscribe to a denial. It
-      // survives, desynced: nothing is delivered from the window built under the old actor, and
-      // the row gate still decides every row under the new one, from the same policy `authorize`
-      // consults. The failure is counted and reported rather than silently absorbed.
+      // survives, desynced, and is served again: the row gate still decides every row under the
+      // new actor, from the same policy `authorize` consults. The failure is counted and reported
+      // rather than silently absorbed.
       deps.gate.failedAuthorize(
         subscription.qid,
         { sid: subscription.sid, actor: socket.actor },
@@ -86,6 +85,9 @@ export async function reauthorizeSocket(
       }
       failed = { error };
     }
+    // Only if it is still the one the socket carries: an answer that comes after the next change says
+    // nothing of the actor that change brought, whose own pass is under way.
+    if (socket.actor === asked) subscription.admitted = asked;
     if (await reseat(deps, socket, subscription, failed)) continue;
     socket.markDesynced(subscription.sid);
   }

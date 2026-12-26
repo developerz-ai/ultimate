@@ -38,8 +38,8 @@ export type HeavyState =
       readonly on: false;
       readonly off: HeavyOff;
       readonly detail?: string;
-      /** Nested in a short run: whose, its place, and how it is started in the main line instead. */
-      readonly within?: ShortRequest & { readonly label: string; readonly mb: number };
+      /** Nested in a short run: whose, and how it is started in the main line instead. */
+      readonly within?: { readonly label: string; readonly again: string };
     };
 
 /** One per machine and uid. A FIXED path: `TMPDIR` differs per session, and two ledgers are no bound. */
@@ -89,9 +89,7 @@ export async function heavyState(env: HeavyEnv): Promise<HeavyState> {
       on: false,
       off: 'nested',
       // Only a short run's hold has it (`heavy-short.ts`).
-      ...(outer?.again === undefined
-        ? {}
-        : { within: { label: outer.label, again: outer.again, mb: outer.mb } }),
+      ...(outer?.again === undefined ? {} : { within: { label: outer.label, again: outer.again } }),
     };
   }
   const dir = explicitDir ?? defaultLedgerDir();
@@ -179,7 +177,7 @@ export interface HeavyRequest {
   readonly minUnits?: number;
   /** Give up after this long in the queue (`x heavy run --max-wait`). */
   readonly maxWaitMs?: number;
-  /** For the short line (`x heavy run --short`), where there is one: `unitMb` is the whole request. */
+  /** For the short line (`x heavy run --short`), where there is one; elsewhere `unitMb` stands. */
   readonly short?: ShortRequest;
 }
 
@@ -201,10 +199,9 @@ export function reservationFor(
     ...(maxWaitMs === undefined ? {} : { maxWaitMs }),
   };
   if (request.short !== undefined && short !== undefined) {
-    const { again } = request.short;
     return {
       ...common,
-      ...shortReservation({ mainMb: capacityMb, line: short, label, mb: unitMb, again }),
+      ...shortReservation({ ...request.short, mainMb: capacityMb, line: short, label }),
       onWait: (wait) => writeErrorLine(waitLine(`${label} (${SHORT_LINE})`, wait)),
     };
   }
@@ -222,17 +219,16 @@ export function reservationFor(
 
 /**
  * A short run holds a place many wait for: its own wait for the main line would be spent in it. And
- * another short run inside it has that place and no more: what it asks beyond, nobody reserved.
+ * another short run inside it has no memory of its own: two at once would each count on that place.
  */
 function refuseWithinShort(request: HeavyRequest, state: HeavyState): void {
   if (state.on || state.within === undefined) return;
-  const { label, again, mb: place } = state.within;
-  const mb = (request.baseMb ?? 0) + (request.units ?? 1) * request.unitMb;
-  if (request.short !== undefined && mb <= place) return;
+  const { label, again } = state.within;
+  const mainMb = (request.baseMb ?? 0) + (request.units ?? 1) * request.unitMb;
   const asks =
     request.short === undefined
-      ? `reserves ${String(mb)} MB in the main line, and a short run never waits for that`
-      : `asks for ${String(mb)} MB and its place has ${String(place)}`;
+      ? `reserves ${String(mainMb)} MB in the main line, and a short run never waits for that`
+      : `asks for ${String(request.short.mb)} MB of its own, and a short run's place is for one run`;
   throw new HeavyNotShortError({
     label,
     again,

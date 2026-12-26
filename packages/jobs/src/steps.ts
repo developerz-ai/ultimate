@@ -316,6 +316,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     put,
     now,
     replayed: (name) => trace(replayed, name),
+    judged: order.judged,
     forwardOnly: async (name) => {
       // Only while it is open whether the run is undone: `undoesReturned` asks for `refused` alone then.
       // One with an error on its record had its outcome, and a body that swallows it goes on, as it did

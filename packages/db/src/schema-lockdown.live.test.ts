@@ -13,6 +13,7 @@ import { lifecycleEntities } from './lifecycle-live-fixture';
 import { migrate } from './migrate';
 import { openPartitionDatabase, type PartitionDatabase } from './partition-live-fixture';
 import { applyScript, run, securedEvents, securedMetrics } from './partition-security-fixture';
+import { assertServingRoleOwnsNothing } from './row-security-role';
 import { raw } from './sql';
 import { statementsOf } from './statement-split';
 
@@ -216,6 +217,12 @@ describe.skipIf(!hasPostgres)('live · postgres · who may create where the migr
           `"${tool}" owns function public.matches(character,character)`,
         ),
       });
+      // The doctor asks as a login that is in the role, and has to come to the same.
+      await run(server, `grant ${tool} to ${database.serving}`);
+      await expect(assertServingRoleOwnsNothing(app)).rejects.toMatchObject({
+        cause: expect.stringContaining(`"${tool}" owns function public.matches`),
+      });
+      await run(server, `revoke ${tool} from ${database.serving}`);
       // The same function, and nothing says its owner will ever write to a table of the app's.
       await run(
         migrator,

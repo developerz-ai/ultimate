@@ -50,19 +50,21 @@ function ledger(memory = `${String(CAPACITY_MB)}m`) {
 }
 
 const AGAIN = 'x heavy run -- true';
-const SHORT = { short: { again: AGAIN } };
+/** For `join_`, which asks the short line for the run's `unitMb`. */
+const SHORT = { again: AGAIN };
 
 /** Joins a line and stays in its reservation until `leave`. */
 function join_(
   env: HeavyRequest['env'],
   label: string,
   unitMb: number,
-  more: Partial<HeavyRequest> = {},
+  { again, ...more }: Partial<HeavyRequest> & { readonly again?: string } = {},
 ) {
   const left = Promise.withResolvers<void>();
   const started = Promise.withResolvers<HeavyChild>();
   const seen = { started: false };
-  const done = withHeavy({ label, cwd: '/w', env, unitMb, ...more }, async (child) => {
+  const short = again === undefined ? {} : { short: { again, mb: unitMb } };
+  const done = withHeavy({ label, cwd: '/w', env, unitMb, ...short, ...more }, async (child) => {
     seen.started = true;
     started.resolve(child);
     await left.promise;
@@ -155,6 +157,58 @@ describe.skipIf(NO_FLOCK)('the two lines', () => {
     await Promise.all([head, ...stream].map((one) => one.leave()));
   });
 
+  test('a run too big for the main share starts when no short run is left, and names them', async () => {
+    const { env } = ledger();
+    const shorts = Array.from({ length: SHORT_PLACES }, () =>
+      join_(env, 'check', SHORT_PLACE_MB, SHORT),
+    );
+    await Promise.all(shorts.map((one) => one.started));
+    const once = () => join_(env, 'big', CAPACITY_MB, { maxWaitMs: 0 });
+    for (const short of shorts) {
+      await expect(once().started).rejects.toMatchObject({
+        code: 'X_HEAVY_WAIT_EXPIRED',
+        cause: expect.stringContaining('held by check'),
+      });
+      await short.leave();
+    }
+    const alone = once();
+    await alone.started;
+    await alone.leave();
+  });
+
+  test('a stream of short runs does not keep that run out, and a gate before it delays none', async () => {
+    const { dir, env } = ledger();
+    const gate = join_(env, 'gate', 100);
+    await gate.started;
+    // By one MB: a place is free beside it, and a stream in that place would do.
+    const big = join_(env, 'big', MAIN_MB + 1);
+    await waiting(dir, 1);
+    // It waits for the gate, for however long that takes: no reason to hold a check back.
+    const running = join_(env, 'running', SHORT_PLACE_MB, SHORT);
+    await running.started;
+    await gate.leave();
+    const next = join_(env, 'next', SHORT_PLACE_MB, SHORT);
+    await waiting(dir, 1, 'short');
+    // real-clock: several polls of both heads, with two places free
+    await Bun.sleep(300);
+    expect([big.seen.started, next.seen.started]).toEqual([false, false]);
+    await running.leave();
+    await big.started;
+    // It is in: what it leaves of the capacity is the short line's again.
+    await next.started;
+    await Promise.all([next.leave(), big.leave()]);
+  });
+
+  test('a batch that narrows to the main share is not too big for it, and has all of it', async () => {
+    const { env } = ledger();
+    const short = join_(env, 'check', SHORT_LINE_MB, SHORT);
+    await short.started;
+    // As wide as it was asked for or not at all: beside a full short line, that is the share.
+    const wide = join_(env, 'batch', 1000, { units: 100, maxWaitMs: 0 });
+    await wide.started;
+    await Promise.all([wide.leave(), short.leave()]);
+  });
+
   test('neither line takes from the other’s share', async () => {
     const { dir, env } = ledger();
     const gate = join_(env, 'gate', MAIN_MB - 100);
@@ -184,7 +238,7 @@ describe.skipIf(NO_FLOCK)('the two lines', () => {
       const state = await heavyState(Bun.env);
       const request = { label: 'l', cwd: '/w', env: Bun.env, unitMb: 832 };
       const judged = (more) => reservationFor({ ...request, ...more }, state).cpu !== undefined;
-      console.log(JSON.stringify([judged({}), judged({ short: { again: 'x' } })]));`;
+      console.log(JSON.stringify([judged({}), judged({ short: { again: 'x', mb: 832 } })]));`;
     const child = Bun.spawnSync(['bun', '-e', source], {
       env: {
         ...Bun.env,
@@ -200,9 +254,12 @@ describe.skipIf(NO_FLOCK)('the two lines', () => {
 
   test('a machine too small for a slice has one line, and no limit in it', async () => {
     const { dir, env } = ledger('4g');
-    const short = join_(env, 'check', SHORT_PLACE_MB, SHORT);
+    // What it asks for there is its `unitMb`, and not the place of a line that is not there.
+    const more = { short: { again: AGAIN, mb: SHORT_PLACE_MB } };
+    const short = join_(env, 'check', 3000, more);
     expect((await short.started).short).toBeUndefined();
-    expect(readLedger(dir, await lock()).holds.map((one) => one.label)).toEqual(['check']);
+    const { holds } = readLedger(dir, await lock());
+    expect(holds.map((one) => [one.label, one.mb])).toEqual([['check', 3000]]);
     await short.leave();
   });
 
@@ -211,7 +268,7 @@ describe.skipIf(NO_FLOCK)('the two lines', () => {
     const source = `
       import { withHeavy } from ${JSON.stringify(HEAVY)};
       await withHeavy(
-        { label: 'dies', cwd: '/w', env: Bun.env, unitMb: ${String(SHORT_LINE_MB)}, short: { again: 'x' } },
+        { label: 'dies', cwd: '/w', env: Bun.env, unitMb: 1, short: { again: 'x', mb: ${String(SHORT_LINE_MB)} } },
         async (child) => { console.log(child.short); process.kill(process.pid, 'SIGKILL'); await Bun.sleep(60_000); },
       );`;
     const child = Bun.spawn(['bun', '-e', source], {
@@ -293,6 +350,10 @@ describe.skipIf(NO_FLOCK)('a version without a short line, on the same ledger', 
     const tryLock = await lock();
     expect(readLedger(dir, tryLock).queue.map((one) => one.label)).toEqual(['older', 'next']);
     expect(next.seen.started).toBe(false);
+    // Its share has room for that one, so no short run stands back for it.
+    const beside = join_(env, 'beside', SHORT_PLACE_MB, { ...SHORT, maxWaitMs: 0 });
+    await beside.started;
+    await beside.leave();
     leaveQueue();
     await next.started;
     const short = join_(env, 'check', SHORT_PLACE_MB, SHORT);
@@ -364,30 +425,28 @@ describe.skipIf(NO_FLOCK)('inside a short run', () => {
     expect((await heavyState(inside)).on).toBe(true);
   });
 
-  test('another --short that asks for more than that place has is refused, and does not start', async () => {
+  test('another --short is refused: two of them would each count on the one place', async () => {
     const { env } = ledger();
     const outer = join_(env, 'outer', SHORT_PLACE_MB, SHORT);
     const inside = { ...env, ...(await outer.started).env };
-    const ask = (unitMb: number) =>
-      withHeavy({ label: 'inner', cwd: '/w', env: inside, unitMb, ...SHORT }, async () => 'ran');
-    expect(await ask(SHORT_PLACE_MB)).toBe('ran');
-    const refused = await ask(SHORT_PLACE_MB + 1).catch((error: unknown) => error);
-    expect(refused).toMatchObject({ code: 'X_HEAVY_NOT_SHORT', fix: AGAIN });
-    expect((refused as { cause: string }).cause).toContain(
-      `"inner" inside it asks for ${String(SHORT_PLACE_MB + 1)} MB and its place has ${String(SHORT_PLACE_MB)}`,
-    );
+    const both = [1, 2].map(() => join_(inside, 'inner', SHORT_PLACE_MB, SHORT));
+    for (const inner of both) {
+      const refused = await inner.started.catch((error: unknown) => error);
+      expect(refused).toMatchObject({ code: 'X_HEAVY_NOT_SHORT', fix: AGAIN });
+      expect((refused as { cause: string }).cause).toContain(
+        `"inner" inside it asks for ${String(SHORT_PLACE_MB)} MB of its own`,
+      );
+    }
     await outer.leave();
   });
 
-  test('another --short runs in the place it has; inside a main run too, with no limit', async () => {
+  test('inside a main run, where the fix puts it, that --short is an ordinary run', async () => {
     const { env } = ledger();
-    for (const more of [SHORT, {}]) {
-      const outer = join_(env, 'outer', SHORT_LINE_MB, more);
-      const inside = { ...env, ...(await outer.started).env };
-      const inner = join_(inside, 'inner', SHORT_LINE_MB, SHORT);
-      expect((await inner.started).short).toBeUndefined();
-      await Promise.all([inner.leave(), outer.leave()]);
-    }
+    const outer = join_(env, 'outer', SHORT_LINE_MB);
+    const inside = { ...env, ...(await outer.started).env };
+    const inner = join_(inside, 'inner', SHORT_LINE_MB, SHORT);
+    expect((await inner.started).short).toBeUndefined();
+    await Promise.all([inner.leave(), outer.leave()]);
   });
 
   test('asking for more than the whole line is refused, never queued', async () => {

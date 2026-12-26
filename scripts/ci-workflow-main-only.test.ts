@@ -71,7 +71,9 @@ describe('unit · workflows · nothing checks main alone', () => {
       if (!pushesMain(on['push']) || Object.hasOwn(PUBLISHERS, file)) continue;
       const { group, 'cancel-in-progress': cancel } = (await readWorkflow(file)).concurrency ?? {};
       expect(text(group), file).toEndWith(
-        expr("github.event_name == 'pull_request' && github.ref || github.sha"),
+        expr(
+          "github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.sha",
+        ),
       );
       // Evaluated whole: a prefix says nothing of what an `||` after it lets through.
       expect(answers(text(cancel), 'pull_request'), file).toEqual([true, false]);

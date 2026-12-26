@@ -5,6 +5,34 @@
 import type { AuditLog } from './audit';
 import type { AdminActor } from './authz';
 
+/** Every declared field of an operator but the facts: a new one is a type error until it is here. */
+const LOGGED: Readonly<Record<Exclude<keyof AdminActor, 'facts'>, true>> = {
+  id: true,
+  kind: true,
+  scopes: true,
+  onBehalfOf: true,
+  orgId: true,
+  roles: true,
+  permissions: true,
+  locale: true,
+  timeZone: true,
+};
+
+/**
+ * Who acted, copied: what the object holds itself, and each declared field by its name. A copy of
+ * its own keys alone names nobody where an app's operator is a class that answers with getters.
+ */
+function whoActed(actor: AdminActor): AdminActor {
+  const names = new Set([...Object.keys(actor), ...Object.keys(LOGGED)]);
+  names.delete('facts');
+  const held = actor as unknown as Readonly<Record<string, unknown>>;
+  const copied = [...names].flatMap((name) => {
+    const value = held[name];
+    return value === undefined ? [] : [[name, value] as const];
+  });
+  return { ...Object.fromEntries(copied), id: actor.id };
+}
+
 /**
  * `log` as every surface of one admin writes to it. A log may store `draft.actor` whole, in a table
  * nothing is deleted from; the operator's facts are the app's own, of any shape, and belong to the
@@ -16,10 +44,7 @@ export const withoutFacts = (log: AuditLog): AuditLog => ({
   },
   entries: (query) => log.entries(query),
   atomic: (run) => log.atomic(run),
-  append: (draft) => {
-    const { facts: _facts, ...actor }: AdminActor = draft.actor;
-    return log.append({ ...draft, actor });
-  },
+  append: (draft) => log.append({ ...draft, actor: whoActed(draft.actor) }),
 });
 
 export interface WatchedAudit {

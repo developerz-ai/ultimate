@@ -89,9 +89,9 @@ export async function runHeavy(
     label,
     cwd: ctx.cwd,
     env: ctx.env,
-    unitMb: mb ?? (short ? SHORT_PLACE_MB : DEFAULT_RUN_MB),
+    unitMb: mb ?? DEFAULT_RUN_MB,
     ...(maxWait === undefined ? {} : { maxWaitMs: maxWait * 1000 }),
-    ...(short ? { short: { again } } : {}),
+    ...(short ? { short: { again, mb: mb ?? SHORT_PLACE_MB } } : {}),
   };
   const start = (child: HeavyChild): Promise<{ code: number; stopped: boolean }> => {
     startedAt = performance.now();

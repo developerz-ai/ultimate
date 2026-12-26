@@ -3,7 +3,6 @@
 
 import { describe, expect, test } from 'bun:test';
 import { UltimateError } from '@ultimat3/core';
-import { respelled } from './column-rename';
 import { destructiveStatements } from './destructive';
 import { declaredSchema } from './drift';
 import type { EntityDescriptionLike } from './entity-shape';
@@ -291,23 +290,21 @@ describe('unit · the rename x db gen writes', () => {
     expect(ungeneratableStatements(migration.up)).toEqual([]);
   });
 
-  test('an expression follows the column, and not a literal, a type or a function of its name', () => {
-    const cases = [
-      ['"date" is not null', '"day" is not null'],
-      ['Date > now()', 'day > now()'],
-      ['kind <> \'date\' and "my date" = date', 'kind <> \'date\' and "my date" = day'],
-      ['at::date = date and updated > date(at)', 'at::date = day and updated > date(at)'],
-      ["note <> 'it''s a date", "note <> 'it''s a date"],
-      ['date = "date"(date) and at < date (now())', 'day = "date"(day) and at < date (now())'],
-      [
-        'at::"date" = "date" and cast(at as date) = "x"."date"',
-        'at::"date" = "day" and cast(at as date) = "x"."day"',
-      ],
-      ['note collate "date" < "date"."date"', 'note collate "date" < "date"."day"'],
-      ['date = date /* of */ (at) -- date', 'day = date /* of */ (at) -- date'],
-      ['at:: /* a type */ date = date -- (\n', 'at:: /* a type */ date = day -- (\n'],
-    ] as const;
-    for (const [before, after] of cases) expect(respelled(before, 'date', 'day')).toBe(after);
+  test('a column computed from another part of a date is written, whatever is renamed beside it', () => {
+    const dated = (part: string): EntityDescriptionLike =>
+      tableOf('posts', [
+        textColumn(part),
+        textColumn('at', { kind: 'timestamp' }),
+        textColumn('part', { kind: 'integer', generated: `extract(${part} from at)::integer` }),
+      ]);
+    const { up } = gen({
+      before: [dated('year')],
+      after: [dated('month')],
+      name: 'rename year to month',
+      rollingUnsafe: true,
+    });
+    expect(up).toContain('rename column "year" to "month"');
+    expect(up).toContain('extract(month from at)');
   });
 
   test('a CHECK that calls another function now is written, though the columns are named like both', () => {

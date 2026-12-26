@@ -10,6 +10,7 @@ import { finiteCount } from '@ultimat3/core/page';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
+import { solid } from '../theme/solid-adapter';
 import styles from './BulkBar.module.scss';
 import { followed } from './field-state';
 
@@ -49,6 +50,7 @@ export interface BulkBarProps {
 
 export function BulkBar(props: BulkBarProps): JSX.Element {
   const ui = useUi();
+  const rt = solid();
   const count = (): number | undefined =>
     props.count === undefined ? undefined : finiteCount('BulkBar', 'count', props.count);
   const onAllMatching = (event: Event & { currentTarget: HTMLInputElement }): void => {
@@ -63,6 +65,13 @@ export function BulkBar(props: BulkBarProps): JSX.Element {
       () => props.allMatching === true,
       (next) => {
         if (box !== undefined) box.checked = next;
+      },
+    );
+    // A tick is for the filter it was made on: under another it would send what nobody chose.
+    followed(
+      () => props.matching?.filter,
+      () => {
+        if (box !== undefined) box.checked = rt.untrack(() => props.allMatching === true);
       },
     );
     return (

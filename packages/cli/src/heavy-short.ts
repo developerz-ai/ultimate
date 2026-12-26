@@ -45,9 +45,10 @@ export const SHORT_LINE_MB = SHORT_PLACE_MB * SHORT_PLACES;
  */
 export const MAIN_LINE_FLOOR_MB = TEST_RUN_BASE_MB + LOCAL_CORE_CAP * TEST_WORKER_PEAK_MB;
 
-/** A run for the short line, and how it is started in the main one instead. */
+/** A run for the short line: what it asks of it, and how it is started in the main one instead. */
 export interface ShortRequest {
   readonly again: string;
+  readonly mb: number;
 }
 
 export interface ShortLine {
@@ -66,12 +67,19 @@ export const ledgerLines = (capacityMb: number): LedgerLines =>
     ? { capacityMb }
     : { capacityMb: capacityMb - SHORT_LINE_MB, short: { capacityMb: SHORT_LINE_MB } };
 
-/** The short runs, and what the main line holds past its share: an older version's, or one too big. */
+/**
+ * The short runs, and what the main line holds past its share: an older version's, or one too big.
+ * One too big that waits for nothing but short runs has the whole line kept free for it: those in
+ * their places end at their limit, and new ones in their stead would keep it out for good.
+ */
 const takenInShort =
   (mainMb: number) =>
-  (holds: readonly LedgerEntry[]): Taken => {
+  (holds: readonly LedgerEntry[], head: LedgerEntry | undefined): Taken => {
     const short = holds.filter(isShort);
     const main = holds.filter((one) => !isShort(one));
+    if (main.length === 0 && head !== undefined && head.mb > mainMb) {
+      return { usedMb: SHORT_LINE_MB, holds: [...short, head] };
+    }
     const past = sumMb(main) - mainMb;
     return past > 0
       ? { usedMb: sumMb(short) + past, holds: [...short, ...main] }
@@ -89,7 +97,6 @@ export function shortReservation(
     readonly mainMb: number;
     readonly line: ShortLine;
     readonly label: string;
-    readonly mb: number;
   } & ShortRequest,
 ): Pick<ReserveInput, 'capacityMb' | 'unitMb' | 'units' | 'minUnits' | 'short'> {
   const { again, label, line, mainMb, mb } = input;

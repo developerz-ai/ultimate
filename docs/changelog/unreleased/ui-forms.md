@@ -11,6 +11,8 @@
   ever a property. A `Slider`'s number and a date picker's calendar follow the reset, inside the bounds of that moment.
 - **A form reset that the page cancels takes nothing away, and a value the page gives right after a reset stands.** `Combobox` and `SearchableSelect` went back to their first
   value all the same, on "Discard your changes?" answered with no; `SearchableSelect` told its `onChange` so.
+- **A `SearchableSelect` sends its first value as soon as its form is reset**, as a native select does:
+  `form.reset(); new FormData(form)` in one handler sent the pick from before the reset.
 - **The calendar of a `DatePicker` or a `DateRangePicker` shows a `value`, `from` or `to` that was changed from outside**,
   and a `Calendar` given another `value` shows its month.
 - **A key no longer drops the focus to the page.** Arrow keys and PageUp/PageDown into another month of a `Calendar`

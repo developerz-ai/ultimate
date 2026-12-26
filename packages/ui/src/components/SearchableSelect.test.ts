@@ -27,7 +27,7 @@ const ZONES: readonly SearchableOption[] = [
   { value: 'America/New_York', label: 'New York', group: 'America' },
 ];
 
-const posted = (nodes: readonly RenderNode[]): unknown[] =>
+const posted = (nodes: readonly RenderNode[]): unknown[][] =>
   withAttr(byTag(nodes, 'input'), 'type', 'hidden').map((node) => [
     node.props['name'],
     node.props['value'],
@@ -305,6 +305,42 @@ describe('SearchableSelect under a real Solid runtime', () => {
       [],
     ]);
     view.dispose();
+  });
+
+  test('a form sent between its reset and the next draw sends the first picks, one cancelled its own', async () => {
+    const view = await mount({
+      name: 'tz',
+      options: ZONES,
+      multiple: true,
+      value: ['Europe/Berlin'],
+    });
+    await Promise.resolve();
+    const pick = (): void => {
+      act(view.combobox(), 'onInput', { currentTarget: { value: 'york' } });
+      act(view.combobox(), 'onKeyDown', keydown('Enter'));
+    };
+    /** What the browser gathered from the fields, another's under the same name too, once heard. */
+    const sent = (): unknown[] => {
+      const formData = new FormData();
+      formData.append('tz', '');
+      for (const [, value] of posted(view.nodes())) formData.append('tz', String(value));
+      view.form.dispatch('formdata', { formData });
+      return formData.getAll('tz');
+    };
+    pick();
+    const both = ['', 'Europe/Berlin', 'America/New_York'];
+    expect(sent()).toEqual(both);
+    view.form.dispatch('reset', { defaultPrevented: true });
+    expect(sent()).toEqual(both);
+    view.form.dispatch('reset', { defaultPrevented: false });
+    expect(sent()).toEqual(['', 'Europe/Berlin']);
+    await new Promise((done) => setTimeout(done, 0));
+    solid.flush();
+    // Drawn, and picked the same again: that reset is over.
+    pick();
+    expect(sent()).toEqual(both);
+    view.dispose();
+    expect(view.form.listeners.get('formdata')?.size).toBe(0);
   });
 
   test('a reset somebody cancelled touches neither the pick nor the search, and tells nobody', async () => {

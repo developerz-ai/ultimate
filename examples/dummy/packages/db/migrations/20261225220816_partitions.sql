@@ -68,6 +68,11 @@ begin
         execute format('alter table %I.%I owner to %I', home, part, pg_get_userbyid(parent_owner));
       end if;
       created := created || part;
+    elsif exists (select from pg_inherits h where h.inhrelid = part_oid and h.inhparent = parent_oid and h.inhdetachpending) then
+      raise exception 'ultimate_partitions: the detach of % was interrupted, and no insert reaches it. As the owner, one after the other: %', part,
+        (select format('alter table %I.%I detach partition %I.%I finalize; alter table %I.%I attach partition %I.%I %s',
+          home, parent, home, part, home, parent, home, part, pg_get_expr(c.relpartbound, c.oid)) from pg_class c where c.oid = part_oid)
+        using errcode = '55000', hint = 'the first ends the detach, the second hangs the same rows in again';
     elsif not exists (select from pg_inherits h join pg_class c on c.oid = h.inhrelid
       where c.oid = part_oid and h.inhparent = parent_oid
       and coalesce((regexp_match(pg_get_expr(c.relpartbound, c.oid), 'FROM \(''([^'']+)''\)'))[1]::timestamp, low) <= low and coalesce((regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp, low + step) >= low + step) then

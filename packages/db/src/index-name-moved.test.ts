@@ -203,3 +203,27 @@ describe('embedded · an index name that moves to another table', () => {
     PGLITE_BOOT_MS,
   );
 });
+
+// Tables, views and indexes share one namespace: `alter index … rename to` onto any of them is `42P07`.
+test('unit · db · an index is not put aside under a name that a table or a view has', () => {
+  const before = [
+    indexed('notes', ['id', 'title'], 'shared_idx'),
+    indexed('posts', ['id', 'title']),
+    indexed('shared_idx_was', ['id']),
+  ];
+  const { up } = generateMigration({
+    entities: [
+      indexed('notes', ['id', 'title']),
+      indexed('posts', ['id', 'title'], 'shared_idx'),
+      indexed('shared_idx_was', ['id']),
+      indexed('shared_idx_was2', ['id']),
+    ],
+    current: {
+      ...snapshotOf(before),
+      views: [{ name: 'shared_idx_was3', create: ['create view "shared_idx_was3" as select 1;'] }],
+    },
+    name: 'move the index',
+    allowDestructive: true,
+  });
+  expect(up).toContain('alter index "shared_idx" rename to "shared_idx_was4";');
+});

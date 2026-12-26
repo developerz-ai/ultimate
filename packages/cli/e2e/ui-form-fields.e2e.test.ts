@@ -251,6 +251,41 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
     HOOK_TIMEOUT_MS,
   );
 
+  test(
+    'what a form sends right after a reset is what a native select sends: the first values, at once',
+    async () => {
+      await visit('fields');
+      await mounted();
+      await enter({ pick: 'b' });
+      await run(`(() => {
+        const zone = document.getElementById('zone');
+        zone.focus();
+        zone.value = 'B';
+        zone.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await press('Enter');
+      const sent = `['pick', 'zone'].map((name) => new FormData(document.querySelector('form')).getAll(name))`;
+      expect(await read(sent)).toEqual([['b'], ['b']]);
+      // Cancelled, then not: each read in the turn of the reset itself, before anything is drawn.
+      const reset = (cancelled: boolean): Promise<unknown> =>
+        read(`(() => {
+          const form = document.querySelector('form');
+          if (${cancelled}) form.addEventListener('reset', (event) => event.preventDefault(), { once: true });
+          form.reset();
+          return ${sent};
+        })()`);
+      expect(await reset(true)).toEqual([['b'], ['b']]);
+      await settle();
+      expect(await reset(false)).toEqual([['a'], ['a']]);
+      await settle();
+      expect(await read(sent)).toEqual([['a'], ['a']]);
+      // Picked again, the same as before the reset: that one is over.
+      await run(`window.setGiven({ pick: 'b', city: 'Bern' })`);
+      expect(await read(sent)).toEqual([['b'], ['b']]);
+    },
+    HOOK_TIMEOUT_MS,
+  );
+
   // A page's own "Discard your changes?", asked by a listener before the fields' or after them.
   test.each(['before', 'after'] as const)(
     'a reset cancelled by a listener that comes %s the fields’ own takes nothing away',

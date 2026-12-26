@@ -55,7 +55,8 @@ export function waitForEventStep(core: RunnerCore) {
     const begun = existing === undefined;
     if (existing?.status === 'completed') {
       core.replayed(name);
-      return isWaitTimedOut(existing.output) ? undefined : answer(existing.output);
+      if (isWaitTimedOut(existing.output)) return undefined;
+      return core.judged(name, () => answer(existing.output));
     }
     await core.forwardOnly(name);
 

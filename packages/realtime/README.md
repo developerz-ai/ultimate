@@ -463,6 +463,7 @@ answer nothing, and the entry would be born reading no table.
 | a subscriber with no org reads a tenant-scoped table | `X_TENANCY_ACTOR_ORG_REQUIRED`, as over HTTP |
 | a reconnect presents a cursor minted in another org's window | a cold start: one snapshot, never a replay of that window's patches |
 | a reconnect presents a cursor whose `sig` is not its own | a cold start, for the same reason: `holds` is the node's word ([below](#limits-stated-plainly)) |
+| the actor changes within its org | nothing of the window until `authorize` has answered for the new one, then the window whole, or the refusal under the sid |
 | the actor changes org mid-connection | `reauthorize` re-seats the subscription on its new tenant's window and sends that snapshot |
 
 The read's actor is `serviceActor({ id: 'live-window', orgId })` — the shape a job run gets. Never

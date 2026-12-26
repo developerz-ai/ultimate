@@ -457,6 +457,7 @@ export class LiveQueryRegistry {
       input: entry.input,
       definition: entry.definition,
       cursor,
+      admitted: socket.actor,
     };
     // The entry's own map takes the SAME composite key: a sid alone would collide across sockets
     // here exactly as it did in the book, and `unsubscribe` deletes from both by one identity.

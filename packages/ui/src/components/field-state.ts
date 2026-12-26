@@ -74,7 +74,7 @@ export function heldPick(
 type FormControl = Pick<HTMLInputElement, 'form'>;
 
 /** Called as the reset is heard; the answer runs once the form HAS been reset, never if it was not. */
-export type FormReset = () => () => void;
+export type FormReset = (event: Event) => () => void;
 
 /**
  * What is bound to a control goes back to `first`, unless the page has given another value since the
@@ -97,7 +97,7 @@ export const backTo =
 export const resetListener =
   (reset: FormReset) =>
   (event: Event): void => {
-    const over = reset();
+    const over = reset(event);
     setTimeout(() => {
       if (!event.defaultPrevented) over();
     });

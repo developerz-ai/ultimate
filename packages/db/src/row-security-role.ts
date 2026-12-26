@@ -164,9 +164,11 @@ export function servingRoleOwns(id: string, error: unknown): DbError | undefined
  */
 export async function assertServingRoleOwnsNothing(client: DbClient): Promise<void> {
   const homes = 'pg_catalog.current_schemas(false)';
+  // Who migrates is who made the ledger.
+  const ledger = `(select l.relowner from pg_class l where l.oid = to_regclass('${LEDGER_TABLE}'))`;
   const owned = await client.query<OwnedObject>(
     raw(
-      `select o.kind, o.name, r.rolname::text as owner from (${ownedObjectsSql(homes)}) o join pg_roles r on r.oid = o.owner where r.rolname = current_user or (pg_has_role(r.oid, 'MEMBER') and ${servesSql('r', homes)} and not exists (select from pg_class t where t.relrowsecurity and t.relowner = r.oid)) order by o.rank, o.name`,
+      `select o.kind, o.name, r.rolname::text as owner from (${ownedObjectsSql(homes)}) o join pg_roles r on r.oid = o.owner where r.rolname = current_user or (pg_has_role(r.oid, 'MEMBER') and ${servesSql('r', homes, ledger)} and not exists (select from pg_class t where t.relrowsecurity and t.relowner = r.oid)) order by o.rank, o.name`,
     ),
   );
   if (owned.length === 0) return;

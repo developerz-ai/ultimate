@@ -3,6 +3,7 @@
 // the target's stored rows that match its (already tenant-scoped) where — its soft delete applied —
 // so both drivers answer one question from one plan.
 
+import { columnFor } from './column';
 import { kindOf, valueAt } from './cursor';
 import { type EntityCore, SOFT_DELETE_COLUMN } from './entity';
 import { rowMatcher } from './memory-match';
@@ -58,14 +59,18 @@ const resolveLevel = (
     const rows = scans.get(tables)?.get(target.$name)?.() ?? [];
     const values: unknown[] = [];
     // A stored `json()` value is asked for as itself. A bare string in an `in` list is an operand,
-    // read as the JSON text it may be (`json-operand.ts`): the string `"5"` found the number 5.
+    // read as the JSON text it may be (`json-operand.ts`): the string `"5"` found the number 5. And
+    // the `null` of a column that takes no NULL is JSON's own, a value like another.
     const json = kindOf(source, predicate.column) === 'jsonb';
+    const nullIsValue = json && columnFor(target.$columns, hop.target)?.$meta.notNull === true;
+    const isOperand = (stored: unknown): boolean =>
+      (json && typeof stored === 'string') || (nullIsValue && stored === null);
     const matches = rowMatcher(target, inner);
     for (const row of rows) {
       if (isDeleted(target, row)) continue;
       if (!matches(row)) continue;
       const stored = valueAt(row, hop.target);
-      values.push(json && typeof stored === 'string' ? { toJSON: () => stored } : stored);
+      values.push(isOperand(stored) ? { toJSON: () => stored } : stored);
     }
     // NULL never matches `in (select …)`; dropped so `in`'s own null rule cannot reintroduce it.
     const present = values.filter((value) => value !== null && value !== undefined);

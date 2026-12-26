@@ -234,6 +234,21 @@ function obstacle(
   );
 }
 
+/** One column asked to become two: the values go to one of them, and nobody but the author knows which. */
+function twoNames(
+  { entity, from, to }: RenamedColumn,
+  other: string,
+  rest: readonly Fate[],
+): DbError {
+  const others = shownFates(rest.filter((each) => each.entity !== entity || each.from !== from));
+  const name = (next: string): string =>
+    answerName([...others, { entity, from: shown(from), to: shown(next) }]);
+  return migrationIrreversible(
+    `the name asks to rename "${entity.table}"."${from}" to ${quoted(to)} and to ${quoted(other)}, and one column has the values`,
+    `x db gen ${migrationNameArg(name(to))} --rolling-unsafe — or, for the other: x db gen ${migrationNameArg(name(other))} --rolling-unsafe`,
+  );
+}
+
 /**
  * A rename asked for by a name no column that leaves has: a slip, and the column it meant would be
  * dropped. `lost` are the ones nobody answered for.
@@ -315,8 +330,15 @@ export function renamedColumns(
     let arriving = entity.columns.filter((column) => !recorded.has(column.column));
     for (const { from: asked, to } of renames) {
       const held = [...leaving.values()].find(({ name }) => isNamed(asked, entity.table, name));
-      if (held === undefined) continue;
+      if (held === undefined) {
+        const before = answered.find(
+          (each) => each.entity === entity && isNamed(asked, entity.table, each.from),
+        );
+        if (before === undefined) continue;
+        if (before.to !== to) throw twoNames(before, to, [...answered, ...dropped]);
+      }
       met.add(asked);
+      if (held === undefined) continue;
       const refused = obstacle(entity, held, to, arriving, [...answered, ...dropped]);
       if (refused !== undefined) throw refused;
       leaving.delete(held.name);

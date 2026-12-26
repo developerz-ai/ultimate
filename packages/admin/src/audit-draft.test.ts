@@ -11,7 +11,8 @@ import { installJobDriver, resetJobDriver } from '@ultimat3/jobs/adapter';
 import { adminActorFrom } from './actor';
 import { type AdminApp, defineAdmin } from './admin';
 import { type AuditDraft, type AuditLog, auditEntry, memoryAuditLog } from './audit';
-import { staticAuthz } from './authz';
+import { withoutFacts } from './audit-seam';
+import { type AdminActor, staticAuthz } from './authz';
 import { ADMIN_BATCH_ENTRY_LOST } from './batch-job';
 import { callAdminTool } from './mcp-dispatch';
 
@@ -194,3 +195,40 @@ describe('unit · a chunk whose audit entry cannot be written', () => {
     expect(rowEntries()).toMatchObject([{ entityId: ids[0], outcome: 'failed' }]);
   });
 });
+
+// A spread copies what an object holds itself; a class answers from its prototype.
+test('unit · admin · an operator that is a class with getters is still named in the log', async () => {
+  class Operator implements AdminActor {
+    readonly #row = { id: 'op-1', org: 'org-1' };
+    get id() {
+      return this.#row.id;
+    }
+    get orgId() {
+      return this.#row.org;
+    }
+    get roles() {
+      return ['admin'];
+    }
+    get facts(): ActorFactMap {
+      return expect.unreachable('a fact was read for the log');
+    }
+  }
+  const log = withoutFacts(whole());
+  await log.append({ ...draftBy(new Operator()) });
+  expect(stored[0]?.actor).toEqual({ id: 'op-1', orgId: 'org-1', roles: ['admin'] });
+  // What a plain one holds beside the declared fields goes on reaching the log; a fact does not.
+  const plain = { id: 'op-2', badge: 7, facts: { plan: 'pro' } };
+  await log.append(draftBy(plain as unknown as AdminActor));
+  expect(stored[1]?.actor).toEqual({ id: 'op-2', badge: 7 });
+});
+
+function draftBy(actor: AdminActor): AuditDraft {
+  return {
+    actor,
+    action: 'admin.update',
+    entity: 'admin_draft_docs',
+    entityId: 'd-1',
+    outcome: 'allowed',
+    diff: [],
+  } as unknown as AuditDraft;
+}

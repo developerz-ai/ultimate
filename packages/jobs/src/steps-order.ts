@@ -21,8 +21,8 @@ interface Entry {
   readonly at: number;
   /** On the record before this attempt began. */
   readonly replayed: boolean;
-  /** On the ambient clock's monotonic time: when its record went on its way. */
-  readonly since: number;
+  /** On the ambient clock's monotonic time: when its record, or its verdict, went on its way. */
+  since: number;
   state: 'writing' | 'recorded' | 'given' | 'gone';
 }
 
@@ -38,6 +38,11 @@ export interface StepOrder {
   /** That record is in the store, or never will be. */
   landed(name: string): void;
   gone(name: string): void;
+  /**
+   * The answer of `name` is on the record and `verdict` still has to pass it: its place is taken now, and
+   * the later ones wait for it as for a record on its way.
+   */
+  judged<T>(name: string, verdict: () => Promise<T>): Promise<T>;
   /** How many answers the body has been given: taken as it asks for a step, handed to `answer`. */
   given(): number;
   /** Until the answer of `name` may go to the body: after each step completed before it. */
@@ -193,6 +198,22 @@ export function stepOrder(signal: AbortSignal, leaseMs?: number): StepOrder {
     },
     landed: (name) => settle(name, 'recorded'),
     gone: (name) => settle(name, 'gone'),
+    async judged(name, verdict) {
+      const entry = byName.get(name);
+      if (entry?.state === 'recorded') {
+        if (passed.delete(entry)) head = Math.min(head, entry.index);
+        entry.since = ambientClock().monotonic();
+        entry.state = 'writing';
+      }
+      try {
+        const answer = await verdict();
+        settle(name, 'recorded');
+        return answer;
+      } catch (error) {
+        settle(name, 'gone');
+        throw error;
+      }
+    },
     given: () => given,
     async answer(name, askedAt) {
       const entry = byName.get(name);

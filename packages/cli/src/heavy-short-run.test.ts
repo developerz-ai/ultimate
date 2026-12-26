@@ -38,7 +38,7 @@ const requestIn = (env: Record<string, string>) => ({
   cwd: '/w',
   env,
   unitMb: SHORT_LINE_MB,
-  short: { again: 'x heavy run -- true' },
+  short: { again: 'x heavy run -- true', mb: SHORT_LINE_MB },
 });
 
 /** `script` as a short run that has the whole line, and the words it printed. */

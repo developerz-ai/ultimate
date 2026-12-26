@@ -258,6 +258,9 @@ describe('unit · x ci tested · the tree the run says it tested', () => {
     const two = { trees: [TREE, OTHER], complete: true };
     expect(await ask({ ...green, recorded: { 41: two } })).toEqual(NO);
     expect(await ask({ ...green, recorded: { 41: { trees: [], complete: false } } })).toEqual(NO);
+    // The part that was not read may name another tree.
+    const cut = { trees: [TREE], complete: false };
+    expect(await ask({ ...green, recorded: { 41: cut } })).toEqual(NO);
   });
 
   test('only a whole object id after the prefix is a tree', () => {

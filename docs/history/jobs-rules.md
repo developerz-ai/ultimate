@@ -190,6 +190,10 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   record never came kept its slot for good in a job with no `timeout`, and 33.3.0 answered it at once. A
   body that awaits that step itself waits on, as on 33.3.0. **Known gap:** a record that lands after more
   than a lease, under the same claim, is first on the next replay, and a race can answer differently there.
+- **A stored event has its place from the moment the body asks for it** (`judged`, 2026-12-26). It is parsed
+  on every replay, and an async `schema` took longer than the promise jobs between two answers: a sleep
+  recorded after it won. Meanwhile it counts as a record on its way, so a verdict that never comes holds the
+  others for one lease, and one that refuses lets them go at once.
 - **Known gap: a race won by a failure the body catches.** That step runs again on every replay, so a
   slower one on the record is answered first. 33.3.0 does the same. Replaying the failure needs what was
   thrown and that the body went on after it on the record, and a caught step would no longer be tried again.

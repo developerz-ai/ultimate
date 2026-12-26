@@ -102,11 +102,13 @@ export function mergedPullOf(subject: string): number | undefined {
 /**
  * Did that run test `pushed`? What it recorded decides, also against a head whose tree is the pushed
  * one: the base of that run may have held a change main has reverted since. A run that recorded
- * nothing (a workflow without the artifact) is read by its head, as every run was before.
+ * nothing (a workflow without the artifact) is read by its head, as every run was before. A list cut
+ * short proves nothing: what was not read may name another tree.
  */
 const testedTree = (pushed: string, head: string, recorded: RecordedTrees): boolean => {
+  if (!recorded.complete) return false;
   if (recorded.trees.length > 0) return recorded.trees.every((tree) => tree === pushed);
-  return recorded.complete && head === pushed;
+  return head === pushed;
 };
 
 export async function ciTested(input: {

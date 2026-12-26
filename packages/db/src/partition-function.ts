@@ -117,7 +117,8 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
  * be another table's by then. Nor does the name say what a partition holds: it has expired when the
  * end of its range has, and one without an end never does; and one that hangs in another table by then
  * is that table's. What has a due partition's name and does
- * not hold that period is an error, since the rows of it would have nowhere to go.
+ * not hold that period is an error, since the rows of it would have nowhere to go. So is one whose
+ * detach was interrupted: whether it was to go or to stay is not for the function to say.
  */
 export const partitionFunctionSql = (tables: readonly PartitionRegistration[]): string =>
   `create or replace function ${NAME}(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamptz default now(), since timestamptz default null) returns jsonb language plpgsql set datestyle = 'ISO, YMD' set timezone = 'UTC' as $partitions$
@@ -185,6 +186,11 @@ begin
         execute format('alter table %I.%I owner to %I', home, part, pg_get_userbyid(parent_owner));
       end if;
       created := created || part;
+    elsif exists (select from pg_inherits h where h.inhrelid = part_oid and h.inhparent = parent_oid and h.inhdetachpending) then
+      raise exception '${PARTITION_FUNCTION}: the detach of % was interrupted, and no insert reaches it. As the owner, one after the other: %', part,
+        (select format('alter table %I.%I detach partition %I.%I finalize; alter table %I.%I attach partition %I.%I %s',
+          home, parent, home, part, home, parent, home, part, pg_get_expr(c.relpartbound, c.oid)) from pg_class c where c.oid = part_oid)
+        using errcode = '55000', hint = 'the first ends the detach, the second hangs the same rows in again';
     elsif not exists (select from pg_inherits h join pg_class c on c.oid = h.inhrelid
       where c.oid = part_oid and h.inhparent = parent_oid
       and coalesce(${partitionEnd('from')}, low) <= low and coalesce(${partitionEnd('to')}, low + step) >= low + step) then

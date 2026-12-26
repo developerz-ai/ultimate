@@ -3,6 +3,7 @@
 // took one way on its first attempt never takes the other on a later one.
 
 import { expect, test } from 'bun:test';
+import type { StandardSchemaV1 } from '@ultimat3/schema';
 import { t } from '@ultimat3/schema';
 import type { JobRunArgs } from './job';
 import type { EndingsHarness } from './saga-endings-fixture';
@@ -84,6 +85,57 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
       await run.elapse(HOUR);
       await drive(run, { apart: DAY * 8 });
       expect(run.effects).toEqual(['ship']);
+    });
+  }
+
+  // Both are on the record. The stored event is parsed on every replay, and a schema may ask a server: the
+  // event has its place from the moment the body asks for it, and holds it no longer than its verdict takes.
+  for (const { what, verdict, afterMs, answer } of [
+    { what: 'takes its time', verdict: () => time.flush(5), afterMs: 0, answer: 'paid' },
+    {
+      what: 'refuses it now',
+      verdict: () => time.flush(5).then(() => Promise.reject(new CarrierDown())),
+      afterMs: 0,
+      answer: 'late',
+    },
+    {
+      what: 'never answers',
+      verdict: () => new Promise<void>(() => undefined),
+      afterMs: LEASE_MS,
+      answer: 'late',
+    },
+  ]) {
+    test(`${label}: an event before a sleep, its schema ${what}: the race answers "${answer}"`, async () => {
+      const schema: StandardSchemaV1<unknown, unknown> = {
+        '~standard': {
+          version: 1,
+          vendor: 'test',
+          validate: (value) => verdict().then(() => ({ value })),
+        },
+      };
+      const asks = gate();
+      const run = await flow(async ({ step }, effects) => {
+        await asks.opened;
+        const paid = step.waitForEvent('paid', 'order.paid', { schema }).then(() => 'paid');
+        effects.push(await Promise.race([paid, step.sleep('late', '3d').then(() => 'late')]));
+      });
+      const at = await harness.now(run.driver);
+      await run.written([
+        ['paid', at - 2],
+        ['late', at - 1],
+      ]);
+      const first = await run.attempt();
+      // The lease it may hold the others for begins as it is asked for, not with the attempt.
+      await run.pass(LEASE_MS, 5_000);
+      asks.open();
+      if (afterMs > 0) {
+        await run.idle(first.watched);
+        await run.pass(afterMs - 1_000, 1_000);
+        expect(run.effects).toEqual([]);
+        await run.endsWithin(first, 5_000);
+      }
+      expect((await first.done).outcome).toBe('completed');
+      expect(run.effects).toEqual([answer]);
     });
   }
 

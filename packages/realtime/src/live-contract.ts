@@ -120,4 +120,6 @@ export interface LiveSubscription {
   readonly input: JsonValue;
   readonly definition: LiveQueryDefinition;
   cursor: LiveCursor;
+  /** The actor `authorize` last answered for. Absent, or not the one on the socket: sent nothing. */
+  admitted?: Actor | null;
 }

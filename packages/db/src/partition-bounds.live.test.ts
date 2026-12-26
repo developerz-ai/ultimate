@@ -128,6 +128,38 @@ describe.skipIf(!hasPostgres)('live · postgres · a partition is what its bound
     },
   );
 
+  test.each(runs)(
+    '%s says how to hang in a partition of this month whose detach was interrupted',
+    async (_, by) => {
+      const row = () =>
+        run(
+          migrator,
+          `insert into events (id, at, kind, org_id) values (gen_random_uuid(), now(), 'x', gen_random_uuid())`,
+        );
+      await row();
+      // The second half of the detach waits for this reader, and gives up: the first half stays.
+      const reader = database.as(database.owner);
+      const detaching = database.as(database.owner);
+      await run(reader, 'begin', 'select from events limit 0');
+      await run(detaching, `set lock_timeout to '100ms'`);
+      const detach = `alter table events detach partition ${month(0)} concurrently`;
+      await expect(run(detaching, detach)).rejects.toMatchObject({ meta: { sqlState: '55P03' } });
+      await run(reader, 'commit');
+      await expect(row()).rejects.toMatchObject({ meta: { sqlState: '23514' } });
+
+      const refusal = await maintain(by()).catch((error: unknown) => error);
+      expect(refusal).toMatchObject({ meta: { sqlState: '55000' } });
+      const cause = refusal instanceof Error ? String(refusal.cause) : '';
+      const line =
+        /: (alter table [^;]+ finalize; alter table .*? TO \('[^']+'\))/.exec(cause)?.[1] ?? '';
+      await run(migrator, ...line.split('; '));
+      expect(await maintain(by())).toEqual({ created: [], dropped: [] });
+      await row();
+      const [held] = await migrator.query(raw(`select count(*)::int as rows from ${month(0)}`));
+      expect(held).toEqual({ rows: 2 });
+    },
+  );
+
   test('a session`s own DateStyle and TimeZone move no bound', async () => {
     const session = database.as(database.owner);
     await run(session, `set datestyle to 'SQL, DMY'`, `set timezone to 'Asia/Kolkata'`);

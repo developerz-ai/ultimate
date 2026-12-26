@@ -31,7 +31,7 @@ const runsOf = (job: string): string =>
 describe('unit · ci.yml · which run supersedes which', () => {
   test('a push to main is keyed by SHA and never cancelled; a pull request supersedes itself', () => {
     expect(ci.concurrency?.group).toBe(
-      `ci-${expr('github.workflow')}-${expr("github.event_name == 'pull_request' && github.ref || github.sha")}`,
+      `ci-${expr('github.workflow')}-${expr("github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.sha")}`,
     );
   });
 

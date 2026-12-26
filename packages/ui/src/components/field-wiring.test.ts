@@ -140,9 +140,12 @@ describe('a changed prop is written into the element, an entry is left alone', (
 
   test('the "all matching" box of a bulk bar', () => {
     const [all, setAll] = solid.createSignal(false);
+    const [matching, setMatching] = solid.createSignal({ name: 'all', filter: 'q', count: 240 });
     const el = element();
     const live = {
-      matching: { name: 'all', filter: 'q=open', count: 240 },
+      get matching() {
+        return matching();
+      },
       get allMatching() {
         return all();
       },
@@ -150,6 +153,15 @@ describe('a changed prop is written into the element, an entry is left alone', (
     draw(BulkBar, live, (nodes) => attachRef(one(byTag(nodes, 'input'), 'input'), el));
     act(() => setAll(true));
     expect(el.checked).toBe(true);
+    // What the caller holds stands under another filter; a tick of the reader's own does not.
+    act(() => setMatching({ name: 'all', filter: 'q=open', count: 240 }));
+    expect(el.checked).toBe(true);
+    act(() => setAll(false));
+    el.checked = true;
+    act(() => setMatching({ name: 'all', filter: 'q=open', count: 12 }));
+    expect(el.checked).toBe(true);
+    act(() => setMatching({ name: 'all', filter: 'q=closed', count: 12 }));
+    expect(el.checked).toBe(false);
   });
 
   test('each end of a custom time window', () => {

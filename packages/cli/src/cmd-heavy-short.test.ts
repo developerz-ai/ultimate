@@ -108,6 +108,33 @@ describe.skipIf(NO_FLOCK)('x heavy run --short', () => {
     expect(document.findings[0].fix).toContain(`heavy run -- bun ${BIN} heavy run --json -- sh`);
   }, 60_000);
 
+  test.each([
+    ['12g', 'short', 832],
+    // One line: it goes where every run goes, at what a run there is taken to need.
+    ['8g', 'main', 4288],
+  ] as const)(
+    'with no --mb at %s it asks the %s line for %d MB',
+    async (memory, line, mb) => {
+      const env = ledgerEnv(memory);
+      const { pid } = await holding(env, ['--short', '--label', 'check']);
+      const status = await statusOf(env);
+      const { holds } = line === 'short' ? status.short : status;
+      // The command by its own pid: it outlives a wrapper that is killed.
+      process.kill(pid, 'SIGKILL');
+      expect(holds).toMatchObject([{ label: 'check', mb }]);
+    },
+    60_000,
+  );
+
+  test('two --short runs inside a --short one are both refused', async () => {
+    const inner = `bun ${BIN} heavy run --short -- echo ran`;
+    const run = await finished(
+      x(['heavy', 'run', '--short', '--', 'sh', '-c', `${inner} & ${inner} & wait`], ledgerEnv()),
+    );
+    expect(run.out).toBe('');
+    expect(run.err.match(/X_HEAVY_NOT_SHORT/g)?.length).toBeGreaterThanOrEqual(2);
+  }, 60_000);
+
   test('more memory than the whole line has is refused before it starts', async () => {
     const argv = ['heavy', 'run', '--short', '--json', '--mb', '4096', '--', 'echo', 'ran'];
     const run = await finished(x(argv, ledgerEnv()));

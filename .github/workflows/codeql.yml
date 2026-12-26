@@ -44,7 +44,7 @@ on:
 # A pull request's newer push supersedes its older run, and a re-run of an older one cancels nobody's;
 # a push to main never cancels anything — it is keyed by SHA there. ci.yml's rules and their reasons.
 concurrency:
-  group: codeql-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: codeql-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 permissions: {}

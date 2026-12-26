@@ -134,6 +134,28 @@ describe('unit · the answer a migration`s name gives', () => {
     expect(both.up).toContain('alter table "notes" drop column "title"');
   });
 
+  test('two new names for one column are refused, not the second one forgotten', () => {
+    const before = [posts('title', 'note')];
+    const after = [posts('headline', 'summary')];
+    const both = { rollingUnsafe: true, allowDestructive: true };
+    for (const name of [
+      'rename title to headline, title to summary',
+      'rename posts.title to headline, title to summary',
+    ]) {
+      const error = refused({ before, after, name: `${name}, drop note`, ...both });
+      expect(error.cause).toContain('"posts"."title" to "headline" and to "summary"');
+      expect(printedRuns(error.fix).map((each) => each.name)).toEqual([
+        'rename title to headline',
+        'rename title to summary',
+      ]);
+    }
+    // The same answer twice is one answer.
+    const twice = 'rename title to headline, posts.title to headline, drop note';
+    expect(gen({ before, after, name: twice, ...both }).up).toContain(
+      'rename column "title" to "headline"',
+    );
+  });
+
   test('a slip in the old name is told, never taken for consent to drop the column it meant', () => {
     const run = { rollingUnsafe: true } as const;
     const both = { ...run, allowDestructive: true };

@@ -96,6 +96,7 @@ function subscribe(entry: QueryEntry, socket: SyncSocket, sid: string): LiveSubs
     input,
     definition: entry.definition,
     cursor: makeCursor(entry.qid, entry.lsn, entry.rows, 0),
+    admitted: socket.actor,
   };
   entry.subscribers.set(sid, subscription);
   return subscription;

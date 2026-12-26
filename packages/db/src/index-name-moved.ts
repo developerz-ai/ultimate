@@ -48,7 +48,12 @@ export function freeMovedNames(
   const recorded = new Set(
     current.tables.flatMap((table) => table.indexes.map((index) => index.name)),
   );
-  const taken = new Set([...recorded, ...[...names.values()].flatMap((held) => [...held.keys()])]);
+  // A table and a view have their names in the same namespace.
+  const relations = [...entities, ...current.tables.map(({ name }) => ({ table: name }))]
+    .map(({ table }) => table)
+    .concat((current.views ?? []).map((view) => view.name));
+  const declared = [...names.values()].flatMap((held) => [...held.keys()]);
+  const taken = new Set([...recorded, ...declared, ...relations]);
   const plan: Plan = { up: [], down: [] };
   const renamed = (table: string, index: IndexDescription): IndexDescription => {
     const own = names.get(table);

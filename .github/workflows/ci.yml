@@ -69,9 +69,10 @@ on:
 # Only a FIRST attempt cancels. A pull request's group is its ref, so `gh run rerun` of an older run
 # (a job GitHub never acquired a runner for, say) joined the group as the newest member and
 # cancelled the run of the commit actually at the head of the branch. A new push is always attempt
-# 1 and still supersedes the stale run; a rerun waits its turn and never cancels anything.
+# 1 and still supersedes the stale run. A rerun is not in that group at all but in one of its own, by
+# SHA: waiting there, it took the place of the newest commit's run, since a group holds ONE pending run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 permissions:

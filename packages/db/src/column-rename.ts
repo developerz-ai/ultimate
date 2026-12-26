@@ -15,11 +15,14 @@ import { withSameTenantIndexes } from './same-tenant';
 import { identifier } from './sql';
 import { foldIdentifier, IDENTIFIER_CHAR, noiseAt } from './sql-scan';
 
-/** After these a name is a type's or a collation's. */
-const NAMES_ANOTHER = /(?:::|\bas|\bcollate)\s*$/i;
+/** After these a name is a type's, a collation's, or a part of a date: `extract(year from at)`. */
+const NAMES_ANOTHER =
+  /(?:::|\bas|\bcollate|\bextract\s*\(|\binterval\s*'[^']*'(?:\s*\w+\s+to)?)\s*$/i;
+/** Before these it is a function's, a qualifier or an argument's. */
+const IS_ANOTHER = /^(?:[(.]|=>|:=)/;
 
-/** The first character of code from `at` on: a comment is a space to Postgres. */
-function nextCode(expression: string, at: number): string | undefined {
+/** The code from `at` on: a comment is a space to Postgres. */
+function nextCode(expression: string, at: number): string {
   let next = at;
   while (next < expression.length) {
     const noise = noiseAt(expression, next);
@@ -27,20 +30,19 @@ function nextCode(expression: string, at: number): string | undefined {
     else if (/\s/.test(expression[next] ?? '')) next += 1;
     else break;
   }
-  return expression[next];
+  return expression.slice(next);
 }
 
 /**
  * `expression` with the column under its new name, quoted or bare as it was. A literal is data, and
- * what stands around a name says when it is another thing's: before `(` a function's, before `.` a
- * qualifier.
+ * what stands around a name says when it is another thing's.
  */
 export function respelled(expression: string, from: string, to: string): string {
   let out = '';
   /** `out` without its comments, for what stands before a name. */
   let code = '';
   const isColumn = (end: number): boolean =>
-    !NAMES_ANOTHER.test(code) && !['(', '.'].includes(nextCode(expression, end) ?? '');
+    !NAMES_ANOTHER.test(code) && !IS_ANOTHER.test(nextCode(expression, end));
   let at = 0;
   while (at < expression.length) {
     const noise = noiseAt(expression, at);
