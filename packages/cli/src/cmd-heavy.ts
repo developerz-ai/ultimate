@@ -2,6 +2,7 @@
 // nothing; `run` puts any command inside one reservation, passes its exit code through and forwards
 // stop signals, which is how a repository with no Ultimate in it shares the same queue.
 
+import { REDACTED } from '@ultimat3/core';
 import { heavySpec } from './cmd-heavy-spec';
 import { heavyStatus } from './cmd-heavy-status';
 import type { CliCommand, CommandContext } from './command';
@@ -23,6 +24,7 @@ import { msg } from './messages';
 import type { CommandResult } from './output';
 import { findingFrom } from './output';
 import { flagBool, flagString } from './parse';
+import { redactedWords } from './verify-stalled-redact';
 
 /** Read through `readIntFlag`, which refuses `5m`, `NaN` and a fraction with the flag's name. */
 const MAX_WAIT_FLAG = 'max-wait';
@@ -36,13 +38,28 @@ const LIMIT_EXIT = 124;
 
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
 
-/** The command as the caller typed it, less `--short`: what its refusal tells them to run. */
-function againOf(ctx: CommandContext): string {
+/**
+ * The run as the ledger's files, the wait lines and a finding name it: a command line may hold a
+ * credential, and each of them is read by others, so none is ever given it as it was typed.
+ */
+function shownRun(ctx: CommandContext) {
+  const { json, passthrough } = ctx.args;
+  const shown = (words: readonly string[]) => redactedWords(words, ctx.env);
   const kept = ['cwd', 'label', 'mb', MAX_WAIT_FLAG].flatMap((name) => {
     const value = flagString(ctx.args, name);
     return value === undefined ? [] : [`--${name}`, value];
   });
-  return mainLineCommand(ctx.args.json ? [...kept, '--json'] : kept, ctx.args.passthrough);
+  const flags = json ? [...kept, '--json'] : kept;
+  const line = mainLineCommand(shown(flags), shown(passthrough));
+  const whole = line === mainLineCommand(flags, passthrough);
+  const label = flagString(ctx.args, 'label');
+  return {
+    label: (label === undefined ? shown(passthrough).slice(0, 3) : shown([label])).join(' '),
+    /** The command as the caller typed it, less `--short`: what its refusal tells them to run. */
+    again: whole
+      ? line
+      : `${line}   # each ${REDACTED} is a value that is not shown: put yours there`,
+  };
 }
 
 export async function runHeavy(
@@ -63,7 +80,8 @@ export async function runHeavy(
   const envelope = { command: 'heavy', ...(stream === undefined ? {} : { stream }) };
   const path = ctx.env['PATH'];
   if (Bun.which(first, { cwd: ctx.cwd, ...(path === undefined ? {} : { PATH: path }) }) === null) {
-    const finding = findingFrom(new HeavyCommandNotFoundError(first));
+    const [named = ''] = redactedWords([first], ctx.env);
+    const finding = findingFrom(new HeavyCommandNotFoundError(named));
     return { ...envelope, ok: false, summary: finding.cause, findings: [finding], exitCode: 127 };
   }
   const mb = readIntFlag(ctx.args, {
@@ -80,9 +98,8 @@ export async function runHeavy(
     max: MAX_WAIT_SECONDS,
     example: 'x heavy run --max-wait 300 -- bun test',
   });
-  const label = flagString(ctx.args, 'label') ?? command.slice(0, 3).join(' ');
   const short = flagBool(ctx.args, 'short');
-  const again = againOf(ctx);
+  const { label, again } = shownRun(ctx);
   const queued = performance.now();
   let startedAt = queued;
   const request = {

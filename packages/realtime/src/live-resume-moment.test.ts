@@ -94,6 +94,7 @@ function world(by: 'id' | 'rank' = 'id', seen?: ReadonlySet<string>) {
     await registry.subscribe({ socket, name: 'orders', input: {}, sid: 'one', answer, ...more });
     return {
       shown: () => rows.map((row) => row.id),
+      rows: () => rows,
       /** What it showed after each frame. */
       orders,
       kinds,
@@ -256,7 +257,8 @@ test.each(['staff', 'some'])(
           const other = next(i + 1);
           [ids[i], ids[other]] = [ids[other] ?? '', ids[i] ?? ''];
         }
-        return ids.map((id, rank) => ({ id, rank }));
+        // A column some rows have and lose again.
+        return ids.map((id, rank) => ({ id, rank, ...(next(2) > 0 ? { nick: `n-${id}` } : {}) }));
       };
       const shownOf = (table: readonly LiveRow[]): string =>
         table
@@ -284,7 +286,7 @@ test.each(['staff', 'some'])(
       const were = new Set(tables.map(shownOf));
       const said = `seed ${String(seed)}, moment ${String(moment)}`;
       for (const order of back.orders) expect(were, said).toContain(order);
-      expect(back.shown().join(''), said).toBe(shownOf(last));
+      expect(back.rows(), said).toEqual(last.filter(({ id }) => who === 'staff' || some.has(id)));
       expect(beside.shown().join(''), said).toBe(last.map((row) => row.id).join(''));
       if (back.kinds[0] === 'patch') replayed += 1;
     }

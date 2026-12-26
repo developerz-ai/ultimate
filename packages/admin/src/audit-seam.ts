@@ -19,8 +19,10 @@ const LOGGED: Readonly<Record<Exclude<keyof AdminActor, 'facts'>, true>> = {
 };
 
 /**
- * Who acted, copied without their facts: what the object holds itself, and each declared field by its name. A copy of
- * its own keys alone names nobody where an app's operator is a class that answers with getters.
+ * Who acted, copied without their facts: what the object holds itself, and each declared field by its
+ * name. A copy of its own keys alone names nobody where an app's operator is a class that answers with
+ * getters. No function goes along: a `toJSON` made for the operator still has the facts, and would
+ * write them into a log that stores JSON.
  */
 export function whoActed(actor: AdminActor): AdminActor {
   const names = new Set([...Object.keys(actor), ...Object.keys(LOGGED)]);
@@ -28,7 +30,7 @@ export function whoActed(actor: AdminActor): AdminActor {
   const held = actor as unknown as Readonly<Record<string, unknown>>;
   const copied = [...names].flatMap((name) => {
     const value = held[name];
-    return value === undefined ? [] : [[name, value] as const];
+    return value === undefined || typeof value === 'function' ? [] : [[name, value] as const];
   });
   return { ...Object.fromEntries(copied), id: actor.id };
 }

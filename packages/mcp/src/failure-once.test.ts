@@ -219,15 +219,18 @@ describe('a tool that fails once', () => {
 
   test('a catalog cut short by the caller who hung up is nobody’s failure', async () => {
     const gone = new AbortController();
+    const closed = new DOMException('The connection was closed.', 'AbortError');
     const catalog = async () => {
       gone.abort();
-      return raising(new DOMException('The connection was closed.', 'AbortError'))();
+      return raising(closed)();
     };
     const { server } = defineAppMcp({ include: 'exposed', catalog });
-    await runWithContext(ctxOf({ requestId: 'req-1', signal: gone.signal }), () =>
+    const answer = await runWithContext(ctxOf({ requestId: 'req-1', signal: gone.signal }), () =>
       ask(server, { ...callOf('any'), method: 'tools/list' }),
     );
     expect(operations()).toEqual([]);
+    // Nor when a route raises it again: that is the hang-up, and not the catalog's 5xx around it.
+    expect(mcpThrown(answer)?.error).toBe(closed);
   });
 
   test('declared by an app, whose handler throws under its own policy', async () => {

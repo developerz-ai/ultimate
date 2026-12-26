@@ -158,6 +158,9 @@ export const servesSql = (role: string, homes: string, migrator: string): string
  * Before that, and whoever may create there, it looks at what is in those schemas already. A serving
  * role (`servesSql`) is to own nothing in them. What one does own ends the migration here, before its first change (`servingRoleOwns` is what the operator reads). What
  * another role made there through PUBLIC is only named, in a WARNING.
+ *
+ * On its own it looks before anybody else sees the revoke, so `migrate()` commits it once ahead of the
+ * migration and waits for the transactions that were open (`schema-closed.ts`); this look is then the last.
  */
 export const SCHEMA_LOCKDOWN_SQL = `do $schema$
 <<"${SCHEMA_LOCKDOWN}">>

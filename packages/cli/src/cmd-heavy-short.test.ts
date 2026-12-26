@@ -98,6 +98,32 @@ describe.skipIf(NO_FLOCK)('x heavy run --short', () => {
     expect(SHORT_LIMIT_MS).toBe(60_000);
   }, 60_000);
 
+  // The ledger is a directory of files that outlive a killed run, and the finding is published.
+  test('a credential in the command line is neither in the ledger nor in what is printed', async () => {
+    const env = { ...ledgerEnv(), API_TOKEN: 'tok-from-env' };
+    const all = 'find "$ULTIMATE_HEAVY_DIR" -type f -exec cat {} + # tok-from-env';
+    const command = ['env', 'API_KEY=sk-live-1', 'sh', '-c', all];
+    for (const line of [['--short'], []]) {
+      const run = await finished(x(['heavy', 'run', ...line, '--', ...command], env));
+      expect(run.out).toContain('"label":"env API_KEY=[redacted] sh"');
+      expect(run.out + run.err).not.toMatch(/sk-live-1|tok-from-env/);
+    }
+    const slow = ['--label', 'as tok-from-env', '--', 'sh', '-c', 'sleep 60 # tok-from-env'];
+    const argv = ['heavy', 'run', '--short', ...slow, '--password', 'two words'];
+    const { findings } = await runHeavy(contextOf(argv, env), 300);
+    expect(findings?.[0]).toMatchObject({
+      cause: expect.stringContaining('"as [redacted]" does not belong'),
+      fix: "x heavy run --label 'as [redacted]' -- sh -c 'sleep 60 # [redacted]' --password '[redacted]'   # each [redacted] is a value that is not shown: put yours there",
+    });
+  }, 60_000);
+
+  test('a word that is no program is named without its credential', async () => {
+    const argv = ['heavy', 'run', '--', 'API_KEY=sk-live-1', 'bun', 'test'];
+    const { findings } = await runHeavy(contextOf(argv, ledgerEnv()));
+    expect(findings?.[0]?.cause).toBe('"API_KEY=[redacted]" is not an executable on PATH');
+    expect(findings?.[0]?.fix).not.toContain('sk-live-1');
+  });
+
   test('a command inside it that wants the main line is refused, and nothing waits', async () => {
     const inner = ['bun', BIN, 'heavy', 'run', '--json', '--', 'sh', '-c', 'echo inner'];
     const run = await finished(x(['heavy', 'run', '--short', '--', ...inner], ledgerEnv()));

@@ -224,6 +224,13 @@ test('unit · admin · an operator that is a class with getters is still named i
   expect(stored[1]?.actor).toEqual({ id: 'op-2', badge: 7 });
 });
 
+test('unit · admin · an operator’s own toJSON puts none of the facts back into a log of JSON', async () => {
+  const facts = { plan: 'pro' };
+  const operator = { id: 'op-3', facts, toJSON: () => ({ id: 'op-3', facts }) };
+  await withoutFacts(whole()).append(draftBy(operator as unknown as AdminActor));
+  expect(stored[0]?.actor).toEqual({ id: 'op-3' });
+});
+
 test('unit · admin · a row scope is asked about that operator whole before a batch is queued', () => {
   class OnPlan extends Operator {
     override get facts(): ActorFactMap {

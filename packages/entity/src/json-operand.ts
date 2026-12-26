@@ -108,11 +108,23 @@ const spelledBy = (value: unknown): Spelled | undefined => {
 };
 
 /**
+ * An operand that was judged, as the text it was judged by. `toJSON` may answer another value the
+ * next time, so nothing reads the caller's own again: a `neq` would compare with what nobody judged.
+ */
+export class JudgedJson {
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+/**
  * The one `jsonb` an equality operand asks for, as text; `undefined` when nothing holds it. A string
  * that is JSON text asks for the value it spells and NEVER for that very string, not beside the value
  * and not in place of one no `jsonb` holds: a filtered delete would reach rows it never did.
  */
 export const jsonOperand = (asked: unknown): string | undefined => {
+  if (asked instanceof JudgedJson) return asked.text;
   const spelled = spelledBy(asked);
   if (spelled === undefined) return jsonText(asked);
   return spelled.held ? spelled.text : undefined;

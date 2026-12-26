@@ -3,7 +3,14 @@
 // answer as HTTP does, it says.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { ctxOf, resetInstrumentation, subscribe, userActor, uuidV7 } from '@ultimat3/core';
+import {
+  ctxOf,
+  resetInstrumentation,
+  subscribe,
+  useContext,
+  userActor,
+  uuidV7,
+} from '@ultimat3/core';
 import { from, type QueryPolicy, query, resetQueries, runQuery, t } from '@ultimat3/query';
 import { registerQuery } from '@ultimat3/query/loader';
 import { applyPatches } from './apply-patches';
@@ -210,6 +217,31 @@ describe('a scope over a window its limit cut', () => {
     await page.write(owned('a', 1, 'bob'), [owned('a', 1, 'bob')]);
     expect(page.shown()).toEqual(await page.http());
     expect(cut()).toEqual([]);
+  });
+
+  test.each([
+    ['said of a tenant’s that is cut, though another’s read since was not', 'o1', 1],
+    ['not said of one that is not, though another’s was', 'o2', 0],
+  ])('is %s', async (_what, orgId, times) => {
+    const rows: Readonly<Record<string, readonly Stored[]>> = {
+      o1: [owned('a', 1, 'bob'), owned('b', 2, 'bob')],
+      o2: [owned('c', 1, 'bob')],
+    };
+    const target = query({
+      input: t.object({}),
+      policy: by(() => true, mine),
+      live: true,
+      sql: () =>
+        from<Stored>('rule_posts', async () => rows[useContext().actor.orgId ?? ''] ?? [])
+          .orderBy('rank')
+          .limit(2),
+    });
+    const definition = liveQueryDefinition(registerQuery(name, target), { ctx: ctxOf() });
+    for (const tenant of ['o1', 'o2']) await definition.snapshot({ input: {}, tenant });
+    const [row] = rows[orgId] ?? [];
+    const asked = { actor: userActor({ id: 'alice', orgId }), row: row as LiveRow, input: {} };
+    expect(await definition.visible(asked)).toBe(false);
+    expect(cut()).toHaveLength(times);
   });
 
   test('is not said of a window that holds all there is: then both show the same rows', async () => {

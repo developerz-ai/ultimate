@@ -9,6 +9,7 @@ import type { SitemapLastmod } from '@ultimat3/core';
 import { renderThrowable } from '@ultimat3/core';
 import { routeEntries } from '@ultimat3/render';
 import type { Runner } from './exec';
+import { quoteArg } from './shell-quote';
 import { loadSiteSettings } from './site-config';
 import {
   gitDateArgs,
@@ -20,14 +21,14 @@ import {
   UNDATED,
 } from './sitemap-lastmod';
 
-/** Why no page of this checkout has a date, and what gives them one. */
+/** Why no page of this checkout is given a date, and what gives them one. */
 export interface Undated {
   readonly cause: string;
   readonly fix: string;
 }
 
 export interface BuildLastmod {
-  /** One line when no page can be dated from this checkout. */
+  /** One line when no page is dated from this checkout. */
   readonly warnings: readonly string[];
   /** Removes the record. Call it however the build ended. */
   readonly release: () => Promise<void>;
@@ -42,6 +43,7 @@ export async function dropLastmodRecord(root: string): Promise<void> {
   if (await record.exists()) await record.delete();
 }
 
+/** What git printed, `undefined` for a call that failed. */
 type Git = (argv: readonly string[]) => Promise<string | undefined>;
 
 export const gitAt =
@@ -76,11 +78,25 @@ export interface RecordedPages {
   readonly undated: readonly string[];
 }
 
-/** Asked after the app is loaded: the pages dated are the route table's. The record's one writer. */
-export async function writeLastmodRecord(root: string, git: Git): Promise<RecordedPages> {
+/** A `git log` that failed is no page without a commit, and a record short of it says it is one. */
+const unanswered = (files: readonly string[]): Undated => {
+  const [first = ''] = files;
+  const rest = files.length > 1 ? ` and ${files.length - 1} more` : '';
+  return {
+    cause: `git log failed for ${first}${rest}, so no page's date was recorded`,
+    fix: `${gitDateArgs(first).map(quoteArg).join(' ')}   # says why; then the same build again`,
+  };
+};
+
+/**
+ * Asked after the app is loaded: the pages dated are the route table's. The record's one writer, and
+ * it writes none when git did not answer for a page: every page's date, or no record.
+ */
+export async function writeLastmodRecord(root: string, git: Git): Promise<RecordedPages | Undated> {
   const files = [...new Set(routeEntries().map((entry) => entry.file))].sort();
   const pages: { file: string; lastmod: string; revision: string }[] = [];
   const undated: string[] = [];
+  const failed: string[] = [];
   for (let from = 0; from < files.length; from += AT_ONCE) {
     await Promise.all(
       files.slice(from, from + AT_ONCE).map(async (file) => {
@@ -90,12 +106,15 @@ export async function writeLastmodRecord(root: string, git: Git): Promise<Record
         // Before the date is asked for: a page committed in between then has none in the image, whose
         // bytes are others, where the older date with the newer bytes would have been taken.
         const revision = revisionOf(await source.bytes());
-        const lastmod = isoOf((await git(gitDateArgs(file))) ?? '');
-        if (lastmod === undefined) undated.push(file);
+        const said = await git(gitDateArgs(file));
+        const lastmod = isoOf(said ?? '');
+        if (said === undefined) failed.push(file);
+        else if (lastmod === undefined) undated.push(file);
         else pages.push({ file, lastmod, revision });
       }),
     );
   }
+  if (failed.length > 0) return unanswered(failed.sort());
   pages.sort((a, b) => (a.file < b.file ? -1 : 1));
   const record = Object.fromEntries(
     pages.map(({ file, lastmod, revision }) => [file, { date: lastmod, revision }]),
@@ -133,6 +152,7 @@ export async function lastmodForBuild(
   const git = gitAt(root, runner);
   const missing = await historyMissing(git);
   if (missing !== undefined) return warned(missing);
-  if (image) await writeLastmodRecord(root, git);
+  const recorded = image ? await writeLastmodRecord(root, git) : undefined;
+  if (recorded !== undefined && 'cause' in recorded) return warned(recorded);
   return { warnings: [], release };
 }

@@ -40,8 +40,6 @@ describe('an actor with no facts', () => {
     const plain = JSON.stringify(['user', 'u1', 'o1', ['a', 'b'], [], [], null]);
     expect(actorAuthority(actor)).toBe(plain);
     expect(grantAuthority(actor)).toBe(plain);
-    // An unresolved fact is `undefined`, which is what an absent one reads as.
-    expect(keyOf({ teamId: undefined })).toBe(keyOf({}));
   });
 
   test('anonymous is one key', () => {
@@ -55,6 +53,8 @@ describe('the facts are part of the key', () => {
     ['a number and its digits', { seats: 1 }, { seats: '1' }],
     ['a flag', { suspended: true }, { suspended: false }],
     ['a null and an absence', { teamId: null }, {}],
+    ['a fact that is undefined and none', { teamId: undefined }, {}],
+    ['a fact that is undefined and a null', { teamId: undefined }, { teamId: null }],
     ['a bigint', { quota: 1n }, { quota: 2n }],
     ['a Date', { until: new Date(1) }, { until: new Date(2) }],
     ['a Set', { friends: new Set(['a']) }, { friends: new Set(['a', 'b']) }],
@@ -96,6 +96,14 @@ describe('the facts are part of the key', () => {
       { row: { a: 1 } },
       { row: Object.defineProperty({}, 'a', { value: 1, enumerable: false }) },
     ],
+    [
+      'an item that is hidden',
+      { path: ['a'] },
+      { path: Object.defineProperty(['a'], 0, { enumerable: false }) },
+    ],
+    ['a row that is frozen', { row: { a: 1 } }, { row: Object.freeze({ a: 1 }) }],
+    ['a row that is sealed', { row: Object.seal({ a: 1 }) }, { row: Object.freeze({ a: 1 }) }],
+    ['a list nothing can be added to', { path: [] }, { path: Object.preventExtensions([]) }],
   ])('%s tells two actors apart', (_label, left, right) => {
     expect(keyOf(left)).toBeString();
     expect(keyOf(right)).toBeString();

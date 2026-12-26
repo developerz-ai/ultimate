@@ -82,16 +82,19 @@ const policyArgs = <I, R>(args: EvaluateArgs<I, R>): PolicyArgs<I, R> => {
   const { input, actor, onRowRead } = args;
   const row = args.row ?? null;
   const ctx = args.ctx === undefined ? {} : { ctx: args.ctx };
-  if (onRowRead === undefined) return { input, actor, row, ...ctx };
-  return {
-    input,
-    actor,
-    ...ctx,
-    get row() {
-      onRowRead();
-      return row;
+  const plain = { input, actor, row, ...ctx };
+  if (onRowRead === undefined) return plain;
+  // Watched from outside: a getter in the place of `row` is another object to a rule that looks at it.
+  return new Proxy(plain, {
+    get(held, name, asked) {
+      if (name === 'row') onRowRead();
+      return Reflect.get(held, name, asked);
     },
-  };
+    getOwnPropertyDescriptor(held, name) {
+      if (name === 'row') onRowRead();
+      return Reflect.getOwnPropertyDescriptor(held, name);
+    },
+  });
 };
 
 export const evaluate = <I, R = unknown>(

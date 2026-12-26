@@ -67,9 +67,9 @@ const clone = async (depth?: number): Promise<string> => {
 };
 
 /** A push build's environment, with the event file GitHub leaves on the runner. */
-const pushEnv = async (before: string, event = 'push') => {
+const pushEnv = async (before: string, event = 'push', ref = 'refs/heads/main') => {
   const path = join(tree.path, 'event.json');
-  await Bun.write(path, JSON.stringify({ ref: 'refs/heads/main', before, commits: [{}, {}] }));
+  await Bun.write(path, JSON.stringify({ ref, before, commits: [{}, {}] }));
   return { CI: 'true', GITHUB_EVENT_NAME: event, GITHUB_EVENT_PATH: path };
 };
 
@@ -174,6 +174,23 @@ describe('contract-diff · a push of several commits', () => {
     const env = await pushEnv(await brokenEarlier(), 'workflow_dispatch');
     const { notice } = await publishedBaseline(await clone(), exec, env);
     expect(notice).toContain('the commit before HEAD');
+  });
+
+  // A tag that was moved carries where it stood: the last release, not the commit before this one.
+  test('a pushed tag is compared with the commit before it, never with where the tag stood', async () => {
+    const tagged = await commit(published, 'released');
+    await commit(broken, 'the break, judged by its own build');
+    await commit(broken, 'a readme');
+    const dir = await clone();
+    for (const before of [tagged, '0'.repeat(40)]) {
+      const env = await pushEnv(before, 'push', 'refs/tags/latest');
+      const outcome = await contractDiffOutcome(dir, exec, broken, env);
+      expect([outcome.findings, outcome.warnings]).toEqual([[], undefined]);
+      expect(outcome.output).toEndWith('at the commit before HEAD, the last one pushed');
+    }
+    // The control: a push to a branch does say where it started.
+    const push = await contractDiffOutcome(dir, exec, broken, await pushEnv(tagged));
+    expect(push.warnings).toEqual([SEEN]);
   });
 
   // The build waited, or was run again, and the branch was moved under it: where HEAD left what is

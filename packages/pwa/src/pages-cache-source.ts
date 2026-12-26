@@ -69,7 +69,8 @@ async function matchPage(c,req){
   // An asset: its address is its content, so no header picks another copy. A module asks with an
   // Origin, and under \`vary: origin\` a copy this worker fetched itself, without one, was a miss.
   if(key===req)return c.match(req,{ignoreVary:true});
-  const hit=await c.match(key);
+  // The last one stored: a later answer whose \`Vary\` names less stands for the variants before it.
+  const hit=(await c.matchAll(key)).pop();
   if(hit)return hit;
   // As the install stored it: a locale's home is spelled with its slash, /en/.
   const url=new URL(key.url);
@@ -81,6 +82,7 @@ function strayed(req,r){return r.redirected&&pageKey(req).url!==req.url}
 // A pages cache is capped at PAGES_MAX documents, oldest WRITTEN out first. The precache is what this
 // build shipped and is not: a page with a query is a page somebody visited, kept and counted there.
 function guarded(c,cn){
+  const asked=++asks;
   const visited=(req)=>cn===PRECACHE&&new URL(pageKey(req).url).search!=='';
   return{
     match:async(req)=>(await matchPage(c,req))||(visited(req)?matchPage(await caches.open(PAGES),req):undefined),
@@ -89,8 +91,8 @@ function guarded(c,cn){
       // An old pod's page names files this device does not hold: this build's copy is better, and so is
       // the offline page. An asset (the runtime cache) is named by its content, whoever answers it.
       if(cn!==RUNTIME&&!ours(r))return;
-      if(visited(req))return putPage(await caches.open(PAGES),req,r);
-      return cn===PAGES?putPage(c,req,r):c.put(pageKey(req),plain(r))
+      if(visited(req))return putPage(await caches.open(PAGES),req,r,asked);
+      return cn===PAGES?putPage(c,req,r,asked):c.put(pageKey(req),plain(r))
     }
   }
 }
@@ -102,8 +104,8 @@ const PAGES_MAX=${String(PAGES_CACHE_MAX)};
 // copies end in any order, and the page kept is the latest ANSWER's. COPIES is those under way, in
 // the order of their answers, and no other: one that lands takes out the earlier ones it replaces.
 let paging=Promise.resolve();const COPIES=new Set();
-async function putPage(cache,req,r){
-  const copy={key:pageKey(req),r};COPIES.add(copy);
+async function putPage(cache,req,r,asked){
+  const copy={key:pageKey(req),r,asked};COPIES.add(copy);
   try{
     await r.clone().blob();
     const c=await cache;
@@ -118,7 +120,7 @@ function replaces({key,r},old){
     ((r.headers.get('vary')||'').match(/[^\\s,]+/g)||[]).every((n)=>key.headers.get(n)===old.key.headers.get(n))
 }
 async function putTrim(c,copy){
-  if(!COPIES.has(copy))return;
+  if(!COPIES.has(copy)||copy.asked<cleared)return;
   // plain (the install block's): a redirected copy is a network error to a later navigation.
   await c.put(copy.key,plain(copy.r));
   for(const old of COPIES){if(old===copy)break;if(replaces(copy,old))COPIES.delete(old)}
@@ -126,6 +128,9 @@ async function putTrim(c,copy){
   if(keys.length>PAGES_MAX)await Promise.all(keys.slice(0,keys.length-PAGES_MAX).map((k)=>c.delete(k)));
 }
 function fallbackFor(rule,req){return rule.c==='pages'?()=>pageOffline(req):()=>offlineFallback(req)}
+// Requests are numbered as they are ASKED, which is when the cookie went with them. No page asked for
+// before the last sign-out, cleared, is kept, whoever is signed in by the time it is answered.
+let asks=0,cleared=0;
 // Every build's pages cache, and every per-member partition.
 async function dropPages(){
   const names=await caches.keys();
@@ -144,7 +149,7 @@ async function pageOffline(req){
   return offlineFallback(req)
 }
 // The app's sign-out.
-const clearPages=dropPages;`;
+function clearPages(){cleared=++asks;return dropPages()}`;
 
 const LAST_MEMBER = `// personalPages: 'last-member'. The pages cache is a FACADE: a shareable document is stored and
 // read as before; a private one is never read from here — so no strategy answers it from cache
@@ -157,19 +162,18 @@ function pagesCache(){const asked=++asks;return{
     // Whose it is, before whether it is kept: a copy that fails, or is not made, says it as well.
     const own=partitionOf(r.headers.get(SCOPE_HEADER),asked);
     if(!strayed(req,r)&&ours(r)){
-      if(!isPrivate(r))return putPage(await caches.open(PAGES),req,r);
+      if(!isPrivate(r))return putPage(await caches.open(PAGES),req,r,asked);
       // In the background, each on its own: a private document is usually a stream, and one that
-      // never ends would keep the next out. The offline read waits for them.
-      if(own){const copy=putPage(own,req,r).catch(()=>{});keeping=Promise.all([keeping,copy]).then(()=>{})}
+      // never ends would keep the next out. The offline read waits for those in KEEPING.
+      if(own){const copy=putPage(own,req,r,asked).catch(()=>{}).then(()=>KEEPING.delete(copy));KEEPING.add(copy)}
     }
     await own
   }
 }}
-let keeping=Promise.resolve();
-// Whose private pages are kept: undefined until this worker knows, null once signed out. Requests
-// are numbered as they are ASKED, which is when the cookie went with them, and since is the number
-// the present member is known from.
-let member,asks=0,since=0;
+const KEEPING=new Set();
+// Whose private pages are kept: undefined until this worker knows, null once signed out. since is
+// the request the present member is known from.
+let member,since=0;
 const mine=(n)=>!!member&&n===PAGES+'~'+member;
 // The browser stops an idle worker after seconds, and may keep a partition it was told to delete. So
 // whose the device is stands in the runtime cache as well, which no sign-out empties: noted is what
@@ -208,13 +212,13 @@ function partitionOf(scope,asked){
 }
 // The app's sign-out.
 async function clearPages(){
-  member=null;since=++asks;
+  member=null;since=cleared=++asks;
   await noteMember();
   await dropPages()
 }
 /** Offline only: the shared copy, then the most recent member's own copy, then the offline document. */
 async function pageOffline(req){
-  await soon(warming.then(()=>keeping));
+  await soon(warming.then(()=>Promise.all(KEEPING)));
   const shared=await matchPage(await caches.open(PAGES),req);
   if(shared)return shared;
   await recallMember();

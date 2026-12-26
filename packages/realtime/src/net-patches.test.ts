@@ -83,6 +83,21 @@ describe('what several changes come to', () => {
     expect(applyPatches([a, b], allowed)).toEqual([a, x, b]);
   });
 
+  test('takes a column off that the row has no more, though what is retained still names it', () => {
+    const lsn = formatLsn(1);
+    const retained: RowPatch[] = [
+      { op: 'update', id: 'p1', row: { id: 'p1', title: 'a' }, lsn, index: 1, write: 'w1' },
+    ];
+    const rows: LiveRow[] = [row('p0'), { id: 'p1', likes: 2 }];
+    const held: LiveRow[] = [row('p0'), { id: 'p1', likes: 1, title: 'was' }];
+    const net = netPatches(retained, rows, null);
+    expect(applyPatches(held, net)).toEqual(rows);
+    expect(net.map((patch) => [patch.op, patch.write])).toEqual([
+      ['delete', undefined],
+      ['insert', 'w1'],
+    ]);
+  });
+
   test('goes by the record key, where a row of the same id is another record by now', () => {
     const rowKey = (one: LiveRow): string => `${String(one['org'])}:${one.id}`;
     const windows = [

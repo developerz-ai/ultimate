@@ -28,6 +28,12 @@ export interface ReauthDeps {
 }
 
 /**
+ * The last question asked about each subscription. Two passes may be out over one socket, for one
+ * actor even, and only the later one's answer is of what the store holds now.
+ */
+const latest = new WeakMap<LiveSubscription, symbol>();
+
+/**
  * Actor changed mid-connection (login, logout, role change): re-run subscribe-time authz and drop
  * what is no longer allowed. Until a subscription is decided it is sent nothing (`live-send.ts`).
  * Survivors are marked desynced, so each is sent its window whole under the new actor's row policy:
@@ -58,6 +64,8 @@ export async function reauthorizeSocket(
     const { sid, qid, input, definition } = subscription;
     let failed: { readonly error: unknown } | undefined;
     const asked = socket.actor;
+    const question = Symbol(sid);
+    latest.set(subscription, question);
     try {
       await definition.authorize?.({ actor: asked, input });
     } catch (error) {
@@ -73,8 +81,10 @@ export async function reauthorizeSocket(
       deps.gate.failedAuthorize(qid, { sid, actor: asked }, failed.error);
     }
     // An answer that comes after the next change decides nothing: it says nothing of the actor that
-    // change brought, whose own pass is under way. Nor of another subscription by the same name.
-    if (socket.actor !== asked || deps.book.get(socket.id, sid) !== subscription) continue;
+    // change brought, whose own pass is under way. Nor one that a later question has overtaken, nor
+    // one of another subscription by the same name.
+    if (socket.actor !== asked || latest.get(subscription) !== question) continue;
+    if (deps.book.get(socket.id, sid) !== subscription) continue;
     if (failed !== undefined && (denied || isScopeRefusal(failed.error))) {
       deps.unsubscribe(socket.id, sid);
       // Said under the sid, as a refused subscribe is: unsaid, the client kept the rows on

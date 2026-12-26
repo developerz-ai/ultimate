@@ -2,7 +2,7 @@
 // Each one's place was a place among the rows of its own moment, and a page has only the first rows
 // and the last: so every row is told once, as it ended, at its place among the last.
 
-import type { LiveRow, RowPatch } from './json';
+import type { JsonObject, LiveRow, RowPatch } from './json';
 import { narrowRow } from './matcher-bridge';
 import { recordOf, type WindowDiffOptions } from './window-diff';
 
@@ -38,30 +38,30 @@ export function netPatches(
       gone.push(last.write === undefined ? left : { ...left, write: last.write });
       continue;
     }
-    if (of.some((patch) => patch.op === 'delete')) gone.push(left);
+    const columns = new Set(of.flatMap((patch) => Object.keys(patch.row ?? {})));
+    // No update says that a column is gone, so a row that has one of them no more is replaced.
+    const lost = [...columns].some((name) => row[name] === undefined);
+    if (lost || of.some((patch) => patch.op === 'delete')) gone.push(left);
+    const whole = lost || of.some((patch) => patch.op !== 'update');
     // A matcher that places no row leaves each where it lands, here as in its own frame.
     const base = of.some((patch) => patch.index !== undefined) ? { ...rest, index } : rest;
-    here.push({ index, patches: arrived(of, base, row) });
+    here.push({ index, patches: arrived(of, base, whole ? row : narrowRow(row, columns), whole) });
   }
   here.sort((a, b) => a.index - b.index);
   return [...gone, ...here.flatMap((row) => row.patches)];
 }
 
-/** The columns some patch of a row names. */
-const columnsOf = (of: readonly RowPatch[]): ReadonlySet<string> =>
-  new Set(of.flatMap((patch) => Object.keys(patch.row ?? {})));
-
-/** One row that is in the window: whole when it came meanwhile, else the columns that changed. */
+/**
+ * One row that is in the window: `whole` when it came meanwhile, else the columns that changed. Its
+ * values are the window's, never a patch's: a rule asked about the row as it was would decide on another.
+ */
 function arrived(
   of: readonly RowPatch[],
   base: Omit<RowPatch, 'write'>,
-  row: LiveRow,
+  row: JsonObject,
+  whole: boolean,
 ): readonly RowPatch[] {
-  // Its values are the window's, never a patch's: a read may have moved the row on, and what is
-  // retained not tell of it yet. A rule asked about the row as it was would decide on another.
-  const said: RowPatch = of.some((patch) => patch.op !== 'update')
-    ? { ...base, op: 'insert', row }
-    : { ...base, op: 'update', row: narrowRow(row, columnsOf(of)) };
+  const said: RowPatch = { ...base, op: whole ? 'insert' : 'update', row };
   const [first, ...others] = of.flatMap((patch) => patch.write ?? []);
   if (first === undefined) return [said];
   const name = (write: string): RowPatch => ({

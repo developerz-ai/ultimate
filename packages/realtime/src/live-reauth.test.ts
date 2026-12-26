@@ -39,6 +39,7 @@ async function world() {
   let judging: Promise<void> | undefined;
   let slow = false;
   let down = false;
+  let says: boolean | undefined;
   const target = registerQuery(
     'orders',
     query({
@@ -59,6 +60,9 @@ async function world() {
     authorize: async (asked) => {
       if (slow) await new Promise<void>((resolve) => answers.push(resolve));
       if (down) void JSON.parse('{');
+      if (says !== undefined) {
+        return definition.authorize?.({ ...asked, actor: says ? lister('eve') : demoted() });
+      }
       await definition.authorize?.(asked);
     },
     visible: async (asked) => {
@@ -112,6 +116,10 @@ async function world() {
       const { promise, resolve } = Promise.withResolvers<void>();
       judging = promise;
       return resolve;
+    },
+    /** What the store says from now on, whatever the actor carries. */
+    mayList: (is: boolean) => {
+      says = is;
     },
     outage: (is: boolean) => {
       down = is;
@@ -261,6 +269,53 @@ describe('a store that failed has decided nothing', () => {
     await at.write('b');
     expect(at.frames.map((frame) => frame.type)).toEqual(['snapshot', 'patch']);
   });
+});
+
+describe('asked twice about one actor, the later question decides', () => {
+  /** Two passes for `eve`, the first answered `was` and the second `is`, in the order `late` says. */
+  const twice = async (was: boolean, is: boolean, late: 'first' | 'second') => {
+    const at = await world();
+    const eve = lister('eve');
+    const passes = [at.become(eve)];
+    await turns(1);
+    passes.push(at.become(eve));
+    await turns(1);
+    for (const which of late === 'first' ? (['newest', 'oldest'] as const) : ['oldest' as const]) {
+      at.mayList(which === 'newest' ? is : was);
+      await at.answer(which);
+    }
+    if (late === 'second') {
+      at.mayList(is);
+      await at.answer();
+    }
+    const dropped = (await Promise.all(passes)).flat();
+    return { at, dropped };
+  };
+
+  test('a refusal the first is given late takes nothing from the page', async () => {
+    const { at, dropped } = await twice(false, true, 'first');
+    expect(dropped).toEqual([]);
+    expect(at.registry.subscription(at.socket.id, 'one')).toBeDefined();
+    await at.write('b');
+    expect(at.frames.map((frame) => frame.type)).toEqual(['snapshot', 'patch']);
+  });
+
+  test('nor does it before the second has its answer', async () => {
+    const { at, dropped } = await twice(false, true, 'second');
+    expect(dropped).toEqual([]);
+    expect(at.frames.map((frame) => frame.type)).toEqual(['snapshot']);
+  });
+
+  test.each(['first', 'second'] as const)(
+    'a yes the first is given gives the page nothing, and the refusal stands (the %s one late)',
+    async (late) => {
+      const { at, dropped } = await twice(true, false, late);
+      expect(dropped).toEqual(['one']);
+      await at.write('b');
+      expect(at.registry.subscription(at.socket.id, 'one')).toBeUndefined();
+      expect(at.frames.map((frame) => frame.type)).toEqual(['ack']);
+    },
+  );
 });
 
 test('a refusal is of the subscription it was asked about, not of the next one of that name', async () => {

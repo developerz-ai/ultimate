@@ -6,7 +6,13 @@ import { describe, expect, test } from 'bun:test';
 import type { StepExpiry } from './verify-deadline';
 import { stepTimeoutFinding } from './verify-stalled';
 import { stepStalledFinding } from './verify-stalled-idle';
-import { lineAsShown, redactedArgv, redactedText, shownCommandLine } from './verify-stalled-redact';
+import {
+  lineAsShown,
+  redactedArgv,
+  redactedText,
+  redactedWords,
+  shownCommandLine,
+} from './verify-stalled-redact';
 
 const ENV = {
   DATABASE_URL: 'postgres://app:pw-in-env@db/app',
@@ -131,6 +137,13 @@ describe('unit · redactedText', () => {
       'tool --password=[redacted] API_KEY=[redacted]',
     );
     expect(redactedArgv(['bun', 'test', './a.test.ts'])).toBe('bun test ./a.test.ts');
+  });
+
+  test('a word with no credential in it stays the very word, to be run again as it was', () => {
+    const words = ['printf', '\u001b[31mred\u001b[0m\n', '', ' a  b '];
+    expect(redactedWords(words)).toEqual(words);
+    // One line for a reader has no colour.
+    expect(redactedArgv(words.slice(0, 2))).toBe('printf red\n');
   });
 
   test('a scheme or a secret-named header in one argument hides the credential in the next', () => {

@@ -51,7 +51,8 @@ export class NavigationRequest extends SwRequest {
 /**
  * Keyed by absolute URL, exactly as `Cache` is with `ignoreSearch` at its default `false`, and a
  * stored `Vary` is honoured: a hit has to ask with the headers the copy was stored under. So one URL
- * holds a copy per variant, told apart in the key's fragment: `…/about#accept-language=fr`.
+ * holds a copy per variant, told apart in the key's fragment: `…/about#accept-language=fr`. That is
+ * the specification; Chrome keeps one copy per URL, the last one stored.
  */
 export class StubCache {
   readonly entries = new Map<string, Response>();
@@ -72,27 +73,34 @@ export class StubCache {
     return typeof request === 'string' ? new URL(request, SW_ORIGIN).href : request.url;
   }
 
-  /** The key of the first copy that answers this request, which is also what a `put` replaces. */
-  #held(request: Request | string, ignoreVary = false): string | undefined {
+  /** The keys of the copies that answer this request, which are also what a `put` replaces. */
+  #held(request: Request | string, ignoreVary = false): string[] {
     const url = this.#key(request);
     const asked = headersOf(request);
-    for (const [key, held] of this.entries) {
-      if (key !== url && !key.startsWith(`${url}#`)) continue;
+    return [...this.entries].flatMap(([key, held]) => {
+      if (key !== url && !key.startsWith(`${url}#`)) return [];
       const stored = this.#askedWith.get(key) ?? new Headers();
-      if (ignoreVary || varyOf(held).every((name) => asked.get(name) === stored.get(name))) {
-        return key;
-      }
-    }
-    return undefined;
+      const answers = (name: string): boolean => asked.get(name) === stored.get(name);
+      return ignoreVary || varyOf(held).every(answers) ? [key] : [];
+    });
   }
 
   async match(
     request: Request | string,
     options: { readonly ignoreVary?: boolean } = {},
   ): Promise<Response | undefined> {
-    const key = this.#held(request, options.ignoreVary);
+    return (await this.matchAll(request, options))[0];
+  }
+
+  /** Every copy that answers, the one stored first ahead. */
+  async matchAll(
+    request: Request | string,
+    options: { readonly ignoreVary?: boolean } = {},
+  ): Promise<Response[]> {
     // A clone, as the real `Cache` hands out: one stored entry answers many requests.
-    return key === undefined ? undefined : this.entries.get(key)?.clone();
+    return this.#held(request, options.ignoreVary).flatMap(
+      (key) => this.entries.get(key)?.clone() ?? [],
+    );
   }
 
   /** Reads the WHOLE body before it resolves, as the real `Cache.put` does. */
@@ -100,7 +108,7 @@ export class StubCache {
     const bytes = await response.arrayBuffer();
     // Delete, then set: the real `put` drops the matching entry and appends the new one, so a
     // re-stored URL moves to the END of `keys()` — the order the pages cache's eviction reads.
-    this.#drop(request);
+    for (const old of this.#held(request)) this.entries.delete(old);
     const asked = headersOf(request);
     const variant = varyOf(response).filter((name) => asked.has(name));
     const key = [this.#key(request), variant.map((name) => `${name}=${asked.get(name)}`).join('&')]
@@ -116,16 +124,10 @@ export class StubCache {
   }
 
   /** Every copy that answers this request. Another variant of the page stays. */
-  #drop(request: Request | string): boolean {
-    let dropped = false;
-    for (let key = this.#held(request); key !== undefined; key = this.#held(request)) {
-      dropped = this.entries.delete(key);
-    }
-    return dropped;
-  }
-
   async delete(request: Request | string): Promise<boolean> {
-    return this.#drop(request);
+    const held = this.#held(request);
+    for (const key of held) this.entries.delete(key);
+    return held.length > 0;
   }
 
   /** Insertion order, oldest first, as the real `Cache.keys()` answers: each as it was asked. */

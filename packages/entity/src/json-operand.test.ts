@@ -61,8 +61,11 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
 
   afterEach(() => resetJsonTextNotices());
 
-  const labels = async (column: 'data' | 'note', op: 'eq' | 'neq' | 'in', value: unknown) =>
-    (await db.docs.andWhere(column, op, value).all()).map((row) => row.label).sort();
+  const labels = async (
+    column: 'data' | 'note',
+    op: 'eq' | 'neq' | 'in' | 'contains',
+    value: unknown,
+  ) => (await db.docs.andWhere(column, op, value).all()).map((row) => row.label).sort();
 
   test.each(EQUAL)('eq and in find %p, neq every other row', async (asked, found) => {
     expect(await labels('data', 'eq', asked)).toEqual([...found].sort());
@@ -183,6 +186,25 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
       expect(await db.docs.where({ label: 'escape' }).count()).toBe(1);
     } finally {
       await db.docs.where({ label: 'escape' }).deleteAll();
+    }
+  });
+
+  test('an operand is asked for its JSON once: what was judged is what is compared', async () => {
+    const turning = (...answers: readonly unknown[]) => {
+      let asked = 0;
+      return {
+        toJSON: () => {
+          asked += 1;
+          return answers[Math.min(asked, answers.length) - 1];
+        },
+      };
+    };
+    const others = HELD.map(([label]) => label).filter((label) => label !== 'object');
+    for (const then of [undefined, { a: 2 }, 5n]) {
+      expect(await labels('data', 'neq', turning({ a: 1 }, then))).toEqual([...others].sort());
+      expect(await labels('data', 'eq', turning({ a: 1 }, then))).toEqual(['object']);
+      expect(await labels('data', 'in', [turning({ a: 1 }, then)])).toEqual(['object']);
+      expect(await labels('data', 'contains', turning({ a: 1 }, then))).toEqual(['object']);
     }
   });
 

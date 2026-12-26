@@ -101,13 +101,13 @@ describe("personalPages: 'last-member', on a device two members share", () => {
       const { sw, answer } = await sharedDevice();
       const hers = sw.caches.get('x-pages-build-1~ana');
       if (hers === undefined) return expect.unreachable('ana’s page is not on the device');
-      const find = hers.match.bind(hers);
+      const find = hers.matchAll.bind(hers);
       let say: () => void = () => {};
       const asked = new Promise<void>((resolve) => {
         say = resolve;
       });
-      let found: Response | undefined;
-      hers.match = async (request, options) => {
+      let found: Response[] = [];
+      hers.matchAll = async (request, options) => {
         found = await find(request, options);
         await asked;
         return found;
@@ -115,7 +115,7 @@ describe("personalPages: 'last-member', on a device two members share", () => {
       sw.goOffline();
       const shown = sw.respond('/feed', true).then((response) => response.text());
       await turns();
-      expect(await found?.clone().text()).toBe('the feed of ana');
+      expect(await found[0]?.clone().text()).toBe('the feed of ana');
       sw.goOnline();
       if (next === undefined) await sw.message({ type: 'clear-pages' });
       else await answer('/about', () => pageOf(next, 'about ben'));
@@ -135,6 +135,22 @@ describe("personalPages: 'last-member', on a device two members share", () => {
     expect(await offline('/news')).toBe('bytes for /offline');
     await answer('/feed', () => pageOf('ana', 'the feed of ana, again'));
     expect(await offline('/feed')).toBe('the feed of ana, again');
+  });
+
+  test('signed out and in again, the same member gets no page asked for before it', async () => {
+    const { sw, answer, askLate, offline } = await sharedDevice();
+    const { late, arrive } = await askLate('/news');
+    await sw.message({ type: 'clear-pages' });
+    await answer('/feed', () => pageOf('ana', 'the feed of ana, again'));
+    arrive(pageOf('ana', 'the news of before'));
+    // The tab that asked still gets its answer.
+    expect(await (await late).text()).toBe('the news of before');
+    await turns();
+    expect(await offline('/news')).toBe('bytes for /offline');
+    expect(await offline('/feed')).toBe('the feed of ana, again');
+    // Asked for since, it is kept.
+    await answer('/news', () => pageOf('ana', 'the news of today'));
+    expect(await offline('/news')).toBe('the news of today');
   });
 
   // Every step between an answer and its partition is one the other event can fall into.

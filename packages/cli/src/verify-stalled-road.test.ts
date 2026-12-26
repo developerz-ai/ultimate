@@ -27,6 +27,9 @@ afterEach(() => {
   for (const name of Object.keys(ENV)) delete process.env[name];
 });
 
+/** In no env of the gate's own: a step hands it to the one child it starts with it. */
+const HANDED = { PROBE_CHILD_TOKEN: 'LEAK-handed-value' } as const;
+
 const many = (what: string): string =>
   Array.from({ length: 400 }, (_, at) => `LEAK-${what}-${String(at)}`).join('\n');
 
@@ -54,7 +57,7 @@ const CUT_SHORT = `-----BEGIN RSA PRIVATE KEY-----\n${many('open')}`;
 
 const RED = {
   command: ['bun', 'test', './a.test.ts', './b.test.ts'],
-  stdout: SHAPES,
+  stdout: `handed ${HANDED.PROBE_CHILD_TOKEN} aloud\n${SHAPES}`,
   stderr: `\na.test.ts:\n(pass) one [1ms]\n\nb.test.ts:\n(fail) signs in with token=LEAK-name [1ms]\n${SHAPES}\n\n 1 pass\n 1 fail\nRan 2 tests across 2 files. [9.00ms]`,
 };
 const HUNG = {
@@ -63,10 +66,11 @@ const HUNG = {
     'test',
     '--api-key=LEAK-option',
     '--define=API_TOKEN=LEAK-option',
+    `--note=${HANDED.PROBE_CHILD_TOKEN}`,
     './c.test.ts',
   ],
   stdout: SHAPES,
-  stderr: `\nc.test.ts:\n(fail) opens with secret: "LEAK-name" [1ms]\n${CUT_SHORT}`,
+  stderr: `\nc.test.ts:\n(fail) opens with secret: "LEAK-name" [1ms]\n(fail) as ${HANDED.PROBE_CHILD_TOKEN} [1ms]\n${CUT_SHORT}`,
 };
 const TOOL = { command: ['tool', '--token', 'LEAK-argv'], stdout: SHAPES, stderr: CUT_SHORT };
 
@@ -88,8 +92,9 @@ test.skipIf(process.platform === 'win32').each(STOPS)(
       name: 'unit',
       summary: 'a red run, then two that hang',
       run: async (ctx) => {
-        await ctx.runner(RED.command, { cwd: root });
-        await Promise.all([TOOL, HUNG].map((one) => ctx.runner(one.command, { cwd: root })));
+        const given = { cwd: root, env: HANDED };
+        await ctx.runner(RED.command, given);
+        await Promise.all([TOOL, HUNG].map((one) => ctx.runner(one.command, given)));
         return { ok: true, findings: [] };
       },
     };
@@ -124,7 +129,9 @@ test.skipIf(process.platform === 'win32').each(STOPS)(
       meta: {
         failed: [
           '(fail) signs in with token=[redacted] [1ms]',
-          ...(ends ? ['(fail) opens with secret: [redacted] [1ms]'] : []),
+          ...(ends
+            ? ['(fail) opens with secret: [redacted] [1ms]', '(fail) as [redacted] [1ms]']
+            : []),
         ],
       },
     });

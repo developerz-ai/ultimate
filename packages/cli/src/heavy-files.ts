@@ -13,7 +13,6 @@ import {
   statSync,
   unlinkSync,
   writeFileSync,
-  writeSync,
 } from 'node:fs';
 // why: Bun ships no path-join primitive.
 import { dirname, join } from 'node:path';
@@ -202,16 +201,32 @@ export function readEntry(path: string): LedgerEntry | undefined {
   }
 }
 
+/**
+ * Gives up a temp file, and its lock with the descriptor: one that a failure left open would keep
+ * everybody else waiting for as long as this process lives.
+ */
+function abandon(fd: number, temp: string): void {
+  closeSync(fd);
+  unlinkQuiet(temp);
+}
+
 /** Whole and locked under its temp name, THEN renamed in: no live entry is ever visible unlocked. */
-function lockedTemp(temp: string, entry: LedgerEntry, lock: TryLock): number | undefined {
+function lockedTemp(
+  temp: string,
+  entry: LedgerEntry,
+  lock: TryLock,
+  write: WriteAll = writeFileSync,
+): number | undefined {
   const fd = openSync(temp, 'wx');
-  if (!lock(fd)) {
-    closeSync(fd);
-    unlinkQuiet(temp);
-    return undefined;
+  let whole = false;
+  try {
+    if (!lock(fd)) return undefined;
+    write(fd, JSON.stringify(entry));
+    whole = true;
+    return fd;
+  } finally {
+    if (!whole) abandon(fd, temp);
   }
-  writeSync(fd, JSON.stringify(entry));
-  return fd;
 }
 
 export function createEntry(
@@ -220,11 +235,17 @@ export function createEntry(
   name: string,
   entry: LedgerEntry,
   lock: TryLock,
+  write?: WriteAll,
 ): Held | undefined {
   const temp = join(root, `tmp-${name}`);
-  const fd = lockedTemp(temp, entry, lock);
+  const fd = lockedTemp(temp, entry, lock, write);
   if (fd === undefined) return undefined;
-  renameSync(temp, join(root, sub, name));
+  try {
+    renameSync(temp, join(root, sub, name));
+  } catch (error) {
+    abandon(fd, temp);
+    throw error;
+  }
   return heldEntry(root, sub, name, fd, lock);
 }
 
@@ -295,18 +316,24 @@ export function sweepTemps(root: string, now: number): void {
 }
 
 /** A short exclusive lock on `path`, or nothing when another descriptor has it. */
-export function tryLockPath(path: string, label: string, tryLock: TryLock): Held | undefined {
+export function tryLockPath(
+  path: string,
+  label: string,
+  tryLock: TryLock,
+  write: WriteAll = writeFileSync,
+): Held | undefined {
   const fd = openSync(path, 'a');
   let held = false;
   try {
-    held = tryLock(fd);
+    if (!tryLock(fd)) return undefined;
+    ftruncateSync(fd, 0);
+    write(fd, `pid ${String(process.pid)}: ${label}\n`);
+    held = true;
+    return { path, fd, release: once(() => closeSync(fd)) };
   } finally {
+    // The lock with it, as in `abandon`.
     if (!held) closeSync(fd);
   }
-  if (!held) return undefined;
-  ftruncateSync(fd, 0);
-  writeSync(fd, `pid ${String(process.pid)}: ${label}\n`);
-  return { path, fd, release: once(() => closeSync(fd)) };
 }
 
 /** Wait for `path`. `onWait` is told once, with whoever the file names as its holder. */
@@ -362,20 +389,26 @@ function takePlace(
   lock: TryLock,
 ): (Held & { readonly name: string }) | 'passed' | undefined {
   const own = `${UNPLACED}${unique()}`;
-  const fd = lockedTemp(join(root, own), entry, lock);
+  const temp = join(root, own);
+  const fd = lockedTemp(temp, entry, lock);
   if (fd === undefined) return undefined;
-  for (const other of readdirSync(root)) {
-    if (other.startsWith(UNPLACED) && other !== own) unlinkQuiet(join(root, other));
-  }
-  const name = ticketName(join(root, QUEUES[line]));
+  let placed = false;
   try {
-    renameSync(join(root, own), join(root, QUEUES[line], name));
-  } catch (error) {
-    closeSync(fd);
-    if (codeOf(error) !== 'ENOENT') throw error;
-    return 'passed';
+    for (const other of readdirSync(root)) {
+      if (other.startsWith(UNPLACED) && other !== own) unlinkQuiet(join(root, other));
+    }
+    const name = ticketName(join(root, QUEUES[line]));
+    try {
+      renameSync(temp, join(root, QUEUES[line], name));
+    } catch (error) {
+      if (codeOf(error) !== 'ENOENT') throw error;
+      return 'passed';
+    }
+    placed = true;
+    return { ...heldEntry(root, QUEUES[line], name, fd, lock), name };
+  } finally {
+    if (!placed) abandon(fd, temp);
   }
-  return { ...heldEntry(root, QUEUES[line], name, fd, lock), name };
 }
 
 /** Between two looks at a lock that is held for one file's making. */

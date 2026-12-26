@@ -24,6 +24,7 @@ import { contractScanned } from './not-null-contract';
 import { partitionsOpenIn } from './partition-refused';
 import { servingRoleOwns } from './row-security-role';
 import { announceCommitted, announceSchemaChange } from './schema-changed';
+import { closeSchemaFirst } from './schema-closed';
 import { raw, sql } from './sql';
 import { SQLSTATE, sqlState } from './sqlstate';
 import { statementsOf } from './statement-split';
@@ -218,6 +219,8 @@ function rowsHoldNull(step: MigrationStep, statement: string, error: unknown): u
 
 /** Apply one migration script and record it, on the migrator's own pinned session. */
 export async function applyMigrationStep(session: DbClient, step: MigrationStep): Promise<void> {
+  // Forwards only, and committed whatever becomes of the migration: closed is how it is to be.
+  if (step.script === step.up) await retrying(step, () => closeSchemaFirst(session, step));
   if (isNonTransactional(step.up)) return applyOutsideTransaction(session, step);
   // Before `BEGIN`, never after the failure: inside the transaction Postgres' 25001 names neither
   // the migration nor the marker that fixes it.

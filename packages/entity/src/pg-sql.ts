@@ -11,7 +11,7 @@ import { SOFT_DELETE_COLUMN } from './entity';
 import { searchUndeclared } from './feature-errors';
 import { microsToIso, seekAlias } from './instant';
 import { isNullish } from './is-null';
-import { jsonOperand } from './json-operand';
+import { JudgedJson } from './json-operand';
 import { equalsNoValue } from './operand-value';
 import { operatorUnknown } from './operator';
 import { allColumns, arrayLiteral, columnsOf, physicalName } from './pg-row';
@@ -100,9 +100,8 @@ const predicateSql = <Row>(entity: EntityCore<Row>, asked: Predicate): SqlFragme
       // answer; bound, it was `22P02` or `22003` (`operand-value.ts`).
       if (equalsNoValue(operandKind(entity, predicate.column), value)) return sql`true`;
       // `is distinct from` so a null on either side compares as a value, not as unknown.
-      if (json) {
-        const text = jsonOperand(value);
-        return text === undefined ? sql`true` : sql`${column} is distinct from ${jsonBind(text)}`;
+      if (value instanceof JudgedJson) {
+        return sql`${column} is distinct from ${jsonBind(value.text)}`;
       }
       return sql`${column} is distinct from ${value}`;
     case 'in':

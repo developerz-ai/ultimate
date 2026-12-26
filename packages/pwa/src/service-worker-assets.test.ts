@@ -177,6 +177,27 @@ describe('a precached asset', () => {
     expect(await (await sw.request(imported('/offline.png'))).text()).toBe('bytes');
   });
 
+  // A font and a `crossorigin` image ask with an Origin as well, and neither has to be hashed.
+  test('one whose URL does not name its content answers offline as its Vary says', async () => {
+    const sw = swHarness();
+    sw.load(generateServiceWorker(ROUTES, withAssets, 'build-1').source);
+    sw.answerWith(() => new Response('bytes', { headers: { vary: 'Origin, Accept-Language' } }));
+    await sw.install();
+    await sw.activate();
+    sw.goOffline();
+    const asked = (path: string, headers: Record<string, string>): Promise<string> =>
+      sw.request(new SwRequest(path, { headers })).then(
+        (answer) => answer.text(),
+        () => 'no answer',
+      );
+    const french = { 'accept-language': 'fr' };
+    expect(await asked('/offline.png', { origin: SW_ORIGIN })).toBe('bytes');
+    expect(await asked('/offline.png', french)).toBe('no answer');
+    expect(await asked('/offline.png', { ...french, origin: SW_ORIGIN })).toBe('no answer');
+    // The address of this one is its content, in whatever language it is asked for.
+    expect(await asked('/islands/feed-46f06d5d.js', french)).toBe('bytes');
+  });
+
   test('content-addressed, it is never downloaded twice — not even an island chunk', async () => {
     const sw = swHarness();
     sw.load(generateServiceWorker(ROUTES, withAssets, 'build-1').source);

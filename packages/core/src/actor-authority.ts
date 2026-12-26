@@ -2,7 +2,7 @@
 // Identity, the grant set and the app's own facts, because a read and a prompt may use all three.
 // A fact this file cannot render has no key, and an answer with no key is never kept for anyone.
 
-import { type Actor, factNames, isWithheldFact } from './actor';
+import { type Actor, isWithheldFact } from './actor';
 import { canonicalJson } from './canonical-json';
 import { keyedFingerprint } from './keyed-fingerprint';
 import { logger } from './logger';
@@ -58,13 +58,14 @@ export const actorAuthority = (actor: Actor): string | undefined => {
     warn(String(unnamed), 'is declared under a symbol', unnamed.description);
     return undefined;
   }
-  const names = [...factNames(actor)].sort();
+  // Each own name, one that holds `undefined` too: a rule may ask whether the fact is there.
+  const names = Object.getOwnPropertyNames(facts).sort();
   if (names.length === 0) return grantAuthority(actor);
   const rendered: string[] = [];
   const walk: Walk = { open: new Set(), seen: new Map(), left: MAX_RENDERED_FACTS };
   for (const name of names) {
     const own = Object.getOwnPropertyDescriptor(facts, name);
-    const text = own !== undefined && 'value' in own ? render(own.value, walk) : undefined;
+    const text = own === undefined ? undefined : renderOwn(own, walk);
     if (text === undefined) {
       // A withheld one is fine where it was resolved: this process was never handed it.
       if (!isWithheldFact(facts, name)) warn(name);
@@ -83,9 +84,10 @@ interface Walk {
 }
 
 /**
- * The value as text that differs wherever a rule can tell two values apart, the order of what they
- * hold and an object that inherits nothing included, or `undefined` when part of it has no such text: a function, a class instance (its private state is invisible), a getter, a cycle, more
- * than `MAX_RENDERED_FACTS`. Core's `canonicalJson` folds the first onto `null` and `{}`, which is
+ * The value as text that differs wherever a rule can tell two values apart, or `undefined` when part of
+ * it has no such text: a function, a class instance (its private state is invisible), a getter, a
+ * cycle, more than `MAX_RENDERED_FACTS`. The order of what it holds is in it, that it inherits nothing,
+ * that nothing can be added to it, and what `renderOwn` says of each thing it holds. Core's `canonicalJson` folds the first onto `null` and `{}`, which is
  * why it is asked for leaves only.
  */
 const render = (value: unknown, walk: Walk): string | undefined => {
@@ -105,7 +107,15 @@ const render = (value: unknown, walk: Walk): string | undefined => {
   walk.open.add(value);
   const text = renderObject(value, walk);
   walk.open.delete(value);
-  return text;
+  return text === undefined || Object.isExtensible(value) ? text : `Closed ${text}`;
+};
+
+/** What an object holds under one name, and how: hidden, fixed or kept, where it is any of them. */
+const renderOwn = (own: PropertyDescriptor, walk: Walk): string | undefined => {
+  if (!('value' in own)) return undefined;
+  const how = `${own.enumerable ? '' : '!e'}${own.writable ? '' : '!w'}${own.configurable ? '' : '!c'}`;
+  const text = pay(walk, how.length) ? render(own.value, walk) : undefined;
+  return text === undefined ? undefined : `${how}${text}`;
 };
 
 const pay = (walk: Walk, characters: number): boolean => {
@@ -132,9 +142,9 @@ const renderObject = (value: object, walk: Walk): string | undefined => {
   // Own names, enumerable or not: a sealed column of a row is own and hidden, and a rule may read it.
   for (const [name, own] of Object.entries(Object.getOwnPropertyDescriptors(value))) {
     const key = paid(walk, canonicalJson(name));
-    const text = key !== undefined && 'value' in own ? render(own.value, walk) : undefined;
+    const text = key === undefined ? undefined : renderOwn(own, walk);
     if (text === undefined) return undefined;
-    members.push(`${own.enumerable ? '' : 'hidden '}${key}:${text}`);
+    members.push(`${key}:${text}`);
   }
   return `${kind === null ? 'Null' : ''}{${members.join()}}`;
 };
@@ -147,8 +157,7 @@ const renderArray = (value: readonly unknown[], walk: Walk): string | undefined 
   for (let at = 0; at < value.length; at += 1) {
     const own = Object.getOwnPropertyDescriptor(value, at);
     if (own !== undefined) others -= 1;
-    const text =
-      own === undefined ? paid(walk, 'hole') : 'value' in own ? render(own.value, walk) : undefined;
+    const text = own === undefined ? paid(walk, 'hole') : renderOwn(own, walk);
     if (text === undefined) return undefined;
     texts.push(text);
   }

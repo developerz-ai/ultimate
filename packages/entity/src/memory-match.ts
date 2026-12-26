@@ -179,21 +179,39 @@ export const matchesPredicate = <Row>(
 
 /**
  * Every predicate of `where`, asked of the rows of one synchronous pass: what a read filters with.
- * An `in` list is read once for the pass. Build it where the pass begins, never keep it past one.
+ * An operand is read once for the pass, a list too. Build it where the pass begins, never keep it
+ * past one.
  */
 export const rowMatcher = <Row>(
   entity: EntityCore<Row>,
   where: readonly Predicate[],
 ): ((row: unknown) => boolean) => {
-  const pass: PassLists = new Map();
+  const pass: Pass = { lists: new Map(), operands: new Map() };
   return (row) => where.every((predicate) => judged(entity, row, predicate, pass));
+};
+
+/** What the first row of a pass read of its predicates: an operand's `toJSON` is asked once. */
+interface Pass {
+  readonly lists: PassLists;
+  readonly operands: Map<Predicate, Predicate>;
+}
+
+/** The operand in the one form `pg-sql.ts` binds too, or the refusal it raises. */
+const operandOf = <Row>(
+  entity: EntityCore<Row>,
+  asked: Predicate,
+  pass: Pass | undefined,
+): Predicate => {
+  const read = pass?.operands.get(asked) ?? operandFor(entity, asked);
+  pass?.operands.set(asked, read);
+  return read;
 };
 
 const judged = <Row>(
   entity: EntityCore<Row>,
   row: unknown,
   asked: Predicate,
-  pass: PassLists | undefined,
+  pass: Pass | undefined,
 ): boolean => {
   // BEFORE anything is read off the row. A full-text match has no in-memory meaning — see
   // `searchInMemory` — and `valueAt(row, '$search')` would answer `undefined`, which every
@@ -244,12 +262,11 @@ const judged = <Row>(
   // read once and not once per row (`memory-in-list.ts`), its refusals included.
   if (asked.op === 'in' && Array.isArray(asked.value)) {
     const operands = () => listOf(operandFor(entity, asked).value);
-    const list = inListOf(entity, asked, asked.value, { kind, elementKind }, operands, pass);
+    const list = inListOf(entity, asked, asked.value, { kind, elementKind }, operands, pass?.lists);
     return list.holds({ value: actual, isNull: rowIsNull }, equals);
   }
-  // The operand in the one form `pg-sql.ts` binds too, or the refusal it raises
-  // (`predicate-operand.ts`): a zoneless instant, a fraction against an integer column.
-  const predicate = operandFor(entity, asked);
+  // Judged by `predicate-operand.ts`: a zoneless instant, a fraction against an integer column.
+  const predicate = operandOf(entity, asked, pass);
   // `col > NULL` is UNKNOWN in SQL and UNKNOWN is not a match, so a NULL on EITHER side matches no
   // row here either — `predicateSql` emits a bare `"col" > $1` and Postgres returns nothing. Without
   // this the fall-through compared `String(null)` as the text `"null"`, which sorts after `"5"` and

@@ -10,7 +10,7 @@ import type { ProcessEnviron } from './process-listing';
 import { PS_TIMEOUT_MS, procfsProcesses, psProcesses } from './process-listing';
 import type { FailedRuns } from './verify-failed-runs';
 import { failedRunsTally } from './verify-failed-runs';
-import { redactedArgv, shownCommandLine } from './verify-stalled-redact';
+import { knowSecretsOf, redactedArgv, shownCommandLine } from './verify-stalled-redact';
 import { STEP_TAG_ENV, taggedPids } from './verify-tagged';
 import { gateStops, unnamedStops } from './verify-worker-stops';
 
@@ -153,6 +153,8 @@ export function guardStep(
           durationMs: 0,
         };
       }
+      // Before it runs: what it prints is shown once it has settled, or the step was stopped.
+      knowSecretsOf(options.env);
       let pid: number | undefined;
       const printed = { stdout: 0, stderr: 0 };
       const run = runner(command, {

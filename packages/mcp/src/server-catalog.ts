@@ -119,7 +119,8 @@ export function catalogRefusal(
   caller: McpCaller,
 ): JsonRpcResponse {
   // The resolver's own throw is asked: the wrapper's code would hide that the caller hung up.
-  if (!callerLeft(error.sourceError)) {
+  const left = callerLeft(error.sourceError);
+  if (!left) {
     reportServerFault({ error }, { method: 'tools/list', caller, code: error.code, subject: {} });
   }
   // Always framework-shaped — these are our own classes; the fallback only satisfies the type.
@@ -139,7 +140,8 @@ export function catalogRefusal(
     fix,
     ...(shown.docs === undefined ? {} : { docs: shown.docs }),
   });
-  return answerFor(told, error);
+  // A route that raises the answer again asks the same of what is beside it.
+  return answerFor(told, left ? error.sourceError : error);
 }
 
 export interface CatalogBoot {

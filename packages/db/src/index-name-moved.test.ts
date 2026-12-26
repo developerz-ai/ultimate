@@ -202,6 +202,88 @@ describe('embedded · an index name that moves to another table', () => {
     },
     PGLITE_BOOT_MS,
   );
+
+  // The index of a constraint renames that too, and a table has each constraint name once.
+  test.each([
+    [
+      'that another table takes the name of',
+      'a',
+      'shared_key',
+      [
+        indexed('posts', ['a'], 'posts_a_key', { unique: true }),
+        indexed('notes', ['b'], 'shared_key', { unique: true }),
+        pointing('tags', 'c'),
+      ],
+      'move',
+    ],
+    [
+      'of a column that is renamed',
+      'old',
+      'posts_old_key',
+      [
+        indexed('posts', ['a'], 'posts_a_key', { unique: true }),
+        indexed('notes', ['b']),
+        pointing('tags', 'c'),
+      ],
+      'rename old to a',
+    ],
+  ] as const)(
+    'a UNIQUE %s gets its new name off the CHECK that has it, which is gone',
+    async (_, column, unique, after, name) => {
+      const key = `posts.${column}`;
+      const before = [
+        indexed('posts', [column], unique, { unique: true }),
+        indexed('notes', ['b']),
+        tableOf('tags', [{ ...textColumn('c'), references: key }]),
+      ];
+      const plain = [
+        indexed('posts', [column]),
+        indexed('notes', ['b']),
+        tableOf('tags', [textColumn('c')]),
+      ];
+      await inOne(generateMigration({ entities: plain, name: 'first' }).up);
+      const expression = `${column} <> ''`;
+      await send(
+        `alter table posts add constraint ${unique} unique (${column});
+         alter table posts add constraint posts_a_key check (${expression});
+         alter table tags add constraint tags_c_fkey foreign key (c) references posts (${column});`,
+        client,
+      );
+      const constraints = async (): Promise<readonly string[]> =>
+        (
+          await client.query<{ at: string }>(
+            raw(
+              `select conrelid::regclass || ' ' || conname || ' ' || contype::text as at from pg_constraint where conrelid::regclass::text in ('posts', 'notes', 'tags') and contype in ('u', 'c', 'f') order by 1`,
+            ),
+          )
+        ).map((row) => row.at);
+      const had = await constraints();
+      expect(had).toContain(`posts ${unique} u`);
+      const recorded = snapshotOf(before);
+      const step = generateMigration({
+        entities: after,
+        current: {
+          ...recorded,
+          tables: recorded.tables.map((table) =>
+            table.name === 'posts'
+              ? { ...table, checks: [{ name: 'posts_a_key', expression }] }
+              : table,
+          ),
+        },
+        name,
+        rollingUnsafe: true,
+      });
+      await inOne(step.up);
+      await send(step.followUp?.up ?? '', client);
+      expect((await constraints()).filter((each) => each.startsWith('posts'))).toEqual([
+        'posts posts_a_key u',
+      ]);
+      await send(step.followUp?.down ?? '', client);
+      await inOne(step.down);
+      expect(await constraints()).toEqual(had);
+    },
+    PGLITE_BOOT_MS,
+  );
 });
 
 // Tables, views and indexes share one namespace: `alter index … rename to` onto any of them is `42P07`.

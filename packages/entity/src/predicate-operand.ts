@@ -11,7 +11,7 @@ import type { EntityCore } from './entity';
 import { EntityError } from './errors';
 import { instantCrosses, instantMicros } from './instant';
 import { isNullish as isNull } from './is-null';
-import { jsonOperand, jsonText, sayJsonText } from './json-operand';
+import { JudgedJson, jsonOperand, jsonText, sayJsonText } from './json-operand';
 import { danglingEscape, endsInEscape } from './like';
 import { beyondRange, equalsNoValue, INTEGER_TEXT, spelledOperand } from './operand-value';
 import { asStored, hasNul, sayHalfCharacter } from './storable-text';
@@ -213,9 +213,10 @@ const noJson = <Row>(entity: EntityCore<Row>, predicate: Predicate): EntityError
  * `neq` it would reach every row of a filtered write.
  */
 const equalJson = <Row>(entity: EntityCore<Row>, predicate: Predicate, value: unknown): unknown => {
-  if (jsonOperand(value) === undefined) throw noJson(entity, predicate);
+  const text = jsonOperand(value);
+  if (text === undefined) throw noJson(entity, predicate);
   sayJsonText(entity.$name, predicate.column, value);
-  return value;
+  return new JudgedJson(text);
 };
 
 /**

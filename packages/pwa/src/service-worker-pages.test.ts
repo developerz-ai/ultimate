@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ServiceWorkerConfig } from './service-worker';
 import { generateServiceWorker } from './service-worker';
-import { config, SW_ORIGIN, swHarness } from './service-worker-harness-fixture';
+import { config, SW_ORIGIN, SwRequest, swHarness } from './service-worker-harness-fixture';
 import type { PwaRoute, StrategyName } from './strategies';
 
 /**
@@ -237,6 +237,38 @@ describe('the clear-pages message', () => {
     sw.goOffline();
     expect(await (await sw.request('/about')).text()).not.toBe('bytes for /about');
   });
+
+  // `/blog` is precached, and with a query it is a page somebody visited.
+  test.each([
+    ['never', '/about'],
+    ['never', '/blog?page=2'],
+    ['last-member', '/about'],
+    ['last-member', '/blog?page=2'],
+  ] as const)(
+    "a page asked for before it and answered after is not kept ('%s', %s)",
+    async (personalPages, path) => {
+      const sw = swHarness();
+      const app = { ...config, offline: { ...config.offline, personalPages } };
+      const blog: PwaRoute = { path: '/blog', surface: 'site', mode: 'isr', offline: 'precache' };
+      sw.load(generateServiceWorker([...routes, blog], app, 'build-1').source);
+      await sw.install();
+      let arrive: (page: Response) => void = () => {};
+      sw.answerWith(
+        () =>
+          new Promise<Response>((resolve) => {
+            arrive = resolve;
+          }),
+      );
+      const asked = sw.respond(new SwRequest(path));
+      for (let turn = 0; turn < 5; turn += 1) await Bun.sleep(0);
+      await sw.message({ type: 'clear-pages' });
+      arrive(new Response('of before the sign-out'));
+      expect(await (await asked).text()).toBe('of before the sign-out');
+      await sw.settled();
+      const kept = [...sw.caches.values()].flatMap((cache) => [...cache.entries.keys()]);
+      expect(kept).not.toContain(SW_ORIGIN + path);
+    },
+  );
 
   test('leaves the precache alone — the marketing pages still answer offline', async () => {
     const sw = swHarness();

@@ -23,6 +23,7 @@ import {
   type RowTally,
 } from '@ultimat3/query';
 import type { JsonValue, LiveRow } from './json';
+import { liveTenantOf } from './live-tenant';
 
 export interface GateOptions {
   /** Query name, for the denial reason and the policy trace. */
@@ -43,8 +44,11 @@ export interface GateOptions {
 /** The shared window a scope is asked over. */
 export interface GateWindow {
   readonly relation: ReadRelation;
-  /** Its `.limit()`, while the last read filled it: rows of this subscriber's may then be past its end. */
-  readonly cutAt?: number | undefined;
+  /**
+   * The `.limit()` of a tenant's window, while the last read filled it: rows of a subscriber's may then
+   * be past its end.
+   */
+  readonly cutAt?: (tenant: string | null) => number | undefined;
 }
 
 /**
@@ -94,7 +98,7 @@ function rowInScope(
   { relation, cutAt }: GateWindow,
 ): boolean {
   try {
-    return inLiveScope(policy, subject, row, relation, cutAt);
+    return inLiveScope(policy, subject, row, relation, cutAt?.(liveTenantOf(subject.actor)));
   } catch (error) {
     // The app's own scope function may throw too, and that is a failure to report, not an answer.
     if (isScopeRefusal(error)) return false;

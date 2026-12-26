@@ -7,7 +7,7 @@ import { quoteArg } from './shell-quote';
 import type { FileOutcome } from './verify-stalled-files';
 import type { KeptOutput } from './verify-stalled-output';
 import { STOPPED_OUTPUT_DIR } from './verify-stalled-output';
-import { redactedText } from './verify-stalled-redact';
+import { holdsKnownSecret, redactedText } from './verify-stalled-redact';
 
 /** The step's files added up. A `type`: it rides in `Finding.meta`. */
 export type FileCounts = {
@@ -46,10 +46,8 @@ export function countFiles(files: readonly FileOutcome[]): FileCounts {
  * A test file's path as a finding may show it: cut where a secret this process knows by its value is
  * in it, and else as it is. A rule that goes by the words around a value alone (`Basic …`) reads no path.
  */
-export function shownPath(path: string): string {
-  const shown = redactedText(path);
-  return shown === redactedText(path, {}) ? path : shown;
-}
+export const shownPath = (path: string): string =>
+  holdsKnownSecret(path) ? redactedText(path) : path;
 
 /** How many paths a `cause:` spells out; the rest are in `meta`. */
 export const NAMED_IN_CAUSE = 5;

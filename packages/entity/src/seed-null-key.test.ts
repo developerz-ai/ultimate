@@ -3,6 +3,7 @@
 // `is null` and both judge the conflict as `NULLS DISTINCT`.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { generateMasterKey } from '@ultimat3/core';
 import { generateMigration, pgliteClient, raw, setDbClient, statementsOf } from '@ultimat3/db';
 import { integer, text, timestamp, uuid } from './columns';
 import { type Database, type Driver, database, memoryDriver } from './database';
@@ -40,6 +41,17 @@ const owned = entity('seed_null_owned', {
   indexes: [{ on: ['orgId', 'region'], unique: true }],
 });
 
+/** The same key with a part that is stored sealed, and found by its lookup form. */
+const sealed = entity('seed_null_sealed', {
+  columns: {
+    id: uuid().primaryKey(),
+    region: text({ max: 10 }).nullable(),
+    code: text({ max: 10 }).sealed({ lookup: true }),
+    price: integer(),
+  },
+  indexes: [{ on: ['region', 'code'], unique: true }],
+});
+
 /** The same key on a table that locks its rows: an upsert there is refused, whatever the key holds. */
 const locked = entity('seed_null_locked', {
   columns: {
@@ -53,11 +65,14 @@ const locked = entity('seed_null_locked', {
 });
 
 const client = pgliteClient();
+const KEY_ENV = 'ULTIMATE_SECRETS_KEY';
+const previousKey = process.env[KEY_ENV];
 
 beforeAll(async () => {
+  process.env[KEY_ENV] = generateMasterKey();
   setDbClient(client);
   const migration = generateMigration({
-    entities: [plans.$describe(), owned.$describe(), locked.$describe()],
+    entities: [plans, owned, sealed, locked].map((each) => each.$describe()),
     name: 'seed null key',
     now: new Date('2026-12-25T00:00:00.000Z'),
   });
@@ -65,10 +80,14 @@ beforeAll(async () => {
 }, PGLITE_BOOT_MS);
 
 beforeEach(() =>
-  client.execute(raw('truncate seed_null_plans, seed_null_owned, seed_null_locked')),
+  client.execute(
+    raw('truncate seed_null_plans, seed_null_owned, seed_null_sealed, seed_null_locked'),
+  ),
 );
 
 afterAll(async () => {
+  if (previousKey === undefined) delete process.env[KEY_ENV];
+  else process.env[KEY_ENV] = previousKey;
   setDbClient(undefined);
   await client.close();
   clearRegistry();
@@ -257,6 +276,21 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     };
     expect(await run(1)).toEqual({ inserted: 2, updated: 0, skipped: 0 });
     expect(await run(2)).toEqual({ inserted: 0, updated: 2, skipped: 0 });
+  });
+
+  test('a key with a sealed part is updated where it is found: by the lookup its read used', async () => {
+    const run = async (code: string, price: number) => {
+      const seed = defineSeed('sealed', async ({ upsert }) => {
+        await upsert(sealed, { by: ['region', 'code'] }, { region: null, code, price });
+      });
+      return (await seed.run({ driver })).metrics;
+    };
+    expect(await run('pro', 1)).toEqual({ inserted: 1, updated: 0, skipped: 0 });
+    expect(await run('free', 1)).toEqual({ inserted: 1, updated: 0, skipped: 0 });
+    expect(await run('pro', 2)).toEqual({ inserted: 0, updated: 1, skipped: 0 });
+    expect(await run('pro', 2)).toEqual({ inserted: 0, updated: 0, skipped: 1 });
+    const rows = (await driver.repo(sealed).findMany({})).rows;
+    expect(rows.map((row) => `${row.code}=${row.price}`).sort()).toEqual(['free=1', 'pro=2']);
   });
 
   test('a driver that has no locks writes as it did', async () => {

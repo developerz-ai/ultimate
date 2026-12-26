@@ -3,6 +3,12 @@
 
 import { describe, expect, test } from 'bun:test';
 import { respelled } from './column-rename';
+import type { EntityDescriptionLike } from './entity-shape';
+import { generateMigration, snapshotOf } from './generate';
+import { pgliteClient } from './pglite';
+import { tableOf, textColumn } from './rolling-fixture';
+import { raw } from './sql';
+import { RESERVED_WORDS } from './sql-scan';
 
 describe('unit · an expression over a renamed column', () => {
   test('an expression follows the column, and not a literal, a type or a function of its name', () => {
@@ -54,4 +60,52 @@ describe('unit · an expression over a renamed column', () => {
     ] as const;
     for (const [before, after] of cases) expect(respelled(before, 'year', 'month')).toBe(after);
   });
+
+  test('a bare word that Postgres keeps for itself is no column, and never becomes one', () => {
+    const cases = [
+      ['flag is null', 'null', 'true', 'flag is null'],
+      [
+        '"null" is null or "null" is not NULL',
+        'null',
+        'true',
+        '"true" is null or "true" is not NULL',
+      ],
+      ['"user" <> user', 'user', 'owner', '"owner" <> user'],
+      // Bare it would be the keyword: `true is not null` holds for every row.
+      ['flag is not null', 'flag', 'true', '"true" is not null'],
+      ['posts.flag > 0', 'flag', 'order', 'posts."order" > 0'],
+      ['flag > 0', 'flag', 'value', 'value > 0'],
+    ] as const;
+    for (const [before, from, to, after] of cases) expect(respelled(before, from, to)).toBe(after);
+  });
+
+  test('the words are the ones the server says', async () => {
+    const client = pgliteClient();
+    try {
+      const rows = await client.query<{ word: string }>(
+        raw(`select word from pg_get_keywords() where catcode in ('R', 'T') order by word`),
+      );
+      expect([...RESERVED_WORDS].sort()).toEqual(rows.map((row) => row.word).sort());
+    } finally {
+      await client.close();
+    }
+  }, 60_000);
+});
+
+test('unit · a CHECK whose keyword changed with the column`s name is replaced, never taken for the same', () => {
+  const flagged = (own: string, expression: string): EntityDescriptionLike =>
+    tableOf('posts', [textColumn('flag'), textColumn(own)], {
+      invariants: [
+        { name: 'flagged', kind: 'check', message: 'flagged', sql: expression, where: null },
+      ],
+    });
+  const { up } = generateMigration({
+    current: snapshotOf([flagged('null', 'flag is null')]),
+    entities: [flagged('true', 'flag is true')],
+    name: 'rename null to true',
+    rollingUnsafe: true,
+  });
+  expect(up).toContain('rename column "null" to "true";');
+  expect(up).toContain('drop constraint "posts_flagged_check";');
+  expect(up).toContain('check (flag is true)');
 });

@@ -71,7 +71,7 @@ interface SharedWindow {
   readonly rowEntity: string;
   /** Its projection's record key; `null` for a plain table keyed by `id`. */
   readonly rowKey: ((row: LiveRow) => string) | null;
-  read(): Promise<readonly LiveRow[]>;
+  read(tenant: string | null): Promise<readonly LiveRow[]>;
 }
 
 /**
@@ -176,23 +176,23 @@ export function liveQueryDefinition(
     // twice per query id and left two descriptions of one read that agreed only by luck.
     const records = liveRecords(live.shape.entity);
     const relation = readRelation(live.shape.entity);
-    let cutAt: number | undefined;
+    const cuts = new Map<string | null, number>();
     const built: SharedWindow = {
       matcher: matcherFor(live),
       gate: {
         relation,
-        get cutAt() {
-          return cutAt;
-        },
+        cutAt: (tenant) => cuts.get(tenant),
       },
       // `assertMatchable` already refused a shape without one. The shape names the TABLE (what a
       // `ChangeEvent` carries); the client store keys records by ENTITY name, so the snapshot tells
       // it the record type, and every frame carries the key the entity's projection renders.
       rowEntity: records.type,
       rowKey: records.key,
-      read: async () => {
+      read: async (tenant) => {
         const rows = await live.execute();
-        cutAt = live.limit !== null && rows.length >= live.limit ? live.limit : undefined;
+        cuts.delete(tenant);
+        if (live.limit !== null && rows.length >= live.limit) cuts.set(tenant, live.limit);
+        evictOldest(cuts, maxWindows);
         return rowsOf(name, rows);
       },
     };
@@ -237,7 +237,7 @@ export function liveQueryDefinition(
       // child, a re-run a change forced links to it (`traceLiveRead`). Inside the tenant's child
       // context, so the span is the read's and nothing else's.
       const rows = await readFor(options.ctx, { tenant, signal }, () =>
-        traceLiveRead(name, phase ?? 'snapshot', traceparent, () => window.read()),
+        traceLiveRead(name, phase ?? 'snapshot', traceparent, () => window.read(tenant)),
       );
       return { rows, lsn };
     },
@@ -282,7 +282,7 @@ function lastOne<T>(ask: (input: JsonValue) => Promise<T>): (input: JsonValue) =
 }
 
 /** Insertion-ordered, so the oldest compiled input is the one that goes. */
-function evictOldest(windows: Map<string, unknown>, max: number): void {
+function evictOldest(windows: Map<string | null, unknown>, max: number): void {
   while (windows.size > max) {
     const oldest = windows.keys().next();
     if (oldest.done === true) return;

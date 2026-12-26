@@ -46,6 +46,7 @@ export async function recordLastmod(root: string, runner: Runner): Promise<Comma
   if (findings.length > 0) return refused(findings);
 
   const recorded = await writeLastmodRecord(root, git);
+  if ('cause' in recorded) return undated(recorded);
   return {
     ok: true,
     command: 'build',

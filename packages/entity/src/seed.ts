@@ -123,7 +123,7 @@ export interface SeedContext {
    * settles the race between two containers booting at once — the read is for the report, never
    * for the decision. A NULL in the key is the exception: `on conflict` never matches one, so a
    * row already stored is written by its primary key while it still holds that key, and the first
-   * one is inserted under the table's seed lock (`seed-null-key.ts`), which settles that race on
+   * one is inserted under the seeds' one lock (`seed-null-key.ts`), which settles that race on
    * every driver that has `lockKey`. On an
    * `appendOnly` entity the write is `on conflict do nothing`: an absent row is appended, and a
    * stored row the seed would CHANGE is refused (`X_ENTITY_APPEND_ONLY`).
@@ -327,15 +327,15 @@ export const defineSeed = (
           const undo = undoIn(alone ?? tx);
           const row = entity.$parse(values);
           const repo = driver.repo(entity);
-          const where = Object.fromEntries(
-            key.by.map((property) => [property, cellOf(row, property)]),
+          const where = equalityPredicates(
+            Object.fromEntries(key.by.map((property) => [property, cellOf(row, property)])),
           );
           // `includeDeleted`: a stamped row is still the row the key names. Read without it, it
           // was absent, the write landed on it with `deleted_at` spared, and every replay said
           // `'inserted'` for a row nobody can see. A soft delete is a decision a seed replayed on
           // every boot does not undo — skipped, as `insert`'s do-nothing conflict skips it.
           const found = await repo.findMany({
-            where: equalityPredicates(where),
+            where,
             limit: 1,
             includeDeleted: true,
           });
@@ -358,9 +358,7 @@ export const defineSeed = (
             return 'skipped';
           }
           if (stored === undefined && alone === undefined && holdsNullKey(row, key.by)) {
-            const write = inTurn(entity, repo, where, undo, (held) =>
-              upsertOnce(entity, key, values, held),
-            );
+            const write = inTurn(repo, undo, (held) => upsertOnce(entity, key, values, held));
             if (write !== undefined) return write;
           }
           if (stored === undefined && entity.$appendOnly) {
@@ -379,7 +377,7 @@ export const defineSeed = (
           // re-run must not reset a column this seed never mentioned to its default.
           const overwrites = seedOverwrites(entity, values, preserve);
           if (stored !== undefined && holdsNullKey(row, key.by)) {
-            const write = { stored, row, by: key.by, overwrites, undo };
+            const write = { stored, row, by: key.by, where, overwrites, undo };
             return (await updateByNullKey(entity, repo, write)) ? 'updated' : undefined;
           }
           await repo.upsertAll(

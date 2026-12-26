@@ -99,17 +99,26 @@ const copied = (from: string, image: string): Promise<void> =>
     filter: (path) => !/[/\\](node_modules|\.git)$/.test(path),
   });
 
+/** Every program for real, but a `git log` of `file`, which ends as one does that was killed. */
+const gitButFor =
+  (file?: string): Runner =>
+  async (argv, options) =>
+    file !== undefined && argv[1] === 'log' && argv.at(-1) === file
+      ? { command: argv, code: 128, ok: false, stdout: '', stderr: 'fatal: ', durationMs: 1 }
+      : exec(argv, { ...options, env: tree.gitEnv });
+
 /** `x build`, whose `docker build` copies the context as the Dockerfile's `COPY . .` does. */
 const build = async (
   image: string,
   from = root,
   daemon: 'up' | 'down' = 'up',
   target = 'docker',
+  unanswered?: string,
 ) => {
   const asked: string[] = [];
   const runner: Runner = async (argv, options) => {
     asked.push(argv.join(' '));
-    if (argv[0] !== 'docker') return exec(argv, { ...options, env: tree.gitEnv });
+    if (argv[0] !== 'docker') return gitButFor(unanswered)(argv, options);
     const done = { command: argv, stdout: '', stderr: '', durationMs: 1 };
     if (daemon === 'down') return { ...done, code: 1, ok: false };
     await copied(from, image);
@@ -181,6 +190,18 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
     expect(datesIn(image)).toEqual([undefined, undefined]);
   });
 
+  // A record without the page would read as a page nobody committed.
+  test('a page git does not answer for leaves the image no dates, and the build names it', async () => {
+    await app('git');
+    const image = join(tree.path, 'image');
+    const { result, warnings } = await build(image, root, 'up', 'docker', PRICES);
+    expect(result.ok).toBe(true);
+    expect(warnings).toEqual([
+      expect.stringMatching(new RegExp(`failed for ${PRICES},.* — fix: git log .*-- ${PRICES} `)),
+    ]);
+    expect(await Bun.file(join(image, LASTMOD_RECORD)).exists()).toBe(false);
+  });
+
   test('a static export from a shallow clone says so too: it reads git itself', async () => {
     await app('git');
     await commit(SECOND, 'apps/web/prerender.ts', 'export {};\n');
@@ -211,14 +232,14 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
 
 describe('x build --record-lastmod, for an image x does not build', () => {
   /** The command, and every program it ran. Nothing here may reach a daemon. */
-  const record = async (from = root) => {
+  const record = async (from = root, unanswered?: string) => {
     const asked: string[] = [];
     const context: CommandContext = {
       args: parseArgs(['build', '--record-lastmod'], SPECS),
       cwd: from,
       runner: async (argv, options) => {
         asked.push(argv.join(' '));
-        return exec(argv, { ...options, env: tree.gitEnv });
+        return gitButFor(unanswered)(argv, options);
       },
       env: {},
       bunVersion: REQUIRED_BUN,
@@ -297,9 +318,9 @@ describe('x build --record-lastmod, for an image x does not build', () => {
 
   // A build that was killed, or a run before this one, left a record: no refusal may leave it to
   // the image, which would take its dates for this checkout's.
-  const refused = async (from = root) => {
+  const refused = async (from = root, unanswered?: string) => {
     await Bun.write(join(from, LASTMOD_RECORD), '{}');
-    const { result } = await record(from);
+    const { result } = await record(from, unanswered);
     expect(await Bun.file(join(from, LASTMOD_RECORD)).exists()).toBe(false);
     expect(result.ok).toBe(false);
     return result.findings?.map(({ code, cause, fix }) => ({ code, cause, fix }));
@@ -353,6 +374,17 @@ describe('x build --record-lastmod, for an image x does not build', () => {
         code: 'X_BUILD_FAILED',
         cause: expect.stringContaining(cause),
         fix: expect.stringContaining(fix),
+      },
+    ]);
+  });
+
+  test('a page git does not answer for is refused, and is no page nobody committed', async () => {
+    await app('git');
+    expect(await refused(root, HOME)).toEqual([
+      {
+        code: 'X_BUILD_FAILED',
+        cause: expect.stringContaining(`git log failed for ${HOME},`),
+        fix: expect.stringMatching(new RegExp(`^git log -1 .*-- ${HOME} {3}# `)),
       },
     ]);
   });

@@ -28,6 +28,7 @@ import { policyFacts, writeAppManifest } from './app-manifest';
 import { git } from './cmd-upgrade-fixture';
 import { exec } from './exec';
 import { manifestStaleness } from './manifest-staleness';
+import { renderHuman } from './output';
 import { contractDiffOutcome } from './verify-contract-diff';
 
 const CI = { GITHUB_BASE_REF: 'main' };
@@ -144,6 +145,10 @@ describe('contract-diff · a policy that moved in a pull request', () => {
         /^X_MANIFEST_BREAKING was not judged: actions\.operation\.policy: .*cannot tell.* — fix: x policy list/,
       ),
     ]);
+    // Green, and the terminal has the policy and the command all the same, not a number.
+    const steps = [{ name: 'contract-diff' as const, durationMs: 1, ...outcome }];
+    const printed = renderHuman({ ok: true, command: 'verify', summary: 'ok', steps });
+    expect(printed).toMatch(/! X_MANIFEST_BREAKING was not judged: .* — fix: .*x policy list/);
     // A major already says that callers may break: there is nothing left to compare by hand.
     const major = built({ operation: own() }, '2.0.0');
     expect((await contractDiffOutcome(dir, exec, major, CI)).warnings).toBeUndefined();

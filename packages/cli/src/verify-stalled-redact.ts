@@ -106,7 +106,7 @@ const BEARER = /\b(Bearer|Basic)([ \t]+)(?!\[redacted\])\S+/g;
 const ANY_CASE =
   /\b([Bb][Ee][Aa][Rr][Ee][Rr]|[Bb][Aa][Ss][Ii][Cc])([ \t]+)(?!\[redacted\])(?=\S*[0-9A-Z]|\S{20})\S+/g;
 
-/** This process's secret-named env values: a child inherits them, and may print one as JSON does. */
+/** An env's secret-named values: a child it is handed to may print one, and as JSON does. */
 function envSecrets(env: Env): readonly string[] {
   const secrets = Object.entries(env).flatMap(([name, value]) => {
     if (value === undefined || value.length < MIN_ENV_SECRET || !isRedactedKey(name)) return [];
@@ -117,19 +117,42 @@ function envSecrets(env: Env): readonly string[] {
       ...lines.filter((line) => line.length >= MIN_ENV_SECRET_LINE),
     ];
   });
-  return [...new Set(secrets)].sort((a, b) => b.length - a.length);
+  return secrets;
 }
 
+/** Of the envs children were started with: the values alone, never the env, and for good. */
+const handed = new Set<string>();
+
 /**
- * `text` with every credential cut: this process's secret-named env values, a URL's password, the
- * value of a secret name, a private key, and what follows `Bearer` or `Basic`. Core's one name rule
- * (`isRedactedKey`) decides what a name hides. Give it ALL that was printed, never a piece: half of a
- * credential is what no rule knows. No line is let through for what it looks like: who reads bun's
- * report reads the raw text, and shows each line by `lineAsShown`. As many lines as `text`, no colour.
+ * From here on the secrets of an env that is handed to a child are cut like this process's own.
+ * Known to all of the process and not to that run: a finding names children of children, and what one
+ * child was given another may print.
  */
-export function redactedText(text: string, env: Env = process.env): string {
+export function knowSecretsOf(env: Env | undefined): void {
+  for (const secret of envSecrets(env ?? {})) handed.add(secret);
+}
+
+/** Every value to cut, the longest first. An env that is named stands for itself alone. */
+const knownSecrets = (env?: Env): readonly string[] =>
+  [...new Set(env === undefined ? [...envSecrets(process.env), ...handed] : envSecrets(env))].sort(
+    (a, b) => b.length - a.length,
+  );
+
+/** Whether a value this process knows as a secret is in `text`, whatever stands around it. */
+export const holdsKnownSecret = (text: string): boolean =>
+  knownSecrets().some((value) => text.includes(value));
+
+/**
+ * `text` with every credential cut: the secret-named env values of this process and of the children
+ * a step started (`knowSecretsOf`), a URL's password, the value of a secret name, a private key, and
+ * what follows `Bearer` or `Basic`. Core's one name rule (`isRedactedKey`) decides what a name hides.
+ * Give it ALL that was printed, never a piece: half of a credential is what no rule knows. No line is
+ * let through for what it looks like: who reads bun's report reads the raw text, and shows each line
+ * by `lineAsShown`. As many lines as `text`, no colour.
+ */
+export function redactedText(text: string, env?: Env): string {
   let out = plainBunOutput(text);
-  for (const secret of envSecrets(env)) {
+  for (const secret of knownSecrets(env)) {
     out = out.replaceAll(secret, (value) => value.replace(/[^\n]+/g, KNOWN));
   }
   return cutNamed(redactUrlPassword(out.replace(PRIVATE_KEY, hidden)))
@@ -193,22 +216,24 @@ function hidesNext(before: string): boolean {
 }
 
 /**
- * An argv as one line a finding may print, cut per ARGUMENT before it is joined: the argument
- * after one that leaves a credential to come (`hidesNext`) and a secret-named `NAME=` argument's
- * value are hidden whole, however many words they hold; every other argument is cut as
- * `redactedText` cuts.
+ * An argv as it may be shown, cut per ARGUMENT: the argument after one that leaves a credential to
+ * come (`hidesNext`) and a secret-named `NAME=` argument's value are hidden whole, however many words
+ * they hold; every other argument is cut as `redactedText` cuts, and is the very same without one.
  */
-export function redactedArgv(argv: readonly string[]): string {
-  return argv
-    .map((arg, at) => {
-      const before = argv[at - 1];
-      if (before !== undefined && hidesNext(before)) return REDACTED;
-      const assigned = ARG_ASSIGNED.exec(arg)?.[1];
-      if (assigned !== undefined && named(assigned.slice(0, -1))) return `${assigned}${REDACTED}`;
-      return redactedText(arg);
-    })
-    .join(' ');
+export function redactedWords(argv: readonly string[], env?: Env): readonly string[] {
+  return argv.map((arg, at) => {
+    const before = argv[at - 1];
+    if (before !== undefined && hidesNext(before)) return REDACTED;
+    const assigned = ARG_ASSIGNED.exec(arg)?.[1];
+    if (assigned !== undefined && named(assigned.slice(0, -1))) return `${assigned}${REDACTED}`;
+    const cut = redactedText(arg, env);
+    return cut === plainBunOutput(arg) ? arg : cut;
+  });
 }
+
+/** An argv as one line a finding may print: cut before it is joined (`redactedWords`), no colour. */
+export const redactedArgv = (argv: readonly string[]): string =>
+  plainBunOutput(redactedWords(argv).join(' '));
 
 /**
  * A command line as a finding may show it. NUL-separated (procfs) knows its arguments, so it is

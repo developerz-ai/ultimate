@@ -2,7 +2,7 @@
 // a window that moved whole is sent whole.
 
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { ctxOf, userActor } from '@ultimat3/core';
+import { ctxOf, userActor, WRITE_DIGEST_LENGTH } from '@ultimat3/core';
 import { from, type QueryPolicy, query, resetQueries, t } from '@ultimat3/query';
 import { registerQuery } from '@ultimat3/query/loader';
 import { RingChangeBuffer } from './change-buffer';
@@ -124,6 +124,35 @@ beforeEach(() => {
 });
 
 describe('the reads behind a live change', () => {
+  test('two in a row, both ahead of the feed: a write of before either is still named', async () => {
+    const registry = node();
+    const { ws } = await open(registry);
+    const wrote = (id: string, write: string): ChangeEvent => ({ ...inserted(id), write });
+    const early = 'a'.repeat(WRITE_DIGEST_LENGTH);
+    const late = 'b'.repeat(WRITE_DIGEST_LENGTH);
+    await registry.deliver(inserted('x'));
+    ws.frames.length = 0;
+    const begun = async (count: number): Promise<void> => {
+      while (reads < count) await new Promise((resolve) => setImmediate(resolve));
+      registry.invalidate();
+    };
+    // Three stand in the lane before the changes that the second and the third return.
+    registry.invalidate();
+    const repairs = [1, 2, 3].map(() => registry.repairMarked());
+    reads = 0;
+    await begun(1);
+    const told = [registry.deliver(wrote('y', early))];
+    await begun(2);
+    told.push(registry.deliver(wrote('z', late)));
+    await Promise.all([...repairs, ...told]);
+    expect(reads).toBe(3);
+    const named = ws.frames.flatMap((frame) =>
+      frame.type === 'patch' || frame.type === 'snapshot' ? (frame.writes ?? []) : [],
+    );
+    expect(named).toEqual([early, late]);
+    expect(registry.staleChanges).toBe(0);
+  });
+
   test('are so many at once a query, however many of its windows it moved', async () => {
     const registry = node();
     const rooms = Array.from({ length: QUERY_READ_WIDTH * 3 }, (_, at) => `r${String(at)}`);

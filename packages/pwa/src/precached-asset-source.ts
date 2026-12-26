@@ -19,12 +19,17 @@ export function precachedAssetSource(manifest: PrecacheManifest): string {
     .map((entry) => [entry.url, entry.revision === entry.url]);
   return `// Keyed by absolute href, as the install block stores them (new Request(e.url)).
 const PRECACHED_ASSETS=new Map(${JSON.stringify(rows)}.map(([u,i])=>[new URL(u,self.location.origin).href,i]));
-// Content-addressed: the precache first, the bytes cannot differ. Otherwise the network first, so
-// a newer build's bytes at the same URL win online, and the precached copy answers offline. No Vary:
-// a module asks with an Origin, which the install's own request never had.
+// Content-addressed: the precache first, and whatever its Vary says, the bytes cannot differ.
+// Otherwise the network first, so a newer build's bytes at the same URL win online, and offline the
+// precached copy, to whom its Vary allows. But for Origin: a font, a module and a crossorigin image
+// ask their own origin with one, which the install's own request never had.
 async function precachedAsset(req,immutable){
-  const c=await caches.open(PRECACHE);const kept=()=>c.match(req,{ignoreVary:true});
-  if(immutable)return await kept()||fetch(req);
-  try{return await fetch(req)}catch(e){const hit=await kept();if(hit)return hit;throw e}
+  const c=await caches.open(PRECACHE);
+  if(immutable)return await c.match(req,{ignoreVary:true})||fetch(req);
+  try{return await fetch(req)}catch(e){
+    const headers=new Headers(req.headers);headers.delete('origin');
+    const hit=await c.match(new Request(req.url,{headers}));
+    if(hit)return hit;throw e
+  }
 }`;
 }

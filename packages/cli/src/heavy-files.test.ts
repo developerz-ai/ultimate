@@ -3,13 +3,28 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 // why: temp directories and a raw descriptor; Bun ships neither.
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import {
+  fstatSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 // why: the test's scratch root.
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { basename, join } from 'node:path';
 import { HeavyLedgerUnavailableError } from './heavy-errors';
-import { isHeld, joinQueue, prepareLedger, publishRevised } from './heavy-files';
+import {
+  createEntry,
+  isHeld,
+  joinQueue,
+  prepareLedger,
+  publishRevised,
+  tryLockPath,
+} from './heavy-files';
 import { flockBinding } from './heavy-flock';
 import { readLedger, reserve } from './heavy-ledger';
 
@@ -129,6 +144,67 @@ describe.skipIf(NO_FLOCK)('publishRevised', () => {
     });
     expect(readdirSync(join(dir, 'revised'))).toEqual([]);
     next.release();
+  });
+});
+
+// The kernel frees a lock with its last descriptor: one left open by a failure keeps every other
+// process waiting for as long as this one lives.
+describe.skipIf(NO_FLOCK)('a failure once the lock is taken', () => {
+  const entry = { pid: 1, mb: 1, label: 'next', cwd: '/w', at: 1 };
+  const full = () => {
+    throw new HeavyLedgerUnavailableError('the disk is full');
+  };
+  const temps = (dir: string) => readdirSync(dir).filter((one) => one.startsWith('tmp-'));
+  /** The descriptors this test handed to the lock, as they are now. */
+  const watched = async () => {
+    const lock = await tryLock();
+    const fds: number[] = [];
+    return {
+      lock: (fd: number) => {
+        fds.push(fd);
+        return lock(fd);
+      },
+      open: () =>
+        fds.filter((fd) => {
+          try {
+            return fstatSync(fd).isFile();
+          } catch {
+            return false;
+          }
+        }),
+    };
+  };
+
+  test('gives a lock file back, so that the next one takes it', async () => {
+    const path = join(scratch(), 'gate');
+    const { lock, open } = await watched();
+    expect(() => tryLockPath(path, 'first', lock, full)).toThrow('X_HEAVY_LEDGER_UNAVAILABLE');
+    expect(open()).toEqual([]);
+    const next = tryLockPath(path, 'next', lock);
+    expect(next).toBeDefined();
+    next?.release();
+  });
+
+  test('leaves neither a reservation nor its temp file', async () => {
+    const dir = scratch();
+    prepareLedger(dir);
+    const { lock, open } = await watched();
+    const create = (sub: string, write?: typeof full) => () =>
+      createEntry(dir, sub, 'one', entry, lock, write);
+    expect(create('holds', full)).toThrow('X_HEAVY_LEDGER_UNAVAILABLE');
+    // The directory it is renamed into is not there.
+    expect(create('gone')).toThrow('ENOENT');
+    expect([open(), temps(dir), readdirSync(join(dir, 'holds'))]).toEqual([[], [], []]);
+  });
+
+  test('leaves no joiner in front of the line', async () => {
+    const dir = scratch();
+    prepareLedger(dir);
+    rmSync(join(dir, 'queue'), { recursive: true });
+    const { lock, open } = await watched();
+    const failed = await joinQueue(dir, 'main', entry, lock).catch((error: unknown) => error);
+    expect(String(failed)).toContain('ENOENT');
+    expect([open(), temps(dir)]).toEqual([[], []]);
   });
 });
 

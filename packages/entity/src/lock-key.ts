@@ -8,6 +8,13 @@ import { readPlan } from './plan';
 import type { RepoOptions } from './repo';
 
 /**
+ * The one key that is no table's and no tenant's: what every seed inserts the first row of a key with
+ * a NULL under (`seed-null-key.ts`). Held to the seed's commit, a lock per table would have two seeds
+ * that fill the same tables the other way round wait for each other.
+ */
+export const SEED_NULL_TURN = 'ultimate:seed-null-key';
+
+/**
  * `<table>:<tenant or ->:<key>`. `-` is an entity with no tenant, or a `crossTenant()` sweep that
  * named none: the sweep then holds its own key and no org's, and naming `orgId` is how it takes one.
  */
@@ -16,6 +23,7 @@ export const lockKeyInput = <Row>(
   key: string,
   options: RepoOptions | undefined,
 ): string => {
+  if (key === SEED_NULL_TURN) return key;
   assert(
     key.trim() !== '',
     `${entity.$name}.lockKey() was given a blank key, so every caller would share one lock`,

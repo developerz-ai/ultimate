@@ -2,6 +2,7 @@
 // would get, the later is kept. What one request would get is a page, a cache, and the headers the
 // answer's `Vary` names. And of a copy that has ended the worker remembers nothing.
 
+import { heapStats } from 'bun:jsc';
 import { describe, expect, test } from 'bun:test';
 import type { ServiceWorkerConfig } from './service-worker';
 import { generateServiceWorker } from './service-worker';
@@ -76,6 +77,14 @@ describe('copies that end in another order than their answers came', () => {
     expect(await offlineIn('en')).toBe('one page for all');
   });
 
+  test('and stands for a language that was stored before it', async () => {
+    const { answer, offlineIn } = await device();
+    await answer('en', 'about us', BY_LANGUAGE);
+    await answer('fr', 'one page for all');
+    expect(await offlineIn('en')).toBe('one page for all');
+    expect(await offlineIn('fr')).toBe('one page for all');
+  });
+
   test('a later answer that could not be stored sets no earlier one aside', async () => {
     const { sw, answer, offlineIn } = await device();
     const older = openBody();
@@ -144,3 +153,25 @@ test.each<PersonalPages>(['never', 'last-member'])(
     expect(size()).toBe(before);
   },
 );
+
+test('a member’s page that never ends holds on to none of the copies made after it', async () => {
+  const { sw } = await device('last-member');
+  const visit = async (path: string, body: BodyInit): Promise<void> => {
+    sw.answerWith(
+      () =>
+        new Response(body, { headers: { 'cache-control': 'private', 'x-ultimate-scope': 'ana' } }),
+    );
+    await sw.request(path);
+    await turns();
+  };
+  const promises = (): number => {
+    Bun.gc(true);
+    return heapStats().objectTypeCounts['Promise'] ?? 0;
+  };
+  await visit('/about', openBody().body);
+  // The same page each time, so the caches of the harness hold no more after than before.
+  for (let n = 0; n < 5; n += 1) await visit('/posts/1', 'a post');
+  const before = promises();
+  for (let n = 0; n < 40; n += 1) await visit('/posts/1', 'a post');
+  expect(promises() - before).toBeLessThan(40);
+});

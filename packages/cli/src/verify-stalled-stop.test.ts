@@ -342,6 +342,12 @@ describe('what bun reported is read as it was printed, and shown cut', () => {
     expect(stop.fix).toStartWith(
       'x verify --only unit --json   # 2 of 3 file(s) have no verdict and a name among them is cut, so the whole step',
     );
+    // Behind a name whose value every rule cuts, known or not: the known one decides.
+    const assigned = await told(['bun', 'test', './token=postgres.test.ts'], '');
+    expect(JSON.stringify(assigned.stop)).not.toContain(PASSWORD);
+    expect(assigned.stop.meta?.['fileOutcomes']).toEqual([
+      { path: 'token=[redacted]', status: 'unknown' },
+    ]);
     const hung = await told(
       ['bun', 'test', './src/as-postgres.test.ts', `./${plain}`],
       '\nsrc/as-postgres.test.ts:\n',

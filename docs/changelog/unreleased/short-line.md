@@ -10,3 +10,5 @@
 - `@ultimat3/cli`: a wall clock set back no longer lets a new run pass those already waiting in that queue, and nor does a run that was paused while it joined.
 - `@ultimat3/cli`: `x verify`'s typecheck of an app reserves 2,432 MB in that queue, not 768. Read again on the reference app it takes 2,383 MB from cold, so on a small machine it ran beside a test batch it did not fit with. The `lint` step reserves 2,624 MB, not 2,112: `biome check .` takes 2,564 MB on the framework's own tree.
 - `@ultimat3/cli`: `x heavy status` no longer names a waiting run among the processes of a reservation.
+- `@ultimat3/cli`: `x heavy run` cuts the credentials out of the command line and the label wherever it names the run: in the files of that queue, in the line of a run that waits, in `x heavy status` and in its findings. A `fix:` with such a value in it says that you have to put it back.
+- `@ultimat3/cli`: a process that cannot write a file of that queue, on a full disk for one, gives the file's lock back. It kept it for as long as it lived, and no other run could start.

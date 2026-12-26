@@ -12,7 +12,7 @@ import { type Landing, placed, type QueryEntry, readInLane } from './query-windo
 import { namePatch } from './window-diff';
 import { floorHere, placeOf, stateOf } from './window-version';
 
-/** The changes a window's last read returned ahead of the feed: after `from`, up to its own lsn. */
+/** The changes a window's last reads returned ahead of the feed: after `from`, up to its own lsn. */
 const ahead = new WeakMap<QueryEntry, { from: string; readonly to: string }>();
 
 /**
@@ -60,7 +60,11 @@ export async function landRead(
   { moved, from }: Landing,
 ): Promise<number> {
   const further = entry.lsn > from;
-  if (further) ahead.set(entry, { from, to: entry.lsn });
+  if (further) {
+    // On the heels of another such read, what the feed has not brought of that one is still to come.
+    const before = ahead.get(entry);
+    ahead.set(entry, { from: before?.to === from ? before.from : from, to: entry.lsn });
+  }
   const retained = further || stateOf(entry).byRead;
   if (!retained && moved.length > 0) floorHere(deps.source, entry);
   const at = deps.clock.now().getTime();

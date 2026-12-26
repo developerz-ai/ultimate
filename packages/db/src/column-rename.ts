@@ -13,7 +13,7 @@ import { declaredIndexes } from './invariant-ddl';
 import { type Fate, renamedColumns } from './rename-answer';
 import { withSameTenantIndexes } from './same-tenant';
 import { identifier } from './sql';
-import { foldIdentifier, IDENTIFIER_CHAR, noiseAt } from './sql-scan';
+import { foldIdentifier, IDENTIFIER_CHAR, noiseAt, RESERVED_WORDS } from './sql-scan';
 
 /** After these a name is a type's or a collation's, whether or not its schema stands between. */
 const NAMES_A_TYPE = /(?:::|\bas|\bcollate)$/i;
@@ -62,7 +62,8 @@ function nextCode(expression: string, at: number): string {
 
 /**
  * `expression` with the column under its new name, quoted or bare as it was. A literal is data, and
- * what stands around a name says when it is another thing's.
+ * what stands around a name says when it is another thing's. A bare word Postgres keeps for itself is
+ * never a column's: the `null` of `flag is null` stays, and a new name that is one is quoted.
  */
 export function respelled(expression: string, from: string, to: string): string {
   let out = '';
@@ -70,6 +71,7 @@ export function respelled(expression: string, from: string, to: string): string 
   let code = '';
   const isColumn = (end: number): boolean =>
     !namesAnother(code) && !IS_ANOTHER.test(nextCode(expression, end));
+  const bare = RESERVED_WORDS.has(to) ? `"${to}"` : to;
   let at = 0;
   while (at < expression.length) {
     const noise = noiseAt(expression, at);
@@ -90,7 +92,8 @@ export function respelled(expression: string, from: string, to: string): string 
       continue;
     }
     const word = expression.slice(at, end);
-    out += foldIdentifier(word) === from && isColumn(end) ? to : word;
+    const name = foldIdentifier(word);
+    out += name === from && !RESERVED_WORDS.has(name) && isColumn(end) ? bare : word;
     code += word;
     at = end;
   }
@@ -155,16 +158,17 @@ function moved(
 
 /**
  * What the entity now declares under another name and is otherwise the same: its own name came from
- * the column's. Renamed too, since the diff would build it a second time and drop the first.
+ * the column's. Renamed too, since the diff would build it a second time and drop the first. Not onto
+ * a name in `taken`: a table has each constraint name once, whatever kind it is.
  */
 function sameThing<T extends { readonly name: string }, D extends { readonly name: string }>(
   recorded: readonly T[],
   declared: readonly D[],
   shape: (item: T | D) => string,
+  taken: ReadonlySet<string>,
 ): ReadonlyMap<string, string> {
-  const known = new Set(recorded.map((item) => item.name));
   const wanted = new Set(declared.map((item) => item.name));
-  const free = declared.filter((item) => !known.has(item.name));
+  const free = declared.filter((item) => !taken.has(item.name));
   const names = new Map<string, string>();
   for (const item of recorded) {
     if (wanted.has(item.name)) continue;
@@ -189,13 +193,17 @@ function moveNames(entity: EntityDescriptionLike, live: TableDescription, plan: 
     }
   };
   const constraint = (name: string): string => `alter table ${table} rename constraint ${name}`;
+  const own = [...live.indexes, ...(live.checks ?? []), ...live.foreignKeys];
+  const taken = new Set(own.map((each) => each.name));
   const indexes = sameThing(
     live.indexes.filter((index) => !index.primary),
     declaredIndexes(entity),
     indexShape,
+    taken,
   );
-  const checks = sameThing(live.checks ?? [], declaredChecks(entity), (each) => each.expression);
-  const keys = sameThing(live.foreignKeys, foreignKeysOf(entity), foreignKeyTarget);
+  const expressionOf = (each: { readonly expression: string }): string => each.expression;
+  const checks = sameThing(live.checks ?? [], declaredChecks(entity), expressionOf, taken);
+  const keys = sameThing(live.foreignKeys, foreignKeysOf(entity), foreignKeyTarget, taken);
   // An index behind a UNIQUE constraint takes the constraint's name with it.
   push(indexes, (name) => `alter index ${name} rename`);
   push(checks, constraint);

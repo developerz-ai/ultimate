@@ -68,8 +68,14 @@ const regions = entity('seed_live_regions', {
   indexes: [{ on: ['region', 'code'], unique: true }],
 });
 
+/** A second table with such a key. */
+const limits = entity('seed_live_limits', {
+  columns: { id: uuid().primaryKey(), region: text({ max: 10 }).nullable(), seats: integer() },
+  indexes: [{ on: ['region'], unique: true }],
+});
+
 const DROP =
-  'drop table if exists "seed_live_posts", "seed_live_plans", "seed_live_orgs", "seed_live_regions" cascade';
+  'drop table if exists "seed_live_posts", "seed_live_plans", "seed_live_orgs", "seed_live_regions", "seed_live_limits" cascade';
 
 const fixture = (minor: number) =>
   defineSeed('seed_live', async ({ insert, upsert, id }) => {
@@ -98,7 +104,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
     setDbClient(client);
     await client.execute(raw(DROP));
     const migration = generateMigration({
-      entities: [orgs, plans, posts, regions].map((each) => each.$describe()),
+      entities: [orgs, plans, posts, regions, limits].map((each) => each.$describe()),
       name: 'live seed replay',
       now: new Date('2026-08-18T00:00:00.000Z'),
     });
@@ -109,7 +115,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
   beforeEach(() =>
     client.execute(
       raw(
-        'truncate "seed_live_posts", "seed_live_plans", "seed_live_orgs", "seed_live_regions" cascade',
+        'truncate "seed_live_posts", "seed_live_plans", "seed_live_orgs", "seed_live_regions", "seed_live_limits" cascade',
       ),
     ),
   );
@@ -234,6 +240,33 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
     expect(await client.query(raw('select price from "seed_live_regions"'))).toEqual([
       { price: 200 },
     ]);
+  });
+
+  test('two seeds that fill two tables the other way round both finish', async () => {
+    const met = Promise.withResolvers<void>();
+    let first = 0;
+    /** In a transaction each, as `x db seed` runs them; the second write waits for both firsts. */
+    const run = (order: 'regions' | 'limits', region: string) =>
+      withTransaction(async () => {
+        const seed = defineSeed(`seed_live_${order}_first`, async ({ upsert }) => {
+          const writes = [
+            () =>
+              upsert(regions, { by: ['region', 'code'] }, { region: null, code: region, price: 1 }),
+            () => upsert(limits, { by: ['region'] }, { region: null, seats: 1 }),
+          ];
+          const [one, other] = order === 'regions' ? writes : writes.reverse();
+          await one?.();
+          first += 1;
+          if (first === 2) met.resolve();
+          // real-clock: one that waits for the other's commit never gets here
+          await Promise.race([met.promise, Bun.sleep(300)]);
+          await other?.();
+        });
+        return (await seed.run({ driver: postgresDriver() })).metrics;
+      });
+    const runs = await Promise.all([run('regions', 'a'), run('limits', 'b')]);
+    expect(runs.map((metrics) => metrics.inserted + metrics.skipped)).toEqual([2, 2]);
+    expect([await countOf('seed_live_regions'), await countOf('seed_live_limits')]).toEqual([2, 1]);
   });
 
   test('a key another tenant holds is skipped by the dry run, as the real run skips it', async () => {
