@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { ctxOf, runWithContext } from './context';
 import {
   type ErrorSeverity,
+  inheritErrorReport,
   installErrorReporter,
   memoryErrorReporter,
   REQUESTS_REMEMBERED,
@@ -30,6 +31,95 @@ const say = (error: unknown, operation: string, severity?: ErrorSeverity): void 
   reportError(error, { source: 'http', severity, scope: { operation } });
 
 describe('reportError · one failure, reported by two layers', () => {
+  test.each([false, true])(
+    'a sanitized alias keeps original facts, alias first: %s',
+    (aliasFirst) => {
+      const { events } = install();
+      const original = Object.freeze(boom());
+      const alias = Object.freeze(new InternalError({ cause: 'safe', fix: 'safe' }));
+      inheritErrorReport(alias, original);
+      inRequest('req-1', () => {
+        say(aliasFirst ? alias : original, 'mcp tools/call');
+        say(aliasFirst ? original : alias, 'route');
+      });
+      expect(events).toHaveLength(1);
+      expect(events[0]?.error).toBe(original);
+      expect(events[0]?.cause).toBe(original.cause);
+      expect(events[0]?.stack).toContain('error-reporter-repeat.test.ts');
+      expect(events[0]?.stack).toBe(original.stack);
+    },
+  );
+
+  test('aliases distinguish identical originals and requests, but not warning escalation', () => {
+    const { events } = install();
+    const originals = [boom(), boom()];
+    const aliases = originals.map((original) => {
+      const alias = {};
+      inheritErrorReport(alias, original);
+      return alias;
+    });
+    for (const id of ['req-1', 'req-2'])
+      inRequest(id, () => {
+        for (const alias of aliases) {
+          say(alias, 'warning', 'warning');
+          say(alias, 'error');
+          say(alias, 'repeat');
+        }
+      });
+    expect(events.map((event) => event.severity)).toEqual([
+      'warning',
+      'error',
+      'warning',
+      'error',
+      'warning',
+      'error',
+      'warning',
+      'error',
+    ]);
+  });
+
+  test('linking does not count a report, and a reporter failure can retry through an alias', () => {
+    const original = boom();
+    const alias = {};
+    inheritErrorReport(alias, original);
+    let attempts = 0;
+    const delivered: unknown[] = [];
+    installErrorReporter({
+      report(event) {
+        attempts += 1;
+        if (attempts === 1) throw boom();
+        delivered.push(event.error);
+      },
+    });
+    inRequest('req-1', () => {
+      say(original, 'tool');
+      say(alias, 'route');
+      say(alias, 'repeat');
+    });
+    expect(attempts).toBe(2);
+    expect(delivered).toEqual([original]);
+  });
+
+  test('cycles and self links keep a canonical original, and reset drops provenance', () => {
+    const { events } = install();
+    const original = boom();
+    const alias = new InternalError({ cause: 'safe', fix: 'safe' });
+    const outer = {};
+    inheritErrorReport(alias, original);
+    inheritErrorReport(outer, alias);
+    inheritErrorReport(original, outer);
+    inheritErrorReport(alias, alias);
+    inRequest('req-1', () => {
+      for (const error of [outer, alias, original]) say(error, 'a');
+    });
+    expect(events.map((event) => event.error)).toEqual([original]);
+    resetErrorReporting();
+    const next = install();
+    inRequest('req-1', () => say(alias, 'a'));
+    expect(next.events[0]?.error).toBe(alias);
+    expect(next.events[0]?.cause).toBe('safe');
+  });
+
   test('is one event, and the first layer is the one it names', () => {
     const { events } = install();
     inRequest('req-1', () => {

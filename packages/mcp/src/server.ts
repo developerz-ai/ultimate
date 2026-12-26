@@ -46,7 +46,7 @@ import {
 } from './server-voice';
 import { assertTenant, listTenantsTool, tenantStep, withTenantArg } from './tenant';
 import { tenantDoor, tenantsCall } from './tenant-discover';
-import { admitted, thrownResponse } from './tool-thrown';
+import { admitted, thrownResponse, transferToolError } from './tool-thrown';
 import { inputRequiredFor } from './url-elicitation';
 import type { JsonRpcId, JsonRpcRequest, JsonRpcResponse, McpWire, ServerInfo } from './wire';
 import {
@@ -183,7 +183,9 @@ export class McpServer {
         supported: METHODS[era],
       });
     }
-    return era === 'modern' ? stamped(answer, body.method, this.serverInfo) : answer;
+    return era === 'modern'
+      ? transferToolError(answer, stamped(answer, body.method, this.serverInfo))
+      : answer;
   }
 
   /** One method of `METHODS[era]`, answered. */

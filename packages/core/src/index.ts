@@ -577,6 +577,7 @@ export {
   gauge,
   histogram,
   INSTRUMENT_EVENTS,
+  inheritErrorReport,
   installedErrorReporter,
   installedFailureStore,
   instrument,

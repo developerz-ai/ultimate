@@ -74,6 +74,7 @@ const LEDGER: Readonly<Record<string, Row>> = {
   'packages/realtime/src/device-socket.ts': { open: 'no restore for device sockets' },
   'packages/render/src/module-loader.ts': { open: 'no restore for stylesheets' },
   'packages/render/src/registry.ts': { restored: 'declaration-boundary.ts' },
+  'packages/testing/src/e2e-named-file.ts': { boot: 'keyed by test file, read once, at the end' },
   'packages/testing/src/factories.ts': { open: 'defineFactory has no restore' },
 };
 
