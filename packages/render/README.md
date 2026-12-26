@@ -30,7 +30,7 @@ export const config = defineRoute({
   render:     'isr',                  // static | isr | ssr | stream
   revalidate: { tags: [tag.post] },
   prerender:  () => listPostSlugs(),
-  offline:    'precache',             // precache | runtime | network-only
+  offline:    'runtime',              // runtime | precache (every visitor fetches it) | network-only
   hydrate:    'visible',              // idle | visible | interaction | never
   budget:     { js: '40kb' },
   load:       ({ params }) => loadPost(params['slug'] ?? ''),   // once per render
@@ -322,7 +322,7 @@ import { defineRoute, island } from '@ultimat3/render';
 const ContactModal = island({ src: './contact-modal.island.tsx', props: ['subject'] });
 
 export const config = defineRoute({
-  render: 'static', offline: 'precache',
+  render: 'static', offline: 'runtime',
   meta: ({ t }) => ({ title: t('pricing.title'), description: t('pricing.description') }),
 });
 

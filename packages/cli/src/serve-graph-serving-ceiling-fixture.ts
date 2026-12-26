@@ -454,6 +454,8 @@
  * raised 1722 → 1723, measured 1723 (2026-12-25, #1919): the one on `MIGRATE_CEILING`.
  * raised 1723 → 1725, measured 1725 (2026-12-25, #1938): the two on `MIGRATE_CEILING`.
  * raised 1725 → 1726, measured 1726 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
- * raised 1726 → 1730, measured 1730 (2026-12-26, sweep round 4): the four on `MIGRATE_CEILING`.
+ * raised 1726 → 1727, measured 1727 (2026-12-26, sweep round 4): `storage/src/driver-local-object.ts`, a file
+ * the OS refuses is no missing one.
+ * raised 1727 → 1731, measured 1731 (2026-12-26, sweep round 4): the four on `MIGRATE_CEILING`.
  */
-export const SERVING_ROLE_CEILING = 1730;
+export const SERVING_ROLE_CEILING = 1731;
