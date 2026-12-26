@@ -125,6 +125,33 @@ describe('unit · the typecheck step cannot be fooled by an old mtime (#450)', (
     });
   });
 
+  test('the step reads the call the compiler points at before it blames a catalog', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'x-typecheck-key-'));
+    try {
+      const fixOf = async (call: string): Promise<string | undefined> => {
+        await Bun.write(join(root, 'src/a.ts'), `${call}('posts.raed');\n`);
+        const said = `src/a.ts(1,${String(call.length + 2)}): error TS2345: Argument of type '"posts.raed"' is not assignable to parameter of type '"posts.read"'.\n`;
+        const outcome = await typecheckStep({
+          root,
+          env: { NODE_ENV: 'test' },
+          runner: async (command) => ({
+            command,
+            code: 2,
+            ok: false,
+            stdout: said,
+            stderr: '',
+            durationMs: 0,
+          }),
+        });
+        return outcome.findings[0]?.fix;
+      };
+      expect(await fixOf('can')).toStartWith('edit src/a.ts:1 — ');
+      expect(await fixOf('t')).toStartWith('x i18n check   # ');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test('a back-dated dependency change is red under the chosen invocation', async () => {
     const root = await mkdtemp(join(tmpdir(), 'x-typecheck-450-'));
     try {

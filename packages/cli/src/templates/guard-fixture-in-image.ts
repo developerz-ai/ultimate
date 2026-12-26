@@ -17,13 +17,16 @@ const source =
 // step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why: the image installs with \`bun install --production\`, so a devDependency — \`@ultimat3/testing\`
-// first among them — is not in it, and \`docker/Dockerfile.dockerignore\` drops every \`*.test.ts\`.
+// first among them — is not in it, and the image's ignore file drops every \`*.test.ts\`.
 // A shipped file that VALUE-imports either breaks the in-image \`x build --target prebuilt\` module
 // scan, AFTER the merge, where the local gate (which has every package) cannot see it.
 // Read: \`{apps,packages}/**/*.{ts,tsx}\` and the root \`*.ts\`, minus what the dockerignore drops and
 // the tool inputs the server never loads (\`exercise.ts\`, \`*.island.states.ts\`); the devDependencies
 // of the root and every workspace package.json, minus any also a dependency.
-// \`import type\` is erased at runtime and never counts. No dockerignore: no image, nothing to guard.
+// The ignore file is the one Docker reads for the Dockerfile the app builds from: the one a workflow,
+// a compose file, package.json or a script names, else the only one there is. Where neither settles
+// it, the finding says which file was read. No ignore file: nothing to guard.
+// \`import type\` is erased at runtime and never counts.
 // REPORT ONLY (\`severity: 'warning'\`): listed, never red.
 
 import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
@@ -58,6 +61,7 @@ export function testImportsInImage(
   ignored: (path: string) => boolean,
   devOnly: ReadonlySet<string>,
   resolve: Resolve = resolverOf({ packages: [], paths: {} }),
+  ignore: IgnoreName = SCAFFOLDED_IGNORE,
 ): readonly Finding[] {
   const image = { devOnly, ignored, resolve, known: new Set(files.map((file) => file.path)) };
   const findings: Finding[] = [];
@@ -69,11 +73,11 @@ export function testImportsInImage(
       const at = \`\${file.path}:\${lineOf(text, index)}\`;
       findings.push({
         code: CODE,
-        cause: \`\${at} imports \${spec}, which the production image does not contain (a devDependency or a dropped test file), and \${DOCKERIGNORE} ships this file — the image's module scan fails on it and nothing is published\`,
+        cause: \`\${at} imports \${spec}, which the production image does not contain (a devDependency or a dropped test file), and \${ignore.path} ships this file — the image's module scan fails on it and nothing is published\${ignore.doubt}\`,
         // A file already named as a test is dropped only by a dockerignore rule: renaming it is no fix.
         fix: TEST_FILE.test(file.path)
-          ? \`add \${file.path} (or **/*.test.ts) to \${DOCKERIGNORE}, so the image never ships it — then: x verify --only boundaries\`
-          : \`if \${file.path} is test support, rename it to *.test.ts or add it to \${DOCKERIGNORE}; if the image needs it, move what it uses out of \${spec} into apps/ or packages/ — then: x verify --only boundaries\`,
+          ? \`add \${file.path} (or **/*.test.ts) to \${ignore.path}, so the image never ships it — then: x verify --only boundaries\`
+          : \`if \${file.path} is test support, rename it to *.test.ts or add it to \${ignore.path}; if the image needs it, move what it uses out of \${spec} into apps/ or packages/ — then: x verify --only boundaries\`,
         at,
       });
     }
@@ -88,7 +92,8 @@ export const guard: Guard = {
   async check(_root, sources) {
     const image = await imageOf(sources);
     if (image === undefined) return [];
-    return testImportsInImage(image.files, image.ignored, image.devOnly, resolverOf(image));
+    const { files, ignored, devOnly, ignore } = image;
+    return testImportsInImage(files, ignored, devOnly, resolverOf(image), ignore);
   },
 };
 `;

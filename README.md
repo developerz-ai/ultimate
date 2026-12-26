@@ -101,9 +101,9 @@ A number written into a file goes stale on the next commit; the command does not
 | Claim | Check it yourself |
 |---|---|
 | every package is on npm at one version, with a provenance attestation | `npm view @ultimat3/core version` · `bun run scripts/registry-audit.ts --json` |
-| a fresh scaffold is green on its first gate run, every push | the `scaffold-smoke` job in [`ci.yml`](.github/workflows/ci.yml) |
-| `x new` writes 197 files (164 with `--no-example`) and asks 0 questions | `bun run scripts/generator-counts.ts --json` |
-| a rolling restart on Kubernetes drops no request: 0 of 9,201, `As of 2026-11-10` | the `deploy-proof` job in [`ci.yml`](.github/workflows/ci.yml), `docker/deploy-proof/run.sh` |
+| with a browser installed, a fresh scaffold is green on its first gate run: checked on every change that is not prose only | the `scaffold-smoke` job in [`ci.yml`](.github/workflows/ci.yml) |
+| `x new` writes 194 files (164 with `--no-example`) and asks 0 questions | `bun run scripts/generator-counts.ts --json` |
+| a rolling upgrade on Kubernetes drops no request: 0 of 9,274, `As of 2026-12-25` | the `deploy-proof` job in [`ci.yml`](.github/workflows/ci.yml), `docker/deploy-proof/run.sh` |
 | realtime recovery on one node, from a forced restart | [`scripts/bench/results/README.md`](scripts/bench/results/README.md), held to the committed JSON by [`scripts/bench-claims.ts`](scripts/bench-claims.ts) |
 | every `X_*` code, its owner and its fix | `bun run x -- errors explain <CODE> --json` |
 

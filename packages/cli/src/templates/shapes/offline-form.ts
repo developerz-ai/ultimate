@@ -2,6 +2,7 @@
 // a bare transport call. Online it posts at once; offline — or when the request never answered —
 // the write lands in IndexedDB under its idempotency key and is replayed when the network returns.
 
+import { LABELLED } from '../form-fields';
 import type { GeneratedFile } from '../naming';
 
 const DIR = 'apps/web/app/post';
@@ -27,7 +28,7 @@ import { render } from '@solidjs/web';
 import { fromDecimal } from '@ultimat3/money';
 import { type MutatorLike, useMutation, useOutbox } from '@ultimat3/realtime';
 import { mountOver } from '@ultimat3/render/client';
-import { Button, Form, Input, setSolidRuntime, UiProvider } from '@ultimat3/ui';
+import { Button, Field, Form, Input, setSolidRuntime, UiProvider } from '@ultimat3/ui';
 import {
   createContext,
   createEffect,
@@ -126,17 +127,25 @@ function PostFormBody(props: PostFormProps): JSX.Element {
         void send();
       }}
     >
-      <Input
-        aria-label={props.labels.title}
-        value={title()}
-        onInput={(event) => setTitle(event.currentTarget.value)}
-      />
-      <Input
-        aria-label={props.labels.price}
-        inputmode="decimal"
-        value={amount()}
-        onInput={(event) => setAmount(event.currentTarget.value)}
-      />
+      <Field label={props.labels.title}>
+        {(control) => (
+          <Input
+            {...control}
+            value={title()}
+            onInput={(event) => setTitle(event.currentTarget.value)}
+          />
+        )}
+      </Field>
+      <Field label={props.labels.price}>
+        {(control) => (
+          <Input
+            {...control}
+            inputmode="decimal"
+            value={amount()}
+            onInput={(event) => setAmount(event.currentTarget.value)}
+          />
+        )}
+      </Field>
       <Button type="submit">{props.labels.submit}</Button>
       <p data-role="status" role="status" aria-live="polite" data-queued={outbox.size}>
         {status()}
@@ -298,6 +307,7 @@ async function statusSettled(mounted: MountedIsland): Promise<void> {
   }
 }
 
+${LABELLED}
 describeIslandState(postFormStates, 'idle', island, (mounted) => {
   test('mount replaces the server shell with the editor', () => {
     expect(mounted().find('p')?.getAttribute('data-role')).toBe('status');
@@ -307,8 +317,8 @@ describeIslandState(postFormStates, 'idle', island, (mounted) => {
 
   test('submit sends createPost under an idempotency key, and the status answers', async () => {
     refuse = false;
-    const title: FakeElement | null = mounted().find('input[aria-label="Title"]');
-    const price: FakeElement | null = mounted().find('input[aria-label="Price"]');
+    const title = labelled(mounted(), 'Title');
+    const price = labelled(mounted(), 'Price');
     expect(title).not.toBeNull();
     expect(price).not.toBeNull();
     if (title !== null) title.value = 'First post';
@@ -328,7 +338,7 @@ describeIslandState(postFormStates, 'idle', island, (mounted) => {
 
   /** Another title: the text just saved, sent again this soon, is a double click. */
   const retitle = (title: string): void => {
-    const field = mounted().find('input[aria-label="Title"]');
+    const field = labelled(mounted(), 'Title');
     if (field !== null) field.value = title;
     expect(mounted().fire(field, 'input')).toBe(true);
   };
@@ -365,8 +375,8 @@ describeIslandState(postFormStates, 'idle', island, (mounted) => {
 
 describeIslandState(postFormStates, 'long-labels', island, (mounted) => {
   test('every label is the state’s own, in the locale it names', () => {
-    expect(mounted().find('input[aria-label="Bezeichnung des Beitrags"]')).not.toBeNull();
-    expect(mounted().find('input[aria-label="Title"]')).toBeNull();
+    expect(labelled(mounted(), 'Bezeichnung des Beitrags')).not.toBeNull();
+    expect(labelled(mounted(), 'Title')).toBeNull();
     expect(mounted().text('button')).toBe('Änderungen speichern');
     expect(mounted().documentElement.getAttribute('lang')).toBe('de');
   });

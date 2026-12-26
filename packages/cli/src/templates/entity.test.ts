@@ -118,16 +118,10 @@ describe('unit · x g resource · the slice it composes reads one handle', () =>
     for (const [, contents] of naming) expect(contents).not.toContain(PLACEHOLDER_DB_MODULE);
   });
 
-  test('service.ts and both components come with the test that covers them', () => {
+  test('service.ts comes with the test that covers it', () => {
     const service = files.get('apps/web/app/invoice/service.test.ts') ?? '';
     expect(service).toContain("import { archive, create, requireInvoice } from './service';");
     expect(service).toContain("toBeUltimateError('X_INVOICE_NOT_FOUND')");
-    const ui = files.get('apps/web/app/invoice/ui.test.ts') ?? '';
-    // Rendered through the test kit: no dynamic import, no cast between two JSX type worlds.
-    expect(ui).toContain("import { InvoiceList } from './ui';");
-    expect(ui).toContain("import { InvoiceCard } from './ui/invoice-card';");
-    expect(ui).toContain('await renderView(InvoiceList, { rows })');
-    expect(ui).not.toContain('as unknown as');
   });
 
   test('both actions arrive with a unit test that runs the handler', () => {
