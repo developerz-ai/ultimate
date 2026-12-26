@@ -219,3 +219,26 @@ runtime resolution is the `exports` map either way.
 - **Tests on real Solid flush.** Effects run after the build and writes land at the flush, so a
   test calls `solid.flush()` after mounting and after each write or event — as a browser runs each
   event as its own task.
+
+## What a reader entered or opened stays (`As of 2026-12-25`)
+
+- **A control's `value` and `checked` are followed, never bound** (`field-state.ts`). Solid
+  compiles one effect per template, so a bound `value` is written again on every change of an
+  attribute beside it: an error's `aria-invalid` put the old value back over the typed one.
+  `followed()` writes a prop when the prop changes and draws with `defaultValue` or
+  `defaultChecked`, which is also what a form reset gives back.
+- **`followed()` takes the runtime from its slot, and works with none.** An island of one `Input`
+  never had to register one, and `solid()`'s error is 5.7 kB.
+- **A control drawn from options holds its pick in a signal** (`heldPick`: `Select`, `Radio`). Its
+  options are drawn again when one of them changes, and the browser's pick goes with the old ones.
+- **`keepFocus()` reads who holds the focus in the effect's compute** (`focus-kept.ts`), before the
+  page is touched. By the apply the node is gone and the focus is on `<body>`.
+- **Every component with a native control is driven by one test**,
+  `packages/cli/src/island-ui-form-fields.test.ts`, which reads the list from the sources.
+- **A native `close` with `open` still true is a request** (`modal-dialog.ts`). Chrome lets a page
+  refuse one close request per user activation: the next `cancel` is not cancelable and the
+  `<dialog>` closes. `modalDialog` calls `onClose` then, and shows the dialog again when the owner
+  refused.
+- **An effect that opens something reads a `createMemo` of `open`** (`modalDialog`, `Popover`,
+  `Menu`). Solid 2 runs an effect again when what its compute READ was written, the same answer
+  included.
