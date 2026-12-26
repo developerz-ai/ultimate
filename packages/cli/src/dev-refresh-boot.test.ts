@@ -22,6 +22,7 @@ import * as roles from './role-start';
 
 const ROOT = processRoot(join(import.meta.dir, '..', '.dev-refresh-boot-fixture'));
 const PAGE = 'apps/web/app/hello/page.tsx';
+const PAGE_TEST = 'apps/web/app/hello/page.test.ts';
 const BOOT_TIMEOUT_MS = 60_000;
 
 /** One document for every visitor, kept by the `isr` store. */
@@ -40,7 +41,7 @@ let server: DevServer;
 /** What a tab left open over a restart is answered while the last roles still start. */
 let early: { readonly status: number; readonly refused: string };
 /** Rebound by each save, which waits for the reload the watcher makes of it. */
-let landed: (outcome: RefreshOutcome) => void = () => undefined;
+let landed: (outcome: RefreshOutcome, file: string) => void = () => undefined;
 
 const save = async (file: string, contents: string): Promise<RefreshOutcome> => {
   const reload = Promise.withResolvers<RefreshOutcome>();
@@ -83,7 +84,7 @@ beforeAll(async () => {
       env: {},
       roles: ['web'],
       refreshTabs: true,
-      onReload: (_file, _ms, tabs) => landed(tabs),
+      onReload: (file, _ms, tabs) => landed(tabs, file),
     });
   } finally {
     held.mockRestore();
@@ -159,7 +160,7 @@ test(
     };
     expect(await heard()).toContain(before);
 
-    const quiet = await save('apps/web/app/hello/page.test.ts', '// nothing a page shows\n');
+    const quiet = await save(PAGE_TEST, '// nothing a page shows\n');
     expect(quiet).toEqual({ tabs: 0, waitsFor: [] });
     expect((await page('/hello')).from).toBe(before);
 
@@ -171,11 +172,21 @@ test(
     expect(await heard()).toBe(`data: {"generation":"${after.from}","ready":true}`);
 
     // One rebuild for both, named for the test, which was saved last.
-    const both = Promise.withResolvers<RefreshOutcome>();
-    landed = both.resolve;
+    const both = Promise.withResolvers<readonly [file: string, RefreshOutcome]>();
+    landed = (outcome, file) => both.resolve([file, outcome]);
     writeFileSync(join(ROOT, PAGE), source.replace('one', 'three'));
-    writeFileSync(join(ROOT, 'apps/web/app/hello/page.test.ts'), '// still nothing\n');
-    expect(await both.promise).toEqual({ tabs: 1, waitsFor: [] });
+    writeFileSync(join(ROOT, PAGE_TEST), '// still nothing\n');
+    expect(await both.promise).toEqual([PAGE_TEST, { tabs: 1, waitsFor: [] }]);
+    const shown = await page('/hello');
+    expect(shown.text).toContain('generation three');
+    expect(await heard()).toBe(`data: {"generation":"${shown.from}","ready":true}`);
+
+    // An island that does not bundle fails the whole build: the page stays, and the tab is told.
+    const island = 'apps/web/app/hello/late.island.tsx';
+    await Bun.write(join(ROOT, island), 'export function mount( {\n');
+    expect(await heard()).toBe(`data: {"generation":"${shown.from}","ready":false}`);
+    const repaired = await save(island, 'export function mount(): void {}\n');
+    expect(repaired).toEqual({ tabs: 1, waitsFor: [] });
     expect(await heard()).toContain('"ready":true');
 
     const broken = await save(PAGE, `${source}\nconst x = ;\n`);

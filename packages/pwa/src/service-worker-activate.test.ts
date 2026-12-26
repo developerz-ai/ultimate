@@ -161,11 +161,22 @@ describe('the emitted activate block, executed', () => {
     for (let turn = 0; turn < 50; turn += 1) await settle();
     const since = (): string[] => sw.fetched.splice(0).map((url) => url.replace(SW_ORIGIN, ''));
     expect(since()).toEqual(['/feed', '/styles/page.css', '/styles/b.css']);
-    // And nothing of another origin's, where one answered.
-    answer('https://cdn.test/styles/guide');
+  });
+
+  test('a page that ended on another origin is not read, nor is what it names here fetched', async () => {
+    const sw = swHarness();
+    const app = { ...config, runtimeAssets: ['/styles/'] };
+    sw.load(generateServiceWorker(runtimeRoutes, app, 'build-1').source);
+    const theirs = redirectedResponse(
+      `<link rel="stylesheet" href="a.css"><link rel="stylesheet" href="${SW_ORIGIN}/styles/b.css">`,
+      'https://cdn.test/styles/guide',
+    );
+    sw.answerWith((request) => (request.url.endsWith('/feed') ? theirs : undefined));
+    sw.openWindows(`${SW_ORIGIN}/feed`);
     await sw.activate();
     for (let turn = 0; turn < 50; turn += 1) await settle();
-    expect(since()).toEqual(['/feed']);
+    expect(sw.fetched).toEqual([`${SW_ORIGIN}/feed`]);
+    expect(theirs.bodyUsed).toBe(false);
   });
 
   /** An app with one precached page, opened as the page that installs the worker. */

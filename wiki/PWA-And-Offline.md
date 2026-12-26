@@ -92,7 +92,7 @@ export const config = defineRoute({
 | Every route with `offline: 'precache'`, once per routed locale | route table. One with params has no single address: each of its pages is kept at the first visit |
 | The island chunks those routes boot | rendered documents / declared islands, `As of 22.3.3` |
 | The stylesheet of each surface with such a route, and the offline document's | the route's surface, `As of 2026-12-25`; every surface's before |
-| The client router, where such a page or the offline document is on a surface that uses it (`navigation.client`) | the route's surface in a container, `As of 2026-12-26`; the rendered documents in a static export |
+| The client router, where such a page or the offline document is on a surface that uses it (`navigation.client`) | the route's surface in a served app, `As of 2026-12-26`, a page with `navigation: 'document'` included; the rendered documents in a static export |
 | The placeholders `pwa.offline.image` and `pwa.offline.font` | `app.config.ts` |
 | The offline fallback route, once per routed locale | required (see below) |
 
@@ -236,8 +236,10 @@ An offline-first app can take 21.0.0's mode back, explicitly: `pwa.offline.perso
 own copy in a per-principal partition that only the offline path reads (never answered online,
 never precached — one declaring `offline: 'precache'` lands in the partition too, `As of 2026-10-02`;
 it got a `precache` rule and was never kept). Whose pages the device keeps is noted beside them, so it
-holds after the browser has stopped and started the worker. Without that note, or on a device that
-takes no note any more, offline shows the offline document in place of a private page. Declare it only with a sign-out that clears it — `clear-pages` below, or
+holds after the browser has stopped and started the worker. Without that note, offline shows the
+offline document in place of a private page. On a device that takes no note any more, a member whose
+own note is there already keeps their pages once the worker has heard an answer for them; a member
+whose note could not be written has none offline. Declare it only with a sign-out that clears it — `clear-pages` below, or
 `signOutHeaders()`' `Clear-Site-Data`. `examples/dummy` does, for its offline feed.
 
 What the first answer for another member does to the pages of the one before, `As of 2026-12-26`:
@@ -246,7 +248,7 @@ What the first answer for another member does to the pages of the one before, `A
 |---|---|
 | Which answer | any the worker hears: also a page it never stores (`offline: 'network-only'`), a `404` or a `500`, and one that breaks off on its way |
 | Offline | none of them is shown from then on |
-| On the disk | the worker deletes them. A deletion the browser refuses leaves the bytes there, read by no page, and is tried again with the member's next answer. On a device that refuses to write the note, to delete it and to delete the pages, all three at that moment, a worker started later on a device that works again cannot know |
+| On the disk | the worker deletes them. A deletion the browser refuses leaves the bytes there, read by no page, and is tried again with the member's next answer. One limit: where the storage refuses the note, the deletion of the old note and the deletion of the pages, all three as the member changes, and works again after the worker was restarted, offline shows the pages of the member before until the worker hears the next answer for another. Where that is not enough for a page: `offline: 'network-only'`, which is kept nowhere |
 | The member before comes back | with a cache of their own that is new: a page of before is not shown, also where the browser refused to delete it |
 | What the worker does not hear | a `POST`, a hard reload, and what a script fetches from `api/` or a path under `neverCache`. A navigation there is heard when the browser preloaded it. The pages before stay until the next page, so sign-out is what ends them for certain |
 

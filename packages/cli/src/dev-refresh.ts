@@ -68,6 +68,11 @@ export interface DevRefresh {
    * one is not shown.
    */
   land(file: string, waitsFor: readonly string[]): RefreshOutcome;
+  /**
+   * The build came to nothing, and `waitsFor` is why. The generation served stays, red until the next
+   * one lands, which has this one's files too.
+   */
+  fail(waitsFor: readonly string[]): void;
   /** Ends every stream and refuses new ones. */
   close(): void;
 }
@@ -214,6 +219,10 @@ export function devRefresh(input: {
       count += 1;
       tell(page());
       return { tabs: tabs.size, waitsFor };
+    },
+    fail(why) {
+      waitsFor = [...new Set(why)];
+      tell(page());
     },
     close() {
       unregister();

@@ -216,7 +216,17 @@ test("unit · x dev's script opens the app's own error page, where no comment of
   expect(await served('\n<!DOCTYPE html>\n<html lang="de"><h1>Gone</h1><!-- to do')).toBe(
     '\n<!DOCTYPE html><script></script>\n<html lang="de"><h1>Gone</h1><!-- to do',
   );
-  expect(await served('<h1>Gone</h1>')).toBe('<script></script><h1>Gone</h1>');
+  expect(await served('<!-- ours -->\n<!doctype html><h1>Gone</h1>')).toBe(
+    '<!-- ours -->\n<!doctype html><script></script><h1>Gone</h1>',
+  );
+  // No doctype of the document's, whatever its text or a comment says.
+  for (const own of [
+    '<h1>Gone</h1>',
+    '<h1>Gone</h1><!-- add <!DOCTYPE html>',
+    '<!-- add <!DOCTYPE html> <h1>Gone</h1>',
+  ]) {
+    expect(await served(own)).toBe(`<script></script>${own}`);
+  }
 });
 
 // The fourth seam: what a miss means. Every web role boots through these hooks, so a caller that

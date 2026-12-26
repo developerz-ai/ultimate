@@ -386,9 +386,12 @@ async function bootDev(
     const tabs = refresh?.land(file, waitsFor()) ?? { tabs: 0, waitsFor: [] };
     options.onReload?.(file, durationMs, tabs);
   };
-  const rebuild = devRebuilder({ ...options, onStart: refresh?.take, onReload }, state, isr, () =>
-    running.refreshDevices(),
-  );
+  const onFailed = (finding: Finding): void => {
+    refresh?.fail(waitsFor());
+    options.onFailed?.(finding);
+  };
+  const told = { onStart: refresh?.take, onReload, onFailed };
+  const rebuild = devRebuilder({ ...options, ...told }, state, isr, () => running.refreshDevices());
   // Watched one directory at a time, so an ignored one costs no descriptor at all — `dev-watch.ts`
   // decides which, from the app's own `.gitignore`. A recursive watch on the root registered one
   // inotify descriptor per directory in the tree, `.git/`, `node_modules/` and the `.x/` this

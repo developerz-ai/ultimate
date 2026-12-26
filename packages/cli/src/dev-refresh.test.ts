@@ -144,6 +144,24 @@ describe('which saves count', () => {
     expect(of.land(TEST, []).tabs).toBe(1);
   });
 
+  test('a build that failed is a red verdict on the page shown, and keeps its files for the next', async () => {
+    const of = started();
+    const tab = await open(of);
+    const { generation } = await pageOf(tab);
+    of.touch(PAGE);
+    of.take();
+    of.fail(['X_BUILD_FAILED']);
+    expect(await pageOf(tab)).toEqual({ generation, ready: false });
+    // Said again by the next failure, and told to a tab that comes only now.
+    of.fail(['X_BUILD_FAILED']);
+    expect(await pageOf(tab)).toEqual({ generation, ready: false });
+    expect((await pageOf(await open(of))).ready).toBe(false);
+    of.touch(TEST);
+    of.take();
+    expect(of.land(TEST, [])).toEqual({ tabs: 2, waitsFor: [] });
+    expect((await pageOf(tab)).ready).toBe(true);
+  });
+
   test('a page whose build failed is told of with the next one that lands', async () => {
     const of = started();
     await open(of);

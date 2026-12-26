@@ -268,8 +268,9 @@ async function warm(href){
   try{
     const page=rule.c==='precache'?await(await openCache(PRECACHE)).match(req):
       await fn(req,cacheName(rule.c),()=>offlineFallback(req),(p)=>copies.push(p));
-    // Beside the page it was redirected to, where it was.
-    if(page&&page.ok&&ours(page))await keepNamed(await page.text(),page.url||url);
+    // Beside the page it was redirected to; of one that ended on another origin nothing is read.
+    const at=page&&new URL(page.url||url);
+    if(at&&at.origin===url.origin&&page.ok&&ours(page))await keepNamed(await page.text(),at);
   }catch(e){}
   await Promise.all(copies);
 }

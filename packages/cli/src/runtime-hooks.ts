@@ -57,6 +57,9 @@ export interface DevHookOptions {
   readonly errorPage?: ServerHooks['errorPage'];
 }
 
+/** A document's doctype and what may stand before it: white space and closed comments, no text. */
+const DOCTYPE = /^(?:\s|<!--(?:(?!-->)[\s\S])*-->)*<!doctype[^>]*>/i;
+
 function errorPageOf({ errorPage, devHead }: DevHookOptions): ServerHooks['errorPage'] {
   if (errorPage === undefined || devHead === undefined) return errorPage;
   return async (status, ctx) => {
@@ -64,8 +67,7 @@ function errorPageOf({ errorPage, devHead }: DevHookOptions): ServerHooks['error
     if (own === undefined) return own;
     // First, where no comment the file leaves open can hold it, and after the doctype, without which
     // a browser is in quirks mode. The parser opens the head for it, whether or not the file has one.
-    const doctype = /<!doctype[^>]*>/i.exec(own);
-    const at = doctype === null ? 0 : doctype.index + doctype[0].length;
+    const at = DOCTYPE.exec(own)?.[0].length ?? 0;
     return own.slice(0, at) + devHead(ctx) + own.slice(at);
   };
 }

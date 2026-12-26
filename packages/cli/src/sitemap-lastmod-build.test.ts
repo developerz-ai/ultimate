@@ -187,21 +187,27 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
     await loadApp(root);
     const asked = gitAt(root, (argv, options) => exec(argv, { ...options, env: tree.gitEnv }));
     await Bun.write(join(root, HOME), page('Home, unfinished'));
-    const read = spyOn(Bun, 'file');
+    const real = Bun.file;
+    const read = spyOn(Bun, 'file').mockImplementation(((path: string) => {
+      const file = real(path);
+      if (path !== join(root, HOME)) return file;
+      // As its commit has it from the end of this read on, for git and for a second read.
+      const bytes = async () => {
+        const held = await real(path).bytes();
+        await Bun.write(path, page('Home'));
+        return held;
+      };
+      return Object.assign(file, { bytes });
+    }) as typeof Bun.file);
     try {
-      await writeLastmodRecord(root, async (argv) => {
-        // Once the page is read, it is as its commit has it for the rest of the questions.
-        const wasRead = read.mock.calls.some(([path]) => String(path).endsWith(HOME));
-        if (wasRead) await Bun.write(join(root, HOME), page('Home'));
-        return asked(argv);
+      expect(await writeLastmodRecord(root, asked)).toEqual({
+        pages: [{ file: PRICES, lastmod: SECOND }],
+        undated: [HOME],
       });
     } finally {
       read.mockRestore();
     }
-    await Bun.write(join(root, HOME), page('Home, unfinished'));
-    const image = join(tree.path, 'image');
-    await copied(root, image);
-    expect(datesIn(image)).toEqual([undefined, SECOND]);
+    expect(await Bun.file(join(root, HOME)).text()).toBe(page('Home'));
   });
 
   test('a checkout that writes CRLF dates its pages as any other', async () => {
