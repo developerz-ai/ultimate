@@ -1,6 +1,7 @@
 // `partitions()` on a real server: the migration makes this month and next; the job, its clock moved
 // a month at a time, makes the next one ahead each time and drops the partition `retain` expired —
-// and a second run at the same instant changes nothing. Skips unless `TEST_DATABASE_URL`.
+// a second run at the same instant changes nothing, and two that overlap both complete. Skips unless
+// `TEST_DATABASE_URL`.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
@@ -10,10 +11,11 @@ import {
   sweepProbeDatabases,
   userActor,
 } from '@ultimat3/core';
-import type { PostgresClient } from '@ultimat3/db';
+import type { PostgresClient, ReservableClient } from '@ultimat3/db';
 import {
   dbExecutor,
   generateMigration,
+  maintainPartitions,
   postgresClient,
   raw,
   setDbClient,
@@ -25,7 +27,7 @@ import { memoryJobDriver } from './driver-memory';
 import { executeJob } from './execute';
 import type { AnyJobHandle } from './job';
 import { resetJobs } from './job';
-import { partitions } from './partitions';
+import { partitionedEntities, partitions } from './partitions';
 import { resetTasks } from './task';
 
 const url = Bun.env['TEST_DATABASE_URL'];
@@ -163,4 +165,85 @@ describe.skipIf(!hasPostgres)('live · postgres · partitions()', () => {
       ],
     });
   });
+
+  /** The pool, but the first detach is sent once both runs have come to it: one, and then the other. */
+  const meetingAtTheDetach = (): ReservableClient => {
+    const [both, done] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    let asked = 0;
+    return {
+      query: (fragment) => client.query(fragment),
+      one: (fragment) => client.one(fragment),
+      reserve: () => client.reserve(),
+      execute: async (fragment) => {
+        if (!/ detach partition .* concurrently$/.test(fragment.text)) {
+          return client.execute(fragment);
+        }
+        asked += 1;
+        if (asked === 1) {
+          await both.promise;
+          return client.execute(fragment).finally(done.resolve);
+        }
+        both.resolve();
+        await done.promise;
+        return client.execute(fragment);
+      },
+    };
+  };
+
+  // Each has judged and marked one partition, and one of them finds it gone: its next attempt does the
+  // rest, or finds nothing left.
+  test('two runs that overlap both complete, the one that lost a partition by its retry', async () => {
+    const clock = frozenClock(new Date(monthStart(2).getTime() + 14 * DAY_MS));
+    const retry = { attempts: 5, backoff: 'fixed', delay: 1_000, jitter: 'none' } as const;
+    const refused: string[] = [];
+    // A retry comes after its delay, when what it met is over. This queue's clock is moved by hand, so
+    // that is said here: two that retried at once would meet at each partition, until one gives up.
+    let before: Promise<unknown> = Promise.resolve();
+    const inTurn = <T>(retried: boolean, attempt: () => Promise<T>): Promise<T> => {
+      const run = retried ? before.then(attempt) : attempt();
+      before = Promise.allSettled([before, run]);
+      return run;
+    };
+    const untilCompleted = async (handle: AnyJobHandle): Promise<void> => {
+      const queueClock = frozenClock(clock.now());
+      const driver = memoryJobDriver({ clock: queueClock });
+      const { name, queue } = handle;
+      await driver.enqueue({ name, queue, input: {}, idempotencyKey: name, maxAttempts: 5 });
+      for (;;) {
+        const [claimed] = await driver.claim({
+          queues: [queue],
+          limit: 1,
+          visibilityTimeoutMs: 30_000,
+          workerId: name,
+        });
+        if (claimed === undefined) return expect.unreachable('a run that failed is due again');
+        const ctx = ctxOf({ role: 'worker', actor: userActor({ id: 'worker-1' }) });
+        const execution = await inTurn(claimed.attempt > 1, () =>
+          executeJob({ driver, claimed, handle, ctx, clock: queueClock }),
+        );
+        if (execution.outcome === 'completed') return;
+        expect(execution.outcome).toBe('retried');
+        refused.push(String(execution.error));
+        queueClock.advance(2_000);
+      }
+    };
+    const pair = ['pl.one', 'pl.two'].map(
+      (name) => partitions({ name, clock, retry }) as AnyJobHandle,
+    );
+    const [described] = partitionedEntities();
+    if (described === undefined) return expect.unreachable('pl_events is declared above');
+    await maintainPartitions(client, described, clock.now(), { from: monthStart(-2) });
+    setDbClient(meetingAtTheDetach());
+    try {
+      await Promise.all(pair.map(untilCompleted));
+    } finally {
+      setDbClient(client);
+    }
+    expect(await children()).toEqual([
+      suffix(monthStart(1)),
+      suffix(monthStart(2)),
+      suffix(monthStart(3)),
+    ]);
+    expect(refused).toEqual([expect.stringMatching(/pl_events_p\d{8}/)]);
+  }, 60_000);
 });

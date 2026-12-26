@@ -8,21 +8,22 @@ import type { PartitionDescriptionLike } from './entity-shape';
 import { generateMigration } from './generate';
 import { partitionedEvents } from './generate-partition-fixture';
 import type { SchemaDescription } from './introspect';
+import { partitionSetupIn } from './partition-written';
 import { parseSnapshot } from './snapshot-parse';
 
 const NOW = new Date('2026-11-09T00:00:00.000Z');
 const MONTHLY: PartitionDescriptionLike = { column: 'at', interval: 'month', ahead: 2 };
 
-/** The previous migration's snapshot, as `x db gen` finds it: through JSON and the parser. */
+/** What the previous migration left, as `x db gen` finds it: its sidecar and its own text. */
 const fromDisk = (partition: PartitionDescriptionLike | null): SchemaDescription => {
-  const snapshot = generateMigration({
+  const { snapshot, up } = generateMigration({
     entities: [partitionedEvents('events', partition)],
     name: 'events',
     now: NOW,
-  }).snapshot;
+  });
   const parsed = parseSnapshot(JSON.parse(JSON.stringify(snapshot)));
   if (parsed === undefined) return expect.unreachable('the sidecar did not parse');
-  return parsed;
+  return { ...parsed, partitionSetup: partitionSetupIn([{ up }]) };
 };
 
 const next = (partition: PartitionDescriptionLike | null) => {

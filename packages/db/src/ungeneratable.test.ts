@@ -9,10 +9,12 @@ import type {
   EntityDescriptionLike,
   IndexDescriptionLike,
 } from './entity-shape';
-import { generateMigration } from './generate';
+import { generateMigration, snapshotOf } from './generate';
 import type { SchemaDescription } from './introspect';
+import { partitionSetupSql } from './partition-function';
 import { tenantPoliciesIn } from './row-security-written';
 import { stripSqlNoise } from './sql-noise';
+import { blockLabel } from './sql-tokens';
 import { statementsOf } from './statement-split';
 import { GENERATABLE_FORMS, ungeneratableStatements } from './ungeneratable';
 
@@ -104,6 +106,20 @@ ALTER TABLE likes REPLICA IDENTITY FULL;
         ].join('\n'),
       ),
     ).toHaveLength(9);
+  });
+
+  test('an index or a constraint renamed by hand is reported, whatever is renamed beside it', () => {
+    const column = 'alter table "notes" rename column "title" to "name"';
+    for (const own of [
+      'ALTER TABLE "notes" RENAME CONSTRAINT "notes_pkey" TO "custom_pk"',
+      'alter table "notes" rename constraint "notes_pkey" to "notes_pkey_was"',
+      'alter index "notes_title_idx" rename to "custom_idx"',
+      '-- mine\nalter index "notes_title_idx" rename to "notes_title_idx_was"',
+    ]) {
+      const [reported = ''] = own.split('\n').slice(-1);
+      expect(ungeneratableStatements(own)).toEqual([reported]);
+      expect(ungeneratableStatements(`${column};\n${own};`)).toEqual([reported]);
+    }
   });
 
   test('a statement split across lines is judged whole and reported on one line', () => {
@@ -314,8 +330,7 @@ describe('unit · the generatable list is the generators own output', () => {
 
   // The lifecycle triggers — history and its guard, a counter with its recount, append-only — so
   // the corpus carries `create or replace function`, `create trigger`, `drop trigger if exists`,
-  // the cross-tenant `set_config` and the recount `update`. Without them `x db gen` wrote a
-  // migration its own rail then asked an 11-statement `-- ungeneratable:` header for (2026-11).
+  // the cross-tenant `set_config` and the recount `update`.
   const lifecycle: EntityDescriptionLike = {
     name: 'Org',
     table: 'orgs',
@@ -338,7 +353,6 @@ describe('unit · the generatable list is the generators own output', () => {
 
   // A range-partitioned table, so the corpus carries the partition function's retired-signature
   // drop, its `create or replace … returns jsonb` and the `select` that makes the first partitions.
-  // Absent until 31.3: an app declaring `partitionBy` had its own generated migration reported.
   const events: EntityDescriptionLike = {
     name: 'Event',
     table: 'events',
@@ -347,6 +361,15 @@ describe('unit · the generatable list is the generators own output', () => {
     indexes: [],
     partition: { column: 'at', interval: 'month', ahead: 2 },
   };
+
+  // A column with everything that is named after it: an index, and a CHECK of its own.
+  const notes = (name: string): EntityDescriptionLike => ({
+    name: 'Note',
+    table: 'notes',
+    primaryKey: ['id'],
+    columns: [id, column(name, { check: `"${name}" <> ''` })],
+    indexes: [index(`notes_${name}_idx`, [name])],
+  });
 
   const corpus = (): readonly string[] => {
     const migration = generateMigration({
@@ -359,20 +382,35 @@ describe('unit · the generatable list is the generators own output', () => {
           { table: 'ledger', column: 'id' },
         ],
       },
-      current: before,
-      name: 'every form',
+      // An earlier function and an earlier view: who has a right to them is kept, and given again.
+      current: {
+        ...before,
+        partitionSetup: partitionSetupSql([]),
+        views: [{ name: 'live_tags', create: ['create view "live_tags" as select 1;'] }],
+      },
+      name: 'drop legacy',
       now: new Date('2026-01-01T00:00:00.000Z'),
       allowDestructive: true,
       rollingUnsafe: true,
-      // Without this the corpus holds no `replica identity` statement, so the invariant below
-      // holds VACUOUSLY for that form — which is exactly how the generator came to emit SQL its
-      // own rail then reported.
+      // Without this the corpus holds no `replica identity` statement.
       replicaIdentityFull: ['posts'],
     });
     // The non-transactional step too: an index removal and a concurrent build land there, and a
     // corpus without it would hold `drop index concurrently` to no form at all.
     const later = migration.followUp;
-    return [migration.up, migration.down, ...(later === undefined ? [] : [later.up, later.down])];
+    const renamed = generateMigration({
+      entities: [notes('headline')],
+      current: snapshotOf([notes('title')]),
+      name: 'rename title to headline',
+      rollingUnsafe: true,
+    });
+    return [
+      migration.up,
+      migration.down,
+      ...(later === undefined ? [] : [later.up, later.down]),
+      renamed.up,
+      renamed.down,
+    ];
   };
 
   test('nothing generateMigration emits is reported — a false positive on our own output', () => {
@@ -380,15 +418,17 @@ describe('unit · the generatable list is the generators own output', () => {
   });
 
   test('every form on the list is a statement the corpus actually contains', () => {
-    // The derivation. Without it the list is a hand-typed opinion and may quietly grow an entry
-    // that excuses hand-written SQL — the exact statements this check exists to report. Read
-    // through the same splitter and blanker the classifier uses, or the two would be agreeing
-    // about a text neither of them judges.
+    // Without it the list may quietly grow an entry that excuses hand-written SQL. Read through
+    // the same splitter and blanker the classifier uses.
     const statements = corpus()
       .flatMap((half) => statementsOf(half))
-      .map((statement) => stripSqlNoise(statement).trim().toLowerCase());
+      .map((each) => ({
+        text: stripSqlNoise(each).trim().toLowerCase(),
+        label: blockLabel(each),
+      }));
     const unhit = GENERATABLE_FORMS.filter(
-      (form) => !statements.some((statement) => form.pattern.test(statement)),
+      ({ pattern, label }) =>
+        !statements.some((each) => pattern.test(each.text) && each.label === label),
     ).map((form) => form.name);
     expect(unhit).toEqual([]);
   });

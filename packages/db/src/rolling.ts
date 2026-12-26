@@ -5,7 +5,7 @@
 
 import { REBUILDABLE_DROP_CLAUSES } from './destructive';
 import { markerLines } from './marker-line';
-import { noiseAt } from './sql-scan';
+import { isWord, itemsOf, nameOf, qualifiedNameAt, tokensOf } from './sql-tokens';
 import { statementExcerpt } from './statement-excerpt';
 import { statementsOf } from './statement-split';
 
@@ -72,51 +72,6 @@ export interface RollingUnsafeStatement {
   readonly statement: string;
 }
 
-/**
- * Words, quoted identifiers and punctuation, with comments, literals and dollar bodies gone. Why
- * not `stripSqlNoise`, which `destructive.ts` reads: it blanks a quoted identifier too, and this
- * rail has to say WHICH column. Exported with the readers below for `migration-lock-lint.ts`: two
- * lexical rails over one token stream, never two tokenizers.
- */
-export function tokensOf(statement: string): readonly string[] {
-  let text = '';
-  let index = 0;
-  while (index < statement.length) {
-    const noise = noiseAt(statement, index);
-    if (noise === null) {
-      text += statement[index];
-      index += 1;
-      continue;
-    }
-    if (noise.kind === 'identifier') text += statement.slice(index, noise.end);
-    else text += noise.kind.endsWith('comment') ? ' ' : " '' ";
-    index = noise.end;
-  }
-  return text.match(/"(?:[^"]|"")*"|[A-Za-z_][\w$]*|\S/g) ?? [];
-}
-
-export const isWord = (lexeme: string | undefined, word: string): boolean =>
-  lexeme !== undefined && !lexeme.startsWith('"') && lexeme.toLowerCase() === word;
-
-/** What Postgres folds a token to: a quoted one keeps its case, a bare one lowers. */
-export const nameOf = (token: string): string =>
-  token.startsWith('"') ? token.slice(1, -1).replaceAll('""', '"') : token.toLowerCase();
-
-/** `[schema.]name` from `at`, as the last part folded and where the tokens after it start. */
-export function qualifiedNameAt(
-  tokens: readonly string[],
-  start: number,
-): { name: string; next: number } | undefined {
-  let at = start;
-  let name = tokens[at];
-  at += 1;
-  while (tokens[at] === '.') {
-    name = tokens[at + 1];
-    at += 2;
-  }
-  return name === undefined ? undefined : { name: nameOf(name), next: at };
-}
-
 /** `alter table [if exists] [only] [schema.]t`, as the table and where its subcommands start. */
 export function alteredTable(
   tokens: readonly string[],
@@ -127,19 +82,6 @@ export function alteredTable(
   if (isWord(tokens[at], 'only')) at += 1;
   const named = qualifiedNameAt(tokens, at);
   return named === undefined ? undefined : { table: named.name, next: named.next };
-}
-
-/** Top-level commas only: `add constraint … (a, b)` is one subcommand. */
-export function subcommands(tokens: readonly string[]): readonly (readonly string[])[] {
-  const parts: string[][] = [[]];
-  let depth = 0;
-  for (const token of tokens) {
-    if (token === '(') depth += 1;
-    if (token === ')') depth -= 1;
-    if (token === ',' && depth === 0) parts.push([]);
-    else parts.at(-1)?.push(token);
-  }
-  return parts;
 }
 
 function judged(
@@ -178,7 +120,7 @@ export function rollingUnsafeStatements(
     const tokens = tokensOf(statement);
     const altered = alteredTable(tokens);
     if (altered === undefined) continue;
-    for (const part of subcommands(tokens.slice(altered.next))) {
+    for (const part of itemsOf(tokens.slice(altered.next))) {
       const verdict = judged(altered.table, part);
       if (verdict === undefined) continue;
       if (

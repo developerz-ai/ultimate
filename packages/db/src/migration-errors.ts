@@ -6,7 +6,7 @@
 // `invariant-errors.ts` was: every code below is still declared, titled and registered there, and
 // `DbError` is still the one class. One direction only — nothing here is imported back.
 
-import { renderFixShellArg, singleLine } from '@ultimat3/core';
+import { renderFixShellArg, singleLine, stringField } from '@ultimat3/core';
 import { DESTRUCTIVE_CAUSE, DESTRUCTIVE_MARKER, type DestructiveStatement } from './destructive';
 import { DbError, type DbErrorCode } from './errors';
 import { embeddedDev, embeddedResetFix } from './migrate-dev-fix';
@@ -391,9 +391,12 @@ export const migrationStatementRefused = (
 ): DbError | undefined => {
   if (!(error instanceof DbError) || !SCRIPT_REFUSED.has(error.code)) return undefined;
   const file = `packages/db/migrations/${renderFixShellArg(id, '<id>')}.sql`;
+  // What to do about it, where the server knows: the blocks `x db gen` writes say it there.
+  const hint = stringField(error.sourceError, 'hint');
+  const cause = `${String(error.cause)}${hint === undefined || hint === '' ? '' : ` — hint: ${singleLine(hint)}`}`;
   return new DbError({
     code: error.code as DbErrorCode,
-    cause: `migration "${singleLine(id)}": ${String(error.cause)}`,
+    cause: `migration "${singleLine(id)}": ${cause}`,
     fix: `edit ${file}:${line} — correct the statement the cause quotes; then: x db migrate`,
     meta: { ...error.meta, id, line },
     sourceError: error.sourceError,

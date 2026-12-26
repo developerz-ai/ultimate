@@ -238,6 +238,10 @@ export interface SchemaDescription {
   readonly views?: readonly ViewDescription[] | undefined;
   /** Never in a sidecar: what the migrations' text gave each table (`declaredSchema` reads it). */
   readonly tenantPolicies?: ReadonlyMap<string, WrittenTenantPolicy> | undefined;
+  /** Never in a sidecar: the partition function the migrations last wrote (`partition-written.ts`). */
+  readonly partitionSetup?: readonly string[] | undefined;
+  /** Never in a sidecar: the migrations hold this release's lockdown of the schema. */
+  readonly schemaLocked?: true | undefined;
 }
 
 export interface IntrospectOptions {

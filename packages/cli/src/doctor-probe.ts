@@ -119,7 +119,10 @@ export interface DoctorProbe {
   typescript(): Promise<readonly TypescriptLag[]>;
   /** With `database.rowSecurity` on, whether the serving role is exempt (`doctor-row-security.ts`). */
   rowSecurity?(): Promise<readonly Finding[]>;
-  /** With it off, the raw `sql` statements that name a tenant table (`doctor-row-security.ts`). */
+  /**
+   * With it off, the raw `sql` statements that name a tenant table; with it on, the schemas the
+   * serving role may create in. Both warn (`doctor-row-security.ts`).
+   */
   rowSecurityOff(): Promise<RowSecurityOffFact>;
   /** The app's own env names, declared and sealed (`doctor-env-reserved.ts`). */
   envNames(): Promise<AppEnvNamesFact>;
@@ -186,7 +189,9 @@ export function probeFor(
     rowSecurity: async () =>
       root === undefined ? [] : rowSecurityProbe(root, await databaseUrl(), env),
     rowSecurityOff: async () =>
-      root === undefined ? { declared: false, touches: [] } : rowSecurityOffProbe(root),
+      root === undefined
+        ? { declared: false, touches: [] }
+        : rowSecurityOffProbe(root, await databaseUrl(), env),
     envNames: async () => (root === undefined ? NO_APP_ENV_NAMES : appEnvNamesProbe(root, env)),
     pins: async () => (root === undefined ? { pins: [], installed: new Map() } : pinProbe(root)),
     unflooredSteps: async () => (root === undefined ? [] : unflooredStepsProbe(root)),

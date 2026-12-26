@@ -64,6 +64,8 @@ describe('referencesColumn', () => {
 
   test('a name that only appears inside a literal or a comment is not a reference', () => {
     expect(referencesColumn("kind = 'status'", 'status')).toBe(false);
+    // Two quotes in a quoted name are one quote of it.
+    expect(referencesColumn('select 1 from "a""b"', 'a"b')).toBe(true);
     expect(referencesColumn('id > 0 -- status', 'status')).toBe(false);
     expect(referencesColumn('id > 0 /* status */', 'status')).toBe(false);
     expect(referencesColumn('$tag$ status $tag$ = body', 'status')).toBe(false);

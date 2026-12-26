@@ -19,6 +19,7 @@
 // table scan per index for nothing.
 
 import { addCheck, dropCheck } from './check-ddl';
+import { namesColumn } from './column-names';
 import type { Plan } from './foreign-key-plan';
 import { asDeclared, createIndex, dropIndex } from './index-ddl';
 import type { CheckDescription, IndexDescription, TableDescription } from './introspect';
@@ -45,7 +46,10 @@ export function referencesColumn(expression: string, column: string): boolean {
     if (noise !== null) {
       if (
         noise.kind === 'identifier' &&
-        expression.slice(at + 1, noise.end - 1).toLowerCase() === wanted
+        expression
+          .slice(at + 1, noise.end - 1)
+          .replaceAll('""', '"')
+          .toLowerCase() === wanted
       ) {
         return true;
       }
@@ -69,15 +73,18 @@ export function referencesColumn(expression: string, column: string): boolean {
  * column — keyed by it, carrying it as INCLUDE payload, or reading it in its predicate or its
  * expression key (measured on PGlite: `posts_p on (title) where "legacy" is not null` goes with
  * `legacy`). A catalog-read expression key sits in `columns` in parentheses, so it is read too.
+ *
+ * Exact, where `referencesColumn` may answer yes too often: an index taken for one that goes with the
+ * column is dropped by nobody, and is missing in what a merge records. `lower(slug)` is no `lower`.
  */
 export function indexDependsOn(index: IndexDescription, column: string): boolean {
   return (
     index.columns.some((key) =>
-      key.startsWith('(') ? referencesColumn(key, column) : key === column,
+      key.startsWith('(') ? namesColumn(key, column) : key === column,
     ) ||
     (index.include ?? []).includes(column) ||
-    (index.where !== null && referencesColumn(index.where, column)) ||
-    (index.expression !== undefined && referencesColumn(index.expression, column))
+    (index.where !== null && namesColumn(index.where, column)) ||
+    (index.expression !== undefined && namesColumn(index.expression, column))
   );
 }
 

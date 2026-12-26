@@ -8,7 +8,9 @@ One engine per concern. A **migration** changes the shape of a table — schema,
 
 | Change | Write |
 |---|---|
-| Add, rename, retype, drop a column or table; add an index or constraint | a **migration** — `x db gen "<name>"` |
+| Add, retype, drop a column or table; add an index or constraint | a **migration** — `x db gen "<name>"` |
+| Rename a column | often nothing: `.column('<old name>')` renames it in the code alone. In the database too, for an app that was never deployed or whose one instance stops before the next starts: `x db gen "rename <old> to <new>" --rolling-unsafe`. [Renaming a column](#renaming-a-column) |
+| Rename an entity, or its table | no migration: `table: '<old name>'` on the entity keeps the table and its rows. [Renaming an entity or its table](#renaming-an-entity-or-its-table) |
 | Add an index to a big, hot table, or drop one from it | a **migration** too — `indexes: [{ on }]`: on an existing table the build is concurrent by default, and every drop is concurrent already. [Indexes built concurrently](#indexes-built-concurrently--expand--contract) |
 | Rewrite, normalize, re-derive or backfill values in rows that already exist | a **backfill** — `backfill({ … })` |
 | Add a nullable column, then populate every existing row before making it required | both: the migration adds the column, the backfill sweeps the rows, a second migration adds the `not null` once the sweep is done (expand → migrate → contract). Declaring it required at once writes both halves in one `x db gen` — [Foreign keys and CHECKs on a live table](#foreign-keys-and-checks-on-a-live-table) |
@@ -201,11 +203,11 @@ export const events = entity('events', {
 | Question | Answer |
 |---|---|
 | Refused at declaration | `X_ENTITY_PARTITION_INVALID`: the key or a unique index/invariant lacks the column; the column is no `timestamp()`/`date()`; an interval outside `day` · `week` · `month` · `year`; a row `retain` beside it; a view |
-| What `x db gen` writes | `create table … partition by range ("at")`, the function `ultimate_partitions`, and a call creating the current partition plus `ahead` more AT APPLY TIME |
+| What `x db gen` writes | `create table … partition by range ("at")`, the function `ultimate_partitions` and the block that grants it, and a call creating the current partition plus `ahead` more AT APPLY TIME. The function alone, again, when a release changed it or `ahead`, `retain` or the set of partitioned entities did |
 | Names | `<table>_pYYYYMMDD` (the lower bound, UTC); `week` is ISO, Monday first |
-| Creating ahead, dropping old | `partitions()` from `@ultimat3/jobs`, daily ([Jobs](Jobs-And-Workflows#partition-maintenance--partitions)), runs `@ultimat3/db`'s `maintainPartitions`: creation under a 5 s `lock_timeout` (`X_DB_LOCK_TIMEOUT`, retried), then `retain.after` retires whole partitions whose upper bound it passed by `detach … concurrently`, then `drop` — never an ACCESS EXCLUSIVE queue on the parent. Idempotent; only `_pYYYYMMDD` children are touched |
+| Creating ahead, dropping old | `partitions()` from `@ultimat3/jobs`, daily ([Jobs](Jobs-And-Workflows#partition-maintenance--partitions)), runs `@ultimat3/db`'s `maintainPartitions`: creation under a 5 s `lock_timeout` (`X_DB_LOCK_TIMEOUT`, retried), then `retain.after` retires whole partitions whose upper bound it passed by `detach … concurrently`, then `drop`: run by the table's owner, that puts no ACCESS EXCLUSIVE queue on the parent. Idempotent; only `_pYYYYMMDD` children are retired. Row security is every child's, whatever its name: on a table under a policy each one is closed to a statement that names it. Under `database.rowSecurity` the worker owns nothing: the function creates and drops for it, by the server's clock, on a table the worker's role may insert into. It drops one partition per transaction, under a short ACCESS EXCLUSIVE lock on the table. A partition another role owns, which the function may not alter, fails the run once the due ones are made: `X_DB_ROW_SECURITY_DRIFT`, whose `fix:` is the `alter table … owner to` |
 | A row past every partition | refused by Postgres (`23514`). No default partition, by decision: one forbids `detach … concurrently`, and creating the month it caught moves rows under ACCESS EXCLUSIVE. Size `ahead × interval` to at least the scheduler outage you tolerate |
-| Moving older rows in | enqueue `partitions()` once with `{ from: '<the oldest row’s ISO instant>' }` — it creates every partition back to it and retires nothing — then `backfill()` |
+| Moving older rows in | enqueue `partitions()` once with `{ from: '<the oldest row’s ISO instant>' }` — it creates every partition back to it and retires nothing — then `backfill()`. Under `database.rowSecurity` the function refuses `from` to the worker's role, and the job's error is the call to make as the migrator |
 | Adopting on an existing plain table | refused at migrate time, `X_MIGRATION_PARTITION_CHANGE` (Postgres cannot partition in place: a new entity plus a `backfill()`); changing the interval or removing `partitionBy` is refused by `x db gen`, same code. A table the hand recipe already partitioned adopts cleanly |
 
 The hand recipe: declare it as an entity, `x db gen`, then hand-edit the generated `create table`'s
@@ -320,6 +322,53 @@ A NOT NULL contract is the same story. On an empty table — a fresh or `x db re
 
 **Before 2026-11-17** `x db gen` left a comment, `-- backfill "c", then: alter table … set not null;`, and recorded the column NOT NULL in that file's snapshot. Every database that ran it — a fresh one included — failed `x db migrate` with `X_DB_DRIFT` (`changed-column`), and a second `x db gen` wrote nothing. An app holding such a file, with the comment never carried out: declare the column `.nullable()`, `x db gen "relax c"` (a `drop not null`, a no-op on a database already repaired, and a snapshot that tells the truth), then declare it required again and `x db gen "contract c"`.
 
+## Renaming a column
+
+`As of 2026-12`. An entity says what a table has, not what it had: `title` gone and `headline` new is one column renamed, or one dropped and one added. `x db gen` never picks. When a column left and one of the same type arrived it refuses, with every flag, and prints both ways to keep the values:
+
+| Your deploys | Write | What happens |
+|---|---|---|
+| any, a rolling one included | `headline: text().column('title')`, then `x db gen` | the code says `headline`, the table keeps `title`. No migration, no data moves, and the pods of both releases read the column they know |
+| never deployed, or one instance that stops before the next starts | `x db gen "rename title to headline" --rolling-unsafe` | one `alter table … rename column`, marked `-- rolling-unsafe: true`. Not destructive: no `--allow-destructive` |
+
+**The migration's name is the answer**, in exactly this form: `rename <old> to <new>`, physical names, more than one separated by commas (`rename title to headline, body to content`), and it holds for every table where the old column left and the new one arrived. Where two tables lose a column of one name, say whose: `rename posts.title to headline`. `drop <old>` answers the other way and gets the drop's own refusals, below. A rename of a name that no leaving column has is refused as long as some column leaves that the name says nothing about: it would be dropped. Any other name answers nothing and is asked.
+
+| The rename | |
+|---|---|
+| keeps | every value, NOT NULL, the default, the generated columns, CHECKs, indexes, foreign keys and views that read it, the tenant policy, the partition key: Postgres moves them with the column |
+| also renames | the indexes and constraints named after the column, in place: none is built or scanned again |
+| writes again | a lifecycle trigger and the tenant policy, whose text names the column, and the views that read the table: a materialized one is filled again and its indexes are built again |
+| `down` | the old name, with every value, written since or not |
+| refuses | another type (`X_MIGRATION_IRREVERSIBLE`: rename first, retype in the next migration), and a column listed under `retired` |
+
+A `history: true` table keeps the images it has under the old key.
+
+**The database's name on a rolling deploy.** `.column('title')` is the whole answer, and it may stay for good. `x db gen` does not write the other route, a second column kept in step with the first over two releases: a copy alone misses what the old pods write while they roll. To rename the column later, take `.column('title')` out for a release that stops before it starts.
+
+### Renaming an entity or its table
+
+**`table: '<old name>'` on the entity, then `x db gen`**: the code says the new name, the table keeps the old one and every row. No migration is written, only the schema hash of the newest one. `As of 2026-12`.
+
+```ts
+import { entity, text, uuid } from '@ultimat3/entity';
+
+// It was entity('posts', …).
+export const articles = entity('articles', {
+  table: 'posts',
+  columns: { id: uuid().primaryKey(), title: text({ max: 80 }) },
+});
+```
+
+To `x db gen` a new entity name, or another `table:`, is one table gone and one new:
+
+| You run | It answers |
+|---|---|
+| `x db gen "<name>"` | `X_MIGRATION_IRREVERSIBLE`. When the new table has every column of the old one, retired ones apart, the `fix:` opens with `table: '<old name>'` |
+| the same with a column taken out in the same step | the same code, and only `--allow-destructive` in its `fix:`. Set `table:` first, then take the column out |
+| with `--allow-destructive` | the old table is dropped with its rows, and nothing is asked. Only a migration named `rename posts to articles` is refused all the same: no name moves a table, and a rename is no consent to a drop |
+
+`x db gen` writes no `alter table … rename to`. What follows the entity's name and not the table's: [Adopting an existing database](Entities-And-Migrations#adopting-an-existing-database).
+
 ## A column drop takes two releases
 
 `As of 2026-11-02`. Old and new pods serve one schema during a roll, and the old release names every column it declares in every read and insert, so a drop in the release that stops declaring it answers `X_DB_SCHEMA_STALE` from every old pod.
@@ -331,7 +380,7 @@ A NOT NULL contract is the same story. On an empty table — a fresh or `x db re
 
 | Refusal | When |
 |---|---|
-| `X_MIGRATION_ROLLING_UNSAFE` | a column leaves the entity without having been retired, with or without `--allow-destructive`. Also a retired name no migration records or `columns` still declares, a NOT NULL column with no default or a key column (the new release's inserts would fail, so relax it first), a committed `drop`/`rename` when the `drift` rail is on, and a retire and its drop both pending on a live production database |
+| `X_MIGRATION_ROLLING_UNSAFE` | a column leaves the entity without having been retired, with or without `--allow-destructive`. Also a retired name no migration records or `columns` still declares, a NOT NULL column with no default or a key column (the new release's inserts would fail, so relax it first: the first refusal says so), a committed `drop`/`rename` when the `drift` rail is on, and a retire and its drop both pending on a live production database |
 | `X_MIGRATION_IRREVERSIBLE` | the retired column is removed without `--allow-destructive`. Retiring is not consent to losing the rows |
 
 **A plain column made `generated` is a drop**, `As of 2026-11-19`: Postgres has no `set expression` for it, so the migration drops the column and adds it back computed, and the stored values are gone. `x db gen` asks the same two consents: `X_MIGRATION_ROLLING_UNSAFE` unless the column was retired first (or `--rolling-unsafe`), then `X_MIGRATION_IRREVERSIBLE` unless `--allow-destructive`. Before, it wrote the migration unasked.
@@ -377,7 +426,7 @@ Two separate questions, two codes, asked at two different times:
 
 `X_MIGRATION_CONFLICT` is the ledger's own refusal (checksum or app-version mismatch, above) — a third, unrelated code, not a spelling of either of these two.
 
-The marker is SQL the migration's checksum covers, so it must be added **before** the migration is applied: marking an already-applied file is an edit, and reaches `X_MIGRATION_CONFLICT` on the next apply, correctly. Full wording for all four codes: [Error codes](Error-Codes).
+The marker is SQL the migration's checksum covers, so it must be added **before** the migration is applied: marking an already-applied file is an edit, and reaches `X_MIGRATION_CONFLICT` on the next apply, correctly. `-- ungeneratable: <n>`, which counts the statements you wrote by hand (`X_MIGRATION_UNGENERATABLE`), is the one marker an applied file can still take: right under `-- down`, which the checksum does not cover (`As of 2026-12`), where SQL that reverses the migration follows it. Over comments alone it counts for nothing. Full wording for all four codes: [Error codes](Error-Codes).
 
 ## Backfills: `backfill()` is a factory over `job()`, not a ninth primitive
 
@@ -610,7 +659,8 @@ Scaffolds a working pair, never a stub: `x g backfill <name> --feature <slice>` 
 | Code | Cause | Fix |
 |---|---|---|
 | `X_MIGRATION_CONFLICT` | the ledger disagrees with this build — a foreign app-version row that is not a rollback (rows all newer than the build are accepted), or an applied migration whose checksum moved | deploy the version `cause` names, or `x db gen "fix <migration>"` — never edit an applied migration |
-| `X_MIGRATION_IRREVERSIBLE` | a generated plan drops a column or table and its `down` cannot restore the rows | `x db gen "<name>" --allow-destructive`, or put the column back in `columns` and keep it |
+| `X_MIGRATION_IRREVERSIBLE` | a generated plan drops a column or table and its `down` cannot restore the rows | renamed: `table: '<old name>'` on the entity, or the line it prints for a column. Dropped: `x db gen "<name>" --allow-destructive`, or put the column back in `columns` and keep it |
+| `X_MIGRATION_ROLLING_UNSAFE` | a column dropped or renamed while the pods of the previous release still name it, or one that left while another of its type arrived | the line it prints: `.column('<old>')`, `x db gen "rename <old> to <new>" --rolling-unsafe`, or for a drop `retired` and two releases. [Renaming a column](#renaming-a-column) |
 | `X_MIGRATION_DESTRUCTIVE` | a committed migration's `up` destroys data with no `-- destructive: true` line | add the marker, or regenerate with `--allow-destructive` — before the migration is applied |
 | `X_MIGRATION_FORKED` | two branches generated from one parent and were merged, so the newest sidecar is wrong or two migrations create one object | `x db gen --merge-fork`, which changes no SQL and deletes nothing. A collision: `x db status --json` on every database first, and never delete a migration any of them applied |
 | `X_MIGRATION_SNAPSHOT_MISSING` | the newest migration on disk carries no `.snapshot.json` sidecar to diff against | `git checkout -- packages/db/migrations/<id>.snapshot.json` — or, when it was never written, `rm packages/db/migrations/<id>.* && x db gen "<name>"`, the delete first |

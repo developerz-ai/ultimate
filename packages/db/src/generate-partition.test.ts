@@ -7,6 +7,7 @@ import { isUltimateError } from '@ultimat3/core';
 import { generateMigration } from './generate';
 import { PARTITION_FUNCTION, partitionMaintenance } from './generate-partition';
 import { partitionedEvents } from './generate-partition-fixture';
+import { partitionSetupIn } from './partition-written';
 
 const NOW = new Date('2026-11-09T00:00:00.000Z');
 const gen = (partitioned: boolean, current?: ReturnType<typeof generateMigration>) =>
@@ -14,7 +15,10 @@ const gen = (partitioned: boolean, current?: ReturnType<typeof generateMigration
     entities: [partitionedEvents('events', partitioned ? undefined : null)],
     name: 'events',
     now: NOW,
-    ...(current === undefined ? {} : { current: current.snapshot }),
+    // As `declaredSchema` hands it over: the function's text is the migrations', and no snapshot's.
+    ...(current === undefined
+      ? {}
+      : { current: { ...current.snapshot, partitionSetup: partitionSetupIn([current]) } }),
   });
 
 describe('generateMigration · entity({ partitionBy })', () => {
@@ -23,12 +27,30 @@ describe('generateMigration · entity({ partitionBy })', () => {
     expect(up).toContain('\n) partition by range ("at");');
     const fn = up.indexOf(`create or replace function "${PARTITION_FUNCTION}"`);
     const call = up.indexOf(
-      `select "${PARTITION_FUNCTION}"('events', 'timestamptz', 'month', 2, null);`,
+      `select "${PARTITION_FUNCTION}"('events', 'timestamptz', 'month', 2, null::bigint, now(), null::timestamptz);`,
     );
     const index = up.indexOf('create index');
     expect(index).toBeGreaterThanOrEqual(0);
     expect(fn).toBeGreaterThan(index);
     expect(call).toBeGreaterThan(fn);
+  });
+
+  test('the function is locked down before its first call, and lists every partitioned table', () => {
+    const setup = partitionSetupIn([gen(true)]);
+    const both = generateMigration({
+      entities: [partitionedEvents('events'), partitionedEvents('logs')],
+      current: { ...gen(true).snapshot, partitionSetup: setup },
+      name: 'logs',
+      now: NOW,
+    });
+    const at = (text: string): number => both.up.indexOf(text);
+    expect(at('do $partitions$')).toBeGreaterThan(at('create or replace function'));
+    expect(at(`select "${PARTITION_FUNCTION}"('logs'`)).toBeGreaterThan(at('do $partitions$'));
+    expect(both.up).toContain('{"events":{"kind":"timestamptz","unit":"month","ahead":2');
+    expect(both.up).toContain('"logs":{"kind":"timestamptz","unit":"month","ahead":2');
+    // The one that has its partitions gets no call, and rolling back leaves its own list.
+    expect(both.up).not.toContain(`select "${PARTITION_FUNCTION}"('events'`);
+    expect(both.down).toContain(setup?.[0] ?? 'no setup');
   });
 
   test('the migration is not destructive: the retention drop lives in a function body', () => {

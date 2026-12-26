@@ -464,8 +464,15 @@
  * the steps an attempt still has running when its row goes back (`steps-in-flight.ts`, `execute-leave.ts`,
  * `watched-wait.ts`), the order a replay answers them in (`steps-order.ts`) and what became of a step, said
  * once (`steps-trace.ts`). `cli/src/runtime-queue-release.ts`: split off its file.
+ * raised 1103 → 1114, measured 1114 (2026-12-26, sweep round 4, new files named against main): eleven, all db:
+ * partitions a role that owns nothing may ask for (`partition-function.ts`, `partition-written.ts`) and why it
+ * was refused (`partition-refused.ts`: loaded lazily, it cost every island's chunk 750 B), a renamed column
+ * kept (`column-rename.ts`, `rename-answer.ts`, `column-names.ts`), an index name that moves to another table
+ * (`index-name-moved.ts`), what was granted on a rebuilt view (`view-grants.ts`), a schema closed before
+ * the migration that needs it so (`schema-closed.ts`), who may call the partitions function
+ * (`partition-rights.ts`), and SQL read by one tokenizer (`sql-tokens.ts`).
  */
-export const MIGRATE_CEILING = 1103;
+export const MIGRATE_CEILING = 1114;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

@@ -142,7 +142,7 @@ describe('the migration advisory lock', () => {
     // other connection is not under the lock, and the unlock would answer `false` on a session
     // that never took it. On `ROLE=migrate` (`max: 1`) there is no other connection to run on.
     expect(pool.events.filter((event) => event.startsWith('pool:'))).toEqual([]);
-    expect(pool.events).toContain('pin:BEGIN');
+    expect(pool.events).toContain('pin:BEGIN ISOLATION LEVEL READ COMMITTED');
     expect(pool.events).toContain('pin:COMMIT');
     expect(pool.events.some((event) => event.includes('create table "posts"'))).toBe(true);
     expect(pool.events.filter((event) => event === 'reserve')).toHaveLength(1);
@@ -177,7 +177,9 @@ describe('the migration advisory lock', () => {
     // lock scope that was never opened.
     expect(pool.events[0]).toStartWith('pool:');
     expect(pool.events.filter((event) => event === 'reserve')).toHaveLength(1);
-    expect(pool.events.indexOf('reserve')).toBe(pool.events.indexOf('pin:BEGIN') - 1);
+    expect(pool.events.indexOf('reserve')).toBe(
+      pool.events.indexOf('pin:BEGIN ISOLATION LEVEL READ COMMITTED') - 1,
+    );
     expect(client.texts.some((text) => text.includes('create table "posts"'))).toBe(true);
   });
 
