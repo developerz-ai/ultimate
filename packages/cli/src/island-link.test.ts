@@ -129,6 +129,16 @@ describe('the preload table', () => {
     expect(filesNamedIn(code, files).get('./chunk-b.js')).toBe('preload');
   });
 
+  test('a method of the same name, and an inner scope that uses the name again, are the app’s', () => {
+    const own = '(import.meta.url,["a","b"],[["./own.js"],["./label.js"]],0)';
+    const code = `import{k as q}from"./chunk-h.js";q${rows}recorder.q${own};recorder?.q${own};((q)=>q${own})(note);`;
+    const named = filesNamedIn(code, codeOf);
+    expect([named.has('./chunk-b.js'), named.has('./label.js')]).toEqual([true, false]);
+    // The chunk that holds the helper has no table of its own to come first.
+    const holder = `${HELPER}recorder.o${own};recorder?.o${own};class R{#o=note;say(){this.#o${own}}}`;
+    expect(filesNamedIn(holder, codeOf).has('./label.js')).toBe(false);
+  });
+
   test('a call of the app’s own that only looks like one builds, and is left as it is', () => {
     const own = 'record(import.meta.url,["id"],[[getValue()]],0);';
     const code = `import{k}from"./chunk-h.js";${own}k(import.meta.url,["id"],[[getValue()]],0);`;

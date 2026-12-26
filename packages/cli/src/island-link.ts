@@ -97,21 +97,19 @@ function tableHelperIn(code: string, codeOf: CodeOf): string | undefined {
  * `import()` the browser is told to fetch that file's row, and all it needs, at once.
  */
 const TABLE =
-  /(?<![\w$])([\w$]+)\(import\.meta\.url,\[[^\]]*\],(\[(?:\["[^"\\]*"(?:,\d+)*\],?)+\]),(\d+)\)/g;
+  /(?<![\w$.#])([\w$]+)\(import\.meta\.url,\[[^\]]*\],(\[(?:\["[^"\\]*"(?:,\d+)*\],?)+\]),(\d+)\)/g;
 
 /**
- * Every file of the preload table in `code`, but for the island's own row: nobody asks for that. A
- * call of anything but Bun's helper is the app's, whatever its arguments look like.
+ * Every file of the preload table in `code`, but for the island's own row: nobody asks for that. Bun
+ * writes its one call right behind the imports, so it is the helper's first. Any other is the app's,
+ * whatever its arguments look like: a method, another function, an inner scope using the name again.
  */
 function preloaded(code: string, codeOf: CodeOf): readonly string[] {
   const calls = [...code.matchAll(TABLE)];
   const helper = calls.length === 0 ? undefined : tableHelperIn(code, codeOf);
-  return calls.flatMap(([, called, rows = '', own]) =>
-    called === helper
-      ? [...rows.matchAll(/\["([^"]*)"/g)].flatMap(([, file = ''], at) =>
-          at === Number(own) ? [] : [file],
-        )
-      : [],
+  const [, , rows = '', own] = calls.find(([, called]) => called === helper) ?? [];
+  return [...rows.matchAll(/\["([^"]*)"/g)].flatMap(([, file = ''], at) =>
+    at === Number(own) ? [] : [file],
   );
 }
 
