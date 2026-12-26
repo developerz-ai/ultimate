@@ -82,6 +82,7 @@ export async function promptsGet(
         subject: { prompt: name },
       },
     );
-    return errorResponse(id, INTERNAL_ERROR, `prompt "${name}" could not be read`);
+    const told = errorResponse(id, INTERNAL_ERROR, `prompt "${name}" could not be read`);
+    return told;
   }
 }
