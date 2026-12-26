@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { withHeavy } from './heavy';
+import { HEAVY_HOLD_ENV } from './heavy-env';
 import { isProcessRunning } from './heavy-holders';
 import { SHORT_LINE_MB } from './heavy-short';
 import { runShort } from './heavy-short-run';
@@ -16,6 +17,7 @@ import { runShort } from './heavy-short-run';
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';
 const RUN = join(import.meta.dir, 'heavy-short-run.ts');
+const WATCH = join(import.meta.dir, 'heavy-short-watch.ts');
 const HEAVY = join(import.meta.dir, 'heavy.ts');
 
 const dirs: string[] = [];
@@ -163,6 +165,29 @@ describe.skipIf(NO_FLOCK)('a short run', () => {
 });
 
 describe.skipIf(NO_FLOCK)('a short run whose wrapper is killed', () => {
+  // Between the command's start and the word to the watcher: a loaded machine stops it there for long.
+  test('before it could say which group its command leads: all of that group is ended', async () => {
+    const { dir } = ledger();
+    const hold = join(dir, 'holds', `1-${crypto.randomUUID()}`);
+    const command = Bun.spawn(['sh', '-c', 'echo $$; env -i sleep 60 & echo $! .; wait'], {
+      env: { ...Bun.env, [HEAVY_HOLD_ENV]: hold },
+      detached: true,
+      stdio: ['ignore', 'pipe', 'inherit'],
+      timeout: 25_000,
+    });
+    let printed = '';
+    for await (const chunk of command.stdout) {
+      printed += new TextDecoder().decode(chunk);
+      if (printed.includes('.')) break;
+    }
+    const run = printed.match(/\d+/g)?.map(Number) ?? [];
+    pids.push(...run);
+    expect(run).toHaveLength(2);
+    // Nothing on its pipe, and the pipe closed.
+    Bun.spawn([process.execPath, WATCH, hold], { stdio: ['ignore', 'ignore', 'inherit'] });
+    await gone(run);
+  }, 30_000);
+
   // SIGKILL runs no handler, and to the whole group it is what a harness does to a command it gives up.
   test.each(['the wrapper', 'its whole process group'])(
     'SIGKILL to %s: no command, no place',

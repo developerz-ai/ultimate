@@ -26,10 +26,14 @@ export async function holdersOf(hold: string): Promise<readonly number[]> {
   return processes.filter((one) => one.environ.includes(marker)).map((one) => one.pid);
 }
 
-/** Ends them with SIGKILL, and answers how many it found. */
+/**
+ * Ends them with SIGKILL, and answers how many it found. One that leads a group is ended with all of
+ * it: a child without the environment is found by nothing else once its leader is gone.
+ */
 export async function endHolders(hold: string): Promise<number> {
   const inside = await holdersOf(hold);
   for (const pid of inside) {
+    signalGroup(pid, 'SIGKILL');
     try {
       process.kill(pid, 'SIGKILL');
     } catch {
