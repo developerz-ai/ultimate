@@ -74,8 +74,14 @@ export async function mount(el: { textContent: string }, props: { third?: boolea
 }
 `,
   );
-  await write('apps/web/app/deep/ring.ts', `export const ring = (name: string) => ':' + name;\n`);
-  await write('apps/web/app/deep/core.ts', `export const core = (name: string) => '-' + name;\n`);
+  await write(
+    'apps/web/app/deep/ring.ts',
+    `export const ring = (name: string) => '<ring>' + name;\n`,
+  );
+  await write(
+    'apps/web/app/deep/core.ts',
+    `export const core = (name: string) => '<core>' + name;\n`,
+  );
   await write(
     'apps/web/app/deep/outer.ts',
     `import { ring } from './ring';
@@ -190,7 +196,7 @@ describe('the addresses a browser is given for what an island defers', () => {
       };
       const el = { textContent: '' };
       await mount(el, {});
-      expect(el.textContent).toBe('function:outer:inner-function');
+      expect(el.textContent).toBe('function<ring>outer<ring>inner<core>function');
     } finally {
       if (before === undefined) Reflect.deleteProperty(globalThis, 'document');
       else Object.defineProperty(globalThis, 'document', before);
@@ -209,9 +215,12 @@ describe('the addresses a browser is given for what an island defers', () => {
       clearIslandChunkCache();
       const built = await buildIslands(ROOT, { reuse: false, ...options });
       const hrefs = await asked(built);
-      // `ring` with the outer part, `core` with the inner one: the parts themselves are imported.
-      expect(hrefs.length).toBeGreaterThanOrEqual(2);
       expect(hrefs.filter((href) => built.assetAt(href) === undefined)).toEqual([]);
+      // `ring` with the outer part, `core` with the inner one: the parts themselves are imported.
+      for (const part of ['<ring>', '<core>']) {
+        const holding = hrefs.filter((href) => built.assetAt(href)?.code.includes(part));
+        expect(holding).toHaveLength(1);
+      }
     });
   }
 

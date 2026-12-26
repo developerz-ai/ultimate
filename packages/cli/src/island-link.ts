@@ -53,29 +53,72 @@ const LOADS = new Map<string, Named>([
   ['dynamic-import', 'import()'],
 ]);
 
+/** The code of the output a specifier names, in the build it is read with. */
+export type CodeOf = (spec: string) => string | undefined;
+
+/**
+ * Bun's own `__chunks`, by its body, since a minified build keeps no name: it files the rows of a
+ * preload table under their ids. `h=(base,ids,rows,own)=>{for(var g={},i=0;i<ids.length;i++)g[ids[i]]=rows[i];`
+ */
+const TABLE_HELPER =
+  /([\w$]+)\s*=\s*\([\w$]+,\s*([\w$]+),\s*([\w$]+),\s*[\w$]+\)\s*=>\s*\{\s*for\s*\(var ([\w$]+)\s*=\s*\{\},\s*([\w$]+)\s*=\s*0;\s*\5\s*<\s*\2\.length;\s*\5\+\+\)\s*\4\[\2\[\5\]\]\s*=\s*\3\[\5\]/;
+const IMPORTED = /import\s*\{([^}]*)\}\s*from\s*"(\.[^"]+)"/g;
+const EXPORTED = /export\s*\{([^}]*)\}/g;
+
+/** `{a as b,c}` as `[a, b]` and `[c, c]`. */
+const bindings = (list: string): readonly (readonly [string, string])[] =>
+  list.split(',').map((one) => {
+    const [name = '', as = name] = one.trim().split(/\s+as\s+/);
+    return [name, as];
+  });
+
+/** What `code` calls Bun's helper: its own name for it, or the one it imports it under. */
+function tableHelperIn(code: string, codeOf: CodeOf): string | undefined {
+  const here = TABLE_HELPER.exec(code)?.[1];
+  if (here !== undefined) return here;
+  for (const [, names = '', spec = ''] of code.matchAll(IMPORTED)) {
+    const from = codeOf(spec) ?? '';
+    const helper = TABLE_HELPER.exec(from)?.[1];
+    if (helper === undefined) continue;
+    const exported = [...from.matchAll(EXPORTED)].flatMap(([, list = '']) => bindings(list));
+    const outside = exported.find(([local]) => local === helper)?.[1];
+    const local = bindings(names).find(([name]) => name === outside)?.[1];
+    if (local !== undefined) return local;
+  }
+  return undefined;
+}
+
 /**
  * The preload table Bun writes into an island that has an `import()` anywhere behind it, as the
- * arguments of one call: `(import.meta.url,["id",…],[["./x.js",2],["./chunk-ab.js"]],0)`. A row is a
- * file and the rows it needs, the last argument is the island's own row. Before an `import()` the
- * browser is told to fetch that file's row, and all it needs, at once.
+ * arguments of one call of that helper: `(import.meta.url,["id",…],[["./x.js",2],["./chunk-ab.js"]],0)`.
+ * A row is a file and the rows it needs, the last argument is the island's own row. Before an
+ * `import()` the browser is told to fetch that file's row, and all it needs, at once.
  */
-const PRELOAD_TABLE = /\(import\.meta\.url,\[[^\]]*\],(\[\[.*?\]\]),(\d+)\)/g;
+const TABLE = /([\w$]+)\(import\.meta\.url,\[[^\]]*\],(\[(?:\["[^"\\]*"(?:,\d+)*\],?)+\]),(\d+)\)/g;
 
-/** Every file of the preload tables in `code`, but for the island's own row: nobody asks for that. */
-const preloaded = (code: string): readonly string[] =>
-  [...code.matchAll(PRELOAD_TABLE)].flatMap(([, rows = '[]', own]) =>
-    (JSON.parse(rows) as readonly (readonly [string])[]).flatMap(([file], at) =>
-      at === Number(own) ? [] : [file],
-    ),
+/**
+ * Every file of the preload table in `code`, but for the island's own row: nobody asks for that. A
+ * call of anything but Bun's helper is the app's, whatever its arguments look like.
+ */
+function preloaded(code: string, codeOf: CodeOf): readonly string[] {
+  const calls = [...code.matchAll(TABLE)];
+  const helper = calls.length === 0 ? undefined : tableHelperIn(code, codeOf);
+  return calls.flatMap(([, called, rows = '', own]) =>
+    called === helper
+      ? [...rows.matchAll(/\["([^"]*)"/g)].flatMap(([, file = ''], at) =>
+          at === Number(own) ? [] : [file],
+        )
+      : [],
   );
+}
 
 /**
  * Every relative file `code` names, exactly as it is written there. The one reader of them: what
  * `linkOutputs` renames and what `refuseUnserved` looks for afterwards are the same names, so a file
  * is never renamed in one place and left under its old name in another.
  */
-export function filesNamedIn(code: string): ReadonlyMap<string, Named> {
-  const named = new Map<string, Named>(preloaded(code).map((file) => [file, 'preload']));
+export function filesNamedIn(code: string, codeOf: CodeOf): ReadonlyMap<string, Named> {
+  const named = new Map<string, Named>(preloaded(code, codeOf).map((file) => [file, 'preload']));
   for (const { kind, path } of new Bun.Transpiler({ loader: 'js' }).scan(code).imports) {
     const how = LOADS.get(kind);
     if (how === undefined || !path.startsWith('.') || named.get(path) === 'load') continue;
@@ -93,6 +136,7 @@ export function linkOutputs(outputs: readonly BuiltOutput[]): readonly LinkedFil
   const byName = new Map(outputs.map((one) => [posix.basename(one.path), one]));
   const linked = new Map<string, LinkedFile>();
   const visiting = new Set<string>();
+  const codeOf: CodeOf = (spec) => byName.get(posix.basename(spec))?.code;
 
   const link = (output: BuiltOutput): LinkedFile => {
     const known = linked.get(output.path);
@@ -102,7 +146,7 @@ export function linkOutputs(outputs: readonly BuiltOutput[]): readonly LinkedFil
     let code = output.code;
     const imports: string[] = [];
     const atLoad = new Set<string>();
-    for (const [spec, how] of filesNamedIn(output.code)) {
+    for (const [spec, how] of filesNamedIn(output.code, codeOf)) {
       const dep = byName.get(posix.basename(spec));
       if (dep === undefined) continue;
       const name = sharedChunkName(link(dep).identity);

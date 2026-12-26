@@ -2,10 +2,15 @@
 // first, and the import cycle that has no byte-derived name. `island-chunk-names.test.ts` asks the
 // same of real `Bun.build` output.
 
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
+// why: Bun ships no recursive delete; `rm(…, { force: true })` removes a root that may not exist.
+import { rm } from 'node:fs/promises';
+// why: Bun ships no path API; `basename` of an output's path, `join` of a folder and a file.
+import { basename, join } from 'node:path';
 import { contentHash } from '@ultimat3/render/server';
 import type { BuiltOutput } from './island-link';
-import { linkOutputs, sharedChunkName } from './island-link';
+import { filesNamedIn, linkOutputs, sharedChunkName } from './island-link';
+import { processRoot } from './process-root-fixture';
 
 /** Issue #1075, in shape: one shared chunk, its two export names swapped between builds. */
 const buildOf = (chunk: string): readonly BuiltOutput[] => [
@@ -50,5 +55,70 @@ describe('linkOutputs', () => {
       { path: 'chunk-b.js', code: 'import"./chunk-a.js";export const b=1;' },
     ];
     expect(() => linkOutputs(cyclic)).toThrow(/X_BUILD_FAILED.*chunk import cycle/);
+  });
+});
+
+describe('the preload table', () => {
+  const ROOT = processRoot(join(import.meta.dir, '..', '.island-fixture', 'link-table'));
+  afterAll(() => rm(ROOT, { recursive: true, force: true }));
+
+  // Real builds: a Bun that writes its table or its helper another way is red here.
+  for (const minify of [true, false]) {
+    test(`Bun's own is read through the helper it imports, minified: ${String(minify)}`, async () => {
+      const sources = {
+        'far.ts': `export const far = (name: string) => 'far:' + name;\n`,
+        'one.ts': `import { far } from './far';\nexport const one = () => far('one');\n`,
+        'two.ts': `import { far } from './far';\nexport const two = () => far('two');\n`,
+        'entry.ts': `export const mount = (n: number) => (n === 1 ? import('./one') : import('./two'));\n`,
+      };
+      for (const [name, source] of Object.entries(sources)) {
+        await Bun.write(join(ROOT, name), source);
+      }
+      const { outputs } = await Bun.build({
+        entrypoints: [join(ROOT, 'entry.ts')],
+        splitting: true,
+        minify,
+        target: 'browser',
+      });
+      const code = new Map<string, string>();
+      for (const one of outputs) code.set(basename(one.path), await one.text());
+      const codeOf = (spec: string) => code.get(basename(spec));
+      const named = filesNamedIn(code.get('entry.js') ?? '', codeOf);
+      const holding = (words: string) =>
+        [...named].filter(([file]) => codeOf(file)?.includes(words)).map(([, how]) => how);
+      // `far` is what both parts need, and the table is the one place the entry names it.
+      expect(holding('far:')).toEqual(['preload']);
+      expect(named.has('./entry.js')).toBe(false);
+    });
+  }
+
+  const HELPER =
+    'var j,o=(d,e,p,x)=>{for(var c={},a=0;a<e.length;a++)c[e[a]]=p[a];(j||=[]).push([d,c,e])};export{o as k};';
+  const codeOf = (spec: string) => (spec === './chunk-h.js' ? HELPER : undefined);
+  const rows = '(import.meta.url,["a","b"],[["./own.js",1],["./chunk-b.js"]],0);';
+
+  test('a call of the helper under any name is one; the same call of anything else is the app’s', () => {
+    const helped = `import{k as q}from"./chunk-h.js";q${rows}`;
+    expect([...filesNamedIn(helped, codeOf)]).toEqual([
+      ['./chunk-b.js', 'preload'],
+      ['./chunk-h.js', 'load'],
+    ]);
+    for (const code of [
+      `import{k as q,r}from"./chunk-h.js";r${rows}`,
+      `import{q}from"./record.js";q${rows}`,
+      `const record=(...all)=>all;record${rows}`,
+    ]) {
+      expect(filesNamedIn(code, codeOf).has('./chunk-b.js')).toBe(false);
+    }
+  });
+
+  test('a call of the app’s own that only looks like one builds, and is left as it is', () => {
+    const own = 'record(import.meta.url,["id"],[[getValue()]],0);';
+    const code = `import{k}from"./chunk-h.js";${own}k(import.meta.url,["id"],[[getValue()]],0);`;
+    const [linked] = linkOutputs([
+      { path: 'a.island.js', file: 'a.island.tsx', code },
+      { path: 'chunk-h.js', code: HELPER },
+    ]);
+    expect(linked?.code).toContain(own);
   });
 });

@@ -10,6 +10,9 @@ import { posix } from 'node:path';
 import { IslandBuildFailedError } from './errors';
 import { filesNamedIn } from './island-link';
 
+/** What every shared file's name begins with (`sharedChunkName`), and no island's. */
+const CHUNK = 'chunk-';
+
 /** One output as the check reads it: where it is served and what it is. */
 export interface LinkedAsset {
   readonly url: string;
@@ -75,16 +78,25 @@ export function refuseUnboundImports(assets: readonly LinkedAsset[]): void {
   });
 }
 
+/**
+ * The island a chunk's name stands for: an island is served as `<id>-<identity>.js` and never under
+ * the `chunk-<identity>.js` an `import()` of it was linked to, so that finds nothing.
+ */
+function islandBehind(name: string, assets: readonly LinkedAsset[]): string | undefined {
+  if (!name.startsWith(CHUNK)) return undefined;
+  const ending = name.slice(CHUNK.length - 1);
+  return assets.find(({ url }) => !posix.basename(url).startsWith(CHUNK) && url.endsWith(ending))
+    ?.file;
+}
+
 /** Refuses a bundle with an output that names a file nobody serves, saying what it asked for. */
 export function refuseUnserved(assets: readonly LinkedAsset[]): void {
-  const served = new Set(assets.map((one) => one.url));
+  const served = new Map(assets.map((one) => [one.url, one.code]));
   for (const { url, file, code } of assets) {
-    for (const [name, how] of filesNamedIn(code)) {
-      const asked = posix.join(posix.dirname(url), name);
-      if (served.has(asked)) continue;
-      // An island is served under its own name, never a chunk's: `import()` of one finds nothing.
-      const ending = posix.basename(name).slice('chunk'.length);
-      const island = assets.find((one) => one.url.endsWith(ending))?.file;
+    const beside = (spec: string): string => posix.join(posix.dirname(url), spec);
+    for (const [name, how] of filesNamedIn(code, (spec) => served.get(beside(spec)))) {
+      if (served.has(beside(name))) continue;
+      const island = islandBehind(posix.basename(name), assets);
       throw new IslandBuildFailedError({
         file: file ?? url,
         logs:
