@@ -67,21 +67,36 @@ function tokens(source: string): Token[] {
         }
         continue;
       }
-      // A slash after an expression ends is division, not a regexp opener.
+      // Only consume a complete, single-line regexp, never a JSX closer or division.
       const previous = out.at(-1)?.text ?? '';
-      if (ch === '/' && /^(?:|=|\(|\{|\}|,|:|return|=>|;)$/.test(previous)) {
-        const start = at++;
+      if (
+        ch === '/' &&
+        source[at + 1] !== '>' &&
+        /^(?:|=|\(|\{|\}|,|:|return|=>|;)$/.test(previous)
+      ) {
+        let end = at + 1;
         let bracket = false;
-        while (at < source.length) {
-          const next = source[at++];
-          if (next === '\\') at++;
-          else if (next === '[') bracket = true;
+        let closed = false;
+        while (end < source.length) {
+          const next = source[end++];
+          if (/[\r\n\u2028\u2029]/.test(next ?? '')) break;
+          if (next === '\\') {
+            if (/[\r\n\u2028\u2029]/.test(source[end] ?? '')) break;
+            end++;
+          } else if (next === '[') bracket = true;
           else if (next === ']') bracket = false;
-          else if (next === '/' && !bracket) break;
+          else if (next === '/' && !bracket) {
+            closed = true;
+            break;
+          }
         }
-        while (/[a-z]/i.test(source[at] ?? '') && at < source.length) at++;
-        push('regex', start);
-        continue;
+        if (closed) {
+          const start = at;
+          at = end;
+          while (/[a-z]/i.test(source[at] ?? '') && at < source.length) at++;
+          push('regex', start);
+          continue;
+        }
       }
       if (ch === '}' && interpolation && braces === 0) {
         at++;
