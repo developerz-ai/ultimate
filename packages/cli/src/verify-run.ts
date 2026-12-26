@@ -3,6 +3,7 @@
 // command: what a run means — never bail early, count what actually ran — belongs to neither.
 
 import { errorDocsUrl, isUltimateError, renderThrowable, stringField } from '@ultimat3/core';
+import { TEST_TYPES } from '@ultimat3/testing/test-types';
 import type { PoolInput } from './concurrency-budget';
 import { budgetReadings, withinLane } from './concurrency-budget';
 import type { CoverageMap } from './coverage-lcov';
@@ -10,7 +11,6 @@ import { encodeCoverage } from './coverage-lcov';
 import { msg } from './messages';
 import type { CommandResult, Finding, JsonValue, StepResult } from './output';
 import { takeDumpRewrite } from './schema-dump-drift-rewrite';
-import type { StepGuard } from './verify-deadline';
 import { guardStep, raceDeadline } from './verify-deadline';
 import { besideLive, e2eBesideLive } from './verify-e2e-lane';
 import {
@@ -35,12 +35,12 @@ import type {
   VerifyStepName,
 } from './verify-step';
 import { GATE_COMMAND } from './verify-step';
-import type { StepDeadline } from './verify-step-deadline';
 import { stepDeadline, stepIdleMs, withinRun } from './verify-step-deadline';
 import { isStrict, judgeUnrun, skipWhy } from './verify-strict';
 import { suiteStepDeadline } from './verify-suite-deadline';
 import { verifySummary } from './verify-summary';
-import { resetTestDiscovery } from './verify-tests';
+import { resetTestDiscovery, stepTestFiles } from './verify-tests';
+import { saveStoppedOutput } from './verify-timeout-artifact';
 
 /**
  * Run every step, never bailing early: an agent fixing three things at once needs all
@@ -339,11 +339,7 @@ async function runStep(
     };
   }
   const started = performance.now();
-  // The deadline: a step that hangs fails BY NAME and its processes are killed, instead of eating
-  // the CI job's whole timeout and leaving a log that says nothing (#589). The step runs on a
-  // guarded runner, so everything it starts carries its tag — that is what the kill finds.
-  // A suite's own number grows with its files (`verify-suite-deadline.ts`), never past 45 min;
-  // sized only when no written number would replace it anyway.
+  // Only size a suite from its files when no written deadline overrides it.
   const written = [ctx.stepTimeoutMs, floor?.stepTimeoutMs];
   const named = written.some((table) => table !== undefined && Object.hasOwn(table, step.name));
   const own = stepDeadline(
@@ -354,9 +350,8 @@ async function runStep(
   );
   const deadline = withinRun(own, ctx.withinMs, Date.now() - startedAt);
   const tag = `${step.name}@${runId}`;
-  const guard = guardStep(ctx.runner, tag);
-  // And an idle limit inside it: children silent and off-CPU that long are a hang, stopped by the
-  // same kill (`verify-stalled-idle.ts`, `X_VERIFY_STEP_STALLED`).
+  const suite = TEST_TYPES.find((type) => type === step.name);
+  const guard = guardStep(ctx.runner, tag, undefined, { deadlineJUnit: suite !== undefined });
   const work = step.run({ ...ctx, runner: guard.runner }).catch(
     (error: unknown): StepOutcome => ({
       ok: false,
@@ -372,7 +367,7 @@ async function runStep(
     deadline.ms,
   ).finally(() => idle.abort());
   const outcome: StepOutcome = raced.timedOut
-    ? await expired(step.name, deadline, guard, command)
+    ? await expired()
     : raced.value.stalled
       ? await stalledOutcome(step.name, raced.value.stall, guard, command)
       : raced.value.value;
@@ -442,26 +437,28 @@ async function runStep(
     ...(outcome.measured === undefined ? {} : { measured: outcome.measured }),
     ...(unrun === undefined ? {} : { unrun }),
   };
-}
 
-/** The timed-out step's outcome: the finding naming what was in flight, over what it last printed. */
-async function expired(
-  step: VerifyStepName,
-  deadline: StepDeadline,
-  guard: StepGuard,
-  command: string,
-): Promise<StepOutcome> {
-  const expiry = await guard.expire();
-  const output = stalledOutput(expiry);
-  const failed = failedBeforeDeadline(step, expiry, command);
-  return {
-    ok: false,
-    findings: [
-      stepTimeoutFinding(step, deadline, expiry, command),
-      ...(failed === undefined ? [] : [failed]),
-    ],
-    ...(output === undefined ? {} : { output }),
-  };
+  async function expired(): Promise<StepOutcome> {
+    const stopped = await guard.expire('deadline');
+    const selectedFiles =
+      suite === undefined ? undefined : await stepTestFiles(ctx, suite).catch(() => undefined);
+    const expiry = {
+      ...stopped,
+      root: ctx.root,
+      ...(selectedFiles === undefined ? {} : { selectedFiles }),
+    };
+    const output = stalledOutput(expiry);
+    const outputFile = await saveStoppedOutput(ctx.root, step.name, runId, expiry);
+    const failed = failedBeforeDeadline(step.name, expiry, command);
+    return {
+      ok: false,
+      findings: [
+        stepTimeoutFinding(step.name, deadline, expiry, command, outputFile),
+        ...(failed === undefined ? [] : [failed]),
+      ],
+      ...(output === undefined ? {} : { output }),
+    };
+  }
 }
 
 function findingOf(error: unknown, step: string, command: string): Finding {
