@@ -582,6 +582,44 @@ keeps `fix`. An error whose `docs` is not the framework's one Error-Codes page â
 `docs://recipes/...` â€” renders a fourth `docs:` line. Byte-identical to
 `UltimateError.format({ audience, docs })`.
 
+### Re-raise a local tool failure
+
+Use `toolErrorOf(answer)` on the object returned by `server.handle`, before serializing it.
+`As of 2026-12`, it returns the associated thrown object, or a caller-safe projection when
+`errorAudience: 'caller'`. It returns `undefined` when no object is associated, including success,
+unrelated protocol refusals and primitive throws.
+
+```ts
+import { toolErrorOf } from '@ultimat3/mcp';
+import type { McpCaller, McpServer } from '@ultimat3/mcp';
+
+// Call from the local HTTP route, within its existing request context.
+async function callLocalTool(server: McpServer, caller: McpCaller): Promise<Response> {
+  const answer = await server.handle({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'publishPost', arguments: { id: 'post-1' } },
+  }, caller);
+  const failure = toolErrorOf(answer);
+  if (failure !== undefined) throw failure;
+  return Response.json(answer);
+}
+```
+
+Within the same request, the rethrow shares the original reporting identity: one successful
+MCP `tools/call` error report retains the tool's diagnostic facts and original stack, rather than
+a second HTTP report with a route wrapper's stack. Arbitrary new errors built from the answer's
+JSON remain different failures, even with the same code and message.
+
+**Local object identity only.** Legacy and modern stamped answers preserve the association;
+JSON round-trips, copied envelopes and remote responses do not. The wire JSON is unchanged.
+For `'developer'`, extraction returns the original object. For `'caller'`, it returns a separate
+safe projection, without mutating the original: cause, fix, meta, issues, message and stack reveal
+no more than the MCP answer. Rethrowing it through HTTP, including `dev: true` JSON or HTML
+rendering, does not restore withheld diagnostic data. Reporting alone follows the original;
+client rendering uses the projection. See [reporting provenance](../core/README.md#error-reporting-the-third-seam-same-shape-as-the-other-two).
+
 ## Transports
 
 | Transport | Entry | Auth |

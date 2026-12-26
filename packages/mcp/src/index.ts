@@ -246,6 +246,7 @@ export type { McpInstructions, McpServerVoice } from './server-voice';
 export type { McpSurfaceBudget, McpSurfaceSize } from './surface-budget';
 export { assertMcpSurfaceBudget, measureMcpSurface } from './surface-budget';
 export type { McpTenant, McpTenantEntry } from './tenant';
+export { toolErrorOf } from './tool-thrown';
 export type {
   McpHttpTransportInput,
   McpProtectedResource,
