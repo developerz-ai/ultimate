@@ -73,7 +73,7 @@ export class ChannelBook {
     this.#deps = deps;
   }
 
-  /** Join (or share) one channel. N holders on one topic are ONE subscribe frame. */
+  /** One membership per topic, with a comparison for each distinct held page read. */
   hold<K extends string>(
     ref: ChannelRef<K>,
     params: Readonly<Record<K, string>>,
@@ -92,8 +92,7 @@ export class ChannelBook {
         listeners: new Set(),
         state: refusal !== undefined ? 'failed' : this.#deps.connected() ? 'joining' : 'offline',
         error: refusal,
-        eventPosition: handlers.position,
-        eventGap: false,
+        positions: new Map(),
         epoch: null,
         contiguous: null,
         above: new Set(),
@@ -105,21 +104,31 @@ export class ChannelBook {
         landing: null,
       };
       this.#byTopic.set(topic, entry);
-      if (this.#deps.connected()) this.#deps.send(this.#frame(entry, 'add', true));
-    } else if (handlers.position !== undefined && handlers.position !== entry.eventPosition) {
-      entry.eventPosition = handlers.position;
-      entry.eventGap = false;
-      this.#set(entry, 'joining');
-      if (this.#deps.connected()) this.#deps.send(this.#frame(entry, 'add', true));
     }
+    const position = handlers.position;
+    const compare = position !== undefined && !entry.positions.has(position);
+    if (compare) entry.positions.set(position, false);
     const held = entry;
     const token = {};
     held.holders.set(token, handlers);
+    if (compare && held.state !== 'failed')
+      this.#set(held, this.#deps.connected() ? 'joining' : 'offline');
+    if (this.#deps.connected() && (compare || held.holders.size === 1)) {
+      this.#deps.send(this.#frame(held, 'add', true, position));
+    }
+    if (position !== undefined && held.positions.get(position) === true) handlers.onGap?.();
     let open = true;
     const release = (): void => {
       if (!open) return;
       open = false;
       held.holders.delete(token);
+      if (
+        position !== undefined &&
+        ![...held.holders.values()].some((h) => h.position === position)
+      ) {
+        held.positions.delete(position);
+        this.#deps.send(this.#frame(held, 'drop', false, position));
+      }
       if (held.holders.size > 0) return;
       this.#byTopic.delete(topic);
       held.disarm?.();
@@ -148,20 +157,20 @@ export class ChannelBook {
   resubscribe(): void {
     for (const entry of this.#byTopic.values()) {
       // A catch-up that failed retries on the new socket: the read is what it was waiting for.
-      entry.eventGap = false;
+      for (const position of entry.positions.keys()) entry.positions.set(position, false);
       if (entry.waiting) {
-        this.#deps.send(this.#frame(entry, 'add', true));
+        this.#subscribe(entry, true);
         this.#read(entry);
         continue;
       }
       this.#set(entry, 'joining');
-      this.#deps.send(this.#frame(entry, 'add', true));
+      this.#subscribe(entry, true);
     }
   }
 
   /** The presence heartbeat: repeat each membership with NO `since`, so the node replays nothing. */
   beat(): void {
-    for (const entry of this.#byTopic.values()) this.#deps.send(this.#frame(entry, 'add', false));
+    for (const entry of this.#byTopic.values()) this.#subscribe(entry, false);
   }
 
   offline(): void {
@@ -220,10 +229,12 @@ export class ChannelBook {
     const entry = this.#byTopic.get(frame.channel);
     if (entry === undefined) return;
     if (frame.eventPosition !== undefined) {
-      if (entry.eventPosition === undefined || entry.eventGap) return;
-      entry.eventGap = true;
+      if (entry.positions.get(frame.eventPosition) !== false) return;
+      entry.positions.set(frame.eventPosition, true);
       this.#set(entry, 'catching-up');
-      for (const holder of entry.holders.values()) holder.onGap?.();
+      for (const holder of entry.holders.values()) {
+        if (holder.position === frame.eventPosition) holder.onGap?.();
+      }
       return;
     }
     this.#catchUp(entry, [], frame.epoch);
@@ -232,12 +243,11 @@ export class ChannelBook {
   event(frame: ChannelEventsFrame): void {
     const entry = this.#byTopic.get(frame.channel);
     const presence = readPresence(frame.event);
-    if (entry?.eventPosition !== undefined && frame.eventPosition !== undefined && !entry.eventGap)
-      entry.eventPosition = frame.eventPosition;
     // The node delivers an event only to a member it has seated, and for an events-only channel
     // (no rows, so no `records` and no `replay-gap`) the roster is the one answer a subscribe
     // gets. Only from `joining`: a read in flight, a refusal and a dead socket are not undone.
-    if (entry?.state === 'joining' && !entry.eventGap) this.#set(entry, 'live');
+    if (entry?.state === 'joining' && ![...entry.positions.values()].some(Boolean))
+      this.#set(entry, 'live');
     for (const holder of entry?.holders.values() ?? []) {
       if (presence !== null) holder.onPresence?.(presence);
       else holder.onEvent?.(frame.event);
@@ -445,7 +455,19 @@ export class ChannelBook {
     for (const listener of entry.listeners) listener();
   }
 
-  #frame(entry: ChannelEntry, op: 'add' | 'drop', resume: boolean): SubscribeFrame {
+  #subscribe(entry: ChannelEntry, resume: boolean): void {
+    if ((resume || entry.state === 'joining') && entry.positions.size > 0) {
+      for (const position of entry.positions.keys())
+        this.#deps.send(this.#frame(entry, 'add', resume, position));
+    } else this.#deps.send(this.#frame(entry, 'add', resume));
+  }
+
+  #frame(
+    entry: ChannelEntry,
+    op: 'add' | 'drop',
+    resume: boolean,
+    position?: string,
+  ): SubscribeFrame {
     const since = resume && op === 'add' ? this.since(entry.topic) : undefined;
     return {
       type: 'subscribe',
@@ -457,11 +479,7 @@ export class ChannelBook {
         channel: entry.name,
         params: entry.params,
         ...(since === undefined ? {} : { since }),
-        ...((resume || entry.state === 'joining') &&
-        op === 'add' &&
-        entry.eventPosition !== undefined
-          ? { eventPosition: entry.eventPosition }
-          : {}),
+        ...(position === undefined ? {} : { eventPosition: position }),
       },
     };
   }

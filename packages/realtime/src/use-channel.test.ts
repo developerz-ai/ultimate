@@ -86,7 +86,7 @@ describe('useChannel — membership', () => {
       v: PROTOCOL_VERSION,
       channel: 'org-feed.o1',
       epoch: 'events',
-      eventPosition: 'page-two',
+      eventPosition: 'page-one',
     } as const;
     book.gap(gap);
     book.event({
@@ -101,7 +101,7 @@ describe('useChannel — membership', () => {
     expect(reads).toBe(0);
     expect(first.state()).toBe('catching-up');
     book.resubscribe();
-    book.gap({ ...gap, eventPosition: 'page-three' });
+    book.gap(gap);
     expect(gaps).toBe(2);
     expect(first.state()).toBe('catching-up');
     first.release();
@@ -111,7 +111,7 @@ describe('useChannel — membership', () => {
     next.release();
   });
 
-  test('a later positioned holder retries its comparison and resumes from delivered events', () => {
+  test('a later positioned holder retries its comparison and keeps the page read position', () => {
     const sent: SubscribeFrame[] = [];
     let gaps = 0;
     const book = new ChannelBook({
@@ -141,7 +141,7 @@ describe('useChannel — membership', () => {
       v: PROTOCOL_VERSION,
       channel: 'org-feed.o1',
       epoch: 'events',
-      eventPosition: 'missed',
+      eventPosition: 'page',
     });
     expect(gaps).toBe(1);
     book.resubscribe();
@@ -153,7 +153,7 @@ describe('useChannel — membership', () => {
       eventPosition: 'delivered',
     });
     book.resubscribe();
-    expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'delivered' });
+    expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'page' });
     positioned.release();
     presence.release();
   });

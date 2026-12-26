@@ -32,7 +32,7 @@ export class PortRouter {
       readonly ports: Set<number>;
       add: SubscribeFrame;
       epoch: string | null;
-      positions: Map<number, string>;
+      positions: Map<number, Set<string>>;
     }
   >();
 
@@ -84,8 +84,8 @@ export class PortRouter {
       case 'replay-gap': {
         const held = this.#topics.get(`${CHANNEL_SID_PREFIX}${frame.channel}`);
         if (frame.type === 'replay-gap' && frame.eventPosition !== undefined) {
-          for (const [id, position] of held?.positions ?? []) {
-            if (position !== frame.eventPosition) continue;
+          for (const [id, positions] of held?.positions ?? []) {
+            if (!positions.has(frame.eventPosition)) continue;
             const attached = this.#deps.port(id);
             if (attached !== undefined) this.#frame(attached, data);
           }
@@ -102,11 +102,25 @@ export class PortRouter {
   }
 
   /**
-   * Re-announcing each channel IS the node's presence heartbeat — with no `since`, so it replays
-   * nothing.
+   * Presence never resumes records. Each held page read still needs its own comparison: a
+   * transient refusal may have left it unchecked, even if another tab already has a roster.
    */
   announce(): void {
-    for (const { add } of this.#topics.values()) this.#deps.send(withoutSince(add));
+    for (const [topic, { add, positions }] of this.#topics) {
+      if (positions.size === 0) this.#deps.send(withoutSince(add));
+      for (const [id, tokens] of positions) {
+        for (const eventPosition of tokens) {
+          if (add.target.kind !== 'channel') continue;
+          const heartbeat = withoutSince(add);
+          if (heartbeat.target.kind !== 'channel') continue;
+          this.#deps.send({
+            ...heartbeat,
+            sid: `${id}|${topic}`,
+            target: { ...heartbeat.target, eventPosition },
+          });
+        }
+      }
+    }
   }
 
   /** The socket is gone: every membership goes with it; each tab resubscribes from its cursors. */
@@ -122,7 +136,15 @@ export class PortRouter {
   #channel(attached: AttachedPort, frame: SubscribeFrame): void {
     const topic = frame.sid;
     const held = this.#topics.get(topic);
+    const position = frame.target.kind === 'channel' ? frame.target.eventPosition : undefined;
     if (frame.op !== 'add') {
+      if (position !== undefined) {
+        // A page read was released, not the port's topic membership. Never forward this drop.
+        const positions = held?.positions.get(attached.id);
+        positions?.delete(position);
+        if (positions?.size === 0) held?.positions.delete(attached.id);
+        return;
+      }
       attached.topics.delete(topic);
       this.#leave(attached.id, topic, frame);
       return;
@@ -133,17 +155,20 @@ export class PortRouter {
         frame.target.kind === 'channel' && frame.target.eventPosition !== undefined
           ? { ...frame, sid: `${attached.id}|${frame.sid}` }
           : frame;
-      const positions = new Map<number, string>();
+      const positions = new Map<number, Set<string>>();
       if (frame.target.kind === 'channel' && frame.target.eventPosition !== undefined)
-        positions.set(attached.id, frame.target.eventPosition);
+        positions.set(attached.id, new Set([frame.target.eventPosition]));
       this.#topics.set(topic, { ports: new Set([attached.id]), add, epoch: null, positions });
       this.#deps.send(add);
       return;
     }
-    const position = frame.target.kind === 'channel' ? frame.target.eventPosition : undefined;
     if (held.ports.has(attached.id) && position === undefined) return;
     held.ports.add(attached.id);
-    if (position !== undefined) held.positions.set(attached.id, position);
+    if (position !== undefined) {
+      const positions = held.positions.get(attached.id) ?? new Set<string>();
+      positions.add(position);
+      held.positions.set(attached.id, positions);
+    }
     // Repeat the seat without a records cursor, but validate this port's own page position on
     // the node: another tab's earlier add cannot describe what this page read.
     const add =

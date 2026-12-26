@@ -145,6 +145,8 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
         }
         if (frame.target.kind === 'channel') {
           if (frame.op === 'drop') {
+            // Only the worker owns comparison registrations; this is not a membership drop.
+            if (frame.target.eventPosition !== undefined) return;
             // The topic is the DECLARATION's to spell (`channel.topic(params)`), so a drop finds
             // it by the sid its add was answered under — never by re-deriving it from client data.
             const name = channelSids.topicOf(socket, frame.sid);

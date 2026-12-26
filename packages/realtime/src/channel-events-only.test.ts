@@ -5,6 +5,7 @@
 import { afterAll, describe, expect, spyOn, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
 import { clearRegistry, entity, uuid } from '@ultimat3/entity';
+import { RingChangeBuffer } from './change-buffer';
 import { ChannelHub } from './channel';
 import { channel } from './channel-decl';
 import {
@@ -14,12 +15,17 @@ import {
 } from './channel-publish';
 import { catchUpReadOf, channelRef } from './channel-ref';
 import { clearChannels } from './channel-registry';
+import type { ChannelEventsFrame } from './channel-wire';
 import { ChannelBook } from './client-channels';
 import { TransportUnavailableError } from './errors';
 import { InProcessTransport } from './fanout';
+import { LiveQueryRegistry } from './live-query';
 import { OPEN_POLICY } from './policy-fake-fixture';
 import { RecordStore } from './record-store';
 import { SocketRegistry, SyncSocket, type WsLike } from './socket';
+import type { AttachedPort } from './socket-port';
+import { PortRouter } from './socket-routes';
+import { frameRouter } from './sync-frames';
 import { decode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
 
 const rows = entity('events_only_rows', { columns: { id: uuid().primaryKey(), orgId: uuid() } });
@@ -34,11 +40,35 @@ test('a refused position comparison retries the missed publish through the clien
   const sockets = new SocketRegistry();
   const hub = new ChannelHub({ transport, sockets, channels: [feed] });
   const sent: Array<Extract<Frame, { type: 'subscribe' }>> = [];
+  const port: AttachedPort = {
+    id: 1,
+    open: true,
+    asked: true,
+    unanswered: false,
+    lastSeen: 0,
+    pinged: false,
+    topics: new Set(),
+    lives: new Map(),
+    port: { postMessage: () => undefined, onmessage: null },
+  };
+  const router = new PortRouter({
+    send: (frame) => {
+      if (frame.type === 'subscribe') sent.push(frame);
+    },
+    post: (_port, message) => {
+      if (message.t !== 'frame') return;
+      const frame = decode(message.data);
+      if (frame.type === 'replay-gap') book.gap(frame);
+      if (frame.type === 'events') book.event(frame);
+    },
+    port: () => port,
+    ports: () => [port],
+  });
   let gaps = 0;
   const book = new ChannelBook({
     store: new RecordStore(),
     connected: () => true,
-    send: (frame) => sent.push(frame),
+    send: (frame) => router.subscribe(port, frame),
     catchUp: async () => undefined,
     report: () => undefined,
   });
@@ -46,7 +76,7 @@ test('a refused position comparison retries the missed publish through the clien
     ws: {
       send: (data) => {
         const frame = decode(data);
-        if (frame.type === 'replay-gap') book.gap(frame);
+        if (frame.type === 'replay-gap') router.route(frame, data);
         return data.length;
       },
       close: () => undefined,
@@ -63,6 +93,13 @@ test('a refused position comparison retries the missed publish through the clien
     const target = sent.at(-1)?.target;
     if (target?.kind !== 'channel') expect.unreachable('no channel add');
     await hub.subscribeChannel(socket, target);
+    const roster: ChannelEventsFrame = {
+      type: 'events',
+      v: PROTOCOL_VERSION,
+      channel: feed.topic({}),
+      event: { presence: 'sync', members: [], total: 0 },
+    };
+    router.route(roster, JSON.stringify(roster));
   };
   try {
     const position = await captureChannelPosition(feed, {});
@@ -88,10 +125,26 @@ test('a refused position comparison retries the missed publish through the clien
     } finally {
       void spy.mockRestore();
     }
-    book.beat();
+    // The worker's timer wins the race against the tab's retry timer.
+    router.announce();
     await join();
     expect(gaps).toBe(1);
     expect(held.state()).toBe('catching-up');
+    const route = frameRouter({
+      hub,
+      registry: new LiveQueryRegistry({ source: new RingChangeBuffer() }),
+      buildId: 'b',
+    });
+    const add = sent.at(-1) ?? expect.unreachable('no comparison add');
+    await route(socket, add);
+    await route(socket, { ...add, op: 'drop' });
+    expect(socket.topics.has(feed.topic({}))).toBe(true);
+    await route(socket, {
+      ...add,
+      op: 'drop',
+      target: { kind: 'channel', channel: feed.name, params: {} },
+    });
+    expect(socket.topics.size).toBe(0);
     held.release();
   } finally {
     uninstall();

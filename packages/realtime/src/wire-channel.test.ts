@@ -143,8 +143,29 @@ test('shared socket position gaps and comparison refusals belong only to asking 
   expect(received.get(1)).toBeUndefined();
   expect(received.get(2)).toHaveLength(2);
   expect(received.get(3)).toBeUndefined();
+  router.subscribe(second, add('older-island'));
+  sent.length = 0;
+  router.announce();
+  expect(sent.map((frame) => [frame.sid, frame.target])).toEqual([
+    ['1|channel:org-feed.o1', expect.objectContaining({ eventPosition: 'current' })],
+    ['2|channel:org-feed.o1', expect.objectContaining({ eventPosition: 'stale' })],
+    ['2|channel:org-feed.o1', expect.objectContaining({ eventPosition: 'older-island' })],
+    ['3|channel:org-feed.o1', expect.objectContaining({ eventPosition: 'current' })],
+  ]);
+  received.clear();
+  router.route(gap, JSON.stringify(gap));
+  expect(received.get(2)).toHaveLength(1);
+  expect(received.get(1)).toBeUndefined();
+  const beforeDrop = sent.length;
+  router.subscribe(second, { ...add('stale'), op: 'drop' });
+  expect(sent).toHaveLength(beforeDrop);
+  received.clear();
+  router.route(gap, JSON.stringify(gap));
+  expect(received.size).toBe(0);
+  router.route({ ...gap, eventPosition: 'older-island' }, JSON.stringify(gap));
+  expect(received.get(2)).toHaveLength(1);
   router.release(second);
   router.release(third);
   router.release(first);
-  expect(sent.at(-1)).toMatchObject({ op: 'drop', sid: sent[2]?.sid });
+  expect(sent.at(-1)).toMatchObject({ op: 'drop', sid: '2|channel:org-feed.o1' });
 });

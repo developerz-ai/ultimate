@@ -205,6 +205,9 @@ event replay. An unchanged token causes no extra page read; shared-socket gaps a
 requested token to its asking tabs, not to tabs holding another token. Shared-state failures reject rather
 than claiming a trustworthy resume. Custom transports must implement shared state consistently
 across their nodes through `Transport.shared`; positions are neither timestamps nor node sequences.
+Each distinct held page position is compared, including multiple islands in one tab. A live event
+does not advance a page position: only a new page read supplies a new token. Shared-worker
+heartbeats retain each tab's comparisons so a transient refusal cannot turn an unchecked page live.
 Only events-only declarations support capture; mixed records/events declarations are refused.
 Legacy subscriptions skip the join comparison but still receive application-event position metadata.
 Every application publish awaits one shared-state write before bus delivery, including typing and

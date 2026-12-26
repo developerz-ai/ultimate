@@ -40,8 +40,8 @@ export interface ChannelEntry {
   readonly listeners: Set<() => void>;
   state: ChannelState;
   error: unknown;
-  eventPosition: string | undefined;
-  eventGap: boolean;
+  /** Each page read keeps its own token; event delivery is not a page read. Value: gap notified. */
+  readonly positions: Map<string, boolean>;
   /** The epoch the cursor counts in; `null` before the first frame. */
   epoch: string | null;
   /** Highest seq with no hole below it — what a resubscribe resumes from. */
