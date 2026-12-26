@@ -1,20 +1,22 @@
 // DUMP_CHECK against a real Postgres: a custom-format dump whose data section is cut short still
 // lists (its table of contents comes first), yet fails the full restore into a throwaway database
 // the 32.0.1 move now runs before `down`; the whole dump passes it. A database of the user's named
-// like the scratch one survives every check. Skipped with no docker or image.
+// like the scratch one survives every check. Skipped only with no Docker daemon.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { paced } from '@ultimat3/core/test-pace';
 import { DUMP_CHECK } from './compose-dev-name-refusal';
 
-// The plain Postgres the test services pull (docker/docker-compose.test.yml), by tag: a runner
-// that started them holds the image, but not necessarily under the digest the compose file pins.
-// The main service moved to pgvector/pgvector, so the plain image is now the TLS sidecar's.
+// Both Postgres images the test services pull: some shards start only the pgvector primary.
+// Compose can leave only the pinned reference locally, while a developer may hold only its tag.
 const COMPOSE = await Bun.file(
   new URL('../../../../docker/docker-compose.test.yml', import.meta.url),
 ).text();
-const IMAGES = [...COMPOSE.matchAll(/image: (postgres:\S+)/g)].map(
-  (match) => match[1]?.replace(/@sha256:[0-9a-f]{64}$/, '') ?? '',
+const IMAGES = [...COMPOSE.matchAll(/image: ((?:postgres:|pgvector\/pgvector:)\S+)/g)].flatMap(
+  (match) => {
+    const pinned = match[1] ?? '';
+    return [pinned, pinned.replace(/@sha256:[0-9a-f]{64}$/, '')];
+  },
 );
 
 const TIMEOUT = 60_000;
@@ -28,7 +30,9 @@ const docker = (args: readonly string[], stdin?: Uint8Array) =>
   });
 
 const hasImage = (image: string) =>
-  image !== '' && docker(['image', 'inspect', image]).exitCode === 0;
+  image !== '' &&
+  Bun.which('docker') !== null &&
+  docker(['image', 'inspect', image]).exitCode === 0;
 // A digest-pinned reference can be absent while the same tag is present locally; take the first
 // reference this box holds. One image is all the test ever runs.
 const IMAGE = IMAGES.find(hasImage) ?? '';
@@ -50,7 +54,15 @@ afterAll(() => {
   expect(volumes.filter((one) => docker(['volume', 'inspect', one]).exitCode === 0)).toEqual([]);
 }, paced(TIMEOUT));
 
-test('a postgres image the test services declare is present to run', () => {
+test('declared Postgres images remain usable by digest or by tag', () => {
+  for (const match of COMPOSE.matchAll(/image: ((?:postgres:|pgvector\/pgvector:)\S+)/g)) {
+    const pinned = match[1] ?? '';
+    expect(IMAGES).toContain(pinned);
+    expect(IMAGES).toContain(pinned.replace(/@sha256:[0-9a-f]{64}$/, ''));
+  }
+});
+
+test('the test services pin a plain postgres image this test can run', () => {
   expect(IMAGES.map((image) => image.startsWith('postgres:'))).toContain(true);
   if (!ready) return; // no docker here: the live case skips by design
   expect(IMAGE).not.toBe('');
