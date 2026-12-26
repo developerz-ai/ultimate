@@ -252,9 +252,9 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or undefined fo
   snapshot and on every change. Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`), not served without it: another
   `SqlSource`, a tree on a live read (the matcher patches a flat shape), a condition on a whole money or
   an array on a live read (a row is judged in memory, where none of the two compares as the database
-  does it), and a `via` over `from()` given a list of rows. **One case is served and not refused**: a function handed to `from()` has to
-  apply `window.nodes` itself where a `via` is in it. One that never reads them serves its rows without
-  that scope, and is logged once per query, `query.policy.scope_unread`; the rule is still asked of each. A scope
+  does it), and a `via` over `from()` given a list of rows, or a function that returns its rows and never reads
+  `window.nodes`: only the statement can answer the hop, so that function has to apply them. That it applies
+  what it reads is not checked. A scope
   depends on the actor, so a live read is refused per subscriber, at subscribe: an admin whose scope
   is `[]` subscribes to the query a member is refused.
 - **A custom store** (`defineDriver`) takes a tree only when it declares `predicate:or` /

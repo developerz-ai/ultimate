@@ -23,10 +23,9 @@ import {
   ROW_RULE_UNASKED,
   reportRowRuleThrew,
   resetPolicyWarnings,
-  SCOPE_NODES_UNREAD,
 } from './policy-warnings';
 import { query } from './query';
-import { runQuery } from './read';
+import { runQuery, sourceFor } from './read';
 import { registerQuery, resetQueries } from './registry';
 import { RowTally } from './row-tally';
 import type { RowProvider } from './source';
@@ -60,12 +59,7 @@ const drafts = (policy: Policy<unknown, Draft>, name = 'drafts', live = false) =
     }),
   );
 
-const MESSAGES: readonly string[] = [
-  ROW_RULE_UNASKED,
-  SCOPE_NODES_UNREAD,
-  ROW_COLUMN_UNSELECTED,
-  ROW_RULE_THREW,
-];
+const MESSAGES: readonly string[] = [ROW_RULE_UNASKED, ROW_COLUMN_UNSELECTED, ROW_RULE_THREW];
 let warned: Readonly<Record<string, unknown>>[] = [];
 beforeEach(() => {
   resetQueries();
@@ -162,15 +156,32 @@ describe('a scope with a hop over a provider that never looks at it', () => {
       }),
     );
 
-  test('is said once per query, with the call that applies it', async () => {
+  test('fails the read on every surface, with the call that applies it', async () => {
     const target = over('friendDrafts', () => ROWS);
-    for (let call = 0; call < 3; call += 1) await runQuery(target, {}, { ctx: ctx() });
-    expect(warned).toHaveLength(1);
-    expect(warned[0]).toMatchObject({ message: SCOPE_NODES_UNREAD, query: 'friendDrafts' });
-    expect(String(warned[0]?.['fix'])).toContain('.andWhereNode(node)');
+    const asked = ctx();
+    const refused = [
+      runQuery(target, {}, { ctx: asked }),
+      runQuery(target, {}, { ctx: asked, surface: 'http' }),
+      target.page({}, { first: 1, ctx: asked }),
+      sourceFor(target, {}, { ctx: asked }).then((source) => source.execute()),
+      // An empty answer says no more than a full one: nobody asked the hop.
+      runQuery(
+        over('none', () => []),
+        {},
+        { ctx: asked },
+      ),
+    ];
+    for (const read of refused) {
+      const error = await read.then(
+        () => expect.unreachable('rows that nobody narrowed'),
+        (met: unknown) => met,
+      );
+      expect(error).toBeUltimateError('X_QUERY_SCOPE_UNCOMPOSABLE');
+      expect((error as { readonly fix: string }).fix).toContain('.andWhereNode(node)');
+    }
   });
 
-  test('is not said of a provider that reads the nodes, late or through a copy', async () => {
+  test('is served by a provider that reads the nodes, late or through a copy', async () => {
     const applied = over('applied', async (window) => {
       await Promise.resolve();
       return (window.nodes ?? []).length === 1 ? ROWS.slice(1) : ROWS;

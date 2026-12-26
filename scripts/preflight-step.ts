@@ -4,6 +4,7 @@
 import { withHeavy } from '../packages/cli/src/heavy';
 import { LOCAL_CORE_CAP } from '../packages/cli/src/heavy-cores';
 import { TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from '../packages/cli/src/heavy-weights';
+import { redactedText } from '../packages/cli/src/verify-stalled-redact';
 import type { Finding } from './lib/log';
 import type { RunResult } from './lib/run';
 import { run } from './lib/run';
@@ -77,14 +78,16 @@ const failedCases = (output: string): readonly string[] => [
 
 /** A step that answered no document still answers: a finding with nowhere to point, so it counts. */
 const silent = (step: PreflightStep, result: RunResult): Finding => {
-  const said = result.output.trim().split('\n').slice(-3).join(' / ').slice(0, 300) || '(nothing)';
+  // Whole, before a line or a name is taken from it: a finding is pasted where others read it.
+  const output = redactedText(result.output);
+  const said = output.trim().split('\n').slice(-3).join(' / ').slice(0, 300) || '(nothing)';
   const fix = step.command.filter((word) => word !== '--json').join(' ');
   // One literal per code: the declaration scan reads `code: '…'`, never a ternary's branches.
   if (result.timedOut) {
     const cause = `${step.name} did not finish within ${String(step.timeoutMs)} ms and was killed; the last it printed: ${said}`;
     return { code: 'X_SPAWN_TIMED_OUT', cause, fix };
   }
-  const failed = step.kind === 'test' ? failedCases(result.output) : [];
+  const failed = step.kind === 'test' ? failedCases(output) : [];
   const more = failed.length - NAMED_FAILURES;
   const cases = `${failed.slice(0, NAMED_FAILURES).join('; ')}${more > 0 ? ` … and ${String(more)} more` : ''}`;
   const why = failed.length === 0 ? ` with no verdict document: ${said}` : `: ${cases}`;

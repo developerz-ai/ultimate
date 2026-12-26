@@ -143,10 +143,14 @@ export function partitionPlan(
   const outdated = written !== undefined && !sameSetup(written, setup);
   if (calls.length === 0 && !outdated) return;
   plan.up.push(PARTITION_FUNCTION_RETIRED_SQL, ...setup, ...calls);
-  // `down` is reversed whole, so the earlier function goes in last statement first.
-  if (outdated && written.length > 0) plan.down.push(...[...written].reverse());
-  else if (written === undefined || outdated)
-    plan.down.push(`drop function if exists ${PARTITION_SIGNATURE};`);
+  // `down` is reversed whole, so the earlier function goes in last statement first, after this one is
+  // gone: beside another argument list it would be a second function, and every call ambiguous.
+  if (written === undefined || outdated) {
+    plan.down.push(
+      ...[...(written ?? [])].reverse(),
+      `drop function if exists ${PARTITION_SIGNATURE};`,
+    );
+  }
 }
 
 /** An existing partitioned table losing `partitionBy`: no in-place statement does it. */

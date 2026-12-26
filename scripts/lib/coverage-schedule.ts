@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { renderFixShellArg } from '@ultimat3/core';
+import { redactedText } from '../../packages/cli/src/verify-stalled-redact';
 
 /**
  * Test files one `bun test` worker is handed before a unit is widened by another. A unit at or
@@ -236,7 +237,9 @@ export function timedOutFinding(
   timeoutMs: number,
   files: readonly string[],
 ): { code: string; cause: string; fix: string } {
-  const last = lastTestLines(output, 6).join(' | ') || '(nothing)';
+  // Cut whole, before a line is taken from it: this stands in a public CI log. The second one reads
+  // it as printed, and answers with names of its own list alone.
+  const last = lastTestLines(redactedText(output), 6).join(' | ') || '(nothing)';
   const silent = unreportedFiles(output, files).slice(0, 12).join(', ') || '(none)';
   return {
     code: 'X_SPAWN_TIMED_OUT',

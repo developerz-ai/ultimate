@@ -42,12 +42,16 @@ const indexed = (
     },
   );
 
+/** A table whose one column points at `posts.a`, which only the unique index there makes a key. */
+const pointing = (table: string, column: string): EntityDescriptionLike =>
+  tableOf(table, [{ ...textColumn(column), references: 'posts.a' }]);
+
 describe('embedded · an index name that moves to another table', () => {
   const client = pgliteClient();
   afterAll(() => client.close());
   beforeEach(async () => {
     for (const table of ['posts', 'notes', 'tags']) {
-      await client.execute(raw(`drop table if exists ${table}`));
+      await client.execute(raw(`drop table if exists ${table} cascade`));
     }
   });
 
@@ -112,6 +116,51 @@ describe('embedded · an index name that moves to another table', () => {
       had: ['notes shared_key'],
       has: ['tags shared_key'],
     },
+    'off a key that stays unique under another name': {
+      before: [indexed('posts', ['a'], 'shared_key', { unique: true }), indexed('notes', ['b'])],
+      after: [
+        indexed('posts', ['a'], 'posts_a_key', { unique: true }),
+        indexed('notes', ['b'], 'shared_key', { unique: true }),
+      ],
+      had: ['posts shared_key'],
+      has: ['notes shared_key', 'posts posts_a_key'],
+    },
+    'off a key that stays unique by another shape, built beside it first': {
+      before: [
+        indexed('posts', ['a', 'z'], 'shared_key', { unique: true }),
+        indexed('notes', ['b']),
+      ],
+      after: [
+        tableOf('posts', [textColumn('a'), textColumn('z')], {
+          indexes: [
+            { name: 'posts_a_z_key', columns: ['a', 'z'], unique: true, where: null, order: null },
+          ],
+        }),
+        indexed('notes', ['b'], 'shared_key', { unique: true }),
+      ],
+      had: ['posts shared_key'],
+      has: ['notes shared_key', 'posts posts_a_z_key'],
+    },
+    'off a key another table points at, which goes with it': {
+      before: [indexed('posts', ['a'], 'shared_key', { unique: true }), pointing('tags', 'c')],
+      after: [
+        indexed('posts', ['a']),
+        indexed('notes', ['b'], 'shared_key', { unique: true }),
+        tableOf('tags', [textColumn('c')]),
+      ],
+      had: ['posts shared_key'],
+      has: ['notes shared_key'],
+    },
+    'off a key another table goes on pointing at': {
+      before: [indexed('posts', ['a'], 'shared_key', { unique: true }), pointing('tags', 'c')],
+      after: [
+        indexed('posts', ['a'], 'posts_a_key', { unique: true }),
+        indexed('notes', ['b'], 'shared_key', { unique: true }),
+        pointing('tags', 'c'),
+      ],
+      had: ['posts shared_key'],
+      has: ['notes shared_key', 'posts posts_a_key'],
+    },
     'in an exchange': {
       before: [indexed('posts', ['a'], 'one_idx'), indexed('notes', ['b'], 'two_idx')],
       after: [indexed('posts', ['a'], 'two_idx'), indexed('notes', ['b'], 'one_idx')],
@@ -134,6 +183,10 @@ describe('embedded · an index name that moves to another table', () => {
       expect(lockHeavyStatements(step.up)).toEqual([]);
       expect(ungeneratableStatements(step.up)).toEqual([]);
       await inOne(step.up);
+      // Between the two steps the uniqueness is as it was: nothing of it goes with the name.
+      expect((await indexes()).filter((each) => /^posts .*key/.test(each))).toHaveLength(
+        had.filter((each) => /^posts .*key/.test(each)).length,
+      );
       await send(step.followUp?.up ?? '', client);
       expect(await indexes()).toEqual(has);
       await send(step.followUp?.down ?? '', client);

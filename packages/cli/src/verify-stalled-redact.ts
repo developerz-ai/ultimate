@@ -1,12 +1,11 @@
-// The one rule for what a stopped step's child printed, or was started with, before anything else
-// reads it: every credential cut, out of the whole text. A finding is published (`--json`, CI
-// annotations, a PR comment) and the kept file is a CI artifact, and the gate never vetted that text.
-// Two doors apply it, `recordRuns` and `failedRunsTally`; behind them nothing is raw.
+// The one rule for what may be shown of what a stopped step's child printed, or was started with:
+// every credential cut, out of the whole text. A finding is published (`--json`, CI annotations, a PR
+// comment) and the kept file is a CI artifact, and the gate never vetted that text. The raw text is
+// read too, for which files had finished; nothing is shown of it but what this file gives back.
 
 import { isRedactedKey, REDACTED, redactUrlPassword } from '@ultimat3/core';
 import { plainBunOutput } from './bun-output';
 import type { ExecResult } from './exec';
-import { markOf } from './verify-stalled-headers';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -97,16 +96,6 @@ const PRIVATE_KEY =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|$)/g;
 const BEARER = /\b(Bearer|Basic)([ \t]+)(?!\[redacted\])\S+/g;
 
-/** Text with no line of bun's own in it, so a credential in it may run over several. */
-const cutText = (text: string, secrets: readonly string[]): string => {
-  let out = text;
-  for (const secret of secrets) out = out.replaceAll(secret, hidden);
-  return cutNamed(redactUrlPassword(out.replace(PRIVATE_KEY, hidden))).replace(
-    BEARER,
-    `$1$2${REDACTED}`,
-  );
-};
-
 /** This process's secret-named env values: a child inherits them, and may print one as JSON does. */
 function envSecrets(env: Env): readonly string[] {
   const secrets = Object.entries(env).flatMap(([name, value]) => {
@@ -122,37 +111,33 @@ function envSecrets(env: Env): readonly string[] {
 }
 
 /**
- * The file a line of bun's own names. Left as it is, or a password that is a word (`postgres`) would
- * take the name out of `postgres.test.ts`, and the finding would send its reader to no file.
- */
-const NAMES_FILE =
-  /^(?:(?:::group::)?[^\s:="'`][^:="'`]*\.(?:test|spec)\.[cm]?[jt]sx?:(?: \(run #\d+\))?|\s*✗ [^:="'`]+\.(?:test|spec)\.[cm]?[jt]sx? \([^"'=]*\))\s*$/;
-
-/**
  * `text` with every credential cut: this process's secret-named env values, a URL's password, the
  * value of a secret name, a private key, and what follows `Bearer` or `Basic`. Core's one name rule
  * (`isRedactedKey`) decides what a name hides. Give it ALL that was printed, never a piece: half of a
- * credential is what no rule knows. It has as many lines as `text`, and no colour. A verdict or a
- * file's name on a line of its own ends a value that never closed, so none is lost inside one.
+ * credential is what no rule knows. No line is let through for what it looks like: who reads bun's
+ * report reads the raw text, and shows each line by `lineAsShown`. As many lines as `text`, no colour.
  */
 export function redactedText(text: string, env: Env = process.env): string {
-  const plain = plainBunOutput(text);
-  const secrets = envSecrets(env).filter((secret) => plain.includes(secret));
-  const lines = plain.split('\n');
-  const out: string[] = [];
-  let from = 0;
-  const cutTo = (end: number): void => {
-    if (end > from) out.push(cutText(lines.slice(from, end).join('\n'), secrets));
-  };
-  for (const [at, line] of lines.entries()) {
-    const names = NAMES_FILE.test(line);
-    if (!names && markOf(line) === undefined) continue;
-    cutTo(at);
-    out.push(names ? line : cutText(line, secrets));
-    from = at + 1;
+  let out = plainBunOutput(text);
+  for (const secret of envSecrets(env)) out = out.replaceAll(secret, hidden);
+  return cutNamed(redactUrlPassword(out.replace(PRIVATE_KEY, hidden))).replace(
+    BEARER,
+    `$1$2${REDACTED}`,
+  );
+}
+
+/**
+ * How a line read out of `raw` may be shown: as `shown`, the whole of it cut, has that line. Asked by
+ * its words, for `bunOutputOnce` drops lines; of two that read alike, the one that was cut answers.
+ */
+export function lineAsShown(raw: string, shown: string): (line: string) => string {
+  const cut = shown.split('\n');
+  const changed = new Map<string, string>();
+  for (const [at, one] of plainBunOutput(raw).split('\n').entries()) {
+    const as = (cut[at] ?? REDACTED).trimEnd();
+    if (as !== one.trimEnd()) changed.set(one.trimEnd(), as);
   }
-  cutTo(lines.length);
-  return out.join('\n');
+  return (line) => changed.get(line.trimEnd()) ?? line.trimEnd();
 }
 
 const cuts = new WeakMap<ExecResult, ExecResult>();

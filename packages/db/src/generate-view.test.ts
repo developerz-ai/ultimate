@@ -184,7 +184,7 @@ describe('embedded · pglite · x db gen emits views', () => {
       const grants = async (): Promise<readonly unknown[]> =>
         client.query(
           raw(`select c.relname || '.' || coalesce(t.attname, '*') as at, case when a.grantee = 0 then 'public' else pg_get_userbyid(a.grantee) end || ' ' || a.privilege_type || case when a.is_grantable then '+' else '' end as may
-            from pg_class c left join pg_attribute t on false, aclexplode(c.relacl) a where c.relname in ('gv_totals', 'gv_top') and a.grantee <> c.relowner
+            from pg_class c left join pg_attribute t on false, aclexplode(c.relacl) a where c.relname in ('gv_totals', 'gv_top')
             union all select c.relname || '.' || t.attname, pg_get_userbyid(a.grantee) || ' ' || a.privilege_type from pg_class c
             join pg_attribute t on t.attrelid = c.oid, aclexplode(t.attacl) a where c.relname in ('gv_totals', 'gv_top') order by 1, 2`),
         );
@@ -200,8 +200,15 @@ describe('embedded · pglite · x db gen emits views', () => {
       ]) {
         await client.execute(raw(statement));
       }
+      // What the owner took from itself stays taken, too.
+      await client.execute(raw('revoke insert on gv_top from current_user'));
       const before = await grants();
-      expect(before).toHaveLength(3);
+      const listed = JSON.stringify(before);
+      for (const each of ['gv_reader SELECT+', 'public SELECT', 'gv Column SELECT', ' INSERT']) {
+        expect(listed).toContain(each);
+      }
+      expect(listed).not.toContain('gv_default');
+      expect(before.filter((each) => /gv_top.* INSERT/.test(JSON.stringify(each)))).toEqual([]);
       // A renamed column: the view's own SQL names it, so the view is another one.
       const scored = {
         ...likes(),
@@ -237,8 +244,14 @@ describe('embedded · pglite · x db gen emits views', () => {
         before.filter((each) => !JSON.stringify(each).includes('Column')),
       );
       await apply(third.down);
-      // Statement by statement there is nothing to give them from: refused, never forgotten.
-      await expect(each(second.up)).rejects.toMatchObject({ meta: { sqlState: '25000' } });
+      // Statement by statement, each in a transaction of its own, nothing is lost either.
+      const now = await grants();
+      await each(second.up);
+      expect(await grants()).toEqual(now);
+      // A session that did not read them says so.
+      await client.execute(raw('reset ultimate.view_grants'));
+      const give = statementsOf(second.up).at(-1) ?? '';
+      await expect(each(give)).rejects.toMatchObject({ meta: { sqlState: '25000' } });
       await client.execute(raw('drop view gv_top'));
       await client.execute(raw('drop materialized view gv_totals'));
       await client.execute(raw('drop table gv_likes'));
@@ -254,6 +267,7 @@ describe('embedded · pglite · x db gen emits views', () => {
     const recorded = step([likes(), TOTALS]).snapshot;
     const gone = step([likes()], recorded);
     expect(gone.up).toContain('drop materialized view if exists "gv_totals";');
+    expect(gone.down).toContain('-- what was granted on "gv_totals" by hand is not restored');
     expect(gone.snapshot.views).toBeUndefined();
     expect(gone.up).not.toContain('drop table');
   });

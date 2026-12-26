@@ -38,8 +38,8 @@ export type HeavyState =
       readonly on: false;
       readonly off: HeavyOff;
       readonly detail?: string;
-      /** Nested in a short run: whose, and how it is started in the main line instead. */
-      readonly within?: ShortRequest & { readonly label: string };
+      /** Nested in a short run: whose, its place, and how it is started in the main line instead. */
+      readonly within?: ShortRequest & { readonly label: string; readonly mb: number };
     };
 
 /** One per machine and uid. A FIXED path: `TMPDIR` differs per session, and two ledgers are no bound. */
@@ -89,7 +89,9 @@ export async function heavyState(env: HeavyEnv): Promise<HeavyState> {
       on: false,
       off: 'nested',
       // Only a short run's hold has it (`heavy-short.ts`).
-      ...(outer?.again === undefined ? {} : { within: { label: outer.label, again: outer.again } }),
+      ...(outer?.again === undefined
+        ? {}
+        : { within: { label: outer.label, again: outer.again, mb: outer.mb } }),
     };
   }
   const dir = explicitDir ?? defaultLedgerDir();
@@ -218,15 +220,23 @@ export function reservationFor(
   };
 }
 
-/** A short run holds a place many wait for: its own wait for the main line would be spent in it. */
+/**
+ * A short run holds a place many wait for: its own wait for the main line would be spent in it. And
+ * another short run inside it has that place and no more: what it asks beyond, nobody reserved.
+ */
 function refuseWithinShort(request: HeavyRequest, state: HeavyState): void {
-  if (state.on || state.within === undefined || request.short !== undefined) return;
-  const { label, again } = state.within;
+  if (state.on || state.within === undefined) return;
+  const { label, again, mb: place } = state.within;
   const mb = (request.baseMb ?? 0) + (request.units ?? 1) * request.unitMb;
+  if (request.short !== undefined && mb <= place) return;
+  const asks =
+    request.short === undefined
+      ? `reserves ${String(mb)} MB in the main line, and a short run never waits for that`
+      : `asks for ${String(mb)} MB and its place has ${String(place)}`;
   throw new HeavyNotShortError({
     label,
     again,
-    why: `${JSON.stringify(request.label)} inside it reserves ${String(mb)} MB in the main line, and a short run never waits for that; it did not start`,
+    why: `${JSON.stringify(request.label)} inside it ${asks}; it did not start`,
   });
 }
 

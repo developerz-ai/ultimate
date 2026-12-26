@@ -77,7 +77,8 @@ export function mergeIslands(layers: readonly IslandsLayer[]): IslandsSection {
   return {
     islands: {
       sharedChunks,
-      vendorSolid: vendorSolid ?? false,
+      // Never `??`: a `null` from an untyped config has to reach `islandsIssues`.
+      vendorSolid: vendorSolid === undefined ? false : vendorSolid,
       ...(vendorSolid === undefined ? { vendorSolidAuto: true } : {}),
       ...(minChunkSize === undefined ? {} : { minChunkSize }),
     },

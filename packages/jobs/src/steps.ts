@@ -100,7 +100,7 @@ export interface StepRunnerOptions {
    * left in flight by a body that returned without awaiting it. `executeJob` passes it.
    */
   readonly ended?: AbortSignal;
-  /** Of the claim: how long a step that failed waits for an earlier one the store has not answered. */
+  /** Of the claim: how long a step's answer waits for an earlier one the store has not taken yet. */
   readonly leaseMs?: number;
 }
 
@@ -342,7 +342,11 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     now,
   });
   const run: StepApi['run'] = (name, fn, runOptions) =>
-    inFlight.track(name, () => compensations.track(() => runStep(name, fn, runOptions)));
+    inFlight.track(
+      name,
+      () => compensations.track(() => runStep(name, fn, runOptions)),
+      runOptions?.once !== true,
+    );
 
   async function runStep<T>(
     name: string,
@@ -445,7 +449,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
       wakeAt,
       attempts: 1,
     });
-    throw new StepSuspension({ step: name, resumeAt: wakeAt, reason: 'sleep' });
+    throw new StepSuspension({ step: name, resumeAt: wakeAt, reason: 'sleep', begun: true });
   }
 
   const waitForEvent = waitForEventStep(core);

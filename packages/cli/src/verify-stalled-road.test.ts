@@ -43,6 +43,10 @@ const SHAPES = [
   // Longer than the shown tail, so a cut lands in it wherever the tail begins.
   `password="${many('quoted')}"`,
   `-----BEGIN PRIVATE KEY-----\n${many('pem')}\n-----END PRIVATE KEY-----`,
+  // Lines bun could have printed itself, each with a credential in it.
+  `\nsrc/${ENV.PROBE_API_TOKEN}.test.ts:`,
+  `✗ ${ENV.PROBE_API_TOKEN}.test.ts (worker crashed: SIGKILL)`,
+  'password="LEAK-one\n(pass) LEAK-two [1ms]\nsrc/LEAK-three.test.ts:\nLEAK-four"',
 ].join('\n');
 
 /** Killed in the middle of printing it: no end of it ever comes. */
@@ -51,10 +55,16 @@ const CUT_SHORT = `-----BEGIN RSA PRIVATE KEY-----\n${many('open')}`;
 const RED = {
   command: ['bun', 'test', './a.test.ts', './b.test.ts'],
   stdout: SHAPES,
-  stderr: `\na.test.ts:\n(pass) one [1ms]\n\nb.test.ts:\n${SHAPES}\n(fail) signs in with token=LEAK-name [1ms]\n\n 1 pass\n 1 fail\nRan 2 tests across 2 files. [9.00ms]`,
+  stderr: `\na.test.ts:\n(pass) one [1ms]\n\nb.test.ts:\n(fail) signs in with token=LEAK-name [1ms]\n${SHAPES}\n\n 1 pass\n 1 fail\nRan 2 tests across 2 files. [9.00ms]`,
 };
 const HUNG = {
-  command: ['bun', 'test', './c.test.ts'],
+  command: [
+    'bun',
+    'test',
+    '--api-key=LEAK-option',
+    '--define=API_TOKEN=LEAK-option',
+    './c.test.ts',
+  ],
   stdout: SHAPES,
   stderr: `\nc.test.ts:\n(fail) opens with secret: "LEAK-name" [1ms]\n${CUT_SHORT}`,
 };

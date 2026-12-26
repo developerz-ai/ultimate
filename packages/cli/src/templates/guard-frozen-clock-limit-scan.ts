@@ -93,8 +93,8 @@ export function codeOf(text: string): string {
 
 /** What every finding needs: most tests never read the clock, and are never scanned. */
 const READS_CLOCK = /\bDate\s*\.\s*now\b/;
-/** `Date.now()`, a bracket, or a name with the dot before it. */
-const EVENT = /(?<![\w$.])Date\s*\.\s*now\s*\(\s*\)|[([{]|[)\]}]|(\??\.\s*)?([A-Za-z_$][\w$]*)/g;
+/** `Date.now()`, a bracket or a comma, or a name with the dot before it. */
+const EVENT = /(?<![\w$.])Date\s*\.\s*now\s*\(\s*\)|[([{]|[)\]},]|(\??\.\s*)?([A-Za-z_$][\w$]*)/g;
 const MINUS = /\s*-\s*([A-Za-z_$][\w$]*)(?![\w$.([])/y;
 const BINDS = /\s*(?::\s*number\s*)?=(?![=>])\s*/y;
 /** What makes a fresh reading something else: `Date.now() + 5_000` is a deadline. */
@@ -121,8 +121,8 @@ const WRAPPED_MAX = 60;
 interface Frame {
   /** The call a value here is an argument of, through what hands it on. */
   readonly call: string;
-  /** The `expect(` whose value it is. */
-  readonly expects: { held?: Omit<FrozenElapsed, 'use'> } | undefined;
+  /** The `expect(` whose value it is; `past` its first argument, what follows is its message. */
+  readonly expects: { held?: Omit<FrozenElapsed, 'use'>; past?: true } | undefined;
   readonly message: boolean;
   /** The clock is a real one in here: the browser's, or `realClock()`'s from its line on. */
   live: boolean;
@@ -170,6 +170,11 @@ export function frozenElapsed(source: string): readonly FrozenElapsed[] {
     const [text, dot, name] = match;
     let end = at + text.length;
     const beside = code.slice(word.end, at).trim() === '';
+    if (text === ',') {
+      const open = frames.at(-1);
+      if (open?.own === true && open.frame.expects !== undefined) open.frame.expects.past = true;
+      continue;
+    }
     if (name === undefined && text.length === 1) {
       const top = frames.at(-1)?.frame;
       if ('([{'.includes(text)) {
@@ -234,7 +239,9 @@ export function frozenElapsed(source: string): readonly FrozenElapsed[] {
     } else if (binding.from !== -1 && bound && compared === undefined) {
       held.set(binding.name, 'elapsed');
     } else if (frame?.message === true) found.push({ ...value, use: 'message' });
-    else if (frame?.expects !== undefined) frame.expects.held ??= value;
+    else if (frame?.expects !== undefined && frame.expects.past !== true) {
+      frame.expects.held ??= value;
+    }
   }
   return found.sort((a, b) => a.index - b.index);
 }

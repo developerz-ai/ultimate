@@ -6,7 +6,14 @@ import { expect, test } from 'bun:test';
 import { t } from '@ultimat3/schema';
 import type { EndingsHarness } from './saga-endings-fixture';
 import type { EventLookup } from './steps-api';
-import { CarrierDown, gate, inFlightRig, MINUTE } from './steps-in-flight-rig-fixture';
+import {
+  CarrierDown,
+  gate,
+  HOUR,
+  inFlightRig,
+  LEASE_MS,
+  MINUTE,
+} from './steps-in-flight-rig-fixture';
 
 export function stepsCutShort(label: string, harness: EndingsHarness): void {
   const { time } = harness;
@@ -77,6 +84,50 @@ export function stepsCutShort(label: string, harness: EndingsHarness): void {
     expect((await (await run.attempt()).done).outcome).toBe('completed');
     expect(run.effects).toEqual(['charge']);
   });
+
+  // The sleep is not what the step was waiting for. Once: a step that never ends in time would run again
+  // at every bound for 30 days. A `once` step would not run at all, only fail before the sleep answers.
+  for (const { what, once, hours, park } of [
+    { what: 'a step cut at its bound', once: false, hours: [0, 720], park: 'sleep' },
+    { what: 'a step cut at its bound', once: false, hours: [0, 720], park: 'wait' },
+    { what: 'a once step cut there', once: true, hours: [720], park: 'sleep' },
+  ] as const) {
+    const how = once ? 'is left alone until' : 'runs again at once, and then after';
+    test(`${label}: ${what} ${how} the ${park} of 30 days beside it`, async () => {
+      const answer = { schema: t.object({}), timeout: '60d' } as const;
+      const run = await flow(
+        ({ step }, effects) =>
+          Promise.all([
+            step.run(
+              'charge',
+              (signal) => {
+                effects.push('charge');
+                return new Promise((stop) => signal.addEventListener('abort', () => stop(null)));
+              },
+              { once },
+            ),
+            park === 'sleep'
+              ? step.sleep('park', '30d')
+              : step.waitForEvent('park', 'never', answer),
+          ]),
+        { eventPoll: '30d' },
+      );
+      const due: number[] = [];
+      for (const _ of hours) {
+        const now = await run.attempt();
+        await until(async () => (await run.step('park')) !== undefined);
+        await run.over(now);
+        await run.pass(LEASE_MS, 1_000);
+        const { outcome, resumeAt = 0 } = await run.endsWithin(now, 5_000);
+        expect(outcome).toBe('suspended');
+        due.push(Math.max(0, Math.round((resumeAt - (await harness.now(run.driver))) / HOUR)));
+        await run.elapse(MINUTE);
+      }
+      expect(due).toEqual([...hours]);
+      expect(run.effects).toHaveLength(hours.length);
+      expect((await run.row()).attempt).toBe(0);
+    });
+  }
 
   // Two questions, not one behind the other: the event that is there wakes the run, whatever became of
   // the other lookup. With no time moved, or the bound of the first one would do it.

@@ -1,21 +1,24 @@
 // The page's open layers, the innermost last: one Escape closes one of them. `Popover` and `Menu`
 // close by it here. `Dialog` and `Drawer` leave it to the browser, and say only that while they are
-// open it is not the one beneath's. Every island bundles its own copy of this module, so the stack
+// open it is not the one beneath's. Which of them a key can be for is `modal-over.ts`'s. Every island bundles its own copy of this module, so the stack
 // lives on the document under one `Symbol.for` key, as `use-hotkeys.ts` does.
 
 import { isComposingKey } from '../composing-key';
-import { underModal } from '../modal-over';
+import { keyReaches } from '../modal-over';
 
 const SLOT: unique symbol = Symbol.for('ultimate.layers');
 
-/** What the stack holds: identity alone, so two builds on one page can share it. */
-type LayerHost = Document & { [SLOT]?: object[] };
+/** `root` is where it stands; a `<dialog>` has none here, the browser knows where that is. */
+interface Layer {
+  readonly root?: () => Element | undefined;
+}
+type LayerHost = Document & { [SLOT]?: Layer[] };
 
 /**
  * Puts `layer` on top of the stack; the answer takes it off, wherever it stands by then. Inert with
  * no document, as the effect that calls it is under a harness that has none.
  */
-export function holdLayer(layer: object = {}): () => void {
+export function holdLayer(layer: Layer = {}): () => void {
   if (typeof document === 'undefined') return () => undefined;
   const host = document as LayerHost;
   host[SLOT] = [...(host[SLOT] ?? []), layer];
@@ -44,12 +47,13 @@ const popoverIn = (root: Element | undefined): boolean =>
  * `SearchableSelect` that shut its list, a `CommandPalette`.
  */
 export function openLayer(root: () => Element | undefined, close: () => void): () => void {
-  const layer = {};
+  const layer: Layer = { root };
   const letGo = holdLayer(layer);
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event)) return;
-    if ((document as LayerHost)[SLOT]?.at(-1) !== layer) return;
-    if (popoverIn(root()) || underModal(root(), event)) return;
+    const reaches = keyReaches(event);
+    const top = (document as LayerHost)[SLOT]?.findLast((held) => reaches(held.root?.()));
+    if (top !== layer || popoverIn(root())) return;
     event.preventDefault();
     close();
   };

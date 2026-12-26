@@ -40,6 +40,7 @@ function Page() {
   const [edit, setEdit] = createSignal(false);
   const [dialog, setDialog] = createSignal(false);
   const [drawer, setDrawer] = createSignal(false);
+  const [help, setHelp] = createSignal(false);
   // While it is busy its owner refuses to close, as an upload under way does.
   page['__busy'] = true;
   page['__asked'] = 0;
@@ -72,6 +73,8 @@ function Page() {
       <button type="button" id="open-dialog" onClick={() => setDialog(true)}>Upload</button>
       <Dialog open={dialog()} title="Upload" onClose={unlessBusy(setDialog)} class="busy-dialog">
         <input id="dialog-name" aria-label="Name" /><input type="file" id="dialog-file" aria-label="File" />
+        <Popover open={help()} onOpenChange={setHelp} label="Help"
+          trigger={() => <button type="button" id="help" onClick={() => setHelp(true)}>Help</button>}><p id="help-text">Help</p></Popover>
       </Dialog>
       <button type="button" id="open-drawer" onClick={() => setDrawer(true)}>Comments</button>
       <Drawer open={drawer()} title="Comments" onClose={unlessBusy(setDrawer)} class="busy-drawer">
@@ -238,6 +241,30 @@ describe.skipIf(chrome === undefined && !required)('open layers in a browser', (
       }
       await press('Escape');
       expect(await read(POPOVER)).toBe(false);
+    },
+    STEP_MS * 2,
+  );
+
+  test(
+    'a Popover in a Dialog has the first Escape, also when another was opened beneath the Dialog',
+    async () => {
+      const state = `[document.getElementById('help-text') !== null, document.querySelector('.busy-dialog').open, ${POPOVER}]`;
+      await page().evaluate('window.__busy = false');
+      // With the focus in it, then with the focus nowhere, as after a press on its text.
+      for (const nowhere of [false, true]) {
+        await click('#open-dialog');
+        await click('#help');
+        await page().evaluate('window.__setPanel(true)');
+        await settled();
+        if (nowhere) await page().evaluate('document.activeElement.blur()');
+        expect(await read(state)).toEqual([true, true, true]);
+        await press('Escape');
+        expect(await read(state)).toEqual([false, true, true]);
+        await press('Escape');
+        expect(await read(state)).toEqual([false, false, true]);
+        await press('Escape');
+        expect(await read(state)).toEqual([false, false, false]);
+      }
     },
     STEP_MS * 2,
   );

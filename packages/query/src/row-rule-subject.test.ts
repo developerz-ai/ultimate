@@ -121,6 +121,19 @@ describe('a column no row carries', () => {
     expect(unselected).toEqual(['tags']);
   });
 
+  test('and a row that lets nobody look at it is served as the rule said', () => {
+    const [, mine] = ROWS;
+    if (mine === undefined) return expect.unreachable('a row of mine');
+    const shy = new Proxy(mine, {
+      getPrototypeOf: () => Reflect.get(Object(undefined), 'of').kind,
+    });
+    expect(() => Object.getPrototypeOf(shy)).toThrow(TypeError);
+    const own = can<unknown, Draft>('post:read', ({ row }) => row === null || row.ownerId === 'me');
+    const subject = { query: 'drafts', input: {}, actor: ctx.actor, ctx, row: shy };
+    expect(queryRowAdmitted(own, subject, 'http', new RowTally())).toBe(true);
+    expect(unselected).toEqual([]);
+  });
+
   test('is looked for with no decision made: each row is decided about once', async () => {
     const open = can<unknown, Note>('post:read', ({ row }) => row === null || row.hidden !== true);
     askAll(open);

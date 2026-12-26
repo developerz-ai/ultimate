@@ -68,6 +68,17 @@ describe('islands — default, merge and refusal', () => {
     expect(cause).toContain('islands.vendorSolid must be true or false, not');
   });
 
+  test('vendorSolid: null, from a config no compiler read, is refused and not taken for false', () => {
+    let refused: unknown;
+    try {
+      defineConfig({ name: 'app', islands: { vendorSolid: null as unknown as boolean } });
+    } catch (error) {
+      refused = error;
+    }
+    expect(isUltimateError(refused) && refused.code).toBe('X_CONFIG_INVALID');
+    expect(isUltimateError(refused) && refused.cause).toContain('islands.vendorSolid must be');
+  });
+
   test('minChunkSize: absent when nobody said it, and the last layer that did wins', () => {
     const unsaid = defineConfig({ name: 'app' });
     expect(unsaid.islands).not.toHaveProperty('minChunkSize');

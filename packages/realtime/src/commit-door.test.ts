@@ -22,6 +22,9 @@ const change = (txid: string, table = 'orders'): ChangeEvent => ({
 
 afterEach(() => setDbClient(undefined));
 
+/** An answer that shows no commit at all. */
+const NONE: SeenCommits = Object.assign(() => false, { over: () => false });
+
 /** A database, its node's clock, and a door between them. */
 function world(options: { reader?: boolean; read?: (table: string) => boolean } = {}) {
   const committed = new Set<string>();
@@ -39,7 +42,8 @@ function world(options: { reader?: boolean; read?: (table: string) => boolean } 
         questions += 1;
         if (answers !== undefined) return await answers();
         const then = new Set(committed);
-        return (txid) => then.has(txid);
+        const seen = (txid: string): boolean => then.has(txid);
+        return Object.assign(seen, { over: seen });
       };
     },
     read: options.read ?? (() => true),
@@ -204,7 +208,7 @@ describe('a commit that is not seen in time', () => {
     await step(60_000);
     commit('7');
     answerWith(undefined);
-    hung[1]?.(() => false);
+    hung[1]?.(NONE);
     await step(COMMIT_HOLD_MS);
     expect(questions()).toBe(3);
     expect(late).toEqual([['orders']]);
@@ -220,7 +224,7 @@ describe('a commit that is not seen in time', () => {
     answerWith(undefined);
     await step(4_000);
     expect(questions()).toBe(2);
-    late?.(() => false);
+    late?.(NONE);
     await step(0);
     void door.arrive(change('8'));
     expect(passed).toEqual(['7', '8']);

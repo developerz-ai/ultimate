@@ -181,6 +181,24 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
         await server.execute(raw(reset));
         expect(await warned()).toHaveLength(1);
       }
+      // In the migrator's own role: its right to create is not the one to take back.
+      await server.execute(raw(`grant ${migrator} to ${name}_b`));
+      await server.execute(raw(`grant create on schema aside to ${migrator}`));
+      const [member, schema] = await warned();
+      expect(member?.cause).toContain(`is a member of ${migrator}`);
+      expect(member?.fix).toStartWith(
+        `psql "$DATABASE_URL" -c 'revoke ${migrator} from ${name}_b'   # `,
+      );
+      expect(schema?.fix).toContain("revoke create on schema aside from public'   # ");
+      await server.execute(raw(`revoke ${migrator} from ${name}_b`));
+      expect(await warned()).toHaveLength(1);
+      // Another tool's table under a policy names nobody to give a found object to either.
+      await server.execute(raw(`create function mine() returns int language sql as 'select 1'`));
+      await server.execute(raw(`alter function mine() owner to ${ROLE}`));
+      expect((await warned()).at(-1)?.fix).toContain(
+        `function public.mine() owner to "${migrator}"`,
+      );
+      await server.execute(raw('drop function mine()'));
       // And where nothing says who it is, the command names nobody it cannot know.
       await server.execute(raw('drop table x_migrations'));
       const fix = (await warned())[0]?.fix ?? '';

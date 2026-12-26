@@ -428,7 +428,7 @@ visible ones gets a short page.
 | a condition on a column the rows do not carry | `X_QUERY_COLUMN_UNSELECTED`, on the call and at subscribe |
 | a condition on a whole `money()`, an `arrayOf()` or `bytes()` column, or the order of a `json()` one | a page has the database's answer, and `X_INVARIANT_VIOLATED` for a whole money, which is two columns there. On a live query the subscriber it holds for is refused, `X_QUERY_SCOPE_UNCOMPOSABLE` at subscribe: each row is judged in memory. `is-null` and `is-not-null` are answered on both |
 | a build with `sourceFor(…, { unenforced })` | no scope: there is no admitted actor to scope by |
-| an `or` group or a `via` hop | handed to the provider on `RowWindow.nodes`, for `.andWhereNode(node)`; a provider that never reads them while a `via` is there is logged once per query, `query.policy.scope_unread`. On a live query the subscriber it holds for is refused, `X_QUERY_SCOPE_UNCOMPOSABLE` at subscribe — `.page()` serves it |
+| an `or` group or a `via` hop | handed to the provider on `RowWindow.nodes`, for `.andWhereNode(node)`; a provider that never reads them while a `via` is there has its read refused, `X_QUERY_SCOPE_UNCOMPOSABLE`: nobody narrowed those rows. On a live query the subscriber it holds for is refused, `X_QUERY_SCOPE_UNCOMPOSABLE` at subscribe — `.page()` serves it |
 
 The top level is a conjunction, and `and()` over scoped clauses joins their scopes into one.
 

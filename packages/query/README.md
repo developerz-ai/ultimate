@@ -278,7 +278,7 @@ forgetting the policy, and the reason is what tells the next reader which of the
 | `sealed-shape.ts` | a live read may not filter or order on a `.sealed()` column — refused at subscribe |
 | `live-collation.ts` | a live read ordered by a declared text column not `collate('C')` — refused at subscribe, `X_LIVE_ORDER_COLLATION` |
 | `scope-compose.ts` | a `scoped()` policy's predicate composed into the read before the page is cut; the rule per row, for a scoped and for a `live: true` read; `assertLiveScope` and `inLiveScope`, a live subscriber's half |
-| `policy-warnings.ts` | what a read says, once, about a policy it could not apply as written: `query.policy.row_unasked`, `.scope_unread`, `.column_unselected`, `.live_scope_after_cut`, `.rule_threw` |
+| `policy-warnings.ts` | what a read says, once, about a policy it could not apply as written: `query.policy.row_unasked`, `.column_unselected`, `.live_scope_after_cut`, `.rule_threw` |
 | `row-tally.ts` | what a rule did about the rows of one read: which error is a row's, when the read fails with it, and that a short answer is not kept |
 | `cache-lease.ts` | `ttlMs` / `negativeTtlMs` of one tier read |
 | `page-window.ts` | the rows one page serves and where the next resumes — from the rows the source read; a bounded refill past rows a rule dropped |
@@ -422,9 +422,10 @@ narrowed source returns; a row it refuses is dropped (`read-scope.test.ts`).
 - An `or`/`and`/`via` node is added with `Builder.whereNode(node)` and handed to a function
   provider on `RowWindow.nodes`, in `@ultimat3/entity`'s shape: `chain.andWhereNode(node)` puts the
   whole scope in one statement. `from()` re-applies a node only when no `via` is under it; a provider
-  that never reads `nodes` while one is, is named once: `query.policy.scope_unread`.
+  that never reads `nodes` while one is has its read refused.
 - Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`): a tree on a LIVE read (the matcher patches a flat shape),
-  and a `via` over `from()` given a list of rows (no statement to run the hop in).
+  and a `via` over `from()` given a list of rows (no statement to run the hop in) or a function that
+  never read `window.nodes`.
 - A rule STRICTER than its scope never ends a listing early: a page's cursor and `hasMore` come
   from the rows the source read, not the rows the rule left. Dropped rows are refilled from up to
   `RULE_REFILL_WINDOWS` (4) further windows; a page the bound cuts short still carries a cursor at

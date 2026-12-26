@@ -73,7 +73,7 @@ export class CommitDoor {
   readonly #late = new Map<string, Set<string>>();
   /** The late transactions past that many, as one. */
   #more: Overflow | undefined;
-  #seen: SeenCommits = () => false;
+  #seen: SeenCommits = Object.assign(() => false, { over: () => false });
   /** The question waited for. One given up may still be out. */
   #question: Promise<void> | undefined;
   #out = 0;
@@ -152,7 +152,9 @@ export class CommitDoor {
     const asked = this.#asked;
     const answer = async (): Promise<void> => {
       try {
-        const seen = (await this.#deps.reader()?.()) ?? (() => true);
+        // No database left to ask: nothing to wait for.
+        const seen =
+          (await this.#deps.reader()?.()) ?? Object.assign(() => true, { over: () => true });
         if (asked > this.#heard) {
           this.#heard = asked;
           this.#seen = seen;
@@ -209,7 +211,7 @@ export class CommitDoor {
   #moreSeen(): Iterable<string> {
     const more = this.#more;
     if (more === undefined || this.#heard === more.since) return [];
-    if (this.#seen.over?.(more.last) ?? this.#seen(more.last)) this.#more = undefined;
+    if (this.#seen.over(more.last)) this.#more = undefined;
     else if (more.told) return [];
     more.told = true;
     return more.tables;

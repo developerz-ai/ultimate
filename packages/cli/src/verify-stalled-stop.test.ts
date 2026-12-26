@@ -2,7 +2,7 @@
 // finding, its `meta` and the file with the whole output agree on what had finished. Nothing here is
 // timed: the stop comes once each test that hangs has said that it is running.
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory primitive; the fixture suite is real files in a real root.
 import { mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
@@ -227,6 +227,90 @@ describe('stopStep', () => {
     );
     expect(kept).toContain('$ bun test ./b.test.ts   # stopped after ');
     expect(kept).not.toContain('c.test.ts');
+  });
+});
+
+describe('what bun reported is read as it was printed, and shown cut', () => {
+  // The password is a word, as in many a CI file, and the names of files and tests have it in them.
+  const PASSWORD = 'postgres';
+  beforeEach(() => {
+    process.env['PROBE_DB_PASSWORD'] = PASSWORD;
+  });
+  afterEach(() => {
+    delete process.env['PROBE_DB_PASSWORD'];
+  });
+
+  const told = async (command: readonly string[], stderr: string, settled = false) => {
+    const root = await mkdtemp(join(tmpdir(), 'x-stop-step-'));
+    roots.push(root);
+    const done = ['bun', 'test', './postgres-done.test.ts'];
+    const runner: Runner = async (argv) => {
+      const result = { command: argv, code: 0, ok: true, stdout: '', durationMs: 1 };
+      if (argv === done)
+        return {
+          ...result,
+          stderr:
+            '\npostgres-done.test.ts:\n(pass) one [1ms]\n\n 1 pass\n 0 fail\nRan 1 test across 1 file. [9.00ms]',
+        };
+      // real-clock: settles inside the kill's own wait
+      await Bun.sleep(100);
+      return { ...result, code: 1, ok: false, stderr };
+    };
+    const guard = guardStep(runner, `unit@${crypto.randomUUID()}`, {});
+    const record = recordRuns(guard.runner);
+    if (settled) await record.runner(done, { cwd: root });
+    void record.runner(command, { cwd: root });
+    // real-clock: past twice the slowest run that finished, so what is in flight reads as a hang
+    await Bun.sleep(20);
+    const selecting = { root, runner };
+    const { expiry, report } = await stopStep({
+      selecting,
+      step: 'unit',
+      runId: RUN_ID,
+      guard,
+      record,
+    });
+    const deadline = { ms: 50, declaredMs: 50 };
+    return {
+      report,
+      stop: stepTimeoutFinding('unit', deadline, expiry, 'x verify', report),
+      red: failedBeforeDeadline('unit', expiry, 'x verify'),
+    };
+  };
+
+  test('a file is found by its name, whatever is cut from the text, and a fix names it', async () => {
+    const files = ['./postgres.test.ts', './b.test.ts', './c.test.ts'];
+    const { report, stop } = await told(
+      ['bun', 'test', ...files],
+      // The value never closes: everything after it is cut, and nothing after it is lost.
+      '\npostgres.test.ts:\n(pass) one [1ms]\ntoken: "a\n\nb.test.ts:\n(fail) two [1ms]\n\nc.test.ts:\n',
+      true,
+    );
+    expect(report.files).toEqual([
+      { path: 'b.test.ts', status: 'finished', verdict: 'failed' },
+      { path: 'c.test.ts', status: 'interrupted' },
+      { path: 'postgres-done.test.ts', status: 'finished', verdict: 'passed' },
+      { path: 'postgres.test.ts', status: 'finished', verdict: 'passed' },
+    ]);
+    expect(stop.fix).toStartWith('bun test ./c.test.ts   # ');
+  });
+
+  test('a name known only from the text is shown cut, and no command is made of it', async () => {
+    const { stop, red } = await told(
+      ['bun', 'test', '.live.test.'],
+      '\nsrc/postgres.live.test.ts:\n(fail) as postgres [1ms]\n\nsrc/postgres-two.live.test.ts:\n',
+    );
+    expect(red?.cause).toContain(
+      '1 failing test(s) before its deadline stopped it: src/[redacted].live.test.ts',
+    );
+    expect(red?.meta).toMatchObject({ failed: ['(fail) as [redacted] [1ms]'], count: 1 });
+    expect(red?.fix).toBe('x verify --only unit --json');
+    expect(red?.at).toBeUndefined();
+    expect(stop.cause).toContain(
+      'still running when it was stopped: src/[redacted]-two.live.test.ts',
+    );
+    expect(stop.fix).toStartWith('x verify --only unit --json   # ');
+    expect(JSON.stringify([stop, red])).not.toContain(PASSWORD);
   });
 });
 

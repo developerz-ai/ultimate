@@ -8,7 +8,16 @@ import { generateMigration, pgliteClient, raw, setDbClient, statementsOf } from 
 import { type Database, type Driver, database, memoryDriver } from './database';
 import type { EntityError } from './errors';
 import { resetJsonTextNotices } from './json-operand';
-import { docs, EQUAL, HELD, idOf, JSON_TEXT, NOT_EQUAL, seedDocs } from './json-operand-fixture';
+import {
+  declareDocs,
+  docs,
+  EQUAL,
+  HELD,
+  idOf,
+  JSON_TEXT,
+  NOT_EQUAL,
+  seedDocs,
+} from './json-operand-fixture';
 import { postgresDriver } from './pg-driver';
 import { clearRegistry } from './registry';
 
@@ -20,6 +29,7 @@ const NUL_TEXT = '"\\u0000"';
 const client = pgliteClient();
 
 beforeAll(async () => {
+  declareDocs();
   setDbClient(client);
   const migration = generateMigration({
     entities: [docs.$describe()],
@@ -126,6 +136,27 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     } finally {
       warn.mockRestore();
       if (five !== null) await db.docs.insert(five);
+    }
+  });
+
+  test('a hop compares what is stored: the string "5" finds itself, and neither the number nor a notice', async () => {
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+    const alike = async (label: string) =>
+      (
+        await db.docs
+          .andWhereNode({
+            via: { column: 'data', entity: 'json_operand_docs', target: 'data' },
+            where: [{ column: 'label', op: 'eq', value: label }],
+          })
+          .all()
+      ).map((row) => row.label);
+    try {
+      for (const label of ['digits', 'number', 'object', 'deep']) {
+        expect(await alike(label)).toEqual([label]);
+      }
+      expect(warn.mock.calls).toEqual([]);
+    } finally {
+      warn.mockRestore();
     }
   });
 

@@ -18,12 +18,19 @@ export const NEVER = sql`1 = 0`;
  */
 export const jsonBind = (text: string): SqlFragment => sql`${text}::text::jsonb`;
 
-/** An operand's one bind; none for a `json()` one nothing holds, which `operandFor` has refused. */
-const bindsOf = (kind: ColumnKind | undefined, each: unknown): readonly SqlFragment[] => {
-  if (kind !== 'jsonb') return [sql`${each}`];
-  const text = jsonOperand(each);
-  return text === undefined ? [] : [jsonBind(text)];
-};
+/** Each `json()` operand's text; none for one nothing holds, which `operandFor` has refused. */
+const jsonTexts = (list: readonly unknown[]): readonly string[] =>
+  list.map(jsonOperand).filter((text) => text !== undefined);
+
+/** One bind per value. */
+const bindsOf = (kind: ColumnKind | undefined, list: readonly unknown[]): readonly SqlFragment[] =>
+  kind === 'jsonb' ? jsonTexts(list).map(jsonBind) : list.map((each) => sql`${each}`);
+
+/** One bind for the list: an array literal, or for `jsonb`, which has none, one JSON list. */
+const packed = (column: SqlFragment, kind: ColumnKind | undefined, list: readonly unknown[]) =>
+  kind === 'jsonb'
+    ? sql`${column} in (select jsonb_array_elements(${jsonBind(`[${jsonTexts(list).join()}]`)}))`
+    : sql`${column} = any(${arrayLiteral(list)})`;
 
 /**
  * `in` reads a LIST or nothing. A scalar used to be wrapped into a one-element list, which matched
@@ -52,8 +59,8 @@ export const inListSql = (
     present.length === 0
       ? undefined
       : bindsAsArray(kind, present.length)
-        ? sql`${column} = any(${arrayLiteral(present)})`
-        : sql`${column} in (${join(present.flatMap((each) => bindsOf(kind, each)))})`;
+        ? packed(column, kind, present)
+        : sql`${column} in (${join(bindsOf(kind, present))})`;
   const nulls = present.length === value.length ? undefined : sql`${column} is null`;
   if (list === undefined) return nulls ?? NEVER;
   return nulls === undefined ? list : sql`(${list} or ${nulls})`;

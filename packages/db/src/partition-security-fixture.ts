@@ -469,11 +469,14 @@ export const PARTITION_PROOFS: Readonly<Record<string, Proof>> = {
     const app = await roleOf(await seat.app());
     await seat.migrator();
     expect(await may(app)).toBe(true);
-    const set = await client.one<{ definer: boolean; path: string }>(
+    const set = await client.one<{ definer: boolean; settings: unknown }>(
       raw(
-        `select prosecdef as definer, proconfig[1] as path from pg_proc where oid = '${PARTITION_SIGNATURE}'::regprocedure`,
+        `select prosecdef as definer, to_jsonb(proconfig) as settings from pg_proc where oid = '${PARTITION_SIGNATURE}'::regprocedure`,
       ),
     );
-    expect(set).toEqual({ definer: true, path: 'search_path=pg_catalog, public, pg_temp' });
+    expect(set).toEqual({
+      definer: true,
+      settings: ['DateStyle=ISO, YMD', 'TimeZone=UTC', 'search_path=pg_catalog, public, pg_temp'],
+    });
   },
 };

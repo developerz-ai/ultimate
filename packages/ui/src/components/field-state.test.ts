@@ -168,13 +168,12 @@ describe('heldPick', () => {
     form.dispatch('reset', {});
     setValue('d');
     solid.flush();
-    // Given twice: the first value between the two is what the browser had put over it.
-    const seen: unknown[] = [];
-    for (let turn = 0; turn < 2; turn += 1) {
+    // And one given by a timer of the page's own, whatever the reset had put off.
+    setTimeout(() => setValue('e'));
+    for (const stands of ['e', 'e']) {
       await over();
-      seen.push(held.now());
+      expect(held.now()).toBe(stands);
     }
-    expect(seen).toEqual(['a', 'd']);
     dispose();
   });
 

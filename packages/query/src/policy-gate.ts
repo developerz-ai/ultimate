@@ -51,21 +51,22 @@ const PROBED: ReadonlySet<string> = new Set(['then', 'toJSON']);
  * asked for. `'hidden' in row` asks first, and is no read.
  */
 function sayUnselected(policy: QueryPolicy, { query, input, actor, row, ctx }: QuerySubject): void {
-  if (typeof row !== 'object' || row === null) return;
-  const kind: unknown = Object.getPrototypeOf(row);
-  if (kind !== Object.prototype && kind !== null) return;
-  const heard = new Proxy(row, {
-    get(target, column) {
-      if (typeof column === 'string' && !(column in target) && !PROBED.has(column)) {
-        warnColumnUnselected(query, policy.label, column);
-      }
-      return Reflect.get(target, column);
-    },
-  });
+  // All of it: the row was decided about already, and nothing that is only said may change that.
   try {
+    if (typeof row !== 'object' || row === null) return;
+    const kind: unknown = Object.getPrototypeOf(row);
+    if (kind !== Object.prototype && kind !== null) return;
+    const heard = new Proxy(row, {
+      get(target, column) {
+        if (typeof column === 'string' && !(column in target) && !PROBED.has(column)) {
+          warnColumnUnselected(query, policy.label, column);
+        }
+        return Reflect.get(target, column);
+      },
+    });
     policy.run({ input, actor, row: heard, ctx });
   } catch {
-    // The rule's answer about the row itself is the one that counts, and it was given already.
+    // The rule's answer about the row itself is the one that counts.
   }
 }
 

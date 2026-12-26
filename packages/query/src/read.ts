@@ -144,8 +144,10 @@ export function builtFor(
     const audit = auditFor(target, ctx, options);
     // A source handed out is executed by its caller — `@ultimat3/mcp`'s served tool among them —
     // so an audited read records per `execute()`, and a build that refuses records here.
-    // Built as a named actor, it executes as that actor: the actor lives in this frame alone.
-    const bind = options.actor === undefined ? undefined : ctx;
+    // Built as a named actor or under a context handed in, it executes as that one: the caller's own
+    // may be another by then. A build that decided about nobody is run in its reader's (`live.ts`).
+    const named = options.ctx !== undefined && options.unenforced === undefined;
+    const bind = options.actor !== undefined || named ? ctx : undefined;
     if (audit === null) return boundTo(bind, await admitAndBuild(target, raw, ctx, options, null));
     let input: unknown;
     const source = await auditedBuild(audit, async () => {

@@ -70,7 +70,9 @@ function rig(
     visible: () => true,
     matcher: () => ({ entities: ['posts'], match }),
   };
-  const entry = queryEntry('liveFeed:1', definition, input, definition.matcher(input));
+  const entry = queryEntry('liveFeed:1', definition, input, definition.matcher(input), {
+    tenant: 'o1',
+  });
   entry.rows = seated;
   // As a landed read leaves it: a window no read has filled is never patched.
   entry.generation = 1;
@@ -317,7 +319,9 @@ describe('a live row travels under its RECORD key', () => {
       rowEntity: () => 'posts',
       rowKey: () => composite,
     };
-    const entry = queryEntry('liveFeed:1', definition, input, definition.matcher(input));
+    const entry = queryEntry('liveFeed:1', definition, input, definition.matcher(input), {
+      tenant: 'o1',
+    });
     entry.rows = seated;
     entry.generation = 1;
     entry.applied = 1;

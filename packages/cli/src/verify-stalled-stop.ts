@@ -1,7 +1,7 @@
 // Stopping a step and reading what it had done: every child it started is recorded while it runs,
 // and at the stop their output becomes the files' outcomes and the one file that keeps all of it.
 // Both stops come through here, the deadline's and the idle limit's (`verify-stalled-idle.ts`), and
-// so does all their output: the record hands it out cut of credentials, and in no other way.
+// so does all their output: read raw for how far each file got, shown only cut of credentials.
 
 import type { TestType } from '@ultimat3/testing';
 import { TEST_TYPES } from '@ultimat3/testing';
@@ -24,8 +24,8 @@ import { stepTestFiles } from './verify-tests';
 
 interface RecordedRun {
   readonly command: readonly string[];
-  /** Cut of credentials as it is asked for. Absent while it runs, for good when it never settled. */
-  readonly result?: () => ExecResult;
+  /** As it was printed. Absent while it runs, and for good when it never settled. */
+  readonly result?: ExecResult;
 }
 
 export interface RunRecord {
@@ -68,11 +68,7 @@ export function recordRuns(runner: Runner): RunRecord {
       run.result = result;
       return result;
     },
-    read: () =>
-      runs.map(({ command, result }) => ({
-        command,
-        ...(result === undefined ? {} : { result: () => redactedRun(result) }),
-      })),
+    read: () => runs.map(({ command, result }) => ({ command, ...(result && { result }) })),
     last: () => {
       if (spoke === undefined) return undefined;
       const { run, stream, end } = spoke;
@@ -97,16 +93,16 @@ const settledRun = (command: readonly string[], result: ExecResult) => ({
   printed: {
     command,
     ended: `exit ${String(result.code)} after ${secondsOf(result.durationMs)}`,
-    text: execOutput(result),
+    text: execOutput(redactedRun(result)),
   },
 });
 
-/** A run the guard answered for, with nothing of its raw output: what the record has instead. */
-const safeRun = (run: InFlightRun, result?: ExecResult): StoppedRun => {
+/** A run the guard answered for, with what may be shown of it. */
+const shownRun = (run: InFlightRun, result?: ExecResult): StoppedRun => {
   if (run.output === undefined) return run;
   return result === undefined
-    ? { ...run, output: redactedText(run.output) }
-    : { ...run, output: execOutput(result), reported: reportedBy(result) };
+    ? { ...run, shown: redactedText(run.output) }
+    : { ...run, shown: execOutput(redactedRun(result)), reported: reportedBy(result) };
 };
 
 const cutRun = (run: StoppedRun) => {
@@ -173,7 +169,7 @@ export async function stopStep(input: {
   const cut: StoppedRun[] = [];
   const runs: { readonly test: TestRunOutput; readonly printed: PrintedRun }[] = [];
   for (const [index, { command, result }] of atStop.entries()) {
-    const now = (result ?? after[index]?.result)?.();
+    const now = result ?? after[index]?.result;
     const at = result === undefined ? waiting.findIndex((run) => run.command === command) : -1;
     const [run] = at < 0 ? [] : waiting.splice(at, 1);
     if (run === undefined) {
@@ -181,12 +177,12 @@ export async function stopStep(input: {
       continue;
     }
     // Without `output` the run never settled for the guard, and a later answer is not whole either.
-    const safe = safeRun(run, now);
-    cut.push(safe);
-    runs.push(cutRun(safe));
+    const shown = shownRun(run, now);
+    cut.push(shown);
+    runs.push(cutRun(shown));
   }
   // The guard's own list stays whole, whatever it was handed past the record.
-  const expiry = { ...expired, inFlight: [...cut, ...waiting.map((run) => safeRun(run))] };
+  const expiry = { ...expired, inFlight: [...cut, ...waiting.map((run) => shownRun(run))] };
   const files = await outcomesOf(
     input.selecting,
     input.step,

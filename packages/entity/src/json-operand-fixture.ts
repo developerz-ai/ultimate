@@ -6,15 +6,24 @@ import { text, uuid } from './columns';
 import { json } from './columns-data';
 import type { Database } from './database';
 import { entity } from './entity';
+import { entityForTable } from './registry';
 
-export const docs = entity('json_operand_docs', {
-  columns: {
-    id: uuid().primaryKey(),
-    label: text({ max: 20 }),
-    data: json(t.json()),
-    note: json(t.object({ n: t.number })).nullable(),
-  },
-});
+const declare = () =>
+  entity('json_operand_docs', {
+    columns: {
+      id: uuid().primaryKey(),
+      label: text({ max: 20 }),
+      data: json(t.json()),
+      note: json(t.object({ n: t.number })).nullable(),
+    },
+  });
+
+export const docs = declare();
+
+/** A hop finds its target by name, and another file may have cleared the registry since. */
+export const declareDocs = (): void => {
+  if (entityForTable(docs.$table) === undefined) declare();
+};
 
 export const idOf = (index: number): string =>
   `00000000-0000-7000-8000-${String(index).padStart(12, '0')}`;

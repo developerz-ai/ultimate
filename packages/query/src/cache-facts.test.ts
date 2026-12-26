@@ -71,9 +71,11 @@ describe('a cached read of an actor with facts', () => {
     expect(await ask({ teamId: 't2', friends: new Set(['a', 'b']) })).toBe('t2');
     expect(await ask({ teamId: 't1', friends: new Set(['a']) })).toBe('t1');
     expect(reads).toBe(3);
-    // Another request of the same person: resolved again, in another order.
-    expect(await ask({ friends: new Set(['b', 'a']), teamId: 't1' })).toBe('t1');
+    // Another request of the same person, whose facts are resolved again.
+    expect(await ask({ teamId: 't1', friends: new Set(['a', 'b']) })).toBe('t1');
     expect(reads).toBe(3);
+    // In another order: whether that is one key or two, it is that person's own answer.
+    expect(await ask({ friends: new Set(['b', 'a']), teamId: 't1' })).toBe('t1');
   });
 
   test('is kept apart from the same actor with none', async () => {

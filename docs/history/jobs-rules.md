@@ -109,7 +109,7 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   answered differently on a later replay, 58 before), and a sleep under a `withLock` waited for the very
   step that wanted the lock. What is left: the failure goes on the row with the park
   (`LeftBehind.unheard`) and is warned about, `jobs.step.failed-unheard`. **Known gap:** it runs again at
-  the wake, 30 days on under `sleep('30d')`, and so does a step cut at the bound. Counting either needs
+  the wake, 30 days on under `sleep('30d')`. Counting it needs
   to know whether a `catch` of the body's would have taken it, which a body that is over cannot say.
 - **A step behind a call that is no step is refused, and named** (`jobs.step.not-started`, 2026-12-26).
   `Promise.all([step.waitForEvent('answer'), (async () => { await own(); await step.run('ask', fn) })()])`
@@ -121,6 +121,10 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   of its own is waited for as it is.
 - **A step a drain cut makes the run due now** (`interrupted`): nothing of it failed, and beside
   `sleep('30d')` a deploy put it off for as long.
+- **A step cut at the bound makes the run due now too, once for each sleep or wait** (2026-12-26). It is
+  uncounted, so due at every cut, a step that never ends in time ran again each lease for 30 days: only an
+  attempt that BEGAN one of its parks does it (`StepSuspension.begun`), and the next one finds that on the
+  record. Not for a `once` step: it would not run, only fail before the sleep it races has answered.
 - **The bound is the job's `timeout`, counted from the attempt's start; with none, one lease**
   (`visibleAt - updatedAt`, both the claim statement's). Never none at all: a step that ends only on
   its signal would hold the slot for good. Past the bound the signal aborts BEFORE the nack.
@@ -178,13 +182,17 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   most for a record on its way: past it the attempt's own bounds count, not a `timeout` spent waiting.
   A FAILURE waits on while an answer that has landed is held back by such a record: that answer wins on
   the next replay whatever the body hears now, so heard first, the failure cost an attempt, or a body
-  that caught it went the other way. One lease at most, counted from the failure (2026-12-26): without
-  that a job with no `timeout` never ended, and it was dead in 45 ms on 33.3.0. The steps beside it get
-  what is left of that lease, not a second one (`heldMs`). A park does not wait on, nothing acts on one,
+  that caught it went the other way. The steps beside it get what is left
+  of the lease it has waited in, not a second one (`heldMs`). A park does not wait on, nothing acts on one,
   but it leaves behind a failure that came before it.
-- **An answer waits for the records before it without a bound.** A bound would let it overtake one that
-  lands later, and the next replay would differ. The price: a step whose record is never answered,
-  awaited or not, holds the later ones until the lease is lost or `timeout` fails the job.
+- **An answer waits one lease for a record before it, counted from when that went on its way**
+  (2026-12-26), and so does a failure held back by such an answer. It had no bound: a race whose loser's
+  record never came kept its slot for good in a job with no `timeout`, and 33.3.0 answered it at once. A
+  body that awaits that step itself waits on, as on 33.3.0. **Known gap:** a record that lands after more
+  than a lease, under the same claim, is first on the next replay, and a race can answer differently there.
+- **Known gap: a race won by a failure the body catches.** That step runs again on every replay, so a
+  slower one on the record is answered first. 33.3.0 does the same. Replaying the failure needs what was
+  thrown and that the body went on after it on the record, and a caught step would no longer be tried again.
 - **`completedAt` is strictly increasing within a run** (`stamp`): `max(now, latest + 1)`. Two steps end in
   one millisecond, and the next worker's clock may be behind. No column was added: rows of an earlier
   release sort by the same instant, ties by `startedAt`, then by name.

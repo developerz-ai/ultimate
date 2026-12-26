@@ -211,10 +211,9 @@ export function unitFailure(
   files: readonly string[] = [],
 ): { code: string; cause: string; fix: string } | undefined {
   if (!ran.timedOut && ran.code === 0) return undefined;
+  if (ran.timedOut) return timedOutFinding(name, unitOf(name).test, ran.output, timeoutMs, files);
   // Whole, before a line is taken from it: the finding stands in a public CI log.
-  const output = redactedText(ran.output);
-  if (ran.timedOut) return timedOutFinding(name, unitOf(name).test, output, timeoutMs, files);
-  return suiteFailure(name, ran.code ?? 1, output);
+  return suiteFailure(name, ran.code ?? 1, redactedText(ran.output));
 }
 
 /** A green run that left no lcov: nothing was measured. */

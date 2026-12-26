@@ -16,7 +16,6 @@ import type { AnyQuery } from './query';
 
 /** The log messages this writes: a subscriber matches `log.record`'s `message` against one. */
 export const ROW_RULE_UNASKED = 'query.policy.row_unasked';
-export const SCOPE_NODES_UNREAD = 'query.policy.scope_unread';
 export const ROW_COLUMN_UNSELECTED = 'query.policy.column_unselected';
 export const LIVE_SCOPE_AFTER_CUT = 'query.policy.live_scope_after_cut';
 export const ROW_RULE_THREW = 'query.policy.rule_threw';
@@ -60,16 +59,6 @@ export function warnRowRuleUnasked(target: AnyQuery, policy: QueryPolicy): void 
     fix: file
       ? `policy: can('<permission>', ({ actor, input }) => …)   # in query "${target.name}": decide on the input, and load the row under ctx.actor inside download.handle`
       : `${scopedFix(policy)}   # in query "${target.name}", scoped and actorHas from @ultimat3/policy: the rule is then asked per row, and [] (every row) is for whoever may see all — or filter in sql and give this query a rule that does not read row`,
-  });
-}
-
-/** A scope with a `via` hop was handed to a provider that never read `window.nodes`. */
-export function warnScopeUnread(query: string, relation: string): void {
-  if (!isNews(SCOPE_NODES_UNREAD, query)) return;
-  logger.warn(SCOPE_NODES_UNREAD, {
-    query,
-    cause: `the scope of query "${query}" has a via hop, which only the statement can answer, and the function it hands to from() never read window.nodes: its rows are not narrowed by that scope`,
-    fix: `sql: () => from(${renderFixLiteral(relation, '<table>')}, (window) => (window.nodes ?? []).reduce((chain, node) => chain.andWhereNode(node), <the chain>).all())   # in query "${query}": <the chain> is the repository call it already makes, its where, order and limit`,
   });
 }
 

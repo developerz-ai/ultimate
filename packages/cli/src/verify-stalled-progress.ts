@@ -2,6 +2,7 @@
 // command that runs the interrupted file alone closes the gap only when every other file had finished
 // without a failure, so it is offered as that only then.
 
+import { REDACTED } from '@ultimat3/core';
 import { quoteArg } from './shell-quote';
 import type { FileOutcome } from './verify-stalled-files';
 import type { KeptOutput } from './verify-stalled-output';
@@ -129,7 +130,9 @@ export function stoppedFix(input: {
   readonly rerun: string;
   readonly longer: string;
 }): string {
-  const { files, running, rerun, longer } = input;
+  const { files, rerun, longer } = input;
+  // A name that was cut is no file to run.
+  const running = input.running.filter((path) => !path.includes(REDACTED));
   if (files === undefined) {
     return running.length > 0
       ? `${aloneCommand(running)}   # what had not finished, alone; the whole step: ${rerun}; ${longer}`

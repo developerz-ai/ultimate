@@ -142,7 +142,7 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
     name: 'create or replace function … returns jsonb',
     identifier: PARTITION_FUNCTION,
     pattern:
-      /^create\s+or\s+replace\s+function\s+""\s*\(\s*parent\s+text\s*,\s*kind\s+text\s*,[\s\S]*\)\s+returns\s+jsonb\s+language\s+plpgsql\s+as\s*$/,
+      /^create\s+or\s+replace\s+function\s+""\s*\(\s*parent\s+text\s*,\s*kind\s+text\s*,[\s\S]*\)\s+returns\s+jsonb\s+language\s+plpgsql\s+(?:set\s+\w+\s*=\s*''\s+)*as\s*$/,
   },
   {
     name: 'select … partitions',

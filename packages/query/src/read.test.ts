@@ -14,7 +14,7 @@ import {
   resetTiers,
   tag,
 } from '@ultimat3/cache';
-import { ctxOf, userActor } from '@ultimat3/core';
+import { ctxOf, runWithContext, userActor } from '@ultimat3/core';
 import { allow, can } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { cacheKeyFor, DEFAULT_READ_CACHE_TTL_MS, readAuthority } from './cache';
@@ -318,11 +318,14 @@ describe("buildSource's live surface: total() when the source implements it", ()
       'liveTotalFeed',
     );
 
-    const live = await sourceFor(target, { orgId: ORG }, { ctx: allowedCtx, surface: 'live' });
+    // In the caller's own context: under one that is handed in, a source comes back bound to it.
+    const built = (surface: 'live' | 'server') =>
+      runWithContext(allowedCtx, () => sourceFor(target, { orgId: ORG }, { surface }));
+    const live = await built('live');
     expect(live).toBe(totalSource);
     expect(totalCalls).toBe(1);
 
-    const server = await sourceFor(target, { orgId: ORG }, { ctx: allowedCtx, surface: 'server' });
+    const server = await built('server');
     expect(server).toBe(plainSource);
     expect(totalCalls).toBe(1); // unchanged — a non-live surface never calls total(), even present
   });
@@ -337,7 +340,9 @@ describe("buildSource's live surface: total() when the source implements it", ()
       'liveNoTotalFeed',
     );
 
-    const live = await sourceFor(target, { orgId: ORG }, { ctx: allowedCtx, surface: 'live' });
+    const live = await runWithContext(allowedCtx, () =>
+      sourceFor(target, { orgId: ORG }, { surface: 'live' }),
+    );
     expect(live).toBe(noTotalSource);
   });
 });

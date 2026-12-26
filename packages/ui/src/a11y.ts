@@ -2,7 +2,7 @@
 // The decision logic is pure (and tested); only the thin shells touch the DOM.
 
 import type { Direction } from '@ultimat3/i18n';
-import { underModal } from './modal-over';
+import { keyReaches } from './modal-over';
 import { handlesOwnArrowKeys } from './roving';
 
 // `:disabled`, not `[disabled]`: a `<fieldset disabled>` disables what is in it, and says so nowhere.
@@ -134,7 +134,7 @@ export function focusTrap(root: HTMLElement): FocusTrap {
 
   function onKeyDown(event: KeyboardEvent): void {
     // Under a modal nothing here takes focus: a Tab taken from its reader moved nowhere.
-    if (event.key !== 'Tab' || underModal(root, event)) return;
+    if (event.key !== 'Tab' || !keyReaches(event)(root)) return;
     const items = focusableWithin(root);
     if (items.length === 0) {
       event.preventDefault();

@@ -212,8 +212,13 @@ export class LiveQueryRegistry {
         // re-decides only what is ATTACHED. So one decided for an actor the socket no longer carries
         // is seated nowhere, and decided again for the one it does.
         const who: Subscriber = { sid, actor: args.socket.actor };
-        const served = await this.#subscribeReserved(definition, { ...args, sid, who }, charge);
-        if (served !== null) return served;
+        try {
+          const served = await this.#subscribeReserved(definition, { ...args, sid, who }, charge);
+          if (served !== null) return served;
+        } catch (error) {
+          // Refused as somebody the socket is no more: that says nothing of who it is now.
+          if (args.socket.actor === who.actor) throw error;
+        }
       }
     } finally {
       // After the attach on every path, so the slot is only ever given back to a count that has

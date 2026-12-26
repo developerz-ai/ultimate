@@ -75,8 +75,8 @@ export const IN_LIST_AS_ARRAY_FROM = 32_768;
 
 /**
  * The kinds whose `in` list has an array form: each element's text is what the same value bound
- * alone parses to (proved per kind, `predicate-operand.test.ts`). `bytea`, `jsonb` and an array
- * column have no element literal (`arrayElement`, `pg-row.ts`).
+ * alone parses to (proved per kind, `predicate-operand.test.ts`). A `jsonb` list is one JSON list
+ * (`pg-sql-in.ts`). `bytea` and an array column have no element literal (`arrayElement`, `pg-row.ts`).
  */
 const ARRAY_BOUND_KINDS: ReadonlySet<ColumnKind | undefined> = new Set<ColumnKind | undefined>([
   'uuid',
@@ -88,6 +88,7 @@ const ARRAY_BOUND_KINDS: ReadonlySet<ColumnKind | undefined> = new Set<ColumnKin
   'numeric',
   'timestamptz',
   'date',
+  'jsonb',
 ]);
 
 export const bindsAsArray = (kind: ColumnKind | undefined, length: number): boolean =>

@@ -364,6 +364,21 @@ describe.skipIf(NO_FLOCK)('inside a short run', () => {
     expect((await heavyState(inside)).on).toBe(true);
   });
 
+  test('another --short that asks for more than that place has is refused, and does not start', async () => {
+    const { env } = ledger();
+    const outer = join_(env, 'outer', SHORT_PLACE_MB, SHORT);
+    const inside = { ...env, ...(await outer.started).env };
+    const ask = (unitMb: number) =>
+      withHeavy({ label: 'inner', cwd: '/w', env: inside, unitMb, ...SHORT }, async () => 'ran');
+    expect(await ask(SHORT_PLACE_MB)).toBe('ran');
+    const refused = await ask(SHORT_PLACE_MB + 1).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ code: 'X_HEAVY_NOT_SHORT', fix: AGAIN });
+    expect((refused as { cause: string }).cause).toContain(
+      `"inner" inside it asks for ${String(SHORT_PLACE_MB + 1)} MB and its place has ${String(SHORT_PLACE_MB)}`,
+    );
+    await outer.leave();
+  });
+
   test('another --short runs in the place it has; inside a main run too, with no limit', async () => {
     const { env } = ledger();
     for (const more of [SHORT, {}]) {

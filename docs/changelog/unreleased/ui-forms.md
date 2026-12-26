@@ -9,7 +9,7 @@
   a half-typed date keeps its parts.
 - **A form reset gives an island's fields the value they were first drawn with.** It emptied them: the value was only
   ever a property. A `Slider`'s number and a date picker's calendar follow the reset, inside the bounds of that moment.
-- **A form reset that the page cancels takes nothing away, and a value the page gives as the form is reset stands.** `Combobox` and `SearchableSelect` went back to their first
+- **A form reset that the page cancels takes nothing away, and a value the page gives right after a reset stands.** `Combobox` and `SearchableSelect` went back to their first
   value all the same, on "Discard your changes?" answered with no; `SearchableSelect` told its `onChange` so.
 - **The calendar of a `DatePicker` or a `DateRangePicker` shows a `value`, `from` or `to` that was changed from outside**,
   and a `Calendar` given another `value` shows its month.

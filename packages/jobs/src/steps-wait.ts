@@ -52,6 +52,7 @@ export function waitForEventStep(core: RunnerCore) {
     core.claim(name);
     if (isUndoMark(event)) throw new EventNameReservedError({ job: jobName, step: name, event });
     const existing = await core.load(name);
+    const begun = existing === undefined;
     if (existing?.status === 'completed') {
       core.replayed(name);
       return isWaitTimedOut(existing.output) ? undefined : answer(existing.output);
@@ -230,12 +231,12 @@ export function waitForEventStep(core: RunnerCore) {
     // (`execute-leave.ts`): one that commits in between meets a `running` row, which the wake leaves
     // alone. The backstop poll's on a bus with no `wake` of its own.
     if (core.events?.wakes !== true) {
-      throw new StepSuspension({ step: name, resumeAt, reason: 'event' });
+      throw new StepSuspension({ step: name, resumeAt, reason: 'event', begun });
     }
     const late = await search();
     if (late !== undefined) return consume(late);
     const arrived = async (): Promise<boolean> => (await search()) !== undefined;
     const wake = core.events.wake?.bind(core.events, event, correlationKey);
-    throw new StepSuspension({ step: name, resumeAt, reason: 'event', arrived, wake });
+    throw new StepSuspension({ step: name, resumeAt, reason: 'event', begun, arrived, wake });
   };
 }

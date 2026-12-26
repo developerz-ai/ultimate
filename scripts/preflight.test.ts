@@ -203,6 +203,27 @@ describe('a step', () => {
     );
   });
 
+  // A finding is pasted into a thread or an agent's context: what a run printed is cut of its
+  // credentials whole, before a case's name or the last lines are taken from it.
+  test('no finding repeats a credential the run printed', async () => {
+    const secret = 'sk-live-4f9a81c2';
+    const rerun = { paths: ['./packages/db/src/a.test.ts'], skipped: 0 };
+    const step = preflightSteps({ touched: ['db'], moved: [], rerun }).at(-1);
+    const [script] = preflightSteps({ touched: [], moved: [] });
+    if (step === undefined || script === undefined) return expect.unreachable('no step planned');
+    const named = `(fail) connect API_KEY=${secret} [1.00ms]\n 1 fail\nRan 1 test.\ndone`;
+    const last = `connect postgres://app:${secret}@db/app`;
+    const runs = [
+      await runStep('/', step, async () => result(named, 1)),
+      await runStep('/', script, async () => result(last, 1)),
+      await runStep('/', script, async () => ({ ...result(last, 1), code: null, timedOut: true })),
+    ];
+    for (const { findings } of runs) {
+      expect(findings[0]?.cause).toContain('[redacted]');
+      expect(JSON.stringify(findings)).not.toContain(secret);
+    }
+  });
+
   test('a step killed at its own limit says so: its name, the limit, the last it printed', async () => {
     const [script] = preflightSteps({ touched: [], moved: [] });
     if (script === undefined) return expect.unreachable('no step planned');

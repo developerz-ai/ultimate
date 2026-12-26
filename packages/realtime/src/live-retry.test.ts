@@ -273,7 +273,10 @@ test('a change that went on before its commit was seen has its window read once 
   const definition = registry.definition('orders');
   if (definition === undefined) return expect.unreachable('orders is registered');
   let seen = false;
-  registry.register({ ...definition, commits: () => async () => () => seen });
+  registry.register({
+    ...definition,
+    commits: () => async () => Object.assign(() => seen, { over: () => seen }),
+  });
   const page = await open(registry, 'orders');
   const change = written('b');
   // What a read holds before the commit is seen.

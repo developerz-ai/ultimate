@@ -4,6 +4,8 @@ CREATE OR REPLACE FUNCTION public.ultimate_partitions(parent text, kind text, un
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
+ SET "DateStyle" TO 'ISO, YMD'
+ SET "TimeZone" TO 'UTC'
  SET search_path TO 'pg_catalog', 'public', 'pg_temp'
 AS $function$
 declare
@@ -70,8 +72,10 @@ begin
         execute format('alter table %I.%I owner to %I', home, part, pg_get_userbyid(parent_owner));
       end if;
       created := created || part;
-    elsif not exists (select from pg_inherits h where h.inhrelid = part_oid and h.inhparent = parent_oid) then
-      raise exception 'ultimate_partitions: % has the name of a partition of % and is none', part, parent
+    elsif not exists (select from pg_inherits h join pg_class c on c.oid = h.inhrelid
+      where c.oid = part_oid and h.inhparent = parent_oid
+      and coalesce((regexp_match(pg_get_expr(c.relpartbound, c.oid), 'FROM \(''([^'']+)''\)'))[1]::timestamp, low) <= low and coalesce((regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp, low + step) >= low + step) then
+      raise exception 'ultimate_partitions: % has the name of the partition of % from % and does not hold it', part, parent, low
         using errcode = '42P07', hint = 'rename or drop it: a row of its period has no partition to go to';
     end if;
     low := low + step;
@@ -83,13 +87,14 @@ begin
       using errcode = '40001', hint = 'make the same call again';
   end if;
   if guarded then
-    for child in with recursive tree as (select h.inhrelid from pg_inherits h where h.inhparent = parent_oid
-        union select h.inhrelid from pg_inherits h join tree on h.inhparent = tree.inhrelid)
-      select c.oid::regclass as name, c.relkind in ('r', 'p') and pg_has_role(current_user, c.relowner, 'USAGE') as closes
+    for child in with recursive tree as (select h.inhrelid, h.inhparent from pg_inherits h where h.inhparent = parent_oid
+        union select h.inhrelid, h.inhparent from pg_inherits h join tree on h.inhparent = tree.inhrelid)
+      select c.oid::regclass as name, tree.inhparent as over, c.relkind in ('r', 'p') and pg_has_role(current_user, c.relowner, 'USAGE') as closes
       from tree join pg_class c on c.oid = tree.inhrelid
       where not (c.relrowsecurity and c.relforcerowsecurity) order by c.relname loop
       if child.closes then
         execute format('lock table only %I.%I in access exclusive mode', home, parent);
+        continue when not exists (select from pg_inherits h where h.inhrelid = child.name and h.inhparent = child.over);
         execute format('alter table %s enable row level security, force row level security', child.name);
       else
         opened := opened || jsonb_build_object('name', child.name::text, 'owner', pg_get_userbyid(parent_owner));
@@ -104,7 +109,9 @@ begin
     cut := (case when owns then instant else least(instant, now()) end at time zone 'UTC')
       - make_interval(secs => keep_ms / 1000.0);
     for child in select c.oid as id, c.relname::text as name, case when h.inhrelid is null then 'detached'
-      when h.inhdetachpending then 'pending' else 'attached' end as state
+      when h.inhdetachpending then 'pending' else 'attached' end as state,
+      case when h.inhrelid is null then to_date(right(c.relname, 8), 'YYYYMMDD')::timestamp + step
+        else (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp end as until
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
       where n.nspname = home and c.relkind = 'r' and c.relowner = parent_owner
@@ -112,7 +119,7 @@ begin
       and left(c.relname, length(parent) + 2) = parent || '_p' and right(c.relname, 8) ~ '^[0-9]{8}$'
       and (h.inhrelid is not null or (not c.relispartition and
         obj_description(c.oid, 'pg_class') = 'ultimate:partition-retiring')) order by c.relname loop
-      continue when to_date(right(child.name, 8), 'YYYYMMDD')::timestamp + step > cut;
+      continue when coalesce(child.until > cut, true);
       if owns then
         expired := expired || jsonb_build_object('name', child.name, 'state', child.state);
         continue;
@@ -123,7 +130,7 @@ begin
       select h.inhdetachpending into pending from pg_class c
         left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
         where c.oid = child.id and c.oid = to_regclass(format('%I.%I', home, child.name))
-        and c.relowner = parent_owner and (h.inhrelid is not null or (not c.relispartition and
+        and c.relowner = parent_owner and ((regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp <= cut or (not c.relispartition and
           obj_description(c.oid, 'pg_class') = 'ultimate:partition-retiring'));
       continue when not found;
       if pending is not null then

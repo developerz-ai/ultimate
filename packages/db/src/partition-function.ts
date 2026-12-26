@@ -45,6 +45,14 @@ export const PARTITION_LEFT_OPEN = 'may be read past the policy of its table';
 /** The label of `partitionLockdownSql`: what says, in a migration's text, that it is this block. */
 export const PARTITION_LOCKDOWN = 'ultimate_partitions_lockdown';
 
+/**
+ * One end of the range the partition `c` holds, as the catalog has it, in UTC. `null` where it has
+ * none: an open end, a default partition, a table that is no partition. For a session that prints ISO
+ * dates in UTC alone: the function sets both for itself, `generate-partition-run.ts` for its look.
+ */
+export const partitionEnd = (end: 'from' | 'to'): string =>
+  `(regexp_match(pg_get_expr(c.relpartbound, c.oid), '${end.toUpperCase()} \\(''([^'']+)''\\)'))[1]::timestamp`;
+
 const NAME = identifier(PARTITION_FUNCTION).text;
 
 /** The argument types, as `revoke`, `grant`, `alter function` and `to_regprocedure` name them. */
@@ -106,11 +114,12 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
  * replaced makes nothing by the rights it had over the old one. An isolation level that would answer
  * from before the lock is refused, and the runner and the migrations name theirs. What is
  * dropped is judged again under its own lock, by its OID, and never by its name alone: the name may
- * be another table's by then. What has a partition's name and is none is an error, since the rows of
- * its period would have nowhere to go.
+ * be another table's by then. Nor does the name say what a partition holds: it has expired when the
+ * end of its range has, and one without an end never does. What has a due partition's name and does
+ * not hold that period is an error, since the rows of it would have nowhere to go.
  */
 export const partitionFunctionSql = (tables: readonly PartitionRegistration[]): string =>
-  `create or replace function ${NAME}(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamptz default now(), since timestamptz default null) returns jsonb language plpgsql as $partitions$
+  `create or replace function ${NAME}(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamptz default now(), since timestamptz default null) returns jsonb language plpgsql set datestyle = 'ISO, YMD' set timezone = 'UTC' as $partitions$
 declare
   home text := (pg_catalog.current_schemas(false))[2];
   pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
@@ -175,8 +184,10 @@ begin
         execute format('alter table %I.%I owner to %I', home, part, pg_get_userbyid(parent_owner));
       end if;
       created := created || part;
-    elsif not exists (select from pg_inherits h where h.inhrelid = part_oid and h.inhparent = parent_oid) then
-      raise exception '${PARTITION_FUNCTION}: % has the name of a partition of % and is none', part, parent
+    elsif not exists (select from pg_inherits h join pg_class c on c.oid = h.inhrelid
+      where c.oid = part_oid and h.inhparent = parent_oid
+      and coalesce(${partitionEnd('from')}, low) <= low and coalesce(${partitionEnd('to')}, low + step) >= low + step) then
+      raise exception '${PARTITION_FUNCTION}: % has the name of the partition of % from % and does not hold it', part, parent, low
         using errcode = '42P07', hint = 'rename or drop it: a row of its period has no partition to go to';
     end if;
     low := low + step;
@@ -188,13 +199,14 @@ begin
       using errcode = '40001', hint = 'make the same call again';
   end if;
   if guarded then
-    for child in with recursive tree as (select h.inhrelid from pg_inherits h where h.inhparent = parent_oid
-        union select h.inhrelid from pg_inherits h join tree on h.inhparent = tree.inhrelid)
-      select c.oid::regclass as name, c.relkind in ('r', 'p') and pg_has_role(current_user, c.relowner, 'USAGE') as closes
+    for child in with recursive tree as (select h.inhrelid, h.inhparent from pg_inherits h where h.inhparent = parent_oid
+        union select h.inhrelid, h.inhparent from pg_inherits h join tree on h.inhparent = tree.inhrelid)
+      select c.oid::regclass as name, tree.inhparent as over, c.relkind in ('r', 'p') and pg_has_role(current_user, c.relowner, 'USAGE') as closes
       from tree join pg_class c on c.oid = tree.inhrelid
       where not (c.relrowsecurity and c.relforcerowsecurity) order by c.relname loop
       if child.closes then
         execute format('lock table only %I.%I in access exclusive mode', home, parent);
+        continue when not exists (select from pg_inherits h where h.inhrelid = child.name and h.inhparent = child.over);
         execute format('alter table %s enable row level security, force row level security', child.name);
       else
         opened := opened || jsonb_build_object('name', child.name::text, 'owner', pg_get_userbyid(parent_owner));
@@ -209,7 +221,9 @@ begin
     cut := (case when owns then instant else least(instant, now()) end at time zone 'UTC')
       - make_interval(secs => keep_ms / 1000.0);
     for child in select c.oid as id, c.relname::text as name, case when h.inhrelid is null then 'detached'
-      when h.inhdetachpending then 'pending' else 'attached' end as state
+      when h.inhdetachpending then 'pending' else 'attached' end as state,
+      case when h.inhrelid is null then to_date(right(c.relname, 8), 'YYYYMMDD')::timestamp + step
+        else ${partitionEnd('to')} end as until
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
       where n.nspname = home and c.relkind = 'r' and c.relowner = parent_owner
@@ -217,7 +231,7 @@ begin
       and left(c.relname, length(parent) + 2) = parent || '_p' and right(c.relname, 8) ~ '^[0-9]{8}$'
       and (h.inhrelid is not null or (not c.relispartition and
         obj_description(c.oid, 'pg_class') = '${RETIRING_COMMENT}')) order by c.relname loop
-      continue when to_date(right(child.name, 8), 'YYYYMMDD')::timestamp + step > cut;
+      continue when coalesce(child.until > cut, true);
       if owns then
         expired := expired || jsonb_build_object('name', child.name, 'state', child.state);
         continue;
@@ -228,7 +242,7 @@ begin
       select h.inhdetachpending into pending from pg_class c
         left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
         where c.oid = child.id and c.oid = to_regclass(format('%I.%I', home, child.name))
-        and c.relowner = parent_owner and (h.inhrelid is not null or (not c.relispartition and
+        and c.relowner = parent_owner and (${partitionEnd('to')} <= cut or (not c.relispartition and
           obj_description(c.oid, 'pg_class') = '${RETIRING_COMMENT}'));
       continue when not found;
       if pending is not null then

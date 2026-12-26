@@ -304,6 +304,8 @@ describe('unit · the rename x db gen writes', () => {
         'at::"date" = "day" and cast(at as date) = "x"."day"',
       ],
       ['note collate "date" < "date"."date"', 'note collate "date" < "date"."day"'],
+      ['date = date /* of */ (at) -- date', 'day = date /* of */ (at) -- date'],
+      ['at:: /* a type */ date = date -- (\n', 'at:: /* a type */ date = day -- (\n'],
     ] as const;
     for (const [before, after] of cases) expect(respelled(before, 'date', 'day')).toBe(after);
   });

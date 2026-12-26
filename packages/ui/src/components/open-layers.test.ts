@@ -128,6 +128,29 @@ describe('openLayer', () => {
     expect(closed).toEqual(['popover']);
   });
 
+  test('a popover opened beneath the dialog the reader is in does not take the key from the one there', () => {
+    const inner = new FakeElement('div');
+    const dialog = new FakeElement('dialog').append(inner);
+    showing(dialog);
+    holdLayer();
+    open('in the dialog', inner);
+    open('beneath it', new FakeElement('div'));
+    expect(pressEscape({ target: inner })).toBe(true);
+    expect(closed).toEqual(['in the dialog']);
+  });
+
+  test('two dialogs side by side in a third: a menu in one is not under the other', () => {
+    const menu = new FakeElement('div');
+    const second = new FakeElement('dialog').append(menu);
+    const first = new FakeElement('dialog');
+    showing(new FakeElement('dialog').append(first, second), first, second);
+    open('menu', menu);
+    expect(pressEscape({ target: menu })).toBe(true);
+    expect(pressEscape({ target: null })).toBe(true);
+    expect(closed).toEqual(['menu', 'menu']);
+    expect(pressEscape({ target: first })).toBe(false);
+  });
+
   test('two islands, each with its own copy of this module, share one stack', async () => {
     const other = (await import(`${import.meta.dir}/open-layers.ts?second-island`)) as {
       openLayer: typeof openLayer;

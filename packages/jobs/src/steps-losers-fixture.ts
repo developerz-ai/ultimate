@@ -290,6 +290,31 @@ export function stepsThatLose(label: string, harness: EndingsHarness): void {
     });
   }
 
+  // On 33.3.0 the winner was heard at once: held back for good, the run kept its slot. Two such records
+  // are waited for together.
+  test(`${label}: an answer waits one lease for a record that never comes, and then wins its race`, async () => {
+    const landed = gate();
+    const run = await flow(async ({ step }, effects) => {
+      const lost = ['lost', 'lost too'].map((name) => step.run(name, () => name));
+      const good = step.run('good', () => time.flush(2).then(() => 'good'));
+      effects.push(await Promise.race([...lost, good]));
+    });
+    const { steps } = run.driver;
+    const { put } = steps;
+    steps.put = async (record, fence) => {
+      if (record.name.startsWith('lost')) return never();
+      await put.call(steps, record, fence);
+      landed.open();
+    };
+    const first = await run.attempt();
+    await landed.opened;
+    await run.idle(first.watched);
+    await run.pass(LEASE_MS - 1_000, 1_000);
+    expect(run.effects).toEqual([]);
+    expect((await run.endsWithin(first, 5_000)).outcome).toBe('completed');
+    expect(run.effects).toEqual(['good']);
+  });
+
   // With no `timeout` on the job nothing else ended that wait: the run kept its slot for good.
   // Two failures wait for it together, not one behind the other.
   test(`${label}: failures wait one lease for a record that never comes, and are then what the body hears`, async () => {

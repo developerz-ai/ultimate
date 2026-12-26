@@ -34,7 +34,7 @@ describe('which commits a read begun now would hold', () => {
 
   test('and it says whether all are over up to one, however the stream counts it', () => {
     const { over } = seenIn('740:750:740,748');
-    expect(['739', '740', '741', '751'].map((txid) => over?.(txid))).toEqual([
+    expect(['739', '740', '741', '751'].map((txid) => over(txid))).toEqual([
       true,
       false,
       false,
@@ -42,9 +42,9 @@ describe('which commits a read begun now would hold', () => {
     ]);
     const epoch = 2n ** 32n;
     const later = seenIn(`${String(epoch + 5n)}:${String(epoch + 5n)}:`);
-    expect(['4294967290', '4', '5'].map((txid) => later.over?.(txid))).toEqual([true, true, false]);
-    // Nobody can say so of a snapshot that cannot be read.
-    expect(seenIn('').over).toBeUndefined();
+    expect(['4294967290', '4', '5'].map((txid) => later.over(txid))).toEqual([true, true, false]);
+    // Of a snapshot that cannot be read there is nothing to wait for.
+    expect(seenIn('').over('740')).toBe(true);
   });
 
   test('is asked of the database this process reads, and of none where there is none', async () => {

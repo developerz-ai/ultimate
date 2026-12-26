@@ -220,10 +220,33 @@ describe('partitionSetupIn', () => {
       expect(next.up).not.toContain('select "ultimate_partitions"(');
       expect(next.destructive).toBe(false);
       expect(statementsOf(next.down).map((statement) => `${statement};`)).toEqual([
+        `drop function if exists ${PARTITION_SIGNATURE};`,
         ...(setup ?? []),
       ]);
     }
   });
+
+  test(
+    'an older argument list comes back alone, so a call of five arguments names one function',
+    async () => {
+      const older =
+        'create or replace function "ultimate_partitions"(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamptz default now()) returns jsonb language sql as $$ select to_jsonb(6) $$;';
+      const step = again(partitionSetupIn([{ up: older }]));
+      const client = pgliteClient();
+      try {
+        await applyScript(client, older);
+        await applyScript(client, step.up);
+        await applyScript(client, step.down);
+        const answer = await client.one(
+          raw(`select "ultimate_partitions"('events', 'timestamptz', 'month', 2, null) as result`),
+        );
+        expect(answer).toEqual({ result: 6 });
+      } finally {
+        await client.close();
+      }
+    },
+    PGLITE_BOOT_MS,
+  );
 
   test('a table name cannot end the body it is listed in', () => {
     const setup = partitionSetupSql([

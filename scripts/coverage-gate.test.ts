@@ -241,6 +241,18 @@ describe('a suite that fails alone', () => {
     }
   });
 
+  test('a file whose name holds a secret value reported all the same', () => {
+    process.env['ZZ_SECRET_TOKEN'] = 'tok-in-a-name';
+    try {
+      const output = 'src/tok-in-a-name.test.ts:\n(pass) a [1.00ms]';
+      const files = ['src/tok-in-a-name.test.ts'];
+      const ran = { code: null, output, timedOut: true };
+      expect(unitFailure('core', ran, 1_000, files)?.cause).toEndWith('never reported: (none)');
+    } finally {
+      delete process.env['ZZ_SECRET_TOKEN'];
+    }
+  });
+
   test('a non-zero exit is X_TEST_FAILED, naming the failing tests', () => {
     const stderr = [
       'error: expect(received).toBe(expected)',

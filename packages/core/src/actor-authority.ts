@@ -83,8 +83,8 @@ interface Walk {
 }
 
 /**
- * The value as text that differs whenever the value does, or `undefined` when part of it has no
- * such text: a function, a class instance (its private state is invisible), a getter, a cycle, more
+ * The value as text that differs wherever a rule can tell two values apart, the order of what they
+ * hold and an object that inherits nothing included, or `undefined` when part of it has no such text: a function, a class instance (its private state is invisible), a getter, a cycle, more
  * than `MAX_RENDERED_FACTS`. Core's `canonicalJson` folds the first onto `null` and `{}`, which is
  * why it is asked for leaves only.
  */
@@ -119,8 +119,8 @@ const renderObject = (value: object, walk: Walk): string | undefined => {
   const plain = kind === Object.prototype || kind === null;
   if (!plain && Reflect.ownKeys(value).length > 0) return undefined;
   if (kind === Date.prototype) return paid(walk, canonicalJson(value));
-  if (kind === Set.prototype) return unordered('Set', value as Set<unknown>, walk);
-  if (kind === Map.prototype) return unordered('Map', value as Map<unknown, unknown>, walk);
+  if (kind === Set.prototype) return entries('Set', value as Set<unknown>, walk);
+  if (kind === Map.prototype) return entries('Map', value as Map<unknown, unknown>, walk);
   if (!plain) return undefined;
   if (Object.getOwnPropertySymbols(value).length > 0) return undefined;
   const members: string[] = [];
@@ -129,9 +129,9 @@ const renderObject = (value: object, walk: Walk): string | undefined => {
     const key = paid(walk, canonicalJson(name));
     const text = key !== undefined && 'value' in own ? render(own.value, walk) : undefined;
     if (text === undefined) return undefined;
-    members.push(`${key}:${text}`);
+    members.push(`${own.enumerable ? '' : 'hidden '}${key}:${text}`);
   }
-  return `{${members.sort().join()}}`;
+  return `${kind === null ? 'Null' : ''}{${members.join()}}`;
 };
 
 /** By index and never spread, which reads a hole as the `undefined` it is not. */
@@ -150,15 +150,15 @@ const renderArray = (value: readonly unknown[], walk: Walk): string | undefined 
   return others === 0 ? `Array(${texts.join()})` : undefined;
 };
 
-/** Sorted once rendered: insertion order is not part of what a Set or a Map holds. */
-const unordered = (tag: string, items: Iterable<unknown>, walk: Walk): string | undefined => {
+/** In the order they were put in, which is the order a rule reads them in. */
+const entries = (tag: string, items: Iterable<unknown>, walk: Walk): string | undefined => {
   const texts: string[] = [];
   for (const item of items) {
     const text = render(item, walk);
     if (text === undefined) return undefined;
     texts.push(text);
   }
-  return `${tag}(${texts.sort().join()})`;
+  return `${tag}(${texts.join()})`;
 };
 
 /** Facts already warned about. Bounded by the facts an app declares. */

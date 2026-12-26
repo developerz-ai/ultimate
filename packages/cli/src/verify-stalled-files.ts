@@ -26,7 +26,10 @@ export type FileOutcome = {
 /** One `bun test` a step started, as far as it can be read. */
 export interface TestRunOutput {
   readonly command: readonly string[];
-  /** What it printed; absent when it never settled, and then nothing is known of its files. */
+  /**
+   * What it printed, raw, to be read here and shown nowhere: of a file only the path it was handed by
+   * comes out. Absent when it never settled, and then nothing is known of its files.
+   */
   readonly text?: string;
   /** The stop ended it. Absent or false: it had ended by itself. */
   readonly stopped?: boolean;

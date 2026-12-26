@@ -89,8 +89,8 @@ interface SchemaOpening {
   readonly role: string;
   /** The schema's owner: the one role the revoke works for. */
   readonly owner: string;
-  /** Every holder the role has the right from: PUBLIC, itself, each role it is a member of. */
-  readonly holders: string;
+  /** Every holder the role has the right from: PUBLIC, itself, each role it is in but the migrator. */
+  readonly holders: string | null;
 }
 
 /** The role `x db migrate` runs as, and the path it is configured with, as `search_path` takes one. */
@@ -100,6 +100,8 @@ interface Migrator {
   /** The schema its ledger is in: the first of its path when it ran, however that was set. */
   readonly home: string;
   readonly path: string | null;
+  /** Who is in it, of this role and the roles it is in; `null` where the two are apart. */
+  readonly members: string | null;
 }
 
 /**
@@ -114,7 +116,9 @@ async function migratorOf(client: DbClient): Promise<Migrator | undefined> {
       (select replace(substr(e, strpos(e, '=') + 1), '"$user"', quote_ident(r.rolname))
         from pg_db_role_setting s, unnest(s.setconfig) e where e like 'search_path=%'
         and s.setrole in (r.oid, 0) and s.setdatabase in (0, (select oid from pg_database where datname = current_database()))
-        order by s.setrole = 0, s.setdatabase = 0 limit 1) as path
+        order by s.setrole = 0, s.setdatabase = 0 limit 1) as path,
+      (select string_agg(quote_ident(pg_get_userbyid(m.member)), ', ') from pg_auth_members m
+        where m.roleid = r.oid and pg_has_role(m.member, 'MEMBER')) as members
     from pg_class c join pg_namespace n on n.oid = c.relnamespace join pg_roles r on r.oid = c.relowner
     where c.relname = ${LEDGER_TABLE} and c.relkind = 'r' and r.rolname <> current_user`);
   return rows.find((row) => row.seen) ?? (rows.length === 1 ? rows[0] : undefined);
@@ -139,10 +143,17 @@ async function openingsIn(client: DbClient): Promise<readonly Finding[]> {
       pg_get_userbyid(n.nspowner)::text as owner,
       (select string_agg(distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end, ', ')
         from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE'
-        and case when a.grantee = 0 then true else pg_has_role(a.grantee, 'USAGE') end) as holders
+        and case when a.grantee = 0 then true else pg_has_role(a.grantee, 'USAGE')
+          and quote_ident(pg_get_userbyid(a.grantee)) is distinct from ${migrator?.spelled ?? null}::text end) as holders
     from pg_namespace n where n.nspname = any (current_schemas(false))
     and has_schema_privilege(n.oid, 'CREATE') order by 1`);
-  const findings = rows.map((row) => openingFinding(row, migrator?.spelled ?? null));
+  // What the role has from the migrator is not a grant to take back: the two are to be apart.
+  const findings = rows
+    .filter((row) => row.holders !== null)
+    .map((row) => openingFinding(row, migrator?.spelled ?? null));
+  if (migrator !== undefined && migrator.members !== null) {
+    findings.unshift(memberFinding(migrator.spelled, migrator.members));
+  }
   try {
     await assertServingRoleOwnsNothing(client);
   } catch (error) {
@@ -175,6 +186,15 @@ async function schemaOpenings(
     await client.close();
   }
 }
+
+/** A login that is in the role that migrates has all it owns, whatever each schema grants. */
+const memberFinding = (migrator: string, members: string): Finding => ({
+  code: 'X_DB_ROW_SECURITY_BYPASSED',
+  cause: `database.rowSecurity is on and the serving role is a member of ${singleLine(migrator)}, the role that migrates and owns the tables, through ${singleLine(members)}: a role that serves is to own nothing`,
+  fix: `psql "$DATABASE_URL" -c ${quoteArg(`revoke ${migrator} from ${members}`)}   # DATABASE_URL as a superuser; what the serving role needs of it is a grant of its own first`,
+  docs: errorDocsUrl('X_DB_ROW_SECURITY_BYPASSED'),
+  at: APP_CONFIG_FILE,
+});
 
 function openingFinding(opening: SchemaOpening, migrator: string | null): Finding {
   const { spelled, holders } = opening;

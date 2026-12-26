@@ -423,15 +423,13 @@ function overlayTable(fold: Fold, next: TableDescription, id: string): TableDesc
   const checks = mergedChecks(fold, next.name, held.checks ?? [], stated.checks ?? []);
   const indexes: readonly IndexDescription[] = union(held.indexes, stated.indexes);
   // A key over a column this chain renamed or dropped, and one onto it, is the other branch's copy
-  // of what the chain has moved since.
+  // of what the chain has moved since: what became of it is in `held`, or it is gone.
   const stale = (table: string, columns: readonly string[]): boolean =>
     columns.some((column) => fold.gone.has(key('column', table, column)));
   const foreignKeys: readonly ForeignKeyDescription[] = union(
     held.foreignKeys,
-    stated.foreignKeys.map((foreign) =>
-      stale(foreign.referencedTable, foreign.referencedColumns)
-        ? (held.foreignKeys.find((each) => each.name === foreign.name) ?? foreign)
-        : foreign,
+    stated.foreignKeys.filter(
+      (foreign) => !stale(foreign.referencedTable, foreign.referencedColumns),
     ),
   );
   return {

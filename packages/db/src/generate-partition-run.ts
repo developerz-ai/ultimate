@@ -7,7 +7,8 @@ import { finiteCount } from '@ultimat3/core';
 import type { DbClient } from './client';
 import type { EntityDescriptionLike } from './entity-shape';
 import { type PartitionMaintenanceOptions, partitionMaintenance } from './generate-partition';
-import { RETIRING_COMMENT } from './partition-function';
+import { setLocal } from './local-settings';
+import { partitionEnd, RETIRING_COMMENT } from './partition-function';
 import { partitionRoleRefused, partitionsLeftOpen } from './partition-refused';
 import { identifier, literal, raw, type SqlFragment, sql } from './sql';
 import { withTransaction } from './transaction';
@@ -79,28 +80,48 @@ async function ask(client: DbClient, ms: number, statement: SqlFragment): Promis
   };
 }
 
-/** Is what bears `name`, now that this transaction holds a lock on it, the partition judged before? */
-async function isStill(tx: DbTx, table: string, name: string, attached: boolean): Promise<boolean> {
-  const row = await tx.one<{ readonly still: boolean }>(sql`
-    select case when ${attached} then exists (select from pg_inherits h
-        where h.inhrelid = c.oid and h.inhparent = to_regclass(${identifier(table).text}))
-      else not c.relispartition and obj_description(c.oid, 'pg_class') = ${RETIRING_COMMENT} end as still
+/** What a retirement is judged by: the table, and the instant and the span that say what expired. */
+interface Retention {
+  readonly table: string;
+  readonly instant: Date;
+  readonly keepMs: number;
+}
+
+/**
+ * Has what bears `name`, now that this transaction holds a lock on it, expired? By the end of its own
+ * range and never by the name, which another partition may have taken since: so an older release's
+ * function, which goes by the name, is answered here too.
+ */
+async function hasExpired(tx: DbTx, by: Retention, name: string): Promise<boolean> {
+  await setLocal(tx, { datestyle: 'ISO, YMD', timezone: 'UTC' });
+  const row = await tx.one<{ readonly expired: boolean }>(sql`
+    select ${raw(partitionEnd('to'))} <= ${by.instant.toISOString()}::timestamptz at time zone 'UTC'
+        - make_interval(secs => ${by.keepMs}::double precision / 1000) as expired
+    from pg_class c join pg_inherits h on h.inhrelid = c.oid
+    where c.oid = to_regclass(${identifier(name).text}) and h.inhparent = to_regclass(${identifier(by.table).text})`);
+  return row?.expired === true;
+}
+
+/** Does it carry the mark of a retirement, and stand alone? The mark is the table's, not the name's. */
+async function isRetired(tx: DbTx, name: string): Promise<boolean> {
+  const row = await tx.one<{ readonly retired: boolean }>(sql`
+    select not c.relispartition and obj_description(c.oid, 'pg_class') = ${RETIRING_COMMENT} as retired
     from pg_class c where c.oid = to_regclass(${identifier(name).text})`);
-  return row?.still === true;
+  return row?.retired === true;
 }
 
 /**
  * The owner's way: the parent keeps serving, because `concurrently` never locks it exclusively. Each
  * step names a table, and between two of them the name can become another one's: so the mark goes on
- * what is a partition still, and the drop takes what carries the mark. `false`: nothing was dropped.
+ * a partition that has expired, and the drop takes what carries the mark. `false`: nothing was dropped.
  */
 async function retire(
   client: DbClient,
   ms: number,
-  table: string,
+  by: Retention,
   { name, state }: Expired,
 ): Promise<boolean> {
-  const parent = identifier(table).text;
+  const parent = identifier(by.table).text;
   const child = identifier(name).text;
   const gone = async (tx: DbTx): Promise<boolean> =>
     (await tx.one<{ readonly gone: boolean }>(sql`select to_regclass(${child}) is null as gone`))
@@ -109,7 +130,7 @@ async function retire(
     const marked = await bounded(client, ms, async (tx) => {
       if (await gone(tx)) return false;
       await tx.execute(raw(`lock table only ${child} in share update exclusive mode`));
-      if (!(await isStill(tx, table, name, true))) return false;
+      if (!(await hasExpired(tx, by, name))) return false;
       await tx.execute(raw(`comment on table ${child} is ${literal(RETIRING_COMMENT).text}`));
       return true;
     });
@@ -121,7 +142,7 @@ async function retire(
   return bounded(client, ms, async (tx) => {
     if (await gone(tx)) return false;
     await tx.execute(raw(`lock table only ${child} in access exclusive mode`));
-    if (!(await isStill(tx, table, name, false))) return false;
+    if (!(await isRetired(tx, name))) return false;
     await tx.execute(raw(`drop table ${child}`));
     return true;
   });
@@ -170,8 +191,9 @@ export async function maintainPartitions(
       answer = await ask(client, ms, judge);
       created.push(...answer.created);
     }
+    const by = { table: entity.table, instant, keepMs: Math.trunc(partition.retain.afterMs) };
     for (const expired of answer.expired) {
-      if (await retire(client, ms, entity.table, expired)) dropped.push(expired.name);
+      if (await retire(client, ms, by, expired)) dropped.push(expired.name);
     }
     return { created, dropped };
   } catch (error) {

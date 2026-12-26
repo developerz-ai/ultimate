@@ -143,7 +143,7 @@ describe('the semantic cache', () => {
 
   // `vars()` may read a fact as it may read a role, so the facts are in the partition too.
   test('one actor id under two sets of facts does not share an answer; the same facts do', async () => {
-    const { provider, seen } = stub(ANSWER, ANSWER, ANSWER, ANSWER);
+    const { provider, seen } = stub(ANSWER, ANSWER, ANSWER, ANSWER, ANSWER);
     install(provider);
     const summarize = declare(promptFor(), { cache: { semantic: { threshold: 0.5 } } });
     const as = (facts: Readonly<Record<string, unknown>>) =>
@@ -154,8 +154,11 @@ describe('the semantic cache', () => {
     await summarize({ postId: POST_ID }, { ctx: as({ plan: 'pro', teams: new Set(['a', 'b']) }) });
     await summarize({ postId: POST_ID }, { ctx: as({ plan: 'pro', teams: new Set(['a']) }) });
     expect(seen.length).toBe(4);
-    await summarize({ postId: POST_ID }, { ctx: as({ teams: new Set(['b', 'a']), plan: 'pro' }) });
+    await summarize({ postId: POST_ID }, { ctx: as({ teams: new Set(['a', 'b']), plan: 'pro' }) });
     expect(seen.length).toBe(4);
+    // `vars()` may read the first team, and in another order that is another one.
+    await summarize({ postId: POST_ID }, { ctx: as({ teams: new Set(['b', 'a']), plan: 'pro' }) });
+    expect(seen.length).toBe(5);
   });
 
   test('an actor with a fact no key can name has no default partition: every call asks the model', async () => {

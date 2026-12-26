@@ -1,6 +1,7 @@
 // TEST-ONLY. A database of its own on the test server with the two roles an operator named, each
 // logged in as itself: the migrator, which owns what it creates, and the serving role with its DML.
 
+import { expect } from 'bun:test';
 import { probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
 import { type PostgresClient, postgresClient } from './client';
 import { dbExecutor } from './db-executor';
@@ -88,4 +89,34 @@ export async function openPartitionDatabase(
     await close();
     throw error;
   }
+}
+
+/**
+ * `client` started while a transaction of the owner's holds what `held` did. Once it waits, that
+ * transaction does `then` and commits.
+ */
+export async function startedWhileHeld(
+  database: PartitionDatabase,
+  held: readonly string[],
+  client: () => Promise<unknown>,
+  then: readonly string[] = [],
+): Promise<unknown> {
+  const holder = database.as(database.owner);
+  for (const statement of ['begin', ...held]) await holder.execute(raw(statement));
+  const running = client().catch((error: unknown) => error);
+  const waiting = async (): Promise<boolean> =>
+    (
+      await database.server.one<{ n: number }>(
+        raw(
+          `select count(*)::int as n from pg_stat_activity where datname = '${database.name}' and wait_event_type = 'Lock'`,
+        ),
+      )
+    )?.n === 1;
+  const limit = performance.now() + 4000;
+  while (!(await waiting())) {
+    if (performance.now() > limit) return expect.unreachable('the run never waited');
+    await Bun.sleep(10); // real-clock: Postgres queues the lock, in another process
+  }
+  for (const statement of [...then, 'commit']) await holder.execute(raw(statement));
+  return running;
 }

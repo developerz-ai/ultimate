@@ -2,7 +2,7 @@
 // location; only independently reported test failures get one, and a worker that crashed on its
 // own before the stop is not relabelled as the gate's.
 
-import { errorDocsUrl, renderFixShellArg } from '@ultimat3/core';
+import { errorDocsUrl, REDACTED, renderFixShellArg } from '@ultimat3/core';
 import { plainBunOutput, testFileHeader } from './bun-output';
 import type { Finding } from './output';
 import { normalPath } from './test-verdict';
@@ -17,7 +17,7 @@ import {
   stoppedFacts,
   stoppedFix,
 } from './verify-stalled-progress';
-import { redactedArgv } from './verify-stalled-redact';
+import { lineAsShown, redactedArgv, redactedText } from './verify-stalled-redact';
 import type { VerifyStepName } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
 import { STEP_TIMEOUT_FIELD } from './verify-step-deadline';
@@ -66,16 +66,19 @@ export type StepTimeoutMeta = {
 } & StoppedFacts;
 
 /**
- * A run the stop ended, with the stream bun reports on told apart from the tests' own stdout. Both
- * texts are cut of credentials: `stopStep` makes these, and nothing here reads the guard's own.
+ * A run the stop ended. `output` and `reported`, the stream bun reports on told apart from the tests'
+ * own stdout, are raw: they are read for where the run was. `shown` is `output` cut of credentials,
+ * line for line, and all that is repeated of it.
  */
-export type StoppedRun = InFlightRun & { readonly reported?: string };
+export type StoppedRun = InFlightRun & { readonly reported?: string; readonly shown?: string };
 
 export interface StoppedExpiry extends StepExpiry {
   readonly inFlight: readonly StoppedRun[];
 }
 
 const PARALLEL = '--parallel=';
+
+const shownOf = (run: StoppedRun): string => run.shown ?? redactedText(run.output ?? '');
 
 /**
  * A run that was handed its files says which it was in (`verify-stalled-files.ts`). One that selects
@@ -89,12 +92,12 @@ export function stalledRun(run: StoppedRun): StalledRun | undefined {
   const flags = rest.filter((arg) => arg.startsWith('--') && !arg.startsWith('--timings'));
   const files = filesOfRun(run.command);
   const read = {
-    command: ['bun', 'test', ...flags].join(' '),
+    command: redactedArgv(['bun', 'test', ...flags]),
     files: files.length,
     workers: widthOfRun(run.command) ?? 1,
   };
   const age = run.runningMs === undefined ? {} : { runningMs: run.runningMs };
-  if (files.length === 0) return { ...read, stuck: lastHeader(run.output), ...age };
+  if (files.length === 0) return { ...read, stuck: lastHeader(run.output, shownOf(run)), ...age };
   const { command, gateStops } = run;
   const cut = new Set(
     runOutcomes({
@@ -108,12 +111,14 @@ export function stalledRun(run: StoppedRun): StalledRun | undefined {
   return { ...read, stuck: files.filter((file) => cut.has(normalPath(file))), ...age };
 }
 
-function lastHeader(output: string): readonly string[] {
+/** By the name it is shown with: only the text says it. */
+function lastHeader(output: string, shown: string): readonly string[] {
   const lines = plainBunOutput(output)
     .split('\n')
     .map((line) => line.trimEnd());
   const last = lines.findLastIndex((line) => testFileHeader(line) !== undefined);
-  const started = last < 0 ? undefined : testFileHeader(lines[last] ?? '');
+  const started =
+    last < 0 ? undefined : testFileHeader(lineAsShown(output, shown)(lines[last] ?? ''));
   const failed = lines.slice(last + 1).some((line) => line.startsWith('(fail)'));
   return started === undefined || failed ? [] : [started];
 }
@@ -143,15 +148,17 @@ const oldest = (expiry: StepExpiry): number =>
 const SETTLED_SHARE = OUTPUT_TAIL_CHARS / 2;
 
 /** A run's output with each of the gate's own worker stops said as one — and nothing else. */
-export const stoppedOutput = (run: InFlightRun): string => {
-  const text = run.output ?? '';
-  if (!isBunTest(run.command) || !run.command.some((arg) => arg.startsWith(PARALLEL))) return text;
-  const lines = text.split('\n');
-  const stops = new Set(gateStopLines(lines, run.gateStops));
-  return lines
-    .map((line, at) =>
-      stops.has(at) ? `interrupted worker (SIGKILL): ${workerStopPath(line) ?? ''}` : line,
-    )
+export const stoppedOutput = (run: StoppedRun): string => {
+  const shown = shownOf(run);
+  if (!isBunTest(run.command) || !run.command.some((arg) => arg.startsWith(PARALLEL))) return shown;
+  // Found in the raw text, said in the shown one: the two have the same lines.
+  const stops = new Set(gateStopLines((run.output ?? '').split('\n'), run.gateStops));
+  return shown
+    .split('\n')
+    .map((line, at) => {
+      const path = stops.has(at) ? workerStopPath(line) : undefined;
+      return path === undefined ? line : `interrupted worker (SIGKILL): ${path}`;
+    })
     .join('\n');
 };
 
@@ -291,14 +298,16 @@ export function failedBeforeDeadline(
 ): Finding | undefined {
   const tally = testFailures(expiry.failed);
   for (const run of expiry.inFlight) {
-    if (run.output !== undefined && isBunTest(run.command)) tally.scan(run.reported ?? run.output);
+    if (run.output === undefined || !isBunTest(run.command)) continue;
+    tally.scan(run.reported ?? run.output, lineAsShown(run.output, shownOf(run)));
   }
   const { count, lines, files } = tally.read();
   if (count === 0) return undefined;
-  const first = files[0];
+  // A name that was cut is no file to run.
+  const first = files.find((file) => !file.includes(REDACTED));
   return {
     code: 'X_TEST_FAILED',
-    cause: `step "${step}" had ${String(count)} failing test(s) before ${stoppedBy} stopped it${first === undefined ? '' : `: ${named(files)}`}`,
+    cause: `step "${step}" had ${String(count)} failing test(s) before ${stoppedBy} stopped it${files.length === 0 ? '' : `: ${named(files)}`}`,
     fix:
       first === undefined
         ? `${command} --only ${step} --json`

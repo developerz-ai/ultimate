@@ -397,18 +397,20 @@ export class QuerySingleInvalidError extends UltimateError {
  * `scope` exists to end. `source`: `sql` answered a hand-written `SqlSource`, which cannot take a
  * predicate. `live`: an `or`/`via` scope on a live read, whose matcher patches from a flat shape.
  * `rows`: a `via` scope over `from()` given a list of rows, which has no statement to push it into.
+ * `unread`: the same over a function that returned its rows and never looked at the scope.
  * `compound`: a condition on `column`, a whole money or an array, asked of a row of a live window.
  */
 export class QueryScopeUncomposableError extends UltimateError {
   constructor(
     name: string,
-    reason: 'source' | 'live' | 'rows' | 'compound' = 'source',
+    reason: 'source' | 'live' | 'rows' | 'unread' | 'compound' = 'source',
     column = 'a column',
   ) {
     const cause = {
       source: `query "${name}" has a scoped policy and its sql returns a source that is not from(), so the scope has nowhere to go`,
       live: `query "${name}" is read live and its scoped policy hands down an or/via tree, which the live matcher's flat shape cannot patch — a paged read serves it in one statement`,
       rows: `query "${name}" has a scope with a via hop and its sql reads from() over a list of rows, which has no statement to run the hop in`,
+      unread: `query "${name}" has a scope with a via hop, which only the statement can answer, and the function its sql hands to from() never read window.nodes: no row it returned was narrowed by that scope`,
       compound: `query "${name}" is read live and its scope compares ${column}, which holds several values (a money, an array): each row of a live window is judged in memory, where no comparison answers that as the database does`,
     }[reason];
     super({

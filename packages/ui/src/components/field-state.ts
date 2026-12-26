@@ -77,17 +77,15 @@ type FormControl = Pick<HTMLInputElement, 'form'>;
 export type FormReset = () => () => void;
 
 /**
- * What is bound to a control goes back to `first`. A value the page gave in the same turn stands: it is
- * given again, for the browser may have written its own first value over it.
+ * What is bound to a control goes back to `first`, unless the page has given another value since the
+ * reset was heard. That one stands, and nothing here writes it a second time.
  */
 export const backTo =
   <T>(rt: SolidRuntime, now: () => T, set: (next: T) => void, first: T): FormReset =>
   () => {
     const found = rt.untrack(now);
     return () => {
-      const given = rt.untrack(now);
-      set(first);
-      if (given !== found) setTimeout(() => set(given));
+      if (rt.untrack(now) === found) set(first);
     };
   };
 

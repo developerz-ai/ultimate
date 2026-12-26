@@ -58,8 +58,11 @@ export interface InFlightOptions {
 }
 
 export interface StepsInFlight {
-  /** A step of the body's, by the name it is recorded under. Answered in the order of the record. */
-  track<T>(step: string, work: () => Promise<T>): Promise<T>;
+  /**
+   * A step of the body's, by the name it is recorded under. Answered in the order of the record.
+   * `again`: cut, it runs on the next attempt, which a `once` step does not.
+   */
+  track<T>(step: string, work: () => Promise<T>, again?: boolean): Promise<T>;
   /** `work` records that a step begins, or takes that back: `leave` never closes in between. */
   recording<T>(work: () => Promise<T>): Promise<T>;
   /** The body is over: wait for what it left running, then close. */
@@ -88,7 +91,7 @@ const anyYes = (asked: readonly Promise<boolean>[]): Promise<boolean> =>
 
 export function stepsInFlight(options: InFlightOptions): StepsInFlight {
   const { signal, order, now } = options;
-  const running = new Map<symbol, string>();
+  const running = new Map<symbol, { readonly step: string; readonly again: boolean }>();
   const parked = new Set<StepSuspension>();
   const recordings = new Set<Promise<unknown>>();
   const wait = watchedWait();
@@ -99,10 +102,10 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
   const held = new Map<unknown, number>();
 
   return {
-    track: (step, work) =>
+    track: (step, work, again = true) =>
       asStep(async () => {
         const id = Symbol(step);
-        running.set(id, step);
+        running.set(id, { step, again });
         const askedAt = order.given();
         const tooLate = late;
         try {
@@ -184,8 +187,11 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
         signal.removeEventListener('abort', wait.changed);
       }
       const wakes = [...parked].map((step) => step.resumeAt);
-      // Nothing of that step failed: under a sleep of 30 days a deploy put it off for as long.
-      if (interrupted) wakes.push(now());
+      const cut = inTime ? [] : [...running.values()];
+      // Nothing of that step failed: under a sleep of 30 days a deploy, or the bound, put it off for as
+      // long. The bound once for each sleep: a step it cuts every time would run at every lease.
+      const retries = cut.some((one) => one.again) && [...parked].some((one) => one.begun);
+      if (interrupted || retries) wakes.push(now());
       // A publish wakes the runs it finds parked, and this one was still running: what arrived
       // meanwhile is asked for once more, or it would wait for the backstop poll.
       if (waited && cutAt === undefined) {
@@ -193,7 +199,7 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
         if (await within(came, endsAt - clock.monotonic())) wakes.push(now());
       }
       return {
-        running: inTime ? [] : [...running.values()],
+        running: cut.map((one) => one.step),
         resumeAt: wakes.length === 0 ? undefined : Math.min(...wakes),
         unheard,
         parked: async () => {

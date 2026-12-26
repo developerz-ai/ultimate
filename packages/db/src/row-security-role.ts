@@ -7,6 +7,7 @@ import { singleLine, stringField } from '@ultimat3/core';
 import type { DbClient } from './client';
 import { psqlCommand } from './dependent-view';
 import { DbError } from './errors';
+import { LEDGER_TABLE } from './migration-ledger';
 import { ownedObjectsSql, SCHEMA_HELD, servesSql } from './row-security';
 import { identifier, literal, raw, sql } from './sql';
 
@@ -171,7 +172,7 @@ export async function assertServingRoleOwnsNothing(client: DbClient): Promise<vo
   if (owned.length === 0) return;
   const migrator = await client.one<{ readonly name: string | null }>(
     raw(
-      `select min(pg_get_userbyid(c.relowner)::text) as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relrowsecurity and n.nspname = any (${homes})`,
+      `select pg_get_userbyid(c.relowner)::text as name from pg_class c where c.oid = to_regclass('${LEDGER_TABLE}') and c.relowner <> current_user::regrole`,
     ),
   );
   throw servingRoleOwnsObjects(owned, migrator?.name ?? null, 'database.rowSecurity is on and ');

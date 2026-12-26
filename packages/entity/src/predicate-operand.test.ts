@@ -293,6 +293,20 @@ describe('in: a list longer than one statement can bind', () => {
     ]);
   }, 60_000);
 
+  test('long json() lists leave a statement room for its limit, and for each other', async () => {
+    const values = Array.from({ length: 65_535 }, (_, at) => ({ k: String(at) }));
+    const asked: Predicate = { column: 'data', op: 'in', value: [...values, { k: 'v' }] };
+    expect(await both(asked)).toEqual([
+      [0, 1, 2],
+      [0, 1, 2],
+    ]);
+    const where = [asked, { ...asked, value: [...values.slice(0, 40_000), { k: 'v' }, null] }];
+    for (const repo of [memory, postgres]) {
+      expect((await repo.findMany({ where, limit: 5 })).rows).toHaveLength(3);
+      expect(await repo.count({ where: [{ ...asked, value: values }] })).toBe(0);
+    }
+  }, 60_000);
+
   test('a kind with no array form is refused past the budget by both drivers', async () => {
     const lists = Array.from({ length: PAST }, () => ['a']);
     expect(await both({ column: 'tags', op: 'in', value: lists })).toEqual(REFUSED);

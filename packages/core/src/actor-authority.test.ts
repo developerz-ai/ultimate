@@ -68,6 +68,34 @@ describe('the facts are part of the key', () => {
     ['where the hole is', { path: hole(2, 'a', 0) }, { path: hole(2, 'a', 1) }],
     ['a key holding undefined', { row: { flag: undefined } }, { row: {} }],
     ['a hole and the word', { path: hole(1) }, { path: ['hole'] }],
+    // Whatever a rule can read off a value: its first entry, its keys in order, what it inherits.
+    [
+      'the first of a Set',
+      { teams: new Set(['red', 'blue']) },
+      { teams: new Set(['blue', 'red']) },
+    ],
+    [
+      'the first of a Map',
+      {
+        teams: new Map([
+          ['red', 1],
+          ['blue', 1],
+        ]),
+      },
+      {
+        teams: new Map([
+          ['blue', 1],
+          ['red', 1],
+        ]),
+      },
+    ],
+    ['the first key of an object', { row: { a: 1, b: 2 } }, { row: { b: 2, a: 1 } }],
+    ['an object that inherits nothing', { row: {} }, { row: Object.create(null) }],
+    [
+      'a key that is hidden',
+      { row: { a: 1 } },
+      { row: Object.defineProperty({}, 'a', { value: 1, enumerable: false }) },
+    ],
   ])('%s tells two actors apart', (_label, left, right) => {
     expect(keyOf(left)).toBeString();
     expect(keyOf(right)).toBeString();
@@ -81,24 +109,8 @@ describe('the facts are part of the key', () => {
     expect(keyOf({ member: row('a') })).toBe(keyOf({ member: row('a') }));
   });
 
-  test('order does not matter to a Set, a Map or an object', () => {
-    expect(keyOf({ friends: new Set(['a', 'b']) })).toBe(keyOf({ friends: new Set(['b', 'a']) }));
-    expect(
-      keyOf({
-        m: new Map([
-          ['a', 1],
-          ['b', 2],
-        ]),
-      }),
-    ).toBe(
-      keyOf({
-        m: new Map([
-          ['b', 2],
-          ['a', 1],
-        ]),
-      }),
-    );
-    expect(keyOf({ a: 1, b: { c: 1, d: 2 } })).toBe(keyOf({ b: { d: 2, c: 1 }, a: 1 }));
+  test('the order the facts themselves were resolved in is no difference: each is read by name', () => {
+    expect(keyOf({ a: 1, b: { c: 1 } })).toBe(keyOf({ b: { c: 1 }, a: 1 }));
   });
 
   test('no value of a fact is readable in it', () => {

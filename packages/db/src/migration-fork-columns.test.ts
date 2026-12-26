@@ -72,6 +72,24 @@ describe('migrationFork: a column only one branch moved', () => {
     expect(merged('products')?.columns.map((each) => each.name)).toEqual(['sku']);
     expect(merged('products')?.primaryKey).toEqual(['sku']);
     expect(merged('lines')?.foreignKeys.map((each) => each.referencedColumns)).toEqual([['sku']]);
+
+    // The key dropped, then its column: the other branch's copy brings neither back.
+    const bare = { ...lines('code'), foreignKeys: [] };
+    const other = { ...products('sku'), primaryKey: [] };
+    const dropped = migrationFork([
+      step('1_a', 'create table "products" (code text);', schema(lines('code'), products('code'))),
+      step(
+        '2_left',
+        'alter table "lines" drop constraint "lines_product_fkey"; alter table "products" drop column "code"; alter table "products" add column "sku" text;',
+        schema(bare, other),
+      ),
+      step(
+        '3_right',
+        'create table "betas" (id text);',
+        schema(table('betas'), lines('code'), products('code')),
+      ),
+    ]);
+    expect(dropped?.merged.tables.find((each) => each.name === 'lines')?.foreignKeys).toEqual([]);
   });
 
   test('an index that carried the column one branch dropped is gone with it, as in Postgres', () => {

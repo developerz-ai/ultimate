@@ -10,7 +10,11 @@ import { monthPartition, partitionedEvents, partitionsOf } from './generate-part
 import { maintainPartitions } from './generate-partition-run';
 import { migrate } from './migrate';
 import { PARTITION_SIGNATURE } from './partition-function';
-import { openPartitionDatabase, type PartitionDatabase } from './partition-live-fixture';
+import {
+  openPartitionDatabase,
+  type PartitionDatabase,
+  startedWhileHeld,
+} from './partition-live-fixture';
 import {
   applyScript,
   run,
@@ -284,30 +288,8 @@ describe.skipIf(!hasPostgres)('live · postgres · the partition function and it
     await run(migrator, 'drop table events_far');
   });
 
-  /** `client` started while a transaction of the owner's holds what `held` did, which commits then. */
-  const waitingFor = async (
-    held: readonly string[],
-    client: () => Promise<unknown>,
-  ): Promise<unknown> => {
-    const holder = database.as(database.owner);
-    await run(holder, 'begin', ...held);
-    const running = client().catch((error: unknown) => error);
-    const waiting = async (): Promise<boolean> =>
-      (
-        await database.server.one<{ n: number }>(
-          raw(
-            `select count(*)::int as n from pg_locks l join pg_database d on d.oid = l.database where d.datname = '${database.name}' and not l.granted`,
-          ),
-        )
-      )?.n === 1;
-    const limit = performance.now() + 4000;
-    while (!(await waiting())) {
-      if (performance.now() > limit) return expect.unreachable('the run never waited');
-      await Bun.sleep(10); // real-clock: Postgres queues the lock, in another process
-    }
-    await run(holder, 'commit');
-    return running;
-  };
+  const waitingFor = (held: readonly string[], client: () => Promise<unknown>): Promise<unknown> =>
+    startedWhileHeld(database, held, client);
 
   describe('a table that got its policy while a run waited to make its partitions', () => {
     const states = (): Promise<unknown> =>

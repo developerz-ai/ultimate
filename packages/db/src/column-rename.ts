@@ -15,17 +15,32 @@ import { withSameTenantIndexes } from './same-tenant';
 import { identifier } from './sql';
 import { foldIdentifier, IDENTIFIER_CHAR, noiseAt } from './sql-scan';
 
-/** After these a name is a type's or a collation's, and before those a function's or a qualifier. */
-const NAMES_ANOTHER = { before: /(?:::|\bas|\bcollate)\s*$/i, after: /^\s*[(.]/ };
+/** After these a name is a type's or a collation's. */
+const NAMES_ANOTHER = /(?:::|\bas|\bcollate)\s*$/i;
+
+/** The first character of code from `at` on: a comment is a space to Postgres. */
+function nextCode(expression: string, at: number): string | undefined {
+  let next = at;
+  while (next < expression.length) {
+    const noise = noiseAt(expression, next);
+    if (noise?.kind === 'line-comment' || noise?.kind === 'block-comment') next = noise.end;
+    else if (/\s/.test(expression[next] ?? '')) next += 1;
+    else break;
+  }
+  return expression[next];
+}
 
 /**
  * `expression` with the column under its new name, quoted or bare as it was. A literal is data, and
- * what stands around a name says when it is a type, a function or a qualifier of the same name.
+ * what stands around a name says when it is another thing's: before `(` a function's, before `.` a
+ * qualifier.
  */
 export function respelled(expression: string, from: string, to: string): string {
   let out = '';
+  /** `out` without its comments, for what stands before a name. */
+  let code = '';
   const isColumn = (end: number): boolean =>
-    !NAMES_ANOTHER.before.test(out) && !NAMES_ANOTHER.after.test(expression.slice(end));
+    !NAMES_ANOTHER.test(code) && !['(', '.'].includes(nextCode(expression, end) ?? '');
   let at = 0;
   while (at < expression.length) {
     const noise = noiseAt(expression, at);
@@ -33,6 +48,7 @@ export function respelled(expression: string, from: string, to: string): string 
       const span = expression.slice(at, noise.end);
       const named = noise.kind === 'identifier' && span === `"${from}"` && isColumn(noise.end);
       out += named ? `"${to}"` : span;
+      code += noise.kind.endsWith('comment') ? ' ' : span;
       at = noise.end;
       continue;
     }
@@ -40,11 +56,13 @@ export function respelled(expression: string, from: string, to: string): string 
     while (end < expression.length && IDENTIFIER_CHAR.test(expression[end] ?? '')) end += 1;
     if (end === at) {
       out += expression[at];
+      code += expression[at];
       at += 1;
       continue;
     }
     const word = expression.slice(at, end);
     out += foldIdentifier(word) === from && isColumn(end) ? to : word;
+    code += word;
     at = end;
   }
   return out;

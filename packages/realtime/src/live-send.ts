@@ -8,6 +8,7 @@ import type { LiveRow, RowPatch } from './json';
 import type { LiveSubscription } from './live-contract';
 import type { FanoutDeps, FanoutResult } from './live-fanout';
 import { encodePatchFrame, samePatches } from './live-patch-encode';
+import { liveTenantOf } from './live-tenant';
 import type { QueryEntry } from './query-window';
 import { type Subscriber, type WindowIndex, windowIndex } from './subscriber-gate';
 import { encode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
@@ -80,7 +81,8 @@ export async function sendMoved(
       if (await resnapshot(deps, entry, subscription, named)) sent += 1;
       continue;
     }
-    const who: Subscriber = { sid: subscription.sid, actor: subscription.socket.actor };
+    const who = readerOf(entry, subscription);
+    if (who === null) continue;
     let allowed: readonly RowPatch[];
     index ??= windowIndex(entry.rows);
     try {
@@ -158,6 +160,17 @@ export function snapshotFrame(
 }
 
 /**
+ * Who a page on the window is judged for: the actor its socket carries now. Nobody while that one is of
+ * another tenant than the window, whose rows are none of theirs whatever a rule says of them: the page
+ * is marked, and whoever decides the new actor moves it to its own tenant's (`live-reauth.ts`).
+ */
+function readerOf(entry: QueryEntry, { sid, socket }: LiveSubscription): Subscriber | null {
+  if (liveTenantOf(socket.actor) === entry.tenant) return { sid, actor: socket.actor };
+  socket.markDesynced(sid);
+  return null;
+}
+
+/**
  * Whether the socket carries another actor by now than the one `who` was judged for. What was let
  * through is not for the new one, who is owed the window judged anew.
  */
@@ -220,7 +233,8 @@ export async function resnapshot(
   subscription: LiveSubscription,
   named: readonly NamedWrite[],
 ): Promise<boolean> {
-  const who: Subscriber = { sid: subscription.sid, actor: subscription.socket.actor };
+  const who = readerOf(entry, subscription);
+  if (who === null) return false;
   let rows: readonly LiveRow[];
   try {
     rows = await deps.gate.filterRows(entry, who, entry.rows);

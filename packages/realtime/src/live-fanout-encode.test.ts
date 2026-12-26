@@ -68,7 +68,9 @@ function rig(visible: LiveQueryDefinition['visible']): { entry: QueryEntry; deps
     matcher: () => ({ entities: ['posts'], match: () => patched }),
   };
   const input = { orgId: 'o1' };
-  const entry = queryEntry('liveFeed:1', definition, input, definition.matcher(input));
+  const entry = queryEntry('liveFeed:1', definition, input, definition.matcher(input), {
+    tenant: 'o1',
+  });
   entry.rows = seated;
   entry.generation = 1;
   entry.applied = 1;

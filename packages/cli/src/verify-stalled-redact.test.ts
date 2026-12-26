@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import type { StepExpiry } from './verify-deadline';
 import { stepTimeoutFinding } from './verify-stalled';
 import { stepStalledFinding } from './verify-stalled-idle';
-import { redactedArgv, redactedText, shownCommandLine } from './verify-stalled-redact';
+import { lineAsShown, redactedArgv, redactedText, shownCommandLine } from './verify-stalled-redact';
 
 const ENV = {
   DATABASE_URL: 'postgres://app:pw-in-env@db/app',
@@ -72,20 +72,27 @@ describe('unit · redactedText', () => {
     expect(redactedText('3 | first-line-of-the-key, short', env)).toBe('3 | [redacted], short');
   });
 
-  test('a verdict and a file’s name outlive the credential around them', () => {
-    // A value that never closed ends at bun's own line, so no failure is lost inside it.
-    expect(redactedText('password="a\n(fail) two [1ms]\nb', {})).toBe(
-      'password=[redacted]\n(fail) two [1ms]\nb',
-    );
-    // A password that is a word: the file keeps its name, or a fix would name none.
-    const env = { DB_PASSWORD: 'postgres' };
+  test('no line is let through for what it looks like: a file’s name, a crash, a verdict', () => {
+    const env = { API_TOKEN: 'tok-from-env' };
     for (const line of [
-      'src/postgres.test.ts:',
-      '✗ src/postgres.test.ts (worker crashed: SIGKILL)',
+      'src/tok-from-env.test.ts:',
+      '✗ tok-from-env.test.ts (worker crashed: SIGKILL)',
     ]) {
-      expect(redactedText(line, env)).toBe(line);
+      expect(redactedText(line, env)).toBe(line.replace('tok-from-env', '[redacted]'));
     }
-    expect(redactedText('as postgres', env)).toBe('as [redacted]');
+    expect(redactedText('password="a\n(pass) b [1ms]\nsrc/c.test.ts:\nd" n', {})).toBe(
+      'password=[redacted]\n[redacted]\n[redacted]\n[redacted] n',
+    );
+  });
+
+  test('a line read raw is shown as the whole text has it, and as cut where two read alike', () => {
+    const raw = '\u001b[1mone\u001b[0m\n(fail) two\npassword="\n(fail) two\n"\nlast token=a  ';
+    const shown = lineAsShown(raw, redactedText(raw, {}));
+    expect(['one', '(fail) two', 'last token=a'].map(shown)).toEqual([
+      'one',
+      '[redacted]',
+      'last token=[redacted]',
+    ]);
   });
 
   test('a megabyte of one word costs what any other megabyte does', () => {

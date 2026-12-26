@@ -12,8 +12,7 @@ import { compareByKind } from '@ultimat3/entity';
 import type { ScopeNode } from '@ultimat3/policy';
 import type { KindOf } from './column-kinds';
 import { kindsOf } from './column-kinds';
-import { QueryColumnUnselectedError } from './errors';
-import { warnScopeUnread } from './policy-warnings';
+import { QueryColumnUnselectedError, QueryScopeUncomposableError } from './errors';
 import { hasVia, matchesNode, nodeClause } from './scope-tree';
 import type { Filter, FilterOp, OrderKey, QueryShape, SeekKey } from './shape';
 import { compareRows, isNull, matchesFilters, totalOrder } from './shape';
@@ -118,9 +117,8 @@ export function executingAs<TRow>(ctx: Ctx, source: SqlSource<TRow>): SqlSource<
 }
 
 /**
- * A built read, its source bound to `ctx` when there is one. Without one the caller's context was
- * the build's, and a caller may replace it on purpose: a live window built once on the sync node
- * is read per subscriber tenant.
+ * A built read, its source bound to `ctx` when there is one. A live window built once on the sync
+ * node, for nobody, is bound to none: it is read per subscriber tenant.
  */
 export const boundTo = <T, B extends { readonly source: SqlSource<T> }>(
   ctx: Ctx | undefined,
@@ -260,7 +258,10 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
       },
     };
     const source = typeof this.rows === 'function' ? await this.rows(window) : this.rows;
-    if (this.needsProvider && !nodesRead) warnScopeUnread(this.scopedFor, this.entity);
+    // Only the provider's statement can answer a hop, and it never looked: rows nobody narrowed.
+    if (this.needsProvider && !nodesRead) {
+      throw new QueryScopeUncomposableError(this.scopedFor, 'unread');
+    }
     const columns = new Set([...this.filters, ...this.order].map((entry) => entry.column));
     for (const row of source) assertCarries(this.entity, row, columns);
     const kindOf = kindsOf(this.entity);

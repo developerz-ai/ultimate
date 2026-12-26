@@ -102,6 +102,10 @@ function rebuilt(
   return touched;
 }
 
+/** For the `down` of a view that goes for good: nothing it could be read from is left by then. */
+const grantsLost = (view: ViewDescription): string =>
+  `-- what was granted on ${identifier(view.name).text} by hand is not restored`;
+
 /** What a view rebuild contributes: drops ahead of every table statement, creates after them. */
 export interface ViewPlan {
   readonly before: Plan;
@@ -135,7 +139,13 @@ export function viewPlan(
   for (const view of [...old].reverse()) before.up.push(drop(view));
   // `down` is reversed whole by the caller, so it is written backwards here: what comes out is
   // every recorded view recreated in its own order, after every table is back.
-  before.down.push(...old.flatMap((view) => view.create).reverse());
+  before.down.push(
+    ...old
+      .flatMap((view) =>
+        again.includes(view.name) ? view.create : [...view.create, grantsLost(view)],
+      )
+      .reverse(),
+  );
   for (const view of wanted.filter((each) => touched.has(each.name))) {
     after.up.push(...view.create);
     after.down.push(drop(view));

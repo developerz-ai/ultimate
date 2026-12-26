@@ -77,6 +77,22 @@ describe('unit · frozen-clock-limit · what is a finding', () => {
     expect(found('if (Date.now() - started > 5) stop();')).toEqual(LIMIT);
   });
 
+  // `expect` takes the message of a failure second: the limit is on what stands first.
+  test('the limit is on the first argument of expect, never on its message', () => {
+    for (const message of [
+      'String(Date.now() - started)',
+      'Date.now() - started',
+      `\`\${String(Date.now() - started)} ms\``,
+    ])
+      expect(found(`expect(1, ${message}).toBeLessThan(5);`), message).toEqual([]);
+    for (const value of [
+      "Date.now() - started, 'too slow'",
+      'Math.max(0, Date.now() - started)',
+      '\n  Date.now() - started,\n',
+    ])
+      expect(found(`expect(${value}).toBeLessThan(5);`), value).toEqual(LIMIT);
+  });
+
   test('the difference held by a name, and one of two names', () => {
     expect(found('const took = Date.now() - started;\nexpect(took).toBeLessThan(5);')).toEqual([
       'limit took',

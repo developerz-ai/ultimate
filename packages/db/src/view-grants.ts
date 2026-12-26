@@ -6,7 +6,7 @@ import { literal } from './sql';
 
 /** The label of both blocks below: what says, in a migration's text, that it is one of them. */
 export const VIEW_GRANTS = 'ultimate_view_grants';
-/** Where the first block leaves them for the second: a setting that ends with the transaction. */
+/** Where the first block leaves them: the session's, so a script sent statement by statement has them. */
 const KEPT = 'ultimate.view_grants';
 
 /** The names as one literal. `$` is escaped: a view may be named `a$grants$`, which ends the quote. */
@@ -33,18 +33,28 @@ ${body}
   perform set_config('search_path', path, true);
 end $grants$;`;
 
-/** Every grant on each view and on its columns, to whom, and whether it may be handed on. */
+/**
+ * Every right on each view and on its columns: whose, and whether it may be handed on. The owner's
+ * own are `null`'s, whoever owns the new one. A `grant` waits for no lock on a relation, so a
+ * revoke that changes nothing comes first: one of another session then waits for this transaction and
+ * fails, where it would have been given to a view that is dropped a moment later.
+ */
 export const keepViewGrantsSql = (views: readonly string[]): string =>
   block(
     views,
-    `held record; kept jsonb := set_config('${KEPT}', '{}', true);`,
-    `    kept := kept || jsonb_build_object(held.name, (select coalesce(jsonb_agg(g), '[]') from (
-      select null::text as part, a.grantee::bigint as grantee, a.privilege_type as may, a.is_grantable as hands_on
-        from aclexplode(held.acl) a where a.grantee <> held.owner
-      union all select t.attname::text, a.grantee::bigint, a.privilege_type, a.is_grantable
-        from pg_attribute t, aclexplode(t.attacl) a where t.attrelid = held.oid and not t.attisdropped and a.grantee <> held.owner) g));
-    perform set_config('${KEPT}', kept::text, true);`,
+    `held record; kept jsonb := set_config('${KEPT}', '{}', false);`,
+    `    execute format('revoke grant option for select on table %s from public', held.oid::regclass);
+    kept := kept || jsonb_build_object(held.name, (select coalesce(jsonb_agg(g), '[]') from (
+      select null::text as part, nullif(a.grantee, held.owner)::bigint as grantee, a.privilege_type as may, a.is_grantable as hands_on
+        from pg_class c, aclexplode(c.relacl) a where c.oid = held.oid
+      union all select t.attname::text, nullif(a.grantee, held.owner)::bigint, a.privilege_type, a.is_grantable
+        from pg_attribute t, aclexplode(t.attacl) a where t.attrelid = held.oid and not t.attisdropped) g));
+    perform set_config('${KEPT}', kept::text, false);`,
   );
+
+/** `public`, or a role as SQL spells it. */
+const who = (grantee: string): string =>
+  `case when ${grantee} = 0 then 'public' else quote_ident(pg_get_userbyid(${grantee})) end as who`;
 
 /**
  * The same ones on the view as it is now, and no other: what the schema's default privileges gave the
@@ -57,17 +67,16 @@ export const giveViewGrantsSql = (views: readonly string[]): string =>
     views,
     `held record; given record; kept jsonb := nullif(current_setting('${KEPT}', true), '');`,
     `    if kept is null then
-      raise exception 'what was granted on view % is not known here: it was read in a transaction that has ended', held.name
-        using errcode = '25000', hint = 'run the whole script in one transaction, as x db migrate does';
+      raise exception 'what was granted on view % is not known here: another session read it', held.name
+        using errcode = '25000', hint = 'run the whole script in one session, as x db migrate does';
     end if;
     continue when kept -> held.name is null;
-    for given in select distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end as who
-      from aclexplode(held.acl) a where a.grantee <> held.owner loop
+    for given in select distinct ${who('a.grantee')}
+      from aclexplode(coalesce(held.acl, acldefault('r', held.owner))) a loop
       execute format('revoke all on table %s from %s', held.oid::regclass, given.who);
     end loop;
-    for given in select g.*, case when g.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(g.grantee::oid)) end as who
-      from jsonb_to_recordset(kept -> held.name) as g(part text, grantee bigint, may text, hands_on boolean)
-      where g.grantee <> held.owner::bigint loop
+    for given in select g.part, g.may, g.hands_on, ${who('coalesce(g.grantee, held.owner::bigint)::oid')}
+      from jsonb_to_recordset(kept -> held.name) as g(part text, grantee bigint, may text, hands_on boolean) loop
       if given.part is not null and not exists (select from pg_attribute t
         where t.attrelid = held.oid and t.attname = given.part and not t.attisdropped) then
         raise exception 'view % has no column % any more, and % on it was granted to %', held.name, given.part, lower(given.may), given.who

@@ -53,7 +53,7 @@ x heavy run --short -- bunx tsc -p packages/api --noEmit   # under 60 seconds: n
 | What it leaves running | a command that ends in time keeps its own exit code; what it left in the background has one second to end by itself and is then stopped too. Start a server or a daemon without `--short` |
 | The slice | 2,496 MB, three places of 832 MB. A run takes one place, or as many as `--mb` needs: `--mb 2496` is the whole line, more is refused |
 | Where there is one | from 8,320 MB of capacity, which leaves the main line 5,824 MB: four test workers. With 31 GB of RAM and no cgroup cap the main line keeps 13,549 of 16,045 MB. A 16 GB host has one line, and `--short` is then an ordinary run with no limit |
-| Inside another run | `--short` within a run that has a reservation already uses that one, with no limit of its own |
+| Inside another run | `--short` within a run that has a reservation already uses that one, with no limit of its own. Within a short run it may ask for no more than that one's place: more is refused with `X_HEAVY_NOT_SHORT` |
 | Inside it | a command that itself reserves in the main line (`bun run typecheck`, `x verify`'s `typecheck` and `lint`, `x test` of more than 3 files) is refused at once with `X_HEAVY_NOT_SHORT`: it would hold a place while it waits. What skips the ledger runs |
 | A busy CPU | does not hold it back: at most three short runs start on a saturated machine ([what that costs](#cpu-pressure)) |
 

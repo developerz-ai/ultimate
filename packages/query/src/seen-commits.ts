@@ -7,8 +7,8 @@ import { ambientClient, sql, withStatementAttribution } from '@ultimat3/db';
 /** Whether a read begun now holds what transaction `txid` committed, as the change stream spells it. */
 export interface SeenCommits {
   (txid: string): boolean;
-  /** Whether every transaction numbered up to `txid` is over. Absent where the database did not say. */
-  readonly over?: (txid: string) => boolean;
+  /** Whether every transaction numbered up to `txid` is over. */
+  readonly over: (txid: string) => boolean;
 }
 
 /**
@@ -37,10 +37,13 @@ export function commitReader(): (() => Promise<SeenCommits>) | undefined {
  */
 const SNAPSHOT = /^(\d+):(\d+):([\d,]*)$/;
 
+/** What a database that cannot say is taken to have said: then nothing is waited for. */
+const EVERY_COMMIT: SeenCommits = Object.assign(() => true, { over: () => true });
+
 /** Exported for its own test. A transaction id nobody can read is nothing to wait for. */
 export function seenIn(snapshot: string): SeenCommits {
   const [, from, next, running = ''] = SNAPSHOT.exec(snapshot) ?? [];
-  if (from === undefined || next === undefined) return () => true;
+  if (from === undefined || next === undefined) return EVERY_COMMIT;
   const xmax = BigInt(next);
   const open = new Set(running.split(',').filter((id) => id !== ''));
   const numbered = (txid: string, holds: (id: bigint) => boolean): boolean =>
