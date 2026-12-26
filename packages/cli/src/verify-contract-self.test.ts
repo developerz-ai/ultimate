@@ -204,7 +204,7 @@ describe.skipIf(process.platform === 'win32')('contract-diff · one commit in CI
     const steps = [{ name: 'contract-diff', skipped: false, durationMs: 1, ...outcome }];
     const text = render({ ok: true, command: 'verify', summary: 'all green', steps }, false);
     expect(text).toContain('nothing was compared');
-    expect(text).toContain('git fetch --no-tags --deepen=100 origin');
+    expect(text).toContain('git fetch --no-tags --deepen=100 origin $(git rev-parse HEAD) ');
   });
 
   test('a tree with no .git is its own contract', async () => {

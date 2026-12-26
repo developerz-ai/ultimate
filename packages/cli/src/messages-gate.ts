@@ -106,7 +106,7 @@ export const GATE_MESSAGES = {
   'cli.verify.contract.head': 'baseline: {file} at HEAD',
   'cli.verify.contract.previous': 'baseline: {file} at the commit before HEAD, the last one pushed',
   'cli.verify.contract.previousUnfetched':
-    'baseline: {file} at HEAD alone — a depth-1 checkout has no commit before it: run `git fetch --deepen=100`',
+    'baseline: {file} at HEAD alone — a depth-1 checkout has no commit before it: run `git fetch --deepen=100 origin $(git rev-parse HEAD)`',
   'cli.verify.contract.mergeBase': 'baseline: {file} at the merge base with {ref}',
   'cli.verify.contract.baseTip':
     'baseline: {file} at {ref} — a shallow checkout reaches no merge base with it',

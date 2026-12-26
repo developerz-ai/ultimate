@@ -28,9 +28,11 @@ const asStep = (command: string): string =>
 /**
  * One line for a push and a pull request alike. It asks the remote what its default branch is
  * called, so it is right on `main`, on `master` and on a branch beside either, and reaches far
- * enough back for a push of several commits. On a whole history it only names.
+ * enough back for a push of several commits. On a whole history it only names. HEAD is asked for by
+ * name: git from 2.56 on deepens what it is asked for alone, and the merge commit of a pull request is
+ * on no branch.
  */
-export const BASE_FETCH = `git fetch --no-tags --deepen=100 ${DEFAULT_REMOTE} && git remote set-head ${DEFAULT_REMOTE} --auto`;
+export const BASE_FETCH = `git fetch --no-tags --deepen=100 ${DEFAULT_REMOTE} $(git rev-parse HEAD) '+refs/heads/*:refs/remotes/${DEFAULT_REMOTE}/*' && git remote set-head ${DEFAULT_REMOTE} --auto`;
 
 /**
  * The commit itself, by its name: no depth reaches one a force push took off its branch, and any
