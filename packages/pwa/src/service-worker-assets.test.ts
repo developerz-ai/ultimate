@@ -133,6 +133,32 @@ describe('a precached asset', () => {
     expect(fetchedOnce('/islands/feed-46f06d5d.js')).toHaveLength(1);
   });
 
+  test('content-addressed, the next build takes it from this one and downloads the rest', async () => {
+    const sw = swHarness();
+    sw.load(generateServiceWorker(ROUTES, withAssets, 'build-1').source);
+    await sw.install();
+    await sw.activate();
+    const before = sw.fetched.length;
+    const next = [
+      { url: '/styles/site-3f2a9c1b.css', revision: '/styles/site-3f2a9c1b.css', bytes: 1 },
+      { url: '/islands/feed-99aa0011.js', revision: '/islands/feed-99aa0011.js', bytes: 1 },
+      { url: '/offline.png', revision: 'build-2', bytes: 1 },
+    ];
+    sw.load(generateServiceWorker(ROUTES, { ...withAssets, assets: next }, 'build-2').source);
+    await sw.install();
+    const asked = sw.fetched.slice(before).join(' ');
+    expect(asked).not.toContain('/styles/site-3f2a9c1b.css');
+    expect(asked).toContain('/islands/feed-99aa0011.js');
+    // Its url stays while its bytes change: a copy could be the old ones.
+    expect(asked).toContain('/offline.png');
+    await sw.activate();
+    expect([...sw.caches.keys()]).not.toContain('x-precache-build-1');
+    sw.goOffline();
+    expect(await (await sw.request('/styles/site-3f2a9c1b.css')).text()).toBe(
+      'bytes for /styles/site-3f2a9c1b.css',
+    );
+  });
+
   test('not content-addressed, it goes to the network first while there is one', async () => {
     const sw = swHarness();
     sw.load(generateServiceWorker(ROUTES, withAssets, 'build-1').source);

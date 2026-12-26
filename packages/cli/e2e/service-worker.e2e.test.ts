@@ -95,7 +95,7 @@ const MARKER = {
 /** Every document names itself, so an assertion can say WHICH one the browser resolved. */
 const documentFor = (marker: string): string =>
   `<!doctype html><html lang="en"><head><title>${marker}</title>` +
-  `<script src="${SW_REGISTER_PATH}" defer></script></head>` +
+  `<script src="${SW_REGISTER_PATH}" async></script></head>` +
   `<body><h1>${marker}</h1></body></html>`;
 
 /** The head of a page the client router runs on, as `runtime-render.ts` writes it. */

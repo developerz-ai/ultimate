@@ -60,8 +60,9 @@ self.addEventListener('install',(event)=>{
 function ours(r){const b=r.headers.get(BUILD_HEADER);return b===null||b===BUILD_ID}
 // ONE ENTRY AT A TIME, and a failure costs that entry only. addAll was all-or-nothing: one asset
 // answering 404 rejected the install on every deploy, and every visitor stayed on the first worker
-// that ever installed. Revision is a content hash: unchanged assets are not re-downloaded across
-// deploys. The separator is picked per entry: a precache URL may already carry a query.
+// that ever installed. A content-addressed entry (its revision IS its url) that an earlier build's
+// cache still holds is copied, not downloaded: a release changes a few files of many. The activation
+// deletes that cache, after this. The separator is picked per entry: a url may already carry a query.
 // ${PRECACHE_CONCURRENCY} AT A TIME: every entry at once competed with the visitor's first click for the connection.
 // Answers whether any server did.
 async function fill(entries){
@@ -71,6 +72,8 @@ async function fill(entries){
     while(i<entries.length){
       const e=entries[i++];
       try{
+        const had=e.revision===e.url&&await caches.match(new Request(e.url));
+        if(had){await cache.put(new Request(e.url),had);continue}
         const r=await fetch(new Request(e.url+(e.url.indexOf('?')<0?'?':'&')+'v='+e.revision,{cache:'reload'}));
         answered=true;
         if(r.ok&&ours(r))await cache.put(new Request(e.url),plain(r));
