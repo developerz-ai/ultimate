@@ -22,6 +22,12 @@ const SLOW = 'X_INPUT_GROWTH_SUPERLINEAR';
 const UNLISTED = 'X_INPUT_GROWTH_UNLISTED';
 const STALE = 'X_INPUT_GROWTH_STALE';
 
+// Timing a quadratic reader is the point of these cases, not a scan that should need a backstop:
+// the Markdown sweep alone measures 139 s of CPU over its 173 shapes (171 s wall on 2026-12-26),
+// so the 180 s repo-scan budget left no room for the parallel gate's contention. This is a backstop
+// for that benchmark, not a threshold any assertion reads.
+const BENCHMARK_TIMEOUT_MS = paced(600_000);
+
 const codes = (findings: readonly { readonly code: string }[]) => findings.map(({ code }) => code);
 
 describe('every reader in this tree is linear', () => {
@@ -42,13 +48,19 @@ describe('what shipped quadratic is caught', () => {
   // packages/ui/src/content/markdown-parse.ts until 33.1.3, and what replaced it.
   const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 
-  test('the Markdown heading, on no hint of where to look', async () => {
-    const source = `const ATX = ${String(HEADING)};`;
-    const [finding] = await caught(source, (text) => text.split('\n').map((l) => HEADING.exec(l)));
-    expect(finding?.code).toBe(SLOW);
-    expect(finding?.at).toBe(`${PATH}:1`);
-    expect(finding?.cause).toContain('at the 262144 it is handed at most');
-  });
+  test(
+    'the Markdown heading, on no hint of where to look',
+    async () => {
+      const source = `const ATX = ${String(HEADING)};`;
+      const [finding] = await caught(source, (text) =>
+        text.split('\n').map((l) => HEADING.exec(l)),
+      );
+      expect(finding?.code).toBe(SLOW);
+      expect(finding?.at).toBe(`${PATH}:1`);
+      expect(finding?.cause).toContain('at the 262144 it is handed at most');
+    },
+    BENCHMARK_TIMEOUT_MS,
+  );
 
   test('the SVG tag scan, named by the line its regex is on', async () => {
     // packages/storage/src/upload.ts until 33.1.3: from every `<?` to the end of the upload.
