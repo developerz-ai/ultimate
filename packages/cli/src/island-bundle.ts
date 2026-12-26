@@ -39,7 +39,7 @@ import { groupKey, readGroup, sweepOnce, writeGroup } from './island-group-cache
 import { groupIslands, groupingKeys, islandReferences } from './island-groups';
 import { islandBuildFailed } from './island-identity';
 import { linkOutputs } from './island-link';
-import { refuseUnboundImports } from './island-link-check';
+import { refuseBrokenLinks } from './island-link-check';
 import {
   builtOutputs,
   entryChunks,
@@ -495,6 +495,6 @@ export async function buildIslands(
     context.vendor === undefined ? [...built, ...shares] : await context.vendor.link(built),
   );
   // Over the MERGED bundle: the one place every link of the page's files is in view.
-  refuseUnboundImports([...chunks, ...shared.map((one) => ({ ...one, file: one.importers[0] }))]);
+  refuseBrokenLinks([...chunks, ...shared.map((one) => ({ ...one, file: one.importers[0] }))]);
   return islandBundle(chunks, shared);
 }

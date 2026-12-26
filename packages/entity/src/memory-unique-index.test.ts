@@ -42,22 +42,41 @@ const rollingBack = (work: (tx: Tx) => Promise<void>): Promise<unknown> =>
     })
     .catch(() => undefined);
 
+/**
+ * How many entries of any `Map` are walked while `work` runs: the driver's table is one, and so is
+ * whatever an index is kept in. Counted and not timed, so a busy machine cannot decide it.
+ */
+async function entriesWalked(work: () => Promise<void>): Promise<number> {
+  const walks = ['keys', 'values', 'entries', 'forEach', Symbol.iterator] as const;
+  const own = walks.map((name) => [name, Map.prototype[name]] as const);
+  let walked = 0;
+  for (const [name, native] of own) {
+    Reflect.set(Map.prototype, name, function (this: Map<unknown, unknown>, ...args: unknown[]) {
+      walked += this.size;
+      return Reflect.apply(native, this, args);
+    });
+  }
+  try {
+    await work();
+  } finally {
+    for (const [name, native] of own) Reflect.set(Map.prototype, name, native);
+  }
+  return walked;
+}
+
 describe('unit · the memory unique index is maintained, not rebuilt', () => {
   test('4,000 single inserts cost linear time: no write rescans every stored row', async () => {
     const repo = memoryRepo(members);
-    const timed = async (from: number, count: number): Promise<number> => {
-      const started = performance.now();
-      for (let i = from; i < from + count; i += 1) {
-        await repo.insert({ id: `m${i}`, email: `${i}@x.test`, handle: `h${i}` });
-      }
-      return performance.now() - started;
-    };
-    const first = await timed(0, 1_000);
-    await timed(1_000, 2_000);
-    const last = await timed(3_000, 1_000);
-    // A rescan per write makes the last thousand ~7x the first; kept, they cost the same. 3x is
-    // headroom for a noisy runner, far under what a rebuild costs.
-    expect(last).toBeLessThan(Math.max(first, 20) * 3);
+    const inserted = (from: number, count: number): Promise<number> =>
+      entriesWalked(async () => {
+        for (let i = from; i < from + count; i += 1) {
+          await repo.insert({ id: `m${i}`, email: `${i}@x.test`, handle: `h${i}` });
+        }
+      });
+    const first = await inserted(0, 1_000);
+    await inserted(1_000, 2_000);
+    // A rescan walks every stored row for each of the last thousand: 3,000 more and up, a write.
+    expect(await inserted(3_000, 1_000)).toBeLessThanOrEqual(first);
     expect(await refusal(repo.insert({ id: 'dup', email: '3999@x.test', handle: null }))).toContain(
       'mui_members_email',
     );
