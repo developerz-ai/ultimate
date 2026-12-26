@@ -2,6 +2,7 @@
 // turn, a killed one holds nothing, and a wait that runs out names who has it.
 
 import { afterAll, describe, expect, test } from 'bun:test';
+import { writeFileSync } from 'node:fs'; // why: exercise an in-place write in the same turn.
 import { rm } from 'node:fs/promises'; // why: `Bun.file().delete()` reports a missing file as a throw.
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
@@ -161,17 +162,20 @@ console.log(kept.pid)`,
     await Bun.write(control, 'opened');
     await Bun.write(join(dir, 'postmaster.pid'), 'opened');
     const hold = await holdDataDir(dir);
-    hold.opened();
-    // Written in place: by somebody else, until the holder says that it was a checkpoint of its own.
-    await Bun.write(control, 'a checkpoint');
-    expect([hold.isUntouched(), lostDataDir()]).toEqual([false, undefined]);
-    hold.wrote(controlStamp(dir) ?? expect.unreachable('no control file'));
-    expect([hold.isUntouched(), lostDataDir()]).toEqual([true, undefined]);
-    await rm(dir, { recursive: true });
-    if (instead !== undefined) await Bun.write(control, instead);
-    expect([hold.isCurrent(), lostDataDir()]).toEqual([false, dir]);
-    expect(await dataDirWanted(dir)).toBe(true);
-    hold.release();
+    try {
+      hold.opened();
+      // A checkpoint can change the bytes without changing the file size or clock tick.
+      writeFileSync(control, 'edited');
+      expect([hold.isUntouched(), lostDataDir()]).toEqual([false, undefined]);
+      hold.wrote(controlStamp(dir) ?? expect.unreachable('no control file'));
+      expect([hold.isUntouched(), lostDataDir()]).toEqual([true, undefined]);
+      await rm(dir, { recursive: true });
+      if (instead !== undefined) await Bun.write(control, instead);
+      expect([hold.isCurrent(), lostDataDir()]).toEqual([false, dir]);
+      expect(await dataDirWanted(dir)).toBe(true);
+    } finally {
+      hold.release();
+    }
     expect(lostDataDir()).toBeUndefined();
   });
 
