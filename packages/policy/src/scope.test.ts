@@ -255,6 +255,35 @@ describe('a scope under or() or not()', () => {
     ]);
   });
 
+  test('beside a scope that and() hands down, the edit is made in place and loses none', () => {
+    const owner = scoped(rule(), (actor) => [{ column: 'id', op: 'eq', value: actor?.id }]);
+    const kept = policyScope(owner, member()) ?? expect.unreachable('a scope of its own');
+    const either = () => or(visible(), allow<unknown, Post>('also'));
+    const deep = not(either());
+    const [open, closed] = [either(), or(rule(), visible())];
+    for (const [clause, place] of [
+      [open, open],
+      [closed, closed],
+      // Scoped where it stands, not() would drop it in turn.
+      [deep.children[0], deep],
+    ] as const) {
+      warned = [];
+      const composed = and(owner, and(allow('more'), place));
+      expect(policyScope(composed, member(), 'feed')).toEqual(kept);
+      expect(warned).toMatchObject([{ rule: clause?.label ?? 'no clause' }]);
+      const fix = String(warned[0]?.['fix']);
+      expect(fix).toContain(`# rule is ${place.label}`);
+      expect(fix).not.toContain('outermost');
+      // Pasted where that clause stands, the owner's scope is there still, and so is the new one.
+      const [line = ''] = fix.split('   #');
+      const build = new Function('scoped', 'rule', 'actorHas', `return ${line}`);
+      const mended = build(scoped, place, () => false) as Policy<unknown, Post>;
+      const now = policyScope(and(owner, and(allow('more'), mended)), member(), 'feed');
+      expect((now ?? []).slice(0, kept.length)).toEqual([...kept]);
+      expect(warned).toHaveLength(1);
+    }
+  });
+
   test('is said again of the same rule once it is reset', () => {
     const composed = or(visible(), allow<unknown, Post>('also'));
     policyScope(composed, member());

@@ -212,6 +212,25 @@ describe('a scoped policy composed into the read', () => {
       expect(rows).toHaveLength(2);
     });
 
+    test('and with no hop to watch the window is plain data, which a function may clone', async () => {
+      const either = scoped(can<unknown, Row>('post:read'), (): readonly ScopeNode<Row>[] => [
+        { or: [{ column: 'rank', op: 'lt', value: 3 }] },
+      ]);
+      for (const [policy, held] of [
+        [byOrg, 0],
+        [either, 1],
+      ] as const) {
+        resetQueries();
+        let cloned: RowWindow | undefined;
+        const target = feed(policy, (window) => {
+          cloned = structuredClone(window);
+          return ALL;
+        });
+        await runQuery(target, {}, { ctx: ctxFor('org-a') });
+        expect(cloned?.nodes).toHaveLength(held);
+      }
+    });
+
     test('and the refusal never says to take the scope off', async () => {
       const refused = await read(() => ALL).catch((error: unknown) => error);
       const { fix } = refused as { readonly fix: string };

@@ -240,7 +240,8 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or `undefined` 
   through every such error fails it (`RowTally`). `evaluateEach` leaves out nothing: a throw propagates.
 - **`and()` keeps its clauses' scopes**, joined (`As of 2026-12`): all must hold. `or()` and `not()`
   carry none, a clause's scope not being the scope of the whole: a read under one logs
-  `policy.scope_discarded`, once per such clause, naming the read. Scope the outermost policy.
+  `policy.scope_discarded`, once per such clause, naming the read. Scope the outermost policy; beside a scoped clause of an `and()`,
+  scope that clause in its place, or the one scope would stand for both.
 - **Not tenancy.** Tenant isolation is the entity layer's (`where({ orgId })`, the tenancy guard);
   a scope narrows what one actor sees inside it and never replaces it.
 - A scope that disagrees with its rule on the exercise seed is to be a finding

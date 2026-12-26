@@ -701,7 +701,7 @@ declares who may be served one entry:
 
 | `scope` | Key holds | Use it when |
 |---|---|---|
-| `actor` (default) | the actor's kind, id, org, GRANT SET (roles, scopes, permissions, `onBehalfOf`, order-free), sign-in session, saved language and zone, and FACTS (`@ultimat3/core`'s `actorAuthority`, `As of 2026-12`) — one id under two grant sets or two sets of facts is two entries. An actor with a fact no key can name skips the tiers, and the request memo where nobody can tell that the fact is what it was | anything. Declaring nothing gets this, and this is always correct |
+| `actor` (default) | the actor's kind, id, org, GRANT SET (roles, scopes, permissions, `onBehalfOf`, order-free), sign-in session, saved language and zone, and FACTS (`@ultimat3/core`'s `actorAuthority`, `As of 2026-12`) — one id under two grant sets or two sets of facts is two entries. An actor with a fact no key can name skips the tiers and the request memo. An answer is kept only where all of this is at the end of the read what it was at its start | anything. Declaring nothing gets this, and this is always correct |
 | `tenant` | the actor's org — the actor itself when there is none | every member of one org sees the same rows |
 | `global` | nothing | the rows are the same for everyone, signed-in or not |
 

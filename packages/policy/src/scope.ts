@@ -7,7 +7,7 @@ import type { Permission } from './permissions';
 import type { Policy, PolicyKind } from './policy';
 import { markPreInput, preInputRun } from './pre-input-brand';
 import type { Actor } from './roles';
-import { scopedFix } from './scope-fix';
+import { scopedCall, scopedFix } from './scope-fix';
 
 /**
  * The comparisons a scope may hand down — the entity chain's `andWhere` operators that compare a
@@ -179,15 +179,25 @@ export const conjoined = (clauses: readonly ScopedTree[]): PolicyScope | undefin
 /** The one log message this writes: a subscriber matches `log.record`'s `message` against it. */
 export const SCOPE_DISCARDED = 'policy.scope_discarded';
 
+/** A clause that drops a scope, and the one to scope for it: the topmost `or()`/`not()` over it. */
+interface Dropped {
+  readonly clause: ScopedTree;
+  readonly place: ScopedTree;
+}
+
 /**
  * Every `or()`/`not()` clause a child hands a scope to, at any depth not covered by `scoped()`. One
- * above it is handed none, and so has dropped none.
+ * above it is handed none, and so has dropped none, but would drop what this one is given.
  */
-const discarding = (policy: ScopedTree): readonly ScopedTree[] => {
+const discarding = (policy: ScopedTree, above?: ScopedTree): readonly Dropped[] => {
   if (whole.has(policy)) return [];
   const drops = policy.kind === 'or' || policy.kind === 'not';
-  const own = drops && policy.children.some((child) => child.scope !== undefined) ? [policy] : [];
-  return [...own, ...policy.children.flatMap(discarding)];
+  const place = above ?? (drops ? policy : undefined);
+  const own =
+    drops && place !== undefined && policy.children.some((child) => child.scope !== undefined)
+      ? [{ clause: policy, place }]
+      : [];
+  return [...own, ...policy.children.flatMap((child) => discarding(child, place))];
 };
 
 /** Policies already walked, so a read pays for the walk once. */
@@ -211,19 +221,31 @@ export const resetScopeWarnings = (): void => {
 const warnDiscarded = (policy: ScopedTree, reader: string | undefined): void => {
   if (walked.has(policy)) return;
   walked.add(policy);
-  for (const clause of discarding(policy)) {
+  for (const { clause, place } of discarding(policy)) {
     if (warned.has(clause)) continue;
     warned.add(clause);
-    sayDiscarded(clause, reader);
+    sayDiscarded(clause, reader, place, policy);
   }
 };
 
-const sayDiscarded = (clause: ScopedTree, reader: string | undefined): void => {
+/**
+ * `place` is the clause to scope. Under an `and()` it is scoped where it stands: `and()` hands its scope
+ * down beside the others, and scoping the whole rule would put one scope in the place of them all.
+ */
+const sayDiscarded = (
+  clause: ScopedTree,
+  reader: string | undefined,
+  place: ScopedTree,
+  root: ScopedTree,
+): void => {
   const read = reader === undefined ? 'a read under it' : `the read "${reader}" under it`;
   logger.warn(SCOPE_DISCARDED, {
     rule: clause.label,
     ...(reader === undefined ? {} : { reader }),
     cause: `${clause.label} is built over a scoped() clause and ${clause.kind}() hands no scope down, so ${read} is not narrowed by that scope`,
-    fix: `${scopedFix(clause)}   # rule is ${clause.label}, and actorHas is @ultimat3/policy's: scope the outermost policy, over the whole rule, and answer [] (every row) for whoever a clause admits to all`,
+    fix:
+      place === root
+        ? `${scopedFix(place)}   # rule is ${place.label}, and actorHas is @ultimat3/policy's: scope the outermost policy, over the whole rule, and answer [] (every row) for whoever a clause admits to all`
+        : `${scopedCall(place)}   # rule is ${place.label}, and actorHas is @ultimat3/policy's: put this in its place inside ${root.label}, whose and() goes on handing down every other scope beside it, and answer [] (every row) for whoever a clause of it admits to all`,
   });
 };

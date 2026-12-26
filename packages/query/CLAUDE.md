@@ -272,7 +272,7 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 - **A cache key carries the read's AUTHORITY** (`readAuthority`; `cacheKeyFor`'s fourth argument is
   required). `scope` defaults to `'actor'`; `'tenant'` with no `orgId` narrows to the actor.
   **`'actor'` is core's `actorAuthority`**: grant set and facts. `undefined` (`sharedAuthority`) skips
-  the tier; the memo goes by the facts as they are now (`ownAuthority`; `undefined`: no memo). Rows a
+  tier and memo. Taken before and after the read: moved, nothing is kept (`readHeld`). Rows a
   rule was asked about: `asked:`. `cache-facts.test.ts`.
 - **`cache.ttlMs` is judged at `query()`** (`X_QUERY_CACHE_TTL_INVALID`). A `cache:` read always
   expires: `def.cache.ttlMs ?? DEFAULT_READ_CACHE_TTL_MS` (60 s); an unset TTL is OMITTED so the tier
