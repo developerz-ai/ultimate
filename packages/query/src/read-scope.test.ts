@@ -4,11 +4,19 @@
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { isolateTiers, lruTier, registerTier, resetTiers } from '@ultimat3/cache';
-import { configureCursorSigning, ctxOf, resetCursorSigning, userActor } from '@ultimat3/core';
-import type { Actor as PolicyActor, ScopeCondition } from '@ultimat3/policy';
+import {
+  configureCursorSigning,
+  ctxOf,
+  resetCursorSigning,
+  resetInstrumentation,
+  subscribe,
+  userActor,
+} from '@ultimat3/core';
+import type { Actor as PolicyActor, ScopeCondition, ScopeNode } from '@ultimat3/policy';
 import { and, can, scoped } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { paginate } from './pagination';
+import { ROW_RULE_UNASKED, resetPolicyWarnings } from './policy-warnings';
 import { query } from './query';
 import { runQuery, sourceFor } from './read';
 import { resetQueries } from './registry';
@@ -167,6 +175,80 @@ describe('a scoped policy composed into the read', () => {
     );
 
     expect(source.toSQL().sql).toBe('select * from "scoped_rows" order by "rank" asc nulls last');
+  });
+
+  describe('a via hop, which only the statement can answer', () => {
+    const friends = scoped(can<unknown, Row>('post:read'), (actor): readonly ScopeNode<Row>[] => [
+      {
+        via: { column: 'orgId', entity: 'friends', target: 'orgId' },
+        where: [{ column: 'userId', op: 'eq', value: actor?.id }],
+      },
+    ]);
+    const read = (provider: (window: RowWindow) => readonly Row[]) =>
+      runQuery(feed(friends, provider), {}, { ctx: ctxFor('org-a') });
+    const kept: unknown[] = [];
+
+    test.each<[string, (window: RowWindow) => unknown]>([
+      ['copied', (window) => ({ ...window })],
+      ['taken out', ({ nodes }) => nodes],
+      ['handed on', (window) => kept.push(window.nodes)],
+      ['compared with nothing', (window) => window.nodes === undefined],
+    ])('is not applied by a function that had the nodes %s', async (_how, look) => {
+      const rows = read((window) => {
+        look(window);
+        return ALL;
+      });
+      await expect(rows).rejects.toBeUltimateError('X_QUERY_SCOPE_UNCOMPOSABLE');
+    });
+
+    test.each<[string, (nodes: NonNullable<RowWindow['nodes']>) => number]>([
+      ['each of them', (nodes) => nodes.reduce((sum) => sum + 1, 0)],
+      ['an iterator', (nodes) => [...nodes].length],
+      ['the first', ([first]) => Number(first !== undefined)],
+      ['an index', (nodes) => Number(nodes[0] !== undefined)],
+      ['how many', (nodes) => nodes.length],
+    ])('is taken for applied by one that looked at %s', async (_how, look) => {
+      const rows = await read(({ nodes = [] }) => (look(nodes) === 1 ? ALL.slice(0, 2) : ALL));
+      expect(rows).toHaveLength(2);
+    });
+
+    test('and the refusal never says to take the scope off', async () => {
+      const refused = await read(() => ALL).catch((error: unknown) => error);
+      const { fix } = refused as { readonly fix: string };
+      expect(fix).toContain('.andWhereNode(node)');
+      expect(fix).not.toContain('drop');
+    });
+  });
+
+  test('a download applies no scope, and says so once whether or not its rule reads a row', async () => {
+    const onInput = can<unknown, Row>('post:read');
+    const download = (name: string, policy: typeof onInput) =>
+      query({
+        input: t.object({}),
+        policy,
+        download: {
+          handle: async () => ({
+            body: new Uint8Array([1]),
+            contentType: 'application/octet-stream',
+            filename: 'rows.bin',
+          }),
+        },
+      }).named(name);
+    const said: unknown[] = [];
+    resetPolicyWarnings();
+    subscribe('log.record', ({ payload }) => {
+      if (payload.message === ROW_RULE_UNASKED) said.push(payload.fields['query']);
+    });
+    const narrowed = scoped(onInput, (actor): readonly ScopeCondition<Row>[] => [
+      { column: 'orgId', op: 'eq', value: actor?.orgId },
+    ]);
+    const target = download('scopedFile', narrowed);
+    for (let call = 0; call < 2; call += 1) await target({}, { ctx: ctxFor('org-a') });
+    await download('plainFile', onInput)({}, { ctx: ctxFor('org-a') });
+    // A read under the same policy is narrowed by it.
+    await runQuery(feed(narrowed), {}, { ctx: ctxFor('org-a') });
+    resetInstrumentation();
+    expect(said).toEqual(['scopedFile']);
   });
 
   /** A source an app wrote itself: it takes no predicate. */

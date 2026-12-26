@@ -179,20 +179,19 @@ export const conjoined = (clauses: readonly ScopedTree[]): PolicyScope | undefin
 /** The one log message this writes: a subscriber matches `log.record`'s `message` against it. */
 export const SCOPE_DISCARDED = 'policy.scope_discarded';
 
-const carries = (policy: ScopedTree): boolean =>
-  policy.scope !== undefined || policy.children.some(carries);
-
-/** Every `or()`/`not()` clause over a scope it cannot hand down, not covered by `scoped()`. */
+/**
+ * Every `or()`/`not()` clause a child hands a scope to, at any depth not covered by `scoped()`. One
+ * above it is handed none, and so has dropped none.
+ */
 const discarding = (policy: ScopedTree): readonly ScopedTree[] => {
   if (whole.has(policy)) return [];
-  if (policy.kind === 'or' || policy.kind === 'not') {
-    return policy.children.some(carries) ? [policy] : [];
-  }
-  return policy.children.flatMap(discarding);
+  const drops = policy.kind === 'or' || policy.kind === 'not';
+  const own = drops && policy.children.some((child) => child.scope !== undefined) ? [policy] : [];
+  return [...own, ...policy.children.flatMap(discarding)];
 };
 
 /** Policies already walked, so a read pays for the walk once. */
-const walked = new WeakSet<object>();
+let walked = new WeakSet<object>();
 /**
  * Clauses already warned about, by the clause itself: a label is only permission names, so two rules
  * may share one and each lose a scope of its own.
@@ -201,6 +200,7 @@ let warned = new WeakSet<object>();
 
 /** Test seam: the next discarded scope of every rule warns again. */
 export const resetScopeWarnings = (): void => {
+  walked = new WeakSet();
   warned = new WeakSet();
 };
 

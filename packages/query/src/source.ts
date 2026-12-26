@@ -56,7 +56,8 @@ export interface SqlSource<TRow> {
  * `nodes` is a scoped policy's TREE (`or` groups, `via` hops), in `@ultimat3/entity`'s predicate
  * shape: a repository provider hands each to its chain as `.andWhereNode(node)` and the whole scope
  * is one statement. The builder re-applies a node in memory only when no `via` is under it — a hop
- * needs its target's rows, which only the provider's statement reads.
+ * needs its target's rows, which only the provider's statement reads. A provider that never looks into
+ * the list while a `via` is in it has its read refused; that one which looks applies it is not checked.
  */
 export interface RowWindow {
   readonly after: SeekKey | null;
@@ -254,20 +255,24 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
     // The one place a scope node becomes a `ScopedNode`: typed against the policy's row where
     // `scoped()` declared it, and entity's `PredicateNode` structurally (`scope.ts`).
     const nodes = this.nodes as readonly ScopeNode[] as readonly ScopedNode[];
-    let nodesRead = false;
+    let lookedInto = false;
     const window: RowWindow = {
       after: this.after,
       limit: this.rowLimit,
       order: keys,
       filters: this.filters,
-      get nodes() {
-        nodesRead = true;
-        return nodes;
-      },
+      // Having the list is not applying it: a copy of the window has it. Its length, an item or an
+      // iterator is asked for by a function that does something with it, and what, is not seen.
+      nodes: new Proxy(nodes, {
+        get(list, name) {
+          lookedInto = true;
+          return Reflect.get(list, name);
+        },
+      }),
     };
     const source = typeof this.rows === 'function' ? await this.rows(window) : this.rows;
     // Only the provider's statement can answer a hop, and it never looked: rows nobody narrowed.
-    if (this.needsProvider && !nodesRead) {
+    if (this.needsProvider && !lookedInto) {
       throw new QueryScopeUncomposableError(this.scopedFor, 'unread');
     }
     const columns = new Set([...this.filters, ...this.order].map((entry) => entry.column));

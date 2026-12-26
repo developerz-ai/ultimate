@@ -98,21 +98,22 @@ describe('a cached read of an actor with facts', () => {
 describe('a fact no key can name', () => {
   const unnamed = (teamId: string) => actorWith({ teamId, can: () => true });
 
-  test('skips the tier for that actor and still answers once per request', async () => {
-    const target = teamRows();
-    const ctx = ctxOf({ actor: unnamed('t1') });
-    expect(await teamOf(target, ctx)).toBe('t1');
-    expect(await teamOf(target, ctx)).toBe('t1');
-    expect(reads).toBe(1);
-    expect(await teamOf(target, ctxOf({ actor: unnamed('t2') }))).toBe('t2');
-    expect(await teamOf(target, ctxOf({ actor: unnamed('t1') }))).toBe('t1');
-    expect(reads).toBe(3);
+  test('keeps nothing for that actor, in the request either: what it says may have changed', async () => {
+    for (const cached of [true, false]) {
+      reads = 0;
+      const target = teamRows(undefined, cached);
+      const ctx = ctxOf({ actor: unnamed('t1') });
+      expect(await teamOf(target, ctx)).toBe('t1');
+      expect(await teamOf(target, ctx)).toBe('t1');
+      expect(reads).toBe(2);
+      expect(await teamOf(target, ctxOf({ actor: unnamed('t2') }))).toBe('t2');
+      resetQueries();
+    }
   });
 
-  test('gives readAuthority an authority that is that actor object’s alone', () => {
+  test('gives readAuthority an authority nothing else has, that actor’s next one included', () => {
     const one = unnamed('t1');
-    expect(readAuthority(one, 'actor')).toBe(readAuthority(one, 'actor'));
-    expect(readAuthority(one, 'actor')).not.toBe(readAuthority(unnamed('t1'), 'actor'));
+    expect(readAuthority(one, 'actor')).not.toBe(readAuthority(one, 'actor'));
     expect(readAuthority(one, 'global')).toBe('*');
   });
 
@@ -127,7 +128,66 @@ describe('a fact no key can name', () => {
   });
 });
 
+/** An actor each of whose facts is changed in place, which a frozen actor does not stop. */
+const MOVED: readonly (readonly [string, () => { facts: Facts; move: () => unknown }])[] = [
+  [
+    'a Set loses a member',
+    () => {
+      const friends = new Set(['a', 'b']);
+      return { facts: { friends }, move: () => friends.delete('b') };
+    },
+  ],
+  [
+    'a Map is set',
+    () => {
+      const levels = new Map([['a', 1]]);
+      return { facts: { levels }, move: () => levels.set('a', 2) };
+    },
+  ],
+  [
+    'a list is sorted',
+    () => {
+      const path = ['b', 'a'];
+      return { facts: { path }, move: () => path.sort() };
+    },
+  ],
+  [
+    'a row within a row',
+    () => {
+      const member = { of: { plan: 'free' } };
+      return { facts: { member }, move: () => Object.assign(member.of, { plan: 'pro' }) };
+    },
+  ],
+  [
+    'one is put in for another',
+    () => {
+      const friends = new Set(['a']);
+      const move = () => [friends.clear(), friends.add('b')];
+      return { facts: { friends }, move };
+    },
+  ],
+  [
+    'an item goes from one to the next',
+    () => {
+      const [asked, friends] = [new Set(['a']), new Set<string>()];
+      const move = () => [asked.clear(), friends.add('a')];
+      return { facts: { asked, friends }, move };
+    },
+  ],
+];
+
 describe('the request memo of a read with no cache:', () => {
+  test.each(MOVED)('is another read once %s', async (_what, made) => {
+    const { facts, move } = made();
+    const target = teamRows(undefined, false);
+    const ctx = ctxOf({ actor: actorWith({ teamId: 't1', ...facts }) });
+    for (let call = 0; call < 3; call += 1) await teamOf(target, ctx);
+    expect(reads).toBe(1);
+    move();
+    for (let call = 0; call < 3; call += 1) await teamOf(target, ctx);
+    expect(reads).toBe(2);
+  });
+
   test('is one read per actor, and another once the facts were resolved again', async () => {
     const target = teamRows(undefined, false);
     const actor = actorWith({ teamId: 't1' });

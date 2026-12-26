@@ -101,6 +101,7 @@ describe('a condition admits the same rows composed and asked of a row', () => {
     entity('live_scope_goods', {
       columns: {
         id: uuid().primaryKey(),
+        ownerId: text(),
         price: money().nullable(),
         tags: arrayOf(text()).nullable(),
         meta: json(t.object({ colour: t.string })),
@@ -111,6 +112,7 @@ describe('a condition admits the same rows composed and asked of a row', () => {
     const price = { minor: 100, currency: 'EUR' };
     const row = {
       id: 'a',
+      ownerId: 'me',
       price: { minor: 900, currency: 'EUR' },
       tags: ['a'],
       meta: { colour: 'red' },
@@ -161,7 +163,10 @@ describe('a condition admits the same rows composed and asked of a row', () => {
       const build = new Function('scoped', 'rule', `return ({ ${fix}\n }).policy`);
       const pasted = build(scoped, can('post:read')) as ReturnType<typeof can>;
       expect(() => assertLiveScope(pasted, subject, goods)).not.toThrow();
-      expect(pasted.scope?.(reader)).toEqual([{ column: 'ownerId', op: 'eq', value: 'me' }]);
+      // Asked of a row, it is the owner's and nobody else's.
+      const other = { ...subject, actor: { ...reader, id: 'another' } };
+      expect(inLiveScope(pasted, subject, row, goods)).toBe(true);
+      expect(inLiveScope(pasted, other, row, goods)).toBe(false);
     });
 
     test('with no relation to ask, a value that holds several is refused all the same', () => {

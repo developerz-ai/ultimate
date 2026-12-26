@@ -43,18 +43,19 @@ const isNews = (line: string, query: string, detail = ''): boolean => {
 };
 
 /**
- * A rule read `row` on the admission of `target`, and this read never hands it one. A live read and
- * a `scoped()` rule are asked per row; any other read is narrowed by its `sql` alone.
+ * A rule read `row` on the admission of `target`, or has a scope, and this read never hands it a row. A live read and
+ * a `scoped()` rule are asked per row; any other read is narrowed by its `sql` alone. A download has
+ * no rows, so its `scoped()` rule is asked about none either.
  */
 export function warnRowRuleUnasked(target: AnyQuery, policy: QueryPolicy): void {
-  if (target.isLive || policy.scope !== undefined) return;
-  if (!isNews(ROW_RULE_UNASKED, target.name)) return;
   const file = target.download === true;
+  if (target.isLive || (policy.scope !== undefined && !file)) return;
+  if (!isNews(ROW_RULE_UNASKED, target.name)) return;
   logger.warn(ROW_RULE_UNASKED, {
     query: target.name,
     rule: policy.label,
     cause: file
-      ? `the policy of query "${target.name}" reads row, and a download has none to hand it: the rule was asked once, with row: null, and what it says about a row was never asked`
+      ? `query "${target.name}" is a download, which has no row to hand its policy: the rule was asked once, with row: null, and what it says about a row, a scope included, was never asked`
       : `the policy of query "${target.name}" reads row, and a read that is neither live nor scoped never hands it one: the rule was asked once, with row: null, and every row its sql returned is served`,
     fix: file
       ? `policy: can('<permission>', ({ actor, input }) => …)   # in query "${target.name}": decide on the input, and load the row under ctx.actor inside download.handle`
@@ -78,14 +79,14 @@ export function warnScopeAfterCut(query: string, policy: QueryPolicy, limit: num
   });
 }
 
-/** A rule read a column of a row that carries none, and decided on `undefined`. */
+/** A rule reads a column of a row that carries none, which is `undefined` to it. */
 export function warnColumnUnselected(query: string, rule: string, column: string): void {
   if (!isNews(ROW_COLUMN_UNSELECTED, query, column)) return;
   logger.warn(ROW_COLUMN_UNSELECTED, {
     query,
     rule,
     column,
-    cause: `the policy of query "${query}" reads row.${column}, and the rows its sql returns carry no such column: the rule decided on undefined, which admits every row where it asks row.${column} !== …`,
+    cause: `the policy of query "${query}" reads row.${column}, and the rows its sql returns carry no such column: a rule reads undefined there, which admits every row where it asks row.${column} !== …`,
     fix: `select({ ${renderFixLiteral(column, '<column>')}: true })   # in the sql of query "${query}", beside the columns it selects — or a rule that does not read row.${column}`,
   });
 }

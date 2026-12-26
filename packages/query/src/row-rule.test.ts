@@ -192,6 +192,18 @@ describe('a page of a live read', () => {
     }
   });
 
+  test('refused rows after the last admitted one are no further page', async () => {
+    const stored = ROWS.map((row) => ({ ...row, ownerId: row.rank < 3 ? 'me' : 'other' }));
+    const target = drafts({
+      sql: () => from<Draft>('drafts', stored).orderBy('rank').limit(LIMIT),
+    });
+    for (const first of [1, 3, 10]) {
+      const pages = await walk(target, first);
+      expect(pages.flatMap((page) => ids(page.rows))).toEqual(['d000', 'd001', 'd002']);
+      expect(pages.length).toBe(Math.ceil(3 / first));
+    }
+  });
+
   test('what is left of its limit is all a page serves, whatever came into the read since', async () => {
     const mine = (id: string, rank: number): Draft => ({ id, ownerId: 'me', rank });
     let stored = Array.from({ length: 12 }, (_, at) => mine(`d${pad(at)}`, at));

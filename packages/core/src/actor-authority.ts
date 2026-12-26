@@ -1,6 +1,6 @@
 // Single responsibility: WHO an answer was computed for, as the one string a cache files it under.
-// Identity, the grant set and the app's own facts, because a read and a prompt may use all three.
-// A fact this file cannot render has no key, and an answer with no key is never kept for anyone.
+// Every field of an actor, because a read and a prompt may use any of them. A fact this file cannot
+// render has no key, and an answer with no key is never kept for anyone.
 
 import { type Actor, isWithheldFact } from './actor';
 import { canonicalJson } from './canonical-json';
@@ -22,19 +22,32 @@ const BRACKETS = 8;
 /** Sorted, de-duplicated: a set, so two orderings of one grant are one key. */
 const grantSet = (values: readonly string[]): readonly string[] => [...new Set(values)].sort();
 
-const grantsOf = (actor: Actor): readonly unknown[] => [
-  actor.kind,
-  actor.id,
-  actor.orgId ?? null,
-  grantSet(actor.roles),
-  grantSet(actor.scopes),
-  grantSet(actor.permissions),
-  actor.onBehalfOf === undefined ? null : [actor.onBehalfOf.actorKind, actor.onBehalfOf.actorId],
-];
+/**
+ * All an actor holds beside its facts. The sign-in session, the language and the zone are named only
+ * where one is set: a list of my sessions marks the current one, and it is not the same on two devices.
+ */
+const grantsOf = (actor: Actor): readonly unknown[] => {
+  const { kind, id, orgId, roles, scopes, permissions, onBehalfOf, facts, ...own } = actor;
+  const { sessionId, locale, tz, ...unnamed } = own;
+  // A field added to `Actor` is a type error here until the key names it.
+  unnamed satisfies Record<string, never>;
+  return [
+    kind,
+    id,
+    orgId ?? null,
+    grantSet(roles),
+    grantSet(scopes),
+    grantSet(permissions),
+    onBehalfOf === undefined ? null : [onBehalfOf.actorKind, onBehalfOf.actorId],
+    ...(sessionId === undefined && locale === undefined && tz === undefined
+      ? []
+      : [{ sessionId, locale, tz }]),
+  ];
+};
 
 /**
- * Who the actor is and what they were granted, WITHOUT their facts: one id is not one grant set, so
- * the id alone is no key. For a key that never outlives the request, or that also holds the bytes of
+ * Who the actor is, what they were granted and which sign-in they came by, WITHOUT their facts: one id
+ * is not one grant set, so the id alone is no key. For a key that never outlives the request, or that also holds the bytes of
  * the answer. Anything kept longer is filed under `actorAuthority`.
  *
  * JSON, never a joined string: an actor id is app data and may carry any separator, and a value that
@@ -48,7 +61,8 @@ export const grantAuthority = (actor: Actor): string => JSON.stringify(grantsOf(
  * actor, since a key has to name everything the answer may depend on.
  *
  * The facts are a keyed fingerprint, never themselves: a key is stored, and a fact is app data.
- * Rendered on every call and not kept per actor, because a `Set` in a frozen actor can still change.
+ * In the order they are held in, as everything in them: a rule may read the first. Rendered on every
+ * call and not kept per actor, because a `Set` in a frozen actor can still change.
  */
 export const actorAuthority = (actor: Actor): string | undefined => {
   const facts = actor.facts ?? {};
@@ -59,21 +73,33 @@ export const actorAuthority = (actor: Actor): string | undefined => {
     return undefined;
   }
   // Each own name, one that holds `undefined` too: a rule may ask whether the fact is there.
-  const names = Object.getOwnPropertyNames(facts).sort();
+  const names = Object.getOwnPropertyNames(facts);
   if (names.length === 0) return grantAuthority(actor);
   const rendered: string[] = [];
   const walk: Walk = { open: new Set(), seen: new Map(), left: MAX_RENDERED_FACTS };
   for (const name of names) {
-    const own = Object.getOwnPropertyDescriptor(facts, name);
-    const text = own === undefined ? undefined : renderOwn(own, walk);
+    const text = renderFact(facts, name, walk);
     if (text === undefined) {
       // A withheld one is fine where it was resolved: this process was never handed it.
       if (!isWithheldFact(facts, name)) warn(name);
       return undefined;
     }
-    rendered.push(`${canonicalJson(name)}:${text}`);
+    rendered.push(text);
   }
   return JSON.stringify([...grantsOf(actor), keyedFingerprint(rendered.join(), 'actor.facts')]);
+};
+
+/** One fact under its name, both paid for; `undefined` too where looking at it throws, as a proxy may. */
+const renderFact = (facts: object, name: string, walk: Walk): string | undefined => {
+  const key = paid(walk, canonicalJson(name));
+  if (key === undefined) return undefined;
+  try {
+    const own = Object.getOwnPropertyDescriptor(facts, name);
+    const text = own === undefined ? undefined : renderOwn(own, walk);
+    return text === undefined ? undefined : `${key}:${text}`;
+  } catch {
+    return undefined;
+  }
 };
 
 /** The objects above the one being rendered, every one met so far, and the characters still allowed. */
@@ -183,10 +209,14 @@ const warned = new Set<string>();
 /** Test seam: the next fact that cannot be rendered warns again. */
 export const resetFactWarnings = (): void => warned.clear();
 
-const UNRENDERED = `holds a function, a class instance, a getter, a cycle, a list with properties of its own or more than ${MAX_RENDERED_FACTS} characters, nesting counted`;
+const UNRENDERED = `holds a function, a class instance, a getter, a cycle, a list with properties of its own, something that throws when it is read, or more than ${MAX_RENDERED_FACTS} characters, its name and nesting counted`;
+
+/** The most of a fact's name a line prints. */
+const MAX_SHOWN = 80;
 
 /** Once per fact per process, by NAME: a fact is app data, and no log line carries one. */
-const warn = (fact: string, why = UNRENDERED, name = fact): void => {
+const warn = (named: string, why = UNRENDERED, called = named): void => {
+  const [fact, name] = [named.slice(0, MAX_SHOWN), called.slice(0, MAX_SHOWN)];
   if (warned.has(fact)) return;
   warned.add(fact);
   logger.warn(ACTOR_FACT_UNRENDERED, {

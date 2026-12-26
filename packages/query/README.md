@@ -383,7 +383,8 @@ every projection because `@ultimat3/entity` answers it as a server-only (non-enu
   left, a cursor that names a served row and counts served rows, and never more than is left of the
   `.limit()`. One whole read per page, whose rule is asked about the rows of the page and the next one.
 - A query that is neither live nor scoped hands its rule no row, and serves what `sql` returns. A rule
-  that reads `row` there is logged once per query: `query.policy.row_unasked`, with the edit.
+  that reads `row` there is logged once per query: `query.policy.row_unasked`, with the edit. So is a
+  download whose rule reads `row` or is `scoped()`: it has no rows, and applies no scope.
 - `assertLiveScope(policy, { actor, query }, relation)` refuses a live subscriber whose scope is an
   `or`/`via` tree, or compares a whole money, an array or bytes, which no comparison in memory answers;
   `@ultimat3/realtime`'s gate calls it after `guardQuery`, per subscriber. A scope of other conditions
@@ -402,10 +403,11 @@ every projection because `@ultimat3/entity` answers it as a server-only (non-enu
   it is `no-store` with no `ETag`.
 - `commitReader()` asks the database which commits a read begun now would hold (`seen-commits.ts`): the
   change stream tells of one before other sessions see it, and a `sync` node reads because of it.
-- A rule that reads a column the rows do not carry decides on `undefined`: `query.policy.column_unselected`
-  names the query and the column once. Select it, or ask with `'hidden' in row`. It is found by running
-  the rule once more over a stand-in, for the first row of a read it admits, refuses and throws on; what
-  it says of the stand-in decides nothing and is no `policy.decision`.
+- A rule that reads a column the rows do not carry is handed `undefined`: `query.policy.column_unselected`
+  names the query and the column once. Select it, or ask with `'hidden' in row`. It is a sample, found by
+  running the rule once more over a stand-in, for the first row of a read it admits, refuses and throws
+  on: a column that only a later row's way through the rule reads is not named. What it says of the
+  stand-in decides nothing and is no `policy.decision`.
 
 ## A scoped policy narrows the read before the page is cut
 
@@ -418,14 +420,16 @@ narrowed source returns; a row it refuses is dropped (`read-scope.test.ts`).
 - A scoped read's cache key is the ACTOR's, whatever `cache.scope` says: the rows are the actor's.
 - An `unenforced` build (`sourceFor(…, { unenforced })`, the shared live window) composes no scope; the
   live gate asks each subscriber's conditions per row (`inLiveScope`).
-- A `sql` that returns anything but `from()` is `X_QUERY_SCOPE_UNCOMPOSABLE`, never served unscoped.
+- A `sql` that returns anything but `from()` is `X_QUERY_SCOPE_UNCOMPOSABLE` for whoever has conditions to
+  compose, never served unscoped. Where the scope is `[]` there are none: it is served, the rule asked per row.
 - An `or`/`and`/`via` node is added with `Builder.whereNode(node)` and handed to a function
   provider on `RowWindow.nodes`, in `@ultimat3/entity`'s shape: `chain.andWhereNode(node)` puts the
   whole scope in one statement. `from()` re-applies a node only when no `via` is under it; a provider
-  that never reads `nodes` while one is has its read refused.
+  that never looks into `nodes` while one is has its read refused. Its length, an item or a loop is a
+  look, a copy of the window is none; that what was looked into was applied is not checked.
 - Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`): a tree on a LIVE read (the matcher patches a flat shape),
   and a `via` over `from()` given a list of rows (no statement to run the hop in) or a function that
-  never read `window.nodes`.
+  never looked into `window.nodes`.
 - A rule STRICTER than its scope never ends a listing early: a page's cursor and `hasMore` come
   from the rows the source read, not the rows the rule left. Dropped rows are refilled from up to
   `RULE_REFILL_WINDOWS` (4) further windows; a page the bound cuts short still carries a cursor at
@@ -697,7 +701,7 @@ declares who may be served one entry:
 
 | `scope` | Key holds | Use it when |
 |---|---|---|
-| `actor` (default) | the actor's kind, id, org, GRANT SET (roles, scopes, permissions, `onBehalfOf`, order-free) and FACTS (`@ultimat3/core`'s `actorAuthority`, `As of 2026-12`) — one id under two grant sets or two sets of facts is two entries. An actor with a fact no key can name skips the tiers | anything. Declaring nothing gets this, and this is always correct |
+| `actor` (default) | the actor's kind, id, org, GRANT SET (roles, scopes, permissions, `onBehalfOf`, order-free), sign-in session, saved language and zone, and FACTS (`@ultimat3/core`'s `actorAuthority`, `As of 2026-12`) — one id under two grant sets or two sets of facts is two entries. An actor with a fact no key can name skips the tiers, and the request memo where nobody can tell that the fact is what it was | anything. Declaring nothing gets this, and this is always correct |
 | `tenant` | the actor's org — the actor itself when there is none | every member of one org sees the same rows |
 | `global` | nothing | the rows are the same for everyone, signed-in or not |
 

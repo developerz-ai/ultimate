@@ -65,6 +65,23 @@ describe('the printed scope', () => {
     expect(scope(both)).toEqual([]);
   });
 
+  test('narrows nobody where a clause admits everybody to every row', () => {
+    const everybody = [
+      or(allow<unknown, Post>('public'), can<unknown, Post>('post:admin')),
+      or(own(), and(allow<unknown, Post>('public'), allow<unknown, Post>('too'))),
+    ];
+    for (const rule of everybody) {
+      const scope = pasted(rule);
+      for (const actor of [reader, byRole, null]) expect(scope(actor)).toEqual([]);
+    }
+    // Under and() it says nothing for the others, and a scope of its own is not read.
+    const scope = pasted(and(allow<unknown, Post>('public'), can<unknown, Post>('post:admin')));
+    expect(scope(byPermission)).toEqual([]);
+    expect(scope(reader)).toMatchObject(NARROWED);
+    const narrowed = scoped(allow<unknown, Post>('public'), () => []);
+    expect(scopedFix(or(own(), narrowed))).toContain("actorHas(actor, '<permission>')");
+  });
+
   // Which rows a scope leaves an actor is a function's to say. No look at the function proves it.
   test.each<[string, PolicyScope]>([
     ['narrows', (actor) => [{ column: 'ownerId', op: 'eq', value: actor?.id }]],
@@ -108,7 +125,6 @@ describe('the printed scope', () => {
     ],
     ['not()', () => not(own())],
     ['and() over a rule about a row', () => and(can<unknown, Post>('post:admin'), own())],
-    ['a public rule', () => or(own(), allow<unknown, Post>('public'))],
   ])('leaves the permission to be named where the rule names none: %s', (_what, build) => {
     expect(scopedFix(build())).toStartWith(
       "policy: scoped(rule, (actor) => actorHas(actor, '<permission>') ? [] : [{ column: ",

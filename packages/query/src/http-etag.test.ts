@@ -75,7 +75,10 @@ describe('query({ etag: true }) over HTTP', () => {
     expect(again.headers.get('cache-control')).toBe('private, no-cache');
   });
 
-  test.each(['', '?_first=5'])('an answer a row was left out of has none%s', async (search) => {
+  test.each([
+    ['', posts.slice(0, 1)],
+    ['?_first=5', { rows: posts.slice(0, 1), nextCursor: null, hasMore: false }],
+  ])('an answer a row was left out of has none%s', async (search, served) => {
     const author = (row: object) => (row as { readonly author: { readonly id: string } }).author;
     const byRank = can<unknown, Post>(
       'feed:read',
@@ -91,7 +94,7 @@ describe('query({ etag: true }) over HTTP', () => {
       new Request(`http://dev.test/_x/query/feed${search}`, { headers: { 'if-none-match': '*' } }),
     );
     expect(answer.status).toBe(200);
-    expect(JSON.stringify(await answer.json())).toContain('"id":"a"');
+    expect(await answer.json()).toEqual(served);
     expect(answer.headers.get('etag')).toBeNull();
     expect(answer.headers.get('cache-control')).toContain('no-store');
   });

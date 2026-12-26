@@ -152,9 +152,12 @@ const orgless = (orgId: string | null | undefined): boolean =>
  *
  * JSON, never a joined string: an actor id is app data and may carry the separator, and a value
  * that can spell a boundary can spell someone else's.
+ *
+ * Where nothing can say what this actor's rows depend on, an authority nothing else has, the next call
+ * included: an entry under it is never found again.
  */
 export function readAuthority(actor: Actor, scope: QueryCacheScope): string {
-  return sharedAuthority(actor, scope) ?? ownAuthority(actor);
+  return sharedAuthority(actor, scope) ?? ownAuthority(actor) ?? crypto.randomUUID();
 }
 
 /**
@@ -182,23 +185,78 @@ export function sharedAuthority(actor: Actor, scope: QueryCacheScope): string | 
   }
 }
 
-/** What tells actors that carry facts apart without reading one: a name per actor OBJECT. */
-const named = new WeakMap<Actor, string>();
+/** An actor object's facts as they were last seen, one after the other, and their name since. */
+interface Seen {
+  readonly name: string;
+  readonly parts: readonly unknown[];
+}
+
+const seen = new WeakMap<Actor, Seen>();
 
 /**
- * The authority of one actor object, which no other actor's equals. What the request memo is keyed
- * by: it dies with its ctx, so no fact has to be rendered for it — a friend set would be hashed once
- * per read — and an actor whose facts were resolved again is another object, hence another entry.
+ * What the request memo is keyed by: the authority of `actor` until one of its facts is another, as a
+ * `Set` in a frozen actor can still lose a member. `undefined` when nothing can say whether one is: the
+ * request keeps no answer for that actor.
+ *
+ * Facts that are plain values, or a `Set`, `Map` or list of them, are compared with what they were, and
+ * never written out: a request reads often, and a thousand friends take 1.5 ms to name. The others are
+ * named as a tier names them (`actorAuthority`).
  */
-export function ownAuthority(actor: Actor): string {
-  // Symbols too: a rule reads a fact under one like any other.
-  if (Reflect.ownKeys(actor.facts ?? {}).length === 0) return grantAuthority(actor);
-  let own = named.get(actor);
-  if (own === undefined) {
-    own = crypto.randomUUID();
-    named.set(actor, own);
+export function ownAuthority(actor: Actor): string | undefined {
+  const facts = actor.facts ?? {};
+  if (Reflect.ownKeys(facts).length === 0) return grantAuthority(actor);
+  const parts = partsOf(facts);
+  if (parts === undefined) return actorAuthority(actor);
+  const last = seen.get(actor);
+  const name = last !== undefined && same(last.parts, parts) ? last.name : crypto.randomUUID();
+  if (name !== last?.name) seen.set(actor, { name, parts });
+  return JSON.stringify([grantAuthority(actor), name]);
+}
+
+const same = (left: readonly unknown[], right: readonly unknown[]): boolean =>
+  left.length === right.length && left.every((part, at) => Object.is(part, right[at]));
+
+/** Every fact's name and value in order, a collection followed by its size and what it holds. */
+function partsOf(facts: object): readonly unknown[] | undefined {
+  const parts: unknown[] = [];
+  for (const name of Reflect.ownKeys(facts)) {
+    const own = Object.getOwnPropertyDescriptor(facts, name);
+    // Read by nobody here: a getter may answer anything, and a withheld fact is refused.
+    if (own === undefined || !('value' in own)) return undefined;
+    const value: unknown = own.value;
+    parts.push(name, value);
+    if (isPlain(value)) continue;
+    const items = itemsOf(value);
+    if (items === undefined || !items.every(isPlain)) return undefined;
+    parts.push(items.length);
+    for (const item of items) parts.push(item);
   }
-  return JSON.stringify([grantAuthority(actor), own]);
+  return parts;
+}
+
+/** A value that is only ever itself. A function is none: what it answers may change. */
+const isPlain = (value: unknown): boolean =>
+  value === null || (typeof value !== 'object' && typeof value !== 'function');
+
+/** What a collection with nothing else on it holds, a `Map`'s keys each before its value. */
+function itemsOf(value: unknown): readonly unknown[] | undefined {
+  try {
+    const kind: unknown = Object.getPrototypeOf(value);
+    const extra = Reflect.ownKeys(value as object).length;
+    if (kind === Array.prototype) {
+      const list = value as readonly unknown[];
+      // Its `length` is a key too; a hole is a key less, and is no `undefined`.
+      return extra === list.length + 1 ? list : undefined;
+    }
+    if (extra > 0) return undefined;
+    if (kind === Set.prototype) return [...(value as ReadonlySet<unknown>)];
+    return kind === Map.prototype
+      ? [...(value as ReadonlyMap<unknown, unknown>)].flat()
+      : undefined;
+  } catch {
+    // It throws when it is looked at, as a proxy may.
+    return undefined;
+  }
 }
 
 /**

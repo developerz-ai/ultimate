@@ -15,7 +15,7 @@ import { markPreInput, type PreInputRun, preInputRun } from './pre-input-brand';
 import type { Actor } from './roles';
 import { isAboutRow } from './row-error';
 import { conjoined, type PolicyScope } from './scope';
-import { markGrant } from './scope-fix';
+import { markGrant, markPublic } from './scope-fix';
 
 export type PolicyDecision =
   | { readonly allowed: true }
@@ -282,6 +282,7 @@ export const allow = <I = unknown, R = unknown>(label = 'allow'): Policy<I, R> =
       return record(recorder, this, depth, ALLOWED);
     },
   };
+  markPublic(policy);
   return markPreInput(policy, (_args, recorder, depth) => record(recorder, policy, depth, ALLOWED));
 };
 

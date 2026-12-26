@@ -47,6 +47,9 @@ const PROBED: ReadonlySet<string> = new Set(['then', 'toJSON']);
  * makes of the stand-in is dropped, and is no decision (`run`, not `guardPrimitive`): a rule may know a
  * row by the object, so only the row itself is ever decided about.
  *
+ * A sample: one row of each answer in a read. A column that only another row's way through the rule
+ * comes to is not named by it.
+ *
  * A plain row alone: a class instance may hold private fields, which only the instance itself can be
  * asked for. `'hidden' in row` asks first, and is no read.
  */

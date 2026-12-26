@@ -169,8 +169,10 @@ two differ, and it is why a surface that decides on input alone needs no edit.
   scope-gated policy test failed as a 500-shaped throw instead of as the denial it asserts. The one
   cast left is `orgId: null` — core declares `orgId?: string`, so nothing typed can mint the
   `null` that `@ultimat3/query`'s `orgless()` guards against, and that test needs a producer.
-- **`onRowRead` is a proof, so it stays exact** (`evaluate.ts`): `row` is a getter on the args, and a rule
-  that never touched it decides the same about every row. A combinator that copied the args would
+- **`onRowRead` is a proof, so it errs one way** (`evaluate.ts`): `row` is an enumerable getter on plain
+  args, never a proxy, so a spread or a `structuredClone` counts as a read, and nothing throws for being
+  watched. A rule that never touched it decides the same about every row; a look at its descriptor is
+  the one it does not hear. A combinator that copied the args would
   report a read nobody made; one that read `row` early, on every rule's behalf, the same.
 - No `any`. Never throw a bare `Error` — use `errors.ts`.
 - **This package owns `X_FORBIDDEN`** and registers its title with core. `http`, `auth`

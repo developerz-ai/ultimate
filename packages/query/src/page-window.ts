@@ -48,15 +48,33 @@ export function pageWindow(
     : refilledWindow(check, after, first, left, shape);
 }
 
-/** `limit` rows strictly after `after`: pushed down, or cut here for a source with no `seek()`. */
-async function rowsAfter(
+/**
+ * The rows strictly after `after`, the next `limit` of them a call: pushed down, or cut from the ONE
+ * read of a source with no `seek()`, which answers all it has each time it is asked.
+ */
+function windowsAfter(
   source: SqlSource<object>,
   after: SeekKey | null,
-  limit: number,
   shape: QueryShape,
-): Promise<readonly object[]> {
-  if (source.seek !== undefined) return source.seek(after, limit).execute();
-  return inTotalOrder(await source.execute(), after, shape).slice(0, limit);
+): (limit: number) => Promise<readonly object[]> {
+  const { seek } = source;
+  if (seek !== undefined) {
+    let last: object | undefined;
+    return async (limit) => {
+      const from = last === undefined ? after : seekKeyOf(last, shape);
+      const rows = await seek.call(source, from, limit).execute();
+      last = rows[rows.length - 1];
+      return rows;
+    };
+  }
+  let whole: readonly object[] | undefined;
+  let at = 0;
+  return async (limit) => {
+    whole ??= inTotalOrder(await source.execute(), after, shape);
+    const rows = whole.slice(at, at + limit);
+    at += rows.length;
+    return rows;
+  };
 }
 
 /** One read of `first + 1` rows: the extra row's presence *is* `hasMore`, with no count query. */
@@ -67,7 +85,7 @@ async function plainWindow(
   left: number,
   shape: QueryShape,
 ): Promise<PageWindow> {
-  const scoped = await rowsAfter(base, after, Math.min(left, first + 1), shape);
+  const scoped = await windowsAfter(base, after, shape)(Math.min(left, first + 1));
   const rows = scoped.slice(0, first);
   return {
     rows,
@@ -138,23 +156,19 @@ async function refilledWindow(
     tally.settle(window.rows);
     return window;
   };
-  let from = after;
+  const next = windowsAfter(check.unchecked, after, shape);
   let budget = left;
   for (let pass = 0; pass <= RULE_REFILL_WINDOWS; pass += 1) {
     const window = Math.min(budget, first + 1);
-    const rows = await rowsAfter(check.unchecked, from, window, shape);
+    const rows = await next(window);
     for (const row of rows) {
       read.push(row);
       if (check.admits(row, tally)) admitted.push(read.length - 1);
     }
     budget -= rows.length;
-    const tail = rows[rows.length - 1];
     // Ran out: the source had no more, or the declared limit has none left to give.
-    if (rows.length < window || budget <= 0 || tail === undefined) {
-      return page(false);
-    }
+    if (rows.length < window || budget <= 0) return page(false);
     if (admitted.length > first) break;
-    from = seekKeyOf(tail, shape);
   }
   return page(true);
 }

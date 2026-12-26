@@ -283,6 +283,11 @@ async function readRowsIn(
     if (trace !== null) trace.replayed = false;
     return keepable(await judgedRead(target, name, execute));
   };
+  // Canned rows are never stored — not in the tier, not in the request memo (a `fresh` read
+  // publishes into it): an entry filled from a stub would outlive its undo.
+  // Nor are rows no rule was asked about, which are nobody's under a key that names the actor; and
+  // they are not taken from there, where the rule has left some out.
+  if (rowsOverrideOf(def) !== undefined || options.unenforced !== undefined) return await read();
   // The source came from this query's own `sql()`, so its rows are TRow throughout —
   // which is what the typed overload above states, and this body never has to assert.
   const tags = def.cache?.tags ?? [];
@@ -294,19 +299,19 @@ async function readRowsIn(
   // The PARSED input, never `raw`: a key the schema strips (`?junk=N`) would otherwise be a new
   // entry and a database read per value, each evicting a hot one (`read-cache-key.test.ts`).
   // Rows a rule was asked about — a scoped or a live read's — are the actor's, whatever
-  // `cache.scope` says: keyed per actor. No key at all (`undefined`) is no tier for this actor.
-  const sharing = ruleCheckOf(source) === null ? (def.cache?.scope ?? 'actor') : 'actor';
+  // `cache.scope` says: keyed per actor, and apart from what a version before 33.4 filed there, where
+  // no rule was asked. No key at all (`undefined`) is no tier for this actor.
+  const asked = ruleCheckOf(source) !== null;
+  const sharing = asked ? 'actor' : (def.cache?.scope ?? 'actor');
   const shared = def.cache === undefined ? undefined : sharedAuthority(ctx.actor, sharing);
-  const key = cacheKeyFor(name, input, tags, shared ?? ownAuthority(ctx.actor));
+  const authority = shared ?? ownAuthority(ctx.actor);
+  // Nothing says whether this actor's facts are what they were a read ago: nor a memo, then.
+  if (authority === undefined) return await read();
+  const key = cacheKeyFor(name, input, tags, asked ? `asked:${authority}` : authority);
   // `fresh` is the caller saying no cache may answer this one — the memo included, a memo being
   // a cache whose lifetime is the request. It still *publishes* into the memo: this read is the
   // newest answer the request has, so the next plain read of the key joins it rather than the
   // entry a write earlier in the request already moved past.
-  // Canned rows are never stored — not in the tier, not in the request memo (a `fresh` read
-  // publishes into it): an entry filled from a stub would outlive its undo.
-  // Nor are rows no rule was asked about, which are nobody's under a key that names the actor; and
-  // they are not taken from there, where the rule has left some out.
-  if (rowsOverrideOf(def) !== undefined || options.unenforced !== undefined) return await read();
   if (options.fresh === true) return await readFresh(ctx, key, read);
   // `cache:` buys the tier, never the memo: a read asked twice in one request is one execution
   // whether or not its author opted into caching.
@@ -467,6 +472,8 @@ async function admit(
   }
   const subject = { actor: actorOf(ctx), input, ctx, query: name };
   const readsRow = guardQueryReadsRow(def.policy, subject, options.surface ?? 'server');
-  if (readsRow) warnRowRuleUnasked(target, def.policy);
+  // A download has no rows: a scope on it is applied to nothing, whatever its rule reads.
+  const scopeless = target.download === true && def.policy.scope !== undefined;
+  if (readsRow || scopeless) warnRowRuleUnasked(target, def.policy);
   return { input, readsRow };
 }

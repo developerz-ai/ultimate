@@ -60,7 +60,7 @@ class ShortAnswer extends InternalError {
   constructor(readonly rows: readonly object[]) {
     super({
       cause: 'a row was left out of this read, so its answer is served and not kept',
-      fix: "readUnkept(() => …)   # from './row-tally', around the read: it answers with the rows",
+      fix: "readUnkept(read)   # from './row-tally', around the read: it answers with the rows",
     });
   }
 }

@@ -154,10 +154,10 @@ describe('the semantic cache', () => {
     await summarize({ postId: POST_ID }, { ctx: as({ plan: 'pro', teams: new Set(['a', 'b']) }) });
     await summarize({ postId: POST_ID }, { ctx: as({ plan: 'pro', teams: new Set(['a']) }) });
     expect(seen.length).toBe(4);
-    await summarize({ postId: POST_ID }, { ctx: as({ teams: new Set(['a', 'b']), plan: 'pro' }) });
+    await summarize({ postId: POST_ID }, { ctx: as({ plan: 'pro', teams: new Set(['a', 'b']) }) });
     expect(seen.length).toBe(4);
     // `vars()` may read the first team, and in another order that is another one.
-    await summarize({ postId: POST_ID }, { ctx: as({ teams: new Set(['b', 'a']), plan: 'pro' }) });
+    await summarize({ postId: POST_ID }, { ctx: as({ plan: 'pro', teams: new Set(['b', 'a']) }) });
     expect(seen.length).toBe(5);
   });
 

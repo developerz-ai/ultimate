@@ -118,12 +118,15 @@ describe('a row rule on a read that hands it no row', () => {
     expect(warned).toEqual([]);
   });
 
-  test('is said of a download, whose rule has no row to be asked about', async () => {
+  test.each([
+    ['', ownOnly],
+    [', scoped or not', scoped(ownOnly, () => [])],
+  ])('is said of a download, whose rule has no row to be asked about%s', async (_, policy) => {
     const file = registerQuery(
       'draftFile',
       query({
         input: t.object({}),
-        policy: ownOnly,
+        policy,
         download: {
           handle: async () => ({
             body: new Uint8Array([1]),
@@ -188,7 +191,7 @@ describe('a scope with a hop over a provider that never looks at it', () => {
     });
     expect(idsOf(await runQuery(applied, {}, { ctx: ctx() }))).toEqual(['d2']);
     await runQuery(
-      over('copied', (window) => ({ ...window }).nodes === undefined ? [] : ROWS),
+      over('copied', (window) => ({ ...window }).nodes?.length === 1 ? ROWS : []),
       {},
       { ctx: ctx() },
     );
@@ -273,18 +276,21 @@ describe('a rule that reads a column the rows do not carry', () => {
       'post:read',
       ({ row }) => row === null || (row as unknown as Record<string, unknown>)[row.id] !== true,
     );
-    const many = Array.from({ length: 1_100 }, (_, at) => ({ id: `n${at}`, ownerId: 'x' }));
+    // The first row of a read is the one looked at, so each read begins with another.
+    let first = 0;
     const target = registerQuery(
       'computed',
       query({
         input: t.object({}),
         live: true,
         policy: byRow,
-        sql: () => from<Note>('drafts', many).orderBy('id').limit(2_000),
+        sql: () => from<Note>('drafts', [{ id: `n${first}`, ownerId: 'x' }]).limit(10),
       }),
     );
-    expect(await runQuery(target, {}, { ctx: ctx() })).toHaveLength(1_100);
-    expect(warned.length).toBeLessThanOrEqual(20);
+    for (; first < 25; first += 1) {
+      expect(await runQuery(target, {}, { ctx: ctx() })).toHaveLength(1);
+    }
+    expect(warned).toHaveLength(20);
     warned = [];
     await runQuery(notes('afterwards', ROWS), {}, { ctx: ctx() });
     expect(warned.map((each) => each['column'])).toEqual(['hidden', 'pinned']);

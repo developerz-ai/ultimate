@@ -67,7 +67,8 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 - **A `live: true` read asks its rule per row on EVERY surface**, as the socket does, when the rule READ
   `row` on admission (`guardQueryReadsRow`); then its key is the actor's and a page is cut from the whole
   read (`windowOfWhole`), so a cursor is about served rows alone. Neither live nor scoped: a warning,
-  rows unchanged until a major. A throw drops ITS row alone. `row-rule.test.ts`.
+  rows unchanged until a major. A throw about a row (`isAboutRow`) drops it; any other, or more throws
+  than admitted rows (`RowTally`), fails the read. `row-rule.test.ts`, `row-throws.test.ts`.
 - **An explicit `ctx` is INSTALLED, never merely passed** — the ambient context (which
   `@ultimat3/entity`'s tenant guard reads) must be the identity `guardQuery()` decided about.
   `read-context.test.ts` asserts ambient, `options.actor` and `options.ctx` are one caller.
@@ -82,9 +83,8 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 - `src/index.ts` re-exports `t` from `@ultimat3/schema` **verbatim** (`index.test.ts` asserts identity).
 - **`LiveQuery` describes the read *and* runs it** (`execute()`, never memoised).
   `@ultimat3/realtime`'s shared window reads through it.
-- `isLive` is the declared boolean, `live()` the subscription.
 - `mcp` is opt-in: `openapi.ts` asks core's `isMcpExposed`.
-- **A read has ONE tool name, the export name verbatim** (`index.test.ts`: no `/tool_?name/i` export).
+- **A read has ONE tool name, the export name verbatim** (`index.test.ts`).
 - **`queryClient` is the map-wide read client (mirror of `rpc`)**; both spellings run
   `queryClientMethodFor`. **`toQueryRoute` and `client()` derive the same URL from core's `queryPath`, or from the read's pin, which both read from the declaration.**
 - **`QueryClient` typechecks at any app size, and a `.test.ts` cannot say so** (`tsconfig.json`
@@ -107,18 +107,16 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 - **`deprecated:` is a compat WINDOW**: `Deprecation` / `Sunset` / `rel="successor-version"` on every
   answer, rendered ONCE at projection (`X_QUERY_DEPRECATION_INVALID` at mount). Versioning is two
   deployments behind one ingress.
-- **The span wraps the whole read** (`readRows` holds it, `readRowsIn` is the body); bounded
+- **The span wraps the whole read** (`readRows`); bounded
   attributes only — never the input or an actor id. `telemetry.test.ts` asserts the extent through
   `currentSpan()`.
 - **`policyCapability` is a display label; `policyPermissions` (`QueryDescriptor.permissions`) is
   what a report matches on.** Both are `@ultimat3/policy`'s, imported from there.
-- **`client.ts` injects `traceparent`** before the caller's headers; an incomplete span context sends
-  nothing.
+- **`client.ts` injects `traceparent`** before the caller's headers.
 - **A read is `no-store`, and its policy is `enforcedBy: 'handler'`** — `runQuery` is the one
   evaluation (`http.test.ts` counts exactly one).
-- **`meta.auth` comes from `@ultimat3/policy`'s `admitsAnonymous`** (a walk of the tree, imported
-  from `@ultimat3/policy` by `http.ts`), never the root combinator. 25.0.0 dropped this package's
-  re-export; `index.test.ts` pins the absence.
+- **`meta.auth` comes from `@ultimat3/policy`'s `admitsAnonymous`** (a walk of the tree), never the root
+  combinator. Never re-exported here (`index.test.ts`).
 - `registry.ts` announces `registerQueries` in core's registrar table at import; `defineApi` in
   `@ultimat3/action` depends on it (`X_REGISTRAR_MISSING` otherwise).
 - `registerQuery`/`registerQueries` are on `@ultimat3/query/loader` (`loader.ts`), never the barrel:
@@ -274,7 +272,8 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 - **A cache key carries the read's AUTHORITY** (`readAuthority`; `cacheKeyFor`'s fourth argument is
   required). `scope` defaults to `'actor'`; `'tenant'` with no `orgId` narrows to the actor.
   **`'actor'` is core's `actorAuthority`**: grant set and facts. `undefined` (`sharedAuthority`) skips
-  the tier; the memo is keyed by the actor object (`ownAuthority`). `cache-facts.test.ts`.
+  the tier; the memo goes by the facts as they are now (`ownAuthority`; `undefined`: no memo). Rows a
+  rule was asked about: `asked:`. `cache-facts.test.ts`.
 - **`cache.ttlMs` is judged at `query()`** (`X_QUERY_CACHE_TTL_INVALID`). A `cache:` read always
   expires: `def.cache.ttlMs ?? DEFAULT_READ_CACHE_TTL_MS` (60 s); an unset TTL is OMITTED so the tier
   defaults.
@@ -286,7 +285,8 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 - **A tagged fill reads the primary** (`withPrimaryReads`), an untagged one the replica; neither takes a row from before a bust (`quietSince`), nor, nested, a near tier's.
 - **The memo holds an execution, never a decision**: `buildSource` (parse, guard, `sql()`) runs first,
   on every call.
-- **`fresh: true` skips the memo going in, publishes going out.**
+- **`fresh: true` skips the memo going in, publishes going out.** Canned rows, an `unenforced` read and
+  one with no key touch neither.
 
 ## Commands
 

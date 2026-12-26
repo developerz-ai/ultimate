@@ -232,10 +232,12 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or `undefined` 
 - **A `via` cannot cross tenants.** Its subselect is planned through the target's own tenant guard;
   an untenanted target behind a tenanted source must declare `shared:` or `global:` (`X_TENANCY_UNSCOPED`).
 - **`scopedFix(rule)`** is the edit a warning prints for a rule whose scope is missing: `[]` for whoever a
-  clause of the rule admits to every row, by its permission. A clause with a scope of its own is not read:
+  clause of the rule admits to every row, by its permission, and `() => []` where an `allow()` admits all. A clause with a scope of its own is not read:
   whom that narrows cannot be told from outside, so the line leaves `<permission>` for you to name.
 - **`isAboutRow(error)`** says whether an error a rule threw is about the row it was asked about (a closed
-  list). A read leaves out a row for such a one alone, and fails for any other.
+  list). `@ultimat3/query` leaves out a row for such a one and fails the read for any other. It fails too
+  when the rule threw on more of the rows it was asked about than it let through, so with none let
+  through every such error fails it (`RowTally`). `evaluateEach` leaves out nothing: a throw propagates.
 - **`and()` keeps its clauses' scopes**, joined (`As of 2026-12`): all must hold. `or()` and `not()`
   carry none, a clause's scope not being the scope of the whole: a read under one logs
   `policy.scope_discarded`, once per such clause, naming the read. Scope the outermost policy.

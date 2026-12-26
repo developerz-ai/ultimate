@@ -149,8 +149,10 @@ const WITHHELD = new WeakSet<object>();
 /**
  * Facts an actor HAS and this process was not handed: a queue carries their names, never their
  * values. Reading one calls `onRead`, through `actorFact()` and `actor.facts` alike, and `onRead`
- * throws to refuse it, so a rule never takes "not carried" for "not set". Building an actor from the
- * map, and `withFacts` on that actor, read nothing; a fact resolved again there replaces this one.
+ * throws to refuse it, so a rule never takes "not carried" for "not set". One that returns answers
+ * `undefined` in the fact's place: only for a read that decides nothing, and the caller's to know
+ * (`@ultimat3/admin` lets the app's services be built that way, then refuses). Building an actor from
+ * the map, and `withFacts` on that actor, read nothing; a fact resolved again there replaces this one.
  */
 export function withheldFacts(
   names: readonly string[],
@@ -172,13 +174,15 @@ const withheld = (facts: object): ActorFactMap => {
 export const isWithheldFact = (facts: ActorFactMap, name: string): boolean =>
   WITHHELD.has(facts) && Object.getOwnPropertyDescriptor(facts, name)?.get !== undefined;
 
-/** The names of the facts that are set, a withheld one included. Reads no withheld fact. */
+/**
+ * The names of the facts an actor holds, one that holds `undefined` and a withheld one included: a rule
+ * may ask whether the fact is there. Reads none. A fact under a symbol has no name, and is not here:
+ * `Object.getOwnPropertySymbols(actor.facts ?? {})` says whether there is one.
+ */
 export function factNames(
   actor: { readonly facts?: ActorFactMap | undefined } | null | undefined,
 ): readonly string[] {
-  return Object.entries(Object.getOwnPropertyDescriptors(actor?.facts ?? NO_FACTS))
-    .filter(([, own]) => own.get !== undefined || own.value !== undefined)
-    .map(([name]) => name);
+  return Object.getOwnPropertyNames(actor?.facts ?? NO_FACTS);
 }
 
 /** One frozen map out of two, a later fact winning. */

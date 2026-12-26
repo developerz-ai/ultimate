@@ -84,18 +84,21 @@ const policyArgs = <I, R>(args: EvaluateArgs<I, R>): PolicyArgs<I, R> => {
   return { input, actor, row: args.row ?? null, ...ctx };
 };
 
-/** Watched from outside: a getter in the place of `row` is another object to a rule that looks at it. */
-const watched = <I, R>(args: PolicyArgs<I, R>, onRowRead: () => void): PolicyArgs<I, R> =>
-  new Proxy(args, {
-    get(held, name, asked) {
-      if (name === 'row') onRowRead();
-      return Reflect.get(held, name, asked);
-    },
-    getOwnPropertyDescriptor(held, name) {
-      if (name === 'row') onRowRead();
-      return Reflect.getOwnPropertyDescriptor(held, name);
+/**
+ * The same plain object, with `row` behind an enumerable getter: a spread, a destructuring and
+ * `structuredClone` each read it as they read any property, and none of them throws for it. A proxy is
+ * no such object: a rule that cloned its arguments and caught the refusal admitted, and nobody was told.
+ * The one look it does not hear is at the property's descriptor.
+ */
+const watched = <I, R>(args: PolicyArgs<I, R>, onRowRead: () => void): PolicyArgs<I, R> => {
+  const { row } = args;
+  return Object.defineProperty({ ...args }, 'row', {
+    get: () => {
+      onRowRead();
+      return row;
     },
   });
+};
 
 export const evaluate = <I, R = unknown>(
   policy: Policy<I, R>,
@@ -106,20 +109,12 @@ export const evaluate = <I, R = unknown>(
   const wanted = options?.trace ?? traceByDefault();
   const plain = policyArgs(args);
   const { onRowRead } = args;
-  const decide = (given: PolicyArgs<I, R>): PolicyDecision =>
+  const decision = decisionOf(
+    policy,
+    onRowRead === undefined ? plain : watched(plain, onRowRead),
     // No recorder at all when the trace is off, so not even the closure is allocated.
-    decisionOf(policy, given, wanted ? (entry) => trace.push(entry) : undefined);
-  let decision: PolicyDecision;
-  try {
-    decision = decide(onRowRead === undefined ? plain : watched(plain, onRowRead));
-  } catch (error) {
-    if (onRowRead === undefined) throw error;
-    // What is watched is no plain object: `structuredClone` refuses it. So the rule answers, or throws,
-    // over the arguments as they are, and counts as one that reads the row: nobody could see.
-    onRowRead();
-    trace.length = 0;
-    decision = decide(plain);
-  }
+    wanted ? (entry) => trace.push(entry) : undefined,
+  );
   // Entries are recorded post-order (children before their combinator), so the first
   // entry that agrees with the outcome is the leaf that actually decided — and when a
   // reason is available it is matched too, which disambiguates `or(...)`.

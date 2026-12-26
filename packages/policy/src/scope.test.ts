@@ -212,7 +212,7 @@ describe('a scope under or() or not()', () => {
 
     expect(warned.map((each) => each['rule'])).toEqual([composed.label, not(visible()).label]);
     expect(String(warned[0]?.['cause'])).toContain(composed.label);
-    // Pasted over `or(<sees all>, scoped(…))` it is asked of everybody, so it says who sees all.
+    // Pasted over `or(<sees all>, scoped(…))` it is asked of everybody, so it narrows nobody.
     expect(String(warned[0]?.['fix'])).toStartWith(`${scopedFix(composed)}   # rule is or(`);
   });
 
@@ -239,6 +239,30 @@ describe('a scope under or() or not()', () => {
     policyScope(composed, member(), 'feed');
     policyScope(composed, admin(), 'feed');
     expect(warned.map((each) => each['rule'])).toEqual([either.label, neither.label]);
+  });
+
+  test('is said of the clause that drops it, however deep, and of no other above it', () => {
+    const either = or(visible(), allow<unknown, Post>('also'));
+    policyScope(not(either), member(), 'feed');
+    policyScope(or(rule(), and(rule(), not(either))), member(), 'archive');
+    expect(warned.map((each) => each['rule'])).toEqual([either.label]);
+    // Each that drops one of its own is said.
+    const both = or(rule(), and(visible(), or(rule(), visible())));
+    policyScope(both, member(), 'both');
+    expect(warned.map((each) => each['rule']).slice(1)).toEqual([
+      both.label,
+      or(rule(), visible()).label,
+    ]);
+  });
+
+  test('is said again of the same rule once it is reset', () => {
+    const composed = or(visible(), allow<unknown, Post>('also'));
+    policyScope(composed, member());
+    policyScope(composed, member());
+    expect(warned).toHaveLength(1);
+    resetScopeWarnings();
+    policyScope(composed, member());
+    expect(warned).toHaveLength(2);
   });
 
   test('is not said when the whole rule is scoped, or when no clause is', () => {

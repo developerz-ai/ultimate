@@ -13,7 +13,7 @@ import { query } from './query';
 import { runQuery } from './read';
 import { resetQueries } from './registry';
 import { matchesFilters } from './shape';
-import type { RowWindow } from './source';
+import type { RowWindow, SqlSource } from './source';
 import { from, isAfterKey } from './source';
 
 // The signing secret is process state: configured here and left, the next file on a shared
@@ -156,6 +156,30 @@ describe('a rule stricter than its scope', () => {
     expect(page.nextCursor).not.toBeNull();
     expect(seen.length).toBe(RULE_REFILL_WINDOWS + 1);
     expect(ids(await walk(feed(wide), 2))).toEqual(VISIBLE_A);
+  });
+
+  test('a source with no seek() is read once a page, however many windows are cut from it', async () => {
+    let executed = 0;
+    const shape = from<Row>('scoped_rows', ALL).orderBy('rank').shape();
+    const target = query({
+      input: t.object({}),
+      policy: wide,
+      sql: (): SqlSource<Row> => ({
+        toSQL: () => ({ sql: 'select 1', params: [] }),
+        shape: () => shape,
+        execute: async () => {
+          executed += 1;
+          return [...ALL].reverse();
+        },
+      }),
+    }).named('scopeOwn');
+    const pages = await walk(target, 2);
+    expect(ids(pages)).toEqual(VISIBLE_A);
+    expect(executed).toBe(pages.length);
+    // Cut as a source that seeks is: the first pages meet org-b's rows alone, and are not the last.
+    expect(pages.map((page) => page.rows.length)).toEqual(
+      (await walk(feed(wide), 2)).map((page) => page.rows.length),
+    );
   });
 
   test('a declared limit counts the rows the source read, as the whole read does', async () => {
