@@ -15,8 +15,10 @@ import {
 } from './aggregate';
 import { boolean, integer, money, text, timestamp, uuid } from './columns';
 import { decimal } from './columns-data';
+import { database, memoryDriver } from './database';
 import { entity } from './entity';
 import type { EntityError } from './errors';
+import { memoryRepo } from './memory-repo';
 import { clearRegistry } from './registry';
 
 const ledger = entity('aggregate_test_ledger', {
@@ -189,6 +191,31 @@ describe('one amount is one unit', () => {
     expect(error.cause).toContain('2 currencies (EUR, USD)');
     expect(error.fix).toContain("andWhere('amount.currency', 'eq', 'EUR')");
     expect(error.fix).not.toContain('@');
+  });
+
+  test('the fix for a currency mix is a call that answers, and names every currency to repeat it for', async () => {
+    // Under the entity's own name, which is the one a refusal knows.
+    const db = database({ aggregate_test_ledger: ledger }, { driver: memoryDriver() });
+    const books = db.aggregate_test_ledger;
+    await books.insertAll([
+      { label: 'a', rate: '1', amount: { minor: 5, currency: 'USD' } },
+      { label: 'b', rate: '1', amount: { minor: 7, currency: 'EUR' } },
+    ]);
+    const { fix } = (await books.sum('amount').catch((error: unknown) => error)) as EntityError;
+    // `countBy('amount.currency')` was offered here, and no count is keyed by half of an amount.
+    expect(fix).toBe(
+      "db.aggregate_test_ledger.andWhere('amount.currency', 'eq', 'EUR').sum('amount')   // one currency per call: EUR, USD",
+    );
+    // The line as printed, comment and all: it runs here, and `test-typecheck-gate` compiles its call.
+    const pasted = new Function('db', `return ${fix}`) as (on: typeof db) => Promise<unknown>;
+    const wanted = { minor: 7, currency: 'EUR' };
+    expect(await pasted(db)).toEqual(wanted);
+    expect(
+      await db.aggregate_test_ledger.andWhere('amount.currency', 'eq', 'EUR').sum('amount'),
+    ).toEqual(wanted);
+    await expect(memoryRepo(ledger).countBy('amount.currency')).rejects.toBeUltimateError(
+      'X_INVARIANT_VIOLATED',
+    );
   });
 
   test('one unit, however many rows carried it', () => {

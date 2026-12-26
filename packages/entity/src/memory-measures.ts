@@ -13,20 +13,14 @@ import {
   planMeasures,
   screenMeasureFilter,
 } from './measures';
-import { matchesPredicate } from './memory-match';
+import { rowMatcher } from './memory-match';
 import type { FindManyArgs } from './repo';
-import type { Predicate } from './tenancy';
 
 /** `memoryRepo`'s own read: the plan built and guarded, the visible rows it matches. */
 type MemorySelect<Row> = (args: FindManyArgs, operation: string) => { found: Row[] };
 
-const keeps =
-  <Row>(entity: EntityCore<Row>, where: readonly Predicate[]) =>
-  (row: Row): boolean =>
-    where.every((predicate) => matchesPredicate(entity, row, predicate));
-
 const measureOf = <Row>(entity: EntityCore<Row>, measure: PlannedMeasure, rows: readonly Row[]) => {
-  const kept = measure.where.length === 0 ? rows : rows.filter(keeps(entity, measure.where));
+  const kept = measure.where.length === 0 ? rows : rows.filter(rowMatcher(entity, measure.where));
   const { property, column } = measure;
   if (measure.fn === 'count') {
     if (property === undefined) return kept.length;
@@ -64,7 +58,7 @@ export const memoryCountBy = async <Row>(
   groupColumnOf(entity, column, 'countBy');
   const where = screenMeasureFilter(entity, options.where ?? []);
   const { found } = select(args, 'countBy');
-  const counted = keeps(entity, where);
+  const counted = rowMatcher(entity, where);
   const groups = new Map<unknown, number>();
   for (const row of found) {
     // `?? null`, so a property this row never carried lands in the group Postgres puts NULL in.

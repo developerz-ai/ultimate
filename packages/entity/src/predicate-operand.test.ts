@@ -284,10 +284,106 @@ describe('in: a list longer than one statement can bind', () => {
     expect(await both({ column: 'big', op: 'in', value: bigs })).toEqual([[0], [0]]);
   }, 60_000);
 
+  test('a json() list binds one parameter per value, JSON text among them', async () => {
+    // Two per value, 40,000 of these were 80,000 binds on Postgres and an answer in memory.
+    const texts = Array.from({ length: 40_000 }, (_, at) => String(at));
+    expect(await both({ column: 'data', op: 'in', value: [...texts, { k: 'v' }] })).toEqual([
+      [0, 1, 2],
+      [0, 1, 2],
+    ]);
+  }, 60_000);
+
+  test('long json() lists leave a statement room for its limit, and for each other', async () => {
+    const values = Array.from({ length: 65_535 }, (_, at) => ({ k: String(at) }));
+    const asked: Predicate = { column: 'data', op: 'in', value: [...values, { k: 'v' }] };
+    expect(await both(asked)).toEqual([
+      [0, 1, 2],
+      [0, 1, 2],
+    ]);
+    const where = [asked, { ...asked, value: [...values.slice(0, 40_000), { k: 'v' }, null] }];
+    for (const repo of [memory, postgres]) {
+      expect((await repo.findMany({ where, limit: 5 })).rows).toHaveLength(3);
+      expect(await repo.count({ where: [{ ...asked, value: values }] })).toBe(0);
+    }
+  }, 60_000);
+
   test('a kind with no array form is refused past the budget by both drivers', async () => {
     const lists = Array.from({ length: PAST }, () => ['a']);
     expect(await both({ column: 'tags', op: 'in', value: lists })).toEqual(REFUSED);
   });
+});
+
+describe('contains and contained-by on json(): the operand is read as JSON', () => {
+  test.each([
+    ['a function', { k: () => 1 }],
+    ['no number', { k: Number.NaN }],
+    ['a Map', new Map([['k', 'v']])],
+    ['a bigint', { k: 1n }],
+    ['a value whose toJSON answers nothing', { k: { toJSON: () => undefined } }],
+  ])(
+    '%s is refused by both: dropped, it left {}, which every object contains',
+    async (_, value) => {
+      expect(await both({ column: 'data', op: 'contains', value })).toEqual(REFUSED);
+      expect(await both({ column: 'data', op: 'contained-by', value })).toEqual(REFUSED);
+    },
+  );
+
+  test.each([
+    ['contains', { k: 'v' }, [0, 1, 2]],
+    ['contains', { k: 'w' }, []],
+    ['contains', { k: 'v', gone: undefined }, [0, 1, 2]],
+    ['contained-by', { k: 'v', more: new Date(0) }, [0, 1, 2]],
+    ['contains', null, []],
+  ] as const)('%s %p answers the same rows in both', async (op, value, expected) => {
+    expect(await both({ column: 'data', op, value })).toEqual([expected, expected]);
+  });
+});
+
+describe('an operand is judged when the read begins, whatever rows there are', () => {
+  const bad: readonly Predicate[] = [
+    { column: 'data', op: 'eq', value: 5n },
+    { column: 'data', op: 'in', value: [{ k: 'v' }, 5n] },
+    { column: 'data', op: 'contains', value: new Map() },
+    { column: 'at', op: 'gt', value: 5 },
+    { column: 'n', op: 'eq', value: 1.5 },
+    { column: 'n', op: 'gt', value: 'abc' },
+    { column: 'n', op: 'like', value: '1%' },
+    { column: 'label', op: 'like', value: 'a\\' },
+    { column: 'flag', op: 'contains', value: true },
+  ];
+  const never: Predicate = { column: 'id', op: 'eq', value: idAt(9) };
+  const always: Predicate = { column: 'id', op: 'neq', value: idAt(9) };
+  const group = (op: 'or' | 'and', members: readonly Predicate[]): Predicate => ({
+    column: '$or',
+    op,
+    value: members,
+  });
+  const codeOf = async (send: Promise<unknown>): Promise<unknown> =>
+    send.then(
+      () => 'answered',
+      (error: unknown) => (error as { code?: unknown }).code,
+    );
+
+  test.each(bad.map((each) => [`${each.column} ${each.op}`, each] as const))(
+    '%s is refused with no row to compare, and where a group would never come to it',
+    async (_, asked) => {
+      for (const repo of [memory, postgres]) {
+        for (const where of [
+          [never, asked],
+          [group('or', [always, asked])],
+          [group('and', [never, asked])],
+        ]) {
+          const read = codeOf(repo.findMany({ where }));
+          expect([where.length, await read]).toEqual([where.length, 'X_INVARIANT_VIOLATED']);
+          expect(await codeOf(repo.count({ where }))).toBe('X_INVARIANT_VIOLATED');
+          expect(await codeOf(repo.deleteWhere({}, { where }))).toBe('X_INVARIANT_VIOLATED');
+        }
+      }
+      expect(await codeOf(memoryRepo(rows).findMany({ where: [asked] }))).toBe(
+        'X_INVARIANT_VIOLATED',
+      );
+    },
+  );
 });
 
 describe('like: a pattern matches text', () => {

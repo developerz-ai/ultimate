@@ -460,8 +460,11 @@
  * of the page would put a promise into each answer.
  * raised 1096 → 1097, measured 1097 (2026-12-25, #1937): `db/src/snapshot-change.ts`, a migration's
  * sidecar as what it changed, which the release phase reads back to the schema it checks against.
+ * raised 1097 → 1101, measured 1101 (2026-12-26, sweep round 4, new files named against main): four, all
+ * entity: a `json()` operand as Postgres compares it (`json-operand.ts`), a long `in` list asked once
+ * (`memory-in-list.ts`, `value-key.ts`), a seed whose key holds a null (`seed-null-key.ts`).
  */
-export const MIGRATE_CEILING = 1097;
+export const MIGRATE_CEILING = 1101;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

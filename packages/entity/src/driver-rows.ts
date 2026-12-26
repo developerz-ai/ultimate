@@ -6,7 +6,7 @@
 import { kindOf, valueAt } from './cursor';
 import type { DriverRead } from './driver-kit-types';
 import type { EntityCore } from './entity';
-import { compareByKind, matchesPredicate } from './memory-match';
+import { compareByKind, matchesPredicate, rowMatcher } from './memory-match';
 import type { Predicate, QueryPlan } from './tenancy';
 
 /** Lexicographic over the plan's sort keys, direction applied. */
@@ -55,7 +55,7 @@ export const selectRows = <Row>(
 ): Row[] => {
   const { plan, after } = read;
   const matched = [...rows]
-    .filter((row) => plan.where.every((predicate) => matchesPredicate(entity, row, predicate)))
+    .filter(rowMatcher(entity, plan.where))
     .sort((a, b) => compareRows(entity, plan, a, b));
   const from =
     after === undefined ? matched : matched.filter((row) => afterSeek(entity, plan, row, after));

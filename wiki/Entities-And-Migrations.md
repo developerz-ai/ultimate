@@ -145,6 +145,14 @@ Served only by a trigram index: `indexes: [{ on: ['title'], using: 'gin', operat
 sequential scan as `X_QUERY_UNINDEXED`, its fix that exact declaration (`trigramDeclaration(col)`,
 exported). Ranked full-text search stays [`.search()`](#full-text-search--the-searchindex-port).
 
+### A `json()` column is compared as a value
+
+`eq`, `neq` and `in` take the value itself, `As of 2026-12`: `andWhere('settings', 'eq', { theme:
+'dark' })`. Both drivers compare as `jsonb` does: keys in any order, numbers by amount, a list in
+its own order. `null` is SQL NULL. `contains` is the operator for "holds at least this".
+`JSON.stringify(value)`, the one operand Postgres answered before, still finds the value it spells
+and is logged once per column (`entity.json.text_operand`); from 34.0.0 a string is only a string.
+
 ### Which invariants reach the database
 
 "Where expressible" is a rule, not a hedge. An invariant reports a `sql:` string or `sql: null`, and
@@ -1270,6 +1278,7 @@ well as data for one.
 |---|---|
 | Tier | `reference` ships to production through this same command; `dev` is fixture data and is the default. `x db seed` runs `reference` alone under `ULTIMATE_ENV=production` — naming `--tier dev` (or `ULTIMATE_SEED_TIER=dev`) is both the selection and the consent → [CLI reference](CLI-Reference-Data#x-db) |
 | Transaction | one per seed, never one around the run: a seed that throws must not roll back the seeds that already landed |
+| A `null` in `by` | the row for every region (`region: null`) is found and updated like any other, by its primary key: `on conflict` never matches a `null`. Where two rows hold the key, the one with the lowest id is kept up to date. Two containers that insert the FIRST such row at once leave one; only a hand-written driver without `lockKey` can still leave two |
 | `createdAt` | an `upsert` that lands on a stored row does **not** overwrite it. A replay must not move when a row first arrived; `preserve: [...]` names other columns to spare |
 | Tenancy | `upsert` on a tenant-scoped entity needs the tenant column inside `by`, else `X_TENANCY_UNSCOPED` — the same rule `upsertAll` carries. `insert` has no such requirement: `do nothing` writes nothing to a row it does not own |
 | Generated key | `insert` refuses a row that leaves a `uuid().primaryKey()` unnamed. `$parse` would fill it with a fresh uuid, the conflict target would match nothing, and run five would leave five copies — the one duplication nothing else can see |

@@ -3,9 +3,10 @@
 // the target's stored rows that match its (already tenant-scoped) where — its soft delete applied —
 // so both drivers answer one question from one plan.
 
-import { valueAt } from './cursor';
+import { columnFor } from './column';
+import { kindOf, valueAt } from './cursor';
 import { type EntityCore, SOFT_DELETE_COLUMN } from './entity';
-import { matchesPredicate } from './memory-match';
+import { rowMatcher } from './memory-match';
 import type { MemoryTables } from './memory-same-tenant';
 import { isGroup, orMembers, predicateNodeInvalid, viaValue } from './predicate-node';
 import { viaTarget } from './predicate-screen';
@@ -57,10 +58,19 @@ const resolveLevel = (
     // A target this driver holds no repository for has no rows — as an empty table answers.
     const rows = scans.get(tables)?.get(target.$name)?.() ?? [];
     const values: unknown[] = [];
+    // A stored `json()` value is asked for as itself. A bare string in an `in` list is an operand,
+    // read as the JSON text it may be (`json-operand.ts`): the string `"5"` found the number 5. And
+    // the `null` of a column that takes no NULL is JSON's own, a value like another.
+    const json = kindOf(source, predicate.column) === 'jsonb';
+    const nullIsValue = json && columnFor(target.$columns, hop.target)?.$meta.notNull === true;
+    const isOperand = (stored: unknown): boolean =>
+      (json && typeof stored === 'string') || (nullIsValue && stored === null);
+    const matches = rowMatcher(target, inner);
     for (const row of rows) {
       if (isDeleted(target, row)) continue;
-      if (!inner.every((each) => matchesPredicate(target, row, each))) continue;
-      values.push(valueAt(row, hop.target));
+      if (!matches(row)) continue;
+      const stored = valueAt(row, hop.target);
+      values.push(isOperand(stored) ? { toJSON: () => stored } : stored);
     }
     // NULL never matches `in (select …)`; dropped so `in`'s own null rule cannot reintroduce it.
     const present = values.filter((value) => value !== null && value !== undefined);
