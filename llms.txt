@@ -246,7 +246,7 @@ The single documentation source. Source of truth is `wiki/` in this repo, mirror
 - [Client data](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Client-Data.md): the one browser transport (`browserClient`, `useQuery`), the record store, and the gate that refuses a raw `fetch(`.
 - [Jobs and workflows](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Jobs-And-Workflows.md): transactional outbox, durable steps, idempotency, keyed concurrency, `onSettled`, operating a queue, `webhook()`, drivers.
 - [Scheduled tasks](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Scheduled-Tasks.md): cron with an explicit tz, leader election, next-run introspection.
-- [Routes and render modes](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Routes-And-Render-Modes.md): five render modes, hydration timing, budgets, enforced SEO.
+- [Routes and render modes](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Routes-And-Render-Modes.md): four render modes, hydration timing, budgets, enforced SEO.
 - [Realtime](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Realtime.md): channels → live queries → local-first, the pipeline, the reconnect problem.
 - [Caching and invalidation](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Caching-And-Invalidation.md): four tiers, one tag graph, one-hop fanout.
 - [Batching and preloading](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Batching-And-Preloading.md): JIT preload, `.preload()`, `insertAll`/`upsertAll`/`updateAll`, `inBatches`, the tenancy guarantee.
