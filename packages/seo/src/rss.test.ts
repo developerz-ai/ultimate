@@ -65,6 +65,61 @@ describe('buildFeed', () => {
   });
 });
 
+describe('a channel published in three formats', () => {
+  /** What each document says its own address is: the one place a reader goes back to. */
+  const selves = (channel: FeedChannel): Record<'rss' | 'atom' | 'json', unknown> => {
+    const feed = buildFeed(channel, ITEMS);
+    const self = (xml: string, type: string): string | undefined =>
+      new RegExp(`<(?:atom:)?link href="([^"]*)" rel="self" type="${type}"/>`).exec(xml)?.[1];
+    return {
+      rss: self(feed.rss, 'application/rss\\+xml'),
+      atom: self(feed.atom, 'application/atom\\+xml'),
+      json: (JSON.parse(feed.json) as { feed_url: unknown }).feed_url,
+    };
+  };
+
+  test('each document names its own address, a path or a whole URL', () => {
+    const feedUrls = {
+      rss: '/blog/rss.xml',
+      atom: '/blog/atom.xml',
+      json: 'https://feeds.ultimate.dev/blog.json',
+    };
+    expect(selves({ ...CHANNEL, feedUrls })).toEqual({
+      rss: 'https://ultimate.dev/blog/rss.xml',
+      atom: 'https://ultimate.dev/blog/atom.xml',
+      json: 'https://feeds.ultimate.dev/blog.json',
+    });
+  });
+
+  test('none of the three is named in a document that is not it', () => {
+    const feed = buildFeed(
+      { ...CHANNEL, feedUrls: { rss: '/r.xml', atom: '/a.xml', json: '/j.json' } },
+      ITEMS,
+    );
+    const named = (text: string): readonly string[] =>
+      ['/r.xml', '/a.xml', '/j.json'].filter((path) => text.includes(path));
+    expect([named(feed.rss), named(feed.atom), named(feed.json)]).toEqual([
+      ['/r.xml'],
+      ['/a.xml'],
+      ['/j.json'],
+    ]);
+  });
+
+  test('`feedUrl` is the address of every document that is given none of its own', () => {
+    const one = 'https://ultimate.dev/blog/feed.xml';
+    expect(selves(CHANNEL)).toEqual({ rss: one, atom: one, json: one });
+    const json = 'https://ultimate.dev/blog/feed.json';
+    expect(selves({ ...CHANNEL, feedUrls: { json: '/blog/feed.json' } })).toEqual({
+      rss: one,
+      atom: one,
+      json,
+    });
+    // Read back it is a string, as it always was: an app that does so compiles after a minor.
+    const read: string = CHANNEL.feedUrl;
+    expect(read).toBe('/blog/feed.xml');
+  });
+});
+
 /** A row whose date column holds prose — the shape a CMS actually hands a feed route. */
 const UNDATED: FeedItem = {
   id: 'https://ultimate.dev/blog/undated',

@@ -7,6 +7,7 @@
 import { mkdir, rename } from 'node:fs/promises';
 import { assert, renderFixShellArg, stringField } from '@ultimat3/core';
 import type { PutOptions } from './driver';
+import { objectAt } from './driver-local-object';
 import type { Sidecar } from './driver-local-sidecar';
 import { isStorageError, keyConflict, putFailed } from './errors';
 import { destinationTaken } from './errors-promote';
@@ -51,7 +52,7 @@ async function fileInTheWay(root: string, relative: string): Promise<string | un
   const segments = relative.split('/').slice(0, -1);
   for (let depth = 1; depth <= segments.length; depth += 1) {
     const ancestor = segments.slice(0, depth).join('/');
-    if (await Bun.file(`${root}/${ancestor}`).exists()) return keyAt(ancestor);
+    if ((await objectAt(root, ancestor)) !== undefined) return keyAt(ancestor);
   }
   // Nothing INSIDE the root is in the way: the root itself is the problem, and that is the
   // disk refusing the write, not two keys colliding.
@@ -156,7 +157,7 @@ async function commit(write: ObjectWrite, steps: WriteSteps): Promise<void> {
     }
     await Bun.write(`${staged}.sidecar`, JSON.stringify(write.sidecar));
     await Bun.write(`${staged}.pending`, write.sidecar.etag);
-    if (write.ifAbsent === true && (await Bun.file(`${write.root}/${write.key}`).exists())) {
+    if (write.ifAbsent === true && (await objectAt(write.root, write.key)) !== undefined) {
       throw destinationTaken(write.key);
     }
     await settle('pending', pendingPath);

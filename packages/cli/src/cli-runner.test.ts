@@ -84,6 +84,7 @@ const NOT_PASTED: ReadonlySet<string> = new Set([
   'packages/cli/src/output-findings.ts x',
   // Raised in an app's own test process: what loaded it is the install that links `x`.
   'packages/entity/src/memory-unique.ts x',
+  'packages/testing/src/e2e-named-file.ts x',
   // Quoted, as the body of an app's own script.
   'packages/cli/src/superseded-hand-rolled.ts x',
 ]);

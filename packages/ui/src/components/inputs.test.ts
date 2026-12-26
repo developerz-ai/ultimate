@@ -104,7 +104,8 @@ describe('the form controls', () => {
     test('defaults to a text control with an empty, always-present value', () => {
       const node = one(byTag(renderNodes(Input, {}), 'input'), 'input');
       expect(node.props['type']).toBe('text');
-      expect(node.props['value']).toBe('');
+      // The DEFAULT: the server writes it as `value`, and a form reset gives it back.
+      expect(node.props['defaultValue']).toBe('');
       expect(node.props['required']).toBe(false);
       expect(node.props['disabled']).toBe(false);
     });
@@ -181,16 +182,16 @@ describe('the form controls', () => {
       expect(byTag(renderNodes(Textarea, {}), 'textarea')[0]?.props['children']).toBe('\n');
     });
 
-    test('in a browser the value is the .value PROPERTY, with no serializer newline in it', () => {
+    test('in a browser the value is a PROPERTY, with no serializer newline in it', () => {
       // The newline is for the HTML parser, which strips it; an island never goes through one,
       // so a client render that kept it held — and submitted — "\nabc" for "abc".
       const dom = installFakeDom(new FakeElement('div'));
       try {
         const node = one(byTag(renderNodes(Textarea, { value: 'abc' }), 'textarea'), 'textarea');
-        expect(node.props['value']).toBe('abc');
+        expect(node.props['defaultValue']).toBe('abc');
         expect(node.props['children']).toBeUndefined();
         const empty = one(byTag(renderNodes(Textarea, {}), 'textarea'), 'textarea');
-        expect(empty.props['value']).toBe('');
+        expect(empty.props['defaultValue']).toBe('');
       } finally {
         dom.restore();
       }

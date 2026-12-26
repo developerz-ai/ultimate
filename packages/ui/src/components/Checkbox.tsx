@@ -5,6 +5,7 @@ import type { JSX } from '@solidjs/web';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import styles from './Checkbox.module.scss';
+import { followed } from './field-state';
 
 export interface CheckboxProps {
   /** Already-translated label. Required — an unlabelled checkbox is a bug. */
@@ -17,6 +18,7 @@ export interface CheckboxProps {
    * a table whose page already holds another form. The platform's own association, no script.
    */
   form?: string | undefined;
+  /** Written when it changes; a tick stays until then. */
   checked?: boolean | undefined;
   /** Tri-state for "some children selected". The ONLY thing mirrored to `aria-checked`. */
   indeterminate?: boolean | undefined;
@@ -30,16 +32,26 @@ export interface CheckboxProps {
 }
 
 export function Checkbox(props: CheckboxProps): JSX.Element {
+  let input: HTMLInputElement | undefined;
+  const checked = followed(
+    () => props.checked === true,
+    (next) => {
+      if (input !== undefined) input.checked = next;
+    },
+  );
   return (
     <label class={cx(styles['row'], props.class)}>
       <input
+        ref={(el: HTMLInputElement) => {
+          input = el;
+        }}
         class={styles['input']}
         type="checkbox"
         id={props.id}
         name={props.name}
         value={props.value}
         form={props.form}
-        checked={props.checked === true}
+        defaultChecked={checked()}
         disabled={props.disabled === true}
         required={props.required === true}
         // Only "mixed" is set here. `indeterminate` is an IDL property with no attribute form, so

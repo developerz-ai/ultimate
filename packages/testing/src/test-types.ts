@@ -5,6 +5,7 @@
 import { test } from 'bun:test';
 import { paced } from '@ultimat3/core/test-pace';
 import type { A11yOptions } from './e2e-a11y-run';
+import { e2eFileCommand, noteWithheld } from './e2e-named-file';
 import { judgeEval } from './eval-verdict';
 import type { FixtureBody } from './fixtures';
 import { runWithFixtures } from './fixtures';
@@ -150,7 +151,8 @@ let e2eDriver: E2eDriver | undefined;
 
 /**
  * Register the browser-backed driver. Without one, `e2eTest` skips loudly — the skipped test's own
- * NAME carries the reason and the command that would build what it drives.
+ * NAME carries the reason and the command that runs its file in a browser — and a run that NAMED the
+ * file and tested nothing in it is red (`e2e-named-file.ts`), unless its starter counts for itself.
  *
  * The gate's rule over that skip: a step whose suite reports `ran === 0` is SKIPPED, unless the
  * repo's `x.verify.json` requires the step — then it is `X_VERIFY_SUITE_VANISHED`
@@ -183,9 +185,10 @@ export const e2eTest = (name: string, body: E2eBody, options?: E2eTestOptions): 
   if (skippedFor('e2e', name, options)) return;
   if (e2eDriver === undefined) {
     test.skip(
-      testName('e2e', `${name} (no browser driver: x build --target static && x e2e)`),
+      testName('e2e', `${name} (no browser driver: ${e2eFileCommand(Bun.main)})`),
       () => undefined,
     );
+    noteWithheld();
     return;
   }
   e2eDriver(testName('e2e', name), body, options);

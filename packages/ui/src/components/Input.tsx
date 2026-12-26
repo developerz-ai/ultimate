@@ -4,6 +4,7 @@
 import type { JSX } from '@solidjs/web';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
+import { followed } from './field-state';
 import styles from './Input.module.scss';
 import type { Size } from './variants';
 
@@ -22,6 +23,7 @@ export interface InputProps {
   id?: string | undefined;
   name?: string | undefined;
   type?: InputType | undefined;
+  /** Written when it changes; what is typed stays until then. */
   value?: string | undefined;
   placeholder?: string | undefined;
   size?: Size | undefined;
@@ -61,6 +63,13 @@ export interface InputProps {
 }
 
 export function Input(props: InputProps): JSX.Element {
+  let input: HTMLInputElement | undefined;
+  const value = followed(
+    () => props.value ?? '',
+    (next) => {
+      if (input !== undefined && input.value !== next) input.value = next;
+    },
+  );
   return (
     <span
       class={cx(styles['wrap'], styles[`size-${props.size ?? 'md'}`], props.class)}
@@ -72,11 +81,16 @@ export function Input(props: InputProps): JSX.Element {
         </span>
       )}
       <input
+        ref={(el: HTMLInputElement) => {
+          input = el;
+          // Beside the default: a value set by script has its caret at the end, where an edit goes on.
+          el.value = value();
+        }}
         class={styles['input']}
         id={props.id}
         name={props.name}
         type={props.type ?? 'text'}
-        value={props.value ?? ''}
+        defaultValue={value()}
         placeholder={props.placeholder}
         required={props.required === true}
         disabled={props.disabled === true}

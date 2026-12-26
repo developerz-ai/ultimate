@@ -94,6 +94,43 @@ interface ReplaceBase {
 
 export const STARTED_CHECKS: readonly JobDriverCheck[] = [
   {
+    name: 'a step that was taken back or has ended is not begun again by a write that comes late',
+    async run(driver) {
+      for (const status of ['cleared', 'completed', 'failed'] as const) {
+        const at = scope();
+        const base = { name: at.name, queue: at.queue, idempotencyKey: 'once', maxAttempts: 3 };
+        await driver.enqueue({ ...base, input: {} });
+        const [row] = await claimAll(driver, at.queue);
+        if (row === undefined) return expect.unreachable('the fresh row was claimable');
+        const began = {
+          runId: row.runId,
+          name: 'charge',
+          status: 'started',
+          startedAt: LONG_AGO,
+        } as const;
+        const under = (held: ClaimedJob) =>
+          ({ job: held.name, jobId: held.id, workerId: WORKER, claim: held.claim }) as const;
+        const late = { ...began, attempts: 0 };
+        await driver.steps.put(late, under(row));
+        await driver.steps.put({ ...late, status, attempts: 1 }, under(row));
+        // Sent first, and on its way until now: the claim still holds, and the step has moved on.
+        const refusal = await driver.steps.put(late, under(row)).then(
+          () => undefined,
+          (error: { readonly code?: unknown }) => error.code,
+        );
+        expect(refusal).toBe('X_JOB_LEASE_LOST');
+        expect(await driver.steps.get(row.runId, 'charge')).toMatchObject({ status, attempts: 1 });
+        if (status !== 'cleared') continue;
+        // The next attempt has read the record, and begins the step over it.
+        await nack(driver, row, { delayMs: 0, countsAsAttempt: false });
+        const [next] = await claimAll(driver, at.queue);
+        if (next === undefined) return expect.unreachable('the row was handed back');
+        await driver.steps.put({ ...began, attempts: 1 }, under(next));
+        expect(await driver.steps.get(row.runId, 'charge')).toMatchObject({ status: 'started' });
+      }
+    },
+  },
+  {
     name: 'expiresAt buries only a run no body started, however the started one was handed back',
     async run(driver) {
       // Every store here reads its own clock, and none of them is the frozen one.

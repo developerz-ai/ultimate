@@ -219,7 +219,9 @@ export class FakeElement extends FakeNode {
     else this.attributes.delete(attribute);
     formAttributeChanged(this, attribute, false);
   }
+  /** `undefined` and `null`, which a compiled island may hand over, are no listener, as in a browser. */
   addEventListener(name: string, fn: (event: unknown) => void): void {
+    if (fn === undefined || fn === null) return;
     let held = this.#listeners.get(name);
     if (held === undefined) {
       held = new Map();
@@ -229,6 +231,7 @@ export class FakeElement extends FakeNode {
   }
   /** By IDENTITY: a different function — even one that does the same thing — removes nothing. */
   removeEventListener(name: string, fn: (event: unknown) => void): void {
+    if (fn === undefined || fn === null) return;
     const held = this.#listeners.get(name);
     const registration = held?.get(fn);
     if (held === undefined || registration === undefined) return;

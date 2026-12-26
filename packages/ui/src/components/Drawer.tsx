@@ -14,6 +14,7 @@ import { solid } from '../theme/solid-adapter';
 import styles from './Drawer.module.scss';
 import { type DrawerSnap, dragOffset, releaseSnap } from './drawer-gesture-view';
 import { IconButton } from './IconButton';
+import { modalDialog } from './modal-dialog';
 
 export type DrawerSide = 'inline-start' | 'inline-end' | 'block-start' | 'block-end';
 
@@ -61,23 +62,19 @@ export function Drawer(props: DrawerProps): JSX.Element {
     else setSnap(next);
   };
 
-  rt.createEffect(
-    () => props.open,
-    (open) => {
-      const dialog = element;
-      if (dialog === undefined) return;
-      if (open && !dialog.open) {
-        // `snap` is where a sheet OPENS: last time's drag to `full` does not decide this time.
-        setSnap(props.snap ?? 'half');
-        dialog.showModal();
-      }
-      if (!open && dialog.open) dialog.close();
+  const modal = modalDialog({
+    element: () => element,
+    open: () => props.open,
+    close: () => props.onClose(),
+    opening: () => {
+      // `snap` is where a sheet OPENS: last time's drag to `full` does not decide this time.
+      setSnap(props.snap ?? 'half');
     },
-  );
+  });
 
   return (
     // The backdrop's keyboard equivalent is Esc, which <dialog> raises as `cancel`, and
-    // `onCancel` below closes on it.
+    // `modal.onCancel` closes on it.
     // biome-ignore lint/a11y/useKeyWithClickEvents: Esc closes through onCancel
     <dialog
       ref={(el: HTMLDialogElement) => {
@@ -87,10 +84,8 @@ export function Drawer(props: DrawerProps): JSX.Element {
       style={{ '--drawer-size': props.size ?? '22rem' }}
       data-snap={sheet() ? snap() : undefined}
       aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        props.onClose();
-      }}
+      onCancel={modal.onCancel}
+      onClose={modal.onClose}
       onPointerDown={(event) => {
         pressedBackdrop = event.target === element;
       }}

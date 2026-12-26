@@ -28,13 +28,25 @@ export interface FeedItem {
   image?: string;
 }
 
+/** Where each document is served, as a path or an absolute URL. */
+export interface FeedUrls {
+  rss: string;
+  atom: string;
+  json: string;
+}
+
 export interface FeedChannel {
   title: string;
   description: string;
   /** Absolute site root. */
   siteUrl: string;
-  /** Path or absolute URL of the feed itself. */
+  /** Path or absolute URL of the feed itself: of every document `feedUrls` gives no address. */
   feedUrl: string;
+  /**
+   * Where each format is served, when more than one is published: each document names its own
+   * address, and a reader that follows it must not land on another format.
+   */
+  feedUrls?: Partial<FeedUrls>;
   /** BCP-47. */
   language: string;
   /** Defaults to the newest item's timestamp. */
@@ -98,6 +110,10 @@ const needsCreator = (author: FeedAuthor | undefined): author is FeedAuthor =>
 /** An address a feed names: a page of the site, or anything the author points at. */
 const linkTo = (channel: FeedChannel, url: string): string => linkUrl(channel.siteUrl, url);
 
+/** The address a document gives as its own. */
+const selfUrl = ({ siteUrl, feedUrl, feedUrls }: FeedChannel, format: keyof FeedUrls): string =>
+  absoluteUrl(siteUrl, feedUrls?.[format] ?? feedUrl);
+
 function rssAuthor(author: FeedAuthor): string {
   return author.email === undefined
     ? xmlElement('dc:creator', author.name)
@@ -105,7 +121,7 @@ function rssAuthor(author: FeedAuthor): string {
 }
 
 function buildRss(channel: FeedChannel, items: readonly DatedItem[], updated: number): string {
-  const self = absoluteUrl(channel.siteUrl, channel.feedUrl);
+  const self = selfUrl(channel, 'rss');
   // Declared only when used: a namespace on every feed would change bytes no reader asked for.
   const dublinCore = items.some(({ item }) => needsCreator(item.author))
     ? ' xmlns:dc="http://purl.org/dc/elements/1.1/"'
@@ -157,7 +173,7 @@ function buildRss(channel: FeedChannel, items: readonly DatedItem[], updated: nu
 }
 
 function buildAtom(channel: FeedChannel, items: readonly DatedItem[], updated: number): string {
-  const self = absoluteUrl(channel.siteUrl, channel.feedUrl);
+  const self = selfUrl(channel, 'atom');
   const entries = items
     .map(({ item, published, updated: itemUpdated }) => {
       const parts = [
@@ -219,7 +235,7 @@ function buildJsonFeed(channel: FeedChannel, items: readonly DatedItem[]): strin
       title: channel.title,
       description: channel.description,
       home_page_url: channel.siteUrl,
-      feed_url: absoluteUrl(channel.siteUrl, channel.feedUrl),
+      feed_url: selfUrl(channel, 'json'),
       language: channel.language,
       icon: channel.icon === undefined ? undefined : linkTo(channel, channel.icon),
       authors: channel.author === undefined ? undefined : [channel.author],

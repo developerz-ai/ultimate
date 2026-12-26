@@ -379,6 +379,7 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
             path: ctx.url.pathname,
             buildId: config.buildId,
             ...(notices.length === 0 ? {} : { notices }),
+            ...(hooks.devHead === undefined ? {} : { head: hooks.devHead() }),
           });
         }
         return errorPageResponse(

@@ -76,7 +76,7 @@ Follow in order. Each page states what it was executed against in its own first 
 | [Queries and live queries](Queries-And-Live-Queries) | reads, `live: true`, per-row policy, bounded SQL |
 | [Jobs and workflows](Jobs-And-Workflows) | transactional outbox, durable steps, idempotency, keyed concurrency, `onSettled`, operating a queue, `webhook()`, drivers |
 | [Scheduled tasks](Scheduled-Tasks) | cron with an explicit tz, leader election, next-run introspection |
-| [Routes and render modes](Routes-And-Render-Modes) | five render modes, hydration timing, budgets, enforced SEO |
+| [Routes and render modes](Routes-And-Render-Modes) | four render modes, hydration timing, budgets, enforced SEO |
 
 ## Capabilities
 

@@ -61,7 +61,7 @@ Owned request lifecycle over `Bun.serve`. Tier 2.
   REPLACE it with `meta.authenticate` (never run beside it): `bearerMount` sets it so a session
   cookie authenticates nothing on `/v1/*`.
 - **`bearerMount` re-serves existing `Route`s, never re-projects them** (`bearer-mount.ts`): the cut, the allowance, the successor `Link`. ‡
-- **A dev-only disclosure (overlay, Server-Timing, /_x, dev MCP token) goes to `callerLocality`'s local caller only**; `hooks.devNotices` only in the overlay branch.
+- **A dev-only disclosure (overlay, Server-Timing, /_x, dev MCP token) goes to `callerLocality`'s local caller only**; `hooks.devNotices`/`devHead` only in the overlay branch.
 - **A dev 4xx asks `hooks.errorPage` first; a 5xx is always the overlay** (#492): the app's file
   when it has one, else the overlay. Production asks for every status (`stages-error-page.test.ts`).
 
@@ -214,7 +214,7 @@ Full rules and their reasons: [`docs/history/http-rate-limit.md`](../../docs/his
 | `error-map.ts` | the code → status table, closed: COMPOSES the slices and holds no row of its own |
 | `error-map-http.ts`, `error-map-tier-<0-4>.ts` | the rows, one slice per owning tier. `bun run new-error-code` appends to its `--package`'s slice; a code in two is refused by `error-map.test.ts` |
 | `error-facts.ts` | every RENDERING of a throwable: `factsOf()`, the problem document (issue list, opacity rule, `callerCode`), the three terminal lines |
-| `hooks.ts` | the seams: `authenticate`, `authorize`, `devNotices`, `errorPage`, `explainMiss` (a `not-found` match only, sync; its error replaces `X_ROUTE_NOT_FOUND`) + `configureAuthenticator(fn, { credentialTtlMs })` |
+| `hooks.ts` | the seams: `authenticate`, `authorize`, `devNotices`, `devHead`, `errorPage`, `explainMiss` (`not-found` only, sync; replaces `X_ROUTE_NOT_FOUND`) + `configureAuthenticator(fn, { credentialTtlMs })` |
 | `type-pins.ts` | compile-time claims about `AuthzDecision`'s shape — source, because `tsc` never reads a `.test.ts` |
 | `overlay.ts` | the dev error page: the same code/cause/fix as the terminal, plus any notices |
 | `overlay-style.ts` | the overlay's one stylesheet, split out so `security-headers.ts` hashes it |

@@ -454,7 +454,10 @@
  * raised 1722 → 1723, measured 1723 (2026-12-25, #1919): the one on `MIGRATE_CEILING`.
  * raised 1723 → 1725, measured 1725 (2026-12-25, #1938): the two on `MIGRATE_CEILING`.
  * raised 1725 → 1726, measured 1726 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
- * Raised 1726 to 1727, measured 1727 (2026-12-26): `realtime/src/channel-position.ts`, the shared
+ * raised 1726 → 1727, measured 1727 (2026-12-26, sweep round 4): `storage/src/driver-local-object.ts`, a file
+ * the OS refuses is no missing one.
+ * raised 1727 → 1733, measured 1733 (2026-12-26, sweep round 4): the six on `MIGRATE_CEILING`.
+ * Raised 1733 to 1734 (2026-12-26, combined merge): `realtime/src/channel-position.ts`, the shared
  * invalidation token that closes the page-read/join gap without retaining application events.
  */
-export const SERVING_ROLE_CEILING = 1727;
+export const SERVING_ROLE_CEILING = 1734;

@@ -1,14 +1,15 @@
 // One responsibility: the BROWSER half of the e2e driver — every target auto-attached at browser
 // level, so a second tab, a SharedWorker, a dedicated worker and a service worker are all watched
-// from their first byte; the offline switch, the init scripts, and the log of every WebSocket and
-// request the browser made. A tab is `cdp-e2e-page.ts`'s; this file decides what every tab shares.
+// from their first byte; the offline switch and the init scripts. A tab is `cdp-e2e-page.ts`'s and
+// the log of what the browser sent `cdp-e2e-network-log.ts`'s; this file decides what tabs share.
 
 import type { CdpConnection } from '@ultimat3/scraping/cdp';
 import { CdpCallFailedError, CdpTimeoutError } from '@ultimat3/scraping/cdp';
+import { networkLog } from './cdp-e2e-network-log';
 import type { E2eTab } from './cdp-e2e-page';
 import { cdpE2eTab } from './cdp-e2e-page';
 import { pushDelivery } from './cdp-e2e-push';
-import { isNetworkProbe, networkAgrees } from './cdp-network-probe';
+import { networkAgrees } from './cdp-network-probe';
 import { offlineScripts } from './cdp-offline-script';
 import { registerSessionPort } from './cdp-ports';
 import type { AuditedTab } from './e2e-a11y-tabs';
@@ -22,9 +23,19 @@ export interface E2eSession {
   /** Cut or restore the network for every page AND every worker, including ones attached later. */
   offline(enabled: boolean): Promise<void>;
   setCookie(url: string, name: string, value: string): Promise<void>;
-  /** Every WebSocket url the browser opened, in any realm — page, dedicated, shared or service worker. */
+  /**
+   * Every WebSocket url the browser opened, in any realm — page, dedicated, shared or service
+   * worker — each once, however many sessions reported it.
+   */
   sockets(): readonly string[];
-  /** Every request the browser sent, `METHOD url`, in order. */
+  /**
+   * Every request those realms sent, `METHOD url`, each once; every hop of a redirect is one. In
+   * the order first reported: one realm's own is the order it sent them, between two it is no
+   * proof. A page's request that its service worker answers is a line whether or not it went
+   * further, and a `fetch` the worker makes for it is the worker's own line. Not in it: a service
+   * worker's own script, what a worker started by a worker sends, and what a dedicated worker or a
+   * cross-site frame sent before it was watched.
+   */
   requests(): readonly string[];
 }
 
@@ -99,8 +110,8 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
   // targetId → the `newTab()` waiting for that tab to be published.
   const published = new Map<string, (session: string) => void>();
   const scripts: string[] = [];
-  const sockets: string[] = [];
-  const requests: string[] = [];
+  // Before the attach below is asked for, so it hears of every session from its first event.
+  const log = networkLog(connection);
   let cut = false;
   // Whether the last switch put the network fully back: `offline(false)` on a clean network is the
   // per-test reset, and costs nothing then. A restore that was refused leaves it dirty, to retry.
@@ -122,15 +133,6 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
       session,
     );
 
-  connection.on('Network.webSocketCreated', (params) => {
-    sockets.push(field(params, 'url') ?? '');
-  });
-  connection.on('Network.requestWillBeSent', (params) => {
-    const request = params['request'];
-    // The switch's own proof, not the app's traffic: a test that counts requests never sees it.
-    if (isNetworkProbe(field(request, 'url') ?? '')) return;
-    requests.push(`${field(request, 'method') ?? '?'} ${field(request, 'url') ?? ''}`);
-  });
   // A closed tab is forgotten when the browser says so: every later call would probe it for nothing.
   connection.on('Target.detachedFromTarget', (params) => {
     const session = field(params, 'sessionId');
@@ -419,8 +421,8 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
     async setCookie(url: string, name: string, value: string): Promise<void> {
       await setCookieIn(await context, url, name, value);
     },
-    sockets: () => [...sockets],
-    requests: () => [...requests],
+    sockets: log.sockets,
+    requests: log.requests,
   };
   // What `newBrowserContext(session)` drives: a tab opened into another profile, attached as these;
   // and what `deliverPush(session, { origin, data })` does, watching registrations from its first call.

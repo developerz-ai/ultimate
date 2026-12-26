@@ -31,9 +31,10 @@ export function clearSolidRuntime(): void {
 }
 
 /**
- * The registered runtime or `null` — read only by `solid()`, which owns the rule about what a
- * missing one MEANS. A component never reaches this: two answers to "which runtime does this
- * render get" is the split this file is careful not to become.
+ * The registered runtime or `null` — for `solid()`, which owns the rule about what a missing one
+ * MEANS: two answers to "which runtime does this render get" is the split this file is careful not
+ * to become. The plain fields (`components/field-state.ts`, `Radio`) ask here too, because for them
+ * a missing one means nothing: an island of one `Input` has always worked without a runtime.
  */
 export function registeredSolidRuntime(): SolidRuntime | null {
   return runtime;

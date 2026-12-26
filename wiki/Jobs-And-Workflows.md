@@ -119,6 +119,47 @@ External brokers are not exempted: the outbox table stays the transactional reco
 | Non-idempotent external call inside a step | wrap with the provider's idempotency header, keyed off `${jobId}:${stepName}` — or, with no key to send, `{ once: true }` |
 | `unwinding` and `compensate:*` are the framework's | `X_JOB_DECLARATION_INVALID` on `run`, `sleep` and `waitForEvent`, for every job |
 
+### Steps side by side
+
+```ts
+import { job, t } from '@ultimat3/jobs';
+
+type Order = { readonly orgId: string; readonly orderId: string };
+/** Sends the key to the provider, so a charge whose record was lost is not made again. */
+declare function charge(order: Order, idempotencyKey: string): Promise<{ id: string }>;
+
+export const chargeAndCool = job({
+  input: t.object({ orgId: t.uuid, orderId: t.uuid }),
+  tenant: ({ orgId }) => orgId,
+  idempotencyKey: ({ orderId }) => `charge-and-cool:${orderId}`,
+  retry: { attempts: 3 },
+  timeout: '15m',
+  run: async ({ input, step, jobId }) => {
+    await Promise.all([
+      step.run('charge', () => charge(input, `${jobId}:charge`)),
+      step.sleep('cooling-off', '1h'),
+    ]);
+  },
+});
+```
+
+A sleep or a wait ends the run for now. The job goes back once the steps running beside it are recorded, or their time is over (`As of 2026-12-25`; before, the charge above ran twice, and with `once` the job was dead-lettered). Put a step that may fail on a line of its own, **before** the sleep: beside one, its failure comes when the body is over. It is not counted, `x jobs show <id> --json` prints it, and the step runs again when the run wakes, which is 30 days later under `step.sleep('30d')`. When one step fails beside another, the attempt waits for that other one, then goes back.
+
+| Question | Answer |
+|---|---|
+| How long the job waits for them, after a sleep or a wait | what is left of the job's `timeout`. With none declared, one lease: 30 s. The lease is renewed meanwhile, so no other worker takes the run |
+| How long, after a failure | one lease, or what is left of `timeout` if that is less. Its retry and its dead letter wait for this |
+| A step that takes longer | its signal aborts and the job goes back. Beside a sleep or a wait the step runs again at once, uncounted. Cut again beside the same one, it waits until the run wakes: under `step.sleep('30d')` that is in 30 days. After a failure the job goes back with that failure, counted, and the step runs again at the retry. A `once` step does not run again: it stops there when the run wakes, with `X_STEP_OUTCOME_UNKNOWN`. `jobs.step.abandoned` (`warn`) names it: declare a `timeout` past the slowest **branch**, since steps one after another share it |
+| A branch with more steps | goes on to its next one beside a sleep. Once the body has failed no step starts (`X_ABORTED`) |
+| A call of your own before a step, such as a `fetch` that is in no step | put that call in a `step.run` too. The job knows only of steps: beside a sleep or a wait it goes back at once, and the step behind the call is refused (`X_ABORTED`), on every attempt until the sleep or the wait is over. If that step asks the question a `step.waitForEvent` beside it waits for, the question is never sent and the wait times out. `jobs.step.not-started` (`warn`, once per job and step, for the first 100 names of a job in one process) names the step (`As of 2026-12-26`) |
+| Several sleeps or waits | the run wakes at the earliest |
+| A [`limiter`](#concurrency-rate-limits-queues-retry) or a [`withLock`](#a-lock--withlock) around them | when one of them fails or sleeps, held until the others have ended, or until the attempt has, or the step around the call. A branch that goes on after that comes to no further step, sleep or wait under it (`X_ABORTED`): inside the call write `const branches = [a(), b()]; await Promise.allSettled(branches); return await Promise.all(branches)`, so that it ends with its last branch. A bare `allSettled` swallows a sleep, and the job completes without it. The same holds for a call still running when its slot went back with the `timeout` or `stepTimeout` around it, or when its lock's lease was lost. Given back as soon as the function answers: a `Promise.race` gives it back with the step of its loser still running, and that branch starts no further one either. The steps after the call are not affected |
+| A `Promise.race` over them | answers on every replay what it answered first, except: against work that is no step (a timer, a `fetch`: put it in a step); where the body catches a step's failure, since that step runs again; and for a stored event whose `schema` refuses it on the replay, or takes longer than one lease (30 s) to answer, since the next answer on the record wins then. Keep the `schema` of a wait that races free of calls that can stall or change their mind. A run that was started on 33.3.0 can still answer differently after the upgrade, as it could before |
+| `x jobs cancel` | ends the wait at the next heartbeat (every 10 s by default), or sooner if the store refuses a step's record, and aborts the step's signal |
+| A step whose record the store does not answer | the steps that complete after it are answered after it, so they wait for it, and so does a failure beside it. One the store refuses is written again after 100 ms, one it does not answer after a lease (30 s), three times at most, and the later ones never go first, on a deploy neither. If nobody can say then whether it is stored, the attempt fails with `X_DRIVER_UNAVAILABLE` or the store's own error, and the next one goes by what is on the record. A body that awaits that step itself waits on. Only the job's `timeout` or a lost lease ends that: declare a `timeout` |
+| A deploy | the wait goes on inside the worker's [drain budget](Deployment#graceful-drain-on-sigterm). A step that ends in it is recorded; one still running at its end runs again on the next worker at once, whatever sleep it was beside. The attempt is not counted, unless the body had failed: that failure is what goes back |
+| A compensated run that failed for good | waits 5 s, then undoes what completed: see below |
+
 ## Compensation
 
 Charge, reserve, ship: the third fails for good, the first two are undone. `try { … } catch { refund }` is wrong — it refunds on attempt 1 of a retryable failure, before the retry that ships.
@@ -151,6 +192,7 @@ export const checkout = job({
 |---|---|
 | when | once the run will not finish: attempts spent, a terminal code, `timeout`, `stepTimeout`, a cancel. Never a retry, a drain or a suspension: those go on |
 | a cancel | a run with something to undo answers `ready` (`running` once the undo has begun) and ends `cancelled` when the last undo has run. An edit that was waiting on it is stopped with it. An enqueue of its key sent **after** the cancel is a new run: answered `deduped: false` with its own ids, and started when the undo has ended — until then `x jobs show` finds no row under that id. The same cancel sent again changes nothing |
+| a cancel, or a lost lease, while a step is on the wire | that step is **not** undone: the store refuses its record, so no undo is known to be owed. Give the call an idempotency key and settle it with the vendor |
 | order | last-in first-out, each as step `compensate:<name>`: a replay skips what ran |
 | durable | step `unwinding` is written before the first compensator; seen on any later attempt, the body replays only to re-register its compensators and the run unwinds. `x jobs retry` continues the unwind, never the forward path |
 | crash on the final attempt | the row carries 2 attempts past `retry.attempts` (`UNWIND_MARGIN`, shown in `x jobs show` as `maxAttempts`), and the claim re-offers it. The body replays and starts no step. Short of one, the run is undone. Back at its end with every step done, the run had finished and only its ack was lost: it is `completed`, `onSettled` is told so, and nothing is undone (`As of 2026-12`; before, it was undone and dead-lettered). A step or a wait that failed and was caught is done, if the body catches whatever it throws: the replay throws a refusal of its own there and not the step's error, so a body that looks at the code and rethrows the rest is undone. A step still unfinished when the body returns, because nothing awaited it, is not asked for; await every step all the same: one left beside work the body does outside a step is, and the run is undone. Two more lapses bury it `dead`; `x jobs retry` then goes on from its steps |
@@ -178,11 +220,12 @@ run: async ({ input, ctx, step }) => {
 
 **A finished attempt is not a cancelled one** (`As of 2026-11-07`). A body that completed, and whose `ack` landed, leaves `ctx.signal` un-aborted: no other attempt owns the run, so a timer it armed — a log sink's flush, an `end()` timeout, a deferred `enqueue` — still writes. A step it never awaited is refused (`X_ABORTED`, "had already ended"). A failed or suspended attempt, or a completed one whose `ack` did not land, aborts with `X_ABORTED` as before. Work meant to outlive the attempt whatever its end has ONE way: `runToCompletion(() => work)` from `@ultimat3/core`.
 
-**SIGTERM fires it too** (`As of 2026-09-07`). The moment the process starts draining, the worker aborts `ctx.signal` on every job it holds with `X_DRAINING` — naming the worker and the signal — and then gives the body the drain's budget to unwind in. A body that stops is **interrupted**, not failed: the job goes straight back to the ready bucket with the attempt uncounted, so `attempts: 1` survives a rollout and the worker replacing this one claims it at once. The verdict is read off the signal, not off whatever the body threw, so an app's own error for a child the shutdown killed is an interruption too. A body that ignores the signal is waited on to the deadline and abandoned there, as before; a manual `worker.stop()` aborts nothing and waits for its work — until a SIGTERM lands on it, at which point the teardown already waiting adopts the shutdown's deadline and every held job hears the abort.
+**SIGTERM fires it too, late** (`As of 2026-10-05`). A draining worker stops claiming and cancels nothing: the jobs it holds have its drain budget to finish in. Near the end of that budget, 2 s before it as a rule and never more than half of a short one, `ctx.signal` aborts with `X_DRAINING` — naming the worker and the signal — on what is still running. A step that completes after that is still recorded. A body that stops is **interrupted**, not failed: the job goes straight back to the ready bucket with the attempt uncounted, so `attempts: 1` survives a rollout and the worker replacing this one claims it at once. Two ends stay what they are: a body that comes to a `step.sleep` or a `step.waitForEvent` parks until its wake, and one that had already failed goes back with that failure, counted, or dead-lettered if it was the last attempt. The verdict is read off the signal, not off whatever the body threw, so an app's own error for a child the shutdown killed is an interruption too. A body that ignores the signal has its row handed back a second later all the same. A manual `worker.stop()` aborts nothing and waits for its work — until a SIGTERM lands on it, whose deadline it then takes.
 
 | Past the cancel | What happens |
 |---|---|
 | `step.run` / `step.sleep` / `step.waitForEvent` | refuse to write, raise `X_ABORTED`. A late `completed` would hand the next attempt a step it never ran; a late `failed` would erase one it did |
+| a step not started yet | does not start (`X_ABORTED`), `As of 2026-12-25`: nothing it did could be recorded, so the next attempt would do it again. After `x jobs cancel` that is from the next heartbeat on (every 10 s by default), or from the first record the queue refuses. Past `X_DRAINING` a `step.sleep` or `step.waitForEvent` still parks the run |
 | a body that ignores the signal and finishes anyway | cannot be killed — nothing in JS can — so it is named: `jobs.timeout.abandoned` at `warn`, with the job and how it ended |
 | a body that stops because it was cancelled | the intended end. Nothing is logged |
 
@@ -797,7 +840,20 @@ export const refreshPostTotals = refreshView({
 
 ## Partition maintenance — `partitions()`
 
-`partitions({ name?, cron?, tz?, clock? })` keeps every `entity({ partitionBy })` table ready: one durable step per partitioned entity runs `@ultimat3/db`'s `maintainPartitions` — creation under a 5 s `lock_timeout` (`PARTITION_LOCK_TIMEOUT_MS`; a `55P03` is `X_DB_LOCK_TIMEOUT`, retryable, so a long report query delays the run rather than queueing every write behind ACCESS EXCLUSIVE on the parent), then each expired partition retired by `detach … concurrently` (outside any transaction, as Postgres requires) and dropped. It creates `ahead` partitions past the current one and retires those `retain` expired. A job plus a `.schedule` `task()` (`<name>.schedule`, default `'17 3 * * *'` UTC, daily), as `consumer()` carries `.supervisor`. `now` is the job's clock, so a test moves it; a second run at one instant changes nothing. Report: `{ tables: [{ table, created, dropped }] }`. Moving older rows in: enqueue it once with `{ from: '<the oldest row’s ISO instant>' }` — that run creates every partition back to it and retires nothing, and its idempotency key is its own, so it never folds into the schedule's — then run the `backfill()`. `As of 2026-11-09`.
+`partitions({ name?, cron?, tz?, clock? })` keeps every `entity({ partitionBy })` table ready: one durable step per partitioned entity runs `@ultimat3/db`'s `maintainPartitions` — creation under a 5 s `lock_timeout` (`PARTITION_LOCK_TIMEOUT_MS`; a `55P03` is `X_DB_LOCK_TIMEOUT`, retryable, so a long report query delays the run rather than queueing every write behind ACCESS EXCLUSIVE on the parent), committed before anything is retired; then each expired partition retired by `detach … concurrently` (outside any transaction, as Postgres requires) and dropped. It creates `ahead` partitions past the current one and retires those `retain` expired. A job plus a `.schedule` `task()` (`<name>.schedule`, default `'17 3 * * *'` UTC, daily), as `consumer()` carries `.supervisor`. For the role that owns the table `now` is the job's clock, so a test moves it; a second run at one instant changes nothing. Report: `{ tables: [{ table, created, dropped }] }`. Moving older rows in, as that same owner: enqueue it once with `{ from: '<the oldest row’s ISO instant>' }` — that run creates every partition back to it and retires nothing, and its idempotency key is its own, so it never folds into the schedule's — then run the `backfill()`. `As of 2026-12-25`.
+
+Under [`database.rowSecurity`](Policies-And-Authz) the worker's role owns nothing. The schedule works all the same; the clock is the server's, and `{ from }` is the migrator's call, `As of 2026-12-25`:
+
+| Question | Answer |
+|---|---|
+| How | the migration's function `ultimate_partitions` runs with its owner's rights. The role may ask it for the next partition and for the retirement of an expired one, of a table that declares `partitionBy`. It still cannot create or drop a table |
+| Which role may ask | one with `insert` on the table, for that table. The migration gives `execute` to each role that has it by then, and to `x_app`; granted later, the run's error prints the `grant` to run as the migrator |
+| An app from an older release | `x db gen "partitions"`, commit, `x db migrate`: one migration that writes the function again. Until then the run fails with that command |
+| A changed `ahead` or `retain` | in force once `x db gen` and `x db migrate` have run: this role's word on either is not taken |
+| Which clock decides | the server's, for what is created and what expires, so running the job again makes nothing. A test's moved clock moves neither. Run as the table's owner, the job's clock decides both |
+| `{ from }`, before a backfill | the migrator's: the role could fill the database with empty partitions otherwise. The run fails, and its error is the `psql` line to run as the migrator. Then run the `backfill()` |
+| Locks | `detach … concurrently` cannot run in a function, so a partition is detached under ACCESS EXCLUSIVE on the table: one per transaction, each wait bounded by the same 5 s |
+| A partition named in your own SQL | shows no row and takes none: the policy is the table's, so name the table. Partitions an older release made are closed by the job's first run after that migration |
 
 ```ts
 import { partitions } from '@ultimat3/jobs';

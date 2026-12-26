@@ -9,7 +9,8 @@ import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import { invalidValueError } from '../errors';
 import type { Accessor } from '../theme/solid-adapter';
 import { DataTable } from './DataTable';
-import { type KeyedRowsRuntime, keyedRows } from './data-table-rows';
+import { keyedRows } from './data-table-rows';
+import type { KeyedRowsRuntime } from './kept-rows';
 
 interface Row {
   readonly id: string;

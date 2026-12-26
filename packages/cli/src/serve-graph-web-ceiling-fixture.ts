@@ -381,7 +381,9 @@
  * raised 1930 → 1931, measured 1931 (2026-12-25, #1919): the one on `MIGRATE_CEILING`.
  * raised 1931 → 1933, measured 1933 (2026-12-25, #1938): the two on `MIGRATE_CEILING`.
  * raised 1933 → 1934, measured 1934 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
- * Raised 1934 to 1935, measured 1935 (2026-12-26): `realtime/src/channel-position.ts`, the same
+ * raised 1934 → 1935, measured 1935 (2026-12-26, sweep round 4): the one on `SERVING_ROLE_CEILING`.
+ * raised 1935 → 1941, measured 1941 (2026-12-26, sweep round 4): the six on `MIGRATE_CEILING`.
+ * Raised 1941 to 1942 (2026-12-26, combined merge): `realtime/src/channel-position.ts`, the same
  * shared invalidation position module named on `SERVING_ROLE_CEILING`. No web-only module added.
  */
-export const WEB_ROLE_CEILING = 1935;
+export const WEB_ROLE_CEILING = 1942;

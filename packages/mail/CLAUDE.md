@@ -31,7 +31,7 @@
 | `events.ts` | the `@ultimat3/mail/events` subpath: the receivers, kept off the barrel |
 | `inbound.ts` · `inbound-mail.ts` | `@ultimat3/mail/inbound` · `inboundMail()`, a factory over jobs' `webhookReceiver()` |
 | `inbound-ses.ts` · `inbound-resend.ts` | the two providers: door (verify, then envelope → row) + the raw MIME for the job |
-| `inbound-message.ts` · `inbound-attachments.ts` · `inbound-types.ts` | row → `InboundMessage`; attachments via storage's `validateUpload` + `put`; the shapes |
+| `inbound-message.ts` · `inbound-date.ts` · `inbound-attachments.ts` · `inbound-types.ts` | row → `InboundMessage`; a zoneless `Date:` is UTC; attachments via storage's `validateUpload` + `put`; the shapes |
 | `mime-parse*.ts` | the bounded inbound MIME parser (tree, decodes, headers, addresses, `X_MAIL_INBOUND_*`) |
 | `smtp-client.ts` | the conversation: greeting → EHLO → STARTTLS → AUTH → envelope → DATA |
 | `smtp-protocol.ts` | pure protocol: reply framing, capabilities, AUTH payloads, dot-stuffing |

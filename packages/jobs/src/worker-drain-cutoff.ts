@@ -50,10 +50,18 @@ export interface DrainCutoff {
  * Arm `cancel` and `handBack` on `budget`, re-armed each time it tightens (the earliest deadline
  * wins — `drain-wait.ts`). Each fires at most once. The timers are `unref`ed: a drained process is
  * never kept alive by its own cut-off.
+ *
+ * Not past `cancel`: what that told the runs about `handBack` holds, their verdicts are timed by it.
+ * Nothing in the framework binds one then, core drains a process once and under one deadline; the
+ * teardown's own wait ends at whichever is bound, and hands back what is held.
  */
 export function armDrainCutoff(
   budget: DrainBudget,
-  steps: { readonly cancel: () => void; readonly handBack: () => Promise<void> },
+  steps: {
+    /** Told how long the runs have left before `handBack`. */
+    readonly cancel: (handBackInMs: number) => void;
+    readonly handBack: () => Promise<void>;
+  },
   /** How far before the deadline the drain's in-flight wait ends: `deadlineAt − inflightUntil`. */
   reserveMs = 0,
 ): DrainCutoff {
@@ -70,14 +78,13 @@ export function armDrainCutoff(
     timers.push(timer);
   };
   const unwatch = budget.watch((deadlineAt) => {
+    if (cancelled) return;
     clear();
     const times = cutoffTimes(deadlineAt, systemClock.monotonic(), deadlineAt - reserveMs);
-    if (!cancelled) {
-      at(times.cancelAt, () => {
-        cancelled = true;
-        steps.cancel();
-      });
-    }
+    at(times.cancelAt, () => {
+      cancelled = true;
+      steps.cancel(Math.max(0, times.handBackAt - systemClock.monotonic()));
+    });
     if (!handedBack) {
       at(times.handBackAt, () => {
         handedBack = true;
@@ -119,10 +126,10 @@ export function armWorkerCutoff(input: {
   return armDrainCutoff(
     input.budget,
     {
-      cancel: () => {
+      cancel: (handBackInMs) => {
         if (held.size > 0)
           logger.warn('jobs.worker.drain-cancelling', { workerId, held: held.size });
-        input.drain.abort(new JobDrainedError({ workerId, signal: shutdown.signal }));
+        input.drain.abort(new JobDrainedError({ workerId, signal: shutdown.signal, handBackInMs }));
       },
       handBack: async () => {
         const handed = await held.handBackAll();

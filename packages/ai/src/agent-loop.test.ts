@@ -15,9 +15,10 @@ import { echoProvider } from './echo-provider';
 import { providerGateway } from './gateway';
 import { FIXTURE_MODEL, useFixtureModels } from './model-fixture';
 import { definePrompt, type Prompt } from './prompt';
-import type { GenerateRequest, GenerateResult, Provider, TokenUsage } from './provider';
+import type { GenerateRequest, GenerateResult, Provider, StopReason, TokenUsage } from './provider';
 import { costOf } from './provider';
 import { configureAi, installAiGateway, resetAiRuntime } from './runtime';
+import { scriptedProvider } from './scripted-provider';
 import type { ProjectableAction } from './tools';
 import { HIDDEN_TOOL_CAUSE } from './tools';
 
@@ -173,6 +174,34 @@ describe('cancellation reaches the loop', () => {
     const ctx = ctxOf({ actor: userActor({ id: 'user-7' }), signal: controller.signal });
     await support({ orderId: 'o-1' }, { ctx });
     expect(seen[0]?.signal).toBe(controller.signal);
+  });
+});
+
+describe('a turn cut short runs none of the calls it finished', () => {
+  test.each<[StopReason, string]>([
+    ['max_tokens', 'X_LLM_TRUNCATED'],
+    ['model_context_window_exceeded', 'X_LLM_TRUNCATED'],
+    ['refusal', 'X_LLM_REFUSED'],
+  ])('%s is %s, and no tool ran', async (stop, code) => {
+    const effects: string[] = [];
+    resetAiRuntime();
+    installAiGateway(
+      providerGateway({
+        defaultModel: FIXTURE_MODEL,
+        providers: [scriptedProvider({ turns: [{ call: 'sideEffect', stop }] })],
+      }),
+    );
+    const cut = agent({
+      input: Input,
+      output: Output,
+      prompt: promptFor(),
+      vars: ({ input }) => ({ orderId: input.orderId }),
+      tools: [tool('sideEffect', () => Promise.resolve(effects.push('ran')))],
+      policy: allow(),
+    }).named(`cutShort-${stop}`);
+    const ctx = ctxOf({ actor: userActor({ id: 'user-7' }) });
+    await expect(cut({ orderId: 'o-1' }, { ctx })).rejects.toMatchObject({ code });
+    expect(effects).toEqual([]);
   });
 });
 

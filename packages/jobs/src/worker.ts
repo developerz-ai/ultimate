@@ -370,7 +370,7 @@ export function jobWorker(options: WorkerOptions): Worker {
           workerId,
           reason,
           inFlight: inFlight.size,
-          fix: 'configureLifecycle({ deadlineMs: 600_000 })   // raise the drain budget past the slowest job — and set terminationGracePeriodSeconds to at least as many seconds',
+          fix: "drain: { workerDeadlineMs: 600_000 }   // in app.config.ts: a budget past the slowest job, here 10 minutes — and give the platform's kill timer at least as many seconds",
         });
       }
       if (inFlight.size > 0 && budget.deadlineAt !== undefined) await inFlight.handBackAll();

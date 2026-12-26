@@ -131,7 +131,9 @@ looks at the key, and `put()` or `copy()` resolves when it holds what was sent, 
 with `meta.sentSize` and `meta.sentEtag`: another object there may be a newer one. `put()` options are held to their types first
 (`assertPutOptions`: string `contentType`/`cacheControl`, a plain object of strings for
 `metadata`, `X_INVARIANT` otherwise) on all three drivers. A refused READ is `X_STORAGE_READ_FAILED` the same
-way. `contentType: ''` (a browser's `File` of no known type) is
+way, and on the local disk too, by every read: a directory this process may not enter is a refusal, never
+`exists()` false or `X_STORAGE_NOT_FOUND`. A sidecar it may not read is one as well, so a lock nobody can
+read still refuses the `delete()`. `contentType: ''` (a browser's `File` of no known type) is
 `application/octet-stream` on every disk. On s3 a plain `put()` of text or JSON is stored, and reads back, with
 the `;charset=utf-8` Bun adds: a browser that opens it from the bucket reads its letters by it. No driver method leaves with a bare throw for a wrong-typed argument either: a key that is not
 a string is `X_STORAGE_PATH_UNSAFE`, a body that is not bytes, a `Blob` or a stream and a
@@ -242,7 +244,7 @@ in a bucket unmeasured, so a later `get()` of it was heap growth the uploader pi
 its copy. Inclusive and clamped like `get`'s range, with no ceiling because nothing is buffered;
 past the end is `X_STORAGE_RANGE_UNSATISFIABLE`. `stream(key, { etag })` and
 `streamRange(key, range, { etag })` serve that revision only — another is `X_STORAGE_OBJECT_CHANGED`
-(409): s3 sends `If-Match`, local checks the etag at the call and again at the first read, memory compares. `/_storage`
+(409): s3 sends `If-Match`, local checks the file it opened against the etag at the call and again at the first read, memory compares. `/_storage`
 pins every read to the etag its headers came from. `putStream` takes `contentType`, `cacheControl`,
 `metadata`, `serverSideEncryption` (s3 sends it on the PUT or the multipart Create; local and memory
 refuse it, `X_INVARIANT`) and a REQUIRED `maxBytes` (`PutStreamOptions`). Past it the source is cancelled, nothing

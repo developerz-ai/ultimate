@@ -271,6 +271,24 @@ that will not come up is `X_E2E_APP_FAILED`.
 
 Each type is a first-class runner with its own fixture shape — not a naming convention on top of one runner. Every command supports `--json`.
 
+### One e2e file by name
+
+```bash
+bunx x test e2e --filter apps/web/e2e/checkout.e2e.test.ts
+```
+
+`x test` starts the app and the browser; `bun test ./apps/web/e2e/checkout.e2e.test.ts` starts neither, so every `e2eTest` in the file is skipped, each skip's name carrying the command above. `As of 2026-12` a run like that is red, where it exited 0 having tested nothing:
+
+| The run | A file whose tests were all skipped for want of a browser |
+|---|---|
+| `bun test <the file>`, one or several, `--parallel` too | exit 1, `X_TEST_FIXTURE_UNAVAILABLE` naming the file and the command |
+| `bun test`, `bun test <a directory>`, a part of a name | a skip: the run found the file, nobody asked for it |
+| `x test`, `x verify` | a skip, and the step says so ([exit codes](CLI-Reference-Gate)); red as `X_VERIFY_E2E_BROWSER_MISSING` or `X_VERIFY_SUITE_VANISHED` where `x.verify.json` requires `e2e` |
+| the file named, and another test in it ran | a skip in the counts |
+| Windows, where a process's command line cannot be read, and macOS, where its spaces are lost, for a file named after `-t` or beside a word that is no option, no value of one and no path that is there | a skip, its name carrying the command |
+
+A script of yours that names e2e files and reads the counts itself sets `ULTIMATE_TEST_COUNTED=1`, as `x test` and `x verify` do. The verdict comes with `@ultimat3/testing/preload`.
+
 ### Evals
 
 An eval declares its cases beside the prompt (`<name>.evals.ts`) and gates on the **drop** from a

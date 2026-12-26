@@ -66,3 +66,15 @@ export function moreColumn<C extends { readonly priority?: unknown }>(
   const widest = Math.max(...hidden.map((column) => columnPriority(column.priority)));
   return { columns: hidden, until: widest === 3 ? 'lg' : 'md' };
 }
+
+/** No cursor either way and no way back is a single page: no pager at all. */
+export const hasPager = (at: {
+  readonly nextCursor?: string | null | undefined;
+  readonly prevCursor?: string | null | undefined;
+  readonly firstHref?: string | undefined;
+  readonly onFirst?: (() => void) | undefined;
+}): boolean =>
+  at.nextCursor != null ||
+  at.prevCursor != null ||
+  at.firstHref !== undefined ||
+  at.onFirst !== undefined;
