@@ -7,7 +7,7 @@
 // @ultimat3/policy into it, a host app can supply its own, and tests can supply a stub —
 // but there is still exactly one decision per request.
 
-import type { ActorKind, ActorOrigin } from '@ultimat3/core';
+import type { ActorFactMap, ActorKind, ActorOrigin } from '@ultimat3/core';
 import { ADMIN_PERMISSION_SPEC, type AdminPermission } from './permissions';
 
 export interface AdminActor {
@@ -38,6 +38,12 @@ export interface AdminActor {
    * admin read roles only, so a route the pipeline opened answered a 403 screen.
    */
   readonly permissions?: readonly string[];
+  /**
+   * The app's own facts (`ActorFacts`), as its routes resolved them: a rule that reads one decides
+   * here as it does there. They live for the request. An audit entry and a queued chunk hold no
+   * value of one, and a rule that reads one from the queue is refused (`batch-facts.ts`).
+   */
+  readonly facts?: ActorFactMap | undefined;
   /** BCP-47. Drives every `t()` call and every `Intl` format in the admin. */
   readonly locale?: string;
   /** IANA zone. The admin refuses to render a timestamp without one. */

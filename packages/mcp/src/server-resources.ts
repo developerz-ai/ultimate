@@ -146,12 +146,13 @@ function failed(
   if (thrown !== undefined) {
     const framework = forAudience(thrown, on.audience);
     on.audit.resourceRead({ uri, outcome: 'failed', caller, code: framework.code }, { error });
-    return errorResponse(id, INTERNAL_ERROR, message, {
+    const told = errorResponse(id, INTERNAL_ERROR, message, {
       code: framework.code,
       cause: framework.cause,
       fix: spellFix(fixFor(framework, on.audience)),
       ...(framework.docs === undefined ? {} : { docs: framework.docs }),
     });
+    return told;
   }
   // No internals: a provider's own message names a path, a query or a host the caller has no
   // business seeing, exactly as a failing tool's does. The audit line keeps it.

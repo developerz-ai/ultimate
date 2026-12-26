@@ -43,7 +43,7 @@ import. The CLI wires it.
 | `url-elicitation.ts` | `withUrlElicitation`, `input_required` |
 | `query-limits.ts` | layer 4 of `db.query` — the row, byte and timeout ceilings, and what truncation reports |
 | `meta-surface.ts` · `meta-catalog-render.ts` | `surface: 'meta'` catalog, `groups:` boot checks (dispatch: `server.ts`) · its text, `catalogDetail` |
-| `meta-split*.ts` · `meta-host.ts` | `'meta-split'`: dispatchers, effect boot check · `split:` (fields, `stricter`) · dispatch (wrong tool, stricter door, preview) · the server half both meta doors call |
+| `meta-split*.ts` · `meta-host.ts` | `'meta-split'`: dispatchers, effect boot check · `split:` (fields, hooks) · dispatch (wrong tool, stricter door, preview) · the server half both meta doors call |
 | `list-params.ts` | `listParams` whitelist → the schema `manage_resource` enforces (flat keys: `status_eq`) |
 | `meta-errors.ts` · `framework-error.ts` · `failure-report.ts` | meta boot refusals · a thrown value rendered · logged, and reported once |
 | `retry-call.ts` | the call a refusal spells: `fix` text and `meta` off ONE argument list (#1875) |
@@ -72,18 +72,17 @@ import. The CLI wires it.
   **`'meta-split'` is three more doors on the same path** (`As of 2026-10-18`): the effect picks the
   door and is never defaulted (`X_MCP_EFFECT_UNDECLARED` at boot); a wrong door runs nothing
   (`X_MCP_WRONG_TOOL`, after visibility, before scope); `delete_resource` previews unless `live:
-  true` and commits only on `confirmed_by_user: true`, both after the policy's actor half.
+  true`, commits only on `confirmed_by_user: true`, both after the actor half (`previewing` may refuse first).
 
 - `src/index.ts` re-exports `t` from `@ultimat3/schema` **verbatim**, so a `defineAppMcp` file
   imports one package. Never wrap, spread or re-declare it: `t` delegates to `schemaProvider()` on
   every access, and a copy would freeze the provider at import time. `index.test.ts` asserts identity.
 - **Every refusal carries its instruction** (`As of 2026-09-07`). The 413 and the batch refusal
-  were bare `-32600`s; both now carry `data: { code, fix }` built by the error class that owns the
-  wording (`McpBodyTooLargeError`, shared with the stdio line cap; `McpProtocolError`). The
-  `-32601` for a tool carries no `data` — see the next rule — so its instruction rides in the
-  MESSAGE, and it is `TOOL_UNKNOWN_FIX`, the same sentence on the absent and the hidden branch.
-- **`ping` answers `{}` and `prompts/get` resolves, `As of 2026-09-23`.** Both answered `-32601`
-  while `initialize` advertised `prompts` and `prompts/list` listed them. A prompt's body is an
+  carry `data: { code, fix }` built by the error class that owns the wording
+  (`McpBodyTooLargeError`, shared with the stdio line cap; `McpProtocolError`). The `-32601` for a
+  tool carries no `data`, so its instruction rides in the MESSAGE, and it is `TOOL_UNKNOWN_FIX`, or `META_UNKNOWN_FIX` for a meta caller:
+  the same sentence on the absent and the hidden branch.
+- **`ping` answers `{}` and `prompts/get` resolves, `As of 2026-09-23`.** A prompt's body is an
   injected `read(args)` (`promptFromPath` reads its file on each call); a prompt with none, an
   unknown name or a missing name is `-32602`. `prompts/list` sends `promptListEntry` — never the
   object, whose reader is a function. `METHODS` and `classify` move with every new method.
@@ -183,7 +182,6 @@ import. The CLI wires it.
   `ActionDescriptor.mcp.tool` owe the same string (`cross-surface.test.ts`).
 - **`toolFrom` is THE tool projection** (O-tool, 25.0.0), over a real action/query or a
   `ProjectablePrimitive`; `toolListEntry(toolFrom(x))` deep-equals the `tools/list` entry.
-  action/query `.tool()` and the `toolFromQuery` alias are deleted.
 - Every boot-time refusal in `defineAppMcp` is an `UltimateError` with a code, never a bare
   throw: `X_MCP_TOOL_UNDECLARED`, `X_MCP_TOOL_UNSAFE`, `X_MCP_TOOL_DUPLICATE`,
   `X_MCP_SCOPE_UNKNOWN`, `X_MCP_SCOPE_CONFLICT`, `X_MCP_SCOPE_UNCOVERED`. The caller reading them is usually an agent
