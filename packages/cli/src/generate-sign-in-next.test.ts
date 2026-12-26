@@ -8,6 +8,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { resetRegistries } from './cmd-dev-fixture';
 import { writeNewApp } from './cmd-new';
 import { dispatch } from './dispatch';
 import { signInNext } from './generate-sign-in-next';
@@ -24,6 +25,8 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'x-sign-in-next-'));
 });
 afterEach(async () => {
+  // `db seed` loads the whole app: its entities would be the next app's duplicates.
+  resetRegistries();
   await rm(root, { recursive: true, force: true });
 });
 

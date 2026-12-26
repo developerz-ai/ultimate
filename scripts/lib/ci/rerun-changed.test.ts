@@ -4,7 +4,14 @@
 import { describe, expect, test } from 'bun:test';
 import { bareTestPaths } from '../bun-test-paths';
 import { jobOf, readWorkflow, text } from '../ci-workflow-read';
-import { capRerun, RERUN_CAP, RERUN_EACH, rerunPaths } from './rerun-changed';
+import {
+  RERUN_LEAST,
+  RERUN_MOST,
+  RERUN_WALL_MS,
+  type RerunPlan,
+  rerunPaths,
+  rerunPlan,
+} from './rerun-changed';
 
 const present = (): boolean => true;
 
@@ -68,22 +75,89 @@ describe('unit · ci · the changed test files the flaky job reruns', () => {
   test('an empty diff reruns nothing', () => {
     expect(rerunPaths([], present)).toEqual([]);
   });
+});
 
-  test('five runs: enough to see a one-in-three flake, cheap enough for a changed file', () => {
-    expect(RERUN_EACH).toBe(5);
+describe('unit · ci · how often each changed test file runs', () => {
+  const many = (count: number): string[] =>
+    Array.from({ length: count }, (_, at) => `./scripts/t${String(at).padStart(4, '0')}.test.ts`);
+  const costing = (paths: readonly string[], ms: (at: number) => number): Record<string, number> =>
+    Object.fromEntries(paths.map((path, at) => [path.slice(2), ms(at)]));
+  const timesOf = (plan: RerunPlan): Map<string, number> =>
+    new Map(plan.groups.flatMap((one) => one.paths.map((path) => [path, one.times] as const)));
+
+  test('an ordinary pull request: every file five times', () => {
+    const paths = many(30);
+    expect(
+      rerunPlan(
+        paths,
+        costing(paths, () => 900),
+      ).groups,
+    ).toEqual([{ times: 5, paths }]);
+    expect(rerunPlan([], {})).toEqual({ groups: [], estimateMs: 0 });
   });
 
-  // A sweep that touches 300 test files would rerun 1,500 files inside a 10-minute job; the cap
-  // keeps the first 40 of the sorted list and counts the rest, which the job prints as a notice.
-  test('at most 40 files rerun, the first of the sorted list, and the rest are counted', () => {
-    const many = Array.from(
-      { length: 45 },
-      (_, at) => `./scripts/t${String(at).padStart(2, '0')}.test.ts`,
+  // It was the first 40 of the sorted list, and a notice: 210 of 250 were never rerun, one of them
+  // a test that failed on every run but its first.
+  test('no file is ever left out: each is in one group, and runs twice at least', () => {
+    for (const [count, ms] of [
+      [250, 1_100],
+      [900, 2_000],
+    ] as const) {
+      const paths = many(count);
+      const plan = rerunPlan(
+        paths,
+        costing(paths, (at) => ms + (at % 7) * 400),
+      );
+      const times = timesOf(plan);
+      expect([...times.keys()].sort()).toEqual(paths);
+      expect(plan.groups.flatMap((one) => one.paths)).toHaveLength(count);
+      expect(Math.min(...times.values())).toBe(RERUN_LEAST);
+    }
+  });
+
+  test('when time is short the cheap files keep their five runs, and the estimate stays inside', () => {
+    const paths = many(250);
+    const cost = (at: number): number => (at % 25 === 0 ? 9_000 : 300);
+    const plan = rerunPlan(paths, costing(paths, cost));
+    const times = timesOf(plan);
+    const cheap = paths.filter((_, at) => cost(at) === 300);
+    expect(new Set(cheap.map((path) => times.get(path)))).toEqual(new Set([RERUN_MOST]));
+    expect(times.get('./scripts/t0225.test.ts')).toBe(RERUN_LEAST);
+    expect(plan.estimateMs).toBeLessThanOrEqual(RERUN_WALL_MS);
+    expect(plan.estimateMs).toBeGreaterThan(RERUN_WALL_MS * 0.9);
+  });
+
+  // One file's runs follow each other in one process: four idle cores do not shorten them.
+  test('a file is judged by its own length too: 72 s run three times, not five', () => {
+    const [path = ''] = many(1);
+    expect(
+      rerunPlan(
+        [path],
+        costing([path], () => 72_000),
+      ),
+    ).toEqual({
+      groups: [{ times: 3, paths: [path] }],
+      estimateMs: 216_000,
+    });
+  });
+
+  test('two runs of everything may take longer than the time meant for it, and still all run', () => {
+    const paths = many(900);
+    const plan = rerunPlan(
+      paths,
+      costing(paths, () => 2_000),
     );
-    expect(RERUN_CAP).toBe(40);
-    expect(capRerun(many)).toEqual({ paths: many.slice(0, 40), skipped: 5 });
-    expect(capRerun(many.slice(0, 40))).toEqual({ paths: many.slice(0, 40), skipped: 0 });
-    expect(capRerun([])).toEqual({ paths: [], skipped: 0 });
+    expect(plan.groups).toEqual([{ times: RERUN_LEAST, paths }]);
+    expect(plan.estimateMs).toBeGreaterThan(RERUN_WALL_MS);
+  });
+
+  test('a new file, never measured, counts as the median of the others', () => {
+    const [known = '', fresh = ''] = many(2);
+    const alone = rerunPlan(
+      [known],
+      costing([known], () => 1_000),
+    ).estimateMs;
+    expect(rerunPlan([known, fresh], { [known.slice(2)]: 1_000 }).estimateMs).toBe(alone);
   });
 });
 
@@ -109,13 +183,13 @@ describe('unit · ci.yml · the flaky job reruns a pull request`s changed test f
     expect(select).toBeGreaterThan(diff);
     expect(steps.indexOf(rerun ?? {})).toBeGreaterThan(select);
     expect(text(rerun?.run)).toContain(
-      `bun test --parallel --rerun-each ${String(RERUN_EACH)} "\${paths[@]}"`,
+      `bun test --parallel --rerun-each "$times" "\${paths[@]}" < /dev/null || failed=1`,
     );
+    expect(text(rerun?.run)).toContain('exit "$failed"');
     expect(bareTestPaths(text(rerun?.run))).toEqual([]);
-    // The files past the cap are named as a count, never dropped in silence.
-    const choice = steps.find((step) => step.id === 'select');
-    expect(text(choice?.run)).toContain('.data.skipped');
-    expect(text(choice?.run)).toContain('::notice title=');
+    // Every group of the plan is run, and nothing of it is dropped on the way.
+    expect(text(rerun?.run)).toContain('.data.groups | to_entries[]');
+    expect(JSON.stringify(flaky)).not.toContain('skipped=');
     const checkout = steps.find((step) => text(step.uses).startsWith('actions/checkout@'));
     expect(checkout?.with?.['fetch-depth']).toBe(2);
   });

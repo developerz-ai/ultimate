@@ -224,16 +224,19 @@ jobs:
 
   # Does every test this pull request changed pass EVERY time? Retries and quarantine are decided
   # out (docs/architecture/14-testing-internals.md), so a flaky test is found before it merges or
-  # not at all: each changed test file of the suites the unit parts run is run five times
-  # (`bun test --rerun-each`, every run a fresh module), and any run failing is this job's red.
-  # `scripts/lib/ci/rerun-changed.ts` picks the files, at most 40 (`RERUN_CAP`; the rest are a
-  # `::notice` naming the count); no test file changed skips every step past
-  # the diff, the install included. A pull request only — a push re-runs what its PR already ran —
+  # not at all: each changed test file of the suites the unit parts run is run again in
+  # one process (`bun test --rerun-each`, every run a fresh module), and any run failing is this
+  # job's red. ALL of them, at least twice: what a test leaves behind shows on its second run. Five
+  # times while the whole stays inside about four minutes by the committed weights, the cheap files
+  # first (`scripts/lib/ci/rerun-changed.ts`). It was the first 40 of the list until 2026-12-26: they
+  # took 83 s of these minutes, and 210 more files of that pull request were never run again. The
+  # timeout is room for about 1,900 changed test files, twice each. No test file changed skips every
+  # step past the diff, the install included. A pull request only — a push re-runs what its PR already ran —
   # and beside the gate rather than in it: nothing waits on this job.
   flaky:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       # Depth 2: a pull request checks out its merge commit, whose first parent is the base tip.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -264,13 +267,8 @@ jobs:
         if: steps.diff.outputs.tests == 'true'
         run: |
           bun run scripts/lib/ci/rerun-changed.ts "$RUNNER_TEMP/changed.txt" --json > "$RUNNER_TEMP/rerun.json"
-          jq -r '.summary, (.data.paths[] | "  " + .)' "$RUNNER_TEMP/rerun.json"
-          jq -r '.data.paths[]' "$RUNNER_TEMP/rerun.json" > "$RUNNER_TEMP/rerun.txt"
-          skipped="$(jq -r '.data.skipped' "$RUNNER_TEMP/rerun.json")"
-          if [ "$skipped" -gt 0 ]; then
-            echo "::notice title=Flaky rerun capped::${skipped} changed test file(s) past the first $(jq -r '.data.cap' "$RUNNER_TEMP/rerun.json") (sorted) were not rerun. fix: bun test --rerun-each 5 <path> for each one you changed"
-          fi
-          echo "any=$(jq -r '.data.paths | length > 0' "$RUNNER_TEMP/rerun.json")" >> "$GITHUB_OUTPUT"
+          jq -r '.summary, (.data.groups[] | .times as $times | .paths[] | "  \($times)x \(.)")' "$RUNNER_TEMP/rerun.json"
+          echo "any=$(jq -r '.data.files > 0' "$RUNNER_TEMP/rerun.json")" >> "$GITHUB_OUTPUT"
       # What a unit part has before its tests: the test Postgres, origin/main as the run's base and
       # the two newest release tags (the gate's own steps say why each is fetched once, up front).
       - if: steps.select.outputs.any == 'true'
@@ -282,11 +280,17 @@ jobs:
         run: |
           docker/ci/test-services.sh postgres
           grep -E '^TEST_DATABASE_URL=' docker/test-services.env >> "$GITHUB_ENV"
-      - name: each changed test file, five times — red if any run fails
+      # One `bun test` per group of equal runs. Every group runs, so a red one hides no other's.
+      - name: every changed test file, two to five times — red if any run fails
         if: steps.select.outputs.any == 'true'
         run: |
-          mapfile -t paths < "$RUNNER_TEMP/rerun.txt"
-          bun test --parallel --rerun-each 5 "${paths[@]}"
+          failed=0
+          while IFS=$'\t' read -r at times; do
+            mapfile -t paths < <(jq -r --argjson at "$at" '.data.groups[$at].paths[]' "$RUNNER_TEMP/rerun.json")
+            echo "${#paths[@]} file(s), $times times"
+            bun test --parallel --rerun-each "$times" "${paths[@]}" < /dev/null || failed=1
+          done < <(jq -r '.data.groups | to_entries[] | [.key, .value.times] | @tsv' "$RUNNER_TEMP/rerun.json")
+          exit "$failed"
 
   # Would the release PR's own bump red a test this pull request leaves behind? A test that bakes
   # in the current version passes every feature PR and reds only the release PR: 31.28.0 (#1153)
