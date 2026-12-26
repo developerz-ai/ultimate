@@ -147,7 +147,8 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   After a function that ANSWERED too (2026-12-26): a race's loser began its next step beside the next
   holder, on 33.3.0 as well. Not for the job's own `limiter`, held around the body and not in it: a step a
   completed body left behind still runs, limiter or not.
-  Closed (`close`) before it is given back under a call that still runs, too: a `withLimiter` given up on with
+  Kept for a hung step, it goes back with the step around the call too, when that is given up on: the
+  attempt may go on for hours after it. Closed (`close`) before it is given back under a call that still runs, too: a `withLimiter` given up on with
   the `stepTimeout` around it, a `withLock` whose lease was lost. And a branch under it neither sleeps nor
   waits (`uncovered`): its park woke the run for a branch nobody awaits.
 - **The wait is over once nothing could be recorded** (`StepWrites.recordable`): a cancel, a lost
@@ -160,8 +161,9 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   fenced by the claim (`takeBack`); `leave` does not close under it. The function is called in the same
   promise job as the question whether it may be (`begin`): a stop that landed a job or two later began it
   all the same.
-  A `started` whose answer was lost is read back and written again like a completed step's, then taken back:
-  the function had not been called, and the next replay said `X_STEP_OUTCOME_UNKNOWN`.
+  A `started` whose answer was lost is written again like a completed step's, then taken back: the function
+  had not been called, and the next replay said `X_STEP_OUTCOME_UNKNOWN`. One that gets no answer at all is
+  waited for 500 ms once the attempt closes, and taken back before the row goes (`recording`, `enough`).
 - **Known gap: a cancel or a lost lease while a `compensate` step is on the wire.** Its record is
   refused, so nothing says an undo is owed, and the row ends `cancelled` with the charge standing.
 
@@ -169,7 +171,9 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   asked once more after the attempt has waited, and again once the row IS parked (`LeftBehind.parked`): a
   publish wakes only the runs it finds `suspended`, so one that landed beside the nack waited out the
   15 min backstop. There the run wakes itself, with the statement a commit does (`EventLookup.wake`).
-  One more `find` per park on a waking bus. Several waits are asked at once (`anyYes`): one lookup that
+  One more `find` per park on a waking bus. Its poll and its wake are the run's from the moment the wait is
+  stored (`parking`): thrown only after that second `find`, a stalled one took both along, and the run slept
+  as long as the sleep beside it. Several waits are asked at once (`anyYes`): one lookup that
   does not answer hid the event of the next.
 
 ## The order a replay answers in
@@ -183,7 +187,8 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   `process.nextTick`). With `setImmediate` there, a refused lock, a timeout or a failed `fetch` got in
   between a winner on the record and its turn.
 - **Whatever ends a body comes after every step completed before it** (`StepOrder.settled`): a step that
-  fails, a park, and a `withLimiter` or `withLock` that refuses outside a step (`askingAround`). A loser
+  fails, a park, and a `withLimiter` or `withLock` that refuses outside a step (`askingAround`; a park out of either
+  goes as a park). A loser
   that failed at once on the replay, a `once` one above all, killed jobs that had passed the race: 6 of
   6 on Postgres and Redis, all done on 33.3.0. Those ends leave in the order they came. They wait 500 ms at
   most for a record on its way: past it the attempt's own bounds count, not a `timeout` spent waiting.
@@ -192,13 +197,19 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   that caught it went the other way. The steps beside it get what is left
   of the lease it has waited in, not a second one (`heldMs`). A park does not wait on, nothing acts on one,
   but it leaves behind a failure that came before it.
-- **An answer never passes a record before it that may still be stored** (2026-12-26, #2040). For a day it
-  did, after one lease: the write landed later under the same claim, was first on the next replay, and the
-  race flipped. Now a write that has held another answer back for a lease is asked after (`StepOrder.inTime`):
-  read back, and written again, three times at most. Known to be missing then, the later ones go on without
-  it (`gone`). With a write still on the wire, or nobody to ask, they are refused (`unsure`), the attempt
-  fails and the next one goes by the record. Nobody waiting, a write takes as long as it takes: a body that
-  awaits that step itself waits on, as on 33.3.0. A verdict (`judged`) is still passed over after one lease.
+- **A record stands once the store takes it under the claim, and until that claim is gone a write without an
+  answer may land** (2026-12-26, #2040). One rule for what an attempt may still say and do:
+  - **Only a fenced write confirms** (`record`, `steps-write.ts`). The same record is written again, three times
+    at most: under one claim twice is once, and it is refused where the run is somebody else's. For a day it
+    was read back, without a fence: the next worker's `started` read as this one's, and both charged. A read
+    says one thing, that a record is missing.
+  - **No answer passes a record before it that may land** (`over`, `steps-order.ts`): not after a lease, nor on a
+    drain, whose signal aborts well before the row goes back. The write landed, was first on the next replay,
+    and the race flipped. After a lease the store is asked again (`inTime`). Known to be missing then, the
+    later ones go on without it (`gone`): a failed attempt would run that step again. With a write still on the
+    wire, or no such answer, they are refused (`unsure`), and the next attempt goes by the record.
+  - Nobody waiting, a write takes as long as it takes: a body that awaits that step itself waits on, as on
+    33.3.0. A verdict (`judged`) is still passed over after one lease.
 - **A stored event has its place from the moment the body asks for it** (`judged`, 2026-12-26). It is parsed
   on every replay, and an async `schema` took longer than the promise jobs between two answers: a sleep
   recorded after it won. Meanwhile it counts as a record on its way, so a verdict that never comes holds the

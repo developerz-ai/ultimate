@@ -51,8 +51,9 @@ export interface DrainCutoff {
  * wins — `drain-wait.ts`). Each fires at most once. The timers are `unref`ed: a drained process is
  * never kept alive by its own cut-off.
  *
- * It tightens before `cancel` only, when a SIGTERM lands on a manual `stop()`: core drains a process
- * once, under one deadline, so what `cancel` told the runs about `handBack` stays true.
+ * Not past `cancel`: what that told the runs about `handBack` holds, their verdicts are timed by it.
+ * Nothing in the framework binds one then, core drains a process once and under one deadline; the
+ * teardown's own wait ends at whichever is bound, and hands back what is held.
  */
 export function armDrainCutoff(
   budget: DrainBudget,
@@ -77,14 +78,13 @@ export function armDrainCutoff(
     timers.push(timer);
   };
   const unwatch = budget.watch((deadlineAt) => {
+    if (cancelled) return;
     clear();
     const times = cutoffTimes(deadlineAt, systemClock.monotonic(), deadlineAt - reserveMs);
-    if (!cancelled) {
-      at(times.cancelAt, () => {
-        cancelled = true;
-        steps.cancel(Math.max(0, times.handBackAt - systemClock.monotonic()));
-      });
-    }
+    at(times.cancelAt, () => {
+      cancelled = true;
+      steps.cancel(Math.max(0, times.handBackAt - systemClock.monotonic()));
+    });
     if (!handedBack) {
       at(times.handBackAt, () => {
         handedBack = true;

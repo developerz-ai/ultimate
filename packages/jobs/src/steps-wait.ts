@@ -234,10 +234,15 @@ export function waitForEventStep(core: RunnerCore) {
     if (core.events?.wakes !== true) {
       throw new StepSuspension({ step: name, resumeAt, reason: 'event', begun });
     }
-    const late = await search();
-    if (late !== undefined) return consume(late);
+    // The run's from here on, poll and wake both: a lookup that stalls would take them along.
     const arrived = async (): Promise<boolean> => (await search()) !== undefined;
     const wake = core.events.wake?.bind(core.events, event, correlationKey);
-    throw new StepSuspension({ step: name, resumeAt, reason: 'event', begun, arrived, wake });
+    const park = { step: name, resumeAt, reason: 'event', begun, arrived, wake } as const;
+    const suspension = new StepSuspension(park);
+    const unpark = core.parking(suspension);
+    const late = await search();
+    if (late === undefined) throw suspension;
+    unpark();
+    return consume(late);
   };
 }

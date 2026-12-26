@@ -227,6 +227,15 @@ export function stepsThatLose(label: string, harness: EndingsHarness): void {
       'suspended',
     ],
     [
+      'a sleep under a limiter beside such an answer',
+      ({ step }: JobRunArgs<object>) =>
+        Promise.all([
+          step.run('receipt', () => time.flush(2)),
+          time.flush(6).then(() => withLimiter(vendor(), () => step.sleep('one', '1h'))),
+        ]),
+      'suspended',
+    ],
+    [
       'a failure',
       ({ step }: JobRunArgs<object>) =>
         step.run('bad', () => {

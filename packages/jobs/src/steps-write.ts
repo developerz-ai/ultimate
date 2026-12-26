@@ -118,7 +118,7 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
     return !signal.aborted || (fence !== undefined && drainedBy(signal));
   };
 
-  const refusal = (step: string, by: StepWriter, may = open(by)): JobAbortedError | undefined =>
+  const refusal = (step: string, by: StepWriter, may: boolean): JobAbortedError | undefined =>
     may
       ? undefined
       : new JobAbortedError({
@@ -151,8 +151,9 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
    * this job, another worker claimed the same `runId`, and a late `put` would hand it a step it
    * never ran — or overwrite one it did. The write is refused, and refusing it unwinds the body.
    */
-  const assertOpen = (step: string, by: StepWriter): void => {
-    const refused = refusal(step, by);
+  const assertOpen = ({ name, status }: StepRecord, by: StepWriter): void => {
+    // One that begins now would be called by nobody (`stop`).
+    const refused = refusal(name, by, open(by) && !(stopped && status === 'started'));
     if (refused !== undefined) throw refused;
   };
   const landed = (record: StepRecord): void => {
@@ -176,19 +177,20 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
   const put = async (step: StepRecord, by: StepWriter = 'body'): Promise<void> => {
     const settles = step.status === 'completed' || step.status === 'started';
     if (settles && by === 'body') return record(step, by);
-    assertOpen(step.name, by);
+    assertOpen(step, by);
     await persist(step);
     landed(step);
   };
 
   /**
-   * The record of a completed step, or that a `once` one begins. A write that got no answer may have
-   * landed — a reset connection, a pool that gave up waiting — so what is stored is read back, and
-   * written again only when it is not there: under one claim the same record twice is one record.
-   * Refused by the fence or by this attempt's own end, it is not asked again: the run is somebody else's.
+   * The record of a completed step, or that a `once` one begins. It stands once the store takes it UNDER
+   * THE CLAIM, and nothing else says so. A write that got no answer may have landed — a reset connection,
+   * a pool that gave up waiting — so the same record is written again: under one claim twice is once, and
+   * the fence refuses it where the run is somebody else's by now. A read has no fence: the next worker's
+   * `started` read as this one's, and both called the function.
    *
-   * After the last try the steps behind it go on without it only where it is known to be missing. With
-   * a write still on the wire, or nobody to ask, it may be there on the next replay (`order.unsure`).
+   * After the last try a read may say that it is MISSING, and the steps behind it go on without it. With
+   * a write still on the wire, or no such answer, it may be there on the next replay (`order.unsure`).
    *
    * A refused connection answers in a millisecond, so tries with no pause between them are all spent
    * before a restarting store is back. The pause is the `clock` port's wait and never a timer of its
@@ -203,7 +205,7 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
     for (let tries = 1; ; tries += 1) {
       let failure: unknown;
       try {
-        assertOpen(name, by);
+        assertOpen(done, by);
         const stored = persist(done).then(() => true);
         if (await order.inTime(name, stored)) return landed(done);
         onTheWire = true;
@@ -216,12 +218,12 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
         failure = error;
       }
       await ambientClock().sleep(RECORD_PAUSE_MS * tries);
-      const read = store.get(runId, name).then((kept) => kept?.status ?? 'missing');
-      const kept = await order.inTime(name, read).catch((): undefined => undefined);
-      if (kept === done.status) return landed(done);
       if (tries < RECORD_TRIES) continue;
-      if (onTheWire || kept === undefined) order.unsure(name, failure);
-      else order.gone(name);
+      const isMissing = async (): Promise<boolean> =>
+        (await store.get(runId, name))?.status !== done.status;
+      if (!onTheWire && (await order.inTime(name, isMissing()).catch(() => false)))
+        order.gone(name);
+      else order.unsure(name, failure);
       throw failure;
     }
   };

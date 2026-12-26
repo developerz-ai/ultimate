@@ -347,13 +347,9 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
     },
     { what: 'refuses that once', name: 'nap', landsFirst: false, times: 1, outcome: 'completed' },
     { what: 'refuses a record', name: 'page', landsFirst: false, times: 9, outcome: 'retried' },
-    {
-      what: 'writes a record and loses the answer',
-      name: 'page',
-      landsFirst: true,
-      times: 9,
-      outcome: 'completed',
-    },
+    // Stored each time and never said: the next attempt finds it, and no step runs again.
+    { what: 'loses each answer', name: 'page', landsFirst: true, times: 9, outcome: 'retried' },
+    { what: 'loses one answer', name: 'page', landsFirst: true, times: 1, outcome: 'completed' },
   ] as const) {
     test(`${label}: a store that ${what} does not hold back the step beside it`, async () => {
       const at = (await harness.now(await harness.driver())) - MINUTE;

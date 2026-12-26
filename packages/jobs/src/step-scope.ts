@@ -146,14 +146,15 @@ export async function asStep<T>(work: () => Promise<T>): Promise<T> {
 /**
  * Ask for something held around steps, a lock or a limiter's place. A refusal comes after the answers
  * the run already has, as a step's own failure does (`steps-in-flight.ts`): at once, it beat the one a
- * race was decided by on the attempt before. Inside a step it is that step's to wait.
+ * race was decided by on the attempt before. Inside a step it is that step's to wait. A park that comes
+ * out of what was held has waited as parks do, and never as long as a refusal may.
  */
 export async function askingAround<T>(ask: () => Promise<T>): Promise<T> {
   try {
     return await ask();
   } catch (error) {
     const at = scope.get();
-    if (at?.step === undefined) await at?.answered?.();
+    if (at?.step === undefined && !isStepSuspension(error)) await at?.answered?.();
     throw error;
   }
 }
@@ -191,11 +192,12 @@ export async function holdingForSteps<T>(
     kept = steps.size > 0;
     if (!kept) close();
     if (kept) {
-      // A step that never ends would keep it for the life of the process. `over` as well: nothing
-      // aborts the own end of an attempt that completed, its body having caught the failure.
-      const attempt = [at?.ends[0], at?.over];
+      // A step that never ends would keep it for the life of the process: with the attempt, or with the
+      // step around this call, the job waits for it no longer. `over` as well: nothing aborts the own end
+      // of an attempt that completed, its body having caught the failure.
+      const bounds = [...(at?.ends ?? []), at?.over];
       const release = (): void => {
-        for (const end of attempt) end?.removeEventListener('abort', release);
+        for (const end of bounds) end?.removeEventListener('abort', release);
         close();
         void letGo();
       };
@@ -204,7 +206,7 @@ export async function holdingForSteps<T>(
         for (; steps.size > 0; await loopTurn()) await Promise.all(steps);
         release();
       })();
-      for (const end of attempt) {
+      for (const end of bounds) {
         end?.addEventListener('abort', release, { once: true });
         if (end?.aborted === true) release();
       }

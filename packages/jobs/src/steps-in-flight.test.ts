@@ -9,6 +9,7 @@ import type { EndingsHarness } from './saga-endings-fixture';
 import { stepsCutShort } from './steps-cut-short-fixture';
 import { stepsHeldAround } from './steps-held-around-fixture';
 import { stepsInFlight } from './steps-in-flight-fixture';
+import { stepsLateWrites } from './steps-late-write-fixture';
 import { stepsLeftBehind } from './steps-left-behind-fixture';
 import { stepsThatLose } from './steps-losers-fixture';
 import { stepsInOrder } from './steps-order-fixture';
@@ -26,6 +27,7 @@ describe('a step still running when its body is over, on the memory driver', () 
     time: useFakeTime(),
   };
   stepsInFlight('memory', harness);
+  stepsLateWrites('memory', harness);
   stepsLeftBehind('memory', harness);
   stepsHeldAround('memory', harness);
   stepsInOrder('memory', harness);

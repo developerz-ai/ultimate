@@ -16,6 +16,7 @@ import type { EndingsHarness } from './saga-endings-fixture';
 import { stepsCutShort } from './steps-cut-short-fixture';
 import { stepsHeldAround } from './steps-held-around-fixture';
 import { stepsInFlight } from './steps-in-flight-fixture';
+import { stepsLateWrites } from './steps-late-write-fixture';
 import { stepsLeftBehind } from './steps-left-behind-fixture';
 import { stepsThatLose } from './steps-losers-fixture';
 import { stepsInOrder } from './steps-order-fixture';
@@ -75,6 +76,7 @@ describe.skipIf(url === '')('live · postgres · a step still running when its b
     time: useFakeTime(),
   };
   stepsInFlight('real pg', harness);
+  stepsLateWrites('real pg', harness);
   stepsLeftBehind('real pg', harness);
   stepsHeldAround('real pg', harness);
   stepsInOrder('real pg', harness);

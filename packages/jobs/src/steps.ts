@@ -171,7 +171,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
       : finiteOption('step.run', 'stepTimeoutMs', options.stepTimeoutMs);
   const outputCeiling = stepOutputCeiling(options.stepOutputMaxBytes);
   const runSignal = options.signal ?? NEVER_ABORTED;
-  const order = stepOrder(runSignal, options.leaseMs);
+  const order = stepOrder(runSignal, options.leaseMs, () => !writes.recordable());
 
   /**
    * This attempt's view of the run's persisted steps, hydrated from ONE `store.list(runId)` the
@@ -288,6 +288,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     now,
     replayed: (name) => trace(replayed, name),
     judged: order.judged,
+    parking: (park) => inFlight.parking(park),
     forwardOnly: async (name) => {
       // Only while it is open whether the run is undone: `undoesReturned` asks for `refused` alone then.
       // One with an error on its record had its outcome, and a body that swallows it goes on, as it did
@@ -363,7 +364,8 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
       }),
     });
     if (!once) return start(existing).output;
-    return (await inFlight.recording(() => begin(name, existing, owes, start))).output;
+    return (await inFlight.recording((enough) => begin(name, existing, owes, start, enough)))
+      .output;
   }
 
   /**
@@ -378,6 +380,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     existing: StepRecord | undefined,
     owes: string | undefined,
     start: (started: StepRecord) => T,
+    enough: Promise<void>,
   ): Promise<T> {
     const started: StepRecord = {
       runId,
@@ -387,10 +390,13 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
       attempts: existing?.attempts ?? 0,
       ...(owes === undefined ? {} : { event: owes }),
     };
-    const unsaid = await put(started).then(
-      () => undefined,
-      (error: unknown) => ({ error }),
-    );
+    const unsaid = await Promise.race([
+      put(started).then(
+        () => undefined,
+        (error: unknown) => ({ error }),
+      ),
+      enough.then(() => ({ error: unstartable(name) })),
+    ]);
     const why = unsaid === undefined ? unstartable(name) : unsaid.error;
     if (unsaid === undefined && why === undefined) return start(started);
     await writes.takeBack(started).catch(() => undefined);

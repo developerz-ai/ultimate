@@ -10,6 +10,7 @@ import type { EndingsHarness } from './saga-endings-fixture';
 import { stepsCutShort } from './steps-cut-short-fixture';
 import { stepsHeldAround } from './steps-held-around-fixture';
 import { stepsInFlight } from './steps-in-flight-fixture';
+import { stepsLateWrites } from './steps-late-write-fixture';
 import { stepsLeftBehind } from './steps-left-behind-fixture';
 import { stepsThatLose } from './steps-losers-fixture';
 import { stepsInOrder } from './steps-order-fixture';
@@ -37,6 +38,7 @@ describe('a step still running when its body is over, on the pg driver', () => {
     time: useFakeTime(),
   };
   stepsInFlight('pg', harness);
+  stepsLateWrites('pg', harness);
   stepsLeftBehind('pg', harness);
   stepsHeldAround('pg', harness);
   stepsInOrder('pg', harness);

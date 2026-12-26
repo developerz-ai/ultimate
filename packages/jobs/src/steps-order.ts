@@ -12,7 +12,7 @@ import { promisesRun, watchedWait } from './watched-wait';
  * it is written again: past this the store is in trouble, and the attempt's own bounds are the ones that
  * count.
  */
-const LANDS_WITHIN_MS = 500;
+export const LANDS_WITHIN_MS = 500;
 
 interface Entry {
   readonly name: string;
@@ -74,8 +74,16 @@ export interface StepOrder {
 /**
  * `leaseMs`: that of the claim. A record on its way for longer is asked after (`inTime`), and a verdict
  * that takes longer holds nothing back any more.
+ *
+ * `over`: the claim takes no write of this attempt any more. Until then one on its way may land, and no
+ * answer passes it: a drain aborts `signal` well before that. Past it a body starts and records nothing
+ * on what it hears.
  */
-export function stepOrder(signal: AbortSignal, leaseMs?: number): StepOrder {
+export function stepOrder(
+  signal: AbortSignal,
+  leaseMs?: number,
+  over: () => boolean = () => signal.aborted,
+): StepOrder {
   /** Never none: asked after again and again with no time in between, no store would get to answer. */
   const patienceMs = leaseMs === undefined ? undefined : Math.max(leaseMs, LANDS_WITHIN_MS);
   const entries: Entry[] = [];
@@ -150,14 +158,13 @@ export function stepOrder(signal: AbortSignal, leaseMs?: number): StepOrder {
             : entry.since + patienceMs - ambientClock().monotonic();
         signal.addEventListener('abort', wait.changed);
         const inTime = await wait.until(
-          () => entry.state !== 'writing' || next() !== entry || signal.aborted,
+          () => entry.state !== 'writing' || next() !== entry || over(),
           left,
         );
         signal.removeEventListener('abort', wait.changed);
-        if (entry.state !== 'writing' || (inTime && !signal.aborted)) continue;
+        if (entry.state !== 'writing' || (inTime && !over())) continue;
         entry.since = ambientClock().monotonic();
-        // An attempt that is over starts nothing on what it hears now.
-        if (signal.aborted || entry.overdue === undefined) entry.state = 'recorded';
+        if (over() || entry.overdue === undefined) entry.state = 'recorded';
         else entry.overdue();
         continue;
       }
@@ -177,10 +184,10 @@ export function stepOrder(signal: AbortSignal, leaseMs?: number): StepOrder {
     const owed = (): boolean => {
       const entry = next();
       if (entry === undefined || entry.index >= end) return false;
-      return entry.state !== 'writing' || !signal.aborted;
+      return entry.state !== 'writing' || !over();
     };
     const landed = (): boolean =>
-      kind === 'failure' && !signal.aborted && [...waiting.keys()].some((step) => step.index < end);
+      kind === 'failure' && !over() && [...waiting.keys()].some((step) => step.index < end);
     for (let before = -1; before !== given || owed(); ) {
       before = given;
       if (owed()) {

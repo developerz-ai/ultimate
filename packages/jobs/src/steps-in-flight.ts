@@ -6,6 +6,7 @@ import { ambientClock } from '@ultimat3/core';
 import { JobAbortedError } from './errors';
 import { asStep, bodyReturned } from './step-scope';
 import type { StepOrder } from './steps-order';
+import { LANDS_WITHIN_MS } from './steps-order';
 import type { StepSuspension } from './steps-suspension';
 import { isStepSuspension } from './steps-suspension';
 import { loopTurn, watchedWait, within } from './watched-wait';
@@ -65,8 +66,16 @@ export interface StepsInFlight {
    * `again`: cut, it runs on the next attempt, which a `once` step does not.
    */
   track<T>(step: string, work: () => Promise<T>, again?: boolean): Promise<T>;
-  /** `work` records that a step begins, or takes that back: `leave` never closes in between. */
-  recording<T>(work: () => Promise<T>): Promise<T>;
+  /**
+   * `work` records that a step begins, or takes that back: `leave` never closes in between. Given what
+   * resolves once `leave` waits for no answer to the first any more: it is the second it needs then.
+   */
+  recording<T>(work: (enough: Promise<void>) => Promise<T>): Promise<T>;
+  /**
+   * The wait of a step still at work is on the record: the run wakes for it, whatever becomes of the
+   * step. Answers the way out, for a step that ends otherwise after all.
+   */
+  parking(park: StepSuspension): () => void;
   /** The body is over: wait for what it left running, then close. */
   leave(bounds: LeaveBounds): Promise<LeftBehind>;
   /** How long a step's failure was kept from the body, for the answers that came before it. */
@@ -101,6 +110,7 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
   /** A step was told to stop, or not started, because the attempt was ending. */
   let interrupted = false;
   let late: LeaveBounds['late'];
+  const enough = Promise.withResolvers<void>();
   const held = new Map<unknown, number>();
 
   return {
@@ -119,16 +129,15 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
           // Either may end the body: what is on the record goes first, or a race that had its answer
           // would wait out the sleep that lost it, and one whose loser fails again would fail.
           const park = isStepSuspension(error);
+          if (park) parked.add(error);
           const failedAt = ambientClock().monotonic();
           await order.settled(park ? 'park' : 'failure');
           const ms = ambientClock().monotonic() - failedAt;
           // Hardly ever: an attempt that catches many failures keeps none of them for this.
           if (ms >= 1) held.set(error, ms);
-          if (park) {
-            parked.add(error);
-          } else if (signal.aborted) {
+          if (!park && signal.aborted) {
             interrupted = true;
-          } else if (bodyReturned() && options.recordable()) {
+          } else if (!park && bodyReturned() && options.recordable()) {
             unheard = { step, error };
           }
           throw error;
@@ -138,8 +147,13 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
         }
       }),
 
+    parking(park) {
+      parked.add(park);
+      return () => void parked.delete(park);
+    },
+
     async recording(work) {
-      const record = work();
+      const record = work(enough.promise);
       recordings.add(record);
       try {
         return await record;
@@ -184,14 +198,21 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
         inTime = await quiet();
         if (inTime && !lost()) late = tell;
         options.stop();
-        // The row is this attempt's until it closes: a step that ends meanwhile is recorded still.
-        await until(() => recordings.size === 0, clock.monotonic() + recordMs);
+        // The row is this attempt's until it closes: a step that ends meanwhile is recorded still. And one
+        // that began and was not called is taken back, though the store has not said that it has it.
+        const settled = (): boolean => recordings.size === 0;
+        const closesAt = clock.monotonic() + recordMs;
+        if (!(await until(settled, Math.min(closesAt, clock.monotonic() + LANDS_WITHIN_MS)))) {
+          enough.resolve();
+          await until(settled, closesAt);
+        }
         options.close();
       } finally {
         signal.removeEventListener('abort', wait.changed);
       }
       const wakes = [...parked].map((step) => step.resumeAt);
-      const cut = inTime ? [] : [...running.values()];
+      const onRecord = new Set([...parked].map((step) => step.step));
+      const cut = inTime ? [] : [...running.values()].filter((one) => !onRecord.has(one.step));
       // Nothing of that step failed: under a sleep of 30 days a deploy, or the bound, put it off for as
       // long. The bound once for each sleep: a step it cuts every time would run at every lease.
       const retries = cut.some((one) => one.again) && [...parked].some((one) => one.begun);
@@ -204,7 +225,8 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
       }
       return {
         running: cut.map((one) => one.step),
-        resumeAt: wakes.length === 0 ? undefined : Math.min(...wakes),
+        // No spread: a call takes only so many arguments, and a run may sleep in any number of branches.
+        resumeAt: wakes.reduce<number | undefined>((a, b) => Math.min(a ?? b, b), undefined),
         unheard,
         parked: async () => {
           await anyYes(

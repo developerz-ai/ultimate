@@ -9,6 +9,7 @@ import type { EndingsHarness } from './saga-endings-fixture';
 import { stepsCutShort } from './steps-cut-short-fixture';
 import { stepsHeldAround } from './steps-held-around-fixture';
 import { stepsInFlight } from './steps-in-flight-fixture';
+import { stepsLateWrites } from './steps-late-write-fixture';
 import { stepsLeftBehind } from './steps-left-behind-fixture';
 import { stepsThatLose } from './steps-losers-fixture';
 import { stepsInOrder } from './steps-order-fixture';
@@ -48,6 +49,7 @@ describe.skipIf(url === '')(
       time: useFakeTime(),
     };
     stepsInFlight('redis', harness);
+    stepsLateWrites('redis', harness);
     stepsLeftBehind('redis', harness, { operator: false });
     stepsHeldAround('redis', harness);
     stepsInOrder('redis', harness);

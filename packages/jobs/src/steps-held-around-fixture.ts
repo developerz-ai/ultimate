@@ -263,6 +263,44 @@ export function stepsHeldAround(label: string, harness: EndingsHarness): void {
     });
   }
 
+  // Kept for a step that hangs, in a step that has its own end: past it the job waits for neither.
+  for (const { name, around, stranger } of HOLDERS.slice(1)) {
+    test(`${label}: ${name}, kept for a hung one, goes back with the step around them`, async () => {
+      const failed = gate();
+      const last = gate();
+      const run = await flow(
+        async (args) => {
+          const { step } = args;
+          const call = () =>
+            around(args, () =>
+              Promise.all([
+                step.run('hung', () => new Promise(() => undefined)),
+                step.run('bad', () => {
+                  throw new CarrierDown();
+                }),
+              ]),
+            ).catch(() => {
+              failed.open();
+              return new Promise(() => undefined);
+            });
+          // Halfway through its own time, so that the steps inside it have theirs left when it ends.
+          await step.run('outer', () => time.sleep(10_000).then(call)).catch(() => 0);
+          await last.opened;
+        },
+        { stepTimeout: '20s' },
+      );
+      const first = await run.attempt();
+      await run.pass(10_100, 100);
+      await failed.opened;
+      expect(await codeOf(stranger())).not.toBe('let in');
+      await run.pass(10_100, 100);
+      // With no time gone by: at 30 s the hung step's own end would let it go.
+      await until(async () => (await codeOf(stranger())) === 'let in');
+      last.open();
+      expect((await first.done).outcome).toBe('completed');
+    });
+  }
+
   // Copied as it is printed: with a bare `allSettled` the sleep was a result like any other, and the job
   // was done without it.
   test(`${label}: what a refused step says to write instead waits for each branch and keeps the sleep`, async () => {

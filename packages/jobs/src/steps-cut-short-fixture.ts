@@ -202,7 +202,8 @@ export function stepsCutShort(
     await marking.opened;
     await until(async () => (await run.step('pause')) !== undefined);
     await run.over(first);
-    await run.pass(LEASE_MS + 1_000, 1_000);
+    await run.pass(LEASE_MS, 1_000);
+    await run.pass(200, 50);
     charge.open();
     await run.idle(first.watched);
     expect([first.watched.ended, run.effects]).toEqual([undefined, ['charge']]);
