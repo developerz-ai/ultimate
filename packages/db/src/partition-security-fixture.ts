@@ -1,4 +1,4 @@
-// TEST-ONLY. What the serving role can and cannot get out of `ultimate_partitions`, as data: one
+// TEST-ONLY. What the serving role can and cannot get out of `ultimate_maintain_partitions`, as data: one
 // list for the embedded PGlite (`partition-security.test.ts`) and for Postgres with roles an
 // operator named (`partition-security.live.test.ts`). `events` and `metrics` are partitioned by the
 // framework, `audit` by hand, `notes` not at all; the migrator owns them, the app role has their DML.
@@ -104,7 +104,7 @@ interface Answer {
 /** The function, called with a caller's own arguments rather than the framework's. */
 const call = async (client: DbClient, args: string): Promise<Answer> => {
   const row = await client.one<{ result: Answer }>(
-    raw(`select "ultimate_partitions"(${args}) as result`),
+    raw(`select "ultimate_maintain_partitions"(${args}) as result`),
   );
   return row?.result ?? expect.unreachable('the function answered nothing');
 };
@@ -252,7 +252,7 @@ export const PARTITION_PROOFS: Readonly<Record<string, Proof>> = {
       // Four hundred windows in one statement, then as many transactions as a loop would send.
       const made = await client.one<{ n: number }>(
         raw(
-          `select count(*) filter (where r -> 'created' <> '[]')::int as n from generate_series(-200, 200) g, lateral (select "ultimate_partitions"('events', 'x', 'x', 2, null, now() + g * interval '1 month') as r) c`,
+          `select count(*) filter (where r -> 'created' <> '[]')::int as n from generate_series(-200, 200) g, lateral (select "ultimate_maintain_partitions"('events', 'x', 'x', 2, null, now() + g * interval '1 month') as r) c`,
         ),
       );
       expect(made).toEqual({ n: 0 });
@@ -283,7 +283,7 @@ export const PARTITION_PROOFS: Readonly<Record<string, Proof>> = {
     client = await seat.migrator();
     // An untyped literal is `text` to Postgres when any overload takes one, and a role that may
     // create in the schema can add that overload: the printed line must still reach ours.
-    const overload = `"ultimate_partitions"(text, text, text, integer, text, timestamptz, text)`;
+    const overload = `"ultimate_maintain_partitions"(text, text, text, integer, text, timestamptz, text)`;
     await run(
       client,
       `create function ${overload} returns int language plpgsql as $$ begin raise 'planted'; end $$`,
@@ -386,7 +386,9 @@ export const PARTITION_PROOFS: Readonly<Record<string, Proof>> = {
     );
     // The app's own statement names nothing on that path: the function's names are what is judged.
     const answer = await client.one<{ result: Answer }>(
-      raw(`select public."ultimate_partitions"('events', 'timestamptz', 'month', 2, 0) as result`),
+      raw(
+        `select public."ultimate_maintain_partitions"('events', 'timestamptz', 'month', 2, 0) as result`,
+      ),
     );
     await run(
       client,

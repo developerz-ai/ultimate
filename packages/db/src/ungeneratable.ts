@@ -9,8 +9,7 @@
 import { PARTITION_FUNCTION } from './generate-partition';
 import { isNotedRename } from './index-name-moved';
 import { isContractBackfill } from './not-null-contract';
-import { PARTITION_LOCKDOWN } from './partition-function';
-import { PARTITION_RIGHTS } from './partition-rights';
+import { EARLIER_PARTITION_FUNCTION, PARTITION_LOCKDOWN } from './partition-function';
 import { ROW_SECURITY_POLICY, SCHEMA_LOCKDOWN } from './row-security';
 import { stripSqlNoise } from './sql-noise';
 import { blockLabel, nameOf, pastComments, tokensOf } from './sql-tokens';
@@ -29,12 +28,15 @@ export interface GeneratableForm {
    * erases every identifier, so a hand-written `select "backfill"('a', 'b', 'c', 2, null)` has the
    * partition call's exact shape; only the generator's own name tells the two apart.
    */
-  readonly identifier?: string;
+  readonly identifier?: string | readonly string[];
   /** The label a `do` block opens with, which says whose it is: its body is blanked as well. */
   readonly label?: string;
   /** For a phrase whose names an author may choose too: whether the generator says it wrote this one. */
   readonly written?: (statement: string) => boolean;
 }
+
+/** Today's, and the one in the migrations of a release up to 33.3. */
+const PARTITION_FUNCTIONS = [PARTITION_FUNCTION, EARLIER_PARTITION_FUNCTION];
 
 /**
  * Everything this package's generator can emit, and nothing else.
@@ -144,28 +146,26 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   // maintenance function and the call that makes the first partitions. Absent until 31.3, so an app
   // declaring `partitionBy` had its own generated migration reported by its own `drift` step.
   {
-    // The five-argument signature in `up`, today's in the `down` of the migration that brought it.
+    // Six arguments: what releases up to 33.3 wrote ahead of theirs.
     name: 'drop function if exists … (partition function)',
-    identifier: PARTITION_FUNCTION,
+    identifier: PARTITION_FUNCTIONS,
     pattern:
       /^drop\s+function\s+if\s+exists\s+""\s*\(\s*text\s*,\s*text\s*,\s*text\s*,\s*integer\s*,\s*bigint\s*,\s*timestamptz\s*(?:,\s*timestamptz\s*)?\)$/,
   },
   {
     name: 'create or replace function … returns jsonb',
-    identifier: PARTITION_FUNCTION,
+    identifier: PARTITION_FUNCTIONS,
     pattern:
       /^create\s+or\s+replace\s+function\s+""\s*\(\s*parent\s+text\s*,\s*kind\s+text\s*,[\s\S]*\)\s+returns\s+jsonb\s+language\s+plpgsql\s+(?:set\s+\w+\s*=\s*''\s+)*as\s*$/,
   },
   {
     name: 'select … partitions',
-    identifier: PARTITION_FUNCTION,
+    identifier: PARTITION_FUNCTIONS,
     pattern:
       /^select\s+""\s*\(\s*''\s*,\s*''\s*,\s*''\s*,\s*\d+\s*,\s*null\s*(?:::bigint\s*,\s*now\(\)\s*,\s*null::timestamptz\s*)?\)$/,
   },
   // Its lockdown (`partitionLockdownSql`): one `do` block, known by its quoted label.
   { name: 'do … (partition function lockdown)', label: PARTITION_LOCKDOWN, pattern: /^do$/ },
-  // Who may execute it, kept and given again (`partition-rights.ts`).
-  { name: 'do … (partition function rights)', label: PARTITION_RIGHTS, pattern: /^do$/ },
   // `SCHEMA_LOCKDOWN_SQL` (`row-security.ts`): one `do` block, known by its quoted label.
   { name: 'do … (schema lockdown)', label: SCHEMA_LOCKDOWN, pattern: /^do$/ },
   // `database.rowSecurity` (`row-security-plan.ts`): both halves. Absent until 31.3 as well.
@@ -223,7 +223,7 @@ export function ungeneratableStatements(up: string): readonly string[] {
     const label = blockLabel(statement);
     const generated = (form: GeneratableForm): boolean =>
       form.pattern.test(bare) &&
-      (form.identifier === undefined || form.identifier === named) &&
+      (form.identifier === undefined || [form.identifier].flat().some((name) => name === named)) &&
       (form.label === undefined || form.label === label) &&
       form.written?.(statement) !== false;
     if (GENERATABLE_FORMS.some(generated)) continue;

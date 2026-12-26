@@ -140,6 +140,12 @@ export const ownedObjectsSql = (homes: string): string => `with owned as (
 export const actsAsSql = (one: string, other: string): string =>
   `(pg_has_role(${one}, ${other}, 'USAGE') or pg_has_role(${one}, ${other}, case when current_setting('server_version_num')::integer < 160000 then 'MEMBER' else 'SET' end))`;
 
+/** Of a `pg_class` row `c`: a table under a policy, or one of the framework's own. */
+const POLICED = `c.relkind in ('r', 'p') and (c.relrowsecurity or left(c.relname, 2) = 'x_')`;
+/** Each grant `a` on it and on a column of it. */
+const GRANTS = `(select c.relacl as acl
+          union all select t.attacl from pg_attribute t where t.attrelid = c.oid and not t.attisdropped) l, aclexplode(l.acl) a`;
+
 /**
  * Whether `role` (an alias of `pg_roles`) is one the app serves with: `x_app`, or a role that may
  * INSERT, by a grant to it or to a role it may act as, into a table of `homes` that is under a policy or
@@ -148,10 +154,8 @@ export const actsAsSql = (one: string, other: string): string =>
  * is only its default grant to go by.
  */
 const servesSql = (role: string, homes: string, migrator: string): string =>
-  `(${role}.rolname = '${APP_ROLE}' or exists (select from pg_class c cross join lateral (select c.relacl as acl
-          union all select t.attacl from pg_attribute t where t.attrelid = c.oid and not t.attisdropped) l, aclexplode(l.acl) a
-        where c.relnamespace in (select n.oid from pg_namespace n where n.nspname = any (${homes}))
-        and c.relkind in ('r', 'p') and (c.relrowsecurity or left(c.relname, 2) = 'x_')
+  `(${role}.rolname = '${APP_ROLE}' or exists (select from pg_class c cross join lateral ${GRANTS}
+        where c.relnamespace in (select n.oid from pg_namespace n where n.nspname = any (${homes})) and ${POLICED}
         and a.privilege_type = 'INSERT' and a.grantee <> 0 and a.grantee <> c.relowner
         and ${actsAsSql(`${role}.oid`, 'a.grantee')})
       or exists (select from pg_default_acl d, aclexplode(d.defaclacl) a
@@ -166,16 +170,24 @@ export const servingSql = (homes: string, migrator: string): string =>
       where login.oid is distinct from ${migrator} and not login.rolsuper and not login.rolbypassrls
       and ${servesSql('login', homes, migrator)}`;
 
+/** Its kind in the list below: no object, and it stops a migration like one. */
+export const PUBLIC_INSERT = 'the right of PUBLIC to insert into';
+
 /**
  * What stands in the way of a migration: each object of `ownedObjectsSql`, its owner's name, and
  * `serves`, whether a role the app serves with is that owner or may act as it. What a login itself
  * may insert into and what it may do as a group are one question: a function of the group is its to
  * change. The one answer for the migration that stops there and for the doctor, which asks as another role.
+ * And each table a role that inserts into it would serve by, while PUBLIC may: every role does then,
+ * and nothing here says which of them is the app's.
  */
 export const servedObjectsSql = (homes: string, migrator: string): string =>
   `with serving as materialized (${servingSql(homes, migrator)})
     select w.*, r.rolname, exists (select from serving s where ${actsAsSql('s.oid', 'w.owner')}) as serves
-      from (${ownedObjectsSql(homes)}) w join pg_roles r on r.oid = w.owner`;
+      from (${ownedObjectsSql(homes)}) w join pg_roles r on r.oid = w.owner
+    union all select c.relowner, c.relnamespace, '${PUBLIC_INSERT}', format('%I.%I', n.nspname, c.relname), 0, 'public', true
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace and n.nspname = any (${homes})
+      where ${POLICED} and exists (select from ${GRANTS} where a.privilege_type = 'INSERT' and a.grantee = 0)`;
 
 /**
  * CREATE on each schema of the migrator's path, taken from PUBLIC and from `x_app`. A migration names

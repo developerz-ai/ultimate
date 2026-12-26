@@ -203,6 +203,40 @@ describe('unit · the answer a migration`s name gives', () => {
     );
   });
 
+  test('a rename that meets no column stops the command, whatever else leaves', () => {
+    const nullable = (...names: readonly string[]) =>
+      tableOf(
+        'posts',
+        names.map((name) => textColumn(name)),
+      );
+    const retired = gen({
+      before: [nullable('title')],
+      after: [tableOf('posts', [], { retired: ['title'] })],
+      name: 'retire title',
+    }).snapshot;
+    const over =
+      (current: typeof retired, name: string, ...names: readonly string[]) =>
+      () =>
+        generateMigration({
+          entities: [nullable(...names)],
+          current,
+          now: AT,
+          name,
+          rollingUnsafe: true,
+          allowDestructive: true,
+        });
+    // The one that is retired goes in this step, and with it every value.
+    const slip = 'rename titel to headline';
+    expect(over(retired, slip, 'headline')).toThrow('"posts"."title" left, and would be dropped');
+    expect(over(retired, `${slip}, drop title`, 'headline')).toThrow('to rename "titel"');
+    // And where none leaves: the new column would be empty beside the one that was meant.
+    const both = snapshotOf([nullable('title')]);
+    expect(over(both, slip, 'title', 'headline')).toThrow('no table loses a column of that name');
+    expect(over(both, 'add headline', 'title', 'headline')().up).toContain('add column "headline"');
+    // A table's name is no column's: its rename is asked for by `table:`.
+    expect(over(both, 'rename posts to articles', 'title')().up).toBe('');
+  });
+
   test('one column renamed and dropped by the same name is refused, whichever was meant', () => {
     const before = [posts('title')];
     const after = [posts('headline')];

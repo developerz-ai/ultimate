@@ -6,9 +6,16 @@
 import { finiteCount } from '@ultimat3/core';
 import type { DbClient } from './client';
 import type { EntityDescriptionLike } from './entity-shape';
-import { type PartitionMaintenanceOptions, partitionMaintenance } from './generate-partition';
+import { maintenanceBy, type PartitionMaintenanceOptions } from './generate-partition';
 import { setLocal } from './local-settings';
-import { markedFor, RANGE_END, retiringComment } from './partition-function';
+import {
+  EARLIER_PARTITION_FUNCTION,
+  markedFor,
+  PARTITION_FUNCTION,
+  PARTITION_SIGNATURE,
+  RANGE_END,
+  retiringComment,
+} from './partition-function';
 import {
   partitionRoleRefused,
   partitionSwapped,
@@ -195,12 +202,19 @@ export async function maintainPartitions(
 ): Promise<PartitionRun> {
   const { partition } = entity;
   if (partition === undefined) return { created: [], dropped: [] };
-  const create = partitionMaintenance(
+  // Until `x db gen` and `x db migrate` have run after the upgrade there is the earlier one alone,
+  // and a role that owns the table goes on with that.
+  const found = await client.one<{ readonly earlier: boolean }>(sql`
+    select to_regprocedure(${PARTITION_SIGNATURE}) is null
+      and to_regproc(${identifier(EARLIER_PARTITION_FUNCTION).text}) is not null as earlier`);
+  const fn = found?.earlier === true ? EARLIER_PARTITION_FUNCTION : PARTITION_FUNCTION;
+  const create = maintenanceBy(
+    fn,
     { ...entity, partition: { ...partition, retain: undefined } },
     instant,
     options,
   );
-  const judge = partitionMaintenance(entity, instant, options);
+  const judge = maintenanceBy(fn, entity, instant, options);
   if (create === null || judge === null) return { created: [], dropped: [] };
   const ms = finiteCount(
     'maintainPartitions',

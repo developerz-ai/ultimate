@@ -12,6 +12,7 @@ import {
   type IndexDescription,
   type SchemaDescription,
   type TableDescription,
+  type ViewDescription,
 } from './introspect';
 import { declaredIndexes } from './invariant-ddl';
 import { withSameTenantIndexes } from './same-tenant';
@@ -80,14 +81,17 @@ export function freeMovedNames(
   const recorded = new Set(
     current.tables.flatMap((table) => table.indexes.map((index) => index.name)),
   );
+  const viewIndexes = (described: readonly ViewDescription[]): readonly string[] =>
+    described.flatMap(({ create }) => create.flatMap(createdIndex));
+  const [had, has] = [current.views ?? [], views.map(viewDescriptionOf)];
+  const inViews = new Set(viewIndexes(has));
   // A table and a view have their names in the same namespace, and so has a materialized one's index.
   const relations = [...entities, ...current.tables.map(({ name }) => ({ table: name }))]
     .map(({ table }) => table)
     .concat(
-      [...(current.views ?? []), ...views.map(viewDescriptionOf)].flatMap(({ name, create }) => [
-        name,
-        ...create.flatMap(createdIndex),
-      ]),
+      [...had, ...has].map(({ name }) => name),
+      viewIndexes(had),
+      [...inViews],
     );
   const declared = [...names.values()].flatMap((held) => [...held.keys()]);
   // And the index of a constraint renames that, which has its name among its table's.
@@ -123,7 +127,9 @@ export function freeMovedNames(
   };
   const renamed = (table: string, index: IndexDescription): IndexDescription => {
     const own = names.get(table);
-    const elsewhere = [...names].some(([other, held]) => other !== table && held.has(index.name));
+    const elsewhere =
+      inViews.has(index.name) ||
+      [...names].some(([other, held]) => other !== table && held.has(index.name));
     if (index.primary || own?.has(index.name) === true || !elsewhere) return index;
     const same = [...(own ?? [])].find(
       ([each, shape]) =>

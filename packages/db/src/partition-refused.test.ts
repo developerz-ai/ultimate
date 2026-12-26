@@ -41,14 +41,14 @@ describe('partitionRoleRefused', () => {
   });
 
   test('a range is answered with the migrator`s own call, a table a shell would run left out', async () => {
-    const message = `ultimate_partitions: ${PARTITION_BACKFILL_REFUSED} table events`;
+    const message = `ultimate_maintain_partitions: ${PARTITION_BACKFILL_REFUSED} table events`;
     const refused = driverError('select 1', { severity: 'ERROR', code: '42501', message });
     const from = new Date('2025-01-09T00:00:00.000Z');
     const fixFor = async (table: string): Promise<string> => {
       const error = await partitionRoleRefused(answering(), { ...events, table }, refused, from);
       return error instanceof DbError ? error.fix : expect.unreachable('not a DbError');
     };
-    const call = `"ultimate_partitions"('events', 'timestamptz', 'month', 2, null::bigint, now(), '2025-01-09T00:00:00.000Z'::timestamptz)`;
+    const call = `"ultimate_maintain_partitions"('events', 'timestamptz', 'month', 2, null::bigint, now(), '2025-01-09T00:00:00.000Z'::timestamptz)`;
     expect(await fixFor('events')).toStartWith(
       `psql "$DATABASE_URL" -c "select ${call.replaceAll('"', '\\"')}"   # `,
     );
@@ -76,7 +76,7 @@ describe('partitionRoleRefused', () => {
   });
 
   test('a role that may not insert is told that grant, with both names screened', async () => {
-    const message = `ultimate_partitions: ${PARTITION_INSERT_REFUSED} events, which app is not`;
+    const message = `ultimate_maintain_partitions: ${PARTITION_INSERT_REFUSED} events, which app is not`;
     const refused = driverError('select 1', { severity: 'ERROR', code: '42501', message });
     const fixFor = async (table: string, role: string): Promise<string> => {
       const client = answering({ role, definer: true, granted: true });

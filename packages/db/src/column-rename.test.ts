@@ -489,7 +489,7 @@ describe('unit · the older refusals beside it', () => {
       expect(fix).not.toContain('--allow-destructive');
       expect(fix).toContain('-- rolling-unsafe: true');
       // The file may hold more than the rename: what goes with it is written again.
-      expect(fix).toContain('delete this migration and run x db gen');
+      expect(fix).toContain('pending on every database, delete it and run x db gen');
     }
     expect(judged('alter table "posts" drop column "title";')).toContain('retired');
   });

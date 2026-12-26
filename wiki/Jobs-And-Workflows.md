@@ -846,7 +846,7 @@ Under [`database.rowSecurity`](Policies-And-Authz) the worker's role owns nothin
 
 | Question | Answer |
 |---|---|
-| How | the migration's function `ultimate_partitions` runs with its owner's rights. The role may ask it for the next partition and for the retirement of an expired one, of a table that declares `partitionBy`. It still cannot create or drop a table |
+| How | the migration's function `ultimate_maintain_partitions` runs with its owner's rights. The role may ask it for the next partition and for the retirement of an expired one, of a table that declares `partitionBy`. It still cannot create or drop a table |
 | Which role may ask | one with `insert` on the table, for that table. The migration gives `execute` to each role that has it by then, and to `x_app`; granted later, the run's error prints the `grant` to run as the migrator |
 | An app from an older release | `x db gen "partitions"`, commit, `x db migrate`: one migration that writes the function again. Until then the run fails with that command |
 | A changed `ahead` or `retain` | in force once `x db gen` and `x db migrate` have run: this role's word on either is not taken |

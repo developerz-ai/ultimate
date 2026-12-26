@@ -10,6 +10,7 @@ import { DbError } from './errors';
 import { partitionKind } from './generate-partition';
 import { embeddedDev } from './migrate-dev-fix';
 import {
+  EARLIER_PARTITION_FUNCTION,
   PARTITION_BACKFILL_REFUSED,
   PARTITION_INSERT_REFUSED,
   PARTITION_LEFT_OPEN,
@@ -52,8 +53,8 @@ function backfillRefused(
     // The embedded database has no URL to hand psql, and its migrator runs migrations alone: there
     // the line is pasted whole into one, which the drift step asks to say it was written by hand.
     fix: embeddedDev()
-      ? `SELECT "ultimate_partitions"('${table}', '${kind}', '${unit}', ${ahead}, null::bigint, now(), '${since}'::timestamptz);   -- in a new packages/db/migrations/<stamp>_older_partitions.sql, under a first line "-- ungeneratable: 1", beside a copy of the newest .snapshot.json named alike; then \`x db migrate\` and the backfill()`
-      : `psql "$DATABASE_URL" -c "select \\"ultimate_partitions\\"('${table}', '${kind}', '${unit}', ${ahead}, null::bigint, now(), '${since}'::timestamptz)"   # DATABASE_URL as the migrator's; then run the backfill()`,
+      ? `SELECT "ultimate_maintain_partitions"('${table}', '${kind}', '${unit}', ${ahead}, null::bigint, now(), '${since}'::timestamptz);   -- in a new packages/db/migrations/<stamp>_older_partitions.sql, under a first line "-- ungeneratable: 1", beside a copy of the newest .snapshot.json named alike; then \`x db migrate\` and the backfill()`
+      : `psql "$DATABASE_URL" -c "select \\"ultimate_maintain_partitions\\"('${table}', '${kind}', '${unit}', ${ahead}, null::bigint, now(), '${since}'::timestamptz)"   # DATABASE_URL as the migrator's; then run the backfill()`,
     meta: { table: entity.table, sqlState: INSUFFICIENT_PRIVILEGE },
     sourceError,
   });
@@ -142,7 +143,7 @@ export async function partitionRoleRefused(
   const [found] = await client.query<FunctionRow>(sql`
     select current_user::text as role, p.prosecdef as definer,
       has_function_privilege(p.oid, 'execute') as granted
-    from pg_proc p where p.oid = to_regprocedure(${PARTITION_SIGNATURE})`);
+    from pg_proc p where p.oid = coalesce(to_regprocedure(${PARTITION_SIGNATURE}), to_regproc(${identifier(EARLIER_PARTITION_FUNCTION).text}))`);
   if (found === undefined) return error;
   const refused = `the partitions of table "${table}" were not maintained: role "${found.role}"`;
   if (renderThrowable(error).includes(PARTITION_INSERT_REFUSED)) {
@@ -162,7 +163,7 @@ export async function partitionRoleRefused(
       : `${refused} owns nothing, and the function an older release wrote runs with the caller's rights, so no next partition is made and inserts fail once the last one ends`,
     fix: found.definer
       ? // The function's name in full and not spliced; `partition-refused.test.ts` holds it to `PARTITION_SIGNATURE`.
-        `psql "$DATABASE_URL" -c 'grant execute on function "ultimate_partitions"(text, text, text, integer, bigint, timestamptz, timestamptz) to "${renderFixShellArg(found.role, '<the serving role>')}"'   # DATABASE_URL as the migrator's`
+        `psql "$DATABASE_URL" -c 'grant execute on function "ultimate_maintain_partitions"(text, text, text, integer, bigint, timestamptz, timestamptz) to "${renderFixShellArg(found.role, '<the serving role>')}"'   # DATABASE_URL as the migrator's`
       : `${REGENERATE}   # writes the function that runs with its owner's rights`,
     meta: { table, sqlState: INSUFFICIENT_PRIVILEGE },
     sourceError: error,

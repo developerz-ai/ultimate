@@ -132,9 +132,9 @@ export const migrationSnapshotMissing = (id: string, file: string): DbError => {
     // the two errors pointed at each other and an app's first migration had no way out.
     // `x db gen` is named only *after* the files it would trip over are gone.
     fix: spellable
-      ? `git checkout -- ${renderFixShellArg(file, '')}   # or, if it was never written: ` +
+      ? `git checkout -- ${renderFixShellArg(file, '')}   # or, if it was never written and no database applied this migration: ` +
         `rm ${renderFixShellArg(snapshotStem(file), '')}.* && x db gen "${renderFixShellArg(migrationNameOf(id), '')}"`
-      : `git status --short -- "*.snapshot.json"   # shows the sidecar that is gone: restore the .snapshot.json committed beside this migration, or delete every file that migration owns and rerun x db gen with its description — the file named in this error's cause carries a backtick, a dollar sign, a quote, a backslash or whitespace, so no command here can spell it`,
+      : `git status --short -- "*.snapshot.json"   # shows the sidecar that is gone: restore the .snapshot.json committed beside this migration, or, unless a database applied it, delete every file that migration owns and rerun x db gen with its description — the file named in this error's cause carries a backtick, a dollar sign, a quote, a backslash or whitespace, so no command here can spell it`,
     meta: { id, file },
   });
 };

@@ -12,6 +12,7 @@ import { migrate } from './migrate';
 import { openPartitionDatabase, type PartitionDatabase } from './partition-live-fixture';
 import { run, securedEvents, securedMetrics } from './partition-security-fixture';
 import { assertServingRoleOwnsNothing } from './row-security-role';
+import { raw } from './sql';
 
 const url = Bun.env['TEST_DATABASE_URL'];
 const hasPostgres = typeof url === 'string' && url.length > 0;
@@ -121,6 +122,49 @@ describe.skipIf(!hasPostgres)('live · postgres · whose objects stop the lockdo
       `grant select (id) on events to ${tool}`,
     );
     await neitherRefuses();
+  });
+
+  test('while PUBLIC may insert into a table under a policy every login serves: refused, with the revoke', async () => {
+    const { tool } = database;
+    await run(database.as(tool), MATCHES);
+    await run(migrator, 'create table x_kept (id int)');
+    for (const [grant, table] of [
+      ['insert', 'events'],
+      ['insert (id)', 'events'],
+      ['insert', 'x_kept'],
+    ] as const) {
+      await run(migrator, `grant ${grant} on ${table} to public`);
+      await bothRefuse(`every role of the server may insert into public.${table}`);
+      const refusal = await assertServingRoleOwnsNothing(app).catch((error: unknown) => error);
+      const line = /^psql "\$DATABASE_URL" -c '([^']+)'/.exec(
+        refusal instanceof DbError ? refusal.fix : '',
+      )?.[1];
+      expect(line).toBe(`revoke insert on public.${table} from public`);
+      await run(migrator, line ?? '');
+    }
+    // One that no policy is on says nothing of who serves.
+    await run(migrator, 'grant insert on metrics to public');
+    await neitherRefuses();
+  });
+
+  // Its login may not use the schema the ledger is in, and whoever asks as a superuser has seen it.
+  test('who migrates is told by whoever knows it, and not guessed from a table under a policy', async () => {
+    const { tool, serving, owner } = database;
+    await run(
+      database.as(tool),
+      `create function shared() returns int language sql as 'select 1'`,
+      'create table reports (id int)',
+      'alter table reports enable row level security',
+    );
+    await run(server, `grant ${tool} to ${serving}`);
+    await assertServingRoleOwnsNothing(app);
+    const [migrates] = await server.query<{ oid: string }>(
+      raw(`select oid::text as oid from pg_roles where rolname = '${owner}'`),
+    );
+    await expect(assertServingRoleOwnsNothing(app, migrates?.oid)).rejects.toMatchObject({
+      cause: expect.stringContaining(`"${tool}" owns function public.shared()`),
+      fix: expect.stringContaining(`owner to "${owner}"`),
+    });
   });
 
   test('one that has a table under a policy of its own too is not taken for the migrator', async () => {

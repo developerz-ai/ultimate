@@ -14,14 +14,12 @@ import { maintainPartitions } from './generate-partition-run';
 import type { SchemaDescription } from './introspect';
 import type { Migration } from './migrate';
 import { PARTITION_SIGNATURE, partitionSetupSql } from './partition-function';
-import { PARTITION_RIGHTS } from './partition-rights';
 import { applyScript, run, securedEvents, serverNow } from './partition-security-fixture';
-import { partitionSetupIn, sameSetup } from './partition-written';
+import { partitionSetupIn } from './partition-written';
 import { pgliteClient } from './pglite';
 import { APP_ROLE, assumeRole, ensureRowSecurityRoles, MIGRATOR_ROLE } from './row-security-roles';
 import { sidecarHash, snapshotChange, snapshotStates } from './snapshot-change';
 import { raw } from './sql';
-import { blockLabel } from './sql-tokens';
 import { statementsOf } from './statement-split';
 import { ungeneratableStatements } from './ungeneratable';
 
@@ -46,9 +44,17 @@ const again = (setup: readonly string[] | undefined, entity = securedEvents) => 
     rowSecurity: TENANTS,
   });
 };
-const olderFunction = async (): Promise<readonly string[]> =>
-  partitionSetupIn([{ up: await Bun.file(SHIPPED).text() }]) ??
-  expect.unreachable('the shipped migration holds no partition function');
+/** What an earlier release wrote for the same entity: its own function, and no lockdown of it. */
+const earlier = async (): Promise<string> => {
+  const [fn = '', lockdown = ''] = partitionSetupIn([{ up: first.up }]) ?? [];
+  const shipped = statementsOf(await Bun.file(SHIPPED).text()).find((each) =>
+    each.startsWith('create or replace function "ultimate_partitions"('),
+  );
+  return first.up
+    .replace(fn, () => `${shipped ?? expect.unreachable('it holds no partition function')};`)
+    .replace(lockdown, '')
+    .replaceAll('select "ultimate_maintain_partitions"(', 'select "ultimate_partitions"(');
+};
 
 describe('partitionSetupIn', () => {
   test('the function and its lockdown are read back as written, so nothing is written twice', () => {
@@ -60,9 +66,7 @@ describe('partitionSetupIn', () => {
   });
 
   test('`x db gen` reads it through `declaredSchema`: an older one is replaced once', async () => {
-    const [older = ''] = await olderFunction();
-    const [fn = ''] = partitionSetupIn([{ up: first.up }]) ?? [];
-    const shipped = { ...first, up: first.up.replace(fn, () => older) };
+    const shipped = { ...first, up: await earlier() };
     const gen = (...migrations: readonly (typeof first)[]) =>
       generateMigration({
         entities: [securedEvents],
@@ -78,12 +82,10 @@ describe('partitionSetupIn', () => {
   });
 
   test('over sidecars that hold only a change, it is still written once and never lost', async () => {
-    const [older = ''] = await olderFunction();
-    const [fn = ''] = partitionSetupIn([{ up: first.up }]) ?? [];
     const notes = { ...securedEvents, name: 'notes', table: 'notes', partition: undefined };
     // The chain as `x db gen` leaves it: a whole schema, then each migration's change alone.
     const chain: { readonly id: string; readonly up: string; readonly json: unknown }[] = [
-      { id: '1_events', up: first.up.replace(fn, () => older), json: first.snapshot },
+      { id: '1_events', up: await earlier(), json: first.snapshot },
     ];
     const loaded = (): readonly Migration[] => {
       const states = snapshotStates(chain);
@@ -122,54 +124,34 @@ describe('partitionSetupIn', () => {
     // And a change that says nothing of partitions, after it.
     expect(gen('4_drop_nothing', [ahead, notes])).toBe('');
     const labels = { ...notes, name: 'labels', table: 'labels' };
-    expect(gen('4_labels', [ahead, notes, labels])).not.toContain('ultimate_partitions');
+    expect(gen('4_labels', [ahead, notes, labels])).not.toContain('_partitions');
     expect(gen('5_again', [ahead, notes, labels])).toBe('');
     expect(chain).toHaveLength(4);
   });
 
-  test('the last one written counts, in any spelling, and no function is none', () => {
-    const types =
-      'text, text, text, int, pg_catalog.int8, timestamp with time zone = now(), "since" timestamptz default null';
-    const own = `CREATE FUNCTION public.ultimate_partitions(${types}) returns int as $$ $$`;
-    expect(partitionSetupIn([{ up: first.up }, { up: `-- mine\n${own};` }])).toEqual([`${own};`]);
-    expect(partitionSetupIn([{ up: own }, { up: first.up }])).toHaveLength(2);
-    // Postgres folds an unquoted name to lower case and keeps a quoted one: another function.
-    const upper = own.replace(
-      'CREATE FUNCTION public.ultimate_partitions',
-      'CREATE OR REPLACE\nFUNCTION ULTIMATE_PARTITIONS',
+  test('the last one `x db gen` wrote counts, and one of another name or another hand does not', () => {
+    const later = first.up.replaceAll('"ahead":2', '"ahead":5');
+    expect(partitionSetupIn([{ up: first.up }, { up: `-- mine\n${later}` }])?.[0]).toContain(
+      '"ahead":5',
     );
-    expect(partitionSetupIn([{ up: first.up }, { up: `${upper};` }])).toEqual([`${upper};`]);
-    const quoted = upper.replace('ULTIMATE_PARTITIONS', '"ULTIMATE_PARTITIONS"');
-    expect(partitionSetupIn([{ up: first.up }, { up: `${quoted};` }])).toHaveLength(2);
-    expect(partitionSetupIn([{ up: 'select 1; -- ultimate_partitions' }])).toBeUndefined();
-    expect(partitionSetupIn([])).toBeUndefined();
-  });
-
-  test('a function of the name with other arguments is another function, written or dropped', () => {
     const setup = partitionSetupIn([{ up: first.up }]);
     for (const other of [
-      'create function public.ultimate_partitions(parent text) returns int as $$ $$;',
-      'drop function ultimate_partitions(text);',
-      'drop function if exists "ULTIMATE_PARTITIONS"(text, text, text, integer, bigint, timestamptz, timestamptz);',
-      'drop function if exists ultimate_partitions(text, text, text, integer, bigint, timestamptz);',
-      // One in a schema of somebody's own: `down` would put that one back, and never ours.
-      `create function audit.${PARTITION_SIGNATURE} returns int as $$ $$;`,
-      `drop function audit.${PARTITION_SIGNATURE}, "Public".${PARTITION_SIGNATURE};`,
-      'drop function archive . ultimate_partitions;',
-      // A type of somebody's own that is called like Postgres' own.
-      'drop function ultimate_partitions(audit.text, text, text, integer, bigint, timestamptz, timestamptz);',
-      'drop function ultimate_partitions(text, text, text, "a.b" . int4, bigint, timestamptz, timestamptz);',
+      `-- ${PARTITION_SIGNATURE}\nselect 1;`,
+      'CREATE FUNCTION public.ultimate_maintain_partitions(a int) returns int as $$ $$;',
+      'drop function "ULTIMATE_MAINTAIN_PARTITIONS"(text);',
+      // What an earlier release wrote, and what drops it.
+      'create or replace function "ultimate_partitions"(parent text) returns int as $$ $$;',
+      'drop function if exists "ultimate_partitions";',
     ]) {
+      expect(partitionSetupIn([{ up: other }])).toBeUndefined();
       expect(partitionSetupIn([{ up: first.up }, { up: other }])).toEqual(setup);
     }
   });
 
   test.each([
     `drop function if exists ${PARTITION_SIGNATURE};`,
-    'DROP\nFUNCTION public.ultimate_partitions CASCADE;',
-    'drop routine other(int, text), ultimate_partitions(text, text, text, int4, int8, timestamp with time zone, timestamptz);',
-    `drop function if exists ultimate_partitions(text, text, text, integer, bigint, timestamptz), "public".${PARTITION_SIGNATURE};`,
-    'drop function "ultimate_partitions"(parent /* a, b) */ "text", text, text, pg_catalog . int4, bigint, timestamp with time zone, timestamptz);',
+    'DROP\nFUNCTION public.Ultimate_Maintain_Partitions CASCADE;',
+    'drop routine other(int, text), ultimate_maintain_partitions(text, text);',
   ])('dropped by a migration it is written again, and `down` drops it: %s', (up) => {
     const setup = partitionSetupIn([{ up: first.up }, { up }]);
     expect(setup).toEqual([]);
@@ -192,7 +174,7 @@ describe('partitionSetupIn', () => {
   });
 
   test('a `do` block of the author`s that calls the function is not taken for the lockdown', () => {
-    const call = `perform "ultimate_partitions"('events', 'timestamptz', 'month', 2, null);`;
+    const call = `perform "ultimate_maintain_partitions"('events', 'timestamptz', 'month', 2, null);`;
     for (const own of [
       `do $partitions$ begin ${call} insert into events select * from old_events; end $partitions$;`,
       `do $partitions$ begin ${call} insert into notes values ('<<"ultimate_partitions_lockdown">>'); end $partitions$;`,
@@ -213,7 +195,9 @@ describe('partitionSetupIn', () => {
         await ensureRowSecurityRoles(client);
         await assumeRole(client, MIGRATOR_ROLE);
         const left = async (): Promise<unknown> =>
-          client.query(raw(`select proname from pg_proc where proname = 'ultimate_partitions'`));
+          client.query(
+            raw(`select proname from pg_proc where proname = 'ultimate_maintain_partitions'`),
+          );
         await applyScript(client, first.up);
         expect(await left()).toHaveLength(1);
         await applyScript(client, first.down);
@@ -233,13 +217,12 @@ describe('partitionSetupIn', () => {
     const longer = { ...partition, retain: { after: '90d', afterMs: 90 * 86_400_000 } };
     for (const changed of [longer, { ...partition, ahead: 5 }]) {
       const next = again(setup, { ...securedEvents, partition: changed });
-      expect(next.up).toContain('create or replace function "ultimate_partitions"');
-      expect(next.up).not.toContain('select "ultimate_partitions"(');
+      expect(next.up).toContain('create or replace function "ultimate_maintain_partitions"');
+      expect(next.up).not.toContain('select "ultimate_maintain_partitions"(');
       expect(next.destructive).toBe(false);
-      // And after it, whose it was to call (`partition-rights.ts`).
-      const [rights = '', ...earlier] = statementsOf(next.down).toReversed();
-      expect(earlier.toReversed().map((statement) => `${statement};`)).toEqual([...(setup ?? [])]);
-      expect(blockLabel(rights)).toBe(PARTITION_RIGHTS);
+      expect(statementsOf(next.down).map((statement) => `${statement};`)).toEqual([
+        ...(setup ?? []),
+      ]);
     }
   });
 
@@ -266,22 +249,12 @@ describe('partitionSetupIn', () => {
       });
     const open = { ...guard([], { tables: [] }).snapshot, partitionSetup: setup };
     const { up, down } = guard(TENANTS.tenants, open);
-    expect(up).toContain('select "ultimate_partitions"(\'events\'');
+    expect(up).toContain('select "ultimate_maintain_partitions"(\'events\'');
     expect(down).toContain(
       '-- each partition of "events" stays closed to a statement that names it',
     );
     // One made in this very migration goes with its table.
     expect(first.down).not.toContain('stays closed');
-  });
-
-  test('a function that a migration wrote without `or replace` comes back too', () => {
-    const plain = partitionSetupIn([
-      { up: first.up.replace('create or replace function', 'CREATE\nFUNCTION') },
-    ]);
-    expect(plain?.[0]).toStartWith('CREATE\nFUNCTION');
-    const { partition = expect.unreachable('the fixture is partitioned') } = securedEvents;
-    const next = again(plain, { ...securedEvents, partition: { ...partition, ahead: 5 } });
-    expect(next.down).toStartWith('create or replace function "ultimate_partitions"(');
   });
 
   test(
@@ -316,28 +289,6 @@ describe('partitionSetupIn', () => {
     PGLITE_BOOT_MS,
   );
 
-  test(
-    'an older argument list comes back alone, so a call of five arguments names one function',
-    async () => {
-      const older =
-        'create or replace function "ultimate_partitions"(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamptz default now()) returns jsonb language sql as $$ select to_jsonb(6) $$;';
-      const step = again(partitionSetupIn([{ up: older }]));
-      const client = pgliteClient();
-      try {
-        await applyScript(client, older);
-        await applyScript(client, step.up);
-        await applyScript(client, step.down);
-        const answer = await client.one(
-          raw(`select "ultimate_partitions"('events', 'timestamptz', 'month', 2, null) as result`),
-        );
-        expect(answer).toEqual({ result: 6 });
-      } finally {
-        await client.close();
-      }
-    },
-    PGLITE_BOOT_MS,
-  );
-
   test('a table name cannot end the body it is listed in', () => {
     const setup = partitionSetupSql([
       {
@@ -358,12 +309,7 @@ describe('an app that still has the older function', () => {
   beforeAll(async () => {
     await ensureRowSecurityRoles(client);
     await assumeRole(client, MIGRATOR_ROLE);
-    const older = await olderFunction();
-    expect(older).toHaveLength(1);
-    // The older release's migration for the same entity: its function, and nothing after it.
-    const today = partitionSetupIn([{ up: first.up }]) ?? [];
-    const [fn = '', lockdown = ''] = today;
-    await applyScript(client, first.up.replace(fn, () => older[0] ?? '').replace(lockdown, ''));
+    await applyScript(client, await earlier());
   }, PGLITE_BOOT_MS);
   afterAll(() => client.close());
 
@@ -388,11 +334,32 @@ describe('an app that still has the older function', () => {
     expect(error.fix).toStartWith('x db gen "partitions" && x db migrate');
   });
 
-  test('the generated step repairs it, and its `down` puts the older one back', async () => {
-    const step = again(await olderFunction());
-    expect(step.up).not.toContain('create table "');
+  test('till then the owner`s run goes on with it', async () => {
     await assumeRole(client, MIGRATOR_ROLE);
-    await applyScript(client, step.up);
+    const last = monthPartition('events', await serverNow(client), 2);
+    await run(client, `drop table "${last}"`);
+    const now = await serverNow(client);
+    expect(await maintainPartitions(client, securedEvents, now)).toEqual({
+      created: [last],
+      dropped: [],
+    });
+  });
+
+  test('the generated step writes one beside it, and neither half touches the earlier one', async () => {
+    const functions = (): Promise<unknown> =>
+      client.query(
+        raw(
+          `select proname, prosrc, proacl::text, prosecdef from pg_proc where proname like 'ultimate%partitions' order by proname desc`,
+        ),
+      );
+    await assumeRole(client, MIGRATOR_ROLE);
+    await run(client, 'grant execute on function "ultimate_partitions" to x_app');
+    const before = await functions();
+    const { up, down } = again(undefined);
+    expect(up).not.toContain('create table "');
+    expect(ungeneratableStatements(up)).toEqual([]);
+    await applyScript(client, up);
+    expect(await functions()).toMatchObject([...(before as object[]), { prosecdef: true }]);
     const last = monthPartition('events', await serverNow(client), 2);
     await run(client, `drop table "${last}"`);
     await assumeRole(client, APP_ROLE);
@@ -400,22 +367,14 @@ describe('an app that still has the older function', () => {
     expect(repaired.created).toEqual([last]);
 
     await assumeRole(client, MIGRATOR_ROLE);
-    const may = async (): Promise<unknown> =>
-      client.one(
-        raw(
-          `select has_function_privilege('stranger', '${PARTITION_SIGNATURE}', 'execute') as may`,
-        ),
-      );
-    await run(client, 'reset role', 'create role stranger');
-    await assumeRole(client, MIGRATOR_ROLE);
-    expect(await may()).toEqual({ may: false });
-    await applyScript(client, step.down);
-    // That one runs as whoever calls it, and every role could.
-    expect(await may()).toEqual({ may: true });
-    expect(sameSetup(partitionSetupIn([{ up: step.down }]) ?? [], await olderFunction())).toBe(
-      true,
-    );
-    await applyScript(client, step.up);
+    await applyScript(client, down);
+    expect(await functions()).toEqual(before);
+    await applyScript(client, up);
+    // The line for later is one to run, and one that a migration may hold.
+    const line = /last one is gone: (.*)$/m.exec(up)?.[1] ?? '';
+    expect(ungeneratableStatements(line)).toEqual([]);
+    await run(client, line);
+    expect(await functions()).toHaveLength(1);
   });
 
   test('a table the function merged last does not list is named, with the command', async () => {

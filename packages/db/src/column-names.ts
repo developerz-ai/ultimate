@@ -7,6 +7,8 @@ import { pastComments } from './sql-tokens';
 
 /** After these a name is a type's or a collation's, whether or not its schema stands between. */
 const NAMES_A_TYPE = /(?:::|\bas|\bcollate)$/i;
+/** After this it is a field of what the parentheses hold: `(address).city`. */
+const NAMES_A_FIELD = /\)\s*\.$/;
 /** After these it is a part of a date: `extract(year from at)`. */
 const NAMES_A_PART = /(?:\bextract\s*\(|\binterval\s*'[^']*'(?:\s*\w+\s+to)?)$/i;
 /**
@@ -42,7 +44,9 @@ function unqualified(code: string): string {
 
 /** Whether what stands before a name says it is no column's. */
 const namesAnother = (code: string): boolean =>
-  NAMES_A_PART.test(code.trimEnd()) || NAMES_A_TYPE.test(unqualified(code));
+  NAMES_A_PART.test(code.trimEnd()) ||
+  NAMES_A_FIELD.test(code.trimEnd()) ||
+  NAMES_A_TYPE.test(unqualified(code));
 
 /**
  * `expression` with the column under its new name, quoted or bare as it was. A literal is data, and

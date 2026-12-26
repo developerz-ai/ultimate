@@ -1,4 +1,4 @@
-// Single responsibility: the text of `ultimate_partitions`, the one function that creates and
+// Single responsibility: the text of `ultimate_maintain_partitions`, the one function that creates and
 // retires partitions, and of the statement that locks it down. It runs as its OWNER (`security
 // definer`), so the serving role, which owns nothing, can ask for the next partition. All it can
 // ask about is the list the migration wrote into the body: a table, its interval, its retention.
@@ -6,7 +6,14 @@
 import { APP_ROLE } from './row-security-roles';
 import { identifier, literal } from './sql';
 
-export const PARTITION_FUNCTION = 'ultimate_partitions';
+export const PARTITION_FUNCTION = 'ultimate_maintain_partitions';
+
+/**
+ * What a release up to 33.3 wrote. It runs with the rights of whoever calls it, so it lets nobody do
+ * more than they could, and no migration touches it: the pods of that release call it until the last
+ * one is gone, and a rollback finds it as it was, whoever may execute it.
+ */
+export const EARLIER_PARTITION_FUNCTION = 'ultimate_partitions';
 
 /** `_p20261101`: the suffix every partition carries — its lower bound, UTC, `YYYYMMDD`. */
 export const PARTITION_SUFFIX_BYTES = 10;
@@ -131,9 +138,10 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
  *   cannot run in a function, so the OLDEST expired partition is detached and dropped here, by the
  *   same clock: `instant` can keep one longer and never take one early.
  *
- * Every name is resolved in `pg_catalog` alone. The schema the tables live in rides second on the
- * function's own `search_path` (`partitionLockdownSql`), is read off it by the first expression to
- * run, and is taken off the path by the second. A partition of a table with row security gets it
+ * Every name is resolved in `pg_catalog` alone. The schemas of the migrator's path ride on the
+ * function's own `search_path` (`partitionLockdownSql`), are read off it by the first expression to
+ * run, and are taken off the path by the second. A table is the first of its name in them, as it is
+ * for every statement, and its partitions are made beside it. A partition of a table with row security gets it
  * enabled and forced with no policy: a read through the table never asks a partition's, and one
  * that names the partition finds nothing. That holds for a partition of a partition, and for one
  * another role owns where the function may alter it. Where it may not, the table's owner gets an
@@ -148,7 +156,8 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
  * replaced makes nothing by the rights it had over the old one. An isolation level that would answer
  * from before the lock is refused, and the runner and the migrations name theirs. What is
  * dropped is judged again under its own lock, by its OID, and never by its name alone: the name may
- * be another table's by then. A detached one is asked for its rows too, since its mark may be older
+ * be another table's by then. A detached one is asked for its rows too, under no lock but its own,
+ * since that can be a scan: a call that holds the table already leaves it to the next run. It is asked since its mark may be older
  * than what somebody has done with it, and by the end the mark has under that lock, since somebody may
  * have corrected it in the wait: Postgres answers from the CHECK that a concurrent detach
  * leaves, and reads the table only where there is none. Nor does the name say what a partition holds: it has expired when the
@@ -160,18 +169,19 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
 export const partitionFunctionSql = (tables: readonly PartitionRegistration[]): string =>
   `create or replace function ${NAME}(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamptz default now(), since timestamptz default null) returns jsonb language plpgsql set datestyle = 'ISO, YMD' set timezone = 'UTC' set row_security = 'off' set constraint_exclusion = 'on' as $partitions$
 declare
-  home text := (pg_catalog.current_schemas(false))[2];
+  homes name[] := pg_catalog.current_schemas(false);
   pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
   registered jsonb := ${registryLiteral(tables)} -> parent;
   caller text := coalesce(nullif(current_setting('role'), 'none'), session_user::text);
-  parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean; past boolean; locked boolean := false;
+  home text; parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean; past boolean; locked boolean := false;
   step interval; head timestamp; low timestamp; high timestamp; cut timestamp; ends timestamp;
   part text; part_oid oid; child record; held oid[]; starts timestamp[]; stops timestamp[];
   created text[] := '{}'; dropped text[] := '{}'; expired jsonb := '[]'; opened jsonb := '[]';
 begin
-  select c.oid, c.relowner into parent_oid, parent_owner
+  select c.oid, c.relowner, n.nspname into parent_oid, parent_owner, home
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = home and left(home, 3) <> 'pg_' and c.relname = parent and c.relkind = 'p';
+    where n.nspname = any (homes) and left(n.nspname, 3) <> 'pg_' and c.relname = parent and c.relkind = 'p'
+    order by array_position(homes, n.nspname) limit 1;
   if not found then
     raise exception 'X_MIGRATION_PARTITION_CHANGE: table % is not partitioned, and its entity declares partitionBy', parent
       using errcode = '42809', hint = 'Postgres cannot partition a table in place: declare a new entity with partitionBy, run partitions() with from: <its oldest row>, then backfill() it';
@@ -260,6 +270,7 @@ begin
       where not (c.relrowsecurity and c.relforcerowsecurity) order by c.relname loop
       if child.closes then
         execute format('lock table only %I.%I in access exclusive mode', home, parent);
+        locked := true;
         continue when not exists (with recursive over as (select h.inhparent from pg_inherits h where h.inhrelid = child.name
             union select h.inhparent from pg_inherits h join over on h.inhrelid = over.inhparent)
           select from over where over.inhparent = parent_oid);
@@ -291,8 +302,11 @@ begin
         expired := expired || jsonb_build_object('name', child.name, 'state', child.state);
         continue;
       end if;
-      execute format('lock table only %I.%I in access exclusive mode', home, parent);
-      continue when to_regclass(format('%I.%I', home, child.name)) is distinct from child.id;
+      if child.state <> 'detached' then
+        execute format('lock table only %I.%I in access exclusive mode', home, parent);
+        locked := true;
+      end if;
+      continue when to_regclass(format('%I.%I', home, child.name)) is distinct from child.id or locked and child.state = 'detached';
       execute format('lock table only %I.%I in access exclusive mode', home, child.name);
       select h.inhdetachpending, ${RANGE_END} into pending, ends from pg_class c
         left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
@@ -324,8 +338,8 @@ end $partitions$;`;
 /**
  * What makes the function safe to hand out, in one statement and in this order: `execute` taken
  * from `public`, then the owner's rights with the pinned path, then `execute` for each role that
- * may INSERT into a registered table, or into some of its columns: the function's own question, so
- * a role it would serve is never one that may not call it. Whatever the operator named it, that is
+ * may INSERT into a registered table, or into some of its columns, its owner for one: the function's
+ * own question, so a role it would serve is never one that may not call it. Whatever the operator named it, that is
  * the role whose inserts fail when the partitions run out. `x_app` gets it too: on the engines whose
  * roles are ours its table grants come only at boot. Until it has run, the function is an ordinary one.
  *
@@ -337,6 +351,7 @@ export const partitionLockdownSql = (tables: readonly PartitionRegistration[]): 
   `do $partitions$
 <<"${PARTITION_LOCKDOWN}">>
 declare
+  homes name[] := pg_catalog.current_schemas(false);
   home text := pg_catalog.current_schema();
   path text := pg_catalog.current_setting('search_path');
   pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
@@ -344,12 +359,13 @@ declare
   writer record;
 begin
   execute format('revoke all on function %s from public', fn);
-  execute format('alter function %s security definer set search_path = pg_catalog, %I, pg_temp', fn, home);
+  execute format('alter function %s security definer set search_path = pg_catalog, %s, pg_temp', fn,
+    (select string_agg(quote_ident(u.name), ', ' order by u.at) from unnest(homes) with ordinality as u(name, at) where left(u.name, 3) <> 'pg_'));
   for writer in select r.rolname from pg_roles r where r.rolname = '${APP_ROLE}' or exists (
     select from pg_class c join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = home and c.relkind = 'p' and not r.rolsuper and r.rolname !~ '^pg_'
+    where n.nspname = any (homes) and c.relkind = 'p' and not r.rolsuper and r.rolname !~ '^pg_'
     and c.relname in (select jsonb_object_keys(${registryLiteral(tables)}))
-    and r.oid <> c.relowner and has_any_column_privilege(r.oid, c.oid, 'INSERT')) loop
+    and has_any_column_privilege(r.oid, c.oid, 'INSERT')) loop
     execute format('grant execute on function %s to %I', fn, writer.rolname);
   end loop;
   perform set_config('search_path', path, true);
@@ -360,9 +376,3 @@ export const partitionSetupSql = (tables: readonly PartitionRegistration[]): rea
   partitionFunctionSql(tables),
   partitionLockdownSql(tables),
 ];
-
-/**
- * The function's first signature, before `since` existed: `create or replace` with another argument
- * list makes an OVERLOAD, and a call naming five arguments then matches both (`42725`).
- */
-export const PARTITION_FUNCTION_RETIRED_SQL = `drop function if exists ${NAME}(text, text, text, integer, bigint, timestamptz);`;

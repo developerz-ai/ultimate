@@ -15,6 +15,7 @@ import { openPartitionDatabase, type PartitionDatabase } from './partition-live-
 import { applyScript, run, securedEvents, securedMetrics } from './partition-security-fixture';
 import { assertServingRoleOwnsNothing } from './row-security-role';
 import { raw } from './sql';
+import { pastComments } from './sql-tokens';
 import { statementsOf } from './statement-split';
 
 const url = Bun.env['TEST_DATABASE_URL'];
@@ -93,7 +94,7 @@ const generate = (
 /** What the fixture's own migration left: the policy on `events`, and no lockdown of the schema. */
 const recorded = generate(base, { tables: [] }).snapshot;
 const scripts = (migration: GeneratedMigration): readonly string[] =>
-  [migration.up, migration.followUp?.up ?? ''].flatMap(statementsOf);
+  [migration.up, migration.followUp?.up ?? ''].flatMap(statementsOf).map(pastComments);
 const isLockdown = (statement: string): boolean => statement.includes('"ultimate_schema"');
 
 describe.skipIf(!hasPostgres)('live · postgres · who may create where the migrator does', () => {
@@ -134,7 +135,7 @@ describe.skipIf(!hasPostgres)('live · postgres · who may create where the migr
       return found === null ? [] : [{ signature: found[1] ?? '', returns: found[2] ?? '' }];
     });
     const names = heads.map(({ signature }) => signature.split('"')[1]);
-    expect(names).toContain('ultimate_partitions');
+    expect(names).toContain('ultimate_maintain_partitions');
     expect(names).toContain('ultimate_refuse_append_only');
     expect(names).toContain('ultimate_record_history');
     expect(names).toContain('ultimate_guard_history');
@@ -142,7 +143,7 @@ describe.skipIf(!hasPostgres)('live · postgres · who may create where the migr
     // The fixture's own partition function out of the way, so that name can be taken as well.
     const plant = ({ signature, returns }: (typeof heads)[number]): string =>
       `create function ${signature} returns ${returns} language plpgsql as $f$ begin return null; end $f$`;
-    await run(migrator, 'drop function "ultimate_partitions"');
+    await run(migrator, 'drop function "ultimate_maintain_partitions"');
     for (const head of heads) {
       await run(app, plant(head));
       const creates = scripts(next).filter((statement) => statement.includes(head.signature));
@@ -198,7 +199,11 @@ describe.skipIf(!hasPostgres)('live · postgres · who may create where the migr
     async (when) => {
       await ownSchema();
       const { owner, tool } = database;
-      await run(migrator, 'drop table events, metrics', 'drop function "ultimate_partitions"');
+      await run(
+        migrator,
+        'drop table events, metrics',
+        'drop function "ultimate_maintain_partitions"',
+      );
       await run(
         database.as(tool),
         `create function matches(a char, b char) returns boolean language sql as 'select true'`,

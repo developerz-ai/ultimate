@@ -169,7 +169,7 @@ async function openingsIn(client: DbClient): Promise<readonly Finding[]> {
     findings.unshift(memberFinding(migrator.spelled, migrator.members));
   }
   try {
-    await assertServingRoleOwnsNothing(client);
+    await assertServingRoleOwnsNothing(client, migrator?.oid);
   } catch (error) {
     if (!(error instanceof DbError) || error.code !== 'X_DB_ROW_SECURITY_BYPASSED') throw error;
     findings.push(findingFrom(error));

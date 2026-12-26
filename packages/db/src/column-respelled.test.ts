@@ -100,6 +100,12 @@ describe('unit · an expression over a renamed column', () => {
       ["time at time zone 'UTC' > now()", 'time', "x at time zone 'UTC' > now()"],
       ['at at time zone zone > now()', 'at', 'x at time zone zone > now()'],
       ['at at time zone zone > now()', 'zone', 'at at time zone x > now()'],
+      // Nor is a field of a value in parentheses the column of its name.
+      [
+        'title <> (at).title and (make()) . title > 0',
+        'title',
+        'x <> (at).title and (make()) . title > 0',
+      ],
       // Neither is one that only begins like it.
       ['double + precision_at > 0', 'double', 'x + precision_at > 0'],
     ] as const;

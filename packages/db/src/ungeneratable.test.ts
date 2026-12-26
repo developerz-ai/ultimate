@@ -11,7 +11,6 @@ import type {
 } from './entity-shape';
 import { generateMigration, snapshotOf } from './generate';
 import type { SchemaDescription } from './introspect';
-import { partitionSetupSql } from './partition-function';
 import { tenantPoliciesIn } from './row-security-written';
 import { stripSqlNoise } from './sql-noise';
 import { blockLabel } from './sql-tokens';
@@ -382,10 +381,9 @@ describe('unit · the generatable list is the generators own output', () => {
           { table: 'ledger', column: 'id' },
         ],
       },
-      // An earlier function and an earlier view: who has a right to them is kept, and given again.
+      // An earlier view: who has a right to it is kept, and given again.
       current: {
         ...before,
-        partitionSetup: partitionSetupSql([]),
         views: [{ name: 'live_tags', create: ['create view "live_tags" as select 1;'] }],
       },
       name: 'drop legacy',

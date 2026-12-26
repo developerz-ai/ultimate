@@ -8,14 +8,13 @@ import type { EntityDescriptionLike, PartitionDescriptionLike } from './entity-s
 import { DbError } from './errors';
 import { findTable, type SchemaDescription } from './introspect';
 import {
+  EARLIER_PARTITION_FUNCTION,
   PARTITION_FUNCTION,
-  PARTITION_FUNCTION_RETIRED_SQL,
   PARTITION_SIGNATURE,
   type PartitionRegistration,
   partitionSetupSql,
 } from './partition-function';
-import { keepPartitionRightsSql, restorePartitionRightsSql } from './partition-rights';
-import { sameArguments, sameSetup } from './partition-written';
+import { sameSetup } from './partition-written';
 import { identifier, literal, raw, type SqlFragment, sql } from './sql';
 
 export { PARTITION_FUNCTION } from './partition-function';
@@ -69,17 +68,25 @@ export interface PartitionMaintenanceOptions {
  * preparation must not drop the partitions it just made for rows older than the window.
  * Answers one row, `{ result: { created, expired, dropped } }`. `null` on a plain table.
  */
-export function partitionMaintenance(
+export const partitionMaintenance = (
   entity: EntityDescriptionLike,
   instant: Date,
   options: PartitionMaintenanceOptions = {},
+): SqlFragment | null => maintenanceBy(PARTITION_FUNCTION, entity, instant, options);
+
+/** The same call to `fn`: an app that has not migrated since the upgrade has the earlier one alone. */
+export function maintenanceBy(
+  fn: string,
+  entity: EntityDescriptionLike,
+  instant: Date,
+  options: PartitionMaintenanceOptions,
 ): SqlFragment | null {
   const partition = entity.partition;
   if (partition === undefined) return null;
   const from = options.from === undefined ? null : options.from.toISOString();
   const keep =
     partition.retain === undefined || from !== null ? null : Math.trunc(partition.retain.afterMs);
-  return sql`select ${raw(identifier(PARTITION_FUNCTION).text)}(${entity.table}, ${partitionKind(entity, partition)}, ${partition.interval}, ${Math.trunc(partition.ahead)}::integer, ${keep}::bigint, ${instant.toISOString()}::timestamptz, ${from}::timestamptz) as result`;
+  return sql`select ${raw(identifier(fn).text)}(${entity.table}, ${partitionKind(entity, partition)}, ${partition.interval}, ${Math.trunc(partition.ahead)}::integer, ${keep}::bigint, ${instant.toISOString()}::timestamptz, ${from}::timestamptz) as result`;
 }
 
 /** What the function may do, one entry per partitioned entity: its whole authority. */
@@ -100,6 +107,9 @@ const registrations = (
     ];
   });
 
+/** For whoever reads the migration: nothing drops that function for them. */
+const EARLIER_KEPT = `-- the function of an earlier release stays, since pods of that release call it. Once the last one is gone: drop function if exists ${identifier(EARLIER_PARTITION_FUNCTION).text}(text, text, text, integer, bigint, timestamptz, timestamptz);`;
+
 /**
  * A NEW partitioned table gets the function and its first partitions; an existing one that newly
  * declares `partitionBy` gets them too — if the hand-edit recipe already partitioned it, that is
@@ -109,8 +119,9 @@ const registrations = (
  *
  * The function is written again whenever the migrations hold another text than today's, or none: a release
  * that changed it, a partitioned entity added or dropped, a changed `ahead` or `retain`. `down`
- * puts the earlier one back with the rights it had (`partition-rights.ts`), so rolled-back code does
- * not run under a shorter retention, or drops the function where no migration before this one wrote any.
+ * puts the earlier text back, so rolled-back code does not run under a shorter retention, or drops the
+ * function where no migration before this one wrote any. One of a release up to 33.3 has another name
+ * and is left alone, by `up` and by `down` (`EARLIER_PARTITION_FUNCTION`).
  *
  * `guarded` are the tables this migration gives their policy. One that has its partitions already
  * is called for as well: the function closes each to a statement that names it.
@@ -150,28 +161,18 @@ export function partitionPlan(
   const setup = none ? [] : partitionSetupSql(registered);
   const outdated = !sameSetup(written ?? [], setup);
   if (calls.length === 0 && !outdated) return;
-  const replaced = outdated ? (written ?? []) : [];
-  const [fn, ...lockdown] = setup;
-  if (fn === undefined || replaced.length === 0) {
-    plan.up.push(PARTITION_FUNCTION_RETIRED_SQL, ...setup, ...calls);
-    if (written === undefined || outdated) {
-      plan.down.push(`drop function if exists ${PARTITION_SIGNATURE};`);
-    }
-    return;
+  if (
+    written === undefined &&
+    entities.some(({ table }) => findTable(current, table)?.partitioned)
+  ) {
+    plan.up.push(EARLIER_KEPT);
   }
-  const keep = keepPartitionRightsSql();
-  plan.up.push(fn, keep, PARTITION_FUNCTION_RETIRED_SQL, ...lockdown, ...calls);
-  // `down` is reversed whole, so what is last to run goes in first. Of another argument list the
-  // earlier one comes back beside this one, which goes once its rights are read: every call would be
-  // ambiguous. Always `or replace`, whatever the migration that wrote it said.
-  const inPlace = sameArguments(replaced);
-  if (!inPlace) plan.down.push(`drop function if exists ${PARTITION_SIGNATURE};`);
-  plan.down.push(
-    restorePartitionRightsSql(inPlace),
-    ...replaced
-      .map((each) => each.replace(/^create\s+function/i, 'create or replace function'))
-      .reverse(),
-  );
+  plan.up.push(...setup, ...calls);
+  // `down` is reversed whole, so the earlier text goes in last statement first. In place: who may
+  // execute it stays as this one's lockdown left it.
+  if (written === undefined || written.length === 0) {
+    plan.down.push(`drop function if exists ${PARTITION_SIGNATURE};`);
+  } else if (outdated) plan.down.push(...written.toReversed());
 }
 
 /** An existing partitioned table losing `partitionBy`: no in-place statement does it. */

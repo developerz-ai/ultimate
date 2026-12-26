@@ -347,6 +347,23 @@ test('unit · db · nor under the name of a materialized view`s index, recorded 
   expect(up).toContain('alter index "shared_idx" rename to "shared_idx_was5";');
 });
 
+test('unit · db · an index whose name a new materialized view`s index takes goes aside too', () => {
+  const { up } = generateMigration({
+    entities: [
+      indexed('notes', ['id', 'title']),
+      {
+        ...indexed('totals', ['id', 'title'], 'shared_idx'),
+        view: { sql: 'select id, title from notes', materialized: true },
+      },
+    ],
+    current: snapshotOf([indexed('notes', ['id', 'title'], 'shared_idx')]),
+    name: 'move the index',
+  });
+  const aside = up.indexOf('alter index "shared_idx" rename to "shared_idx_was";');
+  expect(aside).toBeGreaterThanOrEqual(0);
+  expect(up.indexOf('create index "shared_idx" on "totals"')).toBeGreaterThan(aside);
+});
+
 // `identifier()` refuses such a name, so no entity has one: a snapshot written by hand can.
 test('unit · db · a quote in the name of a view`s index is read as Postgres reads it', () => {
   const { up } = generateMigration({

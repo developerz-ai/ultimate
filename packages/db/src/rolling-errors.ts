@@ -135,7 +135,7 @@ function keptInPlace(first: RollingUnsafeStatement): string {
   const old = renderFixShellArg(first.column ?? undefined, '<the old name>');
   // Its sidecar records the new name too, so the file goes whole and what else it did is written anew.
   const again =
-    'then delete this migration and run x db gen, which writes again whatever else the entities changed (carry over what was written by hand): no';
+    'then, only if x db status --json shows this migration pending on every database, delete it and run x db gen, which writes again whatever else the entities changed (carry over what was written by hand): no';
   return first.kind === 'rename-table'
     ? `table: '${old}'   # on the renamed entity(), ${again} row moves, and the pods of both releases read it`
     : `.column('${old}')   # on the renamed property of ${renderFixShellArg(first.table, '<entity>')}, ${again} data moves, and the pods of both releases read it`;

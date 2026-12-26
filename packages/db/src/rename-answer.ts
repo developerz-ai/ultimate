@@ -291,15 +291,22 @@ function renamedAndDropped(
 
 /**
  * A rename asked for by a name no column that leaves has: a slip, and the column it meant would be
- * dropped. `lost` are the ones nobody answered for.
+ * dropped, or stay beside a new, empty one. `lost` are the ones nobody answered for.
  */
 function renameOfNothing(asked: string, lost: readonly Fate[], rest: readonly Fate[]): DbError {
   const others = shownFates(rest);
   const open = shownFates(lost);
   const name = (to: string | null): string =>
     answerName([...others, ...open.map((each) => ({ ...each, to }))]);
+  const cause = `the name asks to rename ${quoted(asked)}, and no table loses a column of that name`;
+  if (lost.length === 0) {
+    return migrationIrreversible(
+      cause,
+      'x db gen "<name>"   # <name>: one that says no rename, or `rename <the old column> to <the new one>` where the entity declares the new one in place of the old',
+    );
+  }
   return migrationIrreversible(
-    `the name asks to rename ${quoted(asked)}, and no table loses a column of that name: ${lost.map(({ entity, from }) => `"${entity.table}"."${from}"`).join(', ')} left, and would be dropped with every value`,
+    `${cause}: ${lost.map(({ entity, from }) => `"${entity.table}"."${from}"`).join(', ')} left, and would be dropped with every value`,
     `x db gen ${migrationNameArg(name('<column>'))} --rolling-unsafe   # <column>: the new name of each — not renamed: x db gen ${migrationNameArg(name(null))}`,
   );
 }
@@ -411,23 +418,29 @@ export function renamedColumns(
       answered.push({ entity, from: held.name, to });
     }
     for (const column of leaving.values()) {
-      if (isRetired(entity, column)) continue;
+      if (entity.retired?.includes(column.name) === true) continue;
       const fate: Fate = { entity, from: column.name, to: null };
       if ([...drops].some((asked) => isNamed(asked, entity.table, column.name))) {
         dropped.push(fate);
         continue;
       }
-      const candidates = couldBecome(column, arriving);
+      // One retired before goes now, and nobody asks what became of it.
+      const candidates = column.retired === true ? [] : couldBecome(column, arriving);
       if (candidates.length > 0) open.push({ entity, column, candidates });
       else lost.push(fate);
     }
   }
   const rollingUnsafe = consent.rollingUnsafe === true;
   if (open.length > 0) throw renamedOrDropped(open, answered, dropped, rollingUnsafe);
-  const slip = renames.find(({ from }) => !met.has(from));
-  if (slip !== undefined && lost.length > 0) {
-    throw renameOfNothing(slip.from, lost, [...answered, ...dropped]);
-  }
+  // Of a column that stays, or of a table (`tableDropRefusal`'s to judge), it is only a name, as long
+  // as nothing else is lost beside it.
+  const isThere = (asked: string): boolean =>
+    current.tables.some(
+      ({ name, columns }) =>
+        name === asked || columns.some((column) => isNamed(asked, name, column.name)),
+    );
+  const slip = renames.find(({ from }) => !met.has(from) && (lost.length > 0 || !isThere(from)));
+  if (slip !== undefined) throw renameOfNothing(slip.from, lost, [...answered, ...dropped]);
   if (answered.length > 0 && !rollingUnsafe) throw renameNotRolling(answered, dropped);
   return { renamed: answered, dropped };
 }

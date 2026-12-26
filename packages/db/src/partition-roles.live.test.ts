@@ -46,7 +46,7 @@ describe.skipIf(!hasPostgres)('live · postgres · the partition function and it
   let now = new Date(0);
   const month = (offset: number, table = 'events'): string => monthPartition(table, now, offset);
   const ask = (table: string): string =>
-    `select "ultimate_partitions"('${table}', 'timestamptz', 'month', 0, 0) as result`;
+    `select "ultimate_maintain_partitions"('${table}', 'timestamptz', 'month', 0, 0) as result`;
   const refused = (sent: Promise<unknown>, state = '42501'): Promise<void> =>
     expect(sent).rejects.toMatchObject({ meta: { sqlState: state } });
   const back = (months: number): Date =>
@@ -229,7 +229,9 @@ describe.skipIf(!hasPostgres)('live · postgres · the partition function and it
         name: 'again',
         rowSecurity: { enabled: true, tenants: [{ table: 'events', column: 'org_id' }] },
       });
-      const calls = statementsOf(up).filter((each) => /^select "ultimate_p.*'events'/.test(each));
+      const calls = statementsOf(up).filter((each) =>
+        /^select "ultimate_maintain.*'events'/.test(each),
+      );
       await expect(
         migrate({
           migrations: [{ id: '1_again', name: 'again', up: calls.join(';'), down: '' }],
@@ -459,10 +461,18 @@ describe.skipIf(!hasPostgres)('live · postgres · the partition function and it
         `create function public."${name}"(${args}) returns ${returns} language plpgsql as $f$ begin raise exception 'hijacked as %', current_user; end $f$`;
       // Closer matches than the framework's own calls in a migration would be, spelled carelessly.
       const traps = [
-        ['ultimate_partitions', 'text, text, text, integer, bigint', 'jsonb'],
-        ['ultimate_partitions', 'text, text, text, integer, text', 'jsonb'],
-        ['ultimate_partitions', 'text, text, text, integer, bigint, timestamptz, text', 'jsonb'],
-        ['ultimate_partitions', 'text, text, text, integer, text, timestamptz, text', 'jsonb'],
+        ['ultimate_maintain_partitions', 'text, text, text, integer, bigint', 'jsonb'],
+        ['ultimate_maintain_partitions', 'text, text, text, integer, text', 'jsonb'],
+        [
+          'ultimate_maintain_partitions',
+          'text, text, text, integer, bigint, timestamptz, text',
+          'jsonb',
+        ],
+        [
+          'ultimate_maintain_partitions',
+          'text, text, text, integer, text, timestamptz, text',
+          'jsonb',
+        ],
         ['format', 'text, name', 'text'],
       ] as const;
       await run(app, ...traps.map(([name, args, returns]) => hijack(name, args, returns)));
