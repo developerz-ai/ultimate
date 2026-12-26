@@ -330,34 +330,92 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     }
   });
 
-  test('a filtered write is refused when no key of its `contains` is left, and a read is not', async () => {
+  test('a filtered write is refused when no key of its operand is left, and a read is not', async () => {
     const warn = spyOn(logger, 'warn').mockImplementation(() => {});
-    const every = (await db.docs.all()).length;
+    const every = await db.docs.count();
+    const none = { kind: undefined, tag: undefined };
+    const lost: readonly (readonly [string, unknown])[] = [
+      ['every key', none],
+      ['what a toJSON answers', { toJSON: () => none }],
+    ];
+    const hop = (value: unknown) =>
+      ({
+        via: { column: 'data', entity: 'json_operand_docs', target: 'data' },
+        where: [{ column: 'data', op: 'contains', value }],
+      }) as const;
     try {
-      const none = { kind: undefined, tag: undefined };
-      const objects = await labels('data', 'contains', {});
-      expect(await labels('data', 'contains', none)).toEqual(objects);
-      const node = {
-        or: [
-          { column: 'label', op: 'eq', value: 'nobody' },
-          { column: 'data', op: 'contains', value: none },
-        ],
-      } as const;
-      for (const chain of [
-        db.docs.andWhere('data', 'contains', none),
-        db.docs.andWhereNode(node),
-      ]) {
-        await expect(chain.deleteAll()).rejects.toBeUltimateError('X_WRITE_UNFILTERED');
-        await expect(chain.updateAll({ label: 'lost' })).rejects.toBeUltimateError(
-          'X_WRITE_UNFILTERED',
-        );
+      expect(await labels('data', 'contains', none)).toEqual(await labels('data', 'contains', {}));
+      for (const [name, value] of lost) {
+        const chains = [
+          db.docs.andWhere('data', 'contains', value),
+          db.docs.andWhere('data', 'neq', value),
+          db.docs.where({ label: 'object' }).andWhere('data', 'contains', value),
+          db.docs.andWhereNode({
+            or: [
+              { column: 'label', op: 'eq', value: 'nobody' },
+              { column: 'data', op: 'contains', value },
+            ],
+          }),
+          db.docs.andWhereNode(hop(value)),
+        ];
+        for (const [at, chain] of chains.entries()) {
+          for (const send of [() => chain.deleteAll(), () => chain.updateAll({ label: 'lost' })]) {
+            const code = await send().catch((error: unknown) => (error as EntityError).code);
+            expect([name, at, code]).toEqual([name, at, 'X_WRITE_UNFILTERED']);
+          }
+        }
       }
+      expect(await db.docs.where({ label: 'lost' }).count()).toBe(0);
       expect(await db.docs.count()).toBe(every);
       // One key is left, so the write is bounded by it; and `{}` is what somebody wrote.
       const one = db.docs.andWhere('data', 'contains', { a: 'nobody', tag: undefined });
       expect(await one.deleteAll()).toBe(0);
       const named = db.docs.where({ label: 'nobody' }).andWhere('data', 'contains', {});
       expect(await named.deleteAll()).toBe(0);
+      // Fewer rows, and no more: `{}` alone is in `{}`, and equal to it.
+      for (const op of ['eq', 'contained-by'] as const) {
+        expect(await labels('data', op, none)).toEqual(['empty']);
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('the operand a filtered write is judged by is the one it binds: a toJSON is asked once', async () => {
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      for (const op of ['contains', 'neq'] as const) {
+        for (const first of [{ a: 'nobody' }, 'nobody', null, 7]) {
+          let asked = 0;
+          const turning = {
+            toJSON: () => {
+              asked += 1;
+              return asked === 1 ? first : { gone: undefined };
+            },
+          };
+          const chain = db.docs.where({ label: 'nobody' }).andWhere('data', op, turning);
+          expect(await chain.deleteAll()).toBe(0);
+          expect([op, first, asked]).toEqual([op, first, 1]);
+        }
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('a filtered write by `neq` excepts what the toJSON of its operand says, a string and null too', async () => {
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      for (const [says, label] of [
+        ['5', 'digits'],
+        [null, 'null'],
+        [{ a: 1 }, 'object'],
+        [5, 'number'],
+      ] as const) {
+        const other = db.docs.where({ label }).andWhere('data', 'neq', { toJSON: () => says });
+        expect([label, await other.updateAll({ label: 'moved' })]).toEqual([label, 0]);
+      }
+      expect(warn.mock.calls).toEqual([]);
     } finally {
       warn.mockRestore();
     }

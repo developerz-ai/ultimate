@@ -5,12 +5,12 @@
 
 import type { EntityCore } from './entity';
 import { describeCommand, EntityError, patchEmpty, writeUnfiltered } from './errors';
-import { isAllUnset } from './json-operand';
 import { equalsNoValue } from './operand-value';
 import type { RowUpdate } from './patch-increment';
 import { namedColumns, readPlan } from './plan';
-import { isGroup, orMembers } from './predicate-node';
-import { operandKind } from './predicate-operand';
+import { isGroup, orMembers, viaValue } from './predicate-node';
+import { operandKind, settledJson } from './predicate-operand';
+import { viaTarget } from './predicate-screen';
 import type { FilteredWriteOptions } from './repo';
 import { SEARCH_PROPERTY } from './search';
 import type { Predicate, QueryPlan } from './tenancy';
@@ -117,22 +117,38 @@ const exceptsNoRow = <Row>(
 };
 
 /**
- * `contains` with every key of its operand `undefined` asks for `{}`, which every object contains: a
- * read answers them all, and a write that meant some of them is refused, as `chainUndefined` is.
+ * An operand that lost every key it had is `{}`: every object contains it, and `neq` excepts the
+ * empty one alone. A read answers those rows, and a write that meant some of them is refused, as
+ * `chainUndefined` is. `eq`, `in` and `contained-by` find fewer rows by it, never more.
  */
-const containsAnything = <Row>(
-  entity: EntityCore<Row>,
+const lostEveryKey = <Row>(entity: EntityCore<Row>, op: string, leaf: Predicate): EntityError =>
+  new EntityError({
+    code: 'X_WRITE_UNFILTERED',
+    cause: `${entity.$name}.where(…).${verbOf(op)}() — every key of the operand of ${leaf.op} on ${leaf.column} is undefined, so nothing is left of it and the write would reach rows nobody named`,
+    fix: `db.${entity.$name}.andWhere('${leaf.column}', '${leaf.op}', { key: value })   # check the value is defined before the write; {} says the empty object, where that is meant`,
+  });
+
+/**
+ * The filter with each object a `contains` or a `neq` compares a `json()` column with as the plain
+ * value it is sent as, at every depth and past a hop: judged here and bound by the write, one value.
+ */
+const settled = (
+  entity: EntityCore,
   op: string,
   where: readonly Predicate[],
-): EntityError | undefined => {
-  const open = firstLeaf(where, (leaf) => leaf.op === 'contains' && isAllUnset(leaf.value));
-  if (open === undefined) return undefined;
-  return new EntityError({
-    code: 'X_WRITE_UNFILTERED',
-    cause: `${entity.$name}.where(…).${verbOf(op)}() — every key of what ${open.column} is to contain is undefined, so nothing is left of it and the write would reach every object the rest of the chain matches`,
-    fix: `db.${entity.$name}.andWhere('${open.column}', 'contains', { key: value })   # check the value is defined before the write; {} says every object, where that is meant`,
+): readonly Predicate[] =>
+  where.map((leaf) => {
+    if (isGroup(leaf)) return { ...leaf, value: settled(entity, op, orMembers(leaf)) };
+    if (leaf.op === 'via') {
+      const hop = viaValue(leaf);
+      const inner = settled(viaTarget(entity, leaf), op, hop.where);
+      return { ...leaf, value: { ...hop, where: inner } };
+    }
+    if (leaf.op !== 'contains' && leaf.op !== 'neq') return leaf;
+    const read = settledJson(entity, leaf);
+    if (read?.isEmptied === true) throw lostEveryKey(entity, op, leaf);
+    return read === undefined ? leaf : { ...leaf, value: read.value };
   });
-};
 
 /**
  * The fix spelled as the call the author wrote. `X_WRITE_UNFILTERED` is one situation whichever
@@ -162,8 +178,8 @@ export const writeWherePlan = <Row>(
 ): QueryPlan => {
   const refused = chainUndefined(entity, op, options?.where ?? []);
   if (refused !== undefined) throw refused;
-  const where = boundedBy(filter, options);
-  const blind = exceptsNoRow(entity, op, where) ?? containsAnything(entity, op, where);
+  const where = settled(entity as EntityCore, op, boundedBy(filter, options));
+  const blind = exceptsNoRow(entity, op, where);
   if (blind !== undefined) throw blind;
   // A tree that holds for every row is no filter: `andWhereNode({ and: [] }).deleteAll()` would
   // reach the tenant's whole table exactly as an empty chain would, so it is refused as one.

@@ -5,6 +5,8 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import {
+  currentTx,
+  type DbError,
   generateMigration,
   type PostgresClient,
   postgresClient,
@@ -287,6 +289,56 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
       { price: 100 },
     ]);
   });
+
+  test('a transaction that wrote before it seeds may cross another: one is a coded, retryable deadlock', async () => {
+    await everywhere(1);
+    const wrote = Promise.withResolvers<void>();
+    const seeding = Promise.withResolvers<number>();
+    const seeded = (code: string, price: number) =>
+      defineSeed('seed_live_late', async ({ upsert }) => {
+        await upsert(regions, { by: ['region', 'code'] }, { region: null, code, price });
+      }).run({ driver: postgresDriver() });
+    const pidOf = async (): Promise<number> =>
+      Number(
+        (await currentTx()?.query<{ pid: number }>(raw('select pg_backend_pid() as pid')))?.[0]
+          ?.pid,
+      );
+    const waits = async (pid: number): Promise<boolean> =>
+      (await client.query(raw(`select from pg_locks where pid = ${pid} and not granted`))).length >
+      0;
+
+    // A write of its own first, and the seed after it: the order the wiki advises against.
+    const late = withTransaction(async () => {
+      await postgresDriver().repo(regions).updateWhere({ code: 'pro' }, { price: 2 });
+      wrote.resolve();
+      const other = await seeding.promise;
+      const since = performance.now();
+      while (!(await waits(other))) {
+        if (performance.now() - since > 4_000) expect.unreachable('the other seed never waited');
+        // real-clock: Postgres queues the row lock, in another process
+        await Bun.sleep(10);
+      }
+      return (await seeded('new', 1)).metrics;
+    });
+    await Promise.race([wrote.promise, late]);
+    const first = async () => {
+      seeding.resolve(await pidOf());
+      return (await seeded('pro', 3)).metrics;
+    };
+    const runs = await Promise.allSettled([late, withTransaction(first)]);
+
+    const lost = runs.flatMap((run) => (run.status === 'rejected' ? [run.reason as DbError] : []));
+    expect(lost).toHaveLength(1);
+    expect(lost[0]).toMatchObject({ code: 'X_DB_SERIALIZATION_FAILURE', retry: 'retryable' });
+    expect(lost[0]?.cause).toContain('40P01');
+    expect(lost[0]?.fix).toContain('withTransaction(fn, { retry: 3 })');
+    // Nothing is there twice, and the one that lost does its work when it is run again.
+    await (runs[0].status === 'rejected' ? seeded('new', 1) : seeded('pro', 3));
+    const rows = await client.query<{ code: string }>(
+      raw('select code from "seed_live_regions" order by code'),
+    );
+    expect(rows.map((row) => row.code)).toEqual(['new', 'pro']);
+  }, 15_000);
 
   describe('two seeds in a transaction each, crossing', () => {
     type Write = (context: SeedContext) => Promise<unknown>;

@@ -15,13 +15,18 @@ const FOR_SEEDS = Symbol('the lock the seeds share');
  * would have two seeds that fill the same tables the other way round wait for each other. A symbol of
  * this file, and no key: whatever string a caller has, it is a key of its table and its tenant.
  */
-export const SEED_LOCK: HoldOptions & { readonly [FOR_SEEDS]: true } = Object.freeze({
-  [FOR_SEEDS]: true as const,
-});
+export const seedLock = (
+  told: (isolation: string) => void = () => {},
+): HoldOptions & { readonly [FOR_SEEDS]: (isolation: string) => void } => ({ [FOR_SEEDS]: told });
 
-/** Whether a call asks for the seeds' lock, and not for one of its table. */
-export const isSeedLock = (options: RepoOptions | HoldOptions | undefined): boolean =>
-  options !== undefined && FOR_SEEDS in options;
+/**
+ * Who is told the isolation of the transaction the seeds' lock is taken in, by the driver whose
+ * transaction it is; `undefined` for a call that asks for a lock of its table.
+ */
+export const seedLockTold = (
+  options: RepoOptions | HoldOptions | undefined,
+): ((isolation: string) => void) | undefined =>
+  (options as Partial<ReturnType<typeof seedLock>> | undefined)?.[FOR_SEEDS];
 
 /**
  * `<table>:<tenant or ->:<key>`. `-` is an entity with no tenant, or a `crossTenant()` sweep that
@@ -33,7 +38,7 @@ export const lockKeyInput = <Row>(
   options: RepoOptions | undefined,
 ): string => {
   // One colon, and every other input has two.
-  if (isSeedLock(options)) return 'ultimate:seed-null-key';
+  if (seedLockTold(options) !== undefined) return 'ultimate:seed-null-key';
   assert(
     key.trim() !== '',
     `${entity.$name}.lockKey() was given a blank key, so every caller would share one lock`,

@@ -16,6 +16,7 @@ import {
   holdsNullKey,
   keyNeverHeld,
   MAX_KEY_READS,
+  type SeedTurn,
   seedTurns,
   updateByNullKey,
 } from './seed-null-key';
@@ -324,7 +325,7 @@ export const defineSeed = (
           key: SeedKey<Row>,
           values: Insertable<C>,
           row: Row,
-          turn?: RepoOptions,
+          turn?: SeedTurn,
         ): Promise<SeedWrite | undefined> => {
           const repo = driver.repo(entity);
           const where = equalityPredicates(
@@ -364,14 +365,14 @@ export const defineSeed = (
           }
           if (turn === undefined) return undefined;
           const nullKey = holdsNullKey(entity, row, key.by);
-          if (stored === undefined && nullKey) await assertSeesCommitted(entity.$name);
+          if (stored === undefined && nullKey) assertSeesCommitted(entity.$name, turn);
           if (stored === undefined && entity.$appendOnly) {
             // An appendOnly table refuses `do update` outright, even with nothing to update; a
             // do-nothing conflict still settles two boots racing on the key, and the loser's row
             // was the winner's — the same seed — so it is reported skipped, never a refusal.
             // A CHANGED stored row still falls through below, to the append-only refusal.
             const written = await repo.upsertAll([row], {
-              ...turn,
+              ...turn.undo,
               onConflict: key.by,
               onMatch: 'nothing',
             });
@@ -381,12 +382,12 @@ export const defineSeed = (
           // re-run must not reset a column this seed never mentioned to its default.
           const overwrites = seedOverwrites(entity, values, preserve);
           if (stored !== undefined && nullKey) {
-            const write = { stored, row, by: key.by, where, overwrites, undo: turn };
+            const write = { stored, row, by: key.by, where, overwrites, undo: turn.undo };
             return (await updateByNullKey(entity, repo, write)) ? 'updated' : undefined;
           }
           await repo.upsertAll(
             [touch(entity, stored === undefined ? row : withoutPreserved(row, preserve))],
-            { ...turn, onConflict: key.by, onMatch: 'update', overwrites },
+            { ...turn.undo, onConflict: key.by, onMatch: 'update', overwrites },
           );
           return stored === undefined ? 'inserted' : 'updated';
         };
@@ -405,7 +406,7 @@ export const defineSeed = (
             const repo = driver.repo(entity);
             const written = await turns.write(repo, undo, false, (turn) =>
               repo.upsertAll(parsed, {
-                ...turn,
+                ...turn.undo,
                 onConflict: primaryKeyTarget(entity),
                 // Never `'update'`: a do-nothing conflict needs no tenant column in the target, so
                 // this is the one form that replays on a tenant-scoped entity whose unique keys are
@@ -419,7 +420,7 @@ export const defineSeed = (
 
           upsert: async (entity, key, values) => {
             const row = entity.$parse(values);
-            const inTurn = async (turn: RepoOptions): Promise<SeedWrite> => {
+            const inTurn = async (turn: SeedTurn): Promise<SeedWrite> => {
               for (let read = 0; read < MAX_KEY_READS; read += 1) {
                 const write = await upsertOnce(entity, key, values, row, turn);
                 if (write !== undefined) return write;
@@ -444,7 +445,7 @@ export const defineSeed = (
           deleteWhere: async (entity, where) => {
             if (entity.$softDelete) throw softDeleteWipe(entity);
             const repo = driver.repo(entity);
-            return turns.write(repo, undo, false, (turn) => repo.deleteWhere(where, turn));
+            return turns.write(repo, undo, false, (turn) => repo.deleteWhere(where, turn.undo));
           },
 
           id: seedId,

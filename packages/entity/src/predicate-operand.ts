@@ -241,6 +241,29 @@ const containedJson = <Row>(
   return JSON.parse(text);
 };
 
+/**
+ * A filtered write's object operand on a `json()` column, read ONCE: what it is sent as, and whether
+ * it is `{}` because every key it had was left out. The value is plain from here on, so the write
+ * binds what was judged and asks no `toJSON` again; a string and a `null` keep one, since by
+ * themselves they are read as JSON text and as SQL NULL. `undefined` for any other operand.
+ */
+export const settledJson = <Row>(
+  entity: EntityCore<Row>,
+  predicate: Predicate,
+): { readonly value: unknown; readonly isEmptied: boolean } | undefined => {
+  const { value, column, op } = predicate;
+  if (operandKind(entity, column) !== 'jsonb' || typeof value !== 'object') return undefined;
+  if (value === null || value instanceof JudgedJson) return undefined;
+  const read = { unset: false };
+  const text = jsonText(value, read);
+  if (text === undefined) throw noJson(entity, predicate);
+  const isEmptied = read.unset && text === '{}';
+  if (read.unset && !isEmptied) sayUnsetKey(entity.$name, column, op);
+  const sent: unknown = JSON.parse(text);
+  const isBare = sent !== null && typeof sent !== 'string';
+  return { value: isBare ? sent : { toJSON: () => sent }, isEmptied };
+};
+
 const scalarOperand = <Row>(
   entity: EntityCore<Row>,
   predicate: Predicate,

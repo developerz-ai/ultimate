@@ -173,7 +173,7 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
   (`assertShared`, `describe.ts`); the reach check is the CLI's `exercise-static.ts`
   (`X_ENTITY_TENANT_UNDECLARED`), over `EntityDescription.shared`.
 - **`scan: '<why>'`**: a table read whole (`assertScan`).
-- **A seed is replayable**; a dry run is the real one rolled back; in a transaction it holds `SEED_LOCK` from its first write. †
+- **A seed is replayable**; a dry run is the real one rolled back; in a transaction it holds `seedLock` from its first write. †
 - **`row-observer.ts` emits committed row changes above the driver** as `entity.row` on core's bus
   (`EntityRowEvent`), applied by `database()`; one map read per write with no subscriber, `before`
   only when the PK is `id`, a filtered write is `entity.bulk`. No slot (v31,

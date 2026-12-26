@@ -15,7 +15,7 @@ import { integer, text, uuid } from './columns';
 import { type Driver, memoryDriver } from './database';
 import { entity } from './entity';
 import type { EntityError } from './errors';
-import { SEED_LOCK } from './lock-key';
+import { seedLock } from './lock-key';
 import { memoryLockWaiters } from './memory-lock';
 import { postgresDriver } from './pg-driver';
 import { clearRegistry } from './registry';
@@ -113,7 +113,7 @@ describe('the seeds` lock, in a transaction', () => {
     await withTransaction(async () => {
       // That transaction is not this driver's: the lock is taken for the NULL key and given back.
       expect(await run(() => memory)).toEqual({ ...wrote, held: 0 });
-      const free = memory.repo(plans).lockKey?.('seed', async () => 'free', SEED_LOCK);
+      const free = memory.repo(plans).lockKey?.('seed', async () => 'free', seedLock());
       expect(await free).toBe('free');
       expect(memoryLockWaiters()).toBe(0);
     });
@@ -234,6 +234,16 @@ describe('the seeds` lock, in a transaction', () => {
       expect((await run(1, 'read committed')).metrics.inserted).toBe(2);
       // A row it does see is written: Postgres refuses that write itself when the row has moved.
       expect((await run(2, isolation)).metrics).toEqual({ inserted: 0, updated: 2, skipped: 0 });
+    },
+  );
+
+  test.each(['repeatable read', 'serializable'] as const)(
+    'a memory seed in a database transaction at %s is not asked about it, dry run or not',
+    async (isolation) => {
+      for (const dryRun of [false, true]) {
+        const ran = await withTransaction(() => run(memoryDriver, { dryRun }), { isolation });
+        expect(ran).toMatchObject({ inserted: 3, updated: 0, skipped: 0 });
+      }
     },
   );
 });

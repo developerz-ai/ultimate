@@ -45,6 +45,7 @@ export type PassLists = Map<Predicate, InList>;
 
 interface Filed {
   readonly entity: unknown;
+  readonly column: string;
   /** The list as it was filed, to tell whether the caller has changed it since. */
   readonly from: readonly unknown[];
   readonly list: InList;
@@ -85,10 +86,11 @@ export const inListOf = <Row>(
     return read;
   }
   const known = filed.get(asked);
-  if (known !== undefined && known.entity === entity && sameItems(known.from, given)) {
-    return known.list;
-  }
+  const isSame = known?.entity === entity && known.column === asked.column;
+  if (isSame && sameItems(known.from, given)) return known.list;
   const list = fileList(column, operands());
-  if (given.every(isFixed)) filed.set(asked, { entity, from: [...given], list });
+  if (given.every(isFixed)) {
+    filed.set(asked, { entity, column: asked.column, from: [...given], list });
+  }
   return list;
 };

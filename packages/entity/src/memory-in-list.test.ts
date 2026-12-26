@@ -277,6 +277,14 @@ describe('a list is read once', () => {
     expect(filings(['a', new Date(AT)])).toBe(50);
   });
 
+  test('one predicate asked of another column is read as that column declares it', () => {
+    const asked = { column: 'seats', op: 'in', value: ['007'] } as { column: string } & Predicate;
+    expect(matchesPredicate(kinds, rowOf('seats', 7), asked)).toBe(true);
+    asked.column = 'label';
+    expect(matchesPredicate(kinds, rowOf('label', '7'), asked)).toBe(false);
+    expect(matchesPredicate(kinds, rowOf('label', '007'), asked)).toBe(true);
+  });
+
   test('one predicate asked of two entities is read as each column declares it', () => {
     const other = entity('in_list_text', {
       columns: { id: uuid().primaryKey(), seats: text({ max: 9 }) },

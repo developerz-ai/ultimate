@@ -46,16 +46,6 @@ const isUnset = (holder: object, key: string): boolean => {
   return own !== undefined && 'value' in own && own.value === undefined;
 };
 
-/**
- * Whether the operand had keys and every one of them is left out: it is `{}`, which every object
- * contains, so a filtered write by it is refused (`write-where.ts`).
- */
-export const isAllUnset = (asked: unknown): boolean => {
-  if (typeof asked !== 'object' || asked === null || Array.isArray(asked)) return false;
-  const keys = Object.keys(asked);
-  return keys.length > 0 && keys.every((key) => isUnset(asked, key));
-};
-
 /** What the reading of an operand found that is answered and has to be said. */
 interface Read {
   /** A key was `undefined`, and is left out. */
@@ -65,8 +55,9 @@ interface Read {
 /**
  * What `JSON.stringify` drops, or writes as `null` or `{}`, without a word: the operand would ask for
  * another value than the caller named, and with a key gone for more rows. So an `undefined` is
- * refused, a key's own aside, which is left out as it always was (`isUnset`). A `toJSON` has made `null` of an invalid date by
- * now, which the property still holds; a getter is not asked again, and its `null` stands.
+ * refused, a key's own aside, which is left out as it always was (`isUnset`). A `toJSON` has made
+ * `null` of an invalid date by now, which the property still holds; a getter is not asked again, and
+ * its `null` stands.
  */
 const isLost = (holder: unknown, key: string, part: unknown): boolean =>
   part === undefined ||

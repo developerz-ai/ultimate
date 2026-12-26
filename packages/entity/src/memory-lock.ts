@@ -5,7 +5,7 @@
 import { asyncContext } from '@ultimat3/core';
 import { driverError, refuseAbandoned } from '@ultimat3/db';
 import type { EntityCore } from './entity';
-import { holdInOrder, isSeedLock, lockKeyInput, lockKeysInput } from './lock-key';
+import { holdInOrder, lockKeyInput, lockKeysInput, seedLockTold } from './lock-key';
 import { lockHeldOutsideTx } from './lock-unsupported';
 import { asSavepoint } from './memory-abort';
 import { undoingBatch } from './memory-batch';
@@ -291,14 +291,14 @@ export const memoryKeyLocks = <Row>(
 
   lockKey: async (key, fn, options) => {
     refuseAbandoned();
-    const queue = isSeedLock(options) ? seedQueueOf(tables) : locks;
+    const queue = seedLockTold(options) !== undefined ? seedQueueOf(tables) : locks;
     return queue.run(`key:${lockKeyInput(entity, key, options)}`, options?.tx, fn);
   },
 
   // The same queue's keys, held to the open transaction's end instead of for a callback.
   holdKey: async (key, options) => {
     refuseAbandoned();
-    const queue = isSeedLock(options) ? seedQueueOf(tables) : locks;
+    const queue = seedLockTold(options) !== undefined ? seedQueueOf(tables) : locks;
     return queue.hold([`key:${lockKeyInput(entity, key, options)}`], undefined, () =>
       lockHeldOutsideTx(entity.$name, 'holdKey'),
     );

@@ -3,15 +3,15 @@
 // one a seed has read is written by its primary key, and the first is inserted under that lock,
 // since no index settles which of two runs does.
 
-import { currentTx, driverError, SQLSTATE, sql } from '@ultimat3/db';
+import { currentTx, driverError, SQLSTATE } from '@ultimat3/db';
 import { upsertPlan } from './bulk-write';
 import { columnFor } from './column';
 import type { EntityCore } from './entity';
 import { EntityError } from './errors';
 import { isSqlNull } from './json-null';
-import { SEED_LOCK } from './lock-key';
+import { seedLock } from './lock-key';
 import { memoryJournal, memoryRoot } from './memory-journal';
-import type { Repo, RepoOptions } from './repo';
+import type { Repo, RepoOptions, Tx } from './repo';
 import type { Predicate } from './tenancy';
 import { touch } from './touch';
 import type { RowPatch } from './types';
@@ -45,9 +45,15 @@ const openScope = (): { readonly scope: object; readonly root: unknown } | undef
   return memory === undefined ? undefined : { scope: memory, root: memoryRoot(memory) };
 };
 
+/** What a write in its turn runs in: its options, and the isolation the driver that locked said. */
+export interface SeedTurn {
+  readonly undo: RepoOptions;
+  readonly isolation: string | undefined;
+}
+
 /**
  * The writes of one seed run, one after the other and under the ONE lock the seeds share
- * (`SEED_LOCK`): lock, read, write. In an open transaction every write is, whatever it writes, and
+ * (`seedLock`): lock, read, write. In an open transaction every write is, whatever it writes, and
  * the lock is held to that transaction's end. Taken only by the write that needs it, it closed a
  * circle: one seed held it and waited for a row another had written, and that one waited for the
  * lock (`40P01`). With none open a write commits alone and holds nothing another seed could wait for,
@@ -57,23 +63,36 @@ const openScope = (): { readonly scope: object; readonly root: unknown } | undef
  * Not one lock per row or table: thousands would fill the server's lock table, and two seeds that
  * take theirs in another order would wait for each other. The turns are a transaction's, since one
  * that waits for the lock may wait for the end of another this same run has open.
+ *
+ * A transaction that wrote before it seeds can still meet another crosswise. The lock is one Postgres
+ * looks for circles in, so one of the two is ended with the retryable deadlock and nothing is there
+ * twice (`seed.live.test.ts`): seed first, then write.
  */
 export const seedTurns = () => {
-  const held = new WeakSet<object>();
+  const held = new WeakMap<object, SeedTurn>();
   const last = new Map<unknown, Promise<unknown>>();
 
-  /** `false` where the open transaction is not this driver's, so nothing is held to its end. */
-  const hold = async <Row>(repo: Repo<Row>, scope: object): Promise<boolean> => {
-    if (held.has(scope)) return true;
-    if (repo.holdKey === undefined) return false;
+  /** `undefined` where the open transaction is not this driver's, so nothing is held to its end. */
+  const hold = async <Row>(
+    repo: Repo<Row>,
+    scope: object,
+    undo: RepoOptions,
+  ): Promise<SeedTurn | undefined> => {
+    const known = held.get(scope);
+    if (known !== undefined || repo.holdKey === undefined) return known;
+    let isolation: string | undefined;
+    const told = (level: string): void => {
+      isolation = level;
+    };
     try {
-      await repo.holdKey('seed', SEED_LOCK);
+      await repo.holdKey('seed', seedLock(told));
     } catch (error) {
-      if (error instanceof EntityError && error.code === 'X_LOCK_HOLD_OUTSIDE_TX') return false;
+      if (error instanceof EntityError && error.code === 'X_LOCK_HOLD_OUTSIDE_TX') return undefined;
       throw error;
     }
-    held.add(scope);
-    return true;
+    const turn = { undo, isolation };
+    held.set(scope, turn);
+    return turn;
   };
 
   return {
@@ -87,16 +106,21 @@ export const seedTurns = () => {
       repo: Repo<Row>,
       undo: RepoOptions,
       needsLock: boolean,
-      work: (undo: RepoOptions) => Promise<R>,
+      work: (turn: SeedTurn) => Promise<R>,
     ): Promise<R> => {
       const open = openScope();
-      if (open === undefined && !needsLock) return work(undo);
+      const free: SeedTurn = { undo, isolation: undefined };
+      if (open === undefined && !needsLock) return work(free);
       const { lockKey } = repo;
       const locked = async (): Promise<R> => {
-        if (open !== undefined && (await hold(repo, open.scope))) return work(undo);
-        if (!needsLock || lockKey === undefined) return work(undo);
-        const options = { ...undo, ...SEED_LOCK };
-        return (await lockKey.call(repo, 'seed', (tx) => work({ ...undo, tx }), options)) as R;
+        const turn = open === undefined ? undefined : await hold(repo, open.scope, undo);
+        if (turn !== undefined || !needsLock || lockKey === undefined) return work(turn ?? free);
+        let isolation: string | undefined;
+        const told = (level: string): void => {
+          isolation = level;
+        };
+        const alone = (tx: Tx) => work({ undo: { ...undo, tx }, isolation });
+        return (await lockKey.call(repo, 'seed', alone, { ...undo, ...seedLock(told) })) as R;
       };
       const turn = (last.get(open?.root) ?? Promise.resolve()).then(locked, locked);
       last.set(open?.root, turn);
@@ -110,15 +134,11 @@ export const seedTurns = () => {
  * seed committed since is not in it, lock or no lock, and no index would refuse the second. Whether
  * this one waited says nothing, as the other may have committed before the lock was asked for.
  */
-export const assertSeesCommitted = async (table: string): Promise<void> => {
-  const [row] =
-    (await currentTx()?.query<{ readonly level: string }>(
-      sql`select current_setting('transaction_isolation') as level`,
-    )) ?? [];
-  if (row?.level !== 'repeatable read' && row?.level !== 'serializable') return;
+export const assertSeesCommitted = (table: string, { isolation }: SeedTurn): void => {
+  if (isolation !== 'repeatable read' && isolation !== 'serializable') return;
   throw new EntityError({
     code: 'X_INVARIANT_VIOLATED',
-    cause: `${table} seed upsert: its key holds a NULL and no row has it, as far as a ${row.level} transaction sees; one another seed has committed since is not in its snapshot, and no unique index refuses a second`,
+    cause: `${table} seed upsert: its key holds a NULL and no row has it, as far as a ${isolation} transaction sees; one another seed has committed since is not in its snapshot, and no unique index refuses a second`,
     fix: "withTransaction(() => seed.run({ driver }), { isolation: 'read committed' })   // each read then sees what is committed",
   });
 };

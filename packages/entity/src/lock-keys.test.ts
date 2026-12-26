@@ -7,7 +7,7 @@ import { ctxOf, isUltimateError, runWithContext, userActor } from '@ultimat3/cor
 import { text, uuid } from './columns';
 import { database, memoryDriver } from './database';
 import { entity } from './entity';
-import { holdInOrder, lockKeyInput, lockKeysInput, MAX_LOCK_KEYS, SEED_LOCK } from './lock-key';
+import { holdInOrder, lockKeyInput, lockKeysInput, MAX_LOCK_KEYS, seedLock } from './lock-key';
 import { memoryRepo } from './memory-repo';
 import { tableFor } from './query';
 import { clearRegistry } from './registry';
@@ -65,7 +65,7 @@ describe('unit · lockKeysInput', () => {
   });
 
   test('no key a caller can write is the one the seeds share', async () => {
-    const shared = lockKeyInput(accounts, 'any', SEED_LOCK);
+    const shared = lockKeyInput(accounts, 'any', seedLock());
     expect(shared).toBe('ultimate:seed-null-key');
     for (const key of [shared, 'Symbol(the lock the seeds share)', 'any']) {
       expect(codeOf(() => lockKeyInput(accounts, key, undefined))).toBe('X_TENANCY_UNSCOPED');
