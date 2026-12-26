@@ -44,6 +44,41 @@ const records = (seq: number, rows = true): ChannelRecordsFrame => ({
 const event = (body: Record<string, string>) =>
   ({ type: 'events', v: PROTOCOL_VERSION, channel: TOPIC, event: body }) as const;
 
+test('releasing a stale position recomputes state from the remaining comparisons', () => {
+  const { book } = harness();
+  const old = book.hold(orgFeed, { orgId: 'o1' }, { position: 'old' });
+  book.gap({
+    type: 'replay-gap',
+    v: PROTOCOL_VERSION,
+    channel: TOPIC,
+    epoch: 'events',
+    eventPosition: 'old',
+  });
+  const fresh = book.hold(orgFeed, { orgId: 'o1' }, { position: 'fresh' });
+  book.event({ ...event({}), event: { presence: 'sync', members: [] }, eventPosition: 'fresh' });
+  expect(fresh.state()).toBe('catching-up');
+  old.release();
+  expect(fresh.state()).toBe('live');
+});
+
+test('only a successful comparison for every held position permits live', () => {
+  const { book, sent } = harness();
+  const first = book.hold(orgFeed, { orgId: 'o1' }, { position: 'first' });
+  book.hold(orgFeed, { orgId: 'o1' }, { position: 'second' });
+  book.event({ ...event({}), event: { presence: 'sync', members: [] }, eventPosition: 'second' });
+  expect(first.state()).toBe('joining');
+  book.event({ ...event({ changed: 'true' }), eventPosition: 'first' });
+  book.event(event({ presence: 'sync' }));
+  book.records(records(1));
+  expect(first.state()).toBe('joining');
+  book.beat();
+  expect(sent.slice(-2).map((frame) => frame.target)).toContainEqual(
+    expect.objectContaining({ eventPosition: 'first' }),
+  );
+  book.event({ ...event({}), event: { presence: 'sync', members: [] }, eventPosition: 'first' });
+  expect(first.state()).toBe('live');
+});
+
 test('offline holders compare every distinct page position and invalidate only its holders', () => {
   const sent: SubscribeFrame[] = [];
   const gaps: string[] = [];

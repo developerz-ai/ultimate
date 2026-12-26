@@ -18,6 +18,8 @@ export interface ChannelSubscribeTarget {
   readonly params: Readonly<Record<string, string>>;
   readonly since?: ChannelSince;
   readonly eventPosition?: string;
+  /** Stable seat identity when sid routes a particular tab's comparison. */
+  readonly membershipSid?: string;
 }
 
 /** type → record key → row: the same keyed shape as core's `RecordEnvelope.records`. */
@@ -55,6 +57,8 @@ export interface ChannelEventsFrame {
   readonly channel: string;
   readonly event: JsonObject;
   readonly eventPosition?: string;
+  /** Only a comparison reply carries this, never a published event. */
+  readonly comparisonSid?: string;
 }
 
 /** Re-run the records catch-up read; with eventPosition, notify onGap instead (no records read). */

@@ -78,6 +78,7 @@ describe('useChannel — membership', () => {
       v: PROTOCOL_VERSION,
       channel: 'org-feed.o1',
       event: presenceEvent('sync', []),
+      eventPosition: 'page-one',
     });
     book.beat();
     expect(Object.hasOwn(sent.at(-1)?.target ?? {}, 'eventPosition')).toBe(false);

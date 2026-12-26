@@ -142,6 +142,7 @@ test('a refused position comparison retries the missed publish through the clien
     await route(socket, {
       ...add,
       op: 'drop',
+      sid: 'channel:retry-position',
       target: { kind: 'channel', channel: feed.name, params: {} },
     });
     expect(socket.topics.size).toBe(0);

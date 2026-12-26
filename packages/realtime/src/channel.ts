@@ -154,7 +154,7 @@ export class ChannelHub {
     // A suspended seat asked for again (the client's beat) is the next pass, never a second seat.
     if (this.#suspended.get(socket)?.has(name) === true) {
       await this.#settle(socket, name, seat, UNDECIDED);
-      return name;
+      if (!socket.topics.has(name)) return name;
     }
     // Asked before the join seats it: a repeated `add` (the presence beat) is not a fresh seat.
     const fresh = !socket.topics.has(name);

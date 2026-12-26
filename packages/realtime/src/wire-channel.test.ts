@@ -41,6 +41,38 @@ test('event positions round trip on events, gaps and joins, with legacy fields o
   }
 });
 
+test('comparison routing and membership identities survive decoding', () => {
+  expect(
+    decode(
+      JSON.stringify({
+        type: 'events',
+        v: PROTOCOL_VERSION,
+        channel: 'feed',
+        event: {},
+        eventPosition: 'page',
+        comparisonSid: '1|channel:feed',
+      }),
+    ),
+  ).toMatchObject({ comparisonSid: '1|channel:feed', eventPosition: 'page' });
+  expect(
+    decode(
+      JSON.stringify({
+        type: 'subscribe',
+        v: PROTOCOL_VERSION,
+        op: 'add',
+        sid: '1|channel:feed',
+        target: {
+          kind: 'channel',
+          channel: 'feed',
+          params: {},
+          eventPosition: 'page',
+          membershipSid: 'channel:feed',
+        },
+      }),
+    ),
+  ).toMatchObject({ target: { membershipSid: 'channel:feed' } });
+});
+
 describe('decoding channel frames keyed by a prototype name', () => {
   test('adopt keeps a record TYPE named __proto__', () => {
     const decoded = decode(
@@ -167,5 +199,5 @@ test('shared socket position gaps and comparison refusals belong only to asking 
   router.release(second);
   router.release(third);
   router.release(first);
-  expect(sent.at(-1)).toMatchObject({ op: 'drop', sid: '2|channel:org-feed.o1' });
+  expect(sent.at(-1)).toMatchObject({ op: 'drop', sid: 'channel:org-feed.o1' });
 });

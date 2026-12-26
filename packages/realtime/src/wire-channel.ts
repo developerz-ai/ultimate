@@ -45,6 +45,9 @@ export function events(parsed: JsonObject): ChannelEventsFrame {
     channel: str(parsed, 'channel'),
     event: object(parsed['event']),
     ...positionOf(parsed),
+    ...(parsed['comparisonSid'] === undefined
+      ? {}
+      : { comparisonSid: str(parsed, 'comparisonSid') }),
   };
 }
 
@@ -77,6 +80,7 @@ export function channelTarget(value: JsonObject): ChannelSubscribeTarget {
     channel: str(value, 'channel'),
     params,
     ...positionOf(value),
+    ...(value['membershipSid'] === undefined ? {} : { membershipSid: str(value, 'membershipSid') }),
   } as const;
   return value['since'] === undefined || value['since'] === null
     ? base

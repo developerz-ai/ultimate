@@ -96,6 +96,11 @@ export class PortRouter {
         return;
       }
       case 'events':
+        if (frame.comparisonSid !== undefined) {
+          if (frame.comparisonSid.includes('|')) this.#toLive(frame.comparisonSid, () => frame);
+          else this.#toTopic(frame.comparisonSid, data);
+          return;
+        }
         this.#toTopic(`${CHANNEL_SID_PREFIX}${frame.channel}`, data);
         return;
     }
@@ -116,7 +121,7 @@ export class PortRouter {
           this.#deps.send({
             ...heartbeat,
             sid: `${id}|${topic}`,
-            target: { ...heartbeat.target, eventPosition },
+            target: { ...heartbeat.target, eventPosition, membershipSid: topic },
           });
         }
       }
@@ -134,6 +139,7 @@ export class PortRouter {
 
   /** One membership per topic across every port; the first `add` joins, the last leave drops. */
   #channel(attached: AttachedPort, frame: SubscribeFrame): void {
+    if (frame.target.kind !== 'channel') return;
     const topic = frame.sid;
     const held = this.#topics.get(topic);
     const position = frame.target.kind === 'channel' ? frame.target.eventPosition : undefined;
@@ -153,7 +159,11 @@ export class PortRouter {
     if (held === undefined) {
       const add =
         frame.target.kind === 'channel' && frame.target.eventPosition !== undefined
-          ? { ...frame, sid: `${attached.id}|${frame.sid}` }
+          ? {
+              ...frame,
+              sid: `${attached.id}|${frame.sid}`,
+              target: { ...frame.target, membershipSid: topic },
+            }
           : frame;
       const positions = new Map<number, Set<string>>();
       if (frame.target.kind === 'channel' && frame.target.eventPosition !== undefined)
@@ -174,7 +184,17 @@ export class PortRouter {
     const add =
       position === undefined
         ? withoutSince(frame)
-        : { ...withoutSince(frame, true), sid: `${attached.id}|${frame.sid}` };
+        : {
+            ...frame,
+            sid: `${attached.id}|${frame.sid}`,
+            target: {
+              kind: 'channel' as const,
+              channel: frame.target.channel,
+              params: frame.target.params,
+              eventPosition: position,
+              membershipSid: topic,
+            },
+          };
     held.add = add;
     this.#deps.send(add);
     // A beat is never answered with the `replay-gap` a fresh seat gets, so the engine says it.
@@ -197,7 +217,7 @@ export class PortRouter {
     held.positions.delete(id);
     if (held.ports.size > 0) return;
     this.#topics.delete(topic);
-    this.#deps.send({ ...drop, sid: held.add.sid });
+    this.#deps.send({ ...withoutSince(drop), sid: topic });
   }
 
   #toLive(engineSid: string, rewrite: (localSid: string) => Frame): void {
