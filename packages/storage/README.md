@@ -131,7 +131,9 @@ looks at the key, and `put()` or `copy()` resolves when it holds what was sent, 
 with `meta.sentSize` and `meta.sentEtag`: another object there may be a newer one. `put()` options are held to their types first
 (`assertPutOptions`: string `contentType`/`cacheControl`, a plain object of strings for
 `metadata`, `X_INVARIANT` otherwise) on all three drivers. A refused READ is `X_STORAGE_READ_FAILED` the same
-way. `contentType: ''` (a browser's `File` of no known type) is
+way, and on the local disk too, by every read: a directory this process may not enter is a refusal, never
+`exists()` false or `X_STORAGE_NOT_FOUND`. A sidecar it may not read is one as well, so a lock nobody can
+read still refuses the `delete()`. `contentType: ''` (a browser's `File` of no known type) is
 `application/octet-stream` on every disk. On s3 a plain `put()` of text or JSON is stored, and reads back, with
 the `;charset=utf-8` Bun adds: a browser that opens it from the bucket reads its letters by it. No driver method leaves with a bare throw for a wrong-typed argument either: a key that is not
 a string is `X_STORAGE_PATH_UNSAFE`, a body that is not bytes, a `Blob` or a stream and a

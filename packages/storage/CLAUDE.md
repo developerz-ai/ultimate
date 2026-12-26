@@ -49,6 +49,7 @@ A rule marked `†` has its full text in [`docs/history/storage-rules.md`](../..
 | `range.ts` | `get(key, { range })`: screen + `servedRange` (`errors-range.ts`); s3's one-GET read is `driver-s3-range.ts` |
 | `driver-local.ts` | dev default over `Bun.file`, `.meta/` sidecars; listing is `driver-local-list.ts` (its own walk, cursor, `listFailed`), removal `driver-local-remove.ts` (a refused unlink vs one already gone) |
 | `driver-local-write.ts` | the local WRITE: staged under `.meta/.tmp/`, renamed marker → sidecar → bytes, `X_STORAGE_KEY_CONFLICT` / `X_STORAGE_PUT_FAILED`, the per-key queue |
+| `driver-local-object.ts` | `objectAt` / `requireObject`: the one "is there an object at this key?"; `refusedRead` |
 | `driver-local-read.ts` | `headObject`: sidecar + pending marker → trusted, re-checked, or untyped |
 | `driver-local-sidecar.ts` | the sidecar shape and its one parser |
 | `signing-secret.ts` | `DEV_SIGNING_SECRET`, `usesDevStorageSecret`, `resolveSigningSecret` |
@@ -94,6 +95,9 @@ Gotchas:
 - **A refused write is `X_STORAGE_PUT_FAILED` and a refused read `X_STORAGE_READ_FAILED`**, on
   local and s3 (both were bare throws); a 404 mid-read stays `X_STORAGE_NOT_FOUND`; `assertPutOptions` holds `metadata`/`cacheControl`/`contentType` to their types on
   all three drivers before a byte moves.
+- **The local disk never asks `Bun.file().exists()`**: it answers `false` for `EACCES` too. Ask `objectAt`
+  (`stat()`; `isNowhere` is absent, the rest is thrown), and `recordAt` for a file of `.meta/`: a sidecar
+  read as absent was a lock read as none. Pinned by `driver-read-failed.test.ts`, `driver-local-refused.test.ts`.
 - **`get()` has a ceiling on every disk** (`maxGetBytes`, default `maxPutBytes`), decided on the
   disk's own size before a byte is read. `promoteAttachment` REQUIRES the policy and measures with
   `stat()`, which is a REQUIRED driver method — on s3 it is the first measurement of a direct upload.
@@ -134,7 +138,7 @@ Gotchas:
   hold `x-max`; `maxBytes` with no `contentLength` on s3 is `X_STORAGE_UPLOAD_SIZE_UNDECLARED`. †
 - **`putStream` on s3 is signed multipart, never `S3File.writer()`** (Bun 1.4.4: `end(error)` COMPLETES). 8 MiB parts, ≤ `STREAM_PART_BUFFERS` held; parts settle before the abort; a Complete can fail with 200 + `<Error>`.
 - **s3 `copy()` is a signed CopyObject**, past 5 GiB `UploadPartCopy`: Bun's `write(S3File)` dropped `cacheControl`/metadata.
-- **`stream(key, { etag })` never serves another revision**: local re-checks the etag at the first pull, never the inode (ext4 reuses it; `highWaterMark: 0`: an unread body holds no fd); s3 sends `If-Match`.
+- **`stream(key, { etag })` never serves another revision**: local re-checks the etag at the first pull, never the inode (ext4 reuses it; `highWaterMark: 0`: an unread body holds no fd); s3 sends `If-Match`. Unpinned (`streamCurrent`), the local file is opened at the call and at the first pull too: a refusal is coded, never a bare `EACCES` after the headers left.
 - **The upload route streams** (`accept-stream.ts`). Keys refuse `:`, a trailing `.`, Win32 device names; `contentType`/`cacheControl` are `HEADER_VALUE` on every disk.
 - **`promoteAttachment` sniffs a head window** (`validateStoredHead`, 64 KiB), then ties it to the
   copy: `ifMatch`, then size and etag. Never refuse on etag alone: SSE-KMS mints one per copy.

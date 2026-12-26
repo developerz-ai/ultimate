@@ -3,15 +3,16 @@
 // shares — a provider's refusal, an unreadable file, a key or a body that is not what its type says.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-// why: Bun ships no temp-directory API, no recursive remove and no `mkdir` — none has a `Bun.*`
-// equivalent, and the local disk needs a real directory per run.
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+// why: Bun ships no temp-directory API, no recursive remove, no `chmod` and no `mkdir` — none has a
+// `Bun.*` equivalent, and the local disk needs a real directory per run.
+import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no `tmpdir()`; `node:os` is the only way to ask the platform where its
 // temporary directory is.
 import { tmpdir } from 'node:os';
 import { isUltimateError } from '@ultimat3/core';
 import type { StorageBody, StorageDriver } from './driver';
 import { localDriver } from './driver-local';
+import { linkToItself, RUNS_AS_ROOT, withUnenterable } from './driver-local-fixture';
 import { etagOfFile, readObjectBytes } from './driver-local-read';
 import { memoryStorageDriver } from './driver-memory';
 import { s3Driver } from './driver-s3';
@@ -97,6 +98,91 @@ describe('a provider refusal on an s3 read', () => {
   });
 });
 
+/** Every read the local disk has, the two that take an etag or a window among them. */
+const localReads = (key: string): Record<string, () => Promise<unknown>> => ({
+  get: () => local.get(key),
+  'get a range': () => local.get(key, { range: [0, 0] }),
+  stat: () => local.stat(key),
+  exists: () => local.exists(key),
+  stream: () => local.stream(key),
+  'stream an etag': () => local.stream(key, { etag: 'e' }),
+  streamRange: () => local.streamRange(key, [0, 0]),
+  retentionOf: async () => local.retentionOf?.(key),
+  copy: () => local.copy(key, 'org/o9/b.txt'),
+});
+
+/** What each read answered: its code, or `resolved` with the value. */
+const answers = async (key: string): Promise<Record<string, unknown>> => {
+  const said: Record<string, unknown> = {};
+  for (const [name, call] of Object.entries(localReads(key))) {
+    try {
+      said[name] = { resolved: await call() };
+    } catch (refused) {
+      said[name] = codeOf(refused);
+    }
+  }
+  return said;
+};
+
+const everyReadIs = (code: string): Record<string, unknown> =>
+  Object.fromEntries(Object.keys(localReads(KEY)).map((name) => [name, code]));
+
+describe('a refusal on a local read, as on s3', () => {
+  test('an object no look can reach is X_STORAGE_READ_FAILED on every read, never "not there"', async () => {
+    await mkdir(`${root}/org/o1`, { recursive: true });
+    linkToItself(root, KEY);
+    expect(await answers(KEY)).toEqual(everyReadIs('X_STORAGE_READ_FAILED'));
+    for (const [name, call] of Object.entries(localReads(KEY))) {
+      const refused = await catchError(call);
+      expect([name, isUltimateError(refused) ? refused.cause : '']).toEqual([
+        name,
+        expect.stringContaining('ELOOP'),
+      ]);
+      expect(isUltimateError(refused) ? refused.fix : '').toBe(`ls -l ${root}/${KEY}`);
+    }
+    expect(await local.exists('org/o9/b.txt')).toBe(false);
+  });
+
+  test.skipIf(RUNS_AS_ROOT)(
+    'an object in a directory this process may not enter is refused, and is there again after',
+    async () => {
+      await local.put(KEY, bytesOf('x'));
+      const said = await withUnenterable(root, 'org/o1', () => answers(KEY));
+      expect(said).toEqual(everyReadIs('X_STORAGE_READ_FAILED'));
+      expect(await local.exists(KEY)).toBe(true);
+    },
+  );
+
+  test.skipIf(RUNS_AS_ROOT)('a body refused after its stat() is coded, by copy too', async () => {
+    await local.put(KEY, bytesOf('x'));
+    await chmod(`${root}/${KEY}`, 0o000);
+    const reads = localReads(KEY);
+    for (const name of ['get', 'get a range', 'stream', 'stream an etag', 'streamRange', 'copy']) {
+      const refused = await catchError(async () => reads[name]?.());
+      expect([name, codeOf(refused)]).toEqual([name, 'X_STORAGE_READ_FAILED']);
+      expect(isUltimateError(refused) ? refused.cause : '').toContain('EACCES');
+    }
+    // Only the body: the object is still there to every call that does not read it.
+    expect(await local.exists(KEY)).toBe(true);
+    expect((await local.stat(KEY))?.size).toBe(1);
+    expect(await local.exists('org/o9/b.txt')).toBe(false);
+  });
+
+  test.each([
+    ['nothing was written', 'org/none/a.txt'],
+    ['an object is where its directory would be', `${KEY}/under.txt`],
+    ['a directory is where the object would be', 'org/o1'],
+    ['no file may have that name', `org/o1/${'n'.repeat(300)}`],
+  ])('where %s, there is no object: false, and X_STORAGE_NOT_FOUND', async (_why, key) => {
+    await local.put(KEY, bytesOf('x'));
+    expect(await answers(key)).toEqual({
+      ...everyReadIs('X_STORAGE_NOT_FOUND'),
+      stat: { resolved: undefined },
+      exists: { resolved: false },
+    });
+  });
+});
+
 describe('an unreadable file on the local disk', () => {
   // A directory where the bytes should be is the cheapest read the OS refuses with something
   // other than ENOENT (EISDIR) — no root and no chmod, as the delete tests already do it.
@@ -112,6 +198,26 @@ describe('an unreadable file on the local disk', () => {
         /^disk "local" refused to read "org\/o1\/dir": .+/,
       );
       expect(isUltimateError(refused) ? refused.fix : '').toBe(`ls -l ${root}/org/o1/dir`);
+    }
+  });
+
+  test('a stream whose file goes, or closes to it, before the first pull ends with the code', async () => {
+    const started: Record<string, () => Promise<ReadableStream<Uint8Array>>> = {
+      stream: () => local.stream(KEY),
+      streamRange: () => local.streamRange(KEY, [0, 0]),
+    };
+    for (const [name, start] of Object.entries(started)) {
+      await local.put(KEY, bytesOf('xyz'));
+      const gone = await start();
+      await local.delete(KEY);
+      const read = await catchError(() => new Response(gone).text());
+      expect([name, codeOf(read)]).toEqual([name, 'X_STORAGE_NOT_FOUND']);
+      if (RUNS_AS_ROOT) continue;
+      await local.put(KEY, bytesOf('xyz'));
+      const shut = await start();
+      await chmod(`${root}/${KEY}`, 0o000);
+      const refused = await catchError(() => new Response(shut).text());
+      expect([name, codeOf(refused)]).toEqual([name, 'X_STORAGE_READ_FAILED']);
     }
   });
 

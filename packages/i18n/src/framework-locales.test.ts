@@ -2,16 +2,26 @@
 // the same placeholders, and an app's catalog in that language — any spelling of it — stands on
 // it, its own strings on top. A shipped language the app never registered stays out of the app.
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { DEFAULT_LOCALE } from '@ultimat3/core';
 import { flattenCatalog } from './catalog';
-import { registerCatalog, registeredLocales, resetCatalogs, translatorFor } from './context';
+import {
+  holdBaseCatalogs,
+  registerBaseCatalog,
+  registerCatalog,
+  registeredLocales,
+  translatorFor,
+} from './context';
 import { FRAMEWORK_CATALOG, FRAMEWORK_CATALOGS } from './framework';
 import { isMiss } from './translator';
 
-afterEach(() => {
-  resetCatalogs();
+// A base layer registered here is dropped with the app's catalogs: `resetCatalogs` keeps those by
+// design, and every later file of the process would have stood on a fixture's strings.
+let restoreBase: () => void;
+beforeEach(() => {
+  restoreBase = holdBaseCatalogs();
 });
+afterEach(() => restoreBase());
 
 const SHIPPED = Object.keys(FRAMEWORK_CATALOGS).filter((locale) => locale !== DEFAULT_LOCALE);
 const PLURAL_SUFFIX = /_(zero|one|two|few|many|other|plural)$/;
@@ -72,6 +82,84 @@ describe("an app's locale picks the shipped strings up", () => {
     registerCatalog('es-MX', flattenCatalog({ app: { a: 'A' } }));
     expect(translatorFor('pt-br')('ui.dismiss')).toBe('Dispensar');
     expect(translatorFor('es-MX')('ui.dismiss')).toBe('Descartar');
+  });
+
+  test.each([
+    ['pt', 'Dispensar'],
+    ['pt-PT', 'Dispensar'],
+    ['pt-AO', 'Dispensar'],
+    ['es-MX', 'Descartar'],
+    ['ro-MD', 'Închide'],
+    ['en-GB', 'Dismiss'],
+  ])('%s stands on the shipped catalog of its language', (locale, dismiss) => {
+    registerCatalog(locale, flattenCatalog({ app: { a: 'A' } }));
+    expect(translatorFor(locale)('ui.dismiss')).toBe(dismiss);
+    expect(translatorFor(locale)('app.a')).toBe('A');
+  });
+
+  test("an app's own string wins in a regional locale too, and stays in the locale it was written for", () => {
+    registerCatalog('pt', flattenCatalog({ ui: { dismiss: 'Fechar' }, app: { a: 'A' } }));
+    registerCatalog('pt-PT', flattenCatalog({ app: { b: 'B' } }));
+    expect(translatorFor('pt')('ui.dismiss')).toBe('Fechar');
+    // The framework's layer reaches `pt-PT`; the APP's `pt` does not, so a gap in it still shows.
+    expect(translatorFor('pt-PT')('ui.dismiss')).toBe('Dispensar');
+    expect(isMiss(translatorFor('pt-PT')('app.a'))).toBe(true);
+  });
+
+  test('a language the framework does not ship still misses out loud', () => {
+    // `gl` is the nearest language to Portuguese there is, and it is not Portuguese.
+    registerCatalog('gl', flattenCatalog({ app: { a: 'A' } }));
+    expect(isMiss(translatorFor('gl')('ui.dismiss'))).toBe(true);
+  });
+
+  test('two scripts of one language never stand on each other, spelled or implied', () => {
+    registerBaseCatalog('zh-Hans', flattenCatalog({ scriptTest: { a: '关闭' } }));
+    registerBaseCatalog('sr', flattenCatalog({ scriptTest: { a: 'Затвори' } }));
+    const shown = (locale: string): string => {
+      registerCatalog(locale, flattenCatalog({ app: { a: 'A' } }));
+      return translatorFor(locale)('scriptTest.a');
+    };
+    expect(['zh', 'zh-CN', 'zh-Hans-SG'].map(shown)).toEqual(['关闭', '关闭', '关闭']);
+    expect(['zh-Hant', 'zh-TW', 'zh-HK'].map(shown).every(isMiss)).toBe(true);
+    // `sr` is Cyrillic and Montenegro's Serbian is Latin: the bare language is no exception.
+    expect(shown('sr-RS')).toBe('Затвори');
+    expect(['sr-Latn', 'sr-ME'].map(shown).every(isMiss)).toBe(true);
+  });
+
+  test('the nearest tag wins where the framework ships several of one language', () => {
+    registerBaseCatalog('sq-XK', flattenCatalog({ nearTest: { a: 'xk', b: 'xk', c: 'xk' } }));
+    registerBaseCatalog('sq-AL', flattenCatalog({ nearTest: { a: 'al', b: 'al' } }));
+    registerBaseCatalog('sq', flattenCatalog({ nearTest: { a: 'sq' } }));
+    registerCatalog('sq-AL', flattenCatalog({ app: { a: 'A' } }));
+    const t = translatorFor('sq-AL');
+    expect([t('nearTest.a'), t('nearTest.b'), t('nearTest.c')]).toEqual(['al', 'al', 'xk']);
+  });
+
+  test('a base layer that arrives late is ranked as if it had come first', () => {
+    registerCatalog('pt-PT', flattenCatalog({ ui: { close: 'A minha' }, app: { a: 'A' } }));
+    expect(translatorFor('pt-PT')('ui.dismiss')).toBe('Dispensar');
+    registerBaseCatalog('pt-PT', flattenCatalog({ ui: { dismiss: 'Ignorar', close: 'Fechar' } }));
+    expect(translatorFor('pt-PT')('ui.dismiss')).toBe('Ignorar');
+    // Under the app's own string, whenever it came.
+    expect(translatorFor('pt-PT')('ui.close')).toBe('A minha');
+    registerCatalog('pt-PT', flattenCatalog({ app: { b: 'B' } }));
+    expect(
+      ['ui.dismiss', 'ui.close', 'app.a', 'app.b'].map((key) => translatorFor('pt-PT')(key)),
+    ).toEqual(['Ignorar', 'A minha', 'A', 'B']);
+    // A farther tag never displaces a nearer one, in either order.
+    registerBaseCatalog('pt-AO', flattenCatalog({ ui: { dismiss: 'Angola' } }));
+    expect(translatorFor('pt-PT')('ui.dismiss')).toBe('Ignorar');
+  });
+
+  test('a held base is put back whole: a layer added since is gone, a shipped one is as it was', () => {
+    const restore = holdBaseCatalogs();
+    registerBaseCatalog('gl', flattenCatalog({ ui: { dismiss: 'Pechar' } }));
+    registerBaseCatalog('ro', flattenCatalog({ ui: { dismiss: 'x' } }));
+    restore();
+    registerCatalog('gl', flattenCatalog({ app: { a: 'A' } }));
+    registerCatalog('ro', flattenCatalog({ app: { a: 'A' } }));
+    expect(isMiss(translatorFor('gl')('ui.dismiss'))).toBe(true);
+    expect(translatorFor('ro')('ui.dismiss')).toBe('Închide');
   });
 
   test('Romanian plurals take few and the "de" form', () => {
