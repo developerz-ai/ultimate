@@ -76,7 +76,7 @@ Measured in this repository, 8 cores, 31 GB, ten agents at work:
 | Files | On a merge | After it |
 |---|---|---|
 | `apps/web/api/index.ts`, `apps/web/exercise.ts`, `apps/web/shared/roles.ts`, `packages/db/src/client.ts` | what both sides **added** is kept, sorted, so either merge direction writes the same bytes | nothing |
-| `packages/i18n/catalogs/*.json` | three-way by key | nothing |
+| `packages/i18n/catalogs/*.json` | three-way by key; each string as its side spelled it, so a `\u00a0` stays one | nothing |
 | `x.manifest.json`, `openapi.json` | our copy is kept | `bunx x manifest`, then commit |
 
 ```sh

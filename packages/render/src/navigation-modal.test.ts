@@ -391,7 +391,7 @@ describe('from code', () => {
     await currentRouter()?.refresh();
     expect(doc.title).toBe('A again');
     expect(win.location.href).toBe('https://app.test/a');
-    expect(calls).toEqual(['GET /m soft', 'GET /a soft']);
+    expect(calls).toEqual(['GET /m soft', 'GET /a refresh']);
   });
 
   test('stop() takes an open modal down with the router', async () => {
