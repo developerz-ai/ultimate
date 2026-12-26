@@ -55,4 +55,27 @@ describe.skipIf(noBrowser)('client navigation · refresh', () => {
     },
     TIMEOUT_MS,
   );
+
+  test(
+    'a refresh answered by an offline service worker leaves the page, and the next one lands',
+    async () => {
+      await start('/a');
+      await read('document.querySelector("main").dataset.before = "1"');
+      await read('document.querySelector("#post input").value = "half a word"');
+      await read(`(() => {
+        const real = window.fetch;
+        window.fetch = () => {
+          window.fetch = real;
+          return Promise.resolve(new Response('', { status: 503, statusText: 'Offline' }));
+        };
+      })()`);
+      expect(await read('window.__xNavigation.refresh()')).toBe('failed');
+      expect(await read('document.querySelector("main").dataset.before')).toBe('1');
+      expect(await read('document.querySelector("#post input").value')).toBe('half a word');
+      expect(await sameDocument()).toBe(true);
+      await refreshed();
+      expect(await sameDocument()).toBe(true);
+    },
+    TIMEOUT_MS,
+  );
 });

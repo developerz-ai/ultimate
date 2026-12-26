@@ -17,7 +17,7 @@ export interface NavigateOptions {
   /** The URL's hash addressed it: a modal, or nothing — never a page (`presentation`). */
   readonly fromHash?: boolean;
   /** The page on screen again, for the same visitor (`navigation-refresh.ts`). */
-  readonly refresh?: RefreshRun;
+  readonly refresh?: RefreshRun | undefined;
 }
 
 export interface NavigationRouter {
@@ -25,11 +25,11 @@ export interface NavigationRouter {
   prefetch(url: string): void;
   /**
    * The page fetched again and swapped in where it is scrolled, unless `held()` says the visitor
-   * is busy. `true` once SETTLED (`RefreshRun`): landed, or failed quietly (`refreshFailsQuietly`).
+   * is busy. `true` once it landed, `'failed'` when it failed quietly (`refreshFailsQuietly`),
    * `false` when held, yielded to another navigation, or a modal was open. With a `held` the
    * visitor waits for nothing, so the page shows no progress (`showsProgress`).
    */
-  refresh(held?: () => boolean): Promise<boolean>;
+  refresh(held?: () => boolean): Promise<RefreshRun['settled']>;
   /** `path` as the modal over this page (`#<path>`); anything but a modal of this tab: nothing. */
   openModal(path: string): Promise<void>;
   /** As Escape: Back through the router's own entry, else the hash dropped in place. */

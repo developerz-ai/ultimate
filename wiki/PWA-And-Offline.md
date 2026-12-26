@@ -240,7 +240,8 @@ An offline navigation under `/en/` gets `/en/offline` when that is precached, el
 **A client-router visit is a navigation**, `As of 2026-10-05`. A `navigation.client` link fetches
 its page (`x-ultimate-navigation: soft`), which is no browser navigation, so offline it got an empty
 `503` and the tab landed on a `blob:` URL. The worker now answers it with the offline document; a
-`prefetch` still gets the `503`, so the offline page is never cached as a later click's answer.
+`prefetch` still gets the `503`, so the offline page is never cached as a later click's answer. So
+does a `refresh()`: the page on screen stays, and is not replaced by the offline one unasked.
 
 **Islands are precached only for precached pages**, `As of 22.3.3`. Every island chunk was precached,
 so a first anonymous visit downloaded every island the app has (~1 MB on one adopter). Now a chunk
