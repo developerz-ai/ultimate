@@ -8,6 +8,37 @@ import { PROTOCOL_VERSION } from './wire-version';
 const frame = (body: string): string =>
   `{"type":"records","v":${String(PROTOCOL_VERSION)},"channel":"org-feed.o1","seq":1,"epoch":"e1",${body}}`;
 
+test('event positions round trip on events, gaps and joins, with legacy fields optional', () => {
+  const bodies = [
+    { type: 'events', channel: 'org-feed.o1', event: {} },
+    { type: 'replay-gap', channel: 'org-feed.o1', epoch: 'events' },
+    {
+      type: 'subscribe',
+      op: 'add',
+      sid: 'channel:t',
+      target: { kind: 'channel', channel: 'org-feed', params: {} },
+    },
+  ];
+  for (const body of bodies) {
+    for (const position of [undefined, 'opaque-token', '', null, 4, {}, 'x'.repeat(129)]) {
+      const supplied = position === undefined ? {} : { eventPosition: position };
+      const encoded = JSON.stringify({
+        ...body,
+        v: PROTOCOL_VERSION,
+        ...(body.target === undefined ? supplied : { target: { ...body.target, ...supplied } }),
+      });
+      if (position !== undefined && position !== 'opaque-token') {
+        expect(() => decode(encoded)).toThrow();
+      } else {
+        const decoded = decode(encoded);
+        const target = decoded.type === 'subscribe' ? decoded.target : decoded;
+        expect(target).toMatchObject(supplied);
+        if (position === undefined) expect(Object.hasOwn(target, 'eventPosition')).toBe(false);
+      }
+    }
+  }
+});
+
 describe('decoding channel frames keyed by a prototype name', () => {
   test('adopt keeps a record TYPE named __proto__', () => {
     const decoded = decode(

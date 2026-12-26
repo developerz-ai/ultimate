@@ -6,6 +6,8 @@
 import { assertCoded } from '@ultimat3/core';
 import { adapterSlot } from '@ultimat3/core/adapter';
 import type { Channel, Topic } from './channel-decl';
+import { advancePosition, capturePosition } from './channel-position';
+import { readPresence } from './channel-presence';
 import type { ChannelEventsFrame } from './channel-wire';
 import { InProcessTransport, type Transport } from './fanout';
 import type { JsonObject } from './json';
@@ -22,7 +24,15 @@ export async function sendChannelEvent(
   name: Topic,
   event: JsonObject,
 ): Promise<void> {
-  const frame: ChannelEventsFrame = { type: 'events', v: PROTOCOL_VERSION, channel: name, event };
+  const eventPosition =
+    readPresence(event) === null ? await advancePosition(transport, name) : undefined;
+  const frame: ChannelEventsFrame = {
+    type: 'events',
+    v: PROTOCOL_VERSION,
+    channel: name,
+    event,
+    ...(eventPosition === undefined ? {} : { eventPosition }),
+  };
   await transport.publish(channelSubject(name), JSON.stringify(frame));
 }
 
@@ -50,6 +60,20 @@ export function installChannelTransport(transport: Transport): () => void {
 
 /** The bus a publish goes out on right now — and so the one `subscribeChannelEvents` listens on. */
 export const channelTransport = (): Transport => installed.current();
+
+/** Capture BEFORE reading page state; pass the token to useChannel with an onGap refresh. */
+export async function captureChannelPosition<K extends string>(
+  declared: Channel<K>,
+  params: Readonly<Record<K, string>>,
+): Promise<string> {
+  assertCoded(
+    declared.events,
+    'X_CHANNEL_DECLARATION_INVALID',
+    `channel("${declared.name}") declares no events`,
+    `channel('${declared.name}', { policy, events: true })`,
+  );
+  return capturePosition(installed.current(), declared.topic(params));
+}
 
 /**
  * An ephemeral event to every member of `declared`'s topic for `params`, on every node — from any

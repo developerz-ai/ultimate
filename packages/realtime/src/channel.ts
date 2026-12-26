@@ -18,6 +18,7 @@ import { TopicBridges } from './channel-bridge';
 import type { Channel, Topic } from './channel-decl';
 import { DenialLatch } from './channel-latch';
 import { ChannelLogs, type ChannelTopic } from './channel-logs';
+import { comparePosition } from './channel-position';
 import { sendChannelEvent } from './channel-publish';
 import { getChannel, registeredChannels } from './channel-registry';
 import type { ChannelSubscribeTarget } from './channel-wire';
@@ -25,7 +26,7 @@ import { isPolicyDenial, SubscriptionLimitError, TopicForbiddenError } from './e
 import type { Transport } from './fanout';
 import type { JsonObject } from './json';
 import type { SocketRegistry, SyncSocket } from './socket';
-import { decode } from './sync-protocol';
+import { decode, PROTOCOL_VERSION } from './sync-protocol';
 
 export { type Topic, topic } from './channel-decl';
 
@@ -177,6 +178,28 @@ export class ChannelHub {
     await this.#settle(socket, name, seat, actor);
     // Dropped is a throw; suspended is a seat nothing is delivered on, the resume included.
     if (!socket.topics.has(name)) return name;
+    if (declared.records.length === 0 && target.eventPosition !== undefined) {
+      const decidedFor = socket.actor;
+      const comparison = await comparePosition(this.#transport, name, target.eventPosition).catch(
+        (error: unknown) => {
+          this.unsubscribe(socket, name);
+          throw error;
+        },
+      );
+      await this.#settle(socket, name, seat, decidedFor);
+      if (!socket.topics.has(name) || socket.closed) return name;
+      if (comparison.verdict !== 'unchanged') {
+        socket.send({
+          type: 'replay-gap',
+          v: PROTOCOL_VERSION,
+          channel: name,
+          epoch: 'events',
+          eventPosition:
+            comparison.verdict === 'unknown' ? crypto.randomUUID() : comparison.position,
+        });
+      }
+      return name;
+    }
     this.#logs.resume(socket, name, target.since, fresh);
     return name;
   }

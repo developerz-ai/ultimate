@@ -92,6 +92,8 @@ export class ChannelBook {
         listeners: new Set(),
         state: refusal !== undefined ? 'failed' : this.#deps.connected() ? 'joining' : 'offline',
         error: refusal,
+        eventPosition: handlers.position,
+        eventGap: false,
         epoch: null,
         contiguous: null,
         above: new Set(),
@@ -211,6 +213,13 @@ export class ChannelBook {
   gap(frame: ReplayGapFrame): void {
     const entry = this.#byTopic.get(frame.channel);
     if (entry === undefined) return;
+    if (frame.eventPosition !== undefined) {
+      if (entry.eventPosition === undefined || entry.eventGap) return;
+      entry.eventGap = true;
+      this.#set(entry, 'catching-up');
+      for (const holder of entry.holders.values()) holder.onGap?.();
+      return;
+    }
     this.#catchUp(entry, [], frame.epoch);
   }
 
@@ -220,7 +229,7 @@ export class ChannelBook {
     // The node delivers an event only to a member it has seated, and for an events-only channel
     // (no rows, so no `records` and no `replay-gap`) the roster is the one answer a subscribe
     // gets. Only from `joining`: a read in flight, a refusal and a dead socket are not undone.
-    if (entry?.state === 'joining') this.#set(entry, 'live');
+    if (entry?.state === 'joining' && !entry.eventGap) this.#set(entry, 'live');
     for (const holder of entry?.holders.values() ?? []) {
       if (presence !== null) holder.onPresence?.(presence);
       else holder.onEvent?.(frame.event);
@@ -440,6 +449,9 @@ export class ChannelBook {
         channel: entry.name,
         params: entry.params,
         ...(since === undefined ? {} : { since }),
+        ...(resume && op === 'add' && entry.eventPosition !== undefined
+          ? { eventPosition: entry.eventPosition }
+          : {}),
       },
     };
   }
