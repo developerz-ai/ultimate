@@ -120,7 +120,7 @@ export const Page = () => <main><Note /></main>;
 
 const PAGE_BOOT = /\/_x\/assets\/page-boot\/[0-9a-f]+\.js/g;
 
-// Named by one line and precached by another: apart, a page opened offline asks for a boot nobody kept.
+// Named by one line and kept by a rule of another: apart, a page opened offline asks for a boot nobody kept.
 describe('integration · the page boot a document names is the one its service worker keeps', () => {
   test.each([
     [
@@ -149,8 +149,18 @@ describe('integration · the page boot a document names is the one its service w
           page.match(/ src="[^"]+"/g)?.flatMap((src) => src.match(PAGE_BOOT) ?? []),
         );
         expect(named.size).toBe(1);
-        expect(new Set((await text('/sw.js')).match(PAGE_BOOT))).toEqual(named);
         const [boot = ''] = named;
+        const worker = await text('/sw.js');
+        // Never another page's boot fetched ahead, and this one kept at the first request for it: the
+        // first rule its path falls under, as the worker reads them, is the one for assets.
+        expect([...new Set(worker.match(PAGE_BOOT))].filter((url) => !named.has(url))).toEqual([]);
+        const rules = JSON.parse(/^const ROUTE_RULES=(\[.*\]);$/m.exec(worker)?.[1] ?? '[]') as {
+          readonly p: string;
+          readonly a?: unknown;
+          readonly s: string;
+        }[];
+        const kept = rules.find((rule) => new RegExp(rule.p).test(boot));
+        expect([Boolean(kept?.a), kept?.s]).toEqual([true, 'cacheFirst']);
         expect((await text(boot)).includes('ultimate:outbox')).toBe(does === 'writes');
       } finally {
         await web.stop();

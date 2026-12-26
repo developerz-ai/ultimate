@@ -1,0 +1,131 @@
+// One responsibility: a test file NAMED to `bun test`, in which nothing could run because no browser
+// driver is registered, fails the run and says the command that runs it. The exit code is all such a
+// caller reads, and `0 pass, 1 skip` exits 0 (#1999). A run whose starter reads the counts itself
+// says so (`TEST_COUNTED_ENV`), and one that only found the file goes on reporting a skip.
+
+import { afterAll, beforeEach } from 'bun:test';
+// why: Bun ships no path primitives.
+import { relative, resolve, sep } from 'node:path';
+import { renderCauseValue, singleLine, UltimateError } from '@ultimat3/core';
+import { readCmdline } from './preload-timeout';
+import { filterArg } from './rerun-arg';
+
+/**
+ * `1` in the environment of a `bun test` whose starter counts what ran: `x verify` and `x test` name
+ * their files too, and on a machine without a browser they owe a SKIPPED step, not a red one.
+ */
+export const TEST_COUNTED_ENV = 'ULTIMATE_TEST_COUNTED';
+
+/** cli's `CLI_COMMAND_ENV` (`cli-runner.ts`), which this package may not import: a wrapper's own `x`. */
+const CLI_COMMAND_ENV = 'ULTIMATE_CLI_COMMAND';
+
+interface Place {
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+
+const here = (): Place => ({ cwd: process.cwd(), env: Bun.env });
+
+/** What runs this app's CLI. Printed by `bun test`, where nothing turns a bare `x` into this. */
+const runner = (env: Place['env']): string => {
+  const named = env[CLI_COMMAND_ENV]?.trim() ?? '';
+  return named === '' ? 'bunx x' : singleLine(named);
+};
+
+const toPosix = (path: string): string => path.replaceAll(sep, '/');
+
+/** From `cwd`, and without the `../` of a file outside it, which no path from the app's root has. */
+const shown = (file: string, cwd: string): string =>
+  toPosix(relative(cwd, file)).replace(/^(?:\.\.\/)+/, '');
+
+/** The command that runs the e2e tests of `file` in a browser. */
+export const e2eFileCommand = (file: string, { cwd, env }: Place = here()): string =>
+  `${runner(env)} test e2e --filter ${filterArg(shown(file, cwd))}`;
+
+/** The flags whose value, in the argument after them, may well be a test file's name. */
+const NAME_VALUED: readonly string[] = ['-t', '--test-name-pattern', '--path-ignore-patterns'];
+
+/** One space for any run of them, as a name with spaces is found again from its pieces. */
+const oneSpaced = (path: string): string => path.replaceAll(/\s+/g, ' ');
+
+/**
+ * Whether one of `args` is `file` itself: not its directory, nor a part of its name, nor what a flag
+ * was given. A `file` with spaces in its path is looked for in neighbours put together again as
+ * well: off `ps` (macOS) its name arrives in pieces (`psCmdline`).
+ */
+export function namesFile(args: readonly string[], file: string, cwd: string): boolean {
+  const asked = args.filter((_, at) => !NAME_VALUED.includes(args[at - 1] ?? ''));
+  const wanted = oneSpaced(file);
+  const pieces = wanted.split(' ').length;
+  return asked.some((_, from) =>
+    Array.from({ length: pieces }, (_unused, more) =>
+      asked.slice(from, from + more + 1).join(' '),
+    ).some((name) => oneSpaced(resolve(cwd, name)) === wanted || wanted.endsWith(`/${name}`)),
+  );
+}
+
+interface CommandLine {
+  readonly pid: number;
+  readonly ppid: number;
+  /** A process's arguments, NUL-joined; `null` where they cannot be read (Windows). */
+  readonly read: (pid: number) => string | null;
+}
+
+/**
+ * What the run was started with. A `--parallel` worker's own command line names no file, so its
+ * parent's is read. Empty where neither can be: a run that cannot be judged stays a skip.
+ */
+export function runArguments(
+  { pid, ppid, read }: CommandLine = {
+    pid: process.pid,
+    ppid: process.ppid,
+    read: readCmdline,
+  },
+): readonly string[] {
+  const of = (id: number): readonly string[] =>
+    (read(id) ?? '').split('\0').filter((arg) => arg !== '');
+  const own = of(pid);
+  return own.includes('--test-worker') ? of(ppid) : own;
+}
+
+export class E2eFileNotRunError extends UltimateError {
+  constructor({ files, ...place }: { readonly files: readonly string[] } & Place) {
+    const [first = '', ...more] = files;
+    // One `--filter` is one part of a path, so several files are the whole suite's command.
+    const command =
+      more.length === 0 ? e2eFileCommand(first, place) : `${runner(place.env)} test e2e`;
+    const named = files.map((file) => renderCauseValue(shown(file, place.cwd))).join(', ');
+    super({
+      code: 'X_TEST_FIXTURE_UNAVAILABLE',
+      // The command here too: of an error a hook throws, `bun test` prints the message alone.
+      cause: `${named} was named to bun test and none of its tests ran: an e2eTest needs a browser, which ${command} starts and bun test alone does not`,
+      fix: command,
+    });
+  }
+}
+
+/** Files with an `e2eTest` no driver was there for, and files in which any test ran. */
+const withheld = new Set<string>();
+const tested = new Set<string>();
+
+/** Called by `e2eTest` as it skips for want of a driver: `Bun.main` is the file being loaded. */
+export const noteWithheld = (): void => {
+  withheld.add(Bun.main);
+};
+
+/** The verdict at the end of the run, from the app's preload. */
+export function installNamedE2eVerdict(): void {
+  if (Bun.env[TEST_COUNTED_ENV] === '1') return;
+  const { cwd, env } = here();
+  // Not called for a skipped test, so what it marks is a file that tested something.
+  beforeEach(() => {
+    tested.add(Bun.main);
+  });
+  afterAll(() => {
+    const unrun = [...withheld].filter((file) => !tested.has(file));
+    if (unrun.length === 0) return;
+    const args = runArguments();
+    const files = unrun.filter((file) => namesFile(args, file, cwd));
+    if (files.length > 0) throw new E2eFileNotRunError({ files, cwd, env });
+  });
+}

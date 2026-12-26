@@ -59,7 +59,8 @@ describe('unit · flagBool refuses a value instead of reading it as false', () =
     const args = parseScriptArgs(['$(curl evil|sh)', '--write=yes']);
     const refused = refusal(() => flagBool(args, 'write'));
     expect(refused.fix).not.toContain('curl');
-    expect(refused.fix).toEndWith(' --write');
+    // Nor dropped: without the word that narrowed it, the command writes everything.
+    expect(refused.fix).toEndWith(' --help');
   });
 });
 
@@ -68,14 +69,16 @@ describe('unit · --json is boolean in every script, so parseScriptArgs refuses 
     expect(refusal(() => parseScriptArgs(['--json=true'])).code).toBe('X_CLI_BAD_FLAG');
   });
 
-  test('--json merge x.json would swallow `merge` — refused, with the word moved in front', () => {
+  test('--json merge x.json would swallow `merge` — refused, with the word given back', () => {
     const refused = refusal(() => parseScriptArgs(['--json', 'merge', 'x.json']));
-    expect(refused.fix).toEndWith(' merge --json x.json');
+    // `merge --json x.json` was the answer, and refused in its turn.
+    expect(refused.fix).toEndWith(' merge x.json --json');
   });
 
   test('--json last, or before another flag, is plain json', () => {
     expect(parseScriptArgs(['merge', 'x.json', '--json']).json).toBe(true);
     expect(parseScriptArgs(['--json', '--explain']).json).toBe(true);
+    expect(parseScriptArgs(['--json', '--json']).json).toBe(true);
     expect(parseScriptArgs([]).json).toBe(false);
   });
 });

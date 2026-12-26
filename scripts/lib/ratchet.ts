@@ -6,7 +6,7 @@
 // A guard grouped by PACKAGE (the default `groupOf`) admits a swap — one pinned site fixed, a new
 // one added, the count unmoved — which a guard closes by grouping per site, as `secret-compare` does.
 
-import type { ScriptArgs } from './args';
+import type { KnownFlags, ScriptArgs } from './args';
 import { flagBool, flagList, parseScriptArgs } from './args';
 import type { Finding, ScriptResult } from './log';
 import { report } from './log';
@@ -170,13 +170,28 @@ export interface RatchetSpec<S extends { readonly path: string }> {
   readonly unpinRows?: (name: string, pins: PinTable) => readonly string[];
 }
 
+/** What every ratchet takes. Read here, never in the guard's own file, so it is declared. */
+export const RATCHET_FLAGS = {
+  names: ['explain', 'unpin'],
+  values: ['unpin'],
+} satisfies KnownFlags;
+
 /** The two things a guard's command does: report the ratchet, or `--unpin` it. */
 export async function ratchetMain<S extends { readonly path: string }>(
   spec: RatchetSpec<S>,
 ): Promise<never> {
-  const args = parseScriptArgs(Bun.argv.slice(2));
+  const args = parseScriptArgs(Bun.argv.slice(2), RATCHET_FLAGS);
   return report(await ratchetResult(spec, args, repoRoot()), args.json);
 }
+
+/** No flag at all: the report itself. */
+const PLAIN: ScriptArgs = { positionals: [], flags: new Map(), json: true, argv: [] };
+
+/** What the guard's bare command reports over a root: what `preflight-ratchets.ts` runs by name. */
+export const ratchetCheck =
+  <S extends { readonly path: string }>(spec: RatchetSpec<S>) =>
+  (root: string): Promise<ScriptResult> =>
+    ratchetResult(spec, PLAIN, root);
 
 /** What `ratchetMain` reports for `args` over `root` — the whole command, minus argv and the exit. */
 export async function ratchetResult<S extends { readonly path: string }>(
@@ -199,14 +214,24 @@ export async function ratchetResult<S extends { readonly path: string }>(
       ? named
       : named.flatMap((name) => spec.unpinRows?.(name, spec.pins) ?? []);
   if (named.length > 0) {
+    // A name no row answers to is a typo, or a row already gone: never "at its count".
+    const rowless = named.filter(
+      (name) =>
+        (spec.unpinRows?.(name, spec.pins) ?? [name]).filter((row) => Object.hasOwn(spec.pins, row))
+          .length === 0,
+    );
     const lowered = await applyUnpin(root, spec.pinsFile, unpin, counts, spec.pins);
+    const unknown =
+      rowless.length === 0 ? [] : [`${spec.pinsFile} holds no pin named ${rowless.join(', ')}`];
     return {
       ok: true,
       script: spec.script,
       summary:
         lowered.length === 0
-          ? 'nothing to lower — every named package is already at what this tree measures'
-          : `lowered ${String(lowered.length)} pin(s): ${lowered.join(', ')}`,
+          ? `nothing to lower — ${unknown[0] ?? 'every named package is already at what this tree measures'}`
+          : [`lowered ${String(lowered.length)} pin(s): ${lowered.join(', ')}`, ...unknown].join(
+              '; ',
+            ),
       findings: [],
     };
   }

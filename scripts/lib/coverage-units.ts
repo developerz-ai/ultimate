@@ -82,10 +82,11 @@ const refuse = (flag: string, reason: string, fix: string): BadFlagError =>
   new BadFlagError({ flag, command: 'coverage-gate', reason, fix });
 
 /** The flags the coverage gate reads; any other is refused, never dropped. */
-const COVERAGE_KNOWN: KnownFlags = {
+export const COVERAGE_KNOWN = {
   names: COVERAGE_GATE_FLAGS,
-  refuse: ([name = '']) => refuse(name, `unknown flag --${name}`, `${SELF} --all`),
-};
+  refuse: ([name = '']: readonly string[]) =>
+    refuse(name, `unknown flag --${name}`, `${SELF} --all`),
+} satisfies KnownFlags;
 
 /** How many test files `bun test <unit.test>` finds — what a unit is widened by (`workersFor`). */
 export function testFileCount(root: string, unit: CoverageUnit): number {

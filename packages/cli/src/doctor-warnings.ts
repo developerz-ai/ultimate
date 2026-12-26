@@ -3,6 +3,7 @@
 // (`X_BREAKING_ON_MAIN`); on `next` these move into `runDoctor`'s findings and the verdict.
 
 import { errorDocsUrl } from '@ultimat3/core';
+import { ciCheckoutWarnings } from './doctor-ci-checkout';
 import { reservedEnvFindings } from './doctor-env-reserved';
 import { unflooredStepFindings } from './doctor-floor';
 import { pinMixedFindings, pinRangeFindings } from './doctor-pins';
@@ -44,6 +45,8 @@ export async function doctorWarnings(probe: DoctorProbe): Promise<readonly Findi
     ...(await portWarnings(probe)),
     // Served by the scan, so never refused: an action or query the typed client cannot see.
     ...((await probe.unlistedPrimitives?.()) ?? []),
+    // Read off the tree here, not through the probe: the app's workflow, green over nothing.
+    ...(await ciCheckoutWarnings(probe.root)),
     // Pages behind a wall with no door in it: the app works, its visitors are left at a 401.
     ...signInFindings((await probe.signIn?.()) ?? { signInPath: null, gated: undefined }),
   ];
@@ -55,11 +58,12 @@ const asJson = (warning: Finding): JsonValue => ({
   fix: warning.fix,
   ...(warning.docs === undefined ? {} : { docs: warning.docs }),
   ...(warning.at === undefined ? {} : { at: warning.at }),
+  ...(warning.meta?.['advice'] === true ? { advice: true } : {}),
 });
 
 /**
  * The warnings, on a result `x doctor` already decided: `data.warnings[]` (`{ code, cause, fix,
- * docs, at }`) for a machine, a line each for a person. `ok`, the summary and findings stay.
+ * docs, at, advice? }`) for a machine, a line each for a person. `ok`, the summary and findings stay.
  */
 export function withDoctorWarnings(
   result: CommandResult,

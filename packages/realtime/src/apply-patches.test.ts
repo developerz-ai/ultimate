@@ -46,6 +46,28 @@ describe('applyPatches', () => {
     expect(applyPatches(rows, [{ op: 'delete', id: 'ghost', row: null, lsn: 'a' }])).toEqual(rows);
   });
 
+  test('rows that share an id are told apart by the record key, where the caller says what it is', () => {
+    const two: readonly LiveRow[] = [
+      { id: 'p1', org: 'o1', likes: 1 },
+      { id: 'p1', org: 'o2', likes: 2 },
+    ];
+    const byKey = (row: LiveRow): string => `${String(row['org'])}:${row.id}`;
+    const gone: RowPatch = { op: 'delete', id: 'p1', key: 'o1:p1', row: null, lsn: 'a' };
+    expect(applyPatches(two, [gone], byKey)).toEqual([{ id: 'p1', org: 'o2', likes: 2 }]);
+    const moved: RowPatch = {
+      op: 'insert',
+      id: 'p1',
+      key: 'o1:p1',
+      row: { ...two[0], likes: 3 },
+      lsn: 'a',
+      index: 1,
+    };
+    expect(applyPatches(two, [gone, moved], byKey)).toEqual([
+      { id: 'p1', org: 'o2', likes: 2 },
+      { id: 'p1', org: 'o1', likes: 3 },
+    ]);
+  });
+
   test('the two folds agree: the array form is the id form plus the values', () => {
     const patches: readonly RowPatch[] = [
       { op: 'insert', id: 'p0', row: { id: 'p0', likes: 0 }, lsn: 'a', index: 0 },

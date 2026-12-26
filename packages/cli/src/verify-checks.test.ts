@@ -10,12 +10,11 @@ import type { RouteFact } from '@ultimat3/manifest';
 import { buildManifest, MANIFEST_FILENAME } from '@ultimat3/manifest';
 import type { TempTree } from '@ultimat3/testing';
 import { tempTree } from '@ultimat3/testing';
-import { appManifest, writeAppManifest } from './app-manifest';
+import { writeAppManifest } from './app-manifest';
 import { git } from './cmd-upgrade-fixture';
 import { exec } from './exec';
 import { lintFindings, lintOutcome } from './lint-findings';
 import { LOAD_BLOCKED } from './load-findings';
-import { renderHuman, renderJson } from './output';
 import { workspaceRoot } from './scaffold-typecheck-fixture';
 import { VERIFY_STEPS } from './verify-checks';
 import { contractDiffOutcome, contractDiffStep } from './verify-contract-diff';
@@ -270,13 +269,9 @@ describe('contract-diff · the baseline is the committed manifest', () => {
     );
     // The shape `.github/workflows/ci.yml` leaves: no merge base is reachable.
     expect((await exec(['git', 'merge-base', 'HEAD', 'origin/main'], { cwd: dir })).ok).toBe(false);
-    const outcome = await contractDiffOutcome(dir, exec, broken, {
-      CI: 'true',
-      GITHUB_BASE_REF: 'main',
-    });
+    const outcome = await contractDiffOutcome(dir, exec, broken, { GITHUB_BASE_REF: 'main' });
     expect(outcome.findings.map((one) => one.code)).toEqual(['X_MANIFEST_BREAKING']);
     expect(outcome.output).not.toContain('git fetch');
-    expect(outcome.warnings).toBeUndefined();
   });
 
   test('a base that is not fetched falls back to HEAD and names the fetch', async () => {
@@ -284,62 +279,10 @@ describe('contract-diff · the baseline is the committed manifest', () => {
     const outcome = await contractDiffOutcome(dir, exec, broken, { GITHUB_BASE_REF: 'release' });
     expect(outcome.ok).toBe(true);
     expect(outcome.output).toContain('git fetch --no-tags origin release');
-    expect(outcome.warnings).toEqual([
-      expect.stringMatching(
-        /^X_MANIFEST_BREAKING was not judged: origin\/release is not fetched, .*itself.* — fix: git fetch --no-tags origin release$/,
-      ),
-    ]);
   });
 
-  test.each(['missing PR base', 'HEAD-equal PR base', 'no PR base', 'HEAD-equal default base'])(
-    'a real depth-1 clone reports nothing compared and renders its repair: %s',
-    async (shape) => {
-      const origin = await app('git');
-      await Bun.write(
-        join(origin, 'app.config.ts'),
-        'export const config = { name: "fixture" };\n',
-      );
-      await Bun.write(join(origin, 'package.json'), '{"name":"fixture","version":"1.0.0"}\n');
-      await Bun.write(join(origin, 'apps/web/shared/tokens.ts'), 'export const tokens = {};\n');
-      const { manifest } = await appManifest(origin);
-      await writeAppManifest(origin, manifest);
-      await commit(origin);
-      const dir = owned('x-contract-self-');
-      await git(dir, 'clone', '-q', '--depth', '1', `file://${origin}`, '.');
-      expect((await git(dir, 'rev-list', '--count', 'HEAD')).trim()).toBe('1');
-      const pull = shape.includes('PR base') && shape !== 'no PR base';
-      if (shape.startsWith('HEAD-equal')) {
-        await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-      }
-      const outcome = await contractDiffStep.run({
-        root: dir,
-        runner: exec,
-        env: { CI: 'true', ...(pull ? { GITHUB_BASE_REF: 'main' } : {}) },
-      });
-      expect([outcome.ok, outcome.findings]).toEqual([true, []]);
-      expect(outcome.warnings).toHaveLength(1);
-      const warning = outcome.warnings?.[0] ?? '';
-      expect(warning).toContain('nothing was compared with a distinct published commit');
-      const repair = pull
-        ? 'git update-ref "refs/remotes/origin/$GITHUB_BASE_REF" HEAD^1'
-        : 'git fetch';
-      expect(warning).toContain(repair);
-      expect(warning).toContain(pull ? 'fetch-depth: 2' : 'fetch-depth: 0');
-      const result = {
-        ok: outcome.ok,
-        command: 'verify',
-        summary: 'verified',
-        steps: [{ ...outcome, name: 'contract-diff', durationMs: 0 }],
-      };
-      expect(renderHuman(result)).toContain(warning);
-      expect(renderHuman(result)).toContain(repair);
-      expect(renderJson(result)).toContain(JSON.stringify(warning));
-      const laptop = await contractDiffStep.run({ root: dir, runner: exec, env: {} });
-      expect(laptop.warnings).toBeUndefined();
-    },
-  );
-
-  // A committed rebaseline must still be compared with the published contract on other CI hosts.
+  // A removed action beside its regenerated manifest, committed: HEAD was compared with itself, on a
+  // laptop and on every CI that is not GitHub's pull request, and nothing said so.
   const PLACES = [
     ['a laptop', {}],
     ['GitLab', { CI: 'true', GITLAB_CI: 'true', CI_MERGE_REQUEST_IID: '1' }],
@@ -377,11 +320,8 @@ describe('contract-diff · the baseline is the committed manifest', () => {
     await git(dir, 'clone', '-q', '--depth', '1', '--branch', 'feature', `file://${origin}`, '.');
     await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
     const outcome = await contractDiffOutcome(dir, exec, broken, { CI: 'true' });
-    expect(outcome.ok).toBe(true);
-    expect(outcome.warnings).toEqual([
-      expect.stringContaining('nothing was compared with a distinct published commit'),
-    ]);
-    expect(outcome.output).toContain('git fetch --deepen=1');
+    expect([outcome.ok, outcome.warnings]).toEqual([true, undefined]);
+    expect(outcome.output).toContain('git fetch --deepen=100');
   });
 
   test('no default branch in the checkout: HEAD alone, said with the fetch', async () => {
@@ -392,9 +332,6 @@ describe('contract-diff · the baseline is the committed manifest', () => {
     const outcome = await contractDiffOutcome(dir, exec, broken, { CI: 'true' });
     expect(outcome.ok).toBe(true);
     expect(outcome.output).toContain('git fetch --no-tags origin main');
-    expect(outcome.warnings).toEqual([
-      expect.stringContaining('nothing was compared with a distinct published commit'),
-    ]);
   });
 
   test('a break against HEAD is red once, never also a warning', async () => {

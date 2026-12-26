@@ -19,6 +19,7 @@ import { type LiveReplicator, startLiveReplicator } from './live-replicator';
 import { OPEN_POLICY } from './policy-fake-fixture';
 import { SyncSocket, type WsLike } from './socket';
 import { decode, type Frame } from './sync-protocol';
+import { turns, untilTurn } from './turns-fixture';
 
 const ACME = '00000000-0000-4000-8000-0000000000a1';
 const GLOBEX = '00000000-0000-4000-8000-0000000000a2';
@@ -235,6 +236,50 @@ describe('a live source is read for the subscriber’s tenant', () => {
     expect(registry.subscriberCount(first.subscription.qid)).toBe(0);
     expect(labels(ada.ws.frames.at(-1))).toEqual(['globex-1']);
   });
+
+  test.each(['as a patch', 'as the window whole'])(
+    'and is sent no row of the old one %s while that is still being decided',
+    async (how) => {
+      await insert(1, ACME, 'acme-1');
+      const base = liveQueryDefinition(registerQuery('slowNotes', unnamedNotes()), {
+        ctx: ctxOf({ role: 'sync', buildId: 'b' }),
+      });
+      let decide = (): void => undefined;
+      let deciding: Promise<void> | undefined;
+      registry.register({
+        ...base,
+        authorize: async (asked) => {
+          await deciding;
+          await base.authorize?.(asked);
+        },
+      });
+      const [ada, eve] = [member('ada', ACME), member('eve', ACME)].map((who) =>
+        socketFor(`s-${who.id}`, who),
+      );
+      if (ada === undefined || eve === undefined) return expect.unreachable('two sockets');
+      for (const { socket } of [ada, eve]) {
+        await registry.subscribe({ socket, name: 'slowNotes', input: {}, sid: 'sub-1' });
+      }
+      deciding = new Promise((resolve) => {
+        decide = resolve;
+      });
+      ada.socket.actor = member('ada', GLOBEX);
+      if (how === 'as the window whole') ada.socket.markDesynced('sub-1');
+      const moved = registry.reauthorize(ada.socket);
+      await insert(2, ACME, 'acme-2');
+      await untilTurn(() => eve.ws.frames.length > 0, 'the change reached the window');
+      await turns(3);
+      expect(JSON.stringify(ada.ws.frames)).not.toContain('acme');
+      decide();
+      await moved;
+      // On its own org's window by now, which holds nothing yet.
+      expect(ada.ws.frames.map((frame) => frame.type)).toEqual(['snapshot']);
+      expect(labels(ada.ws.frames.at(-1))).toEqual([]);
+      await insert(3, GLOBEX, 'globex-1');
+      await untilTurn(() => ada.ws.frames.length > 1, 'a change of the new org arrives');
+      expect(JSON.stringify(ada.ws.frames)).not.toContain('acme');
+    },
+  );
 });
 
 /** Stands in for a policy store's timeout: a FOREIGN error, so it extends `Error` on purpose. */

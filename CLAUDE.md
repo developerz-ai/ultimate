@@ -15,6 +15,7 @@ tracked apps, each gated on its own `expectedRed` table.
 **Status:** released, every package in lockstep. Semver covers the primitive shapes, the `x` CLI,
 the tier table and the `X_*` codes; from v31 one major per 90 days (`X_RELEASE_MAJOR_WINDOW`),
 breaks wait on `next` (`X_BREAKING_ON_MAIN`): [`wiki/Stability.md`](wiki/Stability.md).
+**Older majors get nothing**: fix `main`; the app upgrades.
 
 **This page states no version number, on purpose.** Every release fact is a command: what is
 stamped, on npm, attested, tagged, released:
@@ -60,7 +61,7 @@ dumps and lockfile ranges: [`CONTRIBUTING.md`](CONTRIBUTING.md#-less-often).
 | a new error code | `/add-error-code`, or `bun run new-error-code -h` — registration, wiki row and HTTP status in one command |
 | the CLI, in-repo | `bun run x -- <args>`; an app command takes `--cwd examples/dummy` (at the root: `X_NOT_IN_APP`) |
 | dev MCP server | `bun run x -- mcp serve --cwd examples/dummy` — routes, schema, policies, tests, logs, read-only SQL: ask it before grepping |
-| **every guard** | [`docs/architecture/guards.md`](docs/architecture/guards.md), generated from their headers |
+| **every guard** | [`guards.md`](docs/architecture/guards.md), generated · which script: `bun run help <word>` |
 
 ## Layout
 
@@ -82,8 +83,7 @@ framework.manifest.json  GENERATED: every package, tier, X_* code and its file. 
 ## Package tiers — imports may only go DOWN
 
 A package may import from strictly lower tiers. Never sideways within a tier, never upward.
-Enforced by `bun run boundaries`. [`scripts/lib/tiers.ts`](scripts/lib/tiers.ts) is the executable
-copy of this table, and they must agree.
+Enforced by `bun run boundaries` from [`scripts/lib/tiers.ts`](scripts/lib/tiers.ts), this table's copy.
 
 | Tier | Packages |
 |---|---|
@@ -109,7 +109,7 @@ One that fits no tier is a design to fix, never a wider table.
 
 `entity` · `policy` · `action` · `mutator` · `query` · `job` · `route` · `task`
 
-Everything in the framework is one of these. **A feature that fits none doesn't ship.** No ninth. Canonical shapes: [`docs/idea/02-primitives.md`](docs/idea/02-primitives.md).
+Everything is one of these. **A feature that fits none doesn't ship.** No ninth. Shapes: [`docs/idea/02-primitives.md`](docs/idea/02-primitives.md).
 A new capability arrives as a **factory over an existing primitive**, never a new kind of thing:
 `llm()` returns an `action`, `backfill()` returns a `job` ([why](docs/history/primitive-factories.md)).
 Both lists: `PRIMITIVE_KINDS` and `PRIMITIVE_FACTORIES` in `packages/core/src/registrar.ts`.

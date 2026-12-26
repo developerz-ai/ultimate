@@ -74,7 +74,8 @@ describe('LiveEntries.targets', () => {
       } else if (roll < 0.9) {
         entries.delete(qid);
       } else {
-        entries.release(qid);
+        const held = entries.get(qid);
+        if (held !== undefined) entries.dropIfUnheld(qid, held);
       }
       for (const asked of TABLES) {
         const answer = entries.targets(asked);

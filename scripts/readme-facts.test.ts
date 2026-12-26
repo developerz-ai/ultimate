@@ -1,7 +1,10 @@
 // The README's facts table and the tree it describes: every negative case is a fixture README and a
-// fixture fact set, never an edit to README.md, which other suites read while this one runs.
+// fixture fact set, never an edit to README.md, which other suites read while this one runs. The
+// error the front pages quote is held here too: a shortened `fix:` line once ran and wrote nothing.
 
 import { describe, expect, test } from 'bun:test';
+import { LINKED_RUNNER, runnableFix } from '../packages/cli/src/output-findings';
+import { dbDrift } from '../packages/db/src/drift-errors';
 import { GENERATED_CLOSE, generatedOpen } from './lib/generated-block';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import type { ReadmeFacts } from './readme-facts';
@@ -102,4 +105,13 @@ describe('this repository', () => {
     },
     REPO_SCAN_TIMEOUT_MS,
   );
+
+  test("the front pages quote X_DB_DRIFT as an app's terminal prints it, whole", async () => {
+    const drift = dbDrift('posts', 'publish_at');
+    const printed = drift.format().replace(drift.fix, runnableFix(drift.fix, LINKED_RUNNER));
+    for (const path of ['README.md', 'wiki/Getting-Started.md']) {
+      const page = await Bun.file(`${repoRoot()}/${path}`).text();
+      expect(page).toContain(`\n${printed}\n\`\`\``);
+    }
+  });
 });

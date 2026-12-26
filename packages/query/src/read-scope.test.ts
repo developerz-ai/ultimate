@@ -6,7 +6,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { isolateTiers, lruTier, registerTier, resetTiers } from '@ultimat3/cache';
 import { configureCursorSigning, ctxOf, resetCursorSigning, userActor } from '@ultimat3/core';
 import type { Actor as PolicyActor, ScopeCondition } from '@ultimat3/policy';
-import { can, scoped } from '@ultimat3/policy';
+import { and, can, scoped } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { paginate } from './pagination';
 import { query } from './query';
@@ -113,6 +113,16 @@ describe('a scoped policy composed into the read', () => {
       { column: 'hidden', op: '=', value: false },
       { column: 'orgId', op: '=', value: 'org-b' },
     ]);
+  });
+
+  test('and() over a scoped clause narrows the read by that clause’s scope', async () => {
+    const seen: RowWindow[] = [];
+    const both = and(can<unknown, Row>('post:read'), byOrg);
+    const rows = await runQuery(feed(both, pushedDown(seen)), {}, { ctx: ctxFor('org-a') });
+
+    expect(rows.length).toBe(19);
+    expect(rows.every((row) => (row as Row).orgId === 'org-a')).toBe(true);
+    expect(seen[0]?.filters).toHaveLength(2);
   });
 
   test('the rule still runs on every returned row', async () => {

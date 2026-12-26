@@ -59,7 +59,7 @@ import { FACTORY_NAME_PINS, NO_PINS } from './factory-names-pins';
 import type { OwnExport } from './factory-names-types';
 import { typeMisspellings } from './factory-names-types';
 import { parseScriptArgs } from './lib/args';
-import type { Finding } from './lib/log';
+import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
 import { repoRoot } from './lib/run';
 
@@ -448,21 +448,23 @@ function sharedNamesKeyed(entries: readonly EntryModule[]): readonly Keyed[] {
   return found;
 }
 
+/** The bare command's answer, for a caller in one process with the others (`preflight-ratchets.ts`). */
+export async function check(root: string): Promise<ScriptResult> {
+  const entries = await readEntryModules(root);
+  const findings = checkFactoryNames(entries, FACTORY_NAME_PINS);
+  return {
+    ok: findings.length === 0,
+    script: SCRIPT,
+    summary:
+      findings.length === 0
+        ? `every factory across ${String(entries.length)} public entry module(s) is spelled memoryX / postgresX / <what it builds>, no class beside its factory, no name declared twice`
+        : `${String(findings.length)} export(s) spelled create<Thing>, create(Memory|Pg|Postgres)X or pgX, a class value beside its factory, a name two packages declare, or a stale pin`,
+    findings,
+    data: { entries: entries.map((entry) => entry.at) },
+  };
+}
+
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  const entries = await readEntryModules(repoRoot());
-  const findings = checkFactoryNames(entries, FACTORY_NAME_PINS);
-  report(
-    {
-      ok: findings.length === 0,
-      script: SCRIPT,
-      summary:
-        findings.length === 0
-          ? `every factory across ${String(entries.length)} public entry module(s) is spelled memoryX / postgresX / <what it builds>, no class beside its factory, no name declared twice`
-          : `${String(findings.length)} export(s) spelled create<Thing>, create(Memory|Pg|Postgres)X or pgX, a class value beside its factory, a name two packages declare, or a stale pin`,
-      findings,
-      data: { entries: entries.map((entry) => entry.at) },
-    },
-    args.json,
-  );
+  report(await check(repoRoot()), args.json);
 }

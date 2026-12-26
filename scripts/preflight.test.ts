@@ -2,18 +2,10 @@
 // proved over a throwaway git repository with a recording runner, so no step really runs.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-// why: Bun writes no file times; a stale document is one with an old mtime.
-import { utimesSync } from 'node:fs';
-import { TEMP_TREE_GIT_ENV, tempTrees } from '../packages/testing/src/temp-tree';
-import { renderWeights, WEIGHTS_FILE } from './lib/ci/test-weights';
-import type { PartDocument, UnitPart } from './lib/coverage-parts';
-import { PARTS_DIR, partDocument, partFile, partName } from './lib/coverage-parts';
 import { UNIT_TIMEOUT_MS } from './lib/coverage-schedule';
-import { unitPlan } from './lib/coverage-units';
-import type { RunResult } from './lib/run';
-import { LONG_RUN_TIMEOUT_MS, run } from './lib/run';
-import type { StepRunner } from './preflight';
-import { preflight, runStep, scriptDocument } from './preflight';
+import { LONG_RUN_TIMEOUT_MS } from './lib/run';
+import { preflight } from './preflight';
+import { dropRepos, git, repo, result } from './preflight-fixture';
 import {
   isOurs,
   movedSource,
@@ -24,9 +16,12 @@ import {
   rerunCandidates,
   rerunTargets,
   SERVE_GRAPH_TEST,
-  TOOLCHAIN_BINS,
   touchedUnits,
 } from './preflight-plan';
+import type { StepRunner } from './preflight-step';
+import { runCheap, runStep, scriptDocument } from './preflight-step';
+
+afterAll(dropRepos);
 
 const UNITS = ['cli', 'core', 'create-ultimate', 'scripts'];
 
@@ -168,15 +163,6 @@ describe('the plan', () => {
   });
 });
 
-const result = (output: string, code = 0): RunResult => ({
-  command: [],
-  code,
-  ok: code === 0,
-  output,
-  durationMs: 5,
-  timedOut: false,
-});
-
 describe('a step', () => {
   test('scriptDocument finds the document among stderr noise, and refuses a non-document', () => {
     expect(scriptDocument('warn: x\n{"ok":true,"findings":[]}')).toEqual({
@@ -202,6 +188,42 @@ describe('a step', () => {
     expect((await runStep('/', graph, async () => result('1 pass'))).findings).toEqual([]);
   });
 
+  test('a red test run names the tests that failed, each once, never only how many', async () => {
+    const rerun = { paths: ['./packages/db/src/a.test.ts'], skipped: 0 };
+    const step = preflightSteps({ touched: ['db'], moved: [], rerun }).at(-1);
+    if (step === undefined) return expect.unreachable('no rerun planned');
+    const failed = Array.from(
+      { length: 7 },
+      (_, at) => `(fail) case ${String(at)} [${String(at)}.10ms]`,
+    );
+    const said = ['(pass) fine', ...failed, '(fail) case 0 [9.99ms]', ' 8 fail', 'Ran 9 tests.'];
+    const red = await runStep('/', step, async () => result(said.join('\n'), 1));
+    expect(red.findings[0]?.cause).toEndWith(
+      'exited 1: case 0; case 1; case 2; case 3; case 4 … and 2 more',
+    );
+  });
+
+  // A finding is pasted into a thread or an agent's context: what a run printed is cut of its
+  // credentials whole, before a case's name or the last lines are taken from it.
+  test('no finding repeats a credential the run printed', async () => {
+    const secret = 'sk-live-4f9a81c2';
+    const rerun = { paths: ['./packages/db/src/a.test.ts'], skipped: 0 };
+    const step = preflightSteps({ touched: ['db'], moved: [], rerun }).at(-1);
+    const [script] = preflightSteps({ touched: [], moved: [] });
+    if (step === undefined || script === undefined) return expect.unreachable('no step planned');
+    const named = `(fail) connect API_KEY=${secret} [1.00ms]\n 1 fail\nRan 1 test.\ndone`;
+    const last = `connect postgres://app:${secret}@db/app`;
+    const runs = [
+      await runStep('/', step, async () => result(named, 1)),
+      await runStep('/', script, async () => result(last, 1)),
+      await runStep('/', script, async () => ({ ...result(last, 1), code: null, timedOut: true })),
+    ];
+    for (const { findings } of runs) {
+      expect(findings[0]?.cause).toContain('[redacted]');
+      expect(JSON.stringify(findings)).not.toContain(secret);
+    }
+  });
+
   test('a step killed at its own limit says so: its name, the limit, the last it printed', async () => {
     const [script] = preflightSteps({ touched: [], moved: [] });
     if (script === undefined) return expect.unreachable('no step planned');
@@ -220,35 +242,90 @@ describe('a step', () => {
     expect(killed.findings[0]?.cause).toBe(
       `fix-prose did not finish within ${String(script.timeoutMs)} ms and was killed; the last it printed: scanning / packages/cli/src/a.ts`,
     );
+    // Also when it had printed its verdict and then hung: what it still did, nobody saw.
+    const green = { ...result('{"ok":true,"findings":[]}', 1), code: null, timedOut: true };
+    const hung = await runStep('/', script, async () => green);
+    expect([hung.ok, hung.findings[0]?.code]).toEqual([false, 'X_SPAWN_TIMED_OUT']);
   });
 });
 
 // One owner for every repository: each is removed after the git that ran in it.
-const trees = tempTrees();
-afterAll(() => trees.dispose());
+describe('the cheap ratchets, in one process', () => {
+  const own = preflightSteps({ touched: [], moved: [] }).filter((step) => !step.heavy);
+  const document = (script: string, findings: readonly unknown[] = []) =>
+    JSON.stringify({ ok: findings.length === 0, script, summary: '', findings, data: { ms: 7 } });
+  const finding = { code: 'X_FIX_PROSE', cause: 'c', fix: 'f', at: 'packages/cli/src/a.ts:1' };
 
-const git = async (cwd: string, ...args: string[]) => {
-  const ran = await run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
-    cwd,
-    env: { ...Bun.env, ...TEMP_TREE_GIT_ENV },
+  test('one command answers for all of them, each with its own verdict, time and findings', async () => {
+    const ran: string[] = [];
+    const steps = await runCheap('/', own, async (command) => {
+      ran.push(command.join(' '));
+      const lines = own.map(({ name }) => document(name, name === 'fix-prose' ? [finding] : []));
+      return result(`warn: noise\n${lines.join('\n')}`);
+    });
+    expect(ran).toEqual([
+      `bun run scripts/preflight-ratchets.ts ${own.map((step) => step.name).join(' ')}`,
+    ]);
+    expect(steps.map((step) => [step.name, step.ok, step.ms])).toEqual(
+      own.map((step) => [step.name, step.name !== 'fix-prose', 7]),
+    );
+    expect(steps[0]?.findings).toEqual([finding]);
   });
-  if (!ran.ok) expect.unreachable(`git ${args.join(' ')}: ${ran.output}`);
-};
 
-async function repo(): Promise<string> {
-  const dir = trees.make('preflight-');
-  await git(dir, 'init', '-q', '-b', 'work');
-  for (const pkg of ['cli', 'core']) await Bun.write(`${dir}/packages/${pkg}/src/a.ts`, '1;\n');
-  await Bun.write(`${dir}/packages/cli/src/a.test.ts`, '// beside a.ts\n');
-  await Bun.write(`${dir}/docs/changelog/unreleased.md`, '# Unreleased\n');
-  await Bun.write(`${dir}/.gitignore`, 'node_modules/\n');
-  await git(dir, 'add', '.');
-  await git(dir, 'commit', '-q', '-m', 'base');
-  await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-  // The toolchain an installed checkout has; untracked, as `node_modules` is.
-  for (const bin of TOOLCHAIN_BINS) await Bun.write(`${dir}/${bin}`, '');
-  return dir;
-}
+  test('one it did not answer for is run alone, so a crash keeps its own finding', async () => {
+    const ran: string[] = [];
+    const steps = await runCheap('/', own, async (command) => {
+      ran.push(command.join(' '));
+      if (!command.includes('scripts/preflight-ratchets.ts')) return result('SyntaxError', 1);
+      return result(
+        own.flatMap(({ name }) => (name === 'node-imports' ? [] : document(name))).join('\n'),
+      );
+    });
+    expect(ran.slice(1)).toEqual(['bun run scripts/node-imports.ts --json']);
+    const alone = steps.find((step) => step.name === 'node-imports');
+    expect(alone?.findings.map((one) => one.code)).toEqual(['X_PREFLIGHT_STEP_FAILED']);
+    expect(steps.map((step) => step.name)).toEqual(own.map((step) => step.name));
+  });
+
+  // A batch killed at its deadline answers for none of them: one after another they took as long as
+  // all twelve together, and preflight had always run four at a time.
+  test('those it did not answer for run four at a time, and are told in plan order', async () => {
+    let running = 0;
+    let most = 0;
+    const told: string[] = [];
+    const steps = await runCheap(
+      '/',
+      own,
+      async (command) => {
+        if (command.includes('scripts/preflight-ratchets.ts')) return result(document('test-slow'));
+        running += 1;
+        most = Math.max(most, running);
+        // The later in the plan, the sooner it ends.
+        const at = own.findIndex((step) => command.includes(`scripts/${step.name}.ts`));
+        for (let turn = own.length - at; turn > 0; turn -= 1) await Promise.resolve();
+        running -= 1;
+        return result('{"ok":true,"findings":[]}');
+      },
+      (step) => {
+        told.push(step.name);
+        return step;
+      },
+    );
+    expect(most).toBe(4);
+    expect(told).toEqual(own.map((step) => step.name));
+    expect(steps.map((step) => step.name)).toEqual(told);
+    expect(steps.every((step) => step.ok)).toBe(true);
+  });
+
+  test('a document that is red and names nothing is not believed either', async () => {
+    const steps = await runCheap('/', own, async (command) =>
+      command.includes('scripts/preflight-ratchets.ts')
+        ? result(`{"ok":false,"script":"fix-prose","findings":[]}`)
+        : result('{"ok":true,"findings":[]}'),
+    );
+    expect(steps.every((step) => step.ok)).toBe(true);
+  });
+});
 
 describe('preflight, over a real diff', () => {
   test('runs the steps for the touched unit only, and the verdict is its own findings', async () => {
@@ -304,6 +381,76 @@ describe('preflight, over a real diff', () => {
     expect(ran.some((command) => command.includes('--package core'))).toBe(false);
   });
 
+  test('./packages/cli and the absolute path are the same place as packages/cli', async () => {
+    // `./` is how every `bun test` path is spelt here; it matched no changed path, so the run
+    // answered green over a diff it had not looked at.
+    const dir = await repo();
+    await Bun.write(`${dir}/packages/cli/src/a.ts`, '2;\n');
+    const quiet: StepRunner = async () => result('{"ok":true,"findings":[]}');
+    // A dot inside the path named a directory that exists and no path the diff has.
+    for (const path of [
+      './packages/cli',
+      `${dir}/packages/cli/`,
+      './packages/cli/src/a.ts',
+      'packages/./cli',
+      'packages//cli',
+      `${dir}/packages/./cli`,
+    ])
+      expect((await preflight(dir, quiet, [path])).touched, path).toEqual(['cli']);
+  });
+
+  test('the root, as . or in full, is the whole diff', async () => {
+    const dir = await repo();
+    await Bun.write(`${dir}/packages/cli/src/a.ts`, '2;\n');
+    await Bun.write(`${dir}/packages/core/src/a.ts`, '2;\n');
+    const quiet: StepRunner = async () => result('{"ok":true,"findings":[]}');
+    for (const path of ['.', './', dir, `${dir}/`]) {
+      const whole = await preflight(dir, quiet, [path]);
+      expect(whole.touched, path).toEqual(['cli', 'core']);
+      expect(whole.unchanged, path).toEqual([]);
+    }
+  });
+
+  test('a path that names nothing here is refused before any step runs', async () => {
+    const dir = await repo();
+    await Bun.write(`${dir}/packages/cli/src/a.ts`, '2;\n');
+    const never: StepRunner = async () => expect.unreachable('a step ran');
+    const refused = await preflight(dir, never, ['packages/cli', 'packages/cii']);
+    expect(refused.ok).toBe(false);
+    expect(refused.ours.map((finding) => finding.code)).toEqual(['X_CLI_BAD_FLAG']);
+    expect(refused.ours[0]?.cause).toContain('packages/cii');
+    expect(refused.ours[0]?.cause).not.toContain('packages/cli,');
+    // Outside the checkout, though a file of that name is inside it: `/tmp/foo` read as `tmp/foo`.
+    // And a `..`, which behind a symlink is another folder than its spelling says.
+    await Bun.write(`${dir}/tmp/foo`, 'inside\n');
+    await git(dir, 'add', 'tmp/foo');
+    await git(dir, 'commit', '-qm', 'foo');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    for (const path of [
+      '/tmp/foo',
+      '..',
+      'packages/../..',
+      'packages/core/../cli',
+      `${dir}/../x`,
+    ]) {
+      const outside = await preflight(dir, never, [path]);
+      expect(
+        outside.ours.map((finding) => finding.code),
+        path,
+      ).toEqual(['X_CLI_BAD_FLAG']);
+      expect(outside.ours[0]?.cause, path).toContain(path);
+    }
+  });
+
+  test('a deleted path still narrows the diff, and an unchanged one is said to be', async () => {
+    const dir = await repo();
+    await Bun.file(`${dir}/packages/cli/src/a.ts`).delete();
+    const quiet: StepRunner = async () => result('{"ok":true,"findings":[]}');
+    const scoped = await preflight(dir, quiet, ['packages/cli/src/a.ts', 'packages/core']);
+    expect(scoped.touched).toEqual(['cli']);
+    expect(scoped.unchanged).toEqual(['packages/core']);
+  });
+
   test('a missing toolchain is refused with the install fix before any step runs', async () => {
     // Without `bun install`, test-typecheck-gate's X_TEST_TYPECHECK_UNSCANNED pointed at a file
     // this diff never touched, so it landed under "elsewhere, not counted" and preflight was green.
@@ -325,100 +472,5 @@ describe('preflight, over a real diff', () => {
     const refused = await preflight(dir, async () => expect.unreachable('a step ran'));
     expect(refused.ok).toBe(false);
     expect(refused.ours.map((finding) => finding.code)).toEqual(['X_PREFLIGHT_BASE_MISSING']);
-  });
-});
-
-describe('a unit cut into parts', () => {
-  /** `core`, which no coverage pin names, heavy enough by its weights to be cut in two. */
-  const cutRepo = async (): Promise<{ dir: string; plan: readonly UnitPart[] }> => {
-    const dir = await repo();
-    for (const name of ['a', 'b'])
-      await Bun.write(`${dir}/packages/core/src/${name}.test.ts`, '// one part\n');
-    const files = {
-      'packages/core/src/a.test.ts': 1_000_000,
-      'packages/core/src/b.test.ts': 1_000_000,
-    };
-    await Bun.write(
-      `${dir}/${WEIGHTS_FILE}`,
-      renderWeights({ measuredAt: '2026-01-01T00:00:00Z', source: 'a fixture', files }),
-    );
-    await Bun.write(`${dir}/packages/core/src/a.ts`, '2;\n');
-    const plan = unitPlan(dir, 'core');
-    expect(plan.map(partName)).toEqual(['core#1/2', 'core#2/2']);
-    return { dir, plan };
-  };
-  /** What the gate leaves for one part: `a.ts`, its `hit` lines run and its `miss` lines not. */
-  const doc = (part: UnitPart, hit: number[], miss: number[]): PartDocument =>
-    partDocument(
-      part,
-      { 'packages/core/src/a.ts': { hit, miss, funcsFound: 1, funcsHit: 1 } },
-      { seconds: 9, workers: 4 },
-    );
-  /** The gate over one part: writes what `docs` holds for it, or answers red. */
-  const gate =
-    (dir: string, docs: Readonly<Record<string, PartDocument | 'red'>>): StepRunner =>
-    async (command) => {
-      const one = docs[command[4] ?? ''];
-      if (one === 'red') {
-        return result(
-          '{"ok":false,"findings":[{"code":"X_TEST_FAILED","cause":"c","fix":"f","at":"packages/core"}]}',
-          1,
-        );
-      }
-      if (one !== undefined)
-        await Bun.write(`${dir}/${PARTS_DIR}/${partFile(one)}`, JSON.stringify(one));
-      return result('{"ok":true,"findings":[]}');
-    };
-  const coverage = (steps: readonly { readonly name: string; readonly ok: boolean }[]) =>
-    steps.filter((step) => step.name.startsWith('coverage')).map((step) => [step.name, step.ok]);
-
-  test('every part is its own verdict, said as it settles, and the unit is judged on the fold', async () => {
-    const { dir, plan } = await cutRepo();
-    const [one, two] = plan as [UnitPart, UnitPart];
-    const said: string[] = [];
-    // Neither part covers `a.ts` alone; together they do.
-    const docs = { 'core#1/2': doc(one, [1], [2]), 'core#2/2': doc(two, [2], [1]) };
-    const green = await preflight(dir, gate(dir, docs), [], (step) => said.push(step.name));
-    expect(green.ours).toEqual([]);
-    expect(coverage(green.steps)).toEqual([
-      ['coverage core#1/2', true],
-      ['coverage core#2/2', true],
-      ['coverage core', true],
-    ]);
-    expect(said).toEqual(green.steps.map((step) => step.name));
-    // And the bar is the whole unit's: a line no part reached is a red fold over green parts.
-    const short = { ...docs, 'core#2/2': doc(two, [], [1, 2]) };
-    const red = await preflight(dir, gate(dir, short));
-    expect(coverage(red.steps).at(-1)).toEqual(['coverage core', false]);
-    expect(red.ours.map((finding) => finding.code)).toEqual(['X_COVERAGE_BELOW']);
-  });
-
-  test('a red part keeps the others’ verdicts, and the unit is said unjudged, never green', async () => {
-    const { dir, plan } = await cutRepo();
-    const [one] = plan as [UnitPart, UnitPart];
-    const red = await preflight(
-      dir,
-      gate(dir, { 'core#1/2': doc(one, [1, 2], []), 'core#2/2': 'red' }),
-    );
-    expect(coverage(red.steps)).toEqual([
-      ['coverage core#1/2', true],
-      ['coverage core#2/2', false],
-      ['coverage core', false],
-    ]);
-    expect(red.steps.find((step) => step.name === 'coverage core')?.note).toBe(
-      'not judged: core#2/2 is red',
-    );
-    expect(red.ours.map((finding) => finding.code)).toEqual(['X_TEST_FAILED']);
-  });
-
-  test('a document an earlier run left is not this run’s part', async () => {
-    const { dir, plan } = await cutRepo();
-    const [one, two] = plan as [UnitPart, UnitPart];
-    const old = `${dir}/${PARTS_DIR}/${partFile(two)}`;
-    await Bun.write(old, JSON.stringify(doc(two, [1, 2], [])));
-    utimesSync(old, new Date(0), new Date(0));
-    const red = await preflight(dir, gate(dir, { 'core#1/2': doc(one, [1, 2], []) }));
-    expect(red.ours.map((finding) => finding.code)).toEqual(['X_COVERAGE_UNMEASURED']);
-    expect(red.ours[0]?.cause).toContain('core#2/2');
   });
 });

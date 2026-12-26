@@ -3,7 +3,8 @@
 // Only the author knows whether a browser can raise or receive the code, so the choice is a flag,
 // exactly one of two, required where the split exists and refused where it does not.
 
-import { flagBool, parseScriptArgs } from './args';
+import type { ScriptArgs } from './args';
+import { flagBool } from './args';
 import { ScriptError } from './script-error';
 
 /** `any`: a package with one titles module — the planner's usual search decides. */
@@ -16,12 +17,7 @@ const RERUN =
   "bun run scripts/new-error-code.ts <CODE> --package <pkg> --title '…' --cause '…' --fix '…' --browser   # a page can raise or receive it; or --server-only: only a server process can";
 
 /** Decided before any write; `hasServerTitles` is whether `serverTitlesFile(pkg)` exists. */
-export function titlesRealm(
-  pkg: string,
-  argv: readonly string[],
-  hasServerTitles: boolean,
-): TitlesRealm {
-  const args = parseScriptArgs(argv);
+export function titlesRealm(pkg: string, args: ScriptArgs, hasServerTitles: boolean): TitlesRealm {
   const browser = flagBool(args, 'browser');
   const serverOnly = flagBool(args, 'server-only');
   if (!hasServerTitles) {

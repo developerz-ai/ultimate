@@ -9,7 +9,7 @@ Three tiers, one ladder, one protocol. Climbing a rung is a config change, never
 | Tier | What it gives you | What it costs you |
 |---|---|---|
 | **1 — channels** | `publish`/`subscribe` on typed topics, presence, cursors, typing indicators | ~0. One filtered `send` per subscribed socket — no DB, no replication slot. **At most once**: a frame backpressure drops is counted, never replayed |
-| **2 — live queries** | the list updates when someone else edits; your own click feels instant | one change feed + a matcher per query id + a bounded change window |
+| **2 — live queries** | the list updates when someone else edits; your own click feels instant | one change feed + a matcher per query id + one read per window a change moves + a bounded change window |
 | **3 — local-first** | writes that survive being offline | a durable outbox, client-side migrations, a conflict story per mutator (plan 101 slice 12) |
 
 Tier 2 covers ~90% of "make it realtime". Tier 3 buys exactly one extra property — offline writes — and charges a client database for it. Do not buy it by accident.
@@ -106,7 +106,7 @@ class — stay on `.`.
 | fanout | `./server` | `Transport`, `InProcessTransport`, `NatsTransport`, `selectTransport`, `subjectMatches`, `legacySubjectsFromEnv`; the bus namespace: `busNamespace`, `scopedSubject`, `unscopedSubject`, `APP_SUBJECT_ROOT`, `BUS_APP_HEADER` |
 | the bus, behind `NatsTransport` | `./server` | the port — `NatsClient`, `NatsMessage`, `NatsSubscription`, `NatsConnect`, `NatsTarget`, `parseNatsUrl` — plus `openNatsClient` (the `nats` adapter), `NatsKvSet`, `ensureKvBucket`, `kvGet`/`kvLast`/`kvWrite`, `assertBucket`, `encodeToken`/`decodeToken`, and `FakeNatsBroker`/`fakeNatsConnect` for tests |
 | reconnect | both | `LiveCursor`, `resumeFrom`, `shouldResnapshot`, `Scheduler` on `.`; `RingChangeBuffer`, `drainPlan`, `AcceptBudget`, `reconnectFrame` on `./server` — the node's half of the reconnect is the node's |
-| the page's record store | `.` | `RecordStore` — one record per `type:key`, synced truth plus the optimistic overlay — `recordKey`, `LocalTx`, `applyPatches`/`orderAfterPatches` |
+| the page's record store | `.` | `RecordStore` — one record per `type:key`, synced truth plus the optimistic overlay — `recordKey`, `LocalTx`, `applyPatches(rows, patches, rowKey?)`/`orderAfterPatches`: say `rowKey` where rows may share an `id` |
 | the outbox | `.` | `OfflineQueue` (its store is `./adapter`'s `QueueStore`) — replayed over HTTP from plan 101 slice 12. The conflict vocabulary is `ConflictPolicy` from `@ultimat3/core`; realtime declares none |
 | wire | `.` | `PROTOCOL_VERSION` (3), `encode`, `decode`, `Frame` |
 | the node | `./server` | `syncNode` / `listenSyncNode` (`sync` role) |
@@ -429,7 +429,9 @@ interval (`reauthenticateIntervalMs`, 30s), calling `refresh` and then `hub.onAc
 `registry.reauthorize` — so a revoked role drops the topics and subscriptions it no longer covers,
 and survivors are re-snapshotted under the new authority. No `refresh`, and an expired grant closes
 the socket with `1008`; the client re-dials with a fresh credential. A `refresh` that *raises* keeps
-the socket and retries next pass — a token service timing out is not a revocation. A raised session
+the socket and retries next pass — a token service timing out is not a revocation. So does an
+`authorize` that *fails*: its live query is sent nothing, and each pass asks again, without
+`refresh`, until it has answered; a host that calls `reauthorize` itself has to call it again. A raised session
 refusal is the exception: it IS a revocation, and closes the socket with `1008` like `null` does.
 
 **Without `authenticate` this node is single-tenant.** Every actor is `null`, so
@@ -463,6 +465,7 @@ answer nothing, and the entry would be born reading no table.
 | a subscriber with no org reads a tenant-scoped table | `X_TENANCY_ACTOR_ORG_REQUIRED`, as over HTTP |
 | a reconnect presents a cursor minted in another org's window | a cold start: one snapshot, never a replay of that window's patches |
 | a reconnect presents a cursor whose `sig` is not its own | a cold start, for the same reason: `holds` is the node's word ([below](#limits-stated-plainly)) |
+| the actor changes within its org | nothing of the window until `authorize` has answered for the new one, then the window whole, or the refusal under the sid; one that fails is asked again at every re-auth pass |
 | the actor changes org mid-connection | `reauthorize` re-seats the subscription on its new tenant's window and sends that snapshot |
 
 The read's actor is `serviceActor({ id: 'live-window', orgId })` — the shape a job run gets. Never
@@ -685,8 +688,8 @@ made it — a key already queued collapses as always, and nothing queued is ever
 - **The change window is per node, and a `qid` window can only be.** A client that reconnects to a
   *different* `sync` node has no ring there and takes the snapshot path. It is not a placement bug:
   a patch is query-scoped, and the replicator is entity-scoped — it holds no compiled shape, no
-  matcher and no window, so it cannot produce one. What the snapshot path costs is one **shared**
-  read per (query, node), not one per client. A cross-node delta needs an *entity*-keyed window each
+  matcher and no window, so it cannot produce one. What the snapshot path costs is no read where the
+  node has the window open, else one **shared** read per (query, node), not one per client. A cross-node delta needs an *entity*-keyed window each
   node fills from the change stream it already subscribes to, which is a `ResumeSource` shape change.
 - **A ring is complete from its floor, and never from the start of time** (24.0.0). A
   `RingChangeBuffer` ring is born with one: the lsn of its first patch, or the lsn its window was
@@ -749,8 +752,8 @@ made it — a key already queued collapses as always, and nothing queued is ever
   storage and replay window — and is deliberately not this mechanism.
 - **A bulk write re-reads only the windows over its entity.** `updateAll`/`deleteAll` name a
   filter, not rows, so the in-process replicator calls `registry.invalidate(entity)`: windows whose
-  shape reads that entity go stale and their subscribers desynced. The next change re-reads the
-  window and re-snapshots every subscriber, whether or not that change matches the query. The
+  shape reads that entity go stale and their subscribers desynced. The next change, or the retry a
+  moment later, re-reads the window and re-snapshots every subscriber. The
   channels are told too — `ChannelHub.invalidate(entity)` — so every topic carrying that table
   sends its members `replay-gap` and they re-run the channel's catch-up read.
 - **`desynced` has a reader.** A subscriber recorded as diverged — a dropped patch, a gate that
@@ -851,22 +854,60 @@ made it — a key already queued collapses as always, and nothing queued is ever
   writes is the window every subscriber's gate reads, and patch frames leave in lsn order. Every
   lane is entered before any is awaited, so one slow policy pass never sets the node's pace, and
   across query ids there is no ordering and none is wanted — a qid pins both the query and its
-  input. A lane that fails costs one query id: its own subscribers are desynced and re-snapshotted
-  on the next flush, every other query id still sees the change, and the failure still reaches the
-  caller.
+  input. A lane that fails costs one query id: its window is read again soon (`live-retry.ts`), every
+  other query id still sees the change, and the failure still reaches the caller.
 - **A cold subscribe reads once per query id.** Subscribers arriving during a read join it and each
   runs its own policy pass over the result. A read that resolves behind a change already fanned out
   is discarded rather than written back: the window only ever moves forwards. Two reads are ordered
   by a monotonic **read generation** and never by lsn — a definition with no lsn provider answers
   `''` for every read, and `'' >= ''` let the older of two concurrent reads land on top of the
   newer one's gap repair, with `stale` already cleared and therefore nothing left to re-read.
-- **A denial drops a row; a gate that could not decide does not.** A policy answer (`X_FORBIDDEN`,
-  `X_UNAUTHENTICATED`) is a decision and costs the row, counted as `rowsDenied`. Anything else a
-  gate throws — a rule whose lookup timed out, a predicate with a typo — is counted as
-  `gateFailures` and reported through `onGateFailed`, never as a denial: it raises out of
-  `subscribe`, desyncs exactly the one subscriber it happened to during a delivery, and leaves a
-  subscription standing at `reauthorize`. Reading a timeout as "you may no longer see this" is an
-  outage published as a permission change.
+- **A denial drops a row, and so does a rule that throws on it** (`As of 2026-12`). A policy answer
+  (`X_FORBIDDEN`, `X_UNAUTHENTICATED`) is a decision and costs the row, counted as `rowsDenied`. A row
+  the declared rule throws an error about (`isAboutRow` in `@ultimat3/policy`) was not admitted: it
+  costs that row alone, on every surface, counted the same and reported per query, rule and code or
+  class (`query.policy.rule_threw`). What is no row's — a scope function that throws, any other
+  error out of a rule, a rule that threw on more rows than it let through, a `visible` of a definition
+  written by hand, an `authorize` whose lookup timed out — is counted as `gateFailures` and reported through `onGateFailed`, never as a
+  denial: it raises out of `subscribe`, desyncs exactly the one subscriber it happened to during a
+  delivery, and leaves a subscription standing at `reauthorize`, paused until the question is answered.
+  Reading a timeout as "you may no longer see this" is an outage published as a permission change.
+- **A change says that a window moved; the read says what is in it** (`As of 2026-12`). The change
+  carries the row as it is stored, and `sql` may leave a column out, mask, shorten or compute it, on
+  every row or on some, and nothing in a `LiveQuery` tells, nor that a row which leaves changes none of
+  those that stay. So `matcherFor(live)` answers `reread` for any move (`matcher-bridge.ts`). The window is read in its
+  lane (`live-reread.ts`) and what moved between the two reads goes out as patches
+  (`window-diff.ts`): deletes, then inserts and updates by ascending index, a moved row as one delete
+  and one insert, and so is one that lost a column, since no update says that. A page drops such a column
+  as soon as none of its live queries shows it (`live-rows.ts`). Rows are told apart by record key. A read may be ahead of the change that asked for it: the window takes the position
+  the read claims, a change the feed still brings from before it is not read for again
+  (`coveredByRead`), and a keyed one sends the `id` of its row, so the page that made the write
+  settles it. A node starts `REREAD_WIDTH` (8) reads at a time: one that takes over a second gives its place
+  back and runs on, so more may be out. A query has `QUERY_READ_WIDTH` (4) out, slow ones included. A read
+  given up at its deadline is cancelled (`SnapshotArgs.signal`) and keeps its place until it is over, but
+  for two of them; one that never ends is counted for a minute (`read-places.ts`). Each node reads its own windows. Everyone gets a snapshot only from a truncate, an oversized change, a stale window, or more patches
+  than a frame holds. A projection handed to `matcherFor` is the caller's word that its read returns
+  those columns as they are stored, in every row; `query({ live: true })` hands none
+  (`live-read-truth.test.ts`, `live-reread.test.ts`, `window-diff.test.ts`).
+- **A window has one version, and a page holds it or is behind** (`window-version.ts`, `As of 2026-12`).
+  A change position cannot name what a window shows: a read returns what is committed, and the change
+  that tells of it may be on its way. So whatever read replaces the rows (a change, a page that opens,
+  a repair) sends the pages that are open what moved, a page seated while they moved is sent the window
+  at once, and the `lsn` of a frame and a cursor carries the version: `<position>~<node>.<version>`. One
+  that comes back is level with what was retained for it (`WindowState.retained`), not with the window: a
+  read moves the rows before its patches are kept, so every move is retained or floors the ring
+  (`live-resume-moment.test.ts`). It
+  is opaque to the client. A cursor of another node names no version here and is answered with the
+  window this node holds, if that is at the cursor's position or past it (`reaches`), else with a read. A definition whose matcher patches from the change (`matcher.byRead` unset)
+  keeps bare positions.
+- **A read may claim only what it holds** (`commit-door.ts`). The feed tells of a commit before other
+  sessions see it, long before behind a synchronous standby. `deliver()` holds a change until
+  `LiveQueryDefinition.commits` says a read begun now would hold its `txid`, in order, for at most
+  `COMMIT_HOLD_MS` (1 s); past it the change goes on and its table's windows are read once more when the
+  commit is seen. A node has two such questions out at most. `lastLsn` moves only as a change goes through. A `txid` of `''` is a write that is over.
+- **What no change will bring is owed** (`live-retry.ts`): a stale window, a rule that could not be
+  asked, a mark set as a page was seated. Paid after ~0.1 s, then backing off to about a second for as
+  long as it fails. The sweep is the net under it, not the repair.
 - **A patch is authorized against the whole row or it is not authorized.** An update patch carries
   the changed columns only, so a rule reading a column the change did not touch would read
   `undefined` and answer as if the row had said so. A patch whose row the shared window does not
@@ -1195,5 +1236,5 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `RealtimeError` | any `RealtimeErrorCode`; the base of every other class here, thrown directly for a code none of them covers | `src/realtime-error.ts` |
 | `ReplicatorSlotHeldError` (extends `RealtimeError`) | `X_REPLICATOR_SLOT_HELD` | `src/replication-errors.ts` |
 | `SubscriptionLimitError` (extends `RealtimeError`) | `X_SUBSCRIPTION_LIMIT` | `src/errors.ts` |
-| `TopicForbiddenError` (extends `RealtimeError`) | `X_TOPIC_FORBIDDEN` | `src/errors.ts` |
+| `TopicForbiddenError` (extends `RealtimeError`) | `X_TOPIC_FORBIDDEN` | `src/page-errors.ts` |
 | `TransportUnavailableError` (extends `RealtimeError`) | `X_TRANSPORT_UNAVAILABLE` | `src/errors.ts` |

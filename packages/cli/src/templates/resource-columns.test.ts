@@ -8,7 +8,7 @@ import { readColumns } from '../generate-columns';
 import type { GenerateOptions } from '../generate-files';
 import { generate } from '../generate-files';
 import { buildIslands } from '../island-bundle';
-import { fixtureAppRoot } from './island-fixture';
+import { fixtureAppRoot, labelled } from './island-fixture';
 import { readRowShape, rowLabelOf, rowSortsOf } from './row-shape';
 import { sliceRowShape, sliceTakesScaffoldRow } from './slice-foundation';
 
@@ -120,16 +120,16 @@ describe('unit · the columns x g resource is given reach every file that spells
 });
 
 describe('unit · the page budget of a resource with named columns', () => {
-  // Bytes from `x build --target static` over real scaffolds (`resource-page.ts`). One text column,
-  // with an amount and with a yes/no: 33.2.0, each 2,591 to 2,593 B over 33.1.3. The other three:
-  // 33.1.3's own, plus that growth.
+  // Bytes from `x build --target static` over one scaffolded app holding all six, 2026-12-25
+  // (`resource-page.ts`): every control in its `Field`.
+  const SEVEN = 'title:text body:text more:text price:money done:boolean day:date count:integer';
   test.each([
-    [['name:text'], 78_648],
-    [['name:text', 'n:integer'], 78_885],
-    [['name:text', 'on:boolean'], 80_103],
-    [['name:text', 'fee:money'], 93_784],
-    [[...'abcdefghij'].map((name) => `${name}:text`), 79_792],
-    [WORDS, 96_571],
+    [['title:text'], 87_446],
+    [['title:text', 'body:text'], 87_606],
+    [['title:text', 'body:text', 'more:text'], 87_758],
+    [['title:text', 'done:boolean'], 89_020],
+    [['title:text', 'fee:money'], 102_606],
+    [SEVEN.split(' '), 104_910],
   ])('%p holds its measured weight, with room and without 15 kB to spare', (words, measured) => {
     const page = resource(words).get('apps/web/app/invoices/page.tsx') ?? '';
     const budget = Number(/budget: \{ js: '(\d+)kb' \}/.exec(page)?.[1]) * 1024;
@@ -262,7 +262,7 @@ describe('unit · the form such a resource emits', () => {
     // Every value before the first event, as an autofill lands them: a form that re-sets one
     // control when another changes loses all but the first.
     const fields = Object.entries({ ...typed, ...rest }).map(([label, value]) => {
-      const field = mounted.find(`input[aria-label="${label}"]`);
+      const field = labelled(mounted, label);
       expect(field, label).not.toBeNull();
       if (field !== null) field.value = value;
       return field;

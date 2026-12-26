@@ -209,6 +209,8 @@ export function modalController(
   };
 
   const onCancel = (event: Event): void => {
+    // A file input fires `cancel` too when its picker is dismissed, and that one bubbles.
+    if (event.target !== dialog) return;
     event.preventDefault();
     close();
   };

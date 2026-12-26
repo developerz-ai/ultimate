@@ -21,7 +21,10 @@ import {
   migrationStatementRefused,
 } from './migration-errors';
 import { contractScanned } from './not-null-contract';
+import { partitionsOpenIn } from './partition-refused';
+import { servingRoleOwns } from './row-security-role';
 import { announceCommitted, announceSchemaChange } from './schema-changed';
+import { closeSchemaFirst } from './schema-closed';
 import { raw, sql } from './sql';
 import { SQLSTATE, sqlState } from './sqlstate';
 import { statementsOf } from './statement-split';
@@ -75,7 +78,11 @@ function refusedInFile(
 ): unknown {
   if (step.script !== step.up) return undefined;
   const start = end - withoutLeadingComments(statement).length;
-  return migrationStatementRefused(step.id, step.up.slice(0, start).split('\n').length, error);
+  return (
+    servingRoleOwns(step.id, error) ??
+    partitionsOpenIn(error) ??
+    migrationStatementRefused(step.id, step.up.slice(0, start).split('\n').length, error)
+  );
 }
 
 /**
@@ -191,7 +198,7 @@ async function applyOutsideTransaction(session: DbClient, step: MigrationStep): 
           // statement, which may run as long as an index build.
           await announceSchemaChange(tx);
         },
-        { client: session },
+        { client: session, isolation: 'read committed' },
       ),
     ).catch((error: unknown) => {
       throw (
@@ -212,6 +219,8 @@ function rowsHoldNull(step: MigrationStep, statement: string, error: unknown): u
 
 /** Apply one migration script and record it, on the migrator's own pinned session. */
 export async function applyMigrationStep(session: DbClient, step: MigrationStep): Promise<void> {
+  // Forwards only, and committed whatever becomes of the migration: closed is how it is to be.
+  if (step.script === step.up) await retrying(step, () => closeSchemaFirst(session, step));
   if (isNonTransactional(step.up)) return applyOutsideTransaction(session, step);
   // Before `BEGIN`, never after the failure: inside the transaction Postgres' 25001 names neither
   // the migration nor the marker that fixes it.
@@ -232,8 +241,9 @@ export async function applyMigrationStep(session: DbClient, step: MigrationStep)
         await step.record(tx);
       },
       // The lock's own session: a migration applied on another connection is not covered by the
-      // lock at all, and on `ROLE=migrate` there is no other connection to apply it on.
-      { client: session },
+      // lock at all, and on `ROLE=migrate` there is no other connection to apply it on. The level is
+      // named: a statement that waited for its table judges it as it is, not as it was at `BEGIN`.
+      { client: session, isolation: 'read committed' },
     ),
   );
 }

@@ -7,11 +7,13 @@
 
 import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
+import { followed } from './field-state';
 import styles from './Switch.module.scss';
 
 export interface SwitchProps {
   /** Already-translated label. Required — the state alone is not a name. */
   label: string;
+  /** Written when it changes; a tick stays until then. */
   checked?: boolean | undefined;
   id?: string | undefined;
   name?: string | undefined;
@@ -24,9 +26,19 @@ export interface SwitchProps {
 }
 
 export function Switch(props: SwitchProps): JSX.Element {
+  let input: HTMLInputElement | undefined;
+  const checked = followed(
+    () => props.checked === true,
+    (next) => {
+      if (input !== undefined) input.checked = next;
+    },
+  );
   return (
     <label class={cx(styles['row'], styles[`label-${props.labelPosition ?? 'end'}`], props.class)}>
       <input
+        ref={(el: HTMLInputElement) => {
+          input = el;
+        }}
         class={styles['input']}
         type="checkbox"
         // The rule reads ARIA alone; this element's state comes from the HOST language. Applying
@@ -38,7 +50,7 @@ export function Switch(props: SwitchProps): JSX.Element {
         role="switch"
         id={props.id}
         name={props.name}
-        checked={props.checked === true}
+        defaultChecked={checked()}
         disabled={props.disabled === true}
         aria-describedby={props['aria-describedby']}
         onChange={props.onChange}

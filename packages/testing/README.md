@@ -69,6 +69,7 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 | `tenant-proof-report.ts` | `tenantProofFindings` — one coded finding per crossing (`X_TENANT_LEAK`, `X_TENANT_WRITE_CROSSED`), `tenantFindingLines` the human lines, `tenantProofWarnings` the crossings of `x_users` alone (red on 34.0.0). Paths, tables and seeded ids, never a bound value |
 | `e2e-a11y.ts` | the accessibility audit's rules: `NAMED_ROLES`, `auditTree`, the in-page probe for `<html lang>` and focus under `aria-hidden` |
 | `e2e-a11y-run.ts` | one `e2eTest`'s audit: read after every navigation and at the end, a reasoned `allow`, findings deduplicated per suite, `X_E2E_A11Y_VIOLATION` |
+| `e2e-named-file.ts` | the verdict on `bun test <an e2e file>` with no browser driver: red, with the command that runs it, unless the run's starter counts for itself (`TEST_COUNTED_ENV`) |
 | `e2e-a11y-tabs.ts` | the same audit on every raw tab a session builds, failed from the preload's `afterEach`; `allowA11y([{ role, selector, because }])` is its exception |
 | `ax-node.ts` | the one reader of the browser's accessibility nodes — `toAxNode` (one element, `x shot`'s) and `toAxTreeNodes` (a whole tree, the audit's) |
 | `factory-persist.ts` | `usePersister` — the one seam `create()` writes through |
@@ -370,7 +371,7 @@ there is no flag on the fixture and no code to silence.
 | `contractTest` | OpenAPI diff vs the committed spec, MCP exposure | `contract` |
 | `liveTest` | exactly what each subscriber receives | `live` |
 | `jobTest` | step sequence, retries, idempotency | `job` |
-| `e2eTest` | a browser driver; with none registered it SKIPS, and a step that ran nothing is reported SKIPPED, never passed; with `e2e` in `x.verify.json` it is red — `X_VERIFY_E2E_BROWSER_MISSING`, whose fix installs a browser, when this machine has none. `hasE2eDriver()` says which state a harness is in. Every one audits the page's accessibility tree; the only exception is `{ a11y: { allow: [{ role, selector, because }] } }` ([Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#the-accessibility-audit)) | `e2e` |
+| `e2eTest` | a browser driver; with none registered it SKIPS, its name saying the command that runs it. A `bun test` that NAMED the file and ran no test in it is red, except on Windows, where a run cannot read its own command line ([Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#one-e2e-file-by-name)); a gate step that ran nothing is reported SKIPPED, never passed; with `e2e` in `x.verify.json` it is red — `X_VERIFY_E2E_BROWSER_MISSING`, whose fix installs a browser, when this machine has none. `hasE2eDriver()` says which state a harness is in. Every one audits the page's accessibility tree; the only exception is `{ a11y: { allow: [{ role, selector, because }] } }` ([Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#the-accessibility-audit)) | `e2e` |
 | `evalTest` | LLM output scoring against a threshold. No cases, or a threshold or a score that is no number, judges nothing: [a warning](#a-warning-on-a-green-test), red from the next major | `eval` |
 
 Each takes an optional `{ timeoutMs }` after the body — `unitTest(name, body, { timeoutMs: 30_000 })`,
@@ -1077,19 +1078,33 @@ dials, or a socket nothing subscribes on, is refused by `accept()` (`X_INVARIANT
 
 ```ts
 import { buildIslands } from '@ultimat3/cli';
+import { PROTOCOL_VERSION } from '@ultimat3/realtime';
 import { expect, liveIslandPage, mountIsland } from '@ultimat3/testing';
 
 using page = liveIslandPage();
 using island = await mountIsland({
   build: buildIslands,
-  root: import.meta.dir + '/../../..',
+  root: import.meta.dir + '/../../../..',   // this file is apps/web/app/feed/feed.island.test.ts
   file: 'apps/web/app/feed/feed.island.tsx',
   globals: { WebSocket: page.WebSocket },
 });
 // The island dials some turns after its mount: `accept()` waits for that, opens the socket, and
 // answers it once the client has said hello and sent what it subscribed to.
 const socket = await page.accept();
-expect(socket.frames().map((frame) => frame.type)).toContain('subscribe');
+const subscribe = socket.frames().find((frame) => frame.type === 'subscribe');
+
+// The answer: the rows, for the subscription that asked (`sid`). `entity` is the table's name,
+// `ids` the rows' own, in order; `lsn` and `at` say where the change feed goes on from.
+socket.deliver({
+  type: 'snapshot',
+  v: PROTOCOL_VERSION,
+  sid: subscribe?.sid ?? '',
+  rows: [{ id: 'p1', title: 'First' }],
+  cursor: { qid: 'q', lsn: '1', ids: ['p1'], at: 0 },
+  entity: 'posts',
+});
+await new Promise((resolve) => setTimeout(resolve, 0));   // one turn: the rows are drawn after it
+expect(island.text('li')).toBe('First');
 ```
 
 The reference app's `feed.island.test.ts` is a whole one: rows, a patch, a write made offline.
@@ -1407,6 +1422,12 @@ and `.session` are each ONE object for the run, following the current browser an
 may capture them. The app is owned by a supervisor process the preload starts, so a test that
 times out never takes a deployed app down with it (`e2e-app-supervisor.ts`).
 Cost: one context, one tab and one cold first navigation per file.
+
+`session.requests()` (`METHOD url`) and `session.sockets()` hold one line per request and per socket,
+from pages and from dedicated, shared and service workers, however many tabs are open. The order is
+the one Chrome first reported them in: each page's or worker's own is the order it sent them, and
+between two of them it proves nothing. What they leave out, and how to count since an act: the wiki's
+[Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#counting-what-the-e2e-browser-sent).
 
 ## The one assertion that waits
 

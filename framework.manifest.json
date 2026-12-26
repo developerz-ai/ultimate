@@ -2896,6 +2896,11 @@
       "at": "packages/cli/src/error-codes-tooling.ts"
     },
     {
+      "code": "X_HEAVY_NOT_SHORT",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes.ts"
+    },
+    {
       "code": "X_HEAVY_WAIT_EXPIRED",
       "owner": "cli",
       "at": "packages/cli/src/error-codes-agents.ts"
@@ -4683,7 +4688,7 @@
     {
       "code": "X_PREFLIGHT_STEP_FAILED",
       "owner": "scripts",
-      "at": "scripts/preflight.ts"
+      "at": "scripts/preflight-step.ts"
     },
     {
       "code": "X_PREFLIGHT_TOOLCHAIN_MISSING",

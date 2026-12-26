@@ -209,7 +209,7 @@ A month you can pick a day from. Server-rendered and correct with no effect run:
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
-| `value` | `string` | — | The chosen day, `YYYY-MM-DD`. |
+| `value` | `string` | — | The chosen day, `YYYY-MM-DD`. A change of it shows its month. |
 | `range` | `DateRange` | — | A span to mark selected — what `DateRangePicker` passes. |
 | `month` | `string` | — | The month shown first; defaults to `value`'s, then `min`'s, then today's in `useUi().timeZone`. |
 | `min` | `string` | — |  |
@@ -260,7 +260,7 @@ Native checkbox with a token-drawn indicator. The label element wraps the input,
 | `name` | `string` | — |  |
 | `value` | `string` | — |  |
 | `form` | `string` | — | The id of the `<form>` this box submits with, when it cannot sit inside it — a row checkbox in a table whose page already holds another form. The platform's own association, no script. |
-| `checked` | `boolean` | — |  |
+| `checked` | `boolean` | — | Written when it changes; a tick stays until then. |
 | `indeterminate` | `boolean` | — | Tri-state for "some children selected". The ONLY thing mirrored to `aria-checked`. |
 | `disabled` | `boolean` | — |  |
 | `required` | `boolean` | — |  |
@@ -415,7 +415,7 @@ A date field that is a native `<input type="date">` first, always: on the server
 |---|---|---|---|
 | `name` | `string` | yes | The form field name: the post is the native input's, `YYYY-MM-DD`. |
 | `id` | `string` | — |  |
-| `value` | `string` | — | `YYYY-MM-DD`; anything else is `X_UI_INVALID_VALUE`. |
+| `value` | `string` | — | `YYYY-MM-DD`; anything else is `X_UI_INVALID_VALUE`. A change of it is written, and the calendar opens on it; what is typed or picked stays until then. |
 | `min` | `string` | — |  |
 | `max` | `string` | — |  |
 | `isDisabled` | `((date: PlainDate) => boolean)` | — | Days the calendar refuses. The native input cannot express it; validate on the server too. |
@@ -438,7 +438,7 @@ A date range as two native date inputs — `fromName` and `toName` — so a GET 
 | `legend` | `string` | yes | Already-translated name for the pair, rendered as the `<legend>`. |
 | `fromName` | `string` | yes |  |
 | `toName` | `string` | yes |  |
-| `from` | `string` | — | `YYYY-MM-DD` each; anything else is `X_UI_INVALID_VALUE`. |
+| `from` | `string` | — | `YYYY-MM-DD` each; anything else is `X_UI_INVALID_VALUE`. A change of one is written, and the calendar follows it; what is typed or picked stays until then. |
 | `to` | `string` | — |  |
 | `min` | `string` | — |  |
 | `max` | `string` | — |  |
@@ -777,7 +777,7 @@ Single-line text control. No `type="number"` convenience wrapper: numeric input 
 | `id` | `string` | — |  |
 | `name` | `string` | — |  |
 | `type` | `InputType` | — |  |
-| `value` | `string` | — |  |
+| `value` | `string` | — | Written when it changes; what is typed stays until then. |
 | `placeholder` | `string` | — |  |
 | `size` | `Size` | — |  |
 | `required` | `boolean` | — |  |
@@ -1081,7 +1081,7 @@ Radio group. Rendered as a <fieldset>/<legend> so the group has a name, and as o
 | `legend` | `string` | yes | Already-translated group label, rendered as the <legend>. |
 | `name` | `string` | yes |  |
 | `options` | `readonly RadioOption[]` | yes |  |
-| `value` | `string` | — |  |
+| `value` | `string` | — | Picked when it changes; the reader's own pick stays until then. |
 | `disabled` | `boolean` | — |  |
 | `required` | `boolean` | — |  |
 | `direction` | `'row' \| 'column'` | — |  |
@@ -1181,7 +1181,7 @@ Native <select>. Deliberately not a custom listbox: the platform control wins on
 | `options` | `readonly SelectOption[]` | yes |  |
 | `id` | `string` | — |  |
 | `name` | `string` | — |  |
-| `value` | `string` | — |  |
+| `value` | `string` | — | Picked when it changes; the reader's own pick stays until then. |
 | `placeholder` | `string` | — | Rendered as a disabled first option, so it is never a submittable value. |
 | `size` | `Size` | — |  |
 | `required` | `boolean` | — |  |
@@ -1225,7 +1225,7 @@ A bounded number: a native `<input type="range">` with its label and an `<output
 | `min` | `number` | — |  |
 | `max` | `number` | — |  |
 | `step` | `number` | — |  |
-| `value` | `number` | — |  |
+| `value` | `number` | — | Written when it changes; where the thumb was moved to stays until then. |
 | `format` | `((value: number) => string)` | — | The output's text and the control's `aria-valuetext`, in the caller's locale and unit. |
 | `disabled` | `boolean` | — |  |
 | `aria-describedby` | `string` | — |  |
@@ -1340,7 +1340,7 @@ Boolean toggle with immediate effect (as opposed to Checkbox, which is part of a
 | Prop | Type | Required | Notes |
 |---|---|---|---|
 | `label` | `string` | yes | Already-translated label. Required — the state alone is not a name. |
-| `checked` | `boolean` | — |  |
+| `checked` | `boolean` | — | Written when it changes; a tick stays until then. |
 | `id` | `string` | — |  |
 | `name` | `string` | — |  |
 | `disabled` | `boolean` | — |  |
@@ -1413,7 +1413,7 @@ Multi-line text control. `field-sizing: content` grows the box natively where su
 |---|---|---|---|
 | `id` | `string` | — |  |
 | `name` | `string` | — |  |
-| `value` | `string` | — |  |
+| `value` | `string` | — | Written when it changes; what is typed stays until then. |
 | `placeholder` | `string` | — |  |
 | `rows` | `number` | — |  |
 | `required` | `boolean` | — |  |

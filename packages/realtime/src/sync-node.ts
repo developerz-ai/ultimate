@@ -206,6 +206,7 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
     registry: options.registry,
     channelSids,
     presence,
+    askAgain: (socketId) => grants.askAgain(socketId, clock),
   });
 
   const refreshes = dependencyFailures('sync.reauthenticate');

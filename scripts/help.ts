@@ -1,12 +1,18 @@
 #!/usr/bin/env bun
-// The script catalogue. One place that lists what the repo can do to itself, so a contributor (or
-// an agent) never has to read package.json to find the command.
+// Which script is for what: the ones used most, or, given a word, every script whose name or header
+// says it. A code (`X_…`) finds the script that raises it. What a script does is read off its own
+// header, as `docs/architecture/guards.md` is, and `--help` on any script prints that header whole.
 //
-//   bun run scripts/help.ts [--json]
+//   bun run help [<word>…] [--json]
 
+// why: host-separator paths to each script; Bun ships no path API.
+import { join } from 'node:path';
 import { VERIFY_STEP_NAMES } from '@ultimat3/cli';
+import { commandsByFile, reportingForm } from './guards-doc';
 import { parseScriptArgs } from './lib/args';
 import { report } from './lib/log';
+import { repoRoot } from './lib/run';
+import { headerSentence, headerText } from './lib/script-usage';
 
 interface Entry {
   readonly command: string;
@@ -55,22 +61,57 @@ export const SCRIPTS: readonly Entry[] = [
     command: 'bun run scripts/trust-publishers.ts',
     does: 'the npm trusted-publisher check behind OIDC releases',
   },
-  { command: 'bun run scripts/help.ts', does: 'this catalogue' },
+  {
+    command: 'bun run help <word>',
+    does: 'every script whose name or header says the word, or that raises the X_ code',
+  },
 ];
+
+/** Every runnable script in which each of `words` is found, by the command that reports. */
+export async function findScripts(
+  root: string,
+  words: readonly string[],
+): Promise<readonly Entry[]> {
+  const commands = await commandsByFile(root);
+  const found: Entry[] = [];
+  for (const name of new Bun.Glob('scripts/*.ts').scanSync({ cwd: root })) {
+    const file = name.replaceAll('\\', '/');
+    if (/\.test\.ts$|\.fixtures\./.test(file)) continue;
+    const source = await Bun.file(join(root, file)).text();
+    if (!/import\.meta\.main|parseScriptArgs\(Bun\.argv/.test(source)) continue;
+    const said =
+      `${file}\n${commands.get(file) ?? ''}\n${headerText(source).join('\n')}`.toLowerCase();
+    // A code is looked for where it is raised, not only where the header speaks of it, and whole: the
+    // start of one is another code's.
+    const codes = new Set(source.match(/\bX_[A-Z0-9_]+/g));
+    const says = (word: string): boolean =>
+      word.startsWith('X_') ? codes.has(word) : said.includes(word.toLowerCase());
+    if (!words.every(says)) continue;
+    found.push({
+      command: reportingForm(commands.get(file) ?? `bun run ${file}`, source),
+      does: headerSentence(source) ?? '',
+    });
+  }
+  return found.sort((a, b) => a.command.localeCompare(b.command));
+}
 
 // Behind `import.meta.main`, like every other script here: `report()` ends in `process.exit`, so
 // a module that runs on import takes down whatever imported it — its own test included.
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  const width = Math.max(...SCRIPTS.map((entry) => entry.command.length));
+  const asked = args.positionals.length > 0;
+  const entries = asked ? await findScripts(repoRoot(), args.positionals) : SCRIPTS;
+  const width = Math.max(0, ...entries.map((entry) => entry.command.length));
 
   report(
     {
       ok: true,
       script: 'help',
-      summary: 'every script takes --json',
-      lines: SCRIPTS.map((entry) => `  ${entry.command.padEnd(width)}  ${entry.does}`),
-      data: SCRIPTS,
+      summary: asked
+        ? `${String(entries.length)} script(s) found; --help prints one whole`
+        : 'every script takes --json, and --help prints its header; the rest by a word: bun run help <word>',
+      lines: entries.map((entry) => `  ${entry.command.padEnd(width)}  ${entry.does}`),
+      data: entries,
     },
     args.json,
   );

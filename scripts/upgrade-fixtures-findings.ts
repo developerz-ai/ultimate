@@ -112,6 +112,9 @@ export const fixtureLines = (run: FixtureRun): readonly string[] => {
       `    ${step.required ? 'must edit' : 'owed'}  ${step.path}  [${step.source}] ${step.why}`,
     );
   }
+  for (const { path, code, why } of run.hop?.advice ?? []) {
+    lines.push(`    advice, not owed  ${path}  ${code}: ${why}`);
+  }
   if (run.after !== null) lines.push(`    standalone x verify: ${run.after.summary}`);
   if (run.drift !== null) {
     const { missing, differs, extra } = run.drift;

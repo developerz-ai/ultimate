@@ -5,7 +5,7 @@
 
 import { catalogJson } from '../catalog-json';
 import { catalogPath } from '../locales';
-import type { GeneratedFile, NameSet } from '../naming';
+import type { GeneratedFile } from '../naming';
 import { i18nIndex } from '../scaffold-i18n';
 import { ADMIN_SPANISH } from './content-admin-es';
 import { CONTENT_LOCALES, contentPageFiles } from './content-pages';
@@ -66,12 +66,10 @@ const SHAPE_KEYS = {
 } as const satisfies Record<(typeof CONTENT_LOCALES)[number], Record<string, string>>;
 
 /** The base scaffold's keys this shape keeps, in Spanish: `es` holds every key `en` does. */
-const baseSpanish = (app: NameSet): Readonly<Record<string, string>> => ({
-  'admin.home.title': 'Administración',
-  'admin.home.description': `Operaciones de ${app.pascal}.`,
+const BASE_SPANISH: Readonly<Record<string, string>> = {
   'app.offline.title': 'Sin conexión',
   'app.offline.description': 'Esta página se actualizará sola cuando vuelva la conexión.',
-});
+};
 
 /**
  * The base scaffold's parity test asks every locale for EXACTLY the default's keys; with a second
@@ -105,12 +103,12 @@ unitTest('no catalog value is empty', () => {
 });
 `;
 
-const catalogs = (app: NameSet): readonly GeneratedFile[] => [
+const catalogs = (): readonly GeneratedFile[] => [
   { path: catalogPath('en'), merge: 'json', contents: catalogJson(SHAPE_KEYS.en) },
   {
     path: catalogPath('es'),
     merge: 'json',
-    contents: catalogJson({ ...ADMIN_SPANISH, ...baseSpanish(app), ...SHAPE_KEYS.es }),
+    contents: catalogJson({ ...ADMIN_SPANISH, ...BASE_SPANISH, ...SHAPE_KEYS.es }),
   },
   // The one registration module, regenerated for both locales by the generator's own template.
   { path: 'packages/i18n/src/index.ts', contents: i18nIndex(CONTENT_LOCALES) },
@@ -130,6 +128,6 @@ export const contentShape: ShapeOverlay = {
   files: (app): readonly GeneratedFile[] => [
     ...contentPageFiles(app),
     ...contentSiteFiles(app),
-    ...catalogs(app),
+    ...catalogs(),
   ],
 };

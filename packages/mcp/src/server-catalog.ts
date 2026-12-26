@@ -11,6 +11,7 @@ import type { ErrorAudience } from '@ultimat3/core';
 import { fixFor, isJsonObject, logger, spellFix, stringField } from '@ultimat3/core';
 import type { McpCatalogNameSource } from './catalog-errors';
 import { McpCatalogToolDuplicateError, McpCatalogUnresolvedError } from './catalog-errors';
+import { answerFor, callerLeft, reportServerFault } from './failure-report';
 import { asFrameworkError, forAudience } from './framework-error';
 import type { McpSplitOptions } from './meta-split-options';
 import type { McpResourceGroups, McpSurfaceOption } from './meta-surface';
@@ -108,13 +109,20 @@ export async function viewOf(
 
 /**
  * `tools/list` when the catalog cannot be served: one `-32603` with `{ code, cause, fix }` attached
- * — a 5xx, so a `'caller'` audience reads the hidden cause. `tools/call` renders it as a result.
+ * — a 5xx, so a `'caller'` audience reads the hidden cause. `tools/call` renders it as a result, and
+ * its audit reports it; a list has no audit line, so it is reported here.
  */
 export function catalogRefusal(
   id: JsonRpcId,
   error: McpCatalogToolDuplicateError | McpCatalogUnresolvedError,
   audience: ErrorAudience,
+  caller: McpCaller,
 ): JsonRpcResponse {
+  // The resolver's own throw is asked: the wrapper's code would hide that the caller hung up.
+  const left = callerLeft(error.sourceError);
+  if (!left) {
+    reportServerFault({ error }, { method: 'tools/list', caller, code: error.code, subject: {} });
+  }
   // Always framework-shaped — these are our own classes; the fallback only satisfies the type.
   const shown = forAudience(
     asFrameworkError(error) ?? {
@@ -126,12 +134,14 @@ export function catalogRefusal(
     audience,
   );
   const fix = spellFix(fixFor(shown, audience));
-  return errorResponse(id, INTERNAL_ERROR, `tool catalog unavailable — ${fix}`, {
+  const told = errorResponse(id, INTERNAL_ERROR, `tool catalog unavailable — ${fix}`, {
     code: shown.code,
     cause: shown.cause,
     fix,
     ...(shown.docs === undefined ? {} : { docs: shown.docs }),
   });
+  // A route that raises the answer again asks the same of what is beside it.
+  return answerFor(told, left ? error.sourceError : error);
 }
 
 export interface CatalogBoot {

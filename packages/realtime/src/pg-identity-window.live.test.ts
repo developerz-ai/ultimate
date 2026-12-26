@@ -87,6 +87,7 @@ describe.skipIf(!ready)('live · a keyed table on REPLICA IDENTITY DEFAULT', () 
   let sql: PgConnection;
   let reader: PgConnection;
   let feed: PostgresChangeFeed;
+  let registry: LiveQueryRegistry;
   const events: ChangeEvent[] = [];
   const ws = new FakeWs();
   let delivered: Promise<unknown> = Promise.resolve();
@@ -159,7 +160,7 @@ describe.skipIf(!ready)('live · a keyed table on REPLICA IDENTITY DEFAULT', () 
             .limit(50),
       }),
     );
-    const registry = new LiveQueryRegistry({ source: new RingChangeBuffer() });
+    registry = new LiveQueryRegistry({ source: new RingChangeBuffer() });
     registry.register(
       liveQueryDefinition(target, { ctx: ctxOf({ role: 'sync', buildId: 'build-1' }) }),
     );
@@ -246,5 +247,59 @@ describe.skipIf(!ready)('live · a keyed table on REPLICA IDENTITY DEFAULT', () 
     await settle('removed', 1);
     expect(changesOf('removed')).toHaveLength(1);
     expect(patchesOf('removed')).toEqual([]);
+  });
+
+  test('the first row of a window that was empty arrives with the columns its read selects', async () => {
+    const target = registerQuery(
+      'freshPosts',
+      query({
+        input: t.object({ status: t.string }),
+        policy: everyone,
+        live: true,
+        sql: ({ status }) =>
+          from<{ id: string; status: string }>(TABLE, async () =>
+            (await reader.query(`SELECT id, status FROM ${TABLE} WHERE status = 'fresh'`)).map(
+              ([id, rowStatus]) => ({ id: id ?? '', status: rowStatus ?? '' }),
+            ),
+          )
+            .where({ status })
+            .orderBy('id')
+            .limit(50),
+      }),
+    );
+    registry.register(
+      liveQueryDefinition(target, { ctx: ctxOf({ role: 'sync', buildId: 'build-1' }) }),
+    );
+    const late = new FakeWs();
+    const socket = new SyncSocket({
+      ws: late,
+      id: 's-2',
+      clientBuildId: 'build-1',
+      serverBuildId: 'build-1',
+      actor: userActor({ id: 'bob', orgId: 'o1' }),
+    });
+    const { frame } = await registry.subscribe({
+      socket,
+      name: 'freshPosts',
+      input: { status: 'fresh' },
+    });
+    expect(frame).toMatchObject({ type: 'snapshot', rows: [] });
+
+    await sql.query(`INSERT INTO ${TABLE} VALUES ('first', 'o1', 'fresh', 'not selected')`);
+    await settle('first', 1);
+    // The change itself holds the whole row: what goes out is the read's.
+    expect(changesOf('first')[0]?.after).toMatchObject({ title: 'not selected' });
+    expect(late.frames).toEqual([
+      expect.objectContaining({
+        type: 'patch',
+        patches: [
+          expect.objectContaining({
+            op: 'insert',
+            index: 0,
+            row: { id: 'first', status: 'fresh' },
+          }),
+        ],
+      }),
+    ]);
   });
 });

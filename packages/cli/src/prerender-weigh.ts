@@ -9,7 +9,7 @@ import { parseByteBudget, routeStatusOf } from '@ultimat3/render';
 import { type RouteStats, routeStatsRow } from './budgets';
 import type { MeasuredJs } from './budgets-measure';
 import { NO_ROW } from './budgets-unmeasured';
-import type { IslandBundle, IslandChunk } from './island-bundle';
+import type { IslandBundle } from './island-bundle';
 import { islandFileOf } from './island-file';
 import { type MeasurePath, servedEdit } from './measure-paths';
 import { heaviestSource } from './prerender-heaviest';
@@ -78,7 +78,23 @@ function watched(entry: RouteEntry, answered: (status: number) => void): RouteEn
 }
 
 /** The tag an island's document carries, which is what a weighing charges its chunk by. */
-const entryTag = (chunk: IslandChunk): string => ` data-x-entry="${chunk.url}"`;
+const entryTag = (url: string): string => ` data-x-entry="${url}"`;
+
+/**
+ * Each island the route declares, by the URL its document carries: asked of the resolver that
+ * document is rendered with, because an island may have a form per route (`islandBundle`). One the
+ * build does not have is left out: the render that shows it refuses it by name (`X_ISLAND_INVALID`).
+ */
+function declaredIslands(entry: RouteEntry, islands: IslandBundle): Map<string, string> {
+  if (entry.config.islands.length === 0) return new Map();
+  const built = new Set(islands.chunks.map((chunk) => chunk.file));
+  const urlOf = islands.resolverFor(entry.file);
+  return new Map(
+    entry.config.islands
+      .filter(({ src }) => built.has(islandFileOf(entry.file, src)))
+      .map(({ src }) => [src, urlOf(src)]),
+  );
+}
 
 interface Heaviest extends MeasuredJs {
   readonly at: string;
@@ -90,13 +106,7 @@ export async function weighRoute(input: WeighInput): Promise<Weighed> {
   const { entry, islands, measure } = input;
   let heaviest: Heaviest | undefined;
   const statuses: number[] = [];
-  const absent = new Map(
-    entry.config.islands.flatMap((spec) => {
-      const file = islandFileOf(entry.file, spec.src);
-      const chunk = islands.chunks.find((one) => one.file === file);
-      return chunk === undefined ? [] : [[spec.src, chunk] as const];
-    }),
-  );
+  const absent = declaredIslands(entry, islands);
   for (const at of input.paths) {
     let status = 200;
     const asked = watched(entry, (answer) => {
@@ -104,7 +114,7 @@ export async function weighRoute(input: WeighInput): Promise<Weighed> {
     });
     const html = await input.render(asked, at);
     statuses.push(status);
-    for (const [src, chunk] of absent) if (html.includes(entryTag(chunk))) absent.delete(src);
+    for (const [src, url] of absent) if (html.includes(entryTag(url))) absent.delete(src);
     const measured = await measure(html);
     if (heaviest !== undefined && measured.jsBytes <= heaviest.jsBytes) continue;
     heaviest = { ...measured, at: at.path, html, status };
@@ -135,7 +145,7 @@ export async function weighRoute(input: WeighInput): Promise<Weighed> {
   // whichever of them a visitor sees, and there is nothing to say.
   const limit = parseByteBudget(ceiling);
   if (absent.size > 0 && limit !== null && heaviest.jsBytes <= limit) {
-    const tags = [...absent.values()].map((chunk) => `<i${entryTag(chunk)}></i>`).join('');
+    const tags = [...absent.values()].map((url) => `<i${entryTag(url)}></i>`).join('');
     const whole = (await measure(`${heaviest.html}${tags}`)).jsBytes;
     if (whole > limit) {
       return other(

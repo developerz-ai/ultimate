@@ -1,10 +1,9 @@
 // Which npm dist-tag a release publishes under (wiki/Stability.md): the latest major's release is
 // `latest`, a prerelease is `next`, and a version of an older major is refused, never published. The
-// registry is a fixture, so the refusal is proven against the answer npm gives. `maint-<major>` is
-// what the audit of an older tree reads (`registry-audit-maint.test.ts`), never a publish's tag.
+// registry is a fixture, so the refusal is proven against the answer npm gives.
 
 import { describe, expect, test } from 'bun:test';
-import { distTagFor, distTagResult, servingTag } from './dist-tag';
+import { distTagFor, distTagResult } from './dist-tag';
 import { ONLY_LATEST_MAJOR } from './lib/release-preflight';
 import { packumentUrl, type RegistryFetch } from './registry-audit';
 
@@ -21,16 +20,12 @@ const registry =
 
 describe('unit · dist-tag · the tag a version publishes under', () => {
   test('the current major, or a newer one, is latest', () => {
-    expect(servingTag('30.1.0', '30.0.0')).toBe('latest');
-    expect(servingTag('31.0.0', '30.4.2')).toBe('latest');
-    expect(servingTag('30.0.0', undefined)).toBe('latest');
+    expect(distTagFor('30.1.0', '30.0.0')).toEqual({ tag: 'latest' });
+    expect(distTagFor('31.0.0', '30.4.2')).toEqual({ tag: 'latest' });
+    expect(distTagFor('30.0.0', undefined)).toEqual({ tag: 'latest' });
   });
 
-  test('a tree on an older major is named by maint-<major>, never latest', () => {
-    expect(servingTag('29.4.1', '30.2.0')).toBe('maint-29');
-  });
-
-  test('a version of an older major is refused by name: no tag to publish under, not maint either', () => {
+  test('a version of an older major is refused by name: no tag to publish under', () => {
     // A prerelease of one too: `next` is the coming major's, and this would move it backwards.
     for (const version of ['29.4.1', '29.99.0', '9.0.0', '29.5.0-next.1']) {
       const read = distTagFor(version, '30.2.0');
@@ -43,7 +38,7 @@ describe('unit · dist-tag · the tag a version publishes under', () => {
   });
 
   test('a prerelease is next', () => {
-    expect(servingTag('31.0.0-next.3', '30.2.0')).toBe('next');
+    expect(distTagFor('31.0.0-next.3', '30.2.0')).toEqual({ tag: 'next' });
   });
 
   test('an older release of the current major is refused, not published over latest', () => {

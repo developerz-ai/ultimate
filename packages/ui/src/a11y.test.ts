@@ -45,7 +45,7 @@ describe('nextRovingIndex', () => {
 
 describe('FOCUSABLE_SELECTOR', () => {
   test('excludes disabled controls and tabindex -1', () => {
-    expect(FOCUSABLE_SELECTOR).toContain('button:not([disabled])');
+    expect(FOCUSABLE_SELECTOR).toContain('button:not(:disabled)');
     expect(FOCUSABLE_SELECTOR).toContain('[tabindex]:not([tabindex="-1"])');
     expect(FOCUSABLE_SELECTOR).not.toContain('button,');
   });

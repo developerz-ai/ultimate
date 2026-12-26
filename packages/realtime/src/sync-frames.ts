@@ -185,20 +185,17 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
           options.registry.unsubscribe(socket.id, frame.sid);
           return;
         }
-        const { frame: reply } = await options.registry.subscribe({
+        await options.registry.subscribe({
           socket,
           name: frame.target.qid,
           input: frame.target.input,
           sid: frame.sid,
           cursor: frame.target.cursor,
           ...(frame.traceparent === undefined ? {} : { traceparent: frame.traceparent }),
+          // A reply the socket refuses marks the subscription: it is seated and holds no rows, and
+          // a patch sent to it would be folded onto nothing. The drain sends it the window whole.
+          answer: (reply) => socket.send(reply),
         });
-        // `subscribe` has already seated the subscription and cleared its desync mark, so a reply
-        // the socket refuses leaves the server believing a client that holds no rows is in sync:
-        // the next change reaches it as a PATCH folded onto nothing, forever, on a socket that has
-        // since drained. Marked instead, which is the state it is actually in — the next delivery
-        // re-snapshots it out of the shared window, exactly as `live-fanout` does for a lost patch.
-        if (!socket.send(reply)) socket.markDesynced(frame.sid);
         return;
       }
       // Server-authored frames are never received from a client.

@@ -53,9 +53,47 @@ Policies live in `<feature>/policy.ts` and are referenced by name from the featu
 | MCP tool call | before the tool body, same evaluation | tool error carrying `X_FORBIDDEN` + `fix` |
 | Live query **subscribe** | at subscribe time | subscription rejected with `X_FORBIDDEN` |
 | Live query **per delivered row** | on every patch, for every row, for the lifetime of the subscription | the row is not delivered; no partial object, no id leak |
+| The same `live: true` query read once — HTTP, MCP, a server call, `.page()` | per row, once its `sql` returned it (`As of 2026-12`) | the row is left out, by the rule the live screen asks. The rows can still differ: a live window is cut at its `.limit()` before a `scoped()` policy's conditions, a page after |
 | Admin visibility | screen and field level | the screen does not render, and its MCP tool is not listed |
 
 The decision is surface-blind. The surface selects only how a denial is *rendered* — never whether authz runs, and never how input was validated.
+
+**Which reads ask a rule about each row.** A rule is always asked once per read with `row: null` ("may this actor read this at all"). It is asked again per row where the read hands it rows:
+
+| The query | The rule sees `row` | Rows it refuses |
+|---|---|---|
+| `live: true` | on every surface | dropped |
+| any, with a `scoped()` policy | on every surface | dropped |
+| neither | never: `sql` alone decides which rows are served | served |
+
+A rule that reads `row` on a query of the last kind is logged once per query, `query.policy.row_unasked`, with the edit: `policy: scoped(rule, (actor) => […])` asks it per row (`[]` narrows nothing), or filter in `sql` and give that query a rule that does not read `row`. A `download` hands over no row either. The rows served are unchanged, and the log line is the only effect.
+
+**Narrow in `sql` or with `scoped()`; the rule is the last line.** The rule runs after `.limit()`, so rows it refuses still take their place in it: with a limit of 20 and twenty newer rows of other members, a member's own rows are not in the answer at all. A filter in `sql`, or a `scoped()` condition on a read over HTTP, MCP or `.page()`, is applied before the cut. A live window is shared by its subscribers and cut before anyone's scope, so put what every subscriber shares (the tenant, the channel) in `sql`, or page the read; `query.policy.live_scope_after_cut` names a query that showed somebody fewer rows for it. A scope that names the time is asked again of a row that changes and of a window sent whole, not as time goes by.
+
+**What a rule may count on in a row** (`As of 2026-12`):
+
+| The row | What happens |
+|---|---|
+| lacks a column the rule reads, because `sql` did not select it | the rule sees `undefined`, so `row.hidden !== true` admits it, and only a log line says so: `query.policy.column_unselected` names the query and the column once. Write the rule to ask for the value that admits, `row.hidden === false`, which refuses a row without the column, and select the column. Test it: `expect(evaluate(rule, { actor, input: {}, row: { id: 'p1' } }).allowed).toBe(false)` |
+| makes the rule throw an error about that row (`row.author.id` with no author, two prices in two currencies) | that row is left out on every surface, the live screen included, and the others are served. The error is reported per query, rule and code or class, `query.policy.rule_threw`, with the `id` of the row it is met on first, and again every ten minutes while it goes on, with `rows`, how many were left out since. The answer is not cached. Write the rule for the row it can meet |
+
+An error is about the row when it is a `TypeError`, `RangeError`, `SyntaxError` or `URIError`, or one of
+`X_CURRENCY_MISMATCH`, `X_CURRENCY_UNKNOWN`, `X_INSTANT_INVALID`, `X_MONEY_INPUT_INVALID`,
+`X_MONEY_NOT_INTEGER` and `X_VALIDATION_FAILED`. The read, or the subscribe, **fails** with the error when
+
+- it is any other: a fact, a service or a context this process has not, a closed database, an abort, a
+  code of your own. No row is at fault, and code that acts on "there is none" must not be handed a short
+  list. To leave a row out, return `false`;
+- the rule threw on more of the rows it was asked about than it let through: then it is the rule. A row
+  it refused does not count for it, since a rule may refuse before it comes to the part that fails. A
+  live screen that is open keeps the rows it shows and is brought up to date once the rule answers again;
+- it was thrown with `row: null`: nothing was decided about anybody's row.
+
+**`or()` holds when one clause holds, whichever is written first** (`As of 2026-12`). A clause that throws
+does not stop the ones after it, so `or(ownRow, can('post:admin'))` shows an admin a row that `ownRow`
+throws on. When no clause allows, an error is raised: "could not say" is not a denial. It is the first that is not
+about the row (a missing service, a closed database), which fails the read; else the first, which leaves
+the row out.
 
 ### Many rows in one action — `decide(rows)`
 
@@ -210,13 +248,21 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or undefined fo
   returns `from()` gets each condition as a filter and each `or`/`and`/`via` node on
   `RowWindow.nodes`, which a repository provider hands to `.andWhereNode(node)` —
   [Queries: a scoped policy narrows the read](Queries-And-Live-Queries#a-scoped-policy-narrows-the-read).
-  Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`), never served unscoped: another `SqlSource`, a tree on a live
-  read (the matcher patches a flat shape), and a `via` over `from()` given a list of rows.
+  A live window is shared, so each subscriber's conditions are asked of each of its rows, at the first
+  snapshot and on every change. Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`), not served without it: another
+  `SqlSource`, a tree on a live read (the matcher patches a flat shape), a condition on a whole money or
+  an array on a live read (a row is judged in memory, where none of the two compares as the database
+  does it), and a `via` over `from()` given a list of rows, or a function that returns its rows and never reads
+  `window.nodes`: only the statement can answer the hop, so that function has to apply them. That it applies
+  what it reads is not checked. A scope
+  depends on the actor, so a live read is refused per subscriber, at subscribe: an admin whose scope
+  is `[]` subscribes to the query a member is refused.
 - **A custom store** (`defineDriver`) takes a tree only when it declares `predicate:or` /
   `predicate:via`; otherwise `X_DRIVER_UNSUPPORTED`, before the store is called.
-- **The scope belongs to the clause it is declared on.** `and`/`or`/`not` over a scoped policy
-  carry none: the conjunction of children's scopes is not the scope of `or`. Scope the outermost
-  policy.
+- **`and()` keeps its clauses' scopes**, joined: every clause must hold, so every scope must
+  (`As of 2026-12`). `or()` and `not()` hand none down, since a clause's scope is not the scope of the
+  whole. A read under one logs `policy.scope_discarded` once per such clause, naming the read: scope the
+  outermost policy.
 - **Tenant scoping is not scope.** Tenancy stays the entity layer's (the tenant predicate every
   repository applies, [below](#tenancy)); a scope narrows what one actor sees inside a tenant and
   never replaces it.
@@ -321,8 +367,8 @@ Then `x db gen "row security"`, commit the migration and `packages/db/schema/`, 
 | schema dump | `10_policies/<table>.sql`: `enable`, `force`, each policy with every clause. A test database loaded from the dump enforces the policy |
 | roles, test services | `acquireWorkerDatabase({ rowSecurity: true, migrate })` migrates as `x_migrator` and hands the suite a URL serving as `x_app` |
 | roles, PGlite | its one session is a superuser; the migrate step (`x db migrate`, `ROLE=migrate`) holds `x_migrator` and takes over what the superuser owned in `public`; `x dev` and a served role switch to `x_app` at boot (`serveAsAppRole`) and grant it DML on every table already there |
-| roles, production | the operator's: `DATABASE_URL` of a serving role is a `nosuperuser nobypassrls` role owning nothing; `ROLE=migrate`'s owns the tables. Grants on tables, the `x_*` ones included, are the operator's too |
-| `x doctor` | with the flag on, connects as `DATABASE_URL` and names `X_DB_ROW_SECURITY_BYPASSED`; the drift half rides the drift probe |
+| roles, production | the operator's: `DATABASE_URL` of a serving role is a `nosuperuser nobypassrls` role owning nothing; `ROLE=migrate`'s owns the tables. Grants on tables, the `x_*` ones included, are the operator's too. A serving role may not create in the schema, and owns nothing in it. On a database made by Postgres 14 or older every role may create there, through PUBLIC: the next migration `x db gen` writes takes that right away, once, where the migrator owns the schema. It stops before its first change, `X_DB_ROW_SECURITY_BYPASSED`, when a serving role owns something there. Another tool's role counts as serving when it may `insert`, itself or through a role it is in, into a table under a policy or an `x_*` one |
+| `x doctor` | with the flag on, connects as `DATABASE_URL` and names `X_DB_ROW_SECURITY_BYPASSED`; the drift half rides the drift probe. It warns, with the same code, while the role it connects as may create in the schema or owns anything in it, and prints the lines for either |
 | policy | `enable` + `force row level security`, one `ultimate_tenant` policy: `case when (select current_setting('x.cross', true)) = 'on' then true else org_id = (select nullif(current_setting('x.tenant', true), '')::<type>) end`, as `using` AND `with check`. Unset fails closed: no rows. Each setting is read once per statement (`As of 2026-12`), not once per row: a count over 4,000 rows takes a quarter to two fifths of the time, a read of one row 0.005 ms more. A statement keeps the tenant it had at its first row, whatever changes the setting while it runs; so does an open cursor, which means one opened under `x.cross` goes on answering every tenant until it is closed. A `case`, not an `or`, `As of 2026-11`: same rows, but an `or`'s guessed selectivity made a tenant's keyset page (`where org_id = $1 order by … limit n` on an `(org_id, …)` index) a bitmap scan plus a sort for the runtime role; the `case` keeps the ordered index scan. A policy an older release generated has an older text, and nothing reports it. It holds while the tenant stays the same for the whole statement, which is every statement the framework sends. It lets rows out where SQL of your own changes the tenant half way, in a function the statement calls or between two fetches of a cursor: from there on the rows are the other tenant's, and once `x.cross` is on they are everybody's. If you have such SQL, run `x db gen "row security"` now; otherwise the next `x db gen` writes the same: one `alter policy` per table in a step of its own, each taking its table's lock for a moment. A policy follows a `tenant:` that moves to another column. One whose text you changed by hand is left alone and named: keep your rule in a policy of its own, `as restrictive`, because Postgres adds the rows of any other to the tenant's |
 | the tenant | set per root transaction, local (`set_config(…, true)`), so a pooled connection hands nothing on (pooler transaction mode is safe). `crossTenant()` sets `x.cross`. On Postgres it rides the `BEGIN`: one simple-protocol message, `BEGIN; select set_config('x.tenant', '<id>', true)`, so, when it can, a transaction sends no statement more than with the flag off (`As of 2026-11-30`); when it cannot, one more per setting. Only row security's own `x.tenant` and `x.cross` are spliced, and only a uuid-like value (`[A-Za-z0-9_.:-]`, at most 128); any other setting a provider adds (it may carry a token), a value outside the screen, and PGlite send the `BEGIN`, then `select set_config($1, $2, true)` bound. A failure in either half rolls the transaction back and reaches the caller as any statement's. The spliced text goes on the wire only: the framework's spans, `db.statement` text, error excerpts and logs show `BEGIN; select set_config($1, $2, true)`, the values in `db.statement.values` as before. Postgres's own `log_statement` logs the wire text, and `pg_stat_activity.query` shows it to a role with `pg_read_all_stats`, the tenant id included: with statement logging on, the id is in the server's log (it was a bound parameter there before, logged per `log_parameter_max_length`) |
 | bare statements | a statement sent outside a transaction while a tenant is set: framed as `BEGIN …; select set_config(…)` (one), the statement, `COMMIT` — three where it was four, where the settings ride the `BEGIN`; on PGlite or with a value outside the screen, `BEGIN`, a `set_config` per setting, the statement, `COMMIT`, as before. Sent alone, unframed, only when the typed repository generated it (a `findMany`, `findById`, … of an entity: raw `sql`, a report, a hand-written join is framed always) and provably no tenant table is read: a plain `select`, every table it names in the catalog's reading with row security off, only pure built-in calls (`count`, `lower`, `coalesce`, … — `current_setting`, `query_to_xml`, `ts_stat`, any app or qualified call is framed), ASCII only, no app cast or operator written in SQL and no app domain with a CHECK anywhere in the schema (each runs code the text need not spell: `nullif(a, b)` compares through `=`, so while one exists every bare statement is framed), and no word naming a table with row security on, a view or an app function. The reading is the catalog's, as the serving role, kept current: every `migrate()`/`rollback()` sends `NOTIFY x_schema_changed` with each migration's commit, and a serving process drops its reading when the notification arrives (framing everything) and reads again; the boot never waits for a reading, framing everything until the first lands, and a LISTEN that cannot be set up serves with everything framed. A migration outside a transaction announces after each statement, and a failed one announces too. The announcement is `NOTIFY`, a command no function privilege gates, so a migrator always may send it; a notification queue Postgres finds full fails a migration in a transaction at its commit, loudly, and it applies again once the queue drains; after a statement that committed on its own (`create database`, a concurrent index) the unsent announcement is logged (`db.schema_change_unannounced`) and the migration goes on to its ledger row. A role, database or connection that presets `x.tenant` or `x.cross` (`alter role … set x.tenant`) opens no table: every bare statement is framed. A provider setting other than `x.tenant`/`x.cross` (a `search_path`, …) frames every bare statement: skipping it could change the answer. A session's temporary relation is never judged open: one in the catalog's reading is guarded, and once a statement that may create one goes through the client, bare or on a connection a transaction pinned, it never skips the framing again: anything naming `temp`, a `call`, a `do` block, a `set` (not `set local`) or `reset`, DDL, and in raw `sql` a call off the built-ins known to change no session (an app function, `set_config`, a schema-qualified call), and any call of a name the app also defines (an overload such as `lower(integer)`, judged against the catalog's reading). The first one logs `db.row_security_skip_ended` with its `cause`, a name and never the statement: from there on each bare read is three messages in place of one, until the process restarts. A trigger a write fires is not read: one that creates a temporary relation named like an open table makes that session's bare reads of it answer no row until a restart, never another tenant's. A bare read in the milliseconds between a migration's commit and that notification still uses the old reading; a table given row security in that window answers it no row, never another tenant's. **Enabled row security on an existing table, or set `x.tenant`/`x.cross` on a role or database, outside `x db migrate` (a hand `psql`)? Restart the serving roles: a reading is changed only by an announcement. Until the restart a bare read of that table goes unframed: it answers no row, or, with a preset tenant added by hand too, that tenant's rows.** Behind a transaction-mode pooler (`DATABASE_POOLER=transaction`), where a LISTEN hears nothing, the reading is never used and every bare statement is framed. A write, a CTE, `select … for update`, `select 1`, a table created after the reading: framed (`As of 2026-11-30`) |

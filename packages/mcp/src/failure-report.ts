@@ -1,21 +1,24 @@
 // Single responsibility: what a throw owes the OPERATOR once the caller has been told a fixed
 // sentence. The cause goes on the one line the call already writes (`causeFields`), a server fault
-// goes to the error monitor once (`reportServerFault`), and app code whose throw only narrows an
-// answer — a visibility rule, a surface choice, instructions — is said rarely (`narrowed`).
+// goes to the error monitor once (`reportServerFault`, `mcpThrown` for a route that raises it again),
+// and app code whose throw only narrows an answer, such as a visibility rule, is said rarely.
 //
-// Never the arguments, on any of the three: what was thrown, and the names of what threw it.
+// Never the arguments, on any of them: what was thrown, and the names of what threw it.
 
 import type { OutageLog } from '@ultimat3/core';
 import {
+  describeErrorCode,
   failureFields,
   type LogFields,
   outageLog,
   reportError,
+  singleLine,
   stringField,
   tryUseContext,
 } from '@ultimat3/core';
-import { isCallerAbort, statusFor } from '@ultimat3/http';
+import { isCallerAbort, statusFor, toProblem } from '@ultimat3/http';
 import type { McpCaller } from './registry';
+import type { JsonRpcResponse } from './wire';
 
 /** A thrown value, boxed: `throw undefined` is a failure too, and must not read as "none". */
 export interface Thrown {
@@ -43,7 +46,7 @@ function isServerFault(error: unknown, code: string | undefined): boolean {
 
 export interface FaultPlace {
   /** The JSON-RPC method: a monitor's facet, so never a name a caller sent. */
-  readonly method: 'tools/call' | 'resources/read' | 'prompts/get';
+  readonly method: 'tools/call' | 'tools/list' | 'resources/read' | 'prompts/get';
   readonly caller: McpCaller;
   /** The `X_*` code the throw was read as, when it was. */
   readonly code?: string | undefined;
@@ -62,6 +65,68 @@ export function reportServerFault({ error }: Thrown, place: FaultPlace): void {
       extra: { surface: 'mcp', ...place.subject },
     },
   });
+}
+
+/** Beside the answer, never in it: a client in another process, or a copy, has the answer alone. */
+const answered = new WeakMap<JsonRpcResponse, Thrown>();
+
+/**
+ * Whether the HTTP problem a route makes of `error` says only what `answer` said, or what HTTP says
+ * of any error with that code. Every member of the document is compared, so one HTTP adds later is
+ * withheld until an answer carries it. Not `retry`: when to ask again is no word of what happened.
+ */
+function toldAlready(answer: JsonRpcResponse, error: unknown): boolean {
+  const { retry: _when, ...served } = toProblem(error);
+  // Not the whole answer: its `id` and the name in its `message` are the client's own words, and one
+  // that guessed a code would be told it was right.
+  const said = JSON.stringify(answer.result ?? answer.error?.data ?? null);
+  // On one line, as an answer's text has it: a foreign error's words may stand on several.
+  const holds = (value: unknown): boolean =>
+    typeof value === 'string'
+      ? said.includes(JSON.stringify(singleLine(value)).slice(1, -1))
+      : said.includes(JSON.stringify(value));
+  const named = holds(served.code);
+  if (!named && served.code !== 'X_INTERNAL') return false;
+  const { title } = describeErrorCode(served.code);
+  const ofTheCode = new Map(Object.entries(toProblem({ code: served.code, title })));
+  return Object.entries(served).every(
+    ([member, value]) =>
+      value === undefined ||
+      value === ofTheCode.get(member) ||
+      holds(value) ||
+      // An answer that names the code gave its audience's `fix`; HTTP's is that, or the caller's own.
+      (named && member === 'fix'),
+  );
+}
+
+/**
+ * `answer` is what a caller is told of `error`: keep the two together for `mcpThrown`, unless
+ * raising the error would tell a client of the route what the answer withheld.
+ */
+export function answerFor(answer: JsonRpcResponse, error: unknown): JsonRpcResponse {
+  if (toldAlready(answer, error)) answered.set(answer, { error });
+  return answer;
+}
+
+/** `next` is `answer` in another envelope, so it is the answer for the same throw. */
+export function sameAnswer(answer: JsonRpcResponse, next: JsonRpcResponse): JsonRpcResponse {
+  const thrown = answered.get(answer);
+  if (thrown !== undefined) answered.set(next, thrown);
+  return next;
+}
+
+/**
+ * What was thrown behind an answer of `server.handle`, for a route that asked the server in its own
+ * process and has to refuse its own request: `throw` its `error`. That is the object the monitor
+ * already holds for this request, so the failure stays one event, with the tool's stack. An error
+ * made from the answer is a second one.
+ *
+ * `undefined` when there is nothing to raise: the call worked, the refusal was the server's own (a
+ * hidden tool, a missing scope, arguments the schema refuses), the answer came from another process or is a
+ * copy, or raising it would tell an HTTP client more than the answer does. Refuse in your own words then.
+ */
+export function mcpThrown(answer: JsonRpcResponse | null): Thrown | undefined {
+  return answer === null ? undefined : answered.get(answer);
 }
 
 /** One limiter per function that throws: it runs per tool per list, so a line each is a flood. */

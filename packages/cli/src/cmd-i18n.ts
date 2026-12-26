@@ -4,7 +4,7 @@
 
 import { DEFAULT_LOCALE } from '@ultimat3/core';
 import type { Catalog } from '@ultimat3/i18n';
-import { auditCatalogs, catalogFor, catalogKeys } from '@ultimat3/i18n';
+import { auditCatalogs, catalogFor, catalogKeys, FRAMEWORK_CATALOG } from '@ultimat3/i18n';
 import { adminKeyLabel, mountedAdminKeys } from './admin-catalog-keys';
 import { loadApp } from './app-load';
 import { requireAppRoot } from './app-root';
@@ -97,7 +97,7 @@ async function runCheck(root: string): Promise<CommandResult> {
   // Corrected once, before anything reads it: the table's `missing` column, the summary count, the
   // findings and `--json`'s `data` are four projections of one report, and a placeholder counted in
   // only some of them is the command disagreeing with itself about the same app.
-  const report = withPlaceholdersMissing(audited, catalogs);
+  const placed = withPlaceholdersMissing(audited, catalogs);
   // The runtime question, asked after the file question and never instead of it: a catalog can be
   // complete on disk, used everywhere in source, and reach no registry at all (issue #249).
   const registration = await checkRegistration({
@@ -107,6 +107,19 @@ async function runCheck(root: string): Promise<CommandResult> {
     ignoreUnused,
     layout,
   });
+  // Two kinds of key no source file of the app spells: what a mounted admin builds from the entities
+  // it lists (asked once the app is loaded), and the app's own words for the framework's components
+  // (`ui.copy`). Listed as "never used" they read as safe to delete, and one deleted is a ⟦key⟧ on
+  // the admin's screen, or the framework's word back in place of the app's.
+  const adminKeys = await mountedAdminKeys();
+  const drawn = new Set([...adminKeys, ...Object.keys(FRAMEWORK_CATALOG)]);
+  const report = {
+    ...placed,
+    locales: placed.locales.map((audit) => ({
+      ...audit,
+      unused: audit.unused.filter((key) => !drawn.has(key)),
+    })),
+  };
   // The two rules only a comparison with the reference locale can see: a slot one side does not
   // have, and a string nobody translated. The same call `x verify`'s `i18n` step makes, so the
   // command and the gate answer about an app with one voice.
@@ -158,7 +171,6 @@ async function runCheck(root: string): Promise<CommandResult> {
   // catalog entry and an entry no registry holds are the same `⟦key⟧` on the same page. The keys a
   // mounted admin derives are counted too — they fail `ok`, and a summary of "0 missing key(s)"
   // over `ok: false` sent the reader looking for a finding the count said was not there.
-  const adminKeys = await mountedAdminKeys();
   const adminGaps = Object.keys(catalogs)
     .filter((locale) => !unregistered.has(locale))
     .map((locale) => ({ locale, missing: unansweredAdminKeys(locale, adminKeys).length }))

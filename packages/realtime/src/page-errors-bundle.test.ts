@@ -2,7 +2,8 @@
 // artifact: `Bun.build` with `minify: false` writes one `// <path>` banner per retained module, so
 // the retained SET is read off the chunk and a regression names its file — `errors.ts` (the sync
 // node's refusal classes) must be absent, and `page-errors.ts` (the refusals a browser can reach,
-// titled through `error-titles.ts`, which the barrel imports bare) present in its place.
+// titled through `error-titles.ts`, which the barrel imports bare) present in its place. An island
+// that names its own channel with `channelRef()` is held to the same.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no directory-removal API, and the fixture directory is this process's own.
@@ -19,30 +20,47 @@ afterAll(async () => {
   await rm(FIXTURE_DIR, { recursive: true, force: true });
 });
 
-async function chunk(hook: string, minify: boolean): Promise<string> {
-  const entry = join(FIXTURE_DIR, `${hook}.ts`);
-  await Bun.write(
-    entry,
-    hook === 'channelRef'
-      ? `import { channelRef, useChannel } from '@ultimat3/realtime';
-globalThis.probe = () => useChannel(channelRef('feed', { params: ['orgId'] }), { orgId: 'one' });
-`
-      : `import { ${hook} } from '@ultimat3/realtime';\nglobalThis.probe = ${hook};\n`,
-  );
+/** An island's body: one hook held, or the source given for it. */
+interface Island {
+  readonly name: string;
+  readonly source: string;
+}
+
+const hookOnly = (hook: string): Island => ({
+  name: hook,
+  source: `import { ${hook} } from '@ultimat3/realtime';\nglobalThis.probe = ${hook};\n`,
+});
+
+/** What an app's island is: `useChannel` always takes a ref, and `channelRef()` is what makes one. */
+const NAMED_CHANNEL: Island = {
+  name: 'named-channel',
+  source: [
+    "import { channelRef, useChannel } from '@ultimat3/realtime';",
+    "const feed = channelRef('org-feed', { params: ['orgId'] });",
+    'globalThis.probe = [useChannel, feed];',
+    '',
+  ].join('\n'),
+};
+
+async function chunk({ name, source }: Island, minify: boolean): Promise<string> {
+  const entry = join(FIXTURE_DIR, `${name}.ts`);
+  await Bun.write(entry, source);
   const built = await Bun.build({ entrypoints: [entry], target: 'browser', format: 'esm', minify });
   const output = built.outputs[0];
   if (!built.success || output === undefined) {
-    return expect.unreachable(`${hook} did not bundle: ${built.logs.map(String).join('; ')}`);
+    return expect.unreachable(`${name} did not bundle: ${built.logs.map(String).join('; ')}`);
   }
   return output.text();
 }
 
-async function retained(hook: string): Promise<string[]> {
+/** Every module the chunk kept, the generated entry aside. */
+async function retained(island: Island): Promise<string[]> {
   const modules: string[] = [];
-  for (const line of (await chunk(hook, false)).split('\n')) {
+  for (const line of (await chunk(island, false)).split('\n')) {
     if (!line.startsWith('// ')) continue;
     const path = resolve(process.cwd(), line.slice(3));
-    if (path.startsWith(`${PACKAGES}/`) && (await Bun.file(path).exists())) {
+    if (path.startsWith(FIXTURE_DIR) || !path.startsWith(`${PACKAGES}/`)) continue;
+    if (await Bun.file(path).exists()) {
       modules.push(path.slice(PACKAGES.length + 1));
     }
   }
@@ -52,7 +70,7 @@ async function retained(hook: string): Promise<string[]> {
 describe('the browser path to a record', () => {
   for (const hook of ['useRecord', 'useMutation']) {
     test(`${hook} retains the page refusals, never the code table`, async () => {
-      const modules = await retained(hook);
+      const modules = await retained(hookOnly(hook));
       expect(modules).toContain('realtime/src/page-errors.ts');
       expect(modules).not.toContain('realtime/src/errors.ts');
       expect(modules).not.toContain('realtime/src/error-titles-server.ts');
@@ -66,18 +84,8 @@ describe('the browser path to a record', () => {
 // Measured 2026-10-10, Bun 1.4.2, `minify: true`, an island whose whole body is `useChannel`:
 // 12,692 B (5,407 gzip) → 8,121 B (3,658 gzip) with the registration through `@ultimat3/core/page`.
 describe('what reaching the barrel costs an island that only follows a channel', () => {
-  test('useChannel with channelRef retains no server refusals or titles', async () => {
-    const modules = await retained('channelRef');
-    expect(modules).toContain('realtime/src/channel-ref.ts');
-    expect(modules).toContain('realtime/src/use-channel.ts');
-    expect(modules).toContain('realtime/src/page-errors.ts');
-    expect(modules).toContain('realtime/src/error-titles.ts');
-    expect(modules).not.toContain('realtime/src/errors.ts');
-    expect(modules).not.toContain('realtime/src/error-titles-server.ts');
-  }, 60_000);
-
   test('realtime titles its own codes, and brings no other package table', async () => {
-    const modules = await retained('useChannel');
+    const modules = await retained(hookOnly('useChannel'));
     expect(modules).toContain('realtime/src/error-titles.ts');
     expect(modules).toContain('realtime/src/use-channel.ts');
     expect(modules).not.toContain('realtime/src/errors.ts');
@@ -90,7 +98,7 @@ describe('what reaching the barrel costs an island that only follows a channel',
   }, 60_000);
 
   test('the measured size holds', async () => {
-    const bytes = new TextEncoder().encode(await chunk('useChannel', true)).byteLength;
+    const bytes = new TextEncoder().encode(await chunk(hookOnly('useChannel'), true)).byteLength;
     // 8,121 B when measured; the ceiling is the measurement plus headroom for a reworded title.
     // measured: 8,726 B (2026-11-09, Bun 1.4.4), 8,513 without this change. why: +213 B, core's
     // `boundedCause` in `UltimateError`'s constructor — a cause is cut at 4 KiB in the browser too,
@@ -115,5 +123,38 @@ describe('what reaching the barrel costs an island that only follows a channel',
     // 8,713 → 8,743 (2026-11-29, measured: 8,742 B). why: +30 B, errorDocsUrl validates the code before building the path (PR #1406): a `..` code
     // escaped `/errors/`.
     expect(bytes).toBeLessThan(8_743);
+  }, 60_000);
+});
+
+// `channelRef()` took its refusal from `errors.ts`, whose bare imports are both titles tables: an
+// island that named its own channel carried the sync node's titles for one class (#1966).
+describe('what naming a channel adds to an island that follows it', () => {
+  test('the ref, and no module of the sync node', async () => {
+    const modules = await retained(NAMED_CHANNEL);
+    expect(modules).toContain('realtime/src/channel-ref.ts');
+    expect(modules).toContain('realtime/src/error-titles.ts');
+    expect(modules).toContain('realtime/src/use-channel.ts');
+    expect(modules).toContain('realtime/src/page-errors.ts');
+    expect(modules).not.toContain('realtime/src/errors.ts');
+    expect(modules).not.toContain('realtime/src/error-titles-server.ts');
+    // By list, so the next module a ref brings is named here and not found in an app's budget.
+    const hook = await retained(hookOnly('useChannel'));
+    expect(modules.filter((module) => !hook.includes(module))).toEqual([
+      'core/src/assert.ts',
+      'realtime/src/channel-ref.ts',
+    ]);
+  }, 60_000);
+
+  // why: a new pin, not a raised one: what naming a channel costs had no figure of its own (#1966).
+  test('the measured cost of the ref holds', async () => {
+    const [hook, named] = await Promise.all([
+      chunk(hookOnly('useChannel'), true),
+      chunk(NAMED_CHANNEL, true),
+    ]);
+    const bytes = (code: string): number => new TextEncoder().encode(code).byteLength;
+    // The difference, so a change to what every hook carries is the ceiling above's to judge.
+    // measured: 1,431 B (2026-12-25, Bun 1.5.0), 10,173 against 8,742; 3,615 B (12,357) while the
+    // refusal came from `errors.ts`. The rest is headroom for a reworded refusal.
+    expect(bytes(named) - bytes(hook)).toBeLessThan(1_500);
   }, 60_000);
 });

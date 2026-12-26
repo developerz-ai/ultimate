@@ -3,11 +3,11 @@
 // RUNS — the gate's three pins and each `compat.yml` cell — so the range the page promises is the
 // range that is tested. Drift is refused by `compat-table.test.ts` in the gate's `unit` step.
 //
-//   bun run scripts/compat-table.ts [--write] [--check] [--json]
+//   bun run scripts/compat-table.ts [--check | --write] [--json]
 
 import type { CompatAxis, CompatCell, CompatMatrix } from './compat-cells';
 import { COMPAT_AXES, COMPAT_WORKFLOW, loadCompatMatrix } from './compat-cells';
-import { flagBool, parseScriptArgs } from './lib/args';
+import { asksToWrite, parseScriptArgs } from './lib/args';
 import {
   fillGenerated,
   GENERATED_CLOSE,
@@ -126,7 +126,7 @@ if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();
   try {
-    if (flagBool(args, 'write')) {
+    if (asksToWrite(args)) {
       const page = Bun.file(`${root}/${STABILITY_PAGE}`);
       const written = writeCompatTable(
         await page.text(),
@@ -135,8 +135,6 @@ if (import.meta.main) {
       );
       await Bun.write(page, written);
     }
-    // `--check` is what a run without `--write` does; read so a value handed to it is refused.
-    flagBool(args, 'check');
     const findings = await compatTableFindings(root);
     report(
       {

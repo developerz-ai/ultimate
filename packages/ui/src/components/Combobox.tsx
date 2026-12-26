@@ -16,6 +16,7 @@ import type { ComboboxOption } from './combobox-filter';
 import { filterOptions, nativeSuggestions } from './combobox-filter';
 import { comboboxKeys } from './combobox-keys';
 import { comboboxList } from './combobox-list';
+import { backTo, onFormReset } from './field-state';
 import { Icon } from './Icon';
 import { makeRoomForList } from './list-room';
 import { thunk } from './thunk';
@@ -68,10 +69,8 @@ export function Combobox(props: ComboboxProps): JSX.Element {
   // What the field says: `value`, then what is typed over it. The input is bound to THIS and never
   // to `props.value`: Solid writes an input's `value` again whenever any attribute beside it
   // changes, so opening the list put the prop back over what had just been typed.
-  const [text, setText] = rt.createSignal<string>(
-    rt.untrack(() => props.value ?? ''),
-    { ownedWrite: true },
-  );
+  const first = rt.untrack(() => props.value ?? '');
+  const [text, setText] = rt.createSignal<string>(first, { ownedWrite: true });
   let root: HTMLSpanElement | undefined;
   let input: HTMLInputElement | undefined;
   let list: HTMLDivElement | undefined;
@@ -114,15 +113,10 @@ export function Combobox(props: ComboboxProps): JSX.Element {
     () => undefined,
     () => {
       setMounted(true);
-      const form = input?.form;
-      // A reset fires no `input`; unheard, the next attribute written brings the old text back.
-      const onReset = (): void => {
-        if (input !== undefined) setText(input.defaultValue);
-      };
-      form?.addEventListener('reset', onReset);
-      return () => form?.removeEventListener('reset', onReset);
     },
   );
+  // Unheard, the next attribute written brings the old text back.
+  onFormReset(rt, () => input, backTo(rt, text, setText, first));
   rt.createEffect(
     () => props.value ?? '',
     (value) => {
@@ -172,6 +166,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
           aria-activedescendant={activeRow() >= 0 ? rowId(activeRow()) : undefined}
           id={props.id}
           name={props.name}
+          defaultValue={first}
           value={text()}
           placeholder={props.placeholder}
           required={props.required === true}

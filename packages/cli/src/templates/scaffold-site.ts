@@ -8,6 +8,7 @@
 
 import { sortedImports } from './imports';
 import type { GeneratedFile, NameSet } from './naming';
+import { SITE_OFFLINE } from './route';
 import { e2eSuiteFiles } from './scaffold-suites';
 
 // Plain strings for the framework lines, never template literals: the workspace-dependency scanner
@@ -38,7 +39,7 @@ import styles from './page.module.scss';
 export const config = defineRoute({
   render: 'static',
   hydrate: 'never',
-  offline: 'precache',
+  ${SITE_OFFLINE}
   budget: { js: '0kb' },
   // \`t\` is handed to \`meta\` by the router — one translator per render, resolved against the
   // request's locale before the head is built.

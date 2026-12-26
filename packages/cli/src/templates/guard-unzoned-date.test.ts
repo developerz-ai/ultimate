@@ -24,15 +24,39 @@ describe('unit · shipped guard · unzoned-date', () => {
   test('toDateString and toTimeString are refused, and the fix names the zoned call', async () => {
     const date = await findingsFor('export const d = (at: Date) => at.toDateString();');
     expect(date.map((finding) => finding.code)).toEqual(['X_UNZONED_DATE']);
-    expect(date[0]?.fix).toContain("toLocaleDateString(locale, { timeZone: 'UTC' })");
+    expect(date[0]?.fix).toContain("toLocaleDateString(currentLocale(), { timeZone: 'UTC' })");
     const time = await findingsFor('export const t = (at: Date) => at.toTimeString ();');
     expect(time.map((finding) => finding.code)).toEqual(['X_UNZONED_DATE']);
-    expect(time[0]?.fix).toContain("toLocaleTimeString(locale, { timeZone: 'UTC' })");
+    expect(time[0]?.fix).toContain("toLocaleTimeString(currentLocale(), { timeZone: 'UTC' })");
     // The lookup is by method name: `toLocaleString` must not resolve off a prototype.
     const bare = await findingsFor(
       "export const n = (count: number) => count.toLocaleString('en');",
     );
     expect(bare[0]?.fix).toContain('Intl.NumberFormat');
+  });
+
+  // Replaced by the fix's own call, a 24-hour clock in the reader's language became the process's.
+  test('what the call already passes is kept: the fix is the zone to add', async () => {
+    const fixOf = async (call: string): Promise<string> =>
+      (await findingsFor(`export const t = (at: Date) => ${call};`))[0]?.fix ?? '';
+    for (const call of [
+      "at.toLocaleTimeString('en', { hour12: false })",
+      'at.toLocaleDateString(pick(a, b), options)',
+      "new Intl.DateTimeFormat('en', { timeZoneName: 'short' }).format(at)",
+    ]) {
+      const fix = await fixOf(call);
+      expect(fix).toStartWith("timeZone: 'UTC',   // into the options ");
+      expect(fix).not.toContain('currentLocale');
+    }
+    for (const call of ["at.toLocaleDateString('en')", 'at.toLocaleTimeString(pick(a, b))']) {
+      const fix = await fixOf(call);
+      expect(fix).toStartWith("{ timeZone: 'UTC' }   // after the locale ");
+      expect(fix).not.toContain('currentLocale');
+    }
+    // A number formats with the arguments it has, and no zone among them.
+    expect(await fixOf("count.toLocaleString('en', { style: 'percent' })")).toContain(
+      'new Intl.NumberFormat(',
+    );
   });
 
   test('a zone written as a key, a shorthand or beside timeZoneName satisfies it', async () => {

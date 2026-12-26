@@ -29,6 +29,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { quoteArg } from '../packages/cli/src/shell-quote';
 import { TEST_COMPOSE_PATH } from '../packages/cli/src/templates/scaffold-test-services';
+import { redactedText } from '../packages/cli/src/verify-stalled-redact';
 import { parseScriptArgs } from './lib/args';
 import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
@@ -147,20 +148,30 @@ export async function editFile(edit: TutorialEdit, cwd: string): Promise<StepRun
   return { code: 0, output: '', cwd };
 }
 
-/** Why one run is not what its page says, or `undefined` when it is. */
+/**
+ * Why one run is not what its page says, or `undefined` when it is. The page is held to what was
+ * printed; what is said of that is in CI's log, so all of it is taken from the whole output cut once:
+ * a credential that a line or a tail was cut out of is not known for one.
+ */
 export function divergence(step: TutorialStep, ran: StepRun): string | undefined {
-  const printed = summaryLines(ran.output);
-  const missing = step.expected.filter((line) => !matchesSummary(line, printed));
+  const raw = summaryLines(ran.output);
+  const missing = step.expected.filter((line) => !matchesSummary(line, raw));
+  const output = redactedText(ran.output).trim();
   if (missing.length > 0) {
-    const shown = printed.length === 0 ? 'no ✓/✗ line' : printed.slice(-3).join(' | ');
-    return `the page shows "${missing[0]}", and the run printed ${shown}`;
+    const printed = summaryLines(output);
+    // What went red says more than what came last: a gate goes on to its last step all the same.
+    const red = printed.filter((line) => line.startsWith('✗'));
+    const cause = /^\s*cause:\s*(.+)$/m.exec(output)?.[1]?.slice(0, 400);
+    const lines = (red.length === 0 ? printed.slice(-3) : red.slice(0, 3)).join(' | ');
+    const shown = printed.length === 0 ? 'no ✓/✗ line' : lines;
+    return `the page shows "${missing[0]}", and the run ended with ${String(ran.code)} and printed ${shown}${cause === undefined ? '' : `, its first cause: ${cause}`}`;
   }
   if (step.answer !== undefined && !matchesSummary(step.answer, [ran.output.trim()])) {
-    return `the page shows it answering ${step.answer}, and it answered ${ran.output.trim() || 'nothing'}`;
+    return `the page shows it answering ${step.answer}, and it answered ${output || 'nothing'}`;
   }
   const failing = step.expected.some((line) => line.startsWith('✗'));
   if (ran.code !== 0 && !failing) {
-    const tail = ran.output.trim().split('\n').slice(-3).join(' | ');
+    const tail = output.split('\n').slice(-3).join(' | ');
     return `it exited ${String(ran.code)} where the page shows it succeeding: ${tail}`;
   }
   return undefined;
@@ -259,7 +270,8 @@ export async function stopTestServices(
   for await (const file of new Bun.Glob(`*/${TEST_COMPOSE_PATH}`).scan({ cwd: start })) {
     const down = `docker compose -f ${quoteArg(file)} down --volumes`;
     const { code, output } = await execute(down, start);
-    if (code !== 0) left.push(`${down} exited ${String(code)}: ${output.trim().slice(-300)}`);
+    if (code === 0) continue;
+    left.push(`${down} exited ${String(code)}: ${redactedText(output).trim().slice(-300)}`);
   }
   return left;
 }

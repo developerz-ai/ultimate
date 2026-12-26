@@ -34,6 +34,8 @@ export interface WatchTreeOptions {
   readonly root: string;
   /** A source change, app-root-relative and POSIX-separated. Debounced. */
   readonly onChange: (file: string) => void;
+  /** Every source change, before the debounce keeps the last of them for `onChange`. */
+  readonly onSave?: ((file: string) => void) | undefined;
   /** Trailing debounce. A save touching five files is one reload, not five. Default 30ms. */
   readonly debounceMs?: number;
   /** Test seam: the default is `node:fs`'s `watch(dir, { recursive: false })`. */
@@ -125,6 +127,7 @@ export function watchTree(options: WatchTreeOptions): WatchTree {
   let warned = false;
 
   const schedule = (file: string): void => {
+    options.onSave?.(file);
     last = file;
     if (timer !== undefined) clearTimeout(timer);
     timer = setTimeout(() => onChange(last), debounceMs);

@@ -176,6 +176,7 @@ describe('x db gen over what is written', () => {
 
   test('the old column can go in the same migration: the policy lets go of it first', () => {
     const migration = next([asMigration(TODAY)], posts('team_id'), 'team_id', {
+      name: 'drop org_id',
       allowDestructive: true,
       rollingUnsafe: true,
     });

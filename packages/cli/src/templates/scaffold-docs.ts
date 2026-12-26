@@ -29,8 +29,11 @@ import { testServicesFiles } from './scaffold-test-services';
  * 13,595 B and `saas` to 13,870 B.
  * Then +97 B: the jobs row naming `unawaited-enqueue` took the default to 13,692 B and `saas` to
  * 13,967 B.
+ * Then +198 B: the test-time row naming `frozen-clock-limit`, gated in a new app. For the name the
+ * budget tests use (`dashboardapp`) the default went from 13,706 B to 13,904 B and `saas`, still the
+ * largest, from 13,981 B to 14,179 B, so the cap went from 14,000.
  */
-export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 14_000;
+export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 14_200;
 
 /**
  * The one convention file, under two names: `CLAUDE.md` holds it and `AGENTS.md` is a relative
@@ -71,6 +74,7 @@ queries, jobs, MCP tools, published operations and tests it touches, each with p
 | Errors | never \`throw new Error\` — declare each code once, \`defineError({ code, title, status, cause, fix })\` from \`@ultimat3/core/page\`, and throw its class; never a handwritten \`UltimateError\` subclass | \`bare-error\`, \`error-declared\` |
 | Money | \`{ minor, currency }\`, never a float — \`money()\` on the column | the type: \`price: 19.99\` is TS2322, \`number\` is not \`MoneyInput\` |
 | Time | store UTC, format with an explicit IANA time zone | \`unzoned-date\` |
+| Test time | \`Date.now()\` is frozen in a test, so a limit on \`Date.now() - started\` never fails: read \`performance.now()\`, or \`advanceClock(ms)\` and expect the exact value | \`frozen-clock-limit\` |
 | Strings | every user-facing string goes through \`t()\` | \`untranslated-string\` |
 | Colour | semantic tokens only, never a raw hex | \`raw-colour\` |
 | Lengths | a length is a token or \`rem()\`, never a raw \`px\` | \`raw-length\` |

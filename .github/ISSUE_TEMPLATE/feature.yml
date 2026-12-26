@@ -1,6 +1,6 @@
 name: ✨ Feature
 description: Propose something the framework should do.
-labels: [feature]
+labels: [enhancement]
 body:
   - type: markdown
     attributes:

@@ -4,6 +4,7 @@
 // than that, and another program's `(fail)` is never read as a failing test.
 
 import { bunOutputOnce, testFileHeader } from './bun-output';
+import { lineAsShown, redactedText } from './verify-stalled-redact';
 
 /** How much of the step's output a timed-out step keeps: what a reader of a red step looks at first. */
 export const OUTPUT_TAIL_CHARS = 4_000;
@@ -35,8 +36,8 @@ export type FailedRuns = FailedTests & {
 };
 
 export interface TestFailures {
-  /** Reads one `bun test` run's output. */
-  scan(text: string): void;
+  /** Reads one `bun test` run's output, raw. `shown` says how a line of it may be repeated. */
+  scan(text: string, shown?: (line: string) => string): void;
   read(): FailedTests;
 }
 
@@ -47,15 +48,15 @@ export function testFailures(from?: FailedTests): TestFailures {
   // Insertion-ordered: the first file is the one a `fix:` runs, and a repeat costs nothing.
   const files = new Set(from?.files ?? []);
   return {
-    scan(text) {
+    scan(text, shown = lineAsShown(text, redactedText(text))) {
       let file: string | undefined;
       for (const raw of bunOutputOnce(text).split('\n')) {
         const line = raw.trimEnd();
         const header = testFileHeader(line);
-        if (header !== undefined) file = header;
+        if (header !== undefined) file = testFileHeader(shown(line));
         else if (/^\s*\(fail\)/.test(line)) {
           count += 1;
-          if (lines.length < FAILED_LINES) lines.push(line.trim());
+          if (lines.length < FAILED_LINES) lines.push(shown(line).trim());
           if (file !== undefined) files.add(file);
         }
       }
@@ -65,7 +66,10 @@ export function testFailures(from?: FailedTests): TestFailures {
 }
 
 export interface FailedRunsTally {
-  /** One run that settled red: `command` is its argv, `text` everything it printed. */
+  /**
+   * One run that settled red: `command` is its argv, `text` everything it printed, raw. Nothing of it
+   * is kept but what was cut of credentials, before a line or a tail was taken.
+   */
   add(command: readonly string[], text: string): void;
   /** Absent until a red run was added. */
   read(): FailedRuns | undefined;
@@ -78,10 +82,10 @@ export function failedRunsTally(): FailedRunsTally {
   return {
     add(command, text) {
       runs += 1;
-      if (isBunTest(command)) tests.scan(text);
-      if (text !== '') {
-        output = clipTail(output === '' ? text : `${output}\n${text}`, OUTPUT_TAIL_CHARS);
-      }
+      if (text === '') return;
+      const safe = redactedText(text);
+      if (isBunTest(command)) tests.scan(text, lineAsShown(text, safe));
+      output = clipTail(output === '' ? safe : `${output}\n${safe}`, OUTPUT_TAIL_CHARS);
     },
     read: () => (runs === 0 ? undefined : { ...tests.read(), output }),
   };

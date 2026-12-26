@@ -4,6 +4,7 @@
 
 import type { ResumeSource } from './cursor';
 import type { FilledWindow, QueryEntry } from './query-window';
+import { placeOf, retainedTo, stateOf } from './window-version';
 
 export interface NodePosition {
   /** The newest change this node has received; `''` before the first. */
@@ -24,12 +25,22 @@ export function floorAfterRead(
   node: NodePosition,
 ): string {
   // Served out of a window that was already filled: its patch history is still true.
-  if (window.landed === null) return window.lsn;
+  if (window.landed === null) return placeOf(entry, window.lsn, window.version);
   // A read with no position behind it is marked with this node's own origin, so the cursor it
   // mints is one no other node could have issued.
   const lsn = window.lsn === '' ? node.origin : window.lsn;
   if (entry.lsn === '') entry.lsn = lsn;
-  if (window.landed === 'forced') source.floorAt?.(entry.qid, lsn, { exclusive: true });
-  else source.floorAt?.(entry.qid, lsn, { sole: node.lastLsn === '' || window.lsn === '' });
-  return lsn;
+  const place = placeOf(entry, lsn, window.version);
+  // Every rule below is for a cursor that names a position alone. One that names a version here was
+  // sent everything the window retained since, whatever read moved it.
+  const { byRead } = stateOf(entry);
+  if (!byRead || window.landed === 'first') retainedTo(entry, window.version);
+  if (byRead) {
+    if (window.landed === 'first') source.floorAt?.(entry.qid, place);
+  } else if (window.landed === 'forced') {
+    source.floorAt?.(entry.qid, place, { exclusive: true });
+  } else {
+    source.floorAt?.(entry.qid, place, { sole: node.lastLsn === '' || window.lsn === '' });
+  }
+  return place;
 }

@@ -22,6 +22,10 @@ export const WIDENED: Readonly<Record<string, Widened>> = Object.freeze({
     code: 'bad16acd',
     why: "why: every ColumnExpr is expr.ts's own, handed to a check; the app calls atLeast(), which takes another column beside the number or bigint it took, as eq() always did",
   },
+  '@ultimat3/entity#ReadBuilder.andWhere': {
+    code: '54ca5d69',
+    why: "why: every ReadBuilder is entity's own, and the app calls andWhere(), which takes 'price.currency' and 'price.minor' beside every column it took: both ran already and did not compile",
+  },
   '@ultimat3/ui#DateTimeProps.timeStyle': {
     code: '?8427a317',
     why: "why: a prop the app passes in: 'none' is one more value beside every one it took",

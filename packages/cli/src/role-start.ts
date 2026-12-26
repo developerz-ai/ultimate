@@ -149,6 +149,7 @@ function startWeb(
     ...(options.drain === undefined ? {} : { drain: options.drain }),
     hooks: devHooks({
       ...(options.devNotices === undefined ? {} : { devNotices: options.devNotices }),
+      ...(options.devHead === undefined ? {} : { devHead: options.devHead }),
       ...(options.root === undefined
         ? {}
         : { errorPage: errorPageHook(options.root, { perRequest: binding.dev }) }),

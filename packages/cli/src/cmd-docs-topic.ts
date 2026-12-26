@@ -46,9 +46,13 @@ async function bodyOf(entry: DocEntry, scopes: readonly string[]): Promise<strin
   return entry.text;
 }
 
-/** The entry whose topic id IS the query — exact, so a question never lands here by accident. */
+/**
+ * The entry whose topic id IS the query — exact, so a question never lands here by accident. A wiki
+ * page answers to its bare name as well, as its sections do (`WIKI_TOPIC`, `docs-section.ts`).
+ */
 export const topicNamed = (entries: readonly DocEntry[], query: string): DocEntry | undefined =>
-  entries.find((entry) => entry.topic === query);
+  entries.find((entry) => entry.topic === query) ??
+  entries.find((entry) => entry.topic === `wiki.${query}`);
 
 /** One topic, answered with its body in the terminal and in `--json` alike. */
 export async function topicResult(

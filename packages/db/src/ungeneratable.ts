@@ -8,10 +8,12 @@
 
 import { PARTITION_FUNCTION } from './generate-partition';
 import { isContractBackfill } from './not-null-contract';
-import { ROW_SECURITY_POLICY } from './row-security';
+import { PARTITION_LOCKDOWN } from './partition-function';
+import { ROW_SECURITY_POLICY, SCHEMA_LOCKDOWN } from './row-security';
 import { stripSqlNoise } from './sql-noise';
 import { statementExcerpt } from './statement-excerpt';
 import { statementsOf } from './statement-split';
+import { VIEW_GRANTS } from './view-grants';
 
 /** One statement form `generateMigration` emits, matched on its leading verb phrase. */
 export interface GeneratableForm {
@@ -61,8 +63,17 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   { name: 'create materialized view', pattern: /^create\s+materialized\s+view\b/ },
   { name: 'drop view', pattern: /^drop\s+view\b/ },
   { name: 'drop materialized view', pattern: /^drop\s+materialized\s+view\b/ },
+  // What was granted on a rebuilt view, kept and given again (`view-grants.ts`): two `do` blocks.
+  { name: 'do … (view grants)', identifier: VIEW_GRANTS, pattern: /^do$/ },
   { name: 'add column', pattern: /^alter\s+table\s[\s\S]*?\badd\s+column\b/ },
   { name: 'drop column', pattern: /^alter\s+table\s[\s\S]*?\bdrop\s+column\b/ },
+  // `column-rename.ts`: the column, and each index and constraint its name was in.
+  { name: 'rename column', pattern: /^alter\s+table\s+""\s+rename\s+column\s+""\s+to\s+""$/ },
+  { name: 'rename index', pattern: /^alter\s+index\s+""\s+rename\s+to\s+""$/ },
+  {
+    name: 'rename constraint',
+    pattern: /^alter\s+table\s+""\s+rename\s+constraint\s+""\s+to\s+""$/,
+  },
   { name: 'add constraint', pattern: /^alter\s+table\s[\s\S]*?\badd\s+constraint\b/ },
   { name: 'drop constraint', pattern: /^alter\s+table\s[\s\S]*?\bdrop\s+constraint\b/ },
   { name: 'validate constraint', pattern: /^alter\s+table\s[\s\S]*?\bvalidate\s+constraint\b/ },
@@ -121,22 +132,28 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   // maintenance function and the call that makes the first partitions. Absent until 31.3, so an app
   // declaring `partitionBy` had its own generated migration reported by its own `drift` step.
   {
-    name: 'drop function if exists … (retired partition signature)',
+    // The five-argument signature in `up`, today's in the `down` of the migration that brought it.
+    name: 'drop function if exists … (partition function)',
     identifier: PARTITION_FUNCTION,
     pattern:
-      /^drop\s+function\s+if\s+exists\s+""\s*\(\s*text\s*,\s*text\s*,\s*text\s*,\s*integer\s*,\s*bigint\s*,\s*timestamptz\s*\)$/,
+      /^drop\s+function\s+if\s+exists\s+""\s*\(\s*text\s*,\s*text\s*,\s*text\s*,\s*integer\s*,\s*bigint\s*,\s*timestamptz\s*(?:,\s*timestamptz\s*)?\)$/,
   },
   {
     name: 'create or replace function … returns jsonb',
     identifier: PARTITION_FUNCTION,
     pattern:
-      /^create\s+or\s+replace\s+function\s+""\s*\(\s*parent\s+text\s*,\s*kind\s+text\s*,[\s\S]*\)\s+returns\s+jsonb\s+language\s+plpgsql\s+as\s*$/,
+      /^create\s+or\s+replace\s+function\s+""\s*\(\s*parent\s+text\s*,\s*kind\s+text\s*,[\s\S]*\)\s+returns\s+jsonb\s+language\s+plpgsql\s+(?:set\s+\w+\s*=\s*''\s+)*as\s*$/,
   },
   {
     name: 'select … partitions',
     identifier: PARTITION_FUNCTION,
-    pattern: /^select\s+""\s*\(\s*''\s*,\s*''\s*,\s*''\s*,\s*\d+\s*,\s*null\s*\)$/,
+    pattern:
+      /^select\s+""\s*\(\s*''\s*,\s*''\s*,\s*''\s*,\s*\d+\s*,\s*null\s*(?:::bigint\s*,\s*now\(\)\s*,\s*null::timestamptz\s*)?\)$/,
   },
+  // Its lockdown (`partitionLockdownSql`): one `do` block, known by its quoted label.
+  { name: 'do … (partition function lockdown)', identifier: PARTITION_LOCKDOWN, pattern: /^do$/ },
+  // `SCHEMA_LOCKDOWN_SQL` (`row-security.ts`): one `do` block, known by its quoted label.
+  { name: 'do … (schema lockdown)', identifier: SCHEMA_LOCKDOWN, pattern: /^do$/ },
   // `database.rowSecurity` (`row-security-plan.ts`): both halves. Absent until 31.3 as well.
   {
     name: 'alter table … enable/disable/force/no force row level security',

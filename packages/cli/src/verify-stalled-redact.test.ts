@@ -1,12 +1,18 @@
 // What a stopped step's finding may repeat of its children: their last line and their argv, with
 // every credential cut — a finding is published (CI annotations, `--json`, a PR comment), and a
-// child's text is data it never vetted.
+// child's text is data it never vetted. The roads that text takes: `verify-stalled-road.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
 import type { StepExpiry } from './verify-deadline';
 import { stepTimeoutFinding } from './verify-stalled';
 import { stepStalledFinding } from './verify-stalled-idle';
-import { redactedArgv, redactedText, shownCommandLine } from './verify-stalled-redact';
+import {
+  lineAsShown,
+  redactedArgv,
+  redactedText,
+  redactedWords,
+  shownCommandLine,
+} from './verify-stalled-redact';
 
 const ENV = {
   DATABASE_URL: 'postgres://app:pw-in-env@db/app',
@@ -25,12 +31,102 @@ describe('unit · redactedText', () => {
     );
     expect(redactedText('Authorization: Bearer eyJabc.def', {})).toBe('Authorization: [redacted]');
     expect(redactedText('header Bearer eyJabc.def sent', {})).toBe('header Bearer [redacted] sent');
+    // As a printer lays JSON out, the value may stand on the next line. After a word of prose it does not.
+    expect(redactedText('{\n  "password":\n    "hunter2-x",\n  "a": 1\n}', {})).toBe(
+      '{\n  "password":\n    [redacted],\n  "a": 1\n}',
+    );
+    expect(redactedText('checking the token:\nall 12 passed', {})).toContain('all 12 passed');
+    // A known secret that is only the start of a named value does not end that value.
+    const env = { API_TOKEN: 'abcdef123' };
+    for (const text of ['password=abcdef123-tail', 'https://u:abcdef123tail@db.test/x'])
+      expect(redactedText(text, env)).not.toContain('tail');
+    expect(redactedText('said abcdef123 aloud', env)).toBe('said [redacted] aloud');
+    // And one that holds a named value itself is known whole.
+    expect(redactedText('got token=abc;rest-of-it', { MY_SECRET: 'token=abc;rest-of-it' })).toBe(
+      'got [redacted]',
+    );
+    // A scheme has no case. In lower case it is a word of prose too, and a test's name stays whole.
+    expect(redactedText('sent bearer eyJabc.def', {})).toBe('sent bearer [redacted]');
+    expect(redactedText('sent basic dXNlcjpwYXNz now', {})).toBe('sent basic [redacted] now');
+    expect(redactedText('sent bAsIc dXNlcjpwYXNz', {})).toBe('sent bAsIc [redacted]');
+    expect(redactedText('sent BeaRer eyJabc.def', {})).toBe('sent BeaRer [redacted]');
+    for (const prose of ['a bearer token expired', 'basic auth works'])
+      expect(redactedText(prose, {})).toBe(prose);
     expect(redactedText('using tok-from-env now', ENV)).toBe('using [redacted] now');
   });
 
   test('a secret-named assignment is found anywhere in a line, inside another one’s value too', () => {
     expect(redactedText('log: API_KEY=sk-live-123', {})).toBe('log: API_KEY=[redacted]');
     expect(redactedText('step=seed TOKEN=abc123 done', {})).toBe('step=seed TOKEN=[redacted] done');
+  });
+
+  test.each([
+    ['a JSON key', '{"password": "a b\\"c","n":1}', '{"password": [redacted],"n":1}'],
+    [
+      'JSON in JSON',
+      String.raw`"{\"apiKey\":\"a\\\"b\",\"n\":1}"`,
+      String.raw`"{\"apiKey\":[redacted],\"n\":1}"`,
+    ],
+    [
+      'an object as bun prints it',
+      "{ 'x-api-key': 'a', n: 1 }",
+      "{ 'x-api-key': [redacted], n: 1 }",
+    ],
+    ['source text', 'const token = "a"; next', 'const token = [redacted]; next'],
+    ['a list and an object', 'secret: { a: ["}"], b: 2 }, n', 'secret: [redacted], n'],
+    ['a map', 'Map { "token" => "a" }', 'Map { "token" => [redacted] }'],
+    [
+      'a value of three lines',
+      'password="a\nb\nc" n',
+      'password=[redacted]\n[redacted]\n[redacted] n',
+    ],
+    ['one that never closes', 'password="a\nb', 'password=[redacted]\n[redacted]'],
+    ['no value', 'the password: \nnext', 'the password: \nnext'],
+    ['a name that hides nothing', '{"path": "a", "n": [1]}', '{"path": "a", "n": [1]}'],
+  ])('%s', (_name, printed, shown) => {
+    expect(redactedText(printed, {})).toBe(shown);
+  });
+
+  test('a key is cut from its first line to its last, in as many lines, whole or cut short', () => {
+    const key = '-----BEGIN RSA PRIVATE KEY-----\nMIIa\nMIIb\n-----END RSA PRIVATE KEY-----';
+    const cut = '[redacted]\n[redacted]\n[redacted]\n[redacted]';
+    expect(redactedText(`one\n${key}\ntwo`, {})).toBe(`one\n${cut}\ntwo`);
+    expect(redactedText('one\n-----BEGIN PRIVATE KEY-----\nMIIa', {})).toBe(
+      'one\n[redacted]\n[redacted]',
+    );
+    // One line of a key this process holds, wherever it stands; a short one would match anywhere.
+    const env = { SIGNING_KEY: 'first-line-of-the-key\nshort\n' };
+    expect(redactedText('3 | first-line-of-the-key, short', env)).toBe('3 | [redacted], short');
+  });
+
+  test('no line is let through for what it looks like: a file’s name, a crash, a verdict', () => {
+    const env = { API_TOKEN: 'tok-from-env' };
+    for (const line of [
+      'src/tok-from-env.test.ts:',
+      '✗ tok-from-env.test.ts (worker crashed: SIGKILL)',
+    ]) {
+      expect(redactedText(line, env)).toBe(line.replace('tok-from-env', '[redacted]'));
+    }
+    expect(redactedText('password="a\n(pass) b [1ms]\nsrc/c.test.ts:\nd" n', {})).toBe(
+      'password=[redacted]\n[redacted]\n[redacted]\n[redacted] n',
+    );
+  });
+
+  test('a line read raw is shown as the whole text has it, and as cut where two read alike', () => {
+    const raw = '\u001b[1mone\u001b[0m\n(fail) two\npassword="\n(fail) two\n"\nlast token=a  ';
+    const shown = lineAsShown(raw, redactedText(raw, {}));
+    expect(['one', '(fail) two', 'last token=a'].map(shown)).toEqual([
+      'one',
+      '[redacted]',
+      'last token=[redacted]',
+    ]);
+  });
+
+  test('a megabyte of one word costs what any other megabyte does', () => {
+    // 100,000 characters of `a.` took 30 s: each rule read the word again from every dot in it.
+    for (const piece of ['a.', 'a:', 'token:[', 'token:"', '\\', '--token ', '//']) {
+      expect(redactedText(piece.repeat(1_000_000 / piece.length), {})).not.toBe('');
+    }
   });
 
   test('an argv is cut per argument: a value of several words is hidden whole', () => {
@@ -41,6 +137,13 @@ describe('unit · redactedText', () => {
       'tool --password=[redacted] API_KEY=[redacted]',
     );
     expect(redactedArgv(['bun', 'test', './a.test.ts'])).toBe('bun test ./a.test.ts');
+  });
+
+  test('a word with no credential in it stays the very word, to be run again as it was', () => {
+    const words = ['printf', '\u001b[31mred\u001b[0m\n', '', ' a  b '];
+    expect(redactedWords(words)).toEqual(words);
+    // One line for a reader has no colour.
+    expect(redactedArgv(words.slice(0, 2))).toBe('printf red\n');
   });
 
   test('a scheme or a secret-named header in one argument hides the credential in the next', () => {
@@ -81,7 +184,8 @@ describe('unit · redactedText', () => {
 });
 
 const expiry = (command: readonly string[]): StepExpiry => ({
-  killed: [{ pid: 7, command: command.join(' ') }],
+  // As the guard hands it over (`verify-deadline.ts`).
+  killed: [{ pid: 7, command: redactedArgv(command) }],
   inFlight: [{ command }],
 });
 
@@ -91,14 +195,12 @@ describe('unit · a stopped step’s finding repeats no credential', () => {
   test('X_VERIFY_STEP_STALLED: neither its cause nor its meta', () => {
     const finding = stepStalledFinding(
       'unit',
-      { idleMs: 1_000, quietMs: 1_200, lastLine: 'dial postgres://u:line-secret-2@db/x' },
+      { idleMs: 1_000, quietMs: 1_200 },
       expiry(argv),
       'x verify',
     );
-    const text = JSON.stringify(finding);
-    expect(text).not.toContain('line-secret-2');
-    expect(text).not.toContain('argv-secret-1');
-    expect(finding.cause).toContain('postgres://u:[redacted]@db/x');
+    expect(JSON.stringify(finding)).not.toContain('argv-secret-1');
+    expect(finding.cause).toContain('its children had printed nothing at all');
     expect((finding.meta as { killed: { command: string }[] }).killed[0]?.command).toBe(
       'bun run seed.ts --token [redacted]',
     );

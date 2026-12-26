@@ -103,6 +103,8 @@ export function groupKey(parts: {
   readonly compiler: string;
   /** Solid as one shared output (`island-vendor-link.ts`): other bytes, so another entry. */
   readonly vendor?: boolean;
+  /** `islands.minChunkSize`: folded chunks are other bytes, so another entry per size. */
+  readonly minChunkSize?: number;
   /** Solid's development build (`BuildIslandsOptions.development`): other bytes, another entry. */
   readonly development?: boolean;
   /**
@@ -127,6 +129,7 @@ export function groupKey(parts: {
       // (`island-vendor-link.ts`): an entry written under an older placeholder is another key.
       ...(parts.vendor === true ? ['vendor-solid-nonce'] : []),
       ...(parts.development === true ? ['solid-development'] : []),
+      ...((parts.minChunkSize ?? 0) === 0 ? [] : ['min-chunk-size', parts.minChunkSize]),
       ...(parts.coverageFrom === undefined ? [] : ['coverage', parts.coverageFrom]),
     ]),
   );

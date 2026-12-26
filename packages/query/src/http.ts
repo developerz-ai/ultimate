@@ -27,6 +27,7 @@ import { PAGE_FIRST_KEY, pageControlsOf } from './page-controls';
 import type { AnyQuery, QueryRateLimit } from './query';
 import { defOf, queryName, runQuery } from './read';
 import { recordAnswerFor, recordRowAnswerFor } from './record-answer';
+import { isShort } from './row-tally';
 import { oneRowOf } from './single-answer';
 
 /**
@@ -50,11 +51,12 @@ export function toQueryRoute(target: AnyQuery): Route {
   const etagged = defOf(target).etag === true;
 
   const handler = async (request: UltimateRequest): Promise<Response> => {
-    const answered = await answerRead(request);
-    return etagged ? withValidator(request, answered) : answered;
+    const { response, rows } = await answerRead(request);
+    // One a row was left out of goes as any read without a validator does: `no-store`.
+    return etagged && !isShort(rows) ? withValidator(request, response) : response;
   };
 
-  const answerRead = async (request: UltimateRequest): Promise<Response> => {
+  const answerRead = async (request: UltimateRequest): Promise<ReadAnswer> => {
     if (sunsetting !== undefined) {
       recordDeprecatedCall('query', name);
       // On the CONTEXT, before anything can fail: the pipeline's `response` stage merges
@@ -113,7 +115,8 @@ export function toQueryRoute(target: AnyQuery): Route {
       }
       // The first row — what every in-process `[0]` of the same read already takes. None is the
       // 404 a detail URL means, where a list read answers `200 []`.
-      return answerRow(oneRowOf(name, await runQuery(target, input, spending)));
+      const rows = await runQuery(target, input, spending);
+      return { rows, response: answerRow(oneRowOf(name, rows)) };
     }
     // With a page control the answer is the `Page` envelope `query.page()` answers a server
     // caller with — `{ rows, nextCursor, hasMore }`, the same names, so a cursor read off the
@@ -121,11 +124,12 @@ export function toQueryRoute(target: AnyQuery): Route {
     // answer is the bare array it has always been: every client written before the controls
     // existed keeps reading rows, and `hasMore` never rides on a row where a page marker has no
     // business being.
-    return answer(
-      page === undefined
-        ? await runQuery(target, input, spending)
-        : await target.page(input, { ...page, ...spending }),
-    );
+    if (page !== undefined) {
+      const paged = await target.page(input, { ...page, ...spending });
+      return { rows: paged.rows, response: answer(paged) };
+    }
+    const rows = await runQuery(target, input, spending);
+    return { rows, response: answer(rows) };
   };
 
   const meta: RouteMeta = {
@@ -170,6 +174,12 @@ export function toQueryRoute(target: AnyQuery): Route {
   };
 
   return { method: 'GET', path, handler, meta };
+}
+
+/** What a read answered, and the rows it was made of. */
+interface ReadAnswer {
+  readonly response: Response;
+  readonly rows: readonly object[];
 }
 
 /** Validates the declaration through the limiter's own conversion, then hands the route its flag. */

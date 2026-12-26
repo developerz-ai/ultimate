@@ -8,7 +8,7 @@
 // hashes, so it cannot be fooled by a date. A root WITH references still runs `-b` and keeps
 // that exposure: after a dependency upgrade there, start over with a clean build.
 
-// why: Bun ships no synchronous file read; a package.json is read once per gate.
+// why: Bun ships no synchronous file read; a package.json once per gate, a source for one finding.
 import { readFileSync } from 'node:fs';
 // why: Bun ships no path primitive.
 import { dirname, join, resolve } from 'node:path';
@@ -19,6 +19,7 @@ import { detectMemoryLimit } from './memory-limit';
 import type { Finding } from './output';
 import { PARENT_RESERVE_BYTES } from './test-workers';
 import { checkRootReferences } from './tsconfig-references';
+import { missingKeyIn, typeErrorsIn } from './typecheck-errors';
 import { incompleteReferenceFindings } from './typecheck-references';
 import { readVerifyFloor } from './verify-floor';
 import { runTypecheck } from './verify-heavy-steps';
@@ -92,38 +93,58 @@ export async function plannedTypecheck(
   return typecheckArgs(root, bin, limit.bytes - PARENT_RESERVE_BYTES);
 }
 
-/** `apps/web/a.ts(3,7): error TS2322: …`, each line of `tsc --pretty false` that names a place. */
-const ERRORS = /^(.+?)\((\d+),\d+\): error TS(\d+)/gm;
-
-/** Every error code tsc printed, placed or not (`error TS5083: Cannot read file …` names none). */
-const CODES = /error TS(\d+)/g;
-
 /** A TS6305 is a missing upstream declaration, never an edit at the line it names (#1408). */
 const MISSING_DECLARATION = '6305';
 
 /** Whether `output` holds an error other than the TS6305s a reference finding already answers. */
 export const hasOtherErrors = (output: string): boolean =>
-  [...output.matchAll(CODES)].some((match) => match[1] !== MISSING_DECLARATION);
+  typeErrorsIn(output).some((error) => error.code !== MISSING_DECLARATION);
+
+const RERUN = 'then: x verify --only typecheck';
 
 /**
- * The step's red finding. The errors are already printed under it, so the fix opens at the first of
- * them and re-runs the step: a raw `tsc` repeats the list outside the machine ledger and this
- * checkout's compiler lock. `explained` skips the TS6305 lines an `X_TYPECHECK_REFERENCE_INCOMPLETE`
- * already answers, so the fix never sends the author to edit a file that did nothing wrong.
+ * The step's red finding: how many errors, and the first in the compiler's own words, because the
+ * list is printed under the step and a report read elsewhere (`x verify --json`, an agent's tool)
+ * ends at the finding. The fix opens at that error and re-runs the step: a raw `tsc` repeats the
+ * list outside the machine ledger and this checkout's compiler lock. A `t()` key no catalog has is
+ * not an edit of that line, so its fix is the command that names the catalog; `sourceOf` answers the
+ * file such an error is in, which says whether the call was one. `explained` skips the TS6305 lines
+ * an `X_TYPECHECK_REFERENCE_INCOMPLETE` already answers.
  */
-export function typecheckFinding(output: string, explained = false): Omit<Finding, 'docs'> {
-  const first = [...output.matchAll(ERRORS)].find(
-    (match) => !explained || match[3] !== MISSING_DECLARATION,
+export function typecheckFinding(
+  output: string,
+  explained = false,
+  sourceOf: (file: string) => string | undefined = () => undefined,
+): Omit<Finding, 'docs'> {
+  const errors = typeErrorsIn(output).filter(
+    (error) => !explained || error.code !== MISSING_DECLARATION,
   );
+  const [first] = errors;
+  const key = first?.file === undefined ? undefined : missingKeyIn(first, sourceOf(first.file));
+  const count =
+    errors.length === 1 ? '1 type error' : `${String(errors.length)} type errors, the first`;
   return {
     code: 'X_TYPECHECK_FAILED',
-    cause: 'the project does not typecheck',
+    cause: first === undefined ? 'tsc failed and printed no error' : `${count}: ${first.text}`,
     fix:
-      first === undefined
+      first?.file === undefined
         ? 'x verify --only typecheck --json   # its output carries what tsc printed'
-        : `edit ${first[1]}:${first[2]} — and each other file(line) tsc listed under this finding, then: x verify --only typecheck`,
+        : key === undefined
+          ? `edit ${first.file}:${first.line} — and each other file(line) tsc listed under this finding, ${RERUN}`
+          : `x i18n check   # it names the catalog that has no ${key}, which ${first.file}:${first.line} asks for; after each other file(line) tsc listed, ${RERUN}`,
   };
 }
+
+/** A file as the compiler named it from `root`; none when it is gone or cannot be read. */
+const sourceIn =
+  (root: string) =>
+  (file: string): string | undefined => {
+    try {
+      return readFileSync(resolve(root, file), 'utf8');
+    } catch {
+      return undefined;
+    }
+  };
 
 /**
  * The step. `typecheckBin` (`x.verify.json`) swaps the binary and nothing else. A red run's TS6305
@@ -142,7 +163,10 @@ export async function typecheckStep(ctx: VerifyContext): Promise<StepOutcome> {
       ? []
       : await incompleteReferenceFindings(ctx.root, result.stdout, 'verify');
     const explained = incomplete.length > 0;
-    const outcome = fromExec(result, typecheckFinding(result.stdout, explained));
+    const outcome = fromExec(
+      result,
+      typecheckFinding(result.stdout, explained, sourceIn(ctx.root)),
+    );
     if (!explained) return outcome;
     const rest = hasOtherErrors(result.stdout) ? outcome.findings : [];
     return { ...outcome, findings: [...incomplete, ...rest] };

@@ -267,7 +267,7 @@ forgetting the policy, and the reason is what tells the next reader which of the
 | `declared-errors.ts` / `declared-errors-contract.ts` | `errors:` judged around `sql` and `execute`; `.contract()`'s scan of `sql`'s source |
 | `contract-test.ts` / `exercise.ts` | `.contract()`: the exercise assertion, a twin of `@ultimat3/action`'s; its three `X_CONTRACT_*` codes are borrowed |
 | `live.ts` | the `LiveQuery` descriptor `@ultimat3/realtime` subscribes to |
-| `matcher.ts` | change event → minimal patch (`add` / `update` / `remove` / `refill`) |
+| `matcher.ts` | change event → how it moves the window (`add` / `update` / `remove` / `refill`); the rows are the read's to say |
 | `pagination.ts` | `paginate()` — keyset pages over core's cursor codec |
 | `sql.ts` | `explainQuery()` — the generated SQL, verbatim |
 | `audit-gate.ts` | `audit: true` — the only file that calls an `AuditSink`; one record per call, an audited source per `execute()` |
@@ -277,13 +277,17 @@ forgetting the policy, and the reason is what tells the next reader which of the
 | `column-kinds.ts` | `kindsOf(relation)` — the declared kind of each column, which every comparison is decided by |
 | `sealed-shape.ts` | a live read may not filter or order on a `.sealed()` column — refused at subscribe |
 | `live-collation.ts` | a live read ordered by a declared text column not `collate('C')` — refused at subscribe, `X_LIVE_ORDER_COLLATION` |
-| `scope-compose.ts` | a `scoped()` policy's predicate composed into the read before the page is cut; the rule per row |
+| `scope-compose.ts` | a `scoped()` policy's predicate composed into the read before the page is cut; the rule per row, for a scoped and for a `live: true` read; `assertLiveScope` and `inLiveScope`, a live subscriber's half |
+| `policy-warnings.ts` | what a read says, once, about a policy it could not apply as written: `query.policy.row_unasked`, `.column_unselected`, `.live_scope_after_cut`, `.rule_threw` |
+| `row-tally.ts` | what a rule did about the rows of one read: which error is a row's, when the read fails with it, and that a short answer is not kept |
+| `cache-lease.ts` | `ttlMs` / `negativeTtlMs` of one tier read |
 | `page-window.ts` | the rows one page serves and where the next resumes — from the rows the source read; a bounded refill past rows a rule dropped |
 | `download.ts` | `query({ download })` — the declaration, the in-process file, the mint and the serve |
 | `download-token.ts` | the `_token`: claims sealed with core's `seal()`, opened against one query, one input, the clock |
 | `download-http.ts` | the route's two answers — mint JSON or the file: `content-disposition`, one `Range:` window, `no-store` |
 | `download-errors.ts` | `X_QUERY_DOWNLOAD_INVALID` / `_ONLY` / `_TOKEN_INVALID` / `_TOKEN_EXPIRED` |
 | `search-string.ts` | the input as a search string — what the client sends and a minted URL carries |
+| `input-null-error.ts` | its one refusal, a `null` inside a list; a leaf, so the browser client carries no titles table |
 
 ## Live queries
 
@@ -291,7 +295,7 @@ forgetting the policy, and the reason is what tells the next reader which of the
 
 | Part | Why |
 |---|---|
-| `shape` | the matcher patches from the shape, never by re-parsing SQL |
+| `shape` | the matcher decides from the shape whether a change moves the window, never by re-parsing SQL |
 | `reads` | entities + tags this read depends on — the change-feed filter |
 | `policy` | evaluated **per subscriber**, on subscribe and on every fanout |
 | cursor | `resume()`'s own state: epoch, query hash, version, seek key. The sync node reads none of it ([below](#cursor-tradeoff-the-reconnect-risk-stated-plainly)) |
@@ -367,6 +371,42 @@ every projection because `@ultimat3/entity` answers it as a server-only (non-enu
 
 `sealed-egress.test.ts` holds one assertion per projection.
 
+## A live read asks its row rule on every surface
+
+`As of 2026-12`. A `live: true` query's rule is asked about each row over HTTP, MCP, on the server and by
+`.page()`, as it is per delivered row on the socket: a row it refuses is dropped (`row-rule.test.ts`).
+
+- Only a rule that READS `row` (`EvaluateArgs.onRowRead`): one that decided without it decides the same
+  about every row, so nothing is asked again and the read keeps its declared `cache.scope`. One that
+  reads it is cached per actor, as a scoped read is.
+- A page is cut from the whole read, its `.limit()` rows, after the rule: full while admitted rows are
+  left, a cursor that names a served row and counts served rows, and never more than is left of the
+  `.limit()`. One whole read per page, whose rule is asked about the rows of the page and the next one.
+- A query that is neither live nor scoped hands its rule no row, and serves what `sql` returns. A rule
+  that reads `row` there is logged once per query: `query.policy.row_unasked`, with the edit.
+- `assertLiveScope(policy, { actor, query }, relation)` refuses a live subscriber whose scope is an
+  `or`/`via` tree, or compares a whole money, an array or bytes, which no comparison in memory answers;
+  `@ultimat3/realtime`'s gate calls it after `guardQuery`, per subscriber. A scope of other conditions
+  is asked of each row of the shared window: `inLiveScope(policy, { actor, query }, row, relation)`, the
+  check `from()` runs over a filter, with `readRelation(name)` for the declared column kinds. That window is
+  cut at its `.limit()` before anyone's scope; handed that limit as `cutAt`, it logs a row out of scope there,
+  `query.policy.live_scope_after_cut`, once per query.
+- `queryRowAdmitted(policy, { actor, input, ctx, query, row }, surface)` is the one question about a row,
+  asked here and by the live gate, about the object the read returned. A rule that throws an error about the row did not admit it: the row is
+  left out, the others are served, and the error is reported per query, rule and code or class
+  (`query.policy.rule_threw`, with the `id` of the row it is met on first), and again every ten minutes
+  while it goes on, with how many `rows` were left out. Which errors those are is a closed
+  list, `isAboutRow` in `@ultimat3/policy`; any other fails the read. So does a rule that threw on more
+  rows than it let through: `RowTally`, the optional last argument, is how a caller that reads several rows
+  hears it. An answer a row was left out of is served and stored nowhere, the request memo included, and over HTTP
+  it is `no-store` with no `ETag`.
+- `commitReader()` asks the database which commits a read begun now would hold (`seen-commits.ts`): the
+  change stream tells of one before other sessions see it, and a `sync` node reads because of it.
+- A rule that reads a column the rows do not carry decides on `undefined`: `query.policy.column_unselected`
+  names the query and the column once. Select it, or ask with `'hidden' in row`. It is found by running
+  the rule once more over a stand-in, for the first row of a read it admits, refuses and throws on; what
+  it says of the stand-in decides nothing and is no `policy.decision`.
+
 ## A scoped policy narrows the read before the page is cut
 
 A policy built with `@ultimat3/policy`'s `scoped(rule, (actor) => conditions)` hands its
@@ -376,24 +416,27 @@ precede their visible ones gets a full page. The rule stays the authority and ru
 narrowed source returns; a row it refuses is dropped (`read-scope.test.ts`).
 
 - A scoped read's cache key is the ACTOR's, whatever `cache.scope` says: the rows are the actor's.
-- An `unenforced` build (`sourceFor(…, { unenforced })`, the shared live window) composes no scope.
+- An `unenforced` build (`sourceFor(…, { unenforced })`, the shared live window) composes no scope; the
+  live gate asks each subscriber's conditions per row (`inLiveScope`).
 - A `sql` that returns anything but `from()` is `X_QUERY_SCOPE_UNCOMPOSABLE`, never served unscoped.
 - An `or`/`and`/`via` node is added with `Builder.whereNode(node)` and handed to a function
   provider on `RowWindow.nodes`, in `@ultimat3/entity`'s shape: `chain.andWhereNode(node)` puts the
-  whole scope in one statement. `from()` re-applies a node only when no `via` is under it.
+  whole scope in one statement. `from()` re-applies a node only when no `via` is under it; a provider
+  that never reads `nodes` while one is has its read refused.
 - Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`): a tree on a LIVE read (the matcher patches a flat shape),
-  and a `via` over `from()` given a list of rows (no statement to run the hop in).
+  and a `via` over `from()` given a list of rows (no statement to run the hop in) or a function that
+  never read `window.nodes`.
 - A rule STRICTER than its scope never ends a listing early: a page's cursor and `hasMore` come
   from the rows the source read, not the rows the rule left. Dropped rows are refilled from up to
   `RULE_REFILL_WINDOWS` (4) further windows; a page the bound cuts short still carries a cursor at
   the last row read. A declared `.limit()` counts source rows, as the whole read does
-  (`page-window.ts`, `scope-page.test.ts`).
+  (`page-window.ts`, `scope-page.test.ts`). A scoped read that is `live: true` is paged as above.
 
 ## Matcher support
 
 | Shape | Result |
 |---|---|
-| equality / `!=` / `in` / range filters | patched incrementally |
+| equality / `!=` / `in` / range filters | whether a change moves the window. What its rows are is the read's to say: `@ultimat3/realtime` reads the window again and sends what moved |
 | `orderBy` (any number of keys) | insert position computed, moves become remove + add |
 | `limit` | tail eviction on insert, `refill` patch on removal |
 | joins, aggregates, `group by`, subqueries | `X_MATCHER_UNSUPPORTED` with a fix line |
@@ -483,7 +526,8 @@ but a provider that honours `limit` must honour `after`, `order` and `filters` t
 
 `searchOf` (`search-string.ts`) writes it, for the typed client and a minted download URL alike;
 `searchInputOf` (`input-shape.ts`) reads it back. Keys sorted, a `Date` as its ISO instant, an array
-as a repeated key. Five keys are the framework's own, and an input member of that name is
+as a repeated key. A `null` or `undefined` inside a list has no spelling: the declaration is accepted, and sending one
+is refused (`X_QUERY_INPUT_UNENCODABLE`, a rejection). Five keys are the framework's own, and an input member of that name is
 `X_QUERY_INPUT_UNENCODABLE` at `query()`:
 
 | Key | Carries |
@@ -653,7 +697,7 @@ declares who may be served one entry:
 
 | `scope` | Key holds | Use it when |
 |---|---|---|
-| `actor` (default) | the actor's kind, id, org and GRANT SET (roles, scopes, permissions, `onBehalfOf`, order-free) — one id under two grant sets is two entries, so a role revoked inside `ttlMs` is never served the wider grant's rows (`As of 31.0.0`) | anything. Declaring nothing gets this, and this is always correct |
+| `actor` (default) | the actor's kind, id, org, GRANT SET (roles, scopes, permissions, `onBehalfOf`, order-free) and FACTS (`@ultimat3/core`'s `actorAuthority`, `As of 2026-12`) — one id under two grant sets or two sets of facts is two entries. An actor with a fact no key can name skips the tiers | anything. Declaring nothing gets this, and this is always correct |
 | `tenant` | the actor's org — the actor itself when there is none | every member of one org sees the same rows |
 | `global` | nothing | the rows are the same for everyone, signed-in or not |
 

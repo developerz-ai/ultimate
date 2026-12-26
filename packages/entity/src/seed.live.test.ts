@@ -57,7 +57,25 @@ const plans = entity('seed_live_plans', {
   primaryKey: ['code', 'currency'],
 });
 
-const DROP = 'drop table if exists "seed_live_posts", "seed_live_plans", "seed_live_orgs" cascade';
+/** A nullable natural key: `region: null` is the row for every region, and no index matches a NULL. */
+const regions = entity('seed_live_regions', {
+  columns: {
+    id: uuid().primaryKey(),
+    region: text({ max: 10 }).nullable(),
+    code: text({ max: 10 }),
+    price: integer(),
+  },
+  indexes: [{ on: ['region', 'code'], unique: true }],
+});
+
+/** A second table with such a key. */
+const limits = entity('seed_live_limits', {
+  columns: { id: uuid().primaryKey(), region: text({ max: 10 }).nullable(), seats: integer() },
+  indexes: [{ on: ['region'], unique: true }],
+});
+
+const DROP =
+  'drop table if exists "seed_live_posts", "seed_live_plans", "seed_live_orgs", "seed_live_regions", "seed_live_limits" cascade';
 
 const fixture = (minor: number) =>
   defineSeed('seed_live', async ({ insert, upsert, id }) => {
@@ -86,7 +104,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
     setDbClient(client);
     await client.execute(raw(DROP));
     const migration = generateMigration({
-      entities: [orgs.$describe(), plans.$describe(), posts.$describe()],
+      entities: [orgs, plans, posts, regions, limits].map((each) => each.$describe()),
       name: 'live seed replay',
       now: new Date('2026-08-18T00:00:00.000Z'),
     });
@@ -95,7 +113,11 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
 
   // Every claim here counts rows, and the dry-run ones need an EMPTY database.
   beforeEach(() =>
-    client.execute(raw('truncate "seed_live_posts", "seed_live_plans", "seed_live_orgs" cascade')),
+    client.execute(
+      raw(
+        'truncate "seed_live_posts", "seed_live_plans", "seed_live_orgs", "seed_live_regions", "seed_live_limits" cascade',
+      ),
+    ),
   );
 
   afterAll(async () => {
@@ -171,6 +193,82 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
     expect(Number(rows[0]?.monthly_minor)).toBe(3000);
     expect(rows[0]?.created_at.toISOString()).toBe('2024-05-05T00:00:00.000Z');
   });
+
+  /** One run of a seed whose natural key holds a NULL. */
+  const everywhere = async (price: number) => {
+    const seed = defineSeed('seed_live_null_key', async ({ upsert }) => {
+      await upsert(regions, { by: ['region', 'code'] }, { region: null, code: 'pro', price });
+    });
+    return (await seed.run({ driver: postgresDriver() })).metrics;
+  };
+
+  test('a changed row whose natural key holds a NULL is updated, never inserted again', async () => {
+    expect(await everywhere(100)).toEqual({ inserted: 1, updated: 0, skipped: 0 });
+    expect(await everywhere(200)).toEqual({ inserted: 0, updated: 1, skipped: 0 });
+    expect(await everywhere(200)).toEqual({ inserted: 0, updated: 0, skipped: 1 });
+    expect(await countOf('seed_live_regions')).toBe(1);
+  });
+
+  test('two first runs at once leave one row for a key that holds a NULL', async () => {
+    const written = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    // `x db seed` runs each seed in a transaction: the row is there, and no other session sees it.
+    const first = withTransaction(async () => {
+      const metrics = await everywhere(100);
+      written.resolve();
+      await release.promise;
+      return metrics;
+    });
+    await Promise.race([written.promise, first]);
+    let settled = false;
+    const second = everywhere(200).finally(() => {
+      settled = true;
+    });
+    const parked = async (): Promise<boolean> =>
+      (
+        await client.query(
+          raw(
+            `select from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database())`,
+          ),
+        )
+      ).length > 0;
+    // real-clock: Postgres queues the lock, in another process
+    while (!settled && !(await parked())) await Bun.sleep(10);
+    release.resolve();
+    expect(await first).toEqual({ inserted: 1, updated: 0, skipped: 0 });
+    expect(await second).toEqual({ inserted: 0, updated: 1, skipped: 0 });
+    expect(await client.query(raw('select price from "seed_live_regions"'))).toEqual([
+      { price: 200 },
+    ]);
+  });
+
+  test('two seeds that fill two tables the other way round both finish', async () => {
+    const met = Promise.withResolvers<void>();
+    let first = 0;
+    /** In a transaction each, as `x db seed` runs them; the second write waits for both firsts. */
+    const run = (order: 'regions' | 'limits', region: string) =>
+      withTransaction(async () => {
+        const seed = defineSeed(`seed_live_${order}_first`, async ({ upsert }) => {
+          const writes = [
+            () =>
+              upsert(regions, { by: ['region', 'code'] }, { region: null, code: region, price: 1 }),
+            () => upsert(limits, { by: ['region'] }, { region: null, seats: 1 }),
+          ];
+          const [one, other] = order === 'regions' ? writes : writes.reverse();
+          await one?.();
+          first += 1;
+          if (first === 2) met.resolve();
+          // real-clock: one that waits for the other's commit never gets here
+          await Promise.race([met.promise, Bun.sleep(300)]);
+          await other?.();
+        });
+        return (await seed.run({ driver: postgresDriver() })).metrics;
+      });
+    const runs = await Promise.all([run('regions', 'a'), run('limits', 'b')]);
+    expect(runs.map((metrics) => metrics.inserted + metrics.skipped)).toEqual([2, 2]);
+    expect([await countOf('seed_live_regions'), await countOf('seed_live_limits')]).toEqual([2, 1]);
+  });
+
   test('a key another tenant holds is skipped by the dry run, as the real run skips it', async () => {
     // `post:one` belongs to acme. The conflict target is the primary key, and a key is global —
     // so a seed naming that id under another org writes nothing, dry or not.

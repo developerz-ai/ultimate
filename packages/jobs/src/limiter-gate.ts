@@ -19,7 +19,7 @@ import { onHeldAdmission, whileHolding } from './limiter-held';
 import type { Limiter } from './limits';
 import { concurrencyLimiter } from './limits';
 import { type IntervalScheduler, type RenewalTimer, startRenewalTimer } from './renewal-timer';
-import { awaitBody, onGivenUp, refuseIfOver } from './step-scope';
+import { awaitBody, holdingForSteps, onGivenUp, refuseIfOver } from './step-scope';
 import type { StepStore } from './steps-store';
 
 export interface LimiterGateOptions {
@@ -266,10 +266,9 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
     // on every worker until this process ends. Until a deadline, a cancelled call keeps its slot.
     const unhear = onGivenUp(() => void release());
     try {
-      return await whileHolding(limiter, body);
+      return await holdingForSteps(() => whileHolding(limiter, body), release);
     } finally {
       unhear();
-      await release();
     }
   };
 

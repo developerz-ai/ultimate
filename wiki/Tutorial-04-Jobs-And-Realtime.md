@@ -162,9 +162,10 @@ A dead job is never filtered out of view.
 | `list` | queue depth, matching rows, and the dead-letter list |
 | `show <id>` | state, attempt, every step's result, remaining retry delays |
 | `retry <id> --from-step <name>` | drops that step so it re-executes; everything before it replays from storage |
-| `drain --to <driver>` | **planned** — no target ships. Would move `ready`/`delayed`/`suspended` jobs to another **durable** driver; enqueues on the target **before** acking the source. `--to memory` is refused by name (`X_CLI_BAD_FLAG`), `As of 2026-09`: it acked durable rows into a `Map` that died with the command |
+| `cancel <id>`, `delete <id>`, `promote <id>` | stops a job, removes it, makes a delayed one ready now |
+| `pause <queue>`, `resume <queue>` | whether workers take from that queue |
 
-There is no Redis or NATS **job** driver, `As of 2026-10` — 25.0.0 deleted both all-throw stubs. So `drain` has no target: it exits `X_NOT_IMPLEMENTED` before the queue boots, having moved nothing. Postgres is the shipped driver, and it is the one `x dev` boots.
+The queue is in Postgres, the default and what `x dev` boots. `redisJobDriver()` is the other durable one, and it holds nothing for these commands to read ([Known gaps](Known-Gaps)). No command moves jobs from one to the other.
 
 ## A live query
 
@@ -216,7 +217,7 @@ export const todoList = query({
 
 | Requirement | Why |
 |---|---|
-| `orderBy` on a **total** order | the matcher decides *enters / leaves / moves within* the result from the changed row alone |
+| `orderBy` on a **total** order | the matcher decides *enters / leaves / moves within* the result from the changed row alone; what the rows hold is then read |
 | `limit` | an unbounded result has no bounded change buffer and no bounded reconnect snapshot |
 | no `now()` / `random()` | the same `(input, row)` must always yield the same membership answer |
 | no cross-tenant predicate | tenancy comes from `ctx`, not from `input` — otherwise `X_FORBIDDEN` at subscribe |

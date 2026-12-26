@@ -6,6 +6,7 @@
 
 import { SURFACES } from '@ultimat3/core';
 import type { Surface } from '@ultimat3/render';
+import { misplacedRouteFindings } from './app-boundaries-route-files';
 import { loadApp } from './app-load';
 import { requireAppRoot } from './app-root';
 import { routesSpec } from './cmd-routes-spec';
@@ -57,6 +58,9 @@ export const routesCommand: CliCommand = {
     const routes = (await appRouteRows(root)).filter(
       (route) => surface === undefined || route.surface === surface,
     );
+    // Whatever `--surface` asked for: a page no scan reads is on none. Beside the verdict, as `x dev`
+    // and the gate say it: a warning on `main`, in one wording.
+    const misplaced = await misplacedRouteFindings(root);
     return {
       ok: findings.length === 0,
       command: 'routes',
@@ -65,7 +69,7 @@ export const routesCommand: CliCommand = {
           ? msg('cli.routes.empty')
           : msg('cli.routes.count', { count: routes.length }),
       lines: routes.length === 0 ? [] : renderRouteRows(routes).map((line) => `  ${line}`),
-      findings,
+      findings: [...findings, ...misplaced],
       data: { routes: routes.map((route) => route.json) },
     };
   },

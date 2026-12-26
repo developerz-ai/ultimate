@@ -8,14 +8,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive; Bun.write takes one already joined.
 import { join } from 'node:path';
-import {
-  collectGuards,
-  GUARDS_PAGE,
-  guardsDocFindings,
-  headerSentence,
-  renderGuardsPage,
-} from './guards-doc';
+import { collectGuards, GUARDS_PAGE, guardsDocFindings, renderGuardsPage } from './guards-doc';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
+import { headerSentence } from './lib/script-usage';
 
 // The last case reads the real tree, so the file runs on the repo-scan backstop.
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);

@@ -90,7 +90,7 @@ describe('DataTable selection with scripting off', () => {
         node.props['name'],
         node.props['value'],
         node.props['form'],
-        node.props['checked'],
+        node.props['defaultChecked'],
         node.props['aria-label'],
       ]),
     ).toEqual([
@@ -202,7 +202,7 @@ describe('DataTable selection with a callback', () => {
     const again = live(all);
     fire(boxFor(again, 'r1'), 'onKeyDown', { ...key('a'), ctrlKey: true });
     expect(seen).toEqual([]);
-    expect(boxes(again).every((node) => node.props['checked'] === true)).toBe(true);
+    expect(boxes(again).every((node) => node.props['defaultChecked'] === true)).toBe(true);
   });
 
   test('Down and Up move focus between the boxes', () => {
@@ -288,13 +288,13 @@ describe('DataTable selection with a callback', () => {
 
     const chosen = live({ kind: 'matching', filter: 'q=open' }, { matching: MATCHING });
     expect(statusText(chosen)).toBe(text(UI_KEYS.selectionCount, 240));
-    expect(boxes(chosen).every((node) => node.props['checked'] === true)).toBe(true);
+    expect(boxes(chosen).every((node) => node.props['defaultChecked'] === true)).toBe(true);
   });
 
   test('"all matching" from another filter shows as nothing selected', () => {
     const nodes = live({ kind: 'matching', filter: 'q=closed' }, { matching: MATCHING });
     expect(statusText(nodes)).toBe(text(UI_KEYS.selectionCount, 0));
-    expect(boxes(nodes).some((node) => node.props['checked'] === true)).toBe(false);
+    expect(boxes(nodes).some((node) => node.props['defaultChecked'] === true)).toBe(false);
   });
 });
 

@@ -3,11 +3,8 @@
 Ultimate has **one blessed path per job**. A contribution that adds a second way to do something
 that already works will be declined — that ambiguity is the tax agents pay.
 
-Something small to start with, when one is open: issues labelled
-[`good first issue`](https://github.com/developerz-ai/ultimate/labels/good%20first%20issue), each
-naming its file and the failing test to write. A fix lands on `main`: no older major takes one
-([Stability](wiki/Stability.md)). Who reviews and merges, and what the maintainer bot
-may decide: [GOVERNANCE.md](GOVERNANCE.md). Conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+A fix lands on `main`: no older major takes one ([Stability](wiki/Stability.md)). Who reviews and
+merges, and what the maintainer bot may decide: [GOVERNANCE.md](GOVERNANCE.md). Conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## 🚀 Setup
 
@@ -18,17 +15,17 @@ bun run verify   # the gate: 21 steps, one command. Green = shippable
 
 Requirements: **Bun >= 1.5.0** (`engines.bun` in `package.json`). Nothing else. No Node, no Docker,
 no database — `x dev` runs embedded Postgres (PGlite), in-process events, and S3 to a local
-directory.
+directory. Without Chrome or Chromium the browser tests of the `e2e` step skip here; CI runs them.
 
 | Command | Does |
 |---|---|
 | `bun run setup` | fresh clone to running |
-| `bun run x -- <args>` | run the `x` CLI from source: `bun run x -- verify --json` |
+| `bun run x -- <args>` | run the `x` CLI from source: `bun run x -- errors explain X_DB_DRIFT --json`. The gate at this root is `bun run verify`: `x verify` here answers `X_NOT_IN_APP` |
 | `bun run verify` | the CI gate, locally |
 | `bun run test` | every package's tests, opt-in suites included; `examples/` is gated by its own `x verify` |
 | `bunx tsc --noEmit -p packages/<pkg>/tsconfig.json` | one package's types, when `tsc -b` stops in another project; the package's `tsconfig.json` excludes its tests, so `bun run scripts/test-typecheck-gate.ts` checks those |
-| `bun run scripts/help.ts` | the scripts used most. Every guard, with what it refuses: [`docs/architecture/guards.md`](docs/architecture/guards.md) |
-| `docker compose -f docker/docker-compose.test.yml up -d --wait` | the test services: two Postgres servers (pgvector, and one with `wal_level=logical`), Redis, NATS, an S3 gateway — all in RAM, no fsync, no logs. `down` leaves nothing |
+| `bun run help <word>` | which script is for what, by a word or an `X_` code; bare, the ones used most. Every guard, with what it refuses: [`docs/architecture/guards.md`](docs/architecture/guards.md) |
+| `docker compose -f docker/docker-compose.test.yml up -d --wait` | the test services: Postgres (pgvector, its standby, and one with `wal_level=logical` over TLS), pgbouncer, Redis, NATS, an S3 gateway and a mail catcher — all in RAM, no fsync, no logs. `down` leaves nothing |
 | `set -a; . docker/test-services.env; set +a` | points the suites at them (`TEST_*_URL`). Without it every live suite skips; with it `bun run verify` runs what CI runs |
 
 ## 🧰 Less often
@@ -44,8 +41,9 @@ directory.
 
 ## ✅ The gate
 
-**`bun run scripts/verify.ts` — green means shippable.** CI runs exactly this. There is no second
-checklist and no CI-only step.
+**`bun run verify`: green means shippable.** CI runs the same 21 steps in parts and folds them into
+the required `verify` check. The other required check is the developerz.ai review. Jobs beside the
+gate (scaffolds, containers, Windows, macOS, coverage): [`ci.yml`](.github/workflows/ci.yml).
 
 It **is** `x verify`, run at the repo root: one step list, defined once in
 `VERIFY_STEP_NAMES` in `packages/cli/src/verify-step.ts`, so a contributor and a user see the same steps. A step that has

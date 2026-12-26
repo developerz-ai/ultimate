@@ -42,10 +42,12 @@ export const config = defineRoute({
   /** Never kept: a stale roster is a person shown a seat they lost. */
   offline: 'network-only',
   hydrate: 'idle',
-  // measured: 43,377 B (2026-12-24; x build --target static) — why: the client router every `app/`
-  // document carries (39,085 B, `navigation` in `app.config.ts`), the layout's update banner island
-  // and the inline scripts that start it (3,090 B), page vitals (1,202 B). The forms need none of it.
-  budget: { js: '42.5kb' },
+  // measured: 43,525 B (2026-12-25; x build --target static; main built the same way: 43,502) — why:
+  // the client router every `app/` document carries (39,174 B, `navigation` in `app.config.ts`), 23 B
+  // of it new: a file picker dismissed inside a page that opens as a dialog no longer closes the page.
+  // The layout's update banner island and the inline scripts that start it (3,149 B), page vitals
+  // (1,202 B). The forms need none of it. Raised 42.5kb → 43kb.
+  budget: { js: '43kb' },
   load,
   meta: ({ t }) => ({ title: t('orgs.invites.metaTitle'), robots: { index: false } }),
 });

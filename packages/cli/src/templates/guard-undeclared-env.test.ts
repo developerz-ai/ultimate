@@ -51,6 +51,8 @@ describe('unit · shipped guard · undeclared-env', () => {
     expect(first?.fix).toContain("STRIPE_KEY: { type: 'string'");
     expect(first?.fix).toContain('app.config.ts');
     expect(first?.fix).toContain('env.STRIPE_KEY');
+    // The import the read needs, from the file it is in: `env` alone was an undefined name.
+    expect(first?.fix).toContain("import { env } from '../../../../app.config'");
     // Opened by the line to paste into envSchema (X_FIX_PROSE: a fix opens with code).
     expect(first?.fix?.startsWith("STRIPE_KEY: { type: 'string'")).toBe(true);
     // A build-time constant (`bun build --define process.env.X=…`, an adopter's agent version) is
@@ -147,6 +149,8 @@ describe('unit · shipped guard · undeclared-env', () => {
     ]);
     expect(findings[0]?.cause).toContain('PING_TOKEN');
     expect(findings[0]?.fix).toContain("PING_TOKEN: { type: 'string'");
+    // The one entry to write, by its name: `envSchema.PING_TOKEN` alone is no record.
+    expect(findings[0]?.fix).toContain('write PING_TOKEN: envSchema.PING_TOKEN in the record');
     expect(findings[1]?.cause).toContain('HIDDEN_KEY');
     expect(findings[1]?.cause).not.toContain('PLAN');
   });

@@ -4,6 +4,7 @@
 // only beside a green `tested`. Split from `ci-workflow-shape.test.ts` at its ceiling.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { TESTED_TREE_ARTIFACT } from '../packages/cli/src/ci-tested';
 import { expr, type Job, jobOf, readWorkflow, text } from './lib/ci-workflow-read';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
@@ -20,10 +21,10 @@ const record = (value: unknown): Readonly<Record<string, unknown>> =>
  * Every job a green PR run of the same tree already answered. `compose-deploy` and `macos` are in
  * it: both run on a pull request too, on the same bytes, and neither asks anything of `main`.
  * `PATH_SKIPPED` are reused the same way, and skipped too when `changes` proved the diff prose.
+ * `packages` is not: its shards start, and each asks that for itself (`ci-workflow-changes.test.ts`).
  */
-const REUSED = ['gate', 'reference-app-verify'] as const;
+const REUSED = ['gate', 'reference-app-verify', 'packages'] as const;
 const PATH_SKIPPED = [
-  'packages',
   'fault-drills',
   'scaffold-smoke',
   'container',
@@ -80,7 +81,9 @@ describe('unit · ci.yml · a push a green PR run already tested', () => {
   });
 
   // A red shard must still reach the merge: a part it never wrote is named there, never skipped.
-  // Skipped exactly when its shards are: by `tested`, or by `changes` proving the diff prose.
+  // Skipped when its shards are, by `tested`, or when they measured nothing because the diff is prose.
+  // `changes` and the shards ask one action over one diff; had they answered apart, the shards that
+  // measured nothing left no receipt, and the fold names every unit of theirs.
   test('packages-merge folds when a shard is red, and is skipped only when its shards are', () => {
     expect([...needsOf(job('packages-merge'))].sort()).toEqual(['changes', 'packages', 'tested']);
     expect(job('packages-merge').if).toBe(expr(`!cancelled() && ${REUSE_IF} && ${PATH_IF}`));
@@ -121,6 +124,35 @@ describe('unit · ci.yml · a push a green PR run already tested', () => {
     expect(text(ask?.run)).toContain('bun run x -- ci tested --repo "$GITHUB_REPOSITORY" --json');
     expect(text(ask?.run)).toContain('.data.tested');
     expect(ask?.env?.['GH_TOKEN']).toBe(expr('github.token'));
+  });
+
+  // The merge a pull request's run tested is named nowhere once it is merged, so the run says it
+  // itself: 7 of 50 pushes to main ran everything over a tree a green run had just tested
+  // (2026-12-25). After the verdict and under its success alone: a red one records nothing.
+  test('verify records the tree it tested, after a green verdict and never on a push', () => {
+    const steps = job('verify').steps ?? [];
+    const verdict = steps.findIndex((step) => text(step.run).includes('scripts/verify.ts merge'));
+    const names = steps.findIndex((step) => step.id === 'tree');
+    const upload = steps.findIndex((step) =>
+      text(step.with?.['name']).startsWith(TESTED_TREE_ARTIFACT),
+    );
+    expect(verdict).toBeGreaterThanOrEqual(0);
+    expect(names).toBeGreaterThan(verdict);
+    expect(upload).toBe(names + 1);
+    // The commit every job of the run checked out, a re-run's too: never a ref that may have moved.
+    expect(text(steps[names]?.run)).toContain("git rev-parse 'HEAD^{tree}'");
+    for (const at of [names, upload]) {
+      // No status function in it, so `success()` is implied: a red merge above skips both.
+      expect(steps[at]?.if).toBe("github.event_name != 'push'");
+    }
+    const { name, overwrite, ...rest } = steps[upload]?.with ?? {};
+    expect(name).toBe(`${TESTED_TREE_ARTIFACT}${expr('steps.tree.outputs.tree')}`);
+    // A re-run of `verify` tests the same commit, and two artifacts of one name are refused.
+    expect(overwrite).toBe(true);
+    expect(rest['if-no-files-found']).toBe('error');
+    // A run can be re-run for 30 days, and a re-run of one failed job makes it a fresh green one
+    // without another `verify`. With its record gone it would be read by its head's tree.
+    expect(rest['retention-days']).toBeGreaterThan(30);
   });
 
   // Only a push asks, and never a release commit: release.yml reads ci.yml's whole run, so the

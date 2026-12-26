@@ -1,6 +1,6 @@
 name: 📚 Docs
 description: Something is wrong, missing, or misleading in the docs, an error message, or a README.
-labels: [docs]
+labels: [documentation]
 body:
   - type: input
     id: where

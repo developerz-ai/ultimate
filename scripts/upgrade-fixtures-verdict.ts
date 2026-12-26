@@ -15,6 +15,22 @@ export interface HandStep {
   readonly required: boolean;
 }
 
+/** What the hop tells and asks nobody to do: `x upgrade`'s `data.advice[]`. */
+export interface Advice {
+  readonly path: string;
+  readonly code: string;
+  readonly why: string;
+}
+
+/**
+ * Advice the bar of zero hand edits lets stand, by file AND code. A closed list, because the CLI
+ * under test is the one that calls a thing advice: any other entry is a hand step. Each has its
+ * reason in a `none` row of `template-codemods-rows.ts` for the same file, which the test holds.
+ */
+export const ADVICE_NOT_OWED: readonly Pick<Advice, 'path' | 'code'>[] = [
+  { path: '.github/workflows/ci.yml', code: 'X_MANIFEST_BREAKING' },
+];
+
 export interface CodemodOutcome {
   readonly id: string;
   readonly changed: readonly string[];
@@ -31,6 +47,8 @@ export interface HopReading {
   /** Null when this CLI's `x upgrade` reports no codemods (the engine predates the run). */
   readonly codemods: readonly CodemodOutcome[] | null;
   readonly handSteps: readonly HandStep[];
+  /** Told by the hop, listed here, owed by nobody. */
+  readonly advice: readonly Advice[];
   /** A refusal before any gate: the CLI's own top-level findings. */
   readonly refusals: readonly Finding[];
 }
@@ -86,6 +104,15 @@ export const readCodemods = (value: unknown): readonly CodemodOutcome[] | null =
   }));
 };
 
+const adviceOf = (data: Rec): readonly Advice[] =>
+  records(data['advice']).map((one) => ({
+    path: text(one['at']) ?? '(x doctor)',
+    code: text(one['code']) ?? '?',
+    why: text(one['cause']) ?? '',
+  }));
+const notOwed = ({ path, code }: Advice): boolean =>
+  ADVICE_NOT_OWED.some((one) => one.path === path && one.code === code);
+
 /** Every place the hop's report says a human still has to act, with the file to open. */
 export const handStepsOf = (data: Rec, codemods: readonly CodemodOutcome[] | null): HandStep[] => {
   const steps: HandStep[] = [];
@@ -137,6 +164,14 @@ export const handStepsOf = (data: Rec, codemods: readonly CodemodOutcome[] | nul
       required: false,
     });
   }
+  for (const one of adviceOf(data).filter((advice) => !notOwed(advice))) {
+    steps.push({
+      path: one.path,
+      source: 'doctor',
+      why: `${one.code}: ${one.why}`,
+      required: false,
+    });
+  }
   for (const codemod of codemods ?? []) {
     for (const skip of codemod.skipped) {
       steps.push({
@@ -164,6 +199,7 @@ export const readHop = (document: unknown): HopReading | undefined => {
       failedSteps: [],
       codemods: null,
       handSteps: [],
+      advice: [],
       refusals,
     };
   }
@@ -177,6 +213,7 @@ export const readHop = (document: unknown): HopReading | undefined => {
     failedSteps: texts(verify?.['failed']),
     codemods,
     handSteps: handStepsOf(data, codemods),
+    advice: adviceOf(data).filter(notOwed),
     refusals,
   };
 };

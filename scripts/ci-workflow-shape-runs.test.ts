@@ -31,7 +31,7 @@ const runsOf = (job: string): string =>
 describe('unit · ci.yml · which run supersedes which', () => {
   test('a push to main is keyed by SHA and never cancelled; a pull request supersedes itself', () => {
     expect(ci.concurrency?.group).toBe(
-      `ci-${expr('github.workflow')}-${expr("github.event_name == 'pull_request' && github.ref || github.sha")}`,
+      `ci-${expr('github.workflow')}-${expr("github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.sha")}`,
     );
   });
 
@@ -82,6 +82,12 @@ describe('unit · ci.yml · the verdict`s summary page', () => {
       /scripts\/verify-summary\.ts "\$RUNNER_TEMP\/verdict\.json" \\\n\s+"[^"]*\{shown\}[^"]*\{total\}[^"]*"/,
     );
     expect(run).toMatch(/>> "\$GITHUB_STEP_SUMMARY" \|\| echo /);
-    expect(run.trimEnd().split('\n').at(-1)?.trim()).toBe('exit "$status"');
+    // The merge's own step, whatever follows it: what a red one leaves unsaid is a green job.
+    const merge = (ci.jobs?.['verify']?.steps ?? [])
+      .map((step) => step.run ?? '')
+      .filter((one) => one.includes('scripts/verify.ts merge'));
+    expect(merge.map((one) => one.trimEnd().split('\n').at(-1)?.trim())).toEqual([
+      'exit "$status"',
+    ]);
   });
 });

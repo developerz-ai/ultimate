@@ -15,6 +15,7 @@ import { assertBounds, optionalDateProp, type Weekday } from './calendar-view';
 import styles from './DateRangePicker.module.scss';
 import { enhancesWithCalendar, inputDate, opensPicker, writeInputDate } from './date-picker-view';
 import { type DateRange, orderedRange, pickRange } from './date-range-view';
+import { followed, onFormReset } from './field-state';
 import { Icon } from './Icon';
 import inputStyles from './Input.module.scss';
 import { Popover } from './Popover';
@@ -24,7 +25,10 @@ export interface DateRangePickerProps {
   legend: string;
   fromName: string;
   toName: string;
-  /** `YYYY-MM-DD` each; anything else is `X_UI_INVALID_VALUE`. */
+  /**
+   * `YYYY-MM-DD` each; anything else is `X_UI_INVALID_VALUE`. A change of one is written, and the
+   * calendar follows it; what is typed or picked stays until then.
+   */
   from?: string | undefined;
   to?: string | undefined;
   min?: string | undefined;
@@ -57,10 +61,37 @@ export function DateRangePicker(props: DateRangePickerProps): JSX.Element {
   });
   const [enhanced, setEnhanced] = rt.createSignal(false, { ownedWrite: true });
   const [open, setOpen] = rt.createSignal(false);
-  const [picked, setRange] = rt.createSignal<DateRange | undefined>(undefined);
+  const [picked, setRange] = rt.createSignal<DateRange | undefined>(undefined, {
+    ownedWrite: true,
+  });
   const range = (): DateRange => picked() ?? given();
   let fromInput: HTMLInputElement | undefined;
   let toInput: HTMLInputElement | undefined;
+  /** From the inputs, not the props: the other end may hold what the reader typed. */
+  const fromInputs = (): void => {
+    setRange(
+      orderedRange({
+        from: inputDate(fromInput?.value ?? ''),
+        to: inputDate(toInput?.value ?? ''),
+      }),
+    );
+  };
+  const follow = (end: 'from' | 'to'): (() => string) =>
+    followed(
+      () => props[end] ?? '',
+      (next) => {
+        const input = end === 'from' ? fromInput : toInput;
+        if (input === undefined) return;
+        if (input.value !== next) input.value = next;
+        fromInputs();
+      },
+    );
+  const first = { from: follow('from'), to: follow('to') };
+  onFormReset(
+    rt,
+    () => fromInput,
+    () => fromInputs,
+  );
 
   rt.createEffect(
     () => undefined,
@@ -116,7 +147,7 @@ export function DateRangePicker(props: DateRangePickerProps): JSX.Element {
           type="date"
           id={`${id}-${end}`}
           name={end === 'from' ? props.fromName : props.toName}
-          value={(end === 'from' ? props.from : props.to) ?? ''}
+          defaultValue={first[end]()}
           min={props.min}
           max={props.max}
           onKeyDown={onKeyDown}

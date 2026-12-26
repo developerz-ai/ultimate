@@ -304,6 +304,10 @@ describe('groupKey', () => {
     // Solid's development build is other bytes; the production build keeps its key.
     expect(groupKey({ ...base, development: true })).not.toBe(same);
     expect(groupKey({ ...base, development: false })).toBe(same);
+    // A chunk folded under one size is other bytes than under another; off, the key it always had.
+    expect(groupKey({ ...base, minChunkSize: 0 })).toBe(same);
+    const folded = [3000, 16_384].map((minChunkSize) => groupKey({ ...base, minChunkSize }));
+    expect(new Set([same, ...folded]).size).toBe(3);
   });
 
   test('islandCompiler names the installed compiler and Babel, by version', async () => {

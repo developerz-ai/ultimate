@@ -3,19 +3,33 @@
 // between its renames leaves a sidecar describing bytes that never landed; this is where that is
 // read as "type unknown" instead of served as the truth.
 
-import { renderFixShellArg, stringField } from '@ultimat3/core';
+import { stringField } from '@ultimat3/core';
 import type { StorageListEntry } from './driver';
-import { isGone } from './driver-local-remove';
+import { objectAt, refusedRead } from './driver-local-object';
+import { isNowhere } from './driver-local-remove';
 import { parseSidecar, type Sidecar } from './driver-local-sidecar';
 import { pendingPathOf, sidecarPathOf } from './driver-local-write';
-import { isStorageError, objectNotFound, readFailed } from './errors';
+
+/**
+ * A file the disk keeps ABOUT the object at `key`, or `undefined` where there is none. A refusal is
+ * thrown: read as "none", a lock out of reach was no lock, and `delete()` took the bytes it held.
+ */
+const recordAt = (root: string, key: string, relative: string): Promise<string | undefined> =>
+  Bun.file(`${root}/${relative}`)
+    .text()
+    .catch((error: unknown) =>
+      // A directory in its place is another key's: `a.json/b` keeps its own record under `a`'s path.
+      isNowhere(error) || stringField(error, 'code') === 'EISDIR'
+        ? undefined
+        : refusedRead(root, key, 'local', relative)(error),
+    );
 
 /** The sidecar as recorded — trusted or not. The lock check reads it whole: a doubt never unlocks. */
 export async function readSidecar(root: string, key: string): Promise<Sidecar | undefined> {
-  const file = Bun.file(`${root}/${sidecarPathOf(key)}`);
-  if (!(await file.exists())) return undefined;
+  const text = await recordAt(root, key, sidecarPathOf(key));
+  if (text === undefined) return undefined;
   try {
-    const raw: unknown = await file.json();
+    const raw: unknown = JSON.parse(text);
     return parseSidecar(raw);
   } catch {
     return undefined;
@@ -23,30 +37,8 @@ export async function readSidecar(root: string, key: string): Promise<Sidecar | 
 }
 
 /** The etag a write in flight — or one that died — announced before it moved anything. */
-async function pendingEtag(root: string, key: string): Promise<string | undefined> {
-  const file = Bun.file(`${root}/${pendingPathOf(key)}`);
-  if (!(await file.exists())) return undefined;
-  return (await file.text().catch(() => '')).trim();
-}
-
-/**
- * A read the OS refused, coded: `EACCES`, `EIO`, a directory where the bytes should be. A file
- * that is simply gone — deleted between the `exists()` and the read — is "not found", as it
- * would have been one call earlier.
- */
-export const refusedRead =
-  (root: string, key: string, disk: string) =>
-  (error: unknown): never => {
-    if (isStorageError(error)) throw error;
-    throw stringField(error, 'code') === 'ENOENT'
-      ? objectNotFound(disk, key)
-      : readFailed(
-          'local',
-          key,
-          error,
-          `ls -l ${renderFixShellArg(`${root}/${key}`, '<the object file>')}`,
-        );
-  };
+const pendingEtag = async (root: string, key: string): Promise<string | undefined> =>
+  (await recordAt(root, key, pendingPathOf(key)))?.trim();
 
 /**
  * The whole object, buffered — `get()`'s one read. `disk` is the name `defineStorage` registered,
@@ -98,23 +90,14 @@ export async function etagOfFile(root: string, key: string, disk = 'local'): Pro
  *   and reports the bytes' own etag.
  *
  * No path here answers a type or an etag the bytes were not checked against while in doubt.
- *
- * Asked with `stat()` and never `exists()`, which answers `false` for a refusal too: a listing left
- * out every object of a directory this process may not enter.
  */
 export async function headObject(
   root: string,
   key: string,
   trueEtag?: () => string | Promise<string>,
 ): Promise<StorageListEntry | undefined> {
-  const stats = await Bun.file(`${root}/${key}`)
-    .stat()
-    .catch((error: unknown) => {
-      // A name no file may have is nowhere on the disk either.
-      if (isGone(error) || stringField(error, 'code') === 'ENAMETOOLONG') return undefined;
-      return refusedRead(root, key, 'local')(error);
-    });
-  if (!stats?.isFile()) return undefined;
+  const stats = await objectAt(root, key);
+  if (stats === undefined) return undefined;
   const recorded = await readSidecar(root, key);
   const inDoubt = recorded !== undefined && (await pendingEtag(root, key)) === recorded.etag;
   let sidecar = recorded;

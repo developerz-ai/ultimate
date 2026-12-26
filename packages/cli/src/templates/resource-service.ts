@@ -6,6 +6,7 @@ import { sortedImports } from './imports';
 import type { GeneratedFile, NameSet } from './naming';
 import type { RowShape } from './row-shape';
 import { draftOf, labelOf, rowTypeImport } from './row-shape';
+import { QUEUE_HELPER, QUEUE_IMPORT, QUEUE_INSTALLED } from './test-queue';
 import { wrapImport } from './wrap';
 
 const serviceSource = (
@@ -61,8 +62,9 @@ const serviceTest = (
 // agent can match on, a cause naming the row, and a fix that is an instruction.
 ${sortedImports([
   "import { ctxOf, runWithContext } from '@ultimat3/core';",
+  QUEUE_IMPORT,
   "import { testActor } from '@ultimat3/policy';",
-  "import { afterEach, expect, unitTest } from '@ultimat3/testing';",
+  `import { afterEach, expect, ${QUEUE_HELPER}, unitTest } from '@ultimat3/testing';`,
   `import { driver } from '${dbModule}';`,
 ])}${rowTypeImport(shape, feature, './entity')}
 import { ${feature.pascal}NotFoundError } from './errors';
@@ -76,6 +78,7 @@ const draft = ${draftOf(shape, feature, 'orgId', "'First'")};
 const inOrg = <T>(run: () => Promise<T>): Promise<T> =>
   runWithContext(ctxOf({ actor: testActor('member', { orgId }).actor }), run);
 
+${QUEUE_INSTALLED}
 // One store per process: without this, one test's rows are the next test's fixtures.
 afterEach(() => {
   driver.reset?.();

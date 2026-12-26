@@ -173,6 +173,7 @@ export const humanLines = (
     ...(gate?.doctorWarnings ?? []).map((warning) =>
       msg('cli.upgrade.doctorWarning', { code: warning.code, fix: warning.fix }),
     ),
+    ...(gate?.advice ?? []).map(({ cause, fix }) => msg('cli.upgrade.advice', { cause, fix })),
     // The exercise's own list first: every fix it has, before the gate's verdict on the same tree.
     ...findingLines([
       // A dump the hop could not write is said even when `--only` left `drift` to CI.
@@ -253,6 +254,7 @@ export const report = (
     coverage: gate?.coverage ?? null,
     manifest: gate?.manifest ?? null,
     doctorWarnings: gate?.doctorWarnings ?? [],
+    advice: gate?.advice ?? [],
     exercise: gate?.exercise ?? null,
     exerciseFloor: gate?.exerciseFloor ?? null,
     coverageRaised: gate?.coverageRaised ?? null,

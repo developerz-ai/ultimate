@@ -1,8 +1,10 @@
 // The embedded database behind the MCP tools, with no `x dev`: kept a little past a call, because an
 // agent asks again and every open cost 0.5 to 0.9 s, and given up at once to whoever else opens it.
+// slow: each case opens a real embedded database, gives it up and opens it again; who has it open, and when, is what is judged.
 
-import { afterAll, describe, expect, test } from 'bun:test';
-import { rmSync } from 'node:fs'; // why: nothing may run between the delete and the call after it.
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+// why: nothing may run between the delete and the call after it, and Bun copies no directory.
+import { cpSync, rmSync } from 'node:fs';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import {
@@ -17,6 +19,7 @@ import {
 import { tempTrees } from '@ultimat3/testing';
 import { flockBinding } from './heavy-flock';
 import { lazyServices } from './mcp-host-db';
+import { resolveServices } from './runtime-bindings';
 import { startDb } from './runtime-queue';
 
 /** An embedded Postgres boot: a hang detector, not a budget. */
@@ -27,12 +30,27 @@ const FLOCK = (await flockBinding()).ok;
 const trees = tempTrees();
 afterAll(() => trees.dispose());
 
-async function app(idleMs?: number) {
+// An empty database, closed, made once: an `initdb` was most of what each test here cost, and only
+// the first one is about a directory that is not there yet.
+let closed: string;
+beforeAll(async () => {
+  const services = resolveServices(trees.make('mcp-idle-closed-'), {});
+  const { client } = startDb(services, {}, false);
+  await client.ping();
+  await client.close();
+  setDbClient(undefined);
+  closed = pgliteDataDir(services.db.url);
+}, TIMEOUT_MS);
+
+async function app(idleMs?: number, database: 'none' | 'closed' = 'closed') {
   const root = trees.make('mcp-idle-');
   await Bun.write(join(root, 'app.config.ts'), "export const config = { name: 'mcp-idle' };\n");
   const env = { ULTIMATE_ENV: 'development' };
   const lazy = lazyServices({ root, env, ...(idleMs === undefined ? {} : { idleMs }) });
   const { services } = lazy;
+  if (database === 'closed') {
+    cpSync(closed, pgliteDataDir(services.db.url), { recursive: true });
+  }
   /** PGlite's own file, there exactly while a process has the directory open. */
   const open = () => Bun.file(join(pgliteDataDir(services.db.url), 'postmaster.pid')).exists();
   return { lazy, open, services };
@@ -44,7 +62,7 @@ describe.skipIf(!FLOCK)('unit · the embedded database between two MCP calls', (
   test(
     'the next call finds it open, and another opener has it at once',
     async () => {
-      const { lazy, open, services } = await app();
+      const { lazy, open, services } = await app(undefined, 'none');
       try {
         const first = await lazy.use(async (opened) => {
           await opened.db.execute(raw('create table asked (id int)'));

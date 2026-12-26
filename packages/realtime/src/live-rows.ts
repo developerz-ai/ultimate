@@ -3,7 +3,7 @@
 // queries returned it, and what makes a write through any of them reach all of them.
 
 import type { Row } from '@ultimat3/core/page';
-import { orderAfterPatches } from './apply-patches';
+import { byRecord, orderAfterPatches } from './apply-patches';
 import type { LiveCursor } from './cursor';
 import type { JsonValue, RowPatch } from './json';
 import { type RecordKey, type RecordStore, recordKey } from './record-store';
@@ -46,6 +46,12 @@ export class RowWindows {
   readonly #store: RecordStore;
   /** The window a write is running for, so its own listener does not notify it twice. */
   #writing: Registration | null = null;
+  /**
+   * Each record as the windows that hold it were last shown it. A column that one was shown and is no
+   * more stays in its row as `undefined`, which no value on the wire is; under `null` once that window
+   * let go of the record, for as long as another holds it.
+   */
+  readonly #shown = new Map<RecordKey, Map<Registration | null, Row>>();
 
   constructor(store: RecordStore) {
     this.#store = store;
@@ -60,7 +66,7 @@ export class RowWindows {
     return () => {
       unsubscribe();
       this.#store.batch(() => {
-        for (const id of registration.ids) this.#store.release(registration.type, id);
+        for (const id of registration.ids) this.#show(registration, id);
         registration.ids = [];
       });
     };
@@ -82,7 +88,7 @@ export class RowWindows {
       next,
       keyed.map(([id]) => id),
       () => {
-        for (const [id, row] of keyed) this.#store.merge(next, id, row);
+        for (const [id, row] of keyed) this.#show(registration, id, row, next, true);
         // Settled in this batch, as `patch` settles: truth that holds the write, never under it.
         settle(
           this.#store,
@@ -106,9 +112,7 @@ export class RowWindows {
   ): void {
     const type = registration.type;
     // A window holds RECORD keys: a patch the server keyed is folded under its key, not its id.
-    const patches = sent.map((patch) =>
-      patch.key === undefined ? patch : { ...patch, id: patch.key },
-    );
+    const patches = byRecord(sent);
     // A `delete` is this window losing the row, never the store losing it: another holder keeps it.
     this.#reseat(registration, type, orderAfterPatches(registration.ids, patches), (held) => {
       // Only a row merged here is truth this frame carried. A `delete` is membership, not the row:
@@ -117,7 +121,7 @@ export class RowWindows {
       for (const patch of patches) {
         if (patch.op === 'delete' || patch.row === null) continue;
         if (!held.has(patch.id)) continue;
-        this.#store.merge(type, patch.id, patch.row);
+        this.#show(registration, patch.id, patch.row, type, patch.op === 'insert');
         carried.add(recordKey(type, patch.id));
       }
       settle(this.#store, writes, carried);
@@ -132,6 +136,28 @@ export class RowWindows {
       if (row !== undefined) out.push(row);
     }
     return out;
+  }
+
+  /**
+   * What a window is shown of a record; with no row it lets go of it. A `whole` row says by what it lacks,
+   * too: a column that one window is shown no more goes from the record as soon as no other shows it.
+   */
+  #show(at: Registration, id: string, row?: Row, type = at.type, whole?: boolean): void {
+    const key = recordKey(type, id);
+    const by = this.#shown.get(key) ?? new Map<Registration | null, Row>();
+    const now: Record<string, unknown> = { ...by.get(at) };
+    if (whole) for (const name in now) now[name] = undefined;
+    if (row) {
+      this.#store.merge(type, id, row);
+      this.#shown.set(key, by.set(at, Object.assign(now, row)));
+    } else {
+      this.#store.release(type, id);
+      by.delete(at);
+      const gone = Object.entries(now).filter(([, value]) => value === undefined);
+      if (gone.length) by.set(null, { ...by.get(null), ...Object.fromEntries(gone) });
+      if (by.size === Number(by.has(null))) this.#shown.delete(key);
+    }
+    this.#store.withdraw(key, [...by.values()]);
   }
 
   /**
@@ -150,8 +176,12 @@ export class RowWindows {
     try {
       this.#store.batch(() => {
         for (const id of nextIds) this.#store.retain(type, id);
-        write(new Set(nextIds));
-        for (const id of registration.ids) this.#store.release(registration.type, id);
+        const held = new Set(nextIds);
+        write(held);
+        for (const id of registration.ids) {
+          if (type === registration.type && held.has(id)) this.#store.release(type, id);
+          else this.#show(registration, id);
+        }
         registration.type = type;
         registration.ids = nextIds;
       });

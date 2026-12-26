@@ -1,11 +1,13 @@
 // `split:` — what an app adds to the `'meta-split'` dispatchers: string fields of its own on their
 // envelopes (a `reason`, a change ticket), a `stricter` hook that sends one call to
-// `delete_resource` by its arguments, and a `miss` hook that answers a call locating nothing.
+// `delete_resource` by its arguments, a `previewing` hook that refuses a call before it is
+// rehearsed, and a `miss` hook that answers a call locating nothing.
 //
 // A field belongs to the CALL, never to the action: it is validated on the envelope and handed on
 // as `caller.door.fields`, so no action input ever carries it. Boot check and the published
 // entries here; the dispatch is `meta-split-call.ts`.
 
+import { asCallerContext } from '@ultimat3/action';
 import { renderCauseValue } from '@ultimat3/core';
 import { McpSplitInvalidError } from './meta-errors';
 import type { McpEffectClass } from './meta-split';
@@ -28,7 +30,7 @@ export interface McpSplitField {
   readonly maxLength?: number;
 }
 
-/** One call, as the `stricter` hook is asked about it: located, in scope, valid, admitted. */
+/** One call, as `stricter` and `previewing` are asked about it: located, in scope, valid, admitted. */
 export interface McpSplitCall {
   readonly caller: McpCaller;
   /** The dispatcher the call came through. */
@@ -69,6 +71,18 @@ export interface McpSplitOptions {
    */
   readonly stricter?: (call: McpSplitCall) => boolean | Promise<boolean>;
   /**
+   * Asked before `delete_resource` answers in the tool's place: the framework's own preview, or the
+   * confirmation prompt of a `live: true` call without `confirmed_by_user: true`. A throw is the
+   * call's answer instead, rendered and audited exactly as the same throw from the tool: nothing is
+   * previewed, and no user is asked to approve a call that never runs. Returning (any value)
+   * changes nothing, byte for byte; `params` is a copy.
+   *
+   * Throw what the tool itself would throw, from the one function both call: a confirmed call is
+   * decided by the tool alone, and this hook is not asked again. Nor is it asked for an action whose
+   * input declares `live`: that one refuses in its own preview.
+   */
+  readonly previewing?: (call: McpSplitCall) => void | Promise<void>;
+  /**
    * Asked when a dispatcher's `{ resource, action }` locates no tool THIS caller can see — after
    * the tenant step, so `caller` is the tenant actor. Returning (any value) keeps the hidden
    * answer, byte for byte the not-found of a tool that does not exist. A throw is the call's
@@ -108,6 +122,10 @@ export function assertSplit(split: McpSplitOptions, canSplit: boolean): void {
   const stricter: unknown = split.stricter;
   if (stricter !== undefined && typeof stricter !== 'function') {
     refuse(`split.stricter is ${renderCauseValue(stricter)}, and it has to be a function`);
+  }
+  const previewing: unknown = split.previewing;
+  if (previewing !== undefined && typeof previewing !== 'function') {
+    refuse(`split.previewing is ${renderCauseValue(previewing)}, and it has to be a function`);
   }
   const miss: unknown = split.miss;
   if (miss !== undefined && typeof miss !== 'function') {
@@ -197,30 +215,53 @@ export function fieldsOf(
 }
 
 /**
- * Ask the hook. Anything but the literal `false` demands the stricter door: a hook that forgets
- * to answer must not be the one that lets a call through the lighter one.
+ * Ask the hook, as the caller it is about: it may ask `useContext()`, as the tool does that runs in
+ * their name, and the request around both can be somebody else's. Anything but the literal `false`
+ * demands the stricter door: a hook that forgets to answer must not be the one that lets a call
+ * through the lighter one.
  */
 export async function demandsStricter(
   split: McpSplitOptions | undefined,
   call: McpSplitCall,
 ): Promise<boolean> {
   if (split?.stricter === undefined) return false;
-  return (await split.stricter(call)) !== false;
+  // Asked of `split`, as the other two hooks are: an app may write its own as a method.
+  return (await asCallerContext(call.caller.actor, () => split.stricter?.(call))) !== false;
 }
 
-/**
- * Ask the `miss` hook. `undefined`: keep the hidden not-found. Otherwise what it threw, boxed, so
- * a thrown `undefined` is still a refusal and never the hidden answer.
- */
-export async function missRefusal(
-  split: McpSplitOptions | undefined,
-  call: McpSplitMiss,
-): Promise<{ readonly thrown: unknown } | undefined> {
-  if (split?.miss === undefined) return undefined;
+/** What a hook threw, boxed: a thrown `undefined` is still a refusal, never "it returned". */
+export interface HookRefusal {
+  readonly thrown: unknown;
+}
+
+async function refusalOf(
+  ask: () => void | Promise<void> | undefined,
+): Promise<HookRefusal | undefined> {
   try {
-    await split.miss(call);
+    await ask();
     return undefined;
   } catch (thrown) {
     return { thrown };
   }
 }
+
+/** Ask the `miss` hook. `undefined`: keep the hidden not-found. */
+export const missRefusal = (
+  split: McpSplitOptions | undefined,
+  call: McpSplitMiss,
+): Promise<HookRefusal | undefined> =>
+  refusalOf(() => asCallerContext(call.caller.actor, () => split?.miss?.(call)));
+
+/**
+ * Ask the `previewing` hook. `undefined`: preview, or prompt, as without it. It is handed a copy of
+ * the params, so a hook that edits them cannot change the answer it let through.
+ */
+export const previewRefusal = (
+  split: McpSplitOptions | undefined,
+  call: McpSplitCall,
+): Promise<HookRefusal | undefined> =>
+  refusalOf(() =>
+    asCallerContext(call.caller.actor, () =>
+      split?.previewing?.({ ...call, params: structuredClone(call.params) }),
+    ),
+  );

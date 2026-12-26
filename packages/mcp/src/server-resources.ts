@@ -7,6 +7,7 @@ import type { ErrorAudience } from '@ultimat3/core';
 import { fixFor, spellFix } from '@ultimat3/core';
 import type { McpAuditor } from './audit-hook';
 import { McpScopeDeniedError } from './errors';
+import { answerFor } from './failure-report';
 import { asFrameworkError, forAudience } from './framework-error';
 import type { McpEra } from './protocol-era';
 import { resourceNotFoundCode } from './protocol-era';
@@ -146,15 +147,16 @@ function failed(
   if (thrown !== undefined) {
     const framework = forAudience(thrown, on.audience);
     on.audit.resourceRead({ uri, outcome: 'failed', caller, code: framework.code }, { error });
-    return errorResponse(id, INTERNAL_ERROR, message, {
+    const told = errorResponse(id, INTERNAL_ERROR, message, {
       code: framework.code,
       cause: framework.cause,
       fix: spellFix(fixFor(framework, on.audience)),
       ...(framework.docs === undefined ? {} : { docs: framework.docs }),
     });
+    return answerFor(told, error);
   }
   // No internals: a provider's own message names a path, a query or a host the caller has no
   // business seeing, exactly as a failing tool's does. The audit line keeps it.
   on.audit.resourceRead({ uri, outcome: 'failed', caller }, { error });
-  return errorResponse(id, INTERNAL_ERROR, message);
+  return answerFor(errorResponse(id, INTERNAL_ERROR, message), error);
 }

@@ -74,6 +74,19 @@ export class GrantBook {
     return this.#grants.size;
   }
 
+  /**
+   * Due at the next pass though it may be good for long: what its actor may read could not be asked.
+   * The pass is handed the same grant again, and the app's `refresh` runs when that one is over.
+   */
+  askAgain(socketId: string, clock: Clock): void {
+    const held = this.#grants.get(socketId);
+    if (held === undefined) return;
+    const { actor, expiresAt = Number.POSITIVE_INFINITY } = held;
+    const refresh = async (): Promise<SyncGrant | null> =>
+      expiresAt > clock.now().getTime() ? held : ((await held.refresh?.()) ?? null);
+    this.#grants.set(socketId, { actor, expiresAt: 0, refresh });
+  }
+
   /** Grants whose window has closed. One with no `expiresAt` never appears here. */
   expired(now: number): readonly (readonly [string, SyncGrant])[] {
     const out: (readonly [string, SyncGrant])[] = [];

@@ -15,6 +15,7 @@
 
 import type { GeneratedFile, NameSet } from './naming';
 import { bareDashboardFiles } from './scaffold-dashboard-bare';
+import { dashboardCatalogFile } from './scaffold-dashboard-catalog';
 import { exampleDashboardFiles } from './scaffold-dashboard-example';
 import { DASHBOARD_DIR, dashboardStyle, themeFile, themeTest } from './scaffold-dashboard-shared';
 
@@ -22,6 +23,7 @@ import { DASHBOARD_DIR, dashboardStyle, themeFile, themeTest } from './scaffold-
 export function dashboardFiles(app: NameSet, example: boolean): readonly GeneratedFile[] {
   return [
     ...(example ? exampleDashboardFiles(app) : bareDashboardFiles(app)),
+    dashboardCatalogFile(example),
     { path: `${DASHBOARD_DIR}/page.module.scss`, contents: dashboardStyle() },
     // Both shapes: the look is the app's to choose whether or not it has an entity yet.
     { path: 'apps/web/shared/theme.ts', contents: themeFile() },

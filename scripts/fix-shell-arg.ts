@@ -56,9 +56,10 @@ import {
 import type { Finding } from './lib/log';
 import type { PinTarget } from './lib/pin-edit';
 import { pinRaiseFix, pinRaiseOf } from './lib/pin-edit';
+import type { PinEditSpec } from './lib/pin-edit-main';
 import { ratchetPinMain } from './lib/pin-edit-main';
 import type { PinTable, RatchetGap } from './lib/ratchet';
-import { ratchetGaps } from './lib/ratchet';
+import { ratchetCheck, ratchetGaps } from './lib/ratchet';
 import type { SiteProbe } from './lib/ratchet-sites';
 import { leadSite, newSitesFirst, siteList } from './lib/ratchet-sites';
 import { isTestPath, lineOf } from './lib/source-scan';
@@ -271,15 +272,18 @@ export const fixShellArgGaps = async (root: string): Promise<readonly FixShellAr
 export const fixShellArgFindings = async (root: string): Promise<readonly Finding[]> =>
   (await fixShellArgGaps(root)).map(fixShellArgFindingFor);
 
-if (import.meta.main) {
-  await ratchetPinMain({
-    target: FIX_SHELL_ARG_PIN_TARGET,
-    script: SCRIPT,
-    pinsFile: FIX_SHELL_PINS_FILE,
-    pins: FIX_SHELL_ARG_PINS,
-    sites: fixShellArgSites,
-    findingFor: fixShellArgFindingFor,
-    probe: PROBE,
-    clean: 'every fix: substitution in a shell command position is at or under its package pin',
-  });
-}
+const RATCHET: PinEditSpec<FixShellArgSite> = {
+  target: FIX_SHELL_ARG_PIN_TARGET,
+  script: SCRIPT,
+  pinsFile: FIX_SHELL_PINS_FILE,
+  pins: FIX_SHELL_ARG_PINS,
+  sites: fixShellArgSites,
+  findingFor: fixShellArgFindingFor,
+  probe: PROBE,
+  clean: 'every fix: substitution in a shell command position is at or under its package pin',
+};
+
+/** The bare command's answer, for a caller in one process with the others (`preflight-ratchets.ts`). */
+export const check = ratchetCheck(RATCHET);
+
+if (import.meta.main) await ratchetPinMain(RATCHET);

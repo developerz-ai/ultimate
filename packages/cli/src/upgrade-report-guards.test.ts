@@ -12,6 +12,7 @@ const hop: UpgradeHop = { from: '1.0.0', to: '2.0.0', next: null, atTarget: fals
 const gate = (baselined: NonNullable<HopGate['guards']['baselined']>): HopGate => ({
   manifest: { ok: true, findings: [] },
   doctorWarnings: [],
+  advice: [],
   guards: {
     reported: true,
     missing: [],

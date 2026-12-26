@@ -2,13 +2,14 @@
 // is the writer's canonical output, ci.yml's shards read it, and weighted shards still merge as one
 // corpus exactly once.
 
-import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 // why: Bun ships no temp-directory API; mkdtemp/rm own the fixture directory.
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { tempTrees } from '@ultimat3/testing';
 import { mergeParts } from '../../../packages/cli/src/verify-merge';
 import { readTimings, shardFiles } from '../../../packages/cli/src/verify-shard';
 import { expr, jobOf, planRows, readWorkflow, text } from '../ci-workflow-read';
@@ -168,6 +169,51 @@ describe('unit · test weights · the committed file and ci.yml', () => {
     expect(unknown.length / files.length).toBeLessThan(0.2);
     const [one = 0, two = 0] = predictedLoads({ e2e: files }, weights, 2, true);
     expect(Math.max(one, two) / Math.min(one, two)).toBeLessThan(1.15);
+  });
+});
+
+// A file of 2026-11-16 dealt every shard until 2026-12-25: 433 of `cli`'s 1,409 files were strangers
+// to it, and `packages (4/8)` ran 343 s beside shards of 90 to 174 s. Nothing said so. Asked by the
+// weekly run on main, whose red opens an issue: a date must not turn a pull request red.
+describe.skipIf(process.platform !== 'linux')('unit · test weights · how old they are', () => {
+  const trees = tempTrees();
+  afterAll(() => trees.dispose());
+
+  async function asked(daysOld: number): Promise<{ code: number | null; out: string }> {
+    const cwd = trees.make('weights-age-');
+    const measuredAt = new Date(systemNow() - daysOld * 86_400_000).toISOString();
+    await Bun.write(
+      join(cwd, WEIGHTS_FILE),
+      JSON.stringify({ measuredAt, source: 's', files: {} }),
+    );
+    const { step } = await ageStep();
+    const child = Bun.spawnSync(['bash', '-e', '-c', text(step?.run)], { cwd, timeout: 30_000 });
+    return { code: child.exitCode, out: child.stdout.toString() };
+  }
+
+  const systemNow = (): number =>
+    Number(Bun.spawnSync(['date', '+%s'], { timeout: 10_000 }).stdout.toString()) * 1_000;
+
+  const ageStep = async () => {
+    const steps = jobOf(await readWorkflow('ci.yml'), 'packages-merge').steps ?? [];
+    return { step: steps.find((step) => text(step.run).includes(WEIGHTS_FILE)) };
+  };
+
+  test('the weekly run asks, whatever the fold before it answered, and no other event does', async () => {
+    const { step } = await ageStep();
+    expect(step?.if).toBe(expr("!cancelled() && github.event_name == 'schedule'"));
+  });
+
+  test('three weeks are fine, and past them the step is red with the command that measures anew', async () => {
+    const minute = 1 / (24 * 60);
+    expect((await asked(21 - minute)).code).toBe(0);
+    // By the second, not by whole days: 21 days and 23 hours passed as 21.
+    const { code, out } = await asked(21 + minute);
+    expect(code).toBe(1);
+    expect((await asked(22)).code).toBe(1);
+    expect(out).toContain('::error title=Test weights are over 21 days old::');
+    expect(out).toContain('fix: gh run download <run-id> -R developerz-ai/ultimate -p');
+    expect(out).toContain('bun run scripts/test-weights.ts .x/ci-run/*');
   });
 });
 

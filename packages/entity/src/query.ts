@@ -14,6 +14,7 @@ import type { EntityCore } from './entity';
 import { searchUndeclared } from './feature-errors';
 import { returningUnsupported } from './invariants';
 import { latestByRows, type ReadLatest } from './latest-by';
+import type { MoneyPath } from './money-path';
 import { checkedPredicate, type Operator } from './operator';
 import type { RowUpdate } from './patch-increment';
 import { assertFinitePageSize, DEFAULT_PAGE_SIZE } from './plan';
@@ -64,13 +65,14 @@ export interface ReadBuilder<Row, S extends SealedKeySet = NoSealedKeys>
   /** Equality on the columns given. `where({ orgId })` is what satisfies the tenancy guard. */
   where(filter: RowPatch<Filterable<Row, S>>): ReadBuilder<Row, S>;
   // NULL is never sealed, so its tests take ANY column. First: `Parameters<…>` reads the last.
+  // A money column is compared by its parts, `'total.currency'`: whole, it is three columns.
   andWhere(
-    column: keyof Row & string,
+    column: (keyof Row & string) | MoneyPath<Row>,
     op: 'is-null' | 'is-not-null',
     value?: unknown,
   ): ReadBuilder<Row, S>;
   andWhere(
-    column: Exclude<keyof Row & string, S['opaque']>,
+    column: Exclude<keyof Row & string, S['opaque']> | MoneyPath<Row>,
     op: Operator,
     value: unknown,
   ): ReadBuilder<Row, S>;

@@ -54,6 +54,18 @@ const corpus: readonly DocEntry[] = [
 ];
 
 describe('unit · tokenize', () => {
+  // `in` is a stop word, so `sign-in` was `sign`: a question about it met every page that signs
+  // something, and the page that answers it was not among the first three.
+  test('sign-in, sign in and log in are each one word, in a question and in a topic', () => {
+    expect(tokenize('how do I add a sign-in page')).toEqual(['add', 'signin', 'page']);
+    expect(tokenize('How do I Sign in')).toEqual(['signin']);
+    expect(tokenize('wiki.Auth#a-sign-in-page')).toEqual(['wiki', 'auth', 'signin', 'page']);
+    expect(tokenize('log in')).toEqual(['login']);
+    // Only as a pair: a design in a file and a token signed in a job keep their words.
+    expect(tokenize('design in a file')).toEqual(['design', 'file']);
+    expect(tokenize('sign a token in a job')).toEqual(['sign', 'token', 'job']);
+  });
+
   test('a question of nothing but stopwords produces no tokens', () => {
     expect(tokenize('how does the what is a of')).toEqual([]);
   });
@@ -266,6 +278,63 @@ describe('unit · nearestTopics ranking', () => {
     );
     expect(nearestTopics(many, 'retry')).toHaveLength(5);
     expect(nearestTopics(many, 'retry', 2)).toEqual(['a.retry', 'b.retry']);
+  });
+});
+
+describe('unit · searchDocs · a question that is a command line', () => {
+  // Both name sign-in in the topic, and `x` and `g` are too short to rank by: a tie, which the
+  // alphabet broke for the page that never says the command.
+  const pages = [
+    entry({
+      topic: 'auth.README#oidc-sign-in',
+      title: 'OIDC sign-in',
+      kind: 'guide',
+      text: 'wires an issuer',
+    }),
+    entry({
+      topic: 'wiki.Auth#a-sign-in-page',
+      title: 'A sign-in page',
+      kind: 'guide',
+      text: 'run x g sign-in --password',
+    }),
+  ];
+  const first = (query: string): string | undefined => searchDocs(pages, query)[0]?.entry.topic;
+
+  test('the page that says to run it comes first, however the command is typed', () => {
+    for (const query of ['x g sign-in', 'bunx x g sign-in', 'x  g  sign-in --password']) {
+      expect(first(query)).toBe('wiki.Auth#a-sign-in-page');
+    }
+  });
+
+  const page = (topic: string, text: string): DocEntry =>
+    entry({ topic, title: 'Notes', kind: 'guide', text });
+  /** The best of two pages whose words score alike; the wrong one is first in the alphabet. */
+  const better = (query: string, wrong: string, right: string): string | undefined =>
+    searchDocs([page('wiki.A', wrong), page('wiki.B', right)], query)[0]?.entry.text;
+
+  test('a command of any length is looked for whole, then less its last words', () => {
+    const says = 'run x g route offline, then open it';
+    const apart = 'an offline route and what x g writes';
+    expect(better('x g route offline', apart, says)).toBe(says);
+    // The page that gives the command itself, where none gives this argument.
+    const form = 'x g route <path> writes a page, offline too';
+    expect(better('bunx x g route offline --json', apart, form)).toBe(form);
+    expect(better('x g route offline', form, says)).toBe(says);
+  });
+
+  test('its words end where they end, and wrap where the prose wraps', () => {
+    const says = 'then run x db\n  seed: it is safe to repeat';
+    for (const other of [
+      'x db seeder is a db seed of ours',
+      'x db seed-all is a db seed of ours',
+      'the max db seed is a db seed of ours',
+    ]) {
+      expect(better('x db seed', other, says)).toBe(says);
+    }
+  });
+
+  test('a sentence that opens with x is no command, and ranks as it did', () => {
+    expect(first('x is what in a sign-in')).toBe('auth.README#oidc-sign-in');
   });
 });
 

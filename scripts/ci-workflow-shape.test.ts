@@ -7,6 +7,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { NEW_SHAPES } from '../packages/cli/src/new-shapes';
 import { BESIDE_SERIAL_SUITES } from '../packages/cli/src/verify-run';
 import { SHARDABLE_STEPS } from '../packages/cli/src/verify-shard';
+import { STOPPED_OUTPUT_DIR } from '../packages/cli/src/verify-stalled-output';
 import { VERIFY_STEP_NAMES } from '../packages/cli/src/verify-step';
 import { gateRows, WRITE_MATRIX } from './ci-gate-matrix';
 import { SCAFFOLD_ROWS } from './lib/ci/scaffold-matrix';
@@ -204,6 +205,8 @@ describe('unit · ci.yml · every reader of a job name still finds it', () => {
     expect(text(upload?.with?.['path'])).toBe(`${PARTS_DIR}/`);
     expect(upload?.with?.['include-hidden-files']).toBe(true);
     expect(text(upload?.with?.['name'])).toStartWith('coverage-part-');
+    // Every shard that measured leaves its receipt at least, so no file is a shard that never did.
+    expect(upload?.with?.['if-no-files-found']).toBe('error');
     const merge = job('packages-merge');
     const download = (merge.steps ?? []).find((step) =>
       text(step.uses).startsWith('actions/download-artifact@'),
@@ -212,6 +215,24 @@ describe('unit · ci.yml · every reader of a job name still finds it', () => {
     expect(runsOf(merge)).toContain(
       'scripts/coverage-gate.ts --merge "$RUNNER_TEMP/coverage-parts"',
     );
+  });
+
+  // The finding of a stopped step or unit names `.x/verify-stopped/…`, a file on a runner that is
+  // gone a minute later.
+  test('a red gate part or packages shard uploads what a stopped run had printed', () => {
+    for (const name of ['gate', 'packages']) {
+      const kept = (job(name).steps ?? []).filter(
+        (step) => step.with?.['path'] === `${STOPPED_OUTPUT_DIR}/`,
+      );
+      expect(kept, name).toHaveLength(1);
+      expect(text(kept[0]?.if), name).toContain('failure()');
+      expect(kept[0]?.with?.['include-hidden-files'], name).toBe(true);
+      // Red for another reason is the usual case, and it leaves none.
+      expect(kept[0]?.with?.['if-no-files-found'], name).toBe('ignore');
+      expect(kept[0]?.with?.['retention-days'], name).toBeLessThanOrEqual(3);
+      // Never under a name `verify` or `packages (merge)` downloads.
+      expect(text(kept[0]?.with?.['name']), name).toStartWith('stopped-');
+    }
   });
 
   // Run 42941773147: `packages (2/3)` had no origin/main, so every `scripts/*.test.ts` worker that

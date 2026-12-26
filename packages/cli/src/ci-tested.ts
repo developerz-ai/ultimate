@@ -1,5 +1,5 @@
 // `x ci tested`'s predicate: was THIS push's tree already proved green by the pull request run that
-// merged it? Pure over three injected GitHub reads, so every condition is a unit test; `ghTestedReads`
+// merged it? Pure over four injected GitHub reads, so every condition is a unit test; `ghTestedReads`
 // is the one `gh api` binding. Any doubt answers `tested: false`, which runs everything.
 
 import { renderFixShellArg, renderThrowable } from '@ultimat3/core';
@@ -47,12 +47,38 @@ export interface TestedRun {
   readonly completedAt: string;
 }
 
-/** The three questions the predicate asks GitHub, injected. */
+/**
+ * The artifact a workflow names after the tree its run tested. A pull request's run checks out the
+ * MERGE of the head into the base of that moment, and once the pull request is merged GitHub names
+ * that commit nowhere, so only the run itself can say it.
+ */
+export const TESTED_TREE_ARTIFACT = 'tested-tree-';
+
+/** The trees one run recorded, and whether the whole list of its artifacts was read. */
+export interface RecordedTrees {
+  readonly trees: readonly string[];
+  readonly complete: boolean;
+}
+
+/** An artifact list read down to the trees it names. A name that is no whole object id is none. */
+export function recordedTrees(listed: {
+  readonly total: number;
+  readonly names: readonly string[];
+}): RecordedTrees {
+  const trees = listed.names
+    .filter((name) => name.startsWith(TESTED_TREE_ARTIFACT))
+    .map((name) => name.slice(TESTED_TREE_ARTIFACT.length))
+    .filter((tree) => /^[0-9a-f]{40,64}$/.test(tree));
+  return { trees, complete: listed.total <= listed.names.length };
+}
+
+/** The four questions the predicate asks GitHub, injected. */
 export interface CiTestedReads {
   readonly commit: (sha: string) => Promise<TestedCommit>;
   readonly pull: (number: number) => Promise<TestedPull>;
   /** The workflow's runs on one head commit, any event. */
   readonly runs: (headSha: string) => Promise<readonly TestedRun[]>;
+  readonly trees: (run: number) => Promise<RecordedTrees>;
 }
 
 export interface CiTestedAnswer {
@@ -73,6 +99,18 @@ export function mergedPullOf(subject: string): number | undefined {
   return match === null || subject.includes('\n') ? undefined : Number(match[1]);
 }
 
+/**
+ * Did that run test `pushed`? What it recorded decides, also against a head whose tree is the pushed
+ * one: the base of that run may have held a change main has reverted since. A run that recorded
+ * nothing (a workflow without the artifact) is read by its head, as every run was before. A list cut
+ * short proves nothing: what was not read may name another tree.
+ */
+const testedTree = (pushed: string, head: string, recorded: RecordedTrees): boolean => {
+  if (!recorded.complete) return false;
+  if (recorded.trees.length > 0) return recorded.trees.every((tree) => tree === pushed);
+  return head === pushed;
+};
+
 export async function ciTested(input: {
   readonly sha: string;
   readonly repo: string;
@@ -91,8 +129,6 @@ export async function ciTested(input: {
       return { tested: false, condition: 'merged', pr };
     // A fork's workflow file is the fork's to write: its green says nothing this repository trusts.
     if (pull.headRepo !== repo) return { tested: false, condition: 'fork', pr };
-    const head = await reads.commit(pull.headSha);
-    if (head.tree !== pushed.tree) return { tested: false, condition: 'tree', pr };
     // A run whose every job was skipped judged nothing: `x new`'s ci.yml skips the pull_request run of
     // a same-repository branch, which its push run already gates, and that run is often the newest.
     const own = (await reads.runs(pull.headSha)).filter(
@@ -107,6 +143,10 @@ export async function ciTested(input: {
     const age = input.now - Date.parse(newest.completedAt);
     if (!(age >= 0 && age <= input.maxAgeMs)) {
       return { tested: false, condition: 'stale', pr, run: newest.id };
+    }
+    const head = await reads.commit(pull.headSha);
+    if (!testedTree(pushed.tree, head.tree, await reads.trees(newest.id))) {
+      return { tested: false, condition: 'tree', pr, run: newest.id };
     }
     return { tested: true, condition: 'tested', pr, run: newest.id };
   } catch (error) {
@@ -137,7 +177,9 @@ const RUNS = t.array(
   }),
 );
 
-/** One `gh` call's deadline: four calls stay well inside the `tested` job's five minutes. */
+const ARTIFACTS = t.object({ total: t.number, names: t.array(t.string) });
+
+/** One `gh` call's deadline: five calls stay well inside the `tested` job's five minutes. */
 export const TESTED_CALL_TIMEOUT_MS = 30_000;
 
 const killHard = (pid: number): void => {
@@ -242,6 +284,24 @@ export function ghTestedReads(host: GhHost, repo: GhRepo, workflow: string): CiT
         ],
         RUNS,
         { label: `gh api ${workflow} runs`, fix },
+      ),
+    trees: async (run) =>
+      recordedTrees(
+        await ghJson(
+          host,
+          [
+            'api',
+            '-X',
+            'GET',
+            `${api}/actions/runs/${run}/artifacts`,
+            '-f',
+            'per_page=100',
+            '--jq',
+            '{total: .total_count, names: [.artifacts[].name]}',
+          ],
+          ARTIFACTS,
+          { label: `gh api runs/${run}/artifacts`, fix },
+        ),
       ),
   };
 }

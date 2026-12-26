@@ -6,8 +6,10 @@
 import { ambientClock, isUltimateError, logger, renderThrowable } from '@ultimat3/core';
 import { expectedQueryLoop } from '@ultimat3/db';
 import { JobAbortedError, JobTimeoutError } from './errors';
+import { drainedBy } from './execute-ctx';
 import { createRunSignal } from './run-signal';
 import { inStep } from './step-scope';
+import type { StepOrder } from './steps-order';
 import type { StepOutput, StepOutputCeiling } from './steps-output';
 import { jsonForm } from './steps-output';
 import type { StepFence, StepRecord, StepStore } from './steps-store';
@@ -32,6 +34,8 @@ export interface StepWritesOptions {
   readonly now: () => number;
   /** Keep the hydrated view in step with a write that landed. */
   readonly remember: (record: StepRecord) => void;
+  /** Where a completed step takes its place among the run's others. */
+  readonly order: StepOrder;
 }
 
 interface ExecuteHow<T> {
@@ -45,7 +49,14 @@ interface ExecuteHow<T> {
 export interface StepWrites {
   /** Why `by` may record nothing more for `step`, or `undefined` while it may. */
   refusal(step: string, by?: StepWriter): JobAbortedError | undefined;
+  /** Whether a step of the body's that ended now could still be recorded. */
+  recordable(): boolean;
   put(record: StepRecord, by?: StepWriter): Promise<void>;
+  /**
+   * Take a `started` back: the step was never called. Written though the attempt is over, which is
+   * when it is needed: the store's fence decides alone, and refuses it once the row is another's.
+   */
+  takeBack(record: StepRecord): Promise<void>;
   execute<T>(
     name: string,
     existing: StepRecord | undefined,
@@ -57,7 +68,7 @@ export interface StepWrites {
    * record what it did — the row is this attempt's until it is settled — so that it is undone too.
    */
   unwindUnder(signal: AbortSignal): void;
-  /** The undos begin: nothing of the body's is recorded past them. */
+  /** The undos begin, or the row goes back: nothing of the body's is recorded past here. */
   seal(): void;
 }
 
@@ -65,17 +76,20 @@ export interface StepWrites {
 const RECORD_TRIES = 3;
 const RECORD_PAUSE_MS = 100;
 
+/** The fence's answer: the row is not this claim's any more, and never will be again. */
+const leaseLost = (error: unknown): boolean =>
+  isUltimateError(error) && error.code === 'X_JOB_LEASE_LOST';
+
 /** The write was refused, so it did not land: the fence's answer, or this attempt's own. */
 const refusedWrite = (error: unknown): boolean =>
-  isUltimateError(error) && (error.code === 'X_JOB_LEASE_LOST' || error.code === 'X_ABORTED');
-
-const drained = (signal: AbortSignal): boolean =>
-  isUltimateError(signal.reason) && signal.reason.code === 'X_DRAINING';
+  leaseLost(error) || (isUltimateError(error) && error.code === 'X_ABORTED');
 
 export function stepWrites(options: StepWritesOptions): StepWrites {
-  const { runId, jobName, store, fence, runSignal, stepTimeoutMs, now } = options;
+  const { runId, jobName, store, fence, runSignal, stepTimeoutMs, now, order } = options;
   let unwindSignal: AbortSignal | undefined;
   let sealed = false;
+  /** The store said so, up to a heartbeat before the signal does: a body may catch that answer. */
+  let lost = false;
 
   const signalOf = (by: StepWriter): AbortSignal =>
     by === 'unwind' ? (unwindSignal ?? runSignal) : runSignal;
@@ -90,9 +104,9 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
   const open = (by: StepWriter): boolean => {
     // `ended` also covers an attempt that COMPLETED, whose `ctx.signal` stays un-aborted on
     // purpose (`execute.ts`).
-    if (options.ended?.aborted === true || (by === 'body' && sealed)) return false;
+    if (options.ended?.aborted === true || lost || (by === 'body' && sealed)) return false;
     const signal = unwindSignal ?? runSignal;
-    return !signal.aborted || (fence !== undefined && drained(signal));
+    return !signal.aborted || (fence !== undefined && drainedBy(signal));
   };
 
   const refusal = (step: string, by: StepWriter = 'body'): JobAbortedError | undefined =>
@@ -101,7 +115,7 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
       : new JobAbortedError({
           job: jobName,
           step,
-          ...(signalOf(by).aborted ? {} : { ended: true }),
+          ...(signalOf(by).aborted || lost ? {} : { ended: true }),
         });
 
   /**
@@ -117,7 +131,10 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
     expectedQueryLoop(
       'a durable step is written the instant it completes, one statement per step by design',
       () => store.put(record, fence),
-    );
+    ).catch((error: unknown) => {
+      lost ||= leaseLost(error);
+      throw error;
+    });
 
   /**
    * EVERY write a runner makes, and the one place the cancellation is enforced. A step result
@@ -125,11 +142,31 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
    * this job, another worker claimed the same `runId`, and a late `put` would hand it a step it
    * never ran — or overwrite one it did. The write is refused, and refusing it unwinds the body.
    */
-  const put = async (record: StepRecord, by: StepWriter = 'body'): Promise<void> => {
-    const refused = refusal(record.name, by);
+  const assertOpen = (step: string, by: StepWriter): void => {
+    const refused = refusal(step, by);
     if (refused !== undefined) throw refused;
-    await persist(record);
+  };
+  const landed = (record: StepRecord): void => {
     options.remember(record);
+    order.landed(record.name);
+  };
+
+  /** A step of the body's, as it is recorded: `completedAt` is its place among the run's others. */
+  const placed = (record: StepRecord, by: StepWriter): StepRecord =>
+    record.status !== 'completed' || by === 'unwind'
+      ? record
+      : { ...record, completedAt: order.stamp(record.name, record.completedAt ?? now()) };
+
+  const put = async (record: StepRecord, by: StepWriter = 'body'): Promise<void> => {
+    const done = placed(record, by);
+    try {
+      assertOpen(done.name, by);
+      await persist(done);
+      landed(done);
+    } catch (error) {
+      order.gone(record.name);
+      throw error;
+    }
   };
 
   /**
@@ -143,19 +180,23 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
    * own: a simulation installs that clock and moves it, and parked on a timer nothing could move it.
    * Not cut short by the run's signal: a drained run still records what it did.
    */
-  const record = async (done: StepRecord, by: StepWriter): Promise<void> => {
+  const record = async (ran: StepRecord, by: StepWriter): Promise<void> => {
+    // Once, and before the first try: the next one is the same record.
+    const done = placed(ran, by);
     for (let tries = 1; ; tries += 1) {
       try {
-        return await put(done, by);
+        assertOpen(done.name, by);
+        await persist(done);
+        return landed(done);
       } catch (error) {
-        if (tries >= RECORD_TRIES || refusedWrite(error)) throw error;
+        if (tries >= RECORD_TRIES || refusedWrite(error)) {
+          order.gone(done.name);
+          throw error;
+        }
       }
       await ambientClock().sleep(RECORD_PAUSE_MS * tries);
-      const landed = await store.get(runId, done.name).catch((): undefined => undefined);
-      if (landed?.status === 'completed') {
-        options.remember(done);
-        return;
-      }
+      const kept = await store.get(runId, done.name).catch((): undefined => undefined);
+      if (kept?.status === 'completed') return landed(done);
     }
   };
 
@@ -243,7 +284,14 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
 
   return {
     refusal,
+    recordable: () => open('body'),
     put,
+    takeBack: async (record) => {
+      const cleared: StepRecord = { ...record, status: 'cleared' };
+      if (fence === undefined) return put(cleared);
+      await persist(cleared);
+      options.remember(cleared);
+    },
     execute,
     unwindUnder: (signal) => {
       unwindSignal = signal;

@@ -19,7 +19,7 @@ import styles from './page.module.scss';
 export const config = defineRoute({
   render: 'static',
   hydrate: 'never',
-  offline: 'precache',
+  offline: 'runtime',
   // measured: 0 B (2026-11-28; x build --target static) — why: unchanged. `Aurora` (CSS tier) and
   // `TextReveal` are stylesheet animation: no script, and reduced motion shows every word at rest.
   budget: { js: '0kb' },

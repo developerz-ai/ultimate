@@ -326,7 +326,9 @@ export function supervise(input: SuperviseInput): Supervisor {
         return;
       }
       void input.healthy(url).then((ok) => {
-        if (slot.child !== child) return;
+        // Asked again: a stop that landed while this was on the wire owns the child now, and a retire
+        // lets it finish its jobs. Restarted here, it was killed under them.
+        if (slot.child !== child || stopping !== undefined) return;
         slot.failures = ok ? 0 : slot.failures + 1;
         if (slot.failures >= HEALTH_FAILURES) {
           say('warn', 'ultimate child unhealthy, restarting it', { index: slot.index });

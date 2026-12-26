@@ -23,6 +23,8 @@ Include: the affected package and version, a reproduction, the impact, and any s
 
 No outside security audit has been done. The posture below is the maintainers' own account of what to audit.
 
+**OpenSSF Scorecard** read 0 on two checks on 2026-12-22: `Dangerous-Workflow`, because three `workflow_run` workflows check out the commit CI judged, each only after a CI run on this repository's own `main`, never for a fork's pull request; and `Token-Permissions`, because three workflows gave a write token to the whole file, which since 2026-12-24 only the job that writes holds.
+
 ## Security posture of the framework
 
 Design decisions that carry security weight, so you know what to audit:

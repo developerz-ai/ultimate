@@ -49,6 +49,9 @@ async function untilStandby(what: string, ready: () => Promise<boolean>): Promis
 /** Pause replay only once it has passed every WAL record the primary wrote so far. */
 async function pauseAfterCatchingUp(primary: DbClient, standby: DbClient): Promise<void> {
   const written = (await primaryPosition(primary)) ?? 0n;
+  // An INSERT position, and only flushed WAL is sent: one more commit flushes what another session
+  // wrote before it and has not committed (`packages/db/src/replica-position.live.test.ts`).
+  await primary.execute(raw("select pg_logical_emit_message(true, 'x_flush', '')"));
   await untilStandby('replay the primary', async () => {
     const row = await standby.one<{ lsn: string | null }>(
       sql`select pg_last_wal_replay_lsn()::text as lsn`,

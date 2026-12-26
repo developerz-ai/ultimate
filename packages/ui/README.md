@@ -175,10 +175,11 @@ const region = <Toaster store={toasts} label={t('notifications')} />;
 
 Auto-dismiss on a **token** (`short` 4s, `long` 8s, `sticky` never), a three-deep visible cap with
 the rest queued — a queued toast has not started its dwell, because nobody has read it — identical
-messages deduped rather than stacked, and the countdown held for three independent reasons: pointer
-over the stack, focus inside it, **and `document.hidden`**. The last is the one everybody forgets
-and the only one that loses the message outright: a backgrounded tab spends the whole dwell and the
-corner is empty when the user comes back.
+messages deduped rather than stacked (two with an action only when label and callback are the same
+too: each Undo is for its own thing), and the countdown held for three independent reasons: pointer over the stack, focus
+inside it, **and `document.hidden`**. The last is the one everybody forgets and the only one that
+loses the message outright: a backgrounded tab spends the whole dwell and the corner is empty when
+the user comes back.
 
 The stack rests clear of the bars at its edge of the window: `AppShell`'s sticky header and bottom
 bar, and a selection's `BulkBar`. Put `data-edge-bar` on a bar of your own.
@@ -199,7 +200,8 @@ if (region !== null) drawToasts(region, { store, dismissLabel });
 ```
 
 A toast never takes focus, never carries the only copy of anything, and carries at most one
-undo-shaped action. The region renders server-side and empty, which is what makes it announce at
+undo-shaped action: a native button in `Button`'s look, so a page with toasts ships neither `Button`
+nor its spinner for it. The region renders server-side and empty, which is what makes it announce at
 all — a live region created with its content already inside it is not read.
 
 ## Page layout
@@ -244,7 +246,7 @@ never `/`. The safe area is `t.safe-area-inset(block-end | block-start | inline)
 | `ConfirmDialog` | a trigger (`commandfor` + `command="show-modal"`) and a modal `<dialog>` holding a real `<form method="post">` | Cancel holds `autofocus`, so Enter straight after open cancels; Esc closes; the backdrop never does. `action` posts natively with no script; `onConfirm` in an island resolves `undefined` (done) or a refusal, shown in the form summary, focused. `confirmLabel` is a verb with no default |
 | `useHotkeys(table)` | `{ keys, label, run }[]` over one `keydown` listener per page (`Symbol.for` slot) | a bare key never fires while typing or with a modifier; `mod+k` (⌘ / Ctrl) fires anywhere; a chord is two keys inside `CHORD_WINDOW_MS`. A binding twice, a chord over two keys or a prefix clash is `X_UI_INVALID_VALUE` |
 | `ShortcutSheet` | a `Dialog` listing every island's rows | opened by `?`, itself a row: the sheet shows exactly the bindings that work. Not offered on `(hover: none)` |
-| `useCommandPalette({ items, onRun, label })` | the open flag, query, active row, focus back to the opener, `mod+k` | spread `.props` into the presentational `CommandPalette`. Items carry `group` and `keywords`; `filterItems` ranks with `rankOptions`, so `cafe` finds `Café` |
+| `useCommandPalette({ items, onRun, label })` | the open flag, query, active row, focus back to the opener, `mod+k` | spread `.props` into the presentational `CommandPalette`. Items carry `group` and `keywords`; `filterItems` ranks with `rankOptions`, so `cafe` finds `Café`. Focus stays in the field; the arrows move `aria-activedescendant` over a `role="listbox"` |
 
 No binding ships: `/` or `g r` is an app's. A shipped guard, `guards/native-confirm.ts`, refuses
 `confirm(` in an island or under `apps/web/` (`x g guard native-confirm`).
@@ -1081,6 +1083,11 @@ export function CreatePostForm() {
   );
 }
 ```
+
+A refused submit takes nothing that was typed: the text and the caret stay. The focus moves only where
+`Form` is told to send it: to its summary with `error`, or first to the control `invalidField` names
+(`form.firstInvalidField()`). Spread `control`, or read it inside the control's attributes; destructured in the parameter list, each new
+error draws an empty control.
 
 | Rule | Why |
 |---|---|

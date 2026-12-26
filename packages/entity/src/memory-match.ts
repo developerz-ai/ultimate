@@ -21,7 +21,9 @@ import { searchInMemory } from './feature-errors';
 import { instantMicros } from './instant';
 import { isNullish as isNull } from './is-null';
 import { holdsJsonNull } from './json-null';
+import { sameJson } from './json-operand';
 import { likeMatches } from './like';
+import { inListOf, type PassLists } from './memory-in-list';
 import { DECIMAL_TEXT, numericOrder } from './numeric-compare';
 import { operatorUnknown } from './operator';
 import { orMembers, predicateNodeInvalid } from './predicate-node';
@@ -29,6 +31,7 @@ import { operandFor } from './predicate-operand';
 import type { Predicate } from './tenancy';
 import { isTextContains, textContainsMatches } from './text-contains';
 import type { ColumnKind } from './types';
+import { asInteger } from './value-key';
 
 const sign = <T extends number | bigint | string>(left: T, right: T): number =>
   left < right ? -1 : left > right ? 1 : 0;
@@ -49,17 +52,6 @@ export const byCodePoint = (left: string, right: string): number => {
   }
   return sign(left.length, right.length);
 };
-
-/**
- * An `integer()` operand written as TEXT is the number Postgres parses it as: the parameter takes
- * the column's type, so `id = '007'` finds row 7 there, and `===` against `7` found nothing here.
- * Only an integer literal is read; anything else stays as written and compares as text.
- */
-const INTEGER_TEXT = /^\s*[+-]?\d+\s*$/;
-const asInteger = (kind: ColumnKind | undefined, value: unknown): unknown =>
-  kind === 'integer' && typeof value === 'string' && INTEGER_TEXT.test(value)
-    ? Number(value)
-    : value;
 
 /**
  * Two values of one column, ordered as Postgres orders that column. `-1`, `0` or `1` — never a
@@ -118,6 +110,8 @@ export const sameValueOfKind = (
   given: unknown,
   operand: unknown,
 ): boolean => {
+  // `=` on `jsonb` compares values, never references: `{ a: 1 }` was equal to no row at all.
+  if (kind === 'jsonb') return sameJson(given, operand);
   const [left, right] = [asInteger(kind, given), asInteger(kind, operand)];
   if (left instanceof Date && right instanceof Date) return left.getTime() === right.getTime();
   // An instant handed over as ISO text is the instant it names, as Postgres parses the bound
@@ -181,6 +175,43 @@ export const matchesPredicate = <Row>(
   entity: EntityCore<Row>,
   row: unknown,
   asked: Predicate,
+): boolean => judged(entity, row, asked, undefined);
+
+/**
+ * Every predicate of `where`, asked of the rows of one synchronous pass: what a read filters with.
+ * An operand is read once for the pass, a list too. Build it where the pass begins, never keep it
+ * past one.
+ */
+export const rowMatcher = <Row>(
+  entity: EntityCore<Row>,
+  where: readonly Predicate[],
+): ((row: unknown) => boolean) => {
+  const pass: Pass = { lists: new Map(), operands: new Map() };
+  return (row) => where.every((predicate) => judged(entity, row, predicate, pass));
+};
+
+/** What the first row of a pass read of its predicates: an operand's `toJSON` is asked once. */
+interface Pass {
+  readonly lists: PassLists;
+  readonly operands: Map<Predicate, Predicate>;
+}
+
+/** The operand in the one form `pg-sql.ts` binds too, or the refusal it raises. */
+const operandOf = <Row>(
+  entity: EntityCore<Row>,
+  asked: Predicate,
+  pass: Pass | undefined,
+): Predicate => {
+  const read = pass?.operands.get(asked) ?? operandFor(entity, asked);
+  pass?.operands.set(asked, read);
+  return read;
+};
+
+const judged = <Row>(
+  entity: EntityCore<Row>,
+  row: unknown,
+  asked: Predicate,
+  pass: Pass | undefined,
 ): boolean => {
   // BEFORE anything is read off the row. A full-text match has no in-memory meaning — see
   // `searchInMemory` — and `valueAt(row, '$search')` would answer `undefined`, which every
@@ -188,26 +219,23 @@ export const matchesPredicate = <Row>(
   if (asked.op === 'matches') throw searchInMemory(entity.$name);
   // A group holds when any member does; no member is no row, as Postgres' `1 = 0` answers.
   if (asked.op === 'or') {
-    return orMembers(asked).some((member) => matchesPredicate(entity, row, member));
+    return orMembers(asked).some((member) => judged(entity, row, member, pass));
   }
   if (asked.op === 'and') {
-    return orMembers(asked).every((member) => matchesPredicate(entity, row, member));
+    return orMembers(asked).every((member) => judged(entity, row, member, pass));
   }
   // A hop needs the target's rows, which one row does not carry: the memory driver resolves it to
   // an `in` list first (`memory-via.ts`), and a store held in process cannot answer one at all.
   if (asked.op === 'via') {
     throw predicateNodeInvalid(entity.$name, 'a via hop cannot be judged row by row in process');
   }
-  // The operand in the one form `pg-sql.ts` binds too, or the refusal it raises
-  // (`predicate-operand.ts`): a zoneless instant, a fraction against an integer column.
-  const predicate = operandFor(entity, asked);
   // The column's declared kind, resolved once — `price.minor` included, which is the path a money
   // predicate and a money sort key both name.
-  const kind = kindOf(entity, predicate.column);
-  const actual = valueAt(row, predicate.column);
+  const kind = kindOf(entity, asked.column);
+  const actual = valueAt(row, asked.column);
   // The row side of every NULL test. A NOT NULL `jsonb` column holding `null` holds the JSON
   // literal (`json-null.ts`), which Postgres' `is null` never matches and its `@>` compares.
-  const held = columnFor(entity.$columns, predicate.column);
+  const held = columnFor(entity.$columns, asked.column);
   const rowIsNull = isNull(actual) && !(held !== undefined && holdsJsonNull(held.$meta));
   /**
    * `col = <value>`, with SQL's three-valued logic on both sides: a NULL is never EQUAL to
@@ -228,6 +256,17 @@ export const matchesPredicate = <Row>(
     (kind === 'array'
       ? sameArrayOfKind(elementKind, actual, candidate)
       : sameValueOfKind(kind, actual, candidate));
+  // `in` reads a LIST or nothing: an operand that is not an array matches no row, which is what
+  // `predicateSql` compiles it to and what `@ultimat3/query` answers for the same operand. A NULL
+  // inside the list is asked as `is null` beside the list there, for the same reason. The list is
+  // read once and not once per row (`memory-in-list.ts`), its refusals included.
+  if (asked.op === 'in' && Array.isArray(asked.value)) {
+    const operands = () => listOf(operandFor(entity, asked).value);
+    const list = inListOf(entity, asked, asked.value, { kind, elementKind }, operands, pass?.lists);
+    return list.holds({ value: actual, isNull: rowIsNull }, equals);
+  }
+  // Judged by `predicate-operand.ts`: a zoneless instant, a fraction against an integer column.
+  const predicate = operandOf(entity, asked, pass);
   // `col > NULL` is UNKNOWN in SQL and UNKNOWN is not a match, so a NULL on EITHER side matches no
   // row here either — `predicateSql` emits a bare `"col" > $1` and Postgres returns nothing. Without
   // this the fall-through compared `String(null)` as the text `"null"`, which sorts after `"5"` and
@@ -252,14 +291,9 @@ export const matchesPredicate = <Row>(
     // the operand side reads through `isNull` and the two spellings mean one thing.
     case 'neq':
       return isNull(predicate.value) ? !rowIsNull : !equals(predicate.value);
-    // `in` reads a LIST or nothing: an operand that is not an array matches no row, which is what
-    // `predicateSql` now compiles it to and what `@ultimat3/query` answers for the same operand.
-    // A NULL inside the list is asked as `is null` beside the list there, for the same reason.
+    // What is left of `in` here is no list, or the empty one `operandFor` reads as "no row".
     case 'in':
-      return (
-        Array.isArray(predicate.value) &&
-        predicate.value.some((candidate) => (isNull(candidate) ? rowIsNull : equals(candidate)))
-      );
+      return false;
     case 'gt':
       return !unknown() && order() > 0;
     case 'gte':

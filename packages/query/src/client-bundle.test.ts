@@ -99,8 +99,11 @@ describe('@ultimat3/query/client in a browser', () => {
   // measured: 16,390 B (2026-12-23, Bun 1.5.0), 16,310 without this change. why: +80 B, `searchOf`
   // names a member sent as `null` or `[]` (`_null=`, `_empty=`), where sending nothing widened the
   // read to every row. The ceiling moves by the measured growth: 16,312 + 80.
-  test('stays under 16.4 kB minified (16,390 B as of 2026-12-23)', async () => {
+  // measured: 16,688 B (2026-12-25, Bun 1.5.0), 16,390 without this change. why: +298 B, `searchOf`
+  // refuses a `null` or `undefined` inside a list (`input-null-error.ts`), which arrived as that word
+  // and read other rows with no error. The ceiling moves by the measured growth: 16,392 + 298.
+  test('stays under 16.7 kB minified (16,688 B as of 2026-12-25)', async () => {
     const { bytes } = await build(true);
-    expect(bytes).toBeLessThan(16_392);
+    expect(bytes).toBeLessThan(16_690);
   }, 60_000);
 });

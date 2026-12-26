@@ -237,4 +237,19 @@ describe('unit · the command every ratchet runs', () => {
       expect(again.summary).toContain('nothing to lower');
     });
   });
+
+  test('--unpin of a name that holds no pin says so, never that it is at its count', async () => {
+    await withPins('export const P = {\n  ui: 1,\n};\n', async (dir) => {
+      const one = async () => [site('packages/ui/src/a.ts')];
+      const asked = parseScriptArgs(['--unpin', 'ui,uii']);
+      const result = await ratchetResult(specOf(one), asked, dir);
+      expect(result.summary).toBe(`nothing to lower — ${FILE} holds no pin named uii`);
+      const held = await ratchetResult(specOf(one), parseScriptArgs(['--unpin', 'ui']), dir);
+      expect(held.summary).toContain('already at what this tree measures');
+      // A row lowered beside it does not make the other name a row.
+      const none = async () => [];
+      const both = await ratchetResult(specOf(none), asked, dir);
+      expect(both.summary).toBe(`lowered 1 pin(s): ui -> 0; ${FILE} holds no pin named uii`);
+    });
+  });
 });

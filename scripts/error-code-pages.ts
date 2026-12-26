@@ -11,7 +11,7 @@
 
 // why: Bun ships no path API; the root is joined with the host separator so Windows can open it.
 import { join } from 'node:path';
-import { flagBool, parseScriptArgs } from './lib/args';
+import { asksToWrite, parseScriptArgs } from './lib/args';
 import {
   INDEX_CLOSE,
   INDEX_OPEN,
@@ -195,7 +195,7 @@ export async function errorCodeIndexFindings(root: string): Promise<readonly Fin
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();
-  if (flagBool(args, 'write')) {
+  if (asksToWrite(args)) {
     const next = await generatedIndex(root);
     if (next !== undefined) await Bun.write(join(root, ERROR_CODE_INDEX), next);
   }

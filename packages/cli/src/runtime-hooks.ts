@@ -42,6 +42,8 @@ export interface DevHookOptions {
    * that starts a web role — `serve.ts` included — carry a diagnostic only one of them installs.
    */
   readonly devNotices?: ServerHooks['devNotices'];
+  /** The end of the overlay's `<head>`: the script `x dev` refreshes a tab with. Passed likewise. */
+  readonly devHead?: ServerHooks['devHead'];
   /**
    * The app's own error page for a status, read off its disk. Passed for `devNotices`' reason: a
    * hook that reached for the app root itself would make every host that starts a web role carry a
@@ -52,11 +54,12 @@ export interface DevHookOptions {
 
 export function devHooks(options: DevHookOptions = {}): ServerHooks {
   const authenticate = configuredAuthenticator();
-  const devNotices = options.devNotices;
+  const { devNotices, devHead } = options;
   const errorPage = options.errorPage;
   return {
     ...(authenticate === undefined ? {} : { authenticate }),
     ...(devNotices === undefined ? {} : { devNotices }),
+    ...(devHead === undefined ? {} : { devHead }),
     ...(errorPage === undefined ? {} : { errorPage }),
     // Every web role, `x dev` and the container alike: a caller that derived an action's URL under
     // the wrong `pathStyle` is told which one this app serves, not that no route exists.

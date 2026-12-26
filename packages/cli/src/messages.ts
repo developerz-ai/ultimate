@@ -10,6 +10,7 @@ import { FLOOR_MESSAGES } from './messages-floor';
 import { GATE_MESSAGES } from './messages-gate';
 import { OPS_MESSAGES } from './messages-ops';
 import { PROCESSES_MESSAGES } from './messages-processes';
+import { REFRESH_MESSAGES } from './messages-refresh';
 import { REPRO_MESSAGES } from './messages-repro';
 import { RETIRE_MESSAGES } from './messages-retire';
 import { SHOT_MESSAGES } from './messages-shot';
@@ -163,6 +164,10 @@ const CATALOG = {
   'cli.generate.wrote': 'wrote {count} file(s) for {kind} {name}',
   // The run that declared a table: `{next}` is commands, joined with `&&`, that run as printed.
   'cli.generate.wroteNext': 'wrote {count} file(s) for {kind} {name} — next: {next}',
+  // `x g sign-in --password`: the commands, then the page they open and who signs in on it. The seed
+  // skips an address that has an account, and says which it did: the password is its own only then.
+  'cli.generate.signInNext':
+    'wrote {count} file(s) for {kind} {name} — next: {next}   # then open {url}: if the seed says 1 inserted, sign in as {email}, password "{password}"; if skipped, that account keeps its own password',
   // A distinct key, not the same sentence with a flag beside it: `--dry-run` reported "wrote 4
   // file(s)" while `data.dryRun` said nothing had landed, so an agent branching on `summary`
   // believed the files were on disk.
@@ -356,6 +361,7 @@ const CATALOG = {
   ...GATE_MESSAGES,
   ...OPS_MESSAGES,
   ...PROCESSES_MESSAGES,
+  ...REFRESH_MESSAGES,
   ...FLOOR_MESSAGES,
   ...STATUS_MESSAGES,
   ...RETIRE_MESSAGES,
@@ -381,6 +387,8 @@ const CATALOG = {
   'cli.heavy.status.wrapperGone': 'wrapper pid {pid} exited',
   'cli.heavy.status.command': 'command pid {pids}',
   'cli.heavy.status.queued': 'queued {position}: {entry}',
+  'cli.heavy.status.oldest': '{summary}; oldest waiting {age}',
+  'cli.heavy.shortLine': 'short line',
   'cli.heavy.run.done': '{command} exited {code} after {ran}, {waited} in the queue',
   // `test-workers.ts`: a step line for a run the machine held below its plan.
   'cli.test.narrowed': 'ran {peak} at once (peak), planned {planned}',

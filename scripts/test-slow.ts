@@ -18,7 +18,7 @@ import { isJsonObject } from '../packages/core/src/json-object';
 import { parseScriptArgs } from './lib/args';
 import { WEIGHTS_FILE } from './lib/ci/test-weights';
 import { corpus } from './lib/corpus';
-import type { Finding } from './lib/log';
+import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
 import { repoRoot } from './lib/run';
 
@@ -202,23 +202,25 @@ export async function slowTestReport(root: string): Promise<SlowReport> {
 export const slowTestFindings = async (root: string): Promise<readonly Finding[]> =>
   (await slowTestReport(root)).findings;
 
+/** The bare command's answer, for a caller in one process with the others (`preflight-ratchets.ts`). */
+export async function check(root: string): Promise<ScriptResult> {
+  const result = await slowTestReport(root);
+  const stated = result.over.filter((file) => file.reason !== undefined).length;
+  return {
+    ok: result.findings.length === 0,
+    script: SCRIPT,
+    summary:
+      result.findings[0]?.code === 'X_TEST_SLOW_UNSCANNED'
+        ? `${TEST_WEIGHTS_FILE} read no weight, so no test file was held to the budget`
+        : result.findings.length === 0
+          ? `every test file over ${seconds(SLOW_TEST_BUDGET_MS)} states why (${String(stated)} of ${String(result.over.length)})`
+          : `${String(result.findings.length)} test file(s) break the slow-test rule`,
+    findings: result.findings,
+    data: { budgetMs: SLOW_TEST_BUDGET_MS, over: result.over, staleWeights: result.staleWeights },
+  };
+}
+
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  const result = await slowTestReport(repoRoot());
-  const stated = result.over.filter((file) => file.reason !== undefined).length;
-  report(
-    {
-      ok: result.findings.length === 0,
-      script: SCRIPT,
-      summary:
-        result.findings[0]?.code === 'X_TEST_SLOW_UNSCANNED'
-          ? `${TEST_WEIGHTS_FILE} read no weight, so no test file was held to the budget`
-          : result.findings.length === 0
-            ? `every test file over ${seconds(SLOW_TEST_BUDGET_MS)} states why (${String(stated)} of ${String(result.over.length)})`
-            : `${String(result.findings.length)} test file(s) break the slow-test rule`,
-      findings: result.findings,
-      data: { budgetMs: SLOW_TEST_BUDGET_MS, over: result.over, staleWeights: result.staleWeights },
-    },
-    args.json,
-  );
+  report(await check(repoRoot()), args.json);
 }

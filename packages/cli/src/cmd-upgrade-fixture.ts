@@ -381,6 +381,7 @@ interface Output {
     } | null;
     readonly manifest: { ok: boolean } | null;
     readonly doctorWarnings?: readonly { code: string; cause: string; fix: string }[];
+    readonly advice?: readonly { code: string; cause: string; fix: string; at?: string }[];
     readonly exercise: {
       readonly reported: boolean;
       readonly ok: boolean;

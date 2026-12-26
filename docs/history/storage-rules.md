@@ -45,7 +45,8 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   that is gone holds nothing and the walk goes on. Not a `recursive` `readdir` either: Bun's leaves
   out a directory refused with `EPERM`, and says nothing.
 - **Every other refusal reaches the caller**, of a directory or of an object's `stat()`: `exists()`
-  answers `false` for `EACCES` too, so `headObject` does not ask it.
+  answers `false` for `EACCES` too, so no read of the local disk asks it. `objectAt`
+  (`driver-local-object.ts`) is the one question (#1930).
 - **`mayHold` is what keeps `.meta/` out of the object namespace**, and dot-prefixed keys are listed.
   A glob without `dot` left them out while `put`/`get` handled them. Pinned on every disk by
   `@ultimat3/testing/conformance`'s `storageDriverConformance`.

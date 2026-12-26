@@ -31,6 +31,24 @@ describe('failedRunsTally', () => {
     expect(read?.output).toEndWith('(fail) slice 999');
   });
 
+  // Cut first, the tail began inside the value, and what was left of it matched nothing.
+  test('a credential the cut goes through is gone from the tail, not halved', () => {
+    const secret = `tok_${'z'.repeat(60)}`;
+    const before = process.env['PROBE_API_TOKEN'];
+    process.env['PROBE_API_TOKEN'] = secret;
+    try {
+      const tally = failedRunsTally();
+      const filler = 'word '.repeat((OUTPUT_TAIL_CHARS - 40) / 5);
+      tally.add(BUN_TEST, `sent ${secret}${filler}`);
+      expect(tally.read()?.output).not.toContain('zzz');
+      tally.add(BUN_TEST, `again ${secret}${filler}`);
+      expect(tally.read()?.output).not.toContain('zzz');
+    } finally {
+      if (before === undefined) delete process.env['PROBE_API_TOKEN'];
+      else process.env['PROBE_API_TOKEN'] = before;
+    }
+  });
+
   test("another program's `(fail)` is kept as output and never counted", () => {
     const tally = failedRunsTally();
     tally.add(['bunx', 'biome', 'check'], 'a.test.ts:\n(fail) check');

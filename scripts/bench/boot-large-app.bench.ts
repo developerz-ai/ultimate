@@ -15,7 +15,7 @@
 // why: Bun ships no load average or recursive delete of its own.
 import { rm } from 'node:fs/promises';
 import { loadavg } from 'node:os';
-import { parseScriptArgs } from '../lib/args';
+import { flagString, parseScriptArgs } from '../lib/args';
 import { repoRoot } from '../lib/run';
 import { ScriptError } from '../lib/script-error';
 import { strangerEnvAt } from '../lib/stranger-env';
@@ -68,18 +68,14 @@ export function largeAppArgs(
       fix: 'bun run scripts/bench/boot-large-app.bench.ts --resources 150 --runs 3',
     });
   }
-  const flag = (name: string): string | undefined => {
-    const value = args.flags.get(name);
-    return typeof value === 'string' ? value : undefined;
-  };
   return {
     resources,
     runs,
     port,
     reuse: args.flags.get('reuse') === true,
     keep: args.flags.get('keep') === true,
-    databaseUrl: flag('database-url') ?? env['TEST_DATABASE_URL'],
-    out: flag('out'),
+    databaseUrl: flagString(args, 'database-url') ?? env['TEST_DATABASE_URL'],
+    out: flagString(args, 'out'),
     json: args.json,
   };
 }

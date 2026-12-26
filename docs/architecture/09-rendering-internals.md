@@ -1,6 +1,6 @@
 # Rendering internals
 
-Five render modes, two bundle graphs, one invalidation graph. Mode semantics and SEO enforcement: [`../idea/07-rendering-seo.md`](../idea/07-rendering-seo.md). Surface rules: [`../idea/06-surfaces.md`](../idea/06-surfaces.md).
+Four render modes, two bundle graphs, one invalidation graph. Mode semantics and SEO enforcement: [`../idea/07-rendering-seo.md`](../idea/07-rendering-seo.md). Surface rules: [`../idea/06-surfaces.md`](../idea/06-surfaces.md).
 
 ## Two bundle graphs
 

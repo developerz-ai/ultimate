@@ -59,7 +59,9 @@ describe('migrate · a rollback to an older image', () => {
 
     expect(report.applied).toEqual([]);
     expect(report.ahead).toEqual(newer);
-    expect(client.texts.some((text) => text === 'BEGIN')).toBe(false);
+    expect(client.texts.some((text) => text === 'BEGIN ISOLATION LEVEL READ COMMITTED')).toBe(
+      false,
+    );
     expect(client.texts.some((text) => text.includes('insert into x_migrations'))).toBe(false);
   });
 
@@ -143,7 +145,9 @@ describe('migrate · a rollback over a destructive migration', () => {
     expect(refusal.code).toBe('X_MIGRATION_ROLLBACK_DESTRUCTIVE');
     // The fix names the row to write into the override, never a placeholder the operator guesses.
     expect(refusal.fix).toContain(`ROLLBACK_ALLOW_DESTRUCTIVE=${dropped}`);
-    expect(client.texts.some((text) => text === 'BEGIN')).toBe(false);
+    expect(client.texts.some((text) => text === 'BEGIN ISOLATION LEVEL READ COMMITTED')).toBe(
+      false,
+    );
   });
 
   test('additive rows ahead are let through as before', async () => {

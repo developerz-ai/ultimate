@@ -18,6 +18,8 @@ export interface RunnerCore {
   put(record: StepRecord): Promise<void>;
   now(): number;
   replayed(name: string): void;
+  /** What a stored answer still has to pass, its place among the others taken meanwhile. */
+  judged<T>(name: string, verdict: () => Promise<T>): Promise<T>;
   /**
    * Throws `UnwindReached` when the run is unwinding. Every step calls it after its replay check
    * and before doing work: in unwind mode the forward path ends at the first incomplete step.

@@ -7,6 +7,7 @@ import { toProblem } from '@ultimat3/http';
 import type { McpOutcome } from './audit';
 import { outcomeForCode } from './audit';
 import type { McpAuditor } from './audit-hook';
+import { answerFor } from './failure-report';
 import { asFrameworkError, renderFrameworkError } from './framework-error';
 import type { AnyMcpTool, McpCaller } from './registry';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
@@ -49,20 +50,23 @@ export function thrownResponse(
     // and dev mode would lift the opacity an unclassified failure's meta is withheld under.
     const meta = toProblem(error).meta;
     if (meta === undefined) {
-      return resultResponse(id, { content: [{ type: 'text', text }], isError: true });
+      const told = { content: [{ type: 'text', text }], isError: true };
+      return answerFor(resultResponse(id, told), error);
     }
     const structured = { code: framework.code, meta };
-    return resultResponse(id, {
+    const told = {
       content: [
         { type: 'text', text },
         { type: 'text', text: JSON.stringify(structured) },
       ],
       structuredContent: structured,
       isError: true,
-    });
+    };
+    return answerFor(resultResponse(id, told), error);
   }
   audit.toolCall({ tool: name, outcome: 'failed', caller }, { error });
-  return errorResponse(id, INTERNAL_ERROR, `tool "${name}" failed unexpectedly`);
+  const told = errorResponse(id, INTERNAL_ERROR, `tool "${name}" failed unexpectedly`);
+  return answerFor(told, error);
 }
 
 /** What the tool's `admit` threw for this caller, or `undefined` when it let them through. */

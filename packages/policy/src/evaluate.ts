@@ -6,7 +6,13 @@
 // "who was let in" is the half an audit actually needs.
 import { type Ctx, DEFAULT_ENVIRONMENT, tryResolveEnvironment } from '@ultimat3/core';
 import { decisionObserved, emitDecision } from './decisions';
-import { decisionOf, type Policy, type PolicyDecision, type TraceEntry } from './policy';
+import {
+  decisionOf,
+  type Policy,
+  type PolicyArgs,
+  type PolicyDecision,
+  type TraceEntry,
+} from './policy';
 import type { Actor } from './roles';
 import type { Surface } from './surfaces';
 
@@ -21,6 +27,12 @@ export interface EvaluateArgs<I, R = unknown> {
   /** The already-loaded row for a row-level rule. Omitted means "this rule has no row". */
   readonly row?: R;
   readonly ctx?: Ctx;
+  /**
+   * Called when the rule READS `row`, for a caller that has none to hand it. A policy is pure, so a
+   * rule that decided without reading it decides the same about every row; one that read it is owed
+   * the rows, and the caller either asks it about each or says that it does not.
+   */
+  readonly onRowRead?: (() => void) | undefined;
 }
 
 export interface EvaluateOptions {
@@ -62,6 +74,29 @@ export const resetPolicyTracing = (): void => {
   outsideProduction = undefined;
 };
 
+/**
+ * Normalising here is what keeps `row` a required field of `PolicyArgs`: an absent row and an
+ * explicit `null` reach the predicate as the same value, so no rule needs to handle both.
+ */
+const policyArgs = <I, R>(args: EvaluateArgs<I, R>): PolicyArgs<I, R> => {
+  const { input, actor, onRowRead } = args;
+  const row = args.row ?? null;
+  const ctx = args.ctx === undefined ? {} : { ctx: args.ctx };
+  const plain = { input, actor, row, ...ctx };
+  if (onRowRead === undefined) return plain;
+  // Watched from outside: a getter in the place of `row` is another object to a rule that looks at it.
+  return new Proxy(plain, {
+    get(held, name, asked) {
+      if (name === 'row') onRowRead();
+      return Reflect.get(held, name, asked);
+    },
+    getOwnPropertyDescriptor(held, name) {
+      if (name === 'row') onRowRead();
+      return Reflect.getOwnPropertyDescriptor(held, name);
+    },
+  });
+};
+
 export const evaluate = <I, R = unknown>(
   policy: Policy<I, R>,
   args: EvaluateArgs<I, R>,
@@ -71,15 +106,7 @@ export const evaluate = <I, R = unknown>(
   const wanted = options?.trace ?? traceByDefault();
   const decision = decisionOf(
     policy,
-    {
-      input: args.input,
-      actor: args.actor,
-      // Normalising here is what keeps `row` a required field of `PolicyArgs`: an absent row
-      // and an explicit `null` reach the predicate as the same value, so no rule needs to
-      // handle both.
-      row: args.row ?? null,
-      ...(args.ctx === undefined ? {} : { ctx: args.ctx }),
-    },
+    policyArgs(args),
     // No recorder at all when the trace is off, so not even the closure is allocated.
     wanted ? (entry) => trace.push(entry) : undefined,
   );

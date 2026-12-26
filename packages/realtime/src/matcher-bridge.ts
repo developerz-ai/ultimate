@@ -5,6 +5,7 @@
 // matcher. A change touching no registered query costs one predicate check in total.
 
 import { type LiveQuery, match, type Patch } from '@ultimat3/query';
+import { isKeyedByTenant, tenantColumnOfTable, tenantIn } from './change-tenant';
 import type { ChangeEvent } from './changefeed';
 import {
   changedColumns,
@@ -37,12 +38,20 @@ export interface BridgeResult {
    * Handled as a re-snapshot, which is exactly the fallback the reconnect budget already pays for.
    */
   readonly refill: boolean;
+  /**
+   * The rows moved, and what they are now is the read's to say: the window is read on this change,
+   * and what moved goes out as patches (`live-reread.ts`). `refill` beside it is for a caller that
+   * knows only that.
+   */
+  readonly reread?: true;
 }
 
 export const NO_CHANGE: BridgeResult = { patches: [], refill: false };
 
 export interface IncrementalMatcher {
   readonly entities: readonly string[];
+  /** Its windows are read on a change (`BridgeResult.reread`), never patched from what it carries. */
+  readonly byRead?: boolean;
   /** `rows` is the query's current *pre-policy* window, shared by every subscriber of the qid. */
   match(change: ChangeEvent, rows: readonly LiveRow[]): BridgeResult;
 }
@@ -65,13 +74,51 @@ export function canAffect(shape: SubscriptionShape, change: ChangeEvent): boolea
   return true;
 }
 
+/** The rows' ids, made once per window as it stands: this is asked of every change to every tenant. */
+const idsOf = new WeakMap<readonly LiveRow[], ReadonlySet<string>>();
+
+function holds(rows: readonly LiveRow[], id: string): boolean {
+  let ids = idsOf.get(rows);
+  if (ids === undefined) {
+    ids = new Set(rows.map((row) => row.id));
+    idsOf.set(rows, ids);
+  }
+  return ids.has(id);
+}
+
+/**
+ * Whether an update took a row out of the window's tenant: it is another's now, or no tenant's.
+ * `perhaps` where the feed does not say whose it was and the window holds a row of that id. Under the
+ * default replica identity the old row is not in the stream, unless a column of the key changed: a table
+ * keyed by its tenant therefore says so of every move, and an update that does not is no move.
+ */
+export function leftTenant(
+  { orgId, entities }: SubscriptionShape,
+  { table, op, orgId: now, before, after }: ChangeEvent,
+  rows: readonly LiveRow[],
+): boolean | 'perhaps' {
+  if (orgId === null || op !== 'update' || now === orgId || !entities.includes(table)) return false;
+  const column = tenantColumnOfTable(table);
+  if (column === null) return false;
+  if (before !== null && before[column] !== undefined) return tenantIn(column, before) === orgId;
+  if (isKeyedByTenant(table)) return false;
+  const held = [before, after].some((row) => row !== null && holds(rows, row.id));
+  return held && 'perhaps';
+}
+
 /** Pre-filter, then match. Returns `null` for "skip this subscription" — the common case. */
 export function bridgeChange(
   shape: SubscriptionShape,
   incremental: IncrementalMatcher,
-  change: ChangeEvent,
+  told: ChangeEvent,
   rows: readonly LiveRow[],
 ): BridgeResult | null {
+  const left = leftTenant(shape, told, rows);
+  if (left === 'perhaps') return { patches: [], refill: true, reread: true };
+  // Whatever the row holds by now, here it is a row deleted.
+  const change: ChangeEvent = left
+    ? { ...told, op: 'delete', after: null, orgId: shape.orgId }
+    : told;
   if (!canAffect(shape, change)) return null;
   const result = heldDeletesOnly(incremental.match(change, rows), rows);
   return result.patches.length === 0 && !result.refill ? null : result;
@@ -83,9 +130,7 @@ export function bridgeChange(
  * (`canAffect`): a window holds its own tenant's rows alone, so another tenant's ids never leave.
  */
 function heldDeletesOnly(result: BridgeResult, rows: readonly LiveRow[]): BridgeResult {
-  if (!result.patches.some((patch) => patch.op === 'delete')) return result;
-  const held = new Set(rows.map((row) => row.id));
-  const patches = result.patches.filter((patch) => patch.op !== 'delete' || held.has(patch.id));
+  const patches = result.patches.filter((patch) => patch.op !== 'delete' || holds(rows, patch.id));
   return patches.length === result.patches.length ? result : { ...result, patches };
 }
 
@@ -108,10 +153,18 @@ export function patchFromChange(change: ChangeEvent): RowPatch | null {
  * The seam to `@ultimat3/query`. Everything else in this package talks to `IncrementalMatcher`, so
  * swapping the matcher — or adopting an external protocol's, per the risk register — touches this
  * function only.
+ *
+ * It decides WHETHER the window moved. What its rows are then is the read's to say: a `ChangeEvent`
+ * carries what is stored, and `sql` may mask, shorten or compute any of it, or leave it out of some
+ * rows, and nothing in a `LiveQuery` tells. Nor that a row which leaves changes none of those that
+ * stay: each may say how many there are. `projection` is for a caller that knows better: its read
+ * hands these columns on as they are stored, in every row, so a patch may be cut from the change.
+ * `query({ live: true })` passes none.
  */
 export function matcherFor(live: LiveQuery, projection?: () => Projection): IncrementalMatcher {
   return {
     entities: live.reads,
+    byRead: projection === undefined,
     match: (change, rows) => {
       // Every row of a relation this query reads is gone: the window cannot be patched, only
       // replaced. `refill` is the matcher's word for exactly that.
@@ -124,18 +177,14 @@ export function matcherFor(live: LiveQuery, projection?: () => Projection): Incr
         row,
         ...(change.before === null ? {} : { before: change.before }),
       });
-      // The window's own rows are the fallback, so a matcher built without a `projection` reader
-      // still narrows once the window holds anything — `live-definition.ts` supplies one because
-      // an EMPTY window is the case rows cannot answer.
-      return toBridgeResult(patches, change, projection?.() ?? projectionOf(rows));
+      return toBridgeResult(patches, change, projection?.());
     },
   };
 }
 
 /**
- * The columns a query's result set actually carries, learned from the rows it returned. `undefined`
- * means nothing has been read yet, and then nothing is narrowed — the shape is unknown, and
- * inventing one would drop columns a caller is owed.
+ * The columns a result set carries as they are stored. `undefined` means nobody vouched for any, and
+ * then nothing is told out of a change: the window is read (`BridgeResult.reread`).
  */
 export type Projection = ReadonlySet<string> | undefined;
 
@@ -156,8 +205,7 @@ export const projectionOf = (rows: readonly LiveRow[]): Projection =>
  * `id` always survives: it is the row's identity on the wire, and `applyToWindow` and every client
  * store key by it.
  */
-export function narrowRow(row: JsonObject, projection: Projection): JsonObject {
-  if (projection === undefined) return row;
+export function narrowRow(row: JsonObject, projection: ReadonlySet<string>): JsonObject {
   const out: JsonObject = {};
   for (const key of Object.keys(row)) {
     if (key === 'id' || projection.has(key)) out[key] = row[key] as JsonObject[string];
@@ -171,6 +219,8 @@ export function toBridgeResult(
   change: ChangeEvent,
   projection?: Projection,
 ): BridgeResult {
+  if (patches.length === 0) return NO_CHANGE;
+  if (projection === undefined) return { patches: [], refill: true, reread: true };
   const out: RowPatch[] = [];
   let refill = false;
   for (const patch of patches) {

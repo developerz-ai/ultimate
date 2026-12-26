@@ -65,7 +65,7 @@ function registered(lower: string, supported: readonly Locale[]): Locale | undef
  * `zh-hans` for `zh-cn`: the script Unicode's likely-subtags data gives a tag that spells none; a
  * spelled one is kept. `undefined` when the data has none or `Intl` cannot parse the tag.
  */
-function impliedScriptTag(lower: string): string | undefined {
+export function impliedScriptTag(lower: string): string | undefined {
   try {
     const { language, script } = new Intl.Locale(lower).maximize();
     return script === undefined ? undefined : `${language}-${script}`.toLowerCase();

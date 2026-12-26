@@ -460,8 +460,23 @@
  * of the page would put a promise into each answer.
  * raised 1096 → 1097, measured 1097 (2026-12-25, #1937): `db/src/snapshot-change.ts`, a migration's
  * sidecar as what it changed, which the release phase reads back to the schema it checks against.
+ * raised 1097 → 1119, measured 1119 (2026-12-26, sweep round 4, new files named against main): twenty-two.
+ * jobs ×5: the steps an attempt still has running when its row goes back (`steps-in-flight.ts`,
+ * `execute-leave.ts`, `watched-wait.ts`), the order a replay answers them in
+ * (`steps-order.ts`) and what became of a step, said once (`steps-trace.ts`). entity ×4:
+ * a `json()` operand as Postgres compares it (`json-operand.ts`), a long `in` list asked once
+ * (`memory-in-list.ts`, `value-key.ts`), a seed whose key holds a null (`seed-null-key.ts`). db ×8: partitions
+ * a role that owns nothing may ask for (`partition-function.ts`, `partition-written.ts`) and why it was
+ * refused (`partition-refused.ts`: loaded lazily, it cost every island's chunk 750 B), a renamed column
+ * kept (`column-rename.ts`, `rename-answer.ts`), an index name that moves to another table
+ * (`index-name-moved.ts`), what was granted on a rebuilt view (`view-grants.ts`), and a
+ * schema closed before the migration that needs it so (`schema-closed.ts`). core ×2: whom a cached answer was for
+ * (`actor-authority.ts`), and `flight-gate.ts`, how many live windows are read again at once: `core`'s barrel
+ * brings it to every role.
+ * policy ×2: the edit a read prints (`scope-fix.ts`), and which error of a rule is about its row
+ * (`row-error.ts`). `cli/src/runtime-queue-release.ts`: split off its file.
  */
-export const MIGRATE_CEILING = 1097;
+export const MIGRATE_CEILING = 1119;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

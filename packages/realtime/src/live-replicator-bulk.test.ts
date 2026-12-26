@@ -188,8 +188,9 @@ describe('a bulk write never costs a subscriber the change after it', () => {
     await insertTag(10, 'green');
     await replicator.settled();
 
-    // The tags window is re-read once, by the change after its bulk write; the events window never.
-    expect(reads).toEqual({ events: 1, tags: 2 });
+    // Each window is read by its subscribe and by the change of its own table, and the tags window once
+    // more after its bulk write. That one costs the events window neither a read nor a snapshot.
+    expect(reads).toEqual({ events: 2, tags: 3 });
     expect(eventsWs.frames.filter((frame) => frame.type === 'snapshot')).toHaveLength(1);
     expect(held(eventsWs)).toEqual(['started', 'step']);
     expect(held(tagsWs)).toEqual(['red', 'green']);

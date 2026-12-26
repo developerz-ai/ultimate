@@ -247,7 +247,7 @@ describe('unit · output', () => {
     expect(renderHuman(result, true)).toContain('      ! a.ts: 470 lines');
   });
 
-  test('a tenant leak and a rewritten dump are printed in full on a green run, the rest is a count', () => {
+  test('a tenant leak, a rewritten dump and a contract warning are printed in full on a green run, the rest is a count', () => {
     const leak =
       'LEAK X_TENANT_LEAK query people, called by tenant B — fix: x exercise people --json';
     const others = ['a.ts: 470 lines', 'a route that says LEAK later in its line'];
@@ -270,6 +270,9 @@ describe('unit · output', () => {
     // The run that says this one rewrote the dump, so the `--verbose` rerun has nothing to list.
     const dump = 'X_SCHEMA_DUMP_DRIFT packages/db/schema: the schema dump was not what …';
     expect(rendered([dump, ...others])[0]).toBe(`      ! ${dump}`);
+    // What broke since the published contract, and what nobody could judge, is the reader's to compare.
+    for (const contract of ['X_MANIFEST_BREAKING 1 breaking …', 'X_MANIFEST_BREAKING was not …'])
+      expect(rendered([contract, ...others])[0]).toBe(`      ! ${contract}`);
     // Alone, with no count beside it; and listed once where everything is.
     expect(rendered([leak])).toHaveLength(1);
     expect(rendered([leak, ...others], true)).toHaveLength(3);

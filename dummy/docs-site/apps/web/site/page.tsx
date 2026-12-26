@@ -28,7 +28,7 @@ export const DEMO_URL = 'https://social-media.ultimate.demo.developerz.ai';
 export const config = defineRoute({
   render: 'static',
   hydrate: 'never',
-  offline: 'precache',
+  offline: 'runtime',
   budget: { js: '0kb' },
   meta: ({ t, url }) => ({
     title: t('site.home.title'),

@@ -27,7 +27,7 @@ const ZONES: readonly SearchableOption[] = [
   { value: 'America/New_York', label: 'New York', group: 'America' },
 ];
 
-const posted = (nodes: readonly RenderNode[]): unknown[] =>
+const posted = (nodes: readonly RenderNode[]): unknown[][] =>
   withAttr(byTag(nodes, 'input'), 'type', 'hidden').map((node) => [
     node.props['name'],
     node.props['value'],
@@ -274,8 +274,121 @@ describe('SearchableSelect under a real Solid runtime', () => {
     act(view.combobox(), 'onKeyDown', keydown('Enter'));
     expect(posted(view.nodes())).toEqual([['tz', 'America/New_York']]);
     view.form.dispatch('reset', {});
+    await new Promise((done) => setTimeout(done, 0));
     solid.flush();
     expect(posted(view.nodes())).toEqual([['tz', 'Europe/Berlin']]);
+    view.dispose();
+  });
+
+  test('a value given as the form is reset stands, in the field the browser emptied too', async () => {
+    const [value, setValue] = solid.createSignal('Europe/Berlin');
+    const seen: unknown[] = [];
+    const view = await mount({
+      name: 'tz',
+      options: ZONES,
+      get value() {
+        return value();
+      },
+      onChange: (next: unknown) => seen.push(next),
+    });
+    await Promise.resolve();
+    view.form.dispatch('reset', {});
+    setValue('Europe/Zurich');
+    solid.flush();
+    // The browser's part: the field has no default of its own.
+    Object.assign(view.field, { value: '' });
+    await new Promise((done) => setTimeout(done, 0));
+    solid.flush();
+    expect([posted(view.nodes()), Reflect.get(view.field, 'value'), seen]).toEqual([
+      [['tz', 'Europe/Zurich']],
+      'Zürich',
+      [],
+    ]);
+    view.dispose();
+  });
+
+  test('a form sent between its reset and the next draw sends the first picks, one cancelled its own', async () => {
+    const view = await mount({
+      name: 'tz',
+      options: ZONES,
+      multiple: true,
+      value: ['Europe/Berlin'],
+    });
+    await Promise.resolve();
+    const pick = (): void => {
+      act(view.combobox(), 'onInput', { currentTarget: { value: 'york' } });
+      act(view.combobox(), 'onKeyDown', keydown('Enter'));
+    };
+    /** What the browser gathered from the fields, another's under the same name too, once heard. */
+    const sent = (): unknown[] => {
+      const formData = new FormData();
+      formData.append('tz', '');
+      for (const [, value] of posted(view.nodes())) formData.append('tz', String(value));
+      view.form.dispatch('formdata', { formData });
+      return formData.getAll('tz');
+    };
+    pick();
+    const both = ['', 'Europe/Berlin', 'America/New_York'];
+    expect(sent()).toEqual(both);
+    view.form.dispatch('reset', { defaultPrevented: true });
+    expect(sent()).toEqual(both);
+    view.form.dispatch('reset', { defaultPrevented: false });
+    expect(sent()).toEqual(['', 'Europe/Berlin']);
+    await new Promise((done) => setTimeout(done, 0));
+    solid.flush();
+    // Drawn, and picked the same again: that reset is over.
+    pick();
+    expect(sent()).toEqual(both);
+    view.dispose();
+    expect(view.form.listeners.get('formdata')?.size).toBe(0);
+  });
+
+  test('a reset somebody cancelled touches neither the pick nor the search, and tells nobody', async () => {
+    const seen: unknown[] = [];
+    // One object for the whole form, as an app holds it: every write makes `value` read again.
+    const [state, setState] = solid.createSignal({ zone: 'Europe/Berlin', error: '' });
+    const view = await mount({
+      name: 'tz',
+      options: ZONES,
+      get value() {
+        return state().zone;
+      },
+      onChange: (zone: string) => {
+        seen.push(zone);
+        setState((now) => ({ ...now, zone }));
+      },
+    });
+    await Promise.resolve();
+    act(view.combobox(), 'onInput', { currentTarget: { value: 'york' } });
+    act(view.combobox(), 'onKeyDown', keydown('Enter'));
+    act(view.combobox(), 'onInput', { currentTarget: { value: 'zur' } });
+    const drawn = () => [
+      posted(view.nodes()),
+      view.combobox().props['value'],
+      view.combobox().props['aria-expanded'],
+    ];
+    const searching = [[['tz', 'America/New_York']], 'zur', 'true'];
+    expect(drawn()).toEqual(searching);
+    seen.length = 0;
+    for (const at of ['before', 'after']) {
+      const event = { defaultPrevented: at === 'before' };
+      view.form.dispatch('reset', event);
+      event.defaultPrevented = true;
+      solid.flush();
+      await new Promise((done) => setTimeout(done, 0));
+      solid.flush();
+      expect([drawn(), seen]).toEqual([searching, []]);
+    }
+    // One that goes through, and the same turn clears the form's error.
+    view.form.dispatch('reset', {});
+    setState((now) => ({ ...now, error: 'gone' }));
+    solid.flush();
+    await new Promise((done) => setTimeout(done, 0));
+    solid.flush();
+    expect([drawn(), seen]).toEqual([
+      [[['tz', 'Europe/Berlin']], 'Berlin', 'false'],
+      ['Europe/Berlin'],
+    ]);
     view.dispose();
   });
 

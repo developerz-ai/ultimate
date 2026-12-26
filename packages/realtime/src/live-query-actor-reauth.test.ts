@@ -3,7 +3,7 @@
 // Each is a way the count the cap reads could leak, overshoot, or be walked around.
 
 import { describe, expect, test } from 'bun:test';
-import { type Actor, userActor } from '@ultimat3/core';
+import { type Actor, UltimateError, userActor } from '@ultimat3/core';
 import { RingChangeBuffer } from './change-buffer';
 import { formatLsn } from './changefeed';
 import type { LiveQueryDefinition } from './live-contract';
@@ -44,6 +44,12 @@ const definition = (wait?: Promise<void>): LiveQueryDefinition => ({
   visible: () => true,
   matcher: () => ({ entities: ['posts'], match: () => ({ patches: [], refill: false }) }),
 });
+
+class PolicyDenied extends UltimateError {
+  constructor() {
+    super({ code: 'X_FORBIDDEN', cause: 'nobody is signed in', fix: 'x policy list --json' });
+  }
+}
 
 let sockets = 0;
 const socketFor = (actor: Actor | null, clientAddress: string | null = null) => {
@@ -151,6 +157,29 @@ describe('the book forgets a socket it no longer counts', () => {
 });
 
 describe('a subscribe in flight across a re-auth', () => {
+  test('is decided for who the socket is by then: one refused as nobody signs in and is served', async () => {
+    const { gate, release } = gated();
+    let asked = 0;
+    const registry = new LiveQueryRegistry({ source: new RingChangeBuffer() }).register({
+      ...definition(),
+      authorize: async ({ actor }) => {
+        asked += 1;
+        if (asked === 1) await gate;
+        if (actor === null) throw new PolicyDenied();
+      },
+    });
+    const { socket } = socketFor(null);
+    const subscribing = registry.subscribe({ socket, name: 'feed', input: 1 });
+    socket.actor = userActor({ id: 'a' });
+    release();
+    expect(await codeOf(subscribing)).toBe('ok');
+    expect(asked).toBe(2);
+    // For whom it is refused, it is.
+    expect(
+      await codeOf(registry.subscribe({ socket: socketFor(null).socket, name: 'feed', input: 1 })),
+    ).toBe('X_FORBIDDEN');
+  });
+
   test('attaching under a principal that filled meanwhile is refused', async () => {
     const { gate, release } = gated();
     const registry = new LiveQueryRegistry({

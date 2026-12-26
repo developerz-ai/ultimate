@@ -2,63 +2,44 @@
 // one a file its owner holds an flock on. A file nobody holds is dead by definition, so a holder or
 // waiter killed by any signal stops counting at that instant and no take-over exists to race.
 //
-//   queue/<time>-<pid>-<id>   a waiter        holds/<pid>-<id>   an admitted reservation
-//   gate                      the admission critical section; only the queue's head takes it
+//   queue/<time>-<pid>-<id>   a waiter        holds/<pid>-<id>   an admitted reservation, of any line
+//   queue-short/…             a waiter of the short line (`heavy-short.ts`), whose holds say so
+//   gate                      the admission critical section; only the head of a queue takes it
+//   joining                   held while a waiter's place is chosen and shown
 //   revised/<pid>-<id>        a shrunk hold's document, renamed in whole; the lock file never moves
 //
 // A holder hands its locked descriptor to the workload, so the kernel frees a reservation only when
 // the holder AND the workload are gone: killing a wrapper never frees memory its child still uses.
 // Holders never wait while holding and children inherit the hold, so the ledger cannot deadlock.
 
-// why: flock needs real descriptors, and Bun ships no descriptor-level file API.
-import {
-  closeSync,
-  ftruncateSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-  writeSync,
-} from 'node:fs';
 // why: Bun ships no path-join primitive.
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { HeavyLedgerUnavailableError, HeavyWaitExpiredError } from './heavy-errors';
+import type { Held, LedgerEntry, LedgerHold, LedgerLine, Live } from './heavy-files';
+import {
+  createEntry,
+  isShort,
+  joinQueue,
+  LEDGER_POLL_MS,
+  liveEntries,
+  lockPath,
+  prepareLedger,
+  publishRevised,
+  QUEUES,
+  sweepTemps,
+  tryLockPath,
+  unique,
+} from './heavy-files';
 import type { TryLock } from './heavy-flock';
 import type { CpuReading } from './heavy-pressure';
 import { cpuAdmission } from './heavy-pressure';
 
-export const LEDGER_POLL_MS = 100;
-/** A temp file this old lost its creator: creating one takes microseconds. */
-const STALE_TEMP_MS = 60_000;
-
-export interface LedgerEntry {
-  readonly pid: number;
-  readonly mb: number;
-  readonly label: string;
-  readonly cwd: string;
-  readonly at: number;
-}
-
-/** An admitted reservation, and the file whose lock it is. */
-export interface LedgerHold extends LedgerEntry {
-  readonly file: string;
-}
+export type { LedgerLine } from './heavy-files';
 
 export interface LedgerView {
   readonly holds: readonly LedgerHold[];
   /** Oldest first: index 0 is the next admission. */
   readonly queue: readonly LedgerEntry[];
-}
-
-export interface Held {
-  readonly path: string;
-  /** The locked descriptor. Handed to a child, it keeps the lock for as long as the child lives. */
-  readonly fd: number;
-  release(): void;
 }
 
 export interface Reservation extends Held {
@@ -90,8 +71,44 @@ export interface ReserveInput {
   readonly maxWaitMs?: number;
   /** The CPU reading the head is judged by (`heavy-pressure.ts`); absent, CPU never holds it. */
   readonly cpu?: () => CpuReading;
+  /** The short line has a share of its own beside `capacityMb`; without it, its holds count here. */
+  readonly besideShort?: boolean;
+  /** The short line's: its own queue, and its own reading of what the holds take from it. */
+  readonly short?: {
+    /** Written into the hold: how the run inside it is started in the main line instead. */
+    readonly again: string;
+    /** `head`: who is next in the main line. */
+    readonly taken: (holds: readonly LedgerEntry[], head: LedgerEntry | undefined) => Taken;
+    /** What a hold that does not parse is charged: enough that nothing here fits beside it. */
+    readonly unreadableMb: number;
+  };
   readonly onWait?: (wait: LedgerWait) => void;
 }
+
+/** What of the ledger's holds counts against one line. */
+export interface Taken {
+  readonly usedMb: number;
+  readonly holds: readonly LedgerEntry[];
+}
+
+export const sumMb = (holds: readonly LedgerEntry[]): number =>
+  holds.reduce((sum, one) => sum + one.mb, 0);
+
+/** The main line has a share of its own, so a short run takes nothing from it. */
+const takenInMain = (all: readonly LedgerEntry[]): Taken => {
+  const holds = all.filter((one) => !isShort(one));
+  return { usedMb: sumMb(holds), holds };
+};
+
+/**
+ * Where no share is set aside for short runs: with one line, beside another invocation's that has two.
+ * And for a run bigger than the main share, which starts when nothing else runs.
+ */
+const takenInBoth = (all: readonly LedgerEntry[]): Taken => ({ usedMb: sumMb(all), holds: all });
+
+/** Past `maxWaitMs`, for a gate that another line's check has: until then nothing was asked. */
+const GATE_BUSY_MS = 1_000;
+const GATE_POLL_MS = 5;
 
 export interface LedgerWait {
   readonly needMb: number;
@@ -104,248 +121,16 @@ export interface LedgerWait {
   readonly cpu?: CpuReading;
 }
 
-const codeOf = (error: unknown): unknown =>
-  typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined;
-
-function unlinkQuiet(path: string): void {
-  try {
-    unlinkSync(path);
-  } catch (error) {
-    if (codeOf(error) !== 'ENOENT') throw error;
-  }
-}
-
-function once(run: () => void): () => void {
-  let spent = false;
-  return () => {
-    if (spent) return;
-    spent = true;
-    run();
-  };
-}
-
-export function prepareLedger(dir: string): void {
-  for (const sub of ['queue', 'holds', 'locks', 'revised']) {
-    mkdirSync(join(dir, sub), { recursive: true, mode: 0o700 });
-  }
-}
-
-const parseEntry = (text: string): LedgerEntry | undefined => {
-  try {
-    const value: unknown = JSON.parse(text);
-    if (typeof value !== 'object' || value === null) return undefined;
-    const field = (name: string): unknown => Reflect.get(value, name);
-    const [pid, mb, at] = [field('pid'), field('mb'), field('at')];
-    if (typeof pid !== 'number' || typeof mb !== 'number' || typeof at !== 'number') {
-      return undefined;
-    }
-    return { pid, mb, at, label: String(field('label')), cwd: String(field('cwd')) };
-  } catch {
-    return undefined;
-  }
-};
-
-/** A live hold whose document does not parse, charged `mb`: its owner and size are unknown. */
-const unreadable = (mb: number): LedgerEntry => ({
-  pid: 0,
-  mb,
-  label: 'an unreadable reservation',
-  cwd: '',
-  at: 0,
-});
-
-/** Where a hold's revised document lives, for the entry `name` under the ledger directory `sub`. */
-const revisedPath = (sub: string, name: string): string => join(dirname(sub), 'revised', name);
-
-/** A hold's revised document, or nothing when it was never shrunk. */
-function readRevised(sub: string, name: string): string | undefined {
-  try {
-    return readFileSync(revisedPath(sub, name), 'utf8');
-  } catch (error) {
-    if (codeOf(error) === 'ENOENT') return undefined;
-    throw error;
-  }
-}
-
-interface Live {
-  readonly name: string;
-  readonly entry: LedgerEntry;
-}
-
-/**
- * The entries whose owner still holds their lock, in name order. A dead one is dropped. A live one
- * that does not parse is dropped too, unless `unreadableMb` is given: admission passes the whole
- * capacity, so a hold it cannot read is never one it admits past.
- */
-function liveEntries(dir: string, tryLock: TryLock, sweep: boolean, unreadableMb?: number): Live[] {
-  let names: string[];
-  try {
-    names = readdirSync(dir).sort();
-  } catch (error) {
-    if (codeOf(error) === 'ENOENT') return [];
-    throw error;
-  }
-  const live: Live[] = [];
-  for (const name of names) {
-    const path = join(dir, name);
-    let fd: number;
-    try {
-      fd = openSync(path, 'r');
-    } catch (error) {
-      if (codeOf(error) === 'ENOENT') continue;
-      throw error;
-    }
-    try {
-      if (tryLock(fd)) {
-        if (sweep) {
-          // The revision first: a reader between the two still finds the larger original.
-          unlinkQuiet(revisedPath(dir, name));
-          unlinkQuiet(path);
-        }
-        continue;
-      }
-      const entry = parseEntry(readRevised(dir, name) ?? readFileSync(fd, 'utf8'));
-      if (entry !== undefined) live.push({ name, entry });
-      else if (unreadableMb !== undefined) live.push({ name, entry: unreadable(unreadableMb) });
-    } finally {
-      closeSync(fd);
-    }
-  }
-  return live;
-}
-
-export const readLedger = (dir: string, tryLock: TryLock): LedgerView => ({
-  holds: liveEntries(join(dir, 'holds'), tryLock, false).map((one) => ({
-    ...one.entry,
-    file: join(dir, 'holds', one.name),
-  })),
-  queue: liveEntries(join(dir, 'queue'), tryLock, false).map((one) => one.entry),
-});
-
-/** Whether the file at `path` is a reservation some live process still holds. */
-export function isHeld(path: string, tryLock: TryLock): boolean {
-  let fd: number;
-  try {
-    fd = openSync(path, 'r');
-  } catch {
-    return false;
-  }
-  try {
-    return !tryLock(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/** Created under a temp name, locked, THEN renamed in: no live entry is ever visible unlocked. */
-function createEntry(root: string, sub: string, name: string, entry: LedgerEntry, lock: TryLock) {
-  const temp = join(root, `tmp-${name}`);
-  const fd = openSync(temp, 'wx');
-  if (!lock(fd)) {
-    closeSync(fd);
-    unlinkQuiet(temp);
-    return undefined;
-  }
-  writeSync(fd, JSON.stringify(entry));
-  const path = join(root, sub, name);
-  renameSync(temp, path);
-  // Unlink before close: the lock must outlast the file, or a sweeper could judge it dead.
-  return {
-    path,
-    fd,
-    release: once(() => {
-      unlinkQuiet(join(root, 'revised', name));
-      unlinkQuiet(path);
-      closeSync(fd);
-    }),
-  };
-}
-
-/** Writes a whole document to a descriptor; a test passes one that stops part way. */
-export type WriteAll = (fd: number, text: string) => void;
-
-/**
- * Publish a shrunk hold's document as `revised/<name>`: written to a temp file, then renamed in, so a
- * reader sees the old document or the new one and never a torn one that parses smaller (200 cut to
- * 150 reads 100 with one digit down). The locked file keeps its inode, so the hold stays live. A
- * write that fails leaves the published document, and so the charge, as it was.
- */
-export function publishRevised(
-  root: string,
-  name: string,
-  text: string,
-  write: WriteAll = writeFileSync,
-): void {
-  const temp = join(root, `tmp-${unique()}`);
-  const fd = openSync(temp, 'wx');
-  try {
-    write(fd, text);
-  } catch (error) {
-    closeSync(fd);
-    unlinkQuiet(temp);
-    throw error;
-  }
-  closeSync(fd);
-  renameSync(temp, join(root, 'revised', name));
-}
-
-/** Under the gate, where no shrink publishes: a temp that lost its creator, a revision its hold. */
-function sweepTemps(root: string, now: number): void {
-  for (const name of readdirSync(join(root, 'revised'))) {
-    try {
-      statSync(join(root, 'holds', name));
-    } catch (error) {
-      if (codeOf(error) !== 'ENOENT') throw error;
-      unlinkQuiet(join(root, 'revised', name));
-    }
-  }
-  for (const name of readdirSync(root)) {
-    if (!name.startsWith('tmp-')) continue;
-    const path = join(root, name);
-    try {
-      if (now - statSync(path).mtimeMs > STALE_TEMP_MS) unlinkQuiet(path);
-    } catch (error) {
-      if (codeOf(error) !== 'ENOENT') throw error;
-    }
-  }
-}
-
-/** A short exclusive lock on `path`, or nothing when another descriptor has it. */
-export function tryLockPath(path: string, label: string, tryLock: TryLock): Held | undefined {
-  const fd = openSync(path, 'a');
-  let held = false;
-  try {
-    held = tryLock(fd);
-  } finally {
-    if (!held) closeSync(fd);
-  }
-  if (!held) return undefined;
-  ftruncateSync(fd, 0);
-  writeSync(fd, `pid ${String(process.pid)}: ${label}\n`);
-  return { path, fd, release: once(() => closeSync(fd)) };
-}
-
-/** Wait for `path`. `onWait` is told once, with whoever the file names as its holder. */
-export async function lockPath(
-  path: string,
-  label: string,
+export const readLedger = (
+  dir: string,
   tryLock: TryLock,
-  onWait?: (holder: string) => void,
-  pollMs: number = LEDGER_POLL_MS,
-): Promise<Held> {
-  let told = false;
-  for (;;) {
-    const held = tryLockPath(path, label, tryLock);
-    if (held !== undefined) return held;
-    if (!told) {
-      told = true;
-      onWait?.(readFileSync(path, 'utf8').trim() || 'an unnamed holder');
-    }
-    await Bun.sleep(pollMs);
-  }
-}
-
-const unique = (): string => `${String(process.pid)}-${crypto.randomUUID()}`;
+  line: LedgerLine = 'main',
+): LedgerView => ({
+  holds: liveEntries(join(dir, 'holds'), tryLock, false)
+    .filter((one) => isShort(one.entry) === (line === 'short'))
+    .map((one) => ({ ...one.entry, file: join(dir, 'holds', one.name) })),
+  queue: liveEntries(join(dir, QUEUES[line]), tryLock, false).map((one) => one.entry),
+});
 
 /** How many units fit now, or 0 when even `min` does not. Too big for the ledger runs alone. */
 export function unitsThatFit(input: {
@@ -378,12 +163,24 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
   const pollMs = Number.isFinite(input.pollMs) ? (input.pollMs as number) : LEDGER_POLL_MS;
   prepareLedger(dir);
   const started = performance.now();
-  const base = { pid: process.pid, label: input.label, cwd: input.cwd };
-  const name = `${String(Date.now()).padStart(15, '0')}-${unique()}`;
-  const ticket = createEntry(
+  const base = {
+    pid: process.pid,
+    label: input.label,
+    cwd: input.cwd,
+    ...(input.short === undefined ? {} : { again: input.short.again }),
+  };
+  const line: LedgerLine = input.short === undefined ? 'main' : 'short';
+  const shared = input.besideShort === true && baseMb + unitMb <= capacityMb;
+  const takenIn = input.short?.taken ?? (shared ? takenInMain : takenInBoth);
+  const unreadableMb = input.short?.unreadableMb ?? capacityMb;
+  const taken = (sweep: boolean): Taken =>
+    takenIn(
+      liveEntries(join(dir, 'holds'), tryLock, sweep, unreadableMb).map((one: Live) => one.entry),
+      line === 'main' ? undefined : liveEntries(join(dir, QUEUES.main), tryLock, false)[0]?.entry,
+    );
+  const ticket = await joinQueue(
     dir,
-    'queue',
-    name,
+    line,
     { ...base, mb: baseMb + units * unitMb, at: Date.now() },
     tryLock,
   );
@@ -395,28 +192,31 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
   try {
     for (;;) {
       let cpu: CpuReading | undefined;
-      const queue = liveEntries(join(dir, 'queue'), tryLock, true);
-      const position = queue.findIndex((one) => one.name === name);
+      /** The other line's check has the gate, for as long as it reads a directory. */
+      let gateBusy = false;
+      const queue = liveEntries(join(dir, QUEUES[line]), tryLock, true);
+      const position = queue.findIndex((one) => one.name === ticket.name);
       if (position === -1) throw new HeavyLedgerUnavailableError(`${dir} was removed mid-wait`);
-      let holds = liveEntries(join(dir, 'holds'), tryLock, position === 0, capacityMb);
+      let now = taken(position === 0);
       if (position === 0) {
         const gate = tryLockPath(join(dir, 'gate'), input.label, tryLock);
+        gateBusy = gate === undefined;
         if (gate !== undefined) {
           try {
             sweepTemps(dir, Date.now());
             // Re-read under the gate: an admission may have landed since the read above.
-            holds = liveEntries(join(dir, 'holds'), tryLock, true, capacityMb);
-            const usedMb = holds.reduce((sum, one) => sum + one.entry.mb, 0);
+            now = taken(true);
+            const { usedMb } = now;
             const granted = unitsThatFit({ capacityMb, usedMb, unitMb, units, minUnits, baseMb });
             const reading = granted > 0 ? input.cpu?.() : undefined;
-            const now = performance.now();
+            const at = performance.now();
             const verdict = cpuAdmission({
               reading,
-              running: holds.length,
-              blockedMs: cpuBlockedAt === undefined ? 0 : now - cpuBlockedAt,
+              running: now.holds.length,
+              blockedMs: cpuBlockedAt === undefined ? 0 : at - cpuBlockedAt,
             });
             if (granted > 0 && verdict === 'wait') {
-              cpuBlockedAt ??= now;
+              cpuBlockedAt ??= at;
               cpu = reading;
             } else cpuBlockedAt = undefined;
             if (granted > 0 && verdict === 'admit') {
@@ -467,32 +267,30 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
           }
         }
       }
-      const usedMb = holds.reduce((sum, one) => sum + one.entry.mb, 0);
       // Behind the head, the queue is held by whatever holds the head: say CPU when that is it.
-      if (cpu === undefined && position > 0 && holds.length > 0) {
+      if (cpu === undefined && position > 0 && now.holds.length > 0) {
         const reading = input.cpu?.();
         if (reading?.busy === true) cpu = reading;
       }
       const wait: LedgerWait = {
         needMb: Math.min(baseMb + units * unitMb, capacityMb),
-        usedMb,
+        ...now,
         capacityMb,
         position: position + 1,
         queued: queue.length,
-        holds: holds.map((one) => one.entry),
         ...(cpu === undefined ? {} : { cpu }),
       };
-      const key = `${String(position)}|${cpu === undefined ? '' : 'cpu'}|${holds.map((one) => one.name).join(',')}`;
+      const key = `${String(position)}|${cpu === undefined ? '' : 'cpu'}|${now.holds.map((one) => `${String(one.pid)}-${String(one.at)}`).join(',')}`;
       if (key !== said) {
         said = key;
         input.onWait?.(wait);
       }
       const { maxWaitMs } = input;
       const left = (maxWaitMs ?? Number.POSITIVE_INFINITY) - (performance.now() - started);
-      if (maxWaitMs !== undefined && left <= 0) {
+      if (maxWaitMs !== undefined && left <= (gateBusy ? -GATE_BUSY_MS : 0)) {
         throw new HeavyWaitExpiredError({ label: input.label, maxWaitMs, wait });
       }
-      await Bun.sleep(Math.min(pollMs, left));
+      await Bun.sleep(gateBusy ? Math.min(pollMs, GATE_POLL_MS) : Math.min(pollMs, left));
     }
   } finally {
     ticket.release();

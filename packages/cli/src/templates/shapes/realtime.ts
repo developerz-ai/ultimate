@@ -17,13 +17,6 @@ const API = 'apps/web/api/index.ts';
 const POLICY = 'apps/web/app/post/policy.ts';
 const REPO = 'apps/web/app/post/repo.ts';
 const CREATE = 'apps/web/app/post/actions/create-post.ts';
-const CREATE_TEST = 'apps/web/app/post/actions/create-post.test.ts';
-const CREATE_CONTRACT = 'apps/web/app/post/actions/create-post.contract.test.ts';
-const QUEUE_ANCHOR =
-  "// One store per process: without this, one test's rows are the next test's fixtures.\n";
-/** The queue `postCreated` lands in, for this file: a process-global port, put back at its end. */
-const QUEUE_SWAP =
-  "// The queue createPost's enqueue lands in, swapped for this file and put back when it ends.\nbeforeAll(() => swapAdapter('jobs', memoryJobDriver()));\n\n";
 const EXERCISE = 'apps/web/exercise.ts';
 const ORG = "'00000000-0000-4000-8000-000000000002'";
 
@@ -84,26 +77,6 @@ export async function rename(id: string, title: string): Promise<Post> {
     await postCreated.enqueue({ params: { id: row.id, orgId: row.orgId } });
     return row;
 `,
-  },
-  // createPost now enqueues, and a test process installs no queue: each suite that runs its
-  // handler swaps in the memory driver, as the job suite next door does.
-  {
-    path: CREATE_TEST,
-    find: "import { testActor } from '@ultimat3/policy';\nimport { afterEach, expect, unitTest } from '@ultimat3/testing';\n",
-    replace:
-      "import { memoryJobDriver } from '@ultimat3/jobs';\nimport { testActor } from '@ultimat3/policy';\nimport { afterEach, beforeAll, expect, swapAdapter, unitTest } from '@ultimat3/testing';\n",
-  },
-  { path: CREATE_TEST, find: QUEUE_ANCHOR, replace: `${QUEUE_SWAP}${QUEUE_ANCHOR}` },
-  {
-    path: CREATE_CONTRACT,
-    find: "import { testActor } from '@ultimat3/policy';\nimport { contractTest, expect } from '@ultimat3/testing';\n",
-    replace:
-      "import { memoryJobDriver } from '@ultimat3/jobs';\nimport { testActor } from '@ultimat3/policy';\nimport { beforeAll, contractTest, expect, swapAdapter } from '@ultimat3/testing';\n",
-  },
-  {
-    path: CREATE_CONTRACT,
-    find: "const target = createPost.named('createPost');\n",
-    replace: `const target = createPost.named('createPost');\n\n${QUEUE_SWAP}`,
   },
   {
     path: API,
