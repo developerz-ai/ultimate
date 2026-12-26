@@ -3,7 +3,9 @@
 // `driver-pg.ts` holds the Postgres store, this file the map-backed one, `steps.ts` the runner
 // both are handed to. Same contract, and `steps.test.ts` is where the contract is pinned.
 
-import type { StepRecord, StepStore } from './steps';
+import { LeaseLostError } from './errors';
+import type { StepRecord, StepStore } from './steps-store';
+import { comesLate } from './steps-store';
 
 export function memoryStepStore(): StepStore {
   const byRun = new Map<string, Map<string, StepRecord>>();
@@ -19,7 +21,10 @@ export function memoryStepStore(): StepStore {
     get(runId, name) {
       return Promise.resolve(byRun.get(runId)?.get(name));
     },
-    put(record) {
+    put(record, by) {
+      if (by !== undefined && comesLate(record, byRun.get(record.runId)?.get(record.name))) {
+        return Promise.reject(new LeaseLostError({ job: by.job, jobId: by.jobId }));
+      }
       // Through JSON, exactly as the pg store persists it (`JSON.stringify(output ?? null)`): a
       // live reference replayed a `Date` here and a string in production, so a step that worked
       // in every test broke on the first retry against Postgres.
