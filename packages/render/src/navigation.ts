@@ -123,7 +123,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     (root, address) => hold(root, new URL(address, rendered).href),
   );
 
-  const request = (url: string, purpose: 'soft' | 'prefetch', init?: RequestInit) =>
+  const request = (url: string, purpose: 'soft' | 'refresh' | 'prefetch', init?: RequestInit) =>
     fetchDocument(win, doc, url, purpose, init);
 
   const prefetch = (url: string): void => {
@@ -181,25 +181,25 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         const body = options.body === undefined ? {} : { body: options.body };
         return request(url, 'soft', { method, ...body, signal }).finally(forget);
       }
-      return heldOrFetched(cache, url, () => request(url, 'soft', { signal }));
+      const purpose = options.refresh === undefined ? 'soft' : 'refresh';
+      return heldOrFetched(cache, url, () => request(url, purpose, { signal }));
     });
 
   const navigate = async (url: string, options: NavigateOptions = {}): Promise<void> => {
-    // The redirect chain's only exit is `hops >= NAVIGATION_MAX_HOPS`, which `NaN` never meets.
-    // `hops` is this router's own recursion counter (nothing outside it can reach `navigate`), so a
-    // non-count is a broken caller, not input: it fails CLOSED as an exhausted chain — one request,
-    // then the browser loads the page — instead of shipping the error renderer (~2 KB) to every page.
+    // The redirect chain's only exit is `hops >= NAVIGATION_MAX_HOPS`, which `NaN` never meets. Only
+    // this router counts them, so a non-count is a broken caller, not input: it fails CLOSED as an
+    // exhausted chain, one request and then a load, and no page ships the error renderer (~2 KB).
     const asked = options.hops ?? 0;
     const hops = Number.isSafeInteger(asked) && asked >= 0 ? asked : NAVIGATION_MAX_HOPS;
     const method = options.method ?? 'GET';
-    // After an answer for another principal or build was shown in place, this tab is no longer
-    // trusted to swap: every navigation is a real load (`answerMovesTab`).
+    const { refresh } = options;
+    // An answer for another principal or build was shown in place (`answerMovesTab`): only real loads.
     if (untrusted && method === 'GET') {
       if (options.fromHash === true) modal.clear();
       else loadInstead(url);
       return;
     }
-    if (refreshYields(options.refresh, inflight)) return;
+    if (hops === 0 && refreshYields(refresh, inflight)) return;
     const detail = { url, method };
     if (!doc.dispatchEvent(new CustomEvent(NAVIGATE_EVENT, { detail, cancelable: true }))) return;
     inflight?.abort();
@@ -213,7 +213,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     if (method === 'GET' && navigatingTo !== rendered) modal.loading(url);
     if (options.history !== 'none') scroll.save();
     const mark = (): void => doc.documentElement.setAttribute(NAVIGATING_ATTRIBUTE, '');
-    const progress = showsProgress(options.refresh)
+    const progress = showsProgress(refresh)
       ? win.setTimeout(mark, NAVIGATION_PROGRESS_DELAY_MS)
       : undefined;
     /** A streamed answer's rest no page took: cancelled on the way out, so its request ends. */
@@ -223,7 +223,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       try {
         answer = await answerFor(url, options, mine.signal);
       } catch {
-        if (mine.signal.aborted || refreshFailsQuietly(options.refresh)) return;
+        if (mine.signal.aborted || refreshFailsQuietly(refresh)) return;
         // A GET that never arrived is the browser's to try; a POST that failed is never re-sent.
         if (method === 'GET') loadInstead(url);
         else failed(url, method, 'the request failed on the network', false);
@@ -231,12 +231,18 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       }
       unread = answer.rest;
       if (mine.signal.aborted) return;
+      if (refreshFailsQuietly(refresh, answer.status)) return;
       if (method === 'POST') answered(answer);
       const next =
         answer.html === null ? null : new DOMParser().parseFromString(answer.html, 'text/html');
       const facts = responseFactsOf(doc, next, answer, { method, requested: url, hops });
       const verdict = responseVerdict(facts);
       const landed = `${withoutFragment(url)}${new URL(url).hash}`;
+      const arrived = (at: string): void => {
+        if (refresh !== undefined) refresh.settled = true;
+        restore(at);
+        doc.dispatchEvent(new CustomEvent(NAVIGATED_EVENT, { detail: { url: landed } }));
+      };
       const shown = modal.presentationOf(next, landed, {
         fromHash: options.fromHash === true,
         method,
@@ -266,6 +272,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
             // Out of a modal, a redirect's target takes the modal's entry: Back never reopens it.
             history: options.history === 'none' || modal.address !== undefined ? 'replace' : 'push',
             hops: hops + 1,
+            refresh,
           });
           return;
         case 'hand-over':
@@ -282,32 +289,31 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       const leave = shown === 'page' ? modal.leaveFor(options.history, landed) : undefined;
       const history = leave === undefined ? options.history : leave === 'back' ? 'none' : leave;
       try {
-        // Owned from the moment they are appended: a navigation aborted after this point left its
-        // sheets in the head for good, styling every page after it — the next swap retires an
-        // owned sheet its page does not link.
+        // Owned from the moment they are appended, so the next swap retires those its page does not
+        // link: a navigation aborted after this point left its sheets in the head for good.
         const sheetsLoaded = await loadStylesheets(doc, missingStylesheets(doc, next), owned);
         if (mine.signal.aborted) return;
-        // A sheet that did not load (a rolling deploy's other replica serves another build's
-        // assets) would swap in an unstyled page: a GET is the browser's to load whole, a refresh
-        // ends quietly, a POST (never re-sent) swaps but keeps the sheets the tab already has.
+        // Without a sheet (a rolling deploy's other replica) the page would be unstyled: a GET is the
+        // browser's to load, a refresh ends quietly, a POST swaps and keeps the sheets the tab has.
         if (!sheetsLoaded) {
-          if (refreshFailsQuietly(options.refresh)) return;
+          if (refreshFailsQuietly(refresh)) return;
           if (method === 'GET') {
             loadInstead(url);
             return;
           }
         }
+        let whole = next;
+        // A modal is shown whole: its holes are read to the end first.
+        if (shown === 'modal' && unread !== null) {
+          const rest = await drain(unread);
+          if (mine.signal.aborted) return;
+          whole = new DOMParser().parseFromString(`${answer.html ?? ''}${rest}`, 'text/html');
+        }
+        const hold = holdFor(doc, refresh, hops > 0);
+        if (hold === null) return;
         if (shown === 'modal') {
-          // A modal is shown whole: its holes are read to the end first.
-          let whole = next;
-          if (unread !== null) {
-            const rest = await drain(unread);
-            if (mine.signal.aborted) return;
-            whole = new DOMParser().parseFromString(`${answer.html ?? ''}${rest}`, 'text/html');
-          }
           await modal.present(whole, addressOf(landed), landed, modalHistory(method, history));
-          restore(landed);
-          doc.dispatchEvent(new CustomEvent(NAVIGATED_EVENT, { detail: { url: landed } }));
+          arrived(landed);
           return;
         }
         if (leave === 'back') {
@@ -318,14 +324,12 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         modal.dismiss();
         let swapped: ReturnType<typeof swapDocument> | undefined;
         let scrolled: (() => boolean) | undefined;
-        const hold = holdFor(doc, options.refresh);
-        if (hold === null) return;
         await swapIn(
           win,
           hold,
           () => {
-            // A newer navigation started while the sheets loaded: this answer is no longer asked for.
-            if (mine.signal.aborted) return;
+            // While a view transition waited, a newer navigation started, or the visitor began to type.
+            if (mine.signal.aborted || refresh?.held?.() === true) return;
             // The page leaving stops reading its holes: nothing of it lands in this one.
             filling?.abort();
             swapped = swapDocument(doc, next, owned, sheetsLoaded);
@@ -358,10 +362,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         );
         landFocus(doc, live, hold);
         // The address, not `landed`: a refusal shown in place stands at its form's page.
-        restore(win.location.href);
-        doc.dispatchEvent(new CustomEvent(NAVIGATED_EVENT, { detail: { url: landed } }));
-        // Scripts and listeners ran since the swap: a newer navigation, or `stop()`, may have
-        // taken the body. The holes left unread are then cancelled below, never filled.
+        arrived(win.location.href);
+        // Scripts and listeners ran: a newer navigation, or `stop()`, may have taken the body.
         if (!mine.signal.aborted) reconcile();
         if (mine.signal.aborted) return;
         if (unread !== null) {
