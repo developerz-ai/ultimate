@@ -86,6 +86,150 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   record replays through `trace()`. **`claimName` reads a Set**; `usedNames()` keeps
   `MAX_TRACE_NAMES` (200).
 
+## `step.waitForEvent` on a bus that is not stored
+
+- **`step.waitForEvent` on a bus with `stored === false` is REFUSED outside development and
+  test** (`steps-wait.ts` reads `bus?.stored === false && !isLocal({ fallback: 'production' })`) with `X_DRIVER_UNAVAILABLE`:
+  the aging cohort parks to its 24 h timeout and resolves `undefined`, silently, nothing being
+  written before the timeout. The mirror that got it right is `eventPrompt()`
+  (`@ultimat3/scraping` `src/event-prompt.ts`).
+
+## Steps still running when the body is over
+
+- **A row goes back once the steps its body left running are recorded, or cut at their bound**
+  (2026-12-25).
+  `Promise.all([step.run('charge', fn), step.sleep('1h')])` rejects with the suspension while the
+  charge is on the wire. Handed back at that instant, the charge's record was refused, and the next
+  attempt charged again; with `once` it was dead-lettered `X_STEP_OUTCOME_UNKNOWN`, nothing having
+  failed. A throw beside a running step did the same. `execute-leave.ts` waits before every settle
+  that hands the row back or gives it up, never before an unwind, which has its own 5 s.
+- **A park ends the body at once, and what fails beside it after that is uncounted** (2026-12-25). It was
+  tried the other way for a day: a park held in the body until its neighbours had ended, so that their
+  failure was the body's. That changed which step a `Promise.race` hears first (406 of 1,500 random jobs
+  answered differently on a later replay, 58 before), and a sleep under a `withLock` waited for the very
+  step that wanted the lock. What is left: the failure goes on the row with the park
+  (`LeftBehind.unheard`) and is warned about, `jobs.step.failed-unheard`. **Known gap:** it runs again at
+  the wake, 30 days on under `sleep('30d')`. Counting it needs
+  to know whether a `catch` of the body's would have taken it, which a body that is over cannot say.
+- **A step behind a call that is no step is refused, and named** (`jobs.step.not-started`, 2026-12-26).
+  `Promise.all([step.waitForEvent('answer'), (async () => { await own(); await step.run('ask', fn) })()])`
+  parks while `own()` runs, at every attempt, and `ask` never starts: 4 of 6 jobs ended without their
+  answer. On 33.3.0 `ask` ran after the hand-back, its record refused: all 6 were answered, with 9 asks.
+  Not repaired but said, once per job and step. A repair would keep the step's name on the run without a
+  claim, wake one parked row by its id on every driver, a method `JobDriver` lacks, and hold the next
+  park back until that step began: the held park above, which changed what races answer. The call in a step
+  of its own is waited for as it is.
+- **A step a drain cut makes the run due now** (`interrupted`): nothing of it failed, and beside
+  `sleep('30d')` a deploy put it off for as long.
+- **A step cut at the bound makes the run due now too, once for each sleep or wait** (2026-12-26). It is
+  uncounted, so due at every cut, a step that never ends in time ran again each lease for 30 days: only an
+  attempt that BEGAN one of its parks does it (`StepSuspension.begun`), and the next one finds that on the
+  record. Not for a `once` step: it would not run, only fail before the sleep it races has answered.
+- **The bound is the job's `timeout`, counted from the attempt's start; with none, one lease**
+  (`visibleAt - updatedAt`, both the claim statement's). Never none at all: a step that ends only on
+  its signal would hold the slot for good. Past the bound the signal aborts BEFORE the nack.
+- **A body that failed waits one lease at most, whatever its `timeout`**: its retry, its dead letter and
+  its slot wait for this. The price: a step longer than that beside a failure is cut and run again.
+- **Its failure is what goes back, before a drain takes the row.** The hand-back is uncounted and
+  carries no error: a job of one attempt tried a wrong password once per deploy. The cut-off tells the
+  run until when it has (`JobDrainedError.verdictBy`, half way to the hand-back), so that a step told to
+  stop still has its chance to be recorded. An instant and no length: counted afresh by each wait, a last
+  progress write of 800 ms and 500 ms for the steps came after a hand-back at 1 s. A process that is
+  KILLED in the wait leaves no verdict; the row ends as a lapsed lease.
+- **Nothing starts once the body failed** (`bodyFailed`, read off the attempt's scope at that instant).
+  Asked only when the wait begins, a branch still started its charge during the last progress write.
+- **What is held around steps goes back when they have ended** (`holdingForSteps`): a `limiter`'s place,
+  `withLimiter`'s, a `withLock`. Released as the body threw, three calls were out under
+  `concurrency: 1`. The attempt's end releases it whatever the step does, a completed one's too: its own
+  signal never aborts, and a hung step kept the lock for the life of the process (`JobScope.over`).
+  Given back, it covers nothing: a branch that waited for something of its own between two steps, under a
+  body that caught the failure, started its next one beside the new holder. It is refused (`Holder.over`).
+  After a function that ANSWERED too (2026-12-26): a race's loser began its next step beside the next
+  holder, on 33.3.0 as well. Not for the job's own `limiter`, held around the body and not in it: a step a
+  completed body left behind still runs, limiter or not.
+  Kept for a hung step, it goes back with the step around the call too, when that is given up on: the
+  attempt may go on for hours after it. Closed (`close`) before it is given back under a call that still runs, too: a `withLimiter` given up on with
+  the `stepTimeout` around it, a `withLock` whose lease was lost. And a branch under it neither sleeps nor
+  waits (`uncovered`): its park woke the run for a branch nobody awaits.
+- **The wait is over once nothing could be recorded** (`StepWrites.recordable`): a cancel, a lost
+  lease, a lost slot. The store knows up to a heartbeat before the signal: its first
+  `X_JOB_LEASE_LOST` closes the attempt, or a body that catches it ran every step that was left.
+- **No step starts under an attempt that no longer owns the run**, whatever the job, nor past the
+  drain's cut-off: the row goes back within a second, and the next worker ran the same step beside
+  it. One on the wire then is still recorded, and a sleep or a wait still parks.
+- **A `once` step cut while `started` is on the wire is taken back**, past the attempt's own end and
+  fenced by the claim (`takeBack`); `leave` does not close under it. The function is called in the same
+  promise job as the question whether it may be (`begin`): a stop that landed a job or two later began it
+  all the same.
+  A `started` whose answer was lost is written again like a completed step's, then taken back: the function
+  had not been called, and the next replay said `X_STEP_OUTCOME_UNKNOWN`. One that gets no answer at all is
+  waited for 500 ms once the attempt closes, and taken back before the row goes (`recording`, `enough`). It
+  may still come after that, so the store decides: under one claim a `started` with fewer `attempts` than
+  what is stored is refused (`comesLate`), taken back or ended a step having one more. In the statement, on
+  the row it locks, and in no new column. `jobDriverConformance` holds a driver of an app's own to it, as a
+  warning until the next major; without it such a step can still end as `X_STEP_OUTCOME_UNKNOWN`.
+- **Known gap: a cancel or a lost lease while a `compensate` step is on the wire.** Its record is
+  refused, so nothing says an undo is owed, and the row ends `cancelled` with the charge standing.
+
+- **The run wakes at the earliest instant any of its steps parked for**, and a wait on a waking bus is
+  asked once more after the attempt has waited, and again once the row IS parked (`LeftBehind.parked`): a
+  publish wakes only the runs it finds `suspended`, so one that landed beside the nack waited out the
+  15 min backstop. There the run wakes itself, with the statement a commit does (`EventLookup.wake`).
+  One more `find` per park on a waking bus. Its poll and its wake are the run's from the moment the wait is
+  stored (`parking`): thrown only after that second `find`, a stalled one took both along, and the run slept
+  as long as the sleep beside it. Several waits are asked at once (`anyYes`): one lookup that
+  does not answer hid the event of the next.
+
+## The order a replay answers in
+
+- **Steps on the record are answered in the order they completed, one at a time** (`steps-order.ts`,
+  2026-12-25). On a replay each kind of step took a number of microtasks of its own, so a
+  `Promise.race([waitForEvent, sleep('3d')])` whose sleep came due later could answer differently: an
+  order was shipped, then cancelled. Live answers follow the same order, or the first replay would differ
+  from the attempt that wrote it: a record on its way to the store holds back the ones after it.
+- **Between two answers the promise jobs run out, and never a turn of the loop** (`promisesRun`,
+  `process.nextTick`). With `setImmediate` there, a refused lock, a timeout or a failed `fetch` got in
+  between a winner on the record and its turn.
+- **Whatever ends a body comes after every step completed before it** (`StepOrder.settled`): a step that
+  fails, a park, and a `withLimiter` or `withLock` that refuses outside a step (`askingAround`; a park out of either
+  goes as a park). A loser
+  that failed at once on the replay, a `once` one above all, killed jobs that had passed the race: 6 of
+  6 on Postgres and Redis, all done on 33.3.0. Those ends leave in the order they came. They wait 500 ms at
+  most for a record on its way: past it the attempt's own bounds count, not a `timeout` spent waiting.
+  A FAILURE waits on while an answer that has landed is held back by such a record: that answer wins on
+  the next replay whatever the body hears now, so heard first, the failure cost an attempt, or a body
+  that caught it went the other way. The steps beside it get what is left
+  of the lease it has waited in, not a second one (`heldMs`). A park does not wait on, nothing acts on one,
+  but it leaves behind a failure that came before it.
+- **A record stands once the store takes it under the claim, and until that claim is gone a write without an
+  answer may land** (2026-12-26, #2040). One rule for what an attempt may still say and do:
+  - **Only a fenced write confirms** (`record`, `steps-write.ts`). The same record is written again, three times
+    at most: under one claim twice is once, and it is refused where the run is somebody else's. For a day it
+    was read back, without a fence: the next worker's `started` read as this one's, and both charged. A read
+    says one thing, that a record is missing.
+  - **No answer passes a record before it that may land** (`over`, `steps-order.ts`): not after a lease, nor on a
+    drain, whose signal aborts well before the row goes back. The write landed, was first on the next replay,
+    and the race flipped. After a lease the store is asked again (`inTime`). Known to be missing then, the
+    later ones go on without it (`gone`): a failed attempt would run that step again. With a write still on the
+    wire, or no such answer, they are refused (`unsure`), and the next attempt goes by the record.
+  - Nobody waiting, a write takes as long as it takes: a body that awaits that step itself waits on, as on
+    33.3.0. A verdict (`judged`) is still passed over after one lease.
+- **A stored event has its place from the moment the body asks for it** (`judged`, 2026-12-26). It is parsed
+  on every replay, and an async `schema` took longer than the promise jobs between two answers: a sleep
+  recorded after it won. Meanwhile it counts as a record on its way, so a verdict that never comes holds the
+  others for one lease, and one that refuses lets them go at once.
+- **Known gap: a race won by a failure the body catches.** That step runs again on every replay, so a
+  slower one on the record is answered first. 33.3.0 does the same. Replaying the failure needs what was
+  thrown and that the body went on after it on the record, and a caught step would no longer be tried again.
+- **`completedAt` is strictly increasing within a run** (`stamp`): `max(now, latest + 1)`. Two steps end in
+  one millisecond, and the next worker's clock may be behind. No column was added: rows of an earlier
+  release sort by the same instant, ties by `startedAt`, then by name.
+- **Nothing waits for a step the body has not asked for**: it may never ask. One passed over and asked for
+  later is still given before the ones after it. What that leaves: a race against work that is no step,
+  and a caught failure, which is no `completed` record. Holding answers back for 60 turns won 5 of 147.
+- **Between two releases the order differs.** A run whose attempts alternate between workers with and
+  without this can flip; a run that only moves forward to it flips less than it did before.
+
 ## Staged row ids
 
 - **A staged row's id IS its job's id, and its `runId` is allocated at stage** (`x_outbox.run_id`):

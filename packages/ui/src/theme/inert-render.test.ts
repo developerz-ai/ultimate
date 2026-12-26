@@ -70,9 +70,17 @@ function h(
 }
 
 const SKIPPED_PROPS = new Set(['children', 'ref', 'innerHTML']);
+/** The `default…` props `@ultimat3/render` writes as the state they stand for (`form-element.ts`). */
+const FOLDED = new Map([
+  ['defaultValue', 'value'],
+  ['defaultChecked', 'checked'],
+  ['defaultSelected', 'selected'],
+]);
 
 function attributes(props: Record<string, unknown>): string {
   return Object.entries(props)
+    .filter(([name]) => !Object.hasOwn(props, FOLDED.get(name) ?? ''))
+    .map(([name, value]): [string, unknown] => [FOLDED.get(name) ?? name, value])
     .filter(([name, value]) => {
       if (SKIPPED_PROPS.has(name) || name.startsWith('on')) return false;
       return value !== undefined && value !== null && value !== false;

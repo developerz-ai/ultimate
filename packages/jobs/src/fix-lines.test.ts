@@ -49,6 +49,30 @@ describe('fix lines', () => {
     expect(DEAD_FIELD.test('drop jobs: from apps/<app>/runtime.ts')).toBe(false);
   });
 
+  // Boot applies `app.config.ts`'s `drain` section AFTER the app's modules load, and `defineConfig` gives
+  // that section a `deadlineMs` whether the app names one or not (`serve-boot.ts`, `lifecycleForRole`; an
+  // app with no config file has no section): a call the app makes is overwritten, so the three
+  // `drain-abandoned` lines sent an operator to an edit that left the next job cut at 25 s again.
+  test('no fix: raises the drain budget with a call the boot overwrites', async () => {
+    const offenders: string[] = [];
+    const named: string[] = [];
+    for (const name of sources()) {
+      for (const [, , body] of (await read(name)).matchAll(FIX_LINE)) {
+        if (body === undefined) continue;
+        if (body.includes('configureLifecycle(')) offenders.push(`${name}: ${body}`);
+        const option = /^drain: \{ (\w+): [\d_]+ \}/.exec(body)?.[1];
+        if (option !== undefined) named.push(`${name}: ${option}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+    // Each one, and no other, names the option that is read for its role, letter for letter.
+    expect(named.sort()).toEqual([
+      'outbox-relay.ts: workerDeadlineMs',
+      'scheduler.ts: deadlineMs',
+      'worker.ts: workerDeadlineMs',
+    ]);
+  });
+
   test('every fix: in this package is non-empty', async () => {
     for (const name of sources()) {
       const text = await read(name);
