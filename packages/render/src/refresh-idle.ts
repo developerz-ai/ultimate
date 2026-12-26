@@ -20,6 +20,13 @@ export const PRESS_HOLD_MS = 10_000;
  */
 export const REFRESH_TIMEOUT_MS = 30_000;
 
+/**
+ * A refresh that failed (no network, a server too busy) is asked for again after this and up to
+ * `RETRY_JITTER_MS` more, so the pages one outage cut off do not all come back in the same second.
+ */
+export const RETRY_MS = 15_000;
+export const RETRY_JITTER_MS = 5_000;
+
 const KEY: unique symbol = Symbol.for('ultimate.refresh-idle');
 
 /** What the scheduler reads of the window; injected by the tests. */
@@ -54,7 +61,11 @@ export function scheduleRefresh(): void {
 }
 
 /** The page's one scheduler over `win`, created on first use. Internal: tests inject `win`/`clock`. */
-export function refreshIdleOn(win: IdleWindow, clock: Pick<Clock, 'monotonic'>): () => void {
+export function refreshIdleOn(
+  win: IdleWindow,
+  clock: Pick<Clock, 'monotonic'>,
+  random: () => number = Math.random,
+): () => void {
   const host = win as StateHost;
   const existing = host[KEY];
   if (existing !== undefined) return existing.schedule;
@@ -121,20 +132,22 @@ export function refreshIdleOn(win: IdleWindow, clock: Pick<Clock, 'monotonic'>):
     const router = win.__xNavigation;
     let settled = false;
     let deadline: number | undefined;
-    const done = (ran: boolean): void => {
+    const done = (ran: boolean | 'failed'): void => {
       // Once per run: a hung answer landing after its timeout belongs to no run.
       if (settled) return;
       settled = true;
       win.clearTimeout(deadline);
       state.running = false;
-      if (ran) {
+      if (ran === true) {
         pump();
         return;
       }
       // Skipped — a navigation in flight, an open modal, the visitor busy when the answer landed:
-      // still owed, and asked again after a quiet second rather than spun on at once.
+      // still owed, and asked again after a quiet second rather than spun on at once. Failed: the
+      // page on screen is the old one, so it is owed too, at a pace an outage can bear.
       state.owed = true;
-      state.timer = win.setTimeout(pump, QUIET_MS);
+      const wait = ran === 'failed' ? RETRY_MS + random() * RETRY_JITTER_MS : QUIET_MS;
+      state.timer = win.setTimeout(pump, wait);
     };
     if (router === undefined) {
       done(true);
@@ -142,7 +155,7 @@ export function refreshIdleOn(win: IdleWindow, clock: Pick<Clock, 'monotonic'>):
     }
     // Given up on, a hung refresh counts as run: retrying it would only ask the same stuck router.
     deadline = win.setTimeout(() => done(true), REFRESH_TIMEOUT_MS);
-    // A failed refresh is not retried here: the router already handed the visitor its own answer.
+    // A refresh that THREW is not retried: the router already handed the visitor its own answer.
     router.refresh(() => heldFor() > 0).then(done, () => done(true));
   };
 

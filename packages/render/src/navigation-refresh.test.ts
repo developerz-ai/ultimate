@@ -225,8 +225,47 @@ describe('refresh()', () => {
   });
   test('a refresh that fails on the network fails quietly: no reload under the reader', async () => {
     const { win } = tab({});
-    expect(await currentRouter()?.refresh()).toBe(true);
+    expect(await currentRouter()?.refresh()).toBe('failed');
     await settle();
     expect(win.assigned).toEqual([]);
+  });
+
+  // With a service worker a failed request never rejects: the worker answers it.
+  test.each([
+    ['an offline worker, with an empty 503', () => new Response('', { status: 503 })],
+    ['a server too busy, with JSON', () => Response.json({ code: 'X_BUSY' }, { status: 503 })],
+    [
+      'a server that failed, with its error page',
+      () => htmlAnswer('page:500', page('Oops'), { status: 500 }),
+    ],
+    ['a rate limit, with a 429', () => Response.json({ code: 'X_RATE' }, { status: 429 })],
+  ])('a refresh answered by %s keeps the page, and the next one is taken', async (_by, answer) => {
+    let broken = true;
+    const { doc, win, calls } = tab({
+      '/a': () => (broken ? answer() : htmlAnswer('page:A2', page('A2'))),
+    });
+    const before = doc.body;
+    expect(await currentRouter()?.refresh()).toBe('failed');
+    await settle();
+    expect([win.assigned, doc.body === before, doc.title]).toEqual([[], true, 'A']);
+    broken = false;
+    await refresh();
+    expect(doc.title).toBe('A2');
+    expect(calls).toEqual(['GET /a refresh', 'GET /a refresh']);
+  });
+
+  test('a page that is gone is the answer: the refresh shows it', async () => {
+    const { doc, win } = tab({
+      '/a': () => htmlAnswer('page:404', page('Not found'), { status: 404 }),
+    });
+    await refresh();
+    expect([doc.title, win.assigned]).toEqual(['Not found', []]);
+  });
+
+  test('a click that is answered by a failure is still the browser’s to load', async () => {
+    const { win } = tab({ '/b': () => new Response('', { status: 503 }) });
+    await currentRouter()?.navigate('http://app.test/b');
+    await settle();
+    expect(win.assigned).toEqual(['http://app.test/b']);
   });
 });

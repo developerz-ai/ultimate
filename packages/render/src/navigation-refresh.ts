@@ -9,11 +9,11 @@ import { type FocusMark, focusMain, markFocus, restoreFocus, transition } from '
 /**
  * One `refresh()` in flight: `held` is asked again at the swap — the visitor may have started
  * typing or opened a dialog while the page was fetched — and `settled` is what `refresh()` answers:
- * `true` once it landed OR failed (neither is owed again), `false` when it was skipped.
+ * `true` once it landed, `'failed'` when no page came back, `false` when it was skipped.
  */
 export interface RefreshRun {
   readonly held: (() => boolean) | undefined;
-  settled: boolean;
+  settled: boolean | 'failed';
 }
 
 /** Held across a refresh's swap: where focus was. `undefined` for an ordinary navigation. */
@@ -58,13 +58,20 @@ export function swapIn(
 }
 
 /**
- * Whether a navigation whose answer never came (the network, `NAVIGATION_TIMEOUT_MS`) ends here,
- * quietly: a refresh is. Reloading a page under a reader is what a refresh exists to prevent, and
- * the page on screen is still the visitor's; settled, so the scheduler does not owe it again.
+ * A failure that says nothing of the page: too many requests, or a 5xx, which is also how an offline
+ * service worker answers. A 404 is the page's own answer: what was on screen is gone.
  */
-export function refreshFailsQuietly(run: RefreshRun | undefined): boolean {
-  if (run === undefined) return false;
-  run.settled = true;
+const refusedForNow = (status: number): boolean => status === 429 || status >= 500;
+
+/**
+ * Whether a navigation whose answer never came (the network, `NAVIGATION_TIMEOUT_MS`: no `status`) or
+ * was refused for now (`refusedForNow`) ends here, quietly: a refresh does.
+ * Reloading a page under a reader is what a refresh exists to prevent, and the page on screen is
+ * still the visitor's. `scheduleRefresh()` asks again later (`RETRY_MS`).
+ */
+export function refreshFailsQuietly(run: RefreshRun | undefined, status?: number): boolean {
+  if (run === undefined || (status !== undefined && !refusedForNow(status))) return false;
+  run.settled = 'failed';
   return true;
 }
 

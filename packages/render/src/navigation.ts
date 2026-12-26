@@ -123,7 +123,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     (root, address) => hold(root, new URL(address, rendered).href),
   );
 
-  const request = (url: string, purpose: 'soft' | 'prefetch', init?: RequestInit) =>
+  const request = (url: string, purpose: 'soft' | 'refresh' | 'prefetch', init?: RequestInit) =>
     fetchDocument(win, doc, url, purpose, init);
 
   const prefetch = (url: string): void => {
@@ -181,7 +181,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         const body = options.body === undefined ? {} : { body: options.body };
         return request(url, 'soft', { method, ...body, signal }).finally(forget);
       }
-      return heldOrFetched(cache, url, () => request(url, 'soft', { signal }));
+      const purpose = options.refresh === undefined ? 'soft' : 'refresh';
+      return heldOrFetched(cache, url, () => request(url, purpose, { signal }));
     });
 
   const navigate = async (url: string, options: NavigateOptions = {}): Promise<void> => {
@@ -231,6 +232,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       }
       unread = answer.rest;
       if (mine.signal.aborted) return;
+      if (refreshFailsQuietly(options.refresh, answer.status)) return;
       if (method === 'POST') answered(answer);
       const next =
         answer.html === null ? null : new DOMParser().parseFromString(answer.html, 'text/html');

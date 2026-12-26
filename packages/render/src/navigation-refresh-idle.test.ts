@@ -5,7 +5,13 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { click, currentRouter, page, stopRouter, tab } from './navigation-controller-fixture';
 import { h, htmlAnswer, settle } from './navigation-dom-fixture';
 import { NAVIGATING_ATTRIBUTE, NAVIGATION_PROGRESS_DELAY_MS } from './navigation-rules';
-import { type IdleWindow, QUIET_MS, refreshIdleOn } from './refresh-idle';
+import {
+  type IdleWindow,
+  QUIET_MS,
+  RETRY_JITTER_MS,
+  RETRY_MS,
+  refreshIdleOn,
+} from './refresh-idle';
 
 afterEach(stopRouter);
 
@@ -15,7 +21,8 @@ const field = () => [h('input', { id: 'q', name: 'q' })];
 
 /** A tab on `/a` whose answers wait to be let go, in the order they were asked for. */
 function slowTab() {
-  const waiting: { readonly path: string; readonly go: () => void }[] = [];
+  const waiting: { readonly path: string; readonly go: () => void; readonly fail: () => void }[] =
+    [];
   let version = 0;
   const nextVersion = (): string => {
     version += 1;
@@ -29,12 +36,19 @@ function slowTab() {
           const said = title();
           resolve(htmlAnswer(`page:${said}`, page(said, {}, field())));
         },
+        fail: () => resolve(new Response('', { status: 503 })),
       });
     });
   const { win, doc, calls } = tab(
     { '/a': later('/a', nextVersion), '/slow': later('/slow', () => 'Slow') },
     page('A', {}, field()),
   );
+  const release = async (path: string, how: 'go' | 'fail'): Promise<void> => {
+    const at = waiting.findIndex((one) => one.path === path);
+    expect(at).toBeGreaterThanOrEqual(0);
+    waiting.splice(at, 1)[0]?.[how]();
+    await settle();
+  };
   const timers = win.holdTimers();
   let now = 0;
   const idle = {
@@ -59,12 +73,9 @@ function slowTab() {
       await settle();
     },
     /** The oldest answer still waiting for `path`. */
-    async answer(path: string): Promise<void> {
-      const at = waiting.findIndex((one) => one.path === path);
-      expect(at).toBeGreaterThanOrEqual(0);
-      waiting.splice(at, 1)[0]?.go();
-      await settle();
-    },
+    answer: (path: string) => release(path, 'go'),
+    /** The same one, as an offline service worker answers it. */
+    refuse: (path: string) => release(path, 'fail'),
   };
 }
 
@@ -108,7 +119,7 @@ describe('scheduleRefresh() over the router', () => {
       await answer('/slow');
       expect({ title: doc.title, marked: marked() }).toEqual({ title: 'Slow', marked: false });
       await pass(QUIET_MS);
-      expect(calls).toEqual(['GET /slow soft', 'GET /slow soft']);
+      expect(calls).toEqual(['GET /slow soft', 'GET /slow refresh']);
     },
   );
 
@@ -139,6 +150,26 @@ describe('scheduleRefresh() over the router', () => {
     await pass(QUIET_MS);
     await answer('/a');
     expect({ title: doc.title, asked: calls.length }).toEqual({ title: 'A2', asked: 2 });
+  });
+
+  test('an answer that failed changes nothing on the page, and is asked for again until it lands', async () => {
+    const { win, doc, calls, schedule, pass, answer, refuse } = slowTab();
+    const before = doc.body;
+    schedule();
+    await refuse('/a');
+    await pass(RETRY_MS + RETRY_JITTER_MS);
+    await refuse('/a');
+    expect({ same: doc.body === before, title: doc.title, loaded: win.assigned }).toEqual({
+      same: true,
+      title: 'A',
+      loaded: [],
+    });
+    expect(calls).toEqual(['GET /a refresh', 'GET /a refresh']);
+    await pass(RETRY_MS + RETRY_JITTER_MS);
+    await answer('/a');
+    expect(doc.title).toBe('A1');
+    await pass(2 * (RETRY_MS + RETRY_JITTER_MS));
+    expect(calls).toHaveLength(3);
   });
 
   test('a refresh() the page asks for itself still shows progress', async () => {

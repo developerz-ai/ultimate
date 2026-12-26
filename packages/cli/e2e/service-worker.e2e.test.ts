@@ -254,6 +254,25 @@ describe.skipIf(chrome === undefined && !required)(
     );
 
     test(
+      "offline, the client router's visit gets the offline document, its refresh does not",
+      async () => {
+        await page.goto('/');
+        const asked = async (purpose: string): Promise<unknown> =>
+          browser?.page.evaluate(
+            `fetch('/feed', { headers: { 'x-ultimate-navigation': '${purpose}' } }).then(async (r) => r.status + ' ' + /<h1>(.*)<\\/h1>/.exec(await r.text())?.[1])`,
+          );
+        await browser?.page.offline?.(true);
+        try {
+          expect(await asked('soft')).toBe(`200 ${MARKER.offline}`);
+          expect(await asked('refresh')).toBe('503 undefined');
+        } finally {
+          await browser?.page.offline?.(false);
+        }
+      },
+      TEST_TIMEOUT_MS,
+    );
+
+    test(
       'back online, the network answers again rather than the cache',
       async () => {
         await page.goto('/feed');

@@ -3,7 +3,14 @@
 // asks, nothing after a lost session, and one state per page however many chunks carry the module.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { rescope } from '@ultimat3/core/page';
-import { type IdleWindow, QUIET_MS, REFRESH_TIMEOUT_MS, refreshIdleOn } from './refresh-idle';
+import {
+  type IdleWindow,
+  QUIET_MS,
+  REFRESH_TIMEOUT_MS,
+  RETRY_JITTER_MS,
+  RETRY_MS,
+  refreshIdleOn,
+} from './refresh-idle';
 
 const KEY = Symbol.for('ultimate.refresh-idle');
 
@@ -22,7 +29,7 @@ function fakeTab(withRouter = true) {
   let next = 1;
   const timers = new Map<number, { fn: () => void; at: number }>();
   const handlers = new Map<string, Set<() => void>>();
-  const settles: ((ran: boolean) => void)[] = [];
+  const settles: ((ran: boolean | 'failed') => void)[] = [];
   const heldSeen: ((() => boolean) | undefined)[] = [];
   const state = {
     hidden: false,
@@ -41,10 +48,10 @@ function fakeTab(withRouter = true) {
   const win = {
     __xNavigation: withRouter
       ? {
-          refresh: (held?: () => boolean): Promise<boolean> => {
+          refresh: (held?: () => boolean): Promise<boolean | 'failed'> => {
             refreshes += 1;
             heldSeen.push(held);
-            return new Promise<boolean>((resolve) => settles.push(resolve));
+            return new Promise<boolean | 'failed'>((resolve) => settles.push(resolve));
           },
         }
       : undefined,
@@ -92,7 +99,7 @@ function fakeTab(withRouter = true) {
     emit(type: string): void {
       for (const fn of handlers.get(type) ?? []) fn();
     },
-    async settle(ran = true): Promise<void> {
+    async settle(ran: boolean | 'failed' = true): Promise<void> {
       settles.shift()?.(ran);
       await Promise.resolve();
       await Promise.resolve();
@@ -238,6 +245,39 @@ describe('scheduleRefresh', () => {
     await tab.settle(true);
     tab.advance(QUIET_MS * 3);
     expect(tab.refreshes()).toBe(2);
+  });
+
+  test('a refresh that failed is asked for again after RETRY_MS and its jitter, until one lands', async () => {
+    const tab = fakeTab();
+    const wait = RETRY_MS + RETRY_JITTER_MS / 2;
+    refreshIdleOn(tab.win, tab.clock, () => 0.5)();
+    for (let asked = 1; asked <= 3; asked += 1) {
+      expect(tab.refreshes()).toBe(asked);
+      await tab.settle('failed');
+      tab.advance(wait - 1);
+      expect(tab.refreshes()).toBe(asked);
+      tab.advance(1);
+    }
+    expect(tab.refreshes()).toBe(4);
+    await tab.settle();
+    tab.advance(wait * 2);
+    expect(tab.refreshes()).toBe(4);
+  });
+
+  test('the next change does not wait for that retry, and the retry is held as any other', async () => {
+    const tab = fakeTab();
+    const schedule = refreshIdleOn(tab.win, tab.clock, () => 0);
+    schedule();
+    await tab.settle('failed');
+    schedule();
+    expect(tab.refreshes()).toBe(2);
+    await tab.settle('failed');
+    tab.state.active = { tagName: 'INPUT' };
+    tab.advance(RETRY_MS);
+    expect(tab.refreshes()).toBe(2);
+    tab.state.active = null;
+    tab.advance(QUIET_MS);
+    expect(tab.refreshes()).toBe(3);
   });
 
   test('a refresh that never settles is given up after REFRESH_TIMEOUT_MS, and the next ask runs', async () => {

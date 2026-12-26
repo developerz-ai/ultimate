@@ -82,7 +82,7 @@ into. Raise a route's `budget.js` by the measured amount (`bun run budget-raises
 
 ## What the server enforces
 
-Every router request carries `x-ultimate-navigation: soft | prefetch`, the document's
+Every router request carries `x-ultimate-navigation: soft | refresh | prefetch`, the document's
 `x-ultimate-surface: <app>:<surface>`, its principal (`x-ultimate-navigation-scope`, when the
 document has one) and, on a GET, its `x-ultimate-build`. `@ultimat3/http` answers **before auth,
 before any hook, before the handler**:
@@ -90,8 +90,8 @@ before any hook, before the handler**:
 | Request | Route | Answer |
 |---|---|---|
 | prefetch | anything but a page declaring `'prefetch'` (actions, queries, assets, storage, app routes, pages) | `204`, nothing ran |
-| soft GET | anything but a page of THIS router's `<app>:<surface>` (a download, an evidence GET, a `'document'` page, another surface or app) | `204` + `x-ultimate-location: <same url>`; the router loads it for real, and it runs once |
-| soft GET | a page rendered for another principal than the router's document | `204` + `x-ultimate-location`, before `load` |
+| soft or refresh GET | anything but a page of THIS router's `<app>:<surface>` (a download, an evidence GET, a `'document'` page, another surface or app) | `204` + `x-ultimate-location: <same url>`; the router loads it for real, and it runs once |
+| soft or refresh GET | a page rendered for another principal than the router's document | `204` + `x-ultimate-location`, before `load` |
 | GET | a tab on another build | `409` from the existing build check; the router loads the page for real |
 | any router request answered with a 3xx (a form's 303, a sign-in wall, a `load`'s `setRedirect`, an OAuth or payment hop) | any | `204` + `x-ultimate-location: <target>`, cookies kept. The handler ran once; the router follows a same-origin target as its own next request, and hands another origin to the browser. A target that is not `http:`/`https:` (or will not parse) is never handed over: the header names the requested URL instead, as a path |
 | POST | any | never gated: it is the form's submission |
@@ -540,6 +540,7 @@ app imports; read `.code` when the two halves of an app may disagree on where th
 | announcer | the new title | not written |
 | a navigation already in flight | aborted by the newer one | kept: the refresh resolves and does nothing, since that navigation fetches fresh anyway |
 | an open modal | — | nothing is fetched; the modal and the page beneath stay |
+| no answer, a 429 or a 5xx (the server's, or an offline service worker's) | the server's error page, or the browser loads the URL | the page on screen stays as it is, typed text included. A scheduled one is asked for again: [below](#scheduling-a-refresh) |
 
 Proof: `packages/render/src/navigation-refresh.test.ts`, and in Chrome
 `packages/cli/e2e/client-navigation-refresh.e2e.test.ts`.
@@ -557,6 +558,9 @@ any number of calls while one runs owe exactly one more. It is held — owed, pa
 | a navigation runs (`data-x-navigating`) | after it |
 | within `QUIET_MS` (1 s) of a scroll, wheel, key or press | 1 s after the last one |
 | a press is down | on release, or 10 s after it (a lost `pointerup`) |
+
+One that fails (no answer, a 429, a 5xx) changes nothing on the page and is asked for again after 15 s
+plus up to 5 s, held by the same rules, until one lands. The next call does not wait for that.
 
 How long the answer takes is no reason to hold it: a page on a slow line is re-read once per change
 too (`packages/render/src/navigation-refresh-idle.test.ts`).
