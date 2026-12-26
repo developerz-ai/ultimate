@@ -166,6 +166,7 @@ console.log(kept.pid)`,
       hold.opened();
       // A checkpoint can change the bytes without changing the file size or clock tick.
       writeFileSync(control, 'edited');
+      expect(controlStamp(dir)).toEndWith(`:${Buffer.from('edited').toString('base64')}`);
       expect([hold.isUntouched(), lostDataDir()]).toEqual([false, undefined]);
       hold.wrote(controlStamp(dir) ?? expect.unreachable('no control file'));
       expect([hold.isUntouched(), lostDataDir()]).toEqual([true, undefined]);
