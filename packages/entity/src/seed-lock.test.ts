@@ -1,0 +1,168 @@
+// The lock the seeds share, held by a seed in an open transaction from its first write: how often it
+// is taken, and that nothing read before it was there decides a write. Two sessions that wait for
+// each other are `seed.live.test.ts`'s.
+
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import {
+  generateMigration,
+  pgliteClient,
+  raw,
+  setDbClient,
+  statementsOf,
+  withTransaction,
+} from '@ultimat3/db';
+import { integer, text, uuid } from './columns';
+import { type Driver, memoryDriver } from './database';
+import { entity } from './entity';
+import { SEED_LOCK } from './lock-key';
+import { memoryLockWaiters } from './memory-lock';
+import { postgresDriver } from './pg-driver';
+import { clearRegistry } from './registry';
+import { defineSeed } from './seed';
+
+const PGLITE_BOOT_MS = 30_000;
+
+const plans = entity('seed_lock_plans', {
+  columns: {
+    id: uuid().primaryKey(),
+    region: text({ max: 10 }).nullable(),
+    code: text({ max: 10 }),
+    price: integer(),
+  },
+  indexes: [{ on: ['region', 'code'], unique: true }],
+});
+
+const client = pgliteClient();
+
+beforeAll(async () => {
+  setDbClient(client);
+  const migration = generateMigration({
+    entities: [plans.$describe()],
+    name: 'seed lock',
+    now: new Date('2026-12-26T00:00:00.000Z'),
+  });
+  for (const statement of statementsOf(migration.up)) await client.execute(raw(statement));
+}, PGLITE_BOOT_MS);
+
+beforeEach(() => client.execute(raw('truncate seed_lock_plans')));
+
+afterAll(async () => {
+  setDbClient(undefined);
+  await client.close();
+});
+
+afterAll(() => {
+  clearRegistry();
+});
+
+describe('the seeds` lock, in a transaction', () => {
+  /** What a seed of three writes did, and how often it took the lock. */
+  const run = async (open: () => Driver, options: { readonly dryRun?: boolean } = {}) => {
+    let held = 0;
+    const calm = open();
+    const driver: Driver = {
+      ...calm,
+      repo: (target) => {
+        const repo = calm.repo(target);
+        const { holdKey } = repo;
+        if (holdKey === undefined) return repo;
+        return {
+          ...repo,
+          holdKey: async (key, given) => {
+            held += 1;
+            return holdKey(key, given);
+          },
+        };
+      },
+    };
+    const seed = defineSeed('three', async ({ upsert }) => {
+      await Promise.all(
+        ['a', null, 'b'].map((region) =>
+          upsert(plans, { by: ['region', 'code'] }, { region, code: 'pro', price: 1 }),
+        ),
+      );
+    });
+    return { ...(await seed.run({ driver, ...options })).metrics, held };
+  };
+
+  test('is taken once, before the first write; by no run that writes nothing or has none open', async () => {
+    const wrote = { inserted: 3, updated: 0, skipped: 0 };
+    expect(await run(postgresDriver, { dryRun: true })).toEqual({ ...wrote, held: 1 });
+    expect(await run(postgresDriver)).toEqual({ ...wrote, held: 0 });
+    const kept = await withTransaction(() => run(postgresDriver));
+    expect(kept).toEqual({ inserted: 0, updated: 0, skipped: 3, held: 0 });
+    await client.execute(raw('truncate seed_lock_plans'));
+    expect(await withTransaction(() => run(postgresDriver))).toEqual({ ...wrote, held: 1 });
+  });
+
+  test('is none of the memory driver`s: its seed runs in a database transaction, and holds nothing', async () => {
+    const memory = memoryDriver();
+    await withTransaction(async () => {
+      expect(await run(() => memory)).toEqual({ inserted: 3, updated: 0, skipped: 0, held: 1 });
+      // Asked for, and not taken: another caller has it at once, with that transaction still open.
+      const free = memory.repo(plans).lockKey?.('seed', async () => 'free', SEED_LOCK);
+      expect(await free).toBe('free');
+      expect(memoryLockWaiters()).toBe(0);
+    });
+  });
+
+  test('is not asked of a driver that cannot hold one', async () => {
+    const without = (): Driver => {
+      const calm = memoryDriver();
+      return {
+        ...calm,
+        repo: (target) => {
+          const { holdKey: _none, ...rest } = calm.repo(target);
+          return rest;
+        },
+      };
+    };
+    const ran = await withTransaction(() => run(without));
+    expect(ran).toEqual({ inserted: 3, updated: 0, skipped: 0, held: 0 });
+  });
+
+  test('every upsert that read before the lock was there reads once more, not only the first to ask', async () => {
+    const codes = ['first', 'waiter', 'late'];
+    const rows = codes.map((code) => plans.$parse({ region: 'eu', code, price: 1 }));
+    const allRead = Promise.withResolvers<void>();
+    const locked = Promise.withResolvers<void>();
+    let reads = 0;
+    const calm = postgresDriver();
+    const driver: Driver = {
+      ...calm,
+      repo: (target) => {
+        const repo = calm.repo(target);
+        return {
+          ...repo,
+          findMany: async (args) => {
+            const found = await repo.findMany(args);
+            reads += 1;
+            if (reads === codes.length) {
+              allRead.resolve();
+              // The last to read has its answer only when the lock is there already.
+              await locked.promise;
+            }
+            return found;
+          },
+          holdKey: async (key, given) => {
+            // What the seed before this one commits while this one waits.
+            await allRead.promise;
+            await calm.repo(plans).insertAll(rows);
+            await repo.holdKey?.(key, given);
+            locked.resolve();
+          },
+        };
+      },
+    };
+    const seed = defineSeed('late', async ({ upsert }) => {
+      await Promise.all(
+        codes.map((code) =>
+          upsert(plans, { by: ['region', 'code'] }, { region: 'eu', code, price: 1 }),
+        ),
+      );
+    });
+    const { metrics } = await withTransaction(() => seed.run({ driver }));
+    expect(metrics).toEqual({ inserted: 0, updated: 0, skipped: 3 });
+    expect(reads).toBe(6);
+  });
+});

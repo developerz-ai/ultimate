@@ -10,6 +10,7 @@ import {
   type PgliteClient,
   pgliteClient,
   raw,
+  recordingClient,
   statementsOf,
 } from '@ultimat3/db';
 import { t } from '@ultimat3/schema';
@@ -101,6 +102,9 @@ const both = async (predicate: Predicate): Promise<readonly unknown[]> => [
   await answer(memory, predicate),
   await answer(postgres, predicate),
 ];
+
+/** No type declares it yet. */
+const { rawJSON } = JSON as unknown as { readonly rawJSON: (text: string) => object };
 
 const REFUSED = ['X_INVARIANT_VIOLATED', 'X_INVARIANT_VIOLATED'];
 
@@ -284,10 +288,136 @@ describe('in: a list longer than one statement can bind', () => {
     expect(await both({ column: 'big', op: 'in', value: bigs })).toEqual([[0], [0]]);
   }, 60_000);
 
+  test('a json() list is one parameter however short, and one value is compared as `eq` compares it', async () => {
+    const client = recordingClient();
+    const sent = async (...where: readonly Predicate[]) => {
+      await postgresRepo(rows, { client }).count({ where });
+      return client.statements.at(-1);
+    };
+    const mixed = [{ k: 'v' }, '{"k":"w"}', 5, null, 'draft'];
+    const short = await sent({ column: 'data', op: 'in', value: mixed });
+    expect(short?.values).toEqual(['[{"k":"v"},{"k":"w"},5,"draft"]']);
+    const one = await sent({ column: 'data', op: 'in', value: [{ k: 'v' }] });
+    expect(one).toEqual(await sent({ column: 'data', op: 'eq', value: { k: 'v' } }));
+    expect(one?.values).toEqual(['{"k":"v"}']);
+    // Bound one by one, two lists that each fit were past what a statement binds.
+    const long = Array.from({ length: 32_767 }, (_, at) => ({ k: String(at) }));
+    const list: Predicate = { column: 'data', op: 'in', value: long };
+    const full = await sent(
+      list,
+      { ...list, value: [...long] },
+      { column: 'n', op: 'eq', value: 1 },
+    );
+    expect(full?.values).toHaveLength(3);
+    expect(await both({ column: 'data', op: 'in', value: mixed })).toEqual([
+      [0, 1, 2],
+      [0, 1, 2],
+    ]);
+  });
+
+  test('long json() lists leave a statement room for its limit, and for each other', async () => {
+    const values = Array.from({ length: 65_535 }, (_, at) => ({ k: String(at) }));
+    const asked: Predicate = { column: 'data', op: 'in', value: [...values, { k: 'v' }] };
+    expect(await both(asked)).toEqual([
+      [0, 1, 2],
+      [0, 1, 2],
+    ]);
+    const where = [asked, { ...asked, value: [...values.slice(0, 40_000), { k: 'v' }, null] }];
+    for (const repo of [memory, postgres]) {
+      expect((await repo.findMany({ where, limit: 5 })).rows).toHaveLength(3);
+      expect(await repo.count({ where: [{ ...asked, value: values }] })).toBe(0);
+    }
+  }, 60_000);
+
   test('a kind with no array form is refused past the budget by both drivers', async () => {
     const lists = Array.from({ length: PAST }, () => ['a']);
     expect(await both({ column: 'tags', op: 'in', value: lists })).toEqual(REFUSED);
   });
+});
+
+describe('contains and contained-by on json(): the operand is read as JSON', () => {
+  test.each([
+    ['a function', { k: () => 1 }],
+    ['no number', { k: Number.NaN }],
+    ['a Map', new Map([['k', 'v']])],
+    ['a Map with a property of its own', Object.assign(new Map(), { k: 'v' })],
+    ['a Set with a property nobody set', Object.assign(new Set(), { k: undefined })],
+    ['a bigint', { k: 1n }],
+    ['raw JSON of a number JS rounds', { k: rawJSON('9007199254740993') }],
+    ['a value whose toJSON answers nothing', { k: { toJSON: () => undefined } }],
+  ])(
+    '%s is refused by both: dropped, it left {}, which every object contains',
+    async (_, value) => {
+      expect(await both({ column: 'data', op: 'contains', value })).toEqual(REFUSED);
+      expect(await both({ column: 'data', op: 'contained-by', value })).toEqual(REFUSED);
+    },
+  );
+
+  test.each([
+    ['contains', { k: 'v' }, [0, 1, 2]],
+    ['contains', { k: 'w' }, []],
+    ['contains', { k: 'v', gone: undefined }, [0, 1, 2]],
+    ['contains', { k: rawJSON('"v"') }, [0, 1, 2]],
+    ['contained-by', { k: 'v', more: new Date(0) }, [0, 1, 2]],
+    ['contains', null, []],
+  ] as const)('%s %p answers the same rows in both', async (op, value, expected) => {
+    expect(await both({ column: 'data', op, value })).toEqual([expected, expected]);
+  });
+});
+
+// `in` reads a list or nothing, on every kind: 33.3.0 answered no row, whatever the scalar was.
+test.each([5n, new Map(), '{"k":"v"}', { k: 'v' }, undefined])(
+  'an `in` on a json() column whose operand is no list answers no row in both: %p',
+  async (value) => {
+    expect(await both({ column: 'data', op: 'in', value })).toEqual([[], []]);
+  },
+);
+
+describe('an operand is judged when the read begins, whatever rows there are', () => {
+  const bad: readonly Predicate[] = [
+    { column: 'data', op: 'eq', value: 5n },
+    { column: 'data', op: 'in', value: [{ k: 'v' }, 5n] },
+    { column: 'data', op: 'contains', value: new Map() },
+    { column: 'at', op: 'gt', value: 5 },
+    { column: 'n', op: 'eq', value: 1.5 },
+    { column: 'n', op: 'gt', value: 'abc' },
+    { column: 'n', op: 'like', value: '1%' },
+    { column: 'label', op: 'like', value: 'a\\' },
+    { column: 'flag', op: 'contains', value: true },
+  ];
+  const never: Predicate = { column: 'id', op: 'eq', value: idAt(9) };
+  const always: Predicate = { column: 'id', op: 'neq', value: idAt(9) };
+  const group = (op: 'or' | 'and', members: readonly Predicate[]): Predicate => ({
+    column: '$or',
+    op,
+    value: members,
+  });
+  const codeOf = async (send: Promise<unknown>): Promise<unknown> =>
+    send.then(
+      () => 'answered',
+      (error: unknown) => (error as { code?: unknown }).code,
+    );
+
+  test.each(bad.map((each) => [`${each.column} ${each.op}`, each] as const))(
+    '%s is refused with no row to compare, and where a group would never come to it',
+    async (_, asked) => {
+      for (const repo of [memory, postgres]) {
+        for (const where of [
+          [never, asked],
+          [group('or', [always, asked])],
+          [group('and', [never, asked])],
+        ]) {
+          const read = codeOf(repo.findMany({ where }));
+          expect([where.length, await read]).toEqual([where.length, 'X_INVARIANT_VIOLATED']);
+          expect(await codeOf(repo.count({ where }))).toBe('X_INVARIANT_VIOLATED');
+          expect(await codeOf(repo.deleteWhere({}, { where }))).toBe('X_INVARIANT_VIOLATED');
+        }
+      }
+      expect(await codeOf(memoryRepo(rows).findMany({ where: [asked] }))).toBe(
+        'X_INVARIANT_VIOLATED',
+      );
+    },
+  );
 });
 
 describe('like: a pattern matches text', () => {

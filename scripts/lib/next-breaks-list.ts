@@ -47,6 +47,19 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
     ],
   },
   {
+    ids: 'json() operand',
+    title: 'a string on a `json()` column is only that string',
+    change:
+      "`andWhere('settings', 'eq', JSON.stringify(value))` finds rows that hold that very string and no longer the value it spells; 33.x logs `entity.json.text_operand` once per column, so search for every such call and pass the value itself, on 33.x already. Two values cannot stand by themselves there: JSON's `null` is `{ toJSON: () => null }`, on 34 too, and a string that is JSON text, such as `'5'`, is `{ toJSON: () => '5' }` on 33.x and `'5'` once you are on 34",
+    sources: [
+      {
+        path: 'packages/entity/src/json-operand.ts',
+        anchor: 'Removed in 34.0.0: a string is then only that string.',
+      },
+    ],
+    removes: [{ path: 'packages/entity/src/json-operand.ts', symbol: 'spelledBy' }],
+  },
+  {
     ids: '101-08 Sass',
     title: 'the ui effect mixins take an `fx-` prefix',
     change:

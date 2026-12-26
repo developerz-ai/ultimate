@@ -5,7 +5,23 @@
 import { assert } from '@ultimat3/core';
 import type { EntityCore } from './entity';
 import { readPlan } from './plan';
-import type { RepoOptions } from './repo';
+import type { HoldOptions, RepoOptions } from './repo';
+
+const FOR_SEEDS = Symbol('the lock the seeds share');
+
+/**
+ * The options that ask for the one lock of no table and no tenant: what every seed inserts the first
+ * row of a key with a NULL under (`seed-null-key.ts`). Held to the seed's commit, a lock per table
+ * would have two seeds that fill the same tables the other way round wait for each other. A symbol of
+ * this file, and no key: whatever string a caller has, it is a key of its table and its tenant.
+ */
+export const SEED_LOCK: HoldOptions & { readonly [FOR_SEEDS]: true } = Object.freeze({
+  [FOR_SEEDS]: true as const,
+});
+
+/** Whether a call asks for the seeds' lock, and not for one of its table. */
+export const isSeedLock = (options: RepoOptions | HoldOptions | undefined): boolean =>
+  options !== undefined && FOR_SEEDS in options;
 
 /**
  * `<table>:<tenant or ->:<key>`. `-` is an entity with no tenant, or a `crossTenant()` sweep that
@@ -16,6 +32,8 @@ export const lockKeyInput = <Row>(
   key: string,
   options: RepoOptions | undefined,
 ): string => {
+  // One colon, and every other input has two.
+  if (isSeedLock(options)) return 'ultimate:seed-null-key';
   assert(
     key.trim() !== '',
     `${entity.$name}.lockKey() was given a blank key, so every caller would share one lock`,

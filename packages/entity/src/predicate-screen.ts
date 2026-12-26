@@ -4,6 +4,7 @@
 // each against the entity it is about.
 
 import { columnFor } from './column';
+import { kindOf } from './cursor';
 import type { EntityCore } from './entity';
 import { invariantViolated } from './errors';
 import { isOperator, operatorUnknown } from './operator';
@@ -37,13 +38,18 @@ export const screenPredicates = <Row>(
     // An undeclared column is refused HERE, for both drivers: Postgres could never resolve it
     // (`physicalName`), and memory read it off the row as NULL — rows in one, a refusal in the other.
     // `matches` names `SEARCH_PROPERTY`, which is not a column by design.
-    const [property = predicate.column] = predicate.column.split('.');
+    const [property = predicate.column, part] = predicate.column.split('.');
     if (predicate.op !== 'matches' && columnFor(entity.$columns, property) === undefined) {
       throw invariantViolated(
         entity.$name,
         'column',
         `no column "${predicate.column}" — pick from: ${Object.keys(entity.$columns).join(', ')}`,
       );
+    }
+    // A part no `money()` column has (`physicalName`'s refusal, word for word): memory read it off a
+    // `json()` value, or found none, and answered rows for a predicate Postgres never could.
+    if (part !== undefined && kindOf(entity, predicate.column) === undefined) {
+      throw invariantViolated(entity.$name, property, `${property} has no part "${part}"`);
     }
     const column = columnFor(entity.$columns, predicate.column);
     if (column?.$meta.kind === 'money' && !isNullTest(predicate)) {
