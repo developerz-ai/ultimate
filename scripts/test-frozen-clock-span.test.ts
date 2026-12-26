@@ -17,9 +17,21 @@ const scan = (source: string) => scanFrozenClockSpans(path, source);
 const start = 'const started = Date.now();\n';
 
 for (const body of [
-  'expect(Date.now() - started).toBeLessThan(2_000);',
+  'await somethingThatShouldBeQuick();\nexpect(Date.now() - started).toBeLessThan(2_000);',
   'expect(\n Date.now() - started\n).toBeLessThanOrEqual(2000);',
   'expect(Date.now() - started < 2000).toBe(true);',
+  'expect(Date.now() - started, "deadline").toBeLessThan(2000);',
+  'expect((Date.now() - started), "deadline").toBeLessThanOrEqual(2000);',
+  'expect(2000 > Date.now() - started).toBe(true);',
+  'expect(2000 >= (Date.now() - started)).toBe(true);',
+  'if (2000 > Date.now() - started) fail();',
+  'expect.unreachable(`took ${Date.now() - started} ms`);',
+  'const message = `took ${Date.now() - started} ms`; expect.unreachable(message);',
+  'if (started) { expect(Date.now() - started).toBeLessThan(2000); }',
+  'while (started) { expect(Date.now() - started).toBeLessThan(2000); break; }',
+  'state.started = 0; expect(Date.now() - started).toBeLessThan(2000);',
+  'state?.started = 0; expect(Date.now() - started).toBeLessThan(2000);',
+  'state["started"] = 0; expect(Date.now() - started).toBeLessThan(2000);',
   'const ended = Date.now(); expect(ended - started).toBeLessThan(2000);',
   'const elapsed = Date.now() - started; const alias = elapsed; expect(alias).toBeLessThan(2000);',
   'throw new Error(`took ${Date.now() - started} ms`);',
@@ -31,7 +43,7 @@ for (const body of [
     const sites = scan(start + body);
     expect(sites.length).toBeGreaterThan(0);
     expect(sites[0]).toMatchObject({ code: 'X_TEST_FROZEN_CLOCK_SPAN' });
-    const line = body.startsWith('expect(\n') ? 3 : 2;
+    const line = body.includes('\n') ? 3 : 2;
     expect(sites[0]?.at).toBe(`${path}:${line}`);
     expect(sites[0]?.fix).toContain('performance.now()');
     expect(sites[0]?.fix).toContain('advanceClock');
@@ -44,8 +56,15 @@ for (const source of [
   'new Date(Date.now() - DAY_MS);',
   'const started = performance.now(); expect(performance.now() - started).toBeLessThan(2000);',
   start + 'realClock(); expect(Date.now() - started).toBeLessThan(2000);',
+  start + 'realClock()\n{ expect(Date.now() - started).toBeLessThan(2000); }',
+  'import { realClock as useRealClock } from "@ultimat3/testing";\n' +
+    start +
+    'using clock = useRealClock(); expect(Date.now() - started).toBeLessThan(2000);',
   'const started = Date.parse(value); expect(Date.now() - started).toBeLessThan(2000);',
   start + 'function other(started: number) { expect(Date.now() - started).toBeLessThan(2000); }',
+  start +
+    'const other = (started: number) => { expect(Date.now() - started).toBeLessThan(2000); };',
+  start + 'const other = (started: number) => expect(Date.now() - started).toBeLessThan(2000);',
   start + '{ const started = Date.parse(value); expect(Date.now() - started).toBeLessThan(2000); }',
   '{ const started = Date.now(); } expect(Date.now() - started).toBeLessThan(2000);',
   'expect(Date.now() - started).toBeLessThan(2000); const started = Date.now();',
@@ -68,7 +87,11 @@ test('comments, strings, regexes and declarations are not realClock calls', () =
     'const text = "realClock()"; ',
     'const fixture = `realClock()`; ',
     'const regex = /realClock()/; ',
+    '{ /realClock()/.test(label); } ',
+    '/realClock()/.test(label); ',
+    'if (label) { /realClock()/.test(label); } ',
     'function realClock() {} ',
+    'function realClock()\n{} ',
   ]) {
     expect(scan(prefix + start + 'expect(Date.now() - started).toBeLessThan(2000);')).toHaveLength(
       1,
@@ -81,6 +104,36 @@ test('a shadow in a sibling test does not erase a capture', () => {
     scan(`test('a', () => { const started = Date.parse(value); });
     test('b', () => { ${start} expect(Date.now() - started).toBeLessThan(2); });`),
   ).toHaveLength(1);
+});
+
+test('controlled elapsed time is not described as frozen or wall-clock elapsed time', () => {
+  const finding = scan(
+    start + 'advanceClock(4000); throw new E(`took ${Date.now() - started} ms`);',
+  )[0];
+  expect(finding?.cause).toContain('test-controlled');
+  expect(finding?.cause).toContain('wall-clock');
+  expect(finding?.cause).not.toContain('does not measure elapsed time');
+  expect(finding?.fix).toContain('exact');
+});
+
+test('large expression chains and indexed finding locations finish within the scan budget', () => {
+  // A child timeout contains a synchronous scanner regression instead of hanging the suite.
+  const program = `import { scanFrozenClockSpans } from './scripts/test-frozen-clock-span';
+    const chain = Array.from({ length: 30 }, (_, i) => 'operand' + i).join(' + ');
+    const source = 'const started = Date.now(); const sum = ' + chain + ';\\n' +
+      Array.from({ length: 10000 }, () =>
+        'expect(Date.now() - started).toBeLessThan(2000); expect(true, "plain").toBe(true);'
+      ).join('\\n');
+    const found = scanFrozenClockSpans('span.test.ts', source);
+    if (found.length !== 10000 || found[9999]?.at !== 'span.test.ts:10001') process.exit(1);`;
+  const child = Bun.spawnSync([process.execPath, '-e', program], {
+    cwd: repoRoot(),
+    timeout: 5000,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  expect(child.exitCode).toBe(0);
+  expect(child.stderr.toString()).toBe('');
 });
 
 test('result renderer exposes the finding and failing JSON verdict', () => {

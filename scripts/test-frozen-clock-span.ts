@@ -69,7 +69,7 @@ function tokens(source: string): Token[] {
       }
       // A slash after an expression ends is division, not a regexp opener.
       const previous = out.at(-1)?.text ?? '';
-      if (ch === '/' && /^(?:|=|\(|,|:|return|=>|;)$/.test(previous)) {
+      if (ch === '/' && /^(?:|=|\(|\{|\}|,|:|return|=>|;)$/.test(previous)) {
         const start = at++;
         let bracket = false;
         while (at < source.length) {
@@ -114,10 +114,20 @@ export function scanFrozenClockSpans(path: string, source: string): readonly Fin
       }
     }
   }
+  const realClocks = new Set(['realClock']);
   for (let i = 0; i < ts.length; i++) {
-    if (text(i) !== 'realClock' || text(i + 1) !== '(' || text(i - 1) === 'function') continue;
+    if (text(i) !== 'import' || text(i + 1) !== '{') continue;
     const end = pairs.get(i + 1) ?? i;
-    if (text(end + 1) !== '{') return [];
+    for (let p = i + 2; p < end; p++) {
+      if (text(p) === 'realClock' && text(p + 1) === 'as') realClocks.add(text(p + 2));
+    }
+  }
+  for (let i = 0; i < ts.length; i++) {
+    if (!realClocks.has(text(i)) || text(i + 1) !== '(' || text(i - 1) === 'function') continue;
+    const end = pairs.get(i + 1) ?? i;
+    const nextBlock = text(end + 1) === '{';
+    const newline = /[\r\n]/.test(source.slice((ts[end]?.at ?? 0) + 1, ts[end + 1]?.at));
+    if (!nextBlock || newline) return [];
   }
   const scopes: Map<string, Value>[] = [new Map()];
   const values = new Map<number, Value>();
@@ -127,38 +137,50 @@ export function scanFrozenClockSpans(path: string, source: string): readonly Fin
     }
     return undefined;
   };
-  const evaluate = (begin: number, end: number): Value => {
-    while (text(begin) === '(' && pairs.get(begin) === end - 1) {
-      begin++;
-      end--;
-    }
-    if (end - begin === 1) return values.has(begin) ? values.get(begin) : lookup(text(begin));
-    if (
-      end - begin === 5 &&
-      ts
-        .slice(begin, end)
-        .map((t) => t.text)
-        .join('') === 'Date.now()'
-    ) {
-      return 'instant';
-    }
-    for (let i = begin; i < end; i++) {
-      if (text(i) === '+') {
-        const left = evaluate(begin, i);
-        const right = evaluate(i + 1, end);
-        if (
-          left === 'message' ||
-          right === 'message' ||
-          (text(begin) === 'string' && right === 'span') ||
-          (left === 'span' && text(i + 1) === 'string')
-        )
-          return 'message';
+  const evaluate = (start: number, stop: number): Value => {
+    // Bindings change during the scan, so only recursive ranges in this evaluation share a cache.
+    const cache = new Map<string, Value>();
+    const range = (begin: number, end: number): Value => {
+      const key = `${begin}:${end}`;
+      if (cache.has(key)) return cache.get(key);
+      const value = expression(begin, end);
+      cache.set(key, value);
+      return value;
+    };
+    const expression = (begin: number, end: number): Value => {
+      while (text(begin) === '(' && pairs.get(begin) === end - 1) {
+        begin++;
+        end--;
       }
-      if (text(i) === '-' && evaluate(begin, i) === 'instant' && evaluate(i + 1, end) === 'instant')
-        return 'span';
-      if (['(', '[', '{'].includes(text(i))) i = pairs.get(i) ?? i;
-    }
-    return undefined;
+      if (end - begin === 1) return values.has(begin) ? values.get(begin) : lookup(text(begin));
+      if (
+        end - begin === 5 &&
+        ts
+          .slice(begin, end)
+          .map((t) => t.text)
+          .join('') === 'Date.now()'
+      ) {
+        return 'instant';
+      }
+      for (let i = begin; i < end; i++) {
+        if (text(i) === '+') {
+          const left = range(begin, i);
+          const right = range(i + 1, end);
+          if (
+            left === 'message' ||
+            right === 'message' ||
+            (text(begin) === 'string' && right === 'span') ||
+            (left === 'span' && text(i + 1) === 'string')
+          )
+            return 'message';
+        }
+        if (text(i) === '-' && range(begin, i) === 'instant' && range(i + 1, end) === 'instant')
+          return 'span';
+        if (['(', '[', '{'].includes(text(i))) i = pairs.get(i) ?? i;
+      }
+      return undefined;
+    };
+    return range(start, stop);
   };
   const expressionEnd = (begin: number): number => {
     let i = begin;
@@ -205,7 +227,13 @@ export function scanFrozenClockSpans(path: string, source: string): readonly Fin
       if (text(close) === '=>') close--;
       if (text(close) === ')') {
         const open = pairs.get(close) ?? close;
-        for (let p = open + 1; p < close; p++) {
+        const functionBody =
+          text(i - 1) === '=>' ||
+          text(open - 1) === 'function' ||
+          text(open - 2) === 'function' ||
+          (/^[\w$]+$/.test(text(open - 1)) &&
+            !['if', 'while', 'for', 'switch', 'with', 'catch'].includes(text(open - 1)));
+        for (let p = open + 1; functionBody && p < close; p++) {
           if (/^[\w$]+$/.test(text(p)) && (p === open + 1 || text(p - 1) === ',')) {
             scope.set(text(p), undefined);
           }
@@ -225,7 +253,7 @@ export function scanFrozenClockSpans(path: string, source: string): readonly Fin
       if (text(eq) === '=') {
         scopes.at(-1)?.set(name, evaluate(eq + 1, expressionEnd(eq + 1)));
       }
-    } else if (text(i + 1) === '=' && /^[\w$]+$/.test(name)) {
+    } else if (text(i + 1) === '=' && /^[\w$]+$/.test(name) && !['.', '?.'].includes(text(i - 1))) {
       for (const scope of [...scopes].reverse()) {
         if (scope.has(name)) {
           scope.set(name, evaluate(i + 2, expressionEnd(i + 2)));
@@ -255,15 +283,32 @@ export function scanFrozenClockSpans(path: string, source: string): readonly Fin
     if (evaluate(begin, end) === 'span') spans.push({ begin, end });
   }
   const lines = new Set<number>();
-  const hasSpan = (begin: number, end: number): boolean =>
-    spans.some((s) => s.begin >= begin && s.end <= end);
+  spans.sort((a, b) => a.begin - b.begin);
+  const lowerBound = (list: readonly number[], target: number): number => {
+    let low = 0;
+    let high = list.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if ((list[mid] ?? Infinity) < target) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  };
+  const spanStarts = spans.map((span) => span.begin);
+  const spanIn = (begin: number, end: number): number | undefined => {
+    for (let i = lowerBound(spanStarts, begin); i < spans.length; i++) {
+      const span = spans[i];
+      if (!span || span.begin >= end) break;
+      if (span.end <= end) return span.begin;
+    }
+    return undefined;
+  };
   for (const span of spans) {
     let end = span.end;
     while (text(end) === ')') end++;
-    if (
-      ['<', '<='].includes(text(end)) ||
-      (text(end) === '.' && /^toBeLessThan(?:OrEqual)?$/.test(text(end + 1)))
-    ) {
+    let begin = span.begin - 1;
+    while (text(begin) === '(') begin--;
+    if (['<', '<='].includes(text(end)) || ['>', '>='].includes(text(begin))) {
       lines.add(span.begin);
     }
   }
@@ -273,32 +318,39 @@ export function scanFrozenClockSpans(path: string, source: string): readonly Fin
     const end = pairs.get(open) ?? open;
     const errorConstructor = text(i - 1) === 'new' && /^(?:E|\w*Error)$/.test(text(i));
     const assertion = text(i) === 'expect';
-    if (!errorConstructor && !assertion) continue;
+    const unreachable =
+      text(i) === 'unreachable' && text(i - 1) === '.' && text(i - 2) === 'expect';
+    if (!errorConstructor && !assertion && !unreachable) continue;
     let message = open + 1;
     if (assertion) {
       message = end;
+      let firstEnd = end;
       for (let p = open + 1; p < end; p++) {
         if (text(p) === ',') {
+          firstEnd = p;
           message = p + 1;
           break;
         }
         if (['(', '[', '{'].includes(text(p))) p = pairs.get(p) ?? p;
       }
+      if (text(end + 1) === '.' && /^toBeLessThan(?:OrEqual)?$/.test(text(end + 2))) {
+        const span = spanIn(open + 1, firstEnd);
+        if (span !== undefined) lines.add(span);
+      }
     }
-    if (hasSpan(message, end)) {
-      lines.add(spans.find((s) => s.begin >= message && s.end <= end)?.begin ?? i);
-    }
-    const alias = messages.find((at) => at >= message && at < end);
-    if (alias !== undefined) lines.add(alias);
+    const span = spanIn(message, end);
+    if (span !== undefined) lines.add(span);
+    const alias = messages[lowerBound(messages, message)];
+    if (alias !== undefined && alias < end) lines.add(alias);
   }
-  const locations = new Set(
-    [...lines].map((i) => source.slice(0, ts[i]?.at ?? 0).split('\n').length),
-  );
+  const lineStarts = [0];
+  for (let i = 0; i < source.length; i++) if (source[i] === '\n') lineStarts.push(i + 1);
+  const locations = new Set([...lines].map((i) => lowerBound(lineStarts, (ts[i]?.at ?? 0) + 1)));
   return [...locations].map((line) => ({
     code: 'X_TEST_FROZEN_CLOCK_SPAN',
     at: `${path}:${line}`,
     cause:
-      'Date.now() is frozen by the test preload, so this duration upper bound or error message does not measure elapsed time.',
+      'Date.now() measures test-controlled time under the preload, not wall-clock duration; advances can change this span, but real elapsed time cannot.',
     fix: 'performance.now() # use for time that really passes; for test-controlled time use advanceClock(ms) and assert an exact value instead',
   }));
 }
