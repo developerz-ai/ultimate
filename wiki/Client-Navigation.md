@@ -82,7 +82,7 @@ into. Raise a route's `budget.js` by the measured amount (`bun run budget-raises
 
 ## What the server enforces
 
-Every router request carries `x-ultimate-navigation: soft | prefetch`, the document's
+Every router request carries `x-ultimate-navigation: soft | refresh | prefetch`, the document's
 `x-ultimate-surface: <app>:<surface>`, its principal (`x-ultimate-navigation-scope`, when the
 document has one) and, on a GET, its `x-ultimate-build`. `@ultimat3/http` answers **before auth,
 before any hook, before the handler**:
@@ -90,8 +90,8 @@ before any hook, before the handler**:
 | Request | Route | Answer |
 |---|---|---|
 | prefetch | anything but a page declaring `'prefetch'` (actions, queries, assets, storage, app routes, pages) | `204`, nothing ran |
-| soft GET | anything but a page of THIS router's `<app>:<surface>` (a download, an evidence GET, a `'document'` page, another surface or app) | `204` + `x-ultimate-location: <same url>`; the router loads it for real, and it runs once |
-| soft GET | a page rendered for another principal than the router's document | `204` + `x-ultimate-location`, before `load` |
+| soft or refresh GET | anything but a page of THIS router's `<app>:<surface>` (a download, an evidence GET, a `'document'` page, another surface or app) | `204` + `x-ultimate-location: <same url>`; the router loads it for real, and it runs once |
+| soft or refresh GET | a page rendered for another principal than the router's document | `204` + `x-ultimate-location`, before `load` |
 | GET | a tab on another build | `409` from the existing build check; the router loads the page for real |
 | any router request answered with a 3xx (a form's 303, a sign-in wall, a `load`'s `setRedirect`, an OAuth or payment hop) | any | `204` + `x-ultimate-location: <target>`, cookies kept. The handler ran once; the router follows a same-origin target as its own next request, and hands another origin to the browser. A target that is not `http:`/`https:` (or will not parse) is never handed over: the header names the requested URL instead, as a path |
 | POST | any | never gated: it is the form's submission |
@@ -134,12 +134,12 @@ honoured. A GET query and a url-encoded body carry every line break as CRLF, as 
 | Answer | Result |
 |---|---|
 | a page of this surface, build and principal | swapped in |
-| a 4xx/5xx page to a GET, whatever rendered it (the framework's own error page carries no surface meta) | swapped in: a `load` that wrote and then threw is never run a second time. The next click is a real load |
-| `204` + `x-ultimate-location`, same origin | followed as the router's next request (at most 5 hops), or loaded when it names the URL just asked for |
+| a 4xx/5xx page to a GET, whatever rendered it (the framework's own error page carries no surface meta) | swapped in: a `load` that wrote and then threw is not run a second time by this visit. The next click is a real load. To a `refresh()`, a 429 or a 5xx changes nothing, and one that `scheduleRefresh()` asked for is asked for again later, its `load` with it: [below](#refresh-is-the-same-page) |
+| `204` + `x-ultimate-location`, same origin | followed as the router's next request (at most 5 hops), a refresh's as a refresh, or loaded when it names the URL just asked for |
 | `204` + `x-ultimate-location`, another origin | the browser goes there |
 | an empty `204` | nothing: the browser stays, as it does for a `204` navigation |
 | a 2xx that is not a page (a PDF, a zip, JSON) | handed to the browser **from the bytes already received**: saved under its `Content-Disposition` name when `attachment`, shown otherwise. Never asked for again |
-| a 4xx/5xx that is not a page (an offline service worker's empty `503`, a JSON `404`) | a GET: a full load of the URL asked for — the one answer the router asks for again, since there is nothing to show (`As of 2026-10-05`). A POST: `ultimate:navigation-error`, never re-sent |
+| a 4xx/5xx that is not a page (an offline service worker's empty `503`, a JSON `404`) | a GET: a full load of the URL asked for — the one answer the router asks for again, since there is nothing to show (`As of 2026-10-05`). A `refresh()` answered with a 429 or a 5xx: nothing, the page stays. A POST: `ultimate:navigation-error`, never re-sent |
 | a POST answered in place with a page | swapped in: it cannot be repeated. When it was rendered for ANOTHER principal or build (a sign-in that renders instead of redirecting), every tab's cache is emptied and this tab stops swapping: every later link and form is a real document load |
 | a page from another surface, build or principal where no framework server answered (a static host) | a full load |
 
@@ -147,7 +147,7 @@ honoured. A GET query and a url-encoded body carry every line break as CRLF, as 
 
 | Failure | Result |
 |---|---|
-| a GET fails on the network | the browser loads it (its own offline page) |
+| a GET fails on the network | the browser loads it (its own offline page). A `refresh()`: nothing, the page on screen stays |
 | a POST nobody answered (the network failed, or the deadline passed) | **never re-sent.** `ultimate:navigation-error` on `document` (cancelable, `detail: { url, method, reason }`); its default keeps the page, and the form gains `<p role="alert" data-x-unsent>` saying it may not have been sent (`ui.unsent`, `As of 2026-12`). A document with no words for it is loaded again |
 | a POST whose answer cannot be read | never re-sent. The same event; its default is a GET load of the page the visitor is on, which shows what the server actually has |
 | the swap throws part-way, or the answer's body cannot be read | a real load of the page (GET), or `ultimate:navigation-error` (POST) — never a half-replaced page |
@@ -540,6 +540,8 @@ app imports; read `.code` when the two halves of an app may disagree on where th
 | announcer | the new title | not written |
 | a navigation already in flight | aborted by the newer one | kept: the refresh resolves and does nothing, since that navigation fetches fresh anyway |
 | an open modal | — | nothing is fetched; the modal and the page beneath stay |
+| a redirect to another page | followed | followed, and the page there lands as a navigation does: `<main>` and the new title. When that one is not reached, or answers a 429 or a 5xx, the page on screen stays; its 404 is shown |
+| no answer, a 429 or a 5xx (the server's, or an offline service worker's) | the server's error page, or the browser loads the URL | the page on screen stays as it is, typed text included. A scheduled one is asked for again: [below](#scheduling-a-refresh) |
 
 Proof: `packages/render/src/navigation-refresh.test.ts`, and in Chrome
 `packages/cli/e2e/client-navigation-refresh.e2e.test.ts`.
@@ -557,6 +559,10 @@ any number of calls while one runs owe exactly one more. It is held — owed, pa
 | a navigation runs (`data-x-navigating`) | after it |
 | within `QUIET_MS` (1 s) of a scroll, wheel, key or press | 1 s after the last one |
 | a press is down | on release, or 10 s after it (a lost `pointerup`) |
+
+One that fails (no answer, a 429, a 5xx) changes nothing on the page and is asked for again after 15 s
+plus up to 5 s, held by the same rules, until one lands. The next call does not wait for that; a tab
+hidden and shown again does.
 
 How long the answer takes is no reason to hold it: a page on a slow line is re-read once per change
 too (`packages/render/src/navigation-refresh-idle.test.ts`).

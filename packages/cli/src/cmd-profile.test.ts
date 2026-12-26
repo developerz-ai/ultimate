@@ -46,10 +46,14 @@ describe('unit · x profile <route>', () => {
     });
     expect(profile.status).toBe(200);
     expect(profile.summary.samples).toBeGreaterThan(0);
+    const source = await Bun.file(import.meta.path).text();
     const [hottest] = profile.summary.hottest;
     expect(hottest?.name).toBe('spin');
     expect(hottest?.file).toBe('cmd-profile.test.ts');
-    expect(hottest?.selfPercent).toBeGreaterThan(50);
+    // A line of `spin`, not of its caller. Its share is worked out in `cmd-profile-frames.test.ts`:
+    // here it depends on what else this process has to do.
+    const first = source.split('\n').indexOf('function spin(n: number): number {') + 1;
+    expect([first, first + 1]).toContain(hottest?.line ?? 0);
   });
 
   test("the fixture app's page is booted, rendered, profiled and reported in --json", async () => {

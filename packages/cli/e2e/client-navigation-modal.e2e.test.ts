@@ -67,6 +67,7 @@ describe.skipIf(noBrowser)('client navigation · route-presented modals', () => 
       expect(await sameDocument()).toBe(true);
       expect(count('GET /runs/new soft')).toBe(1);
       expect(count('GET /runs soft')).toBe(0);
+      expect(count('GET /runs refresh')).toBe(0);
       // The page beneath: its island still mounted, its content still there, inert behind the modal.
       expect(await read('(window.__disposed || []).length')).toBe(0);
       expect(await read('document.getElementById("count") !== null')).toBe(true);
@@ -217,6 +218,7 @@ describe.skipIf(noBrowser)('client navigation · route-presented modals', () => 
       expect(await read('(window.__disposed || []).includes("form")')).toBe(true);
       expect(await read('(window.__disposed || []).includes("list")')).toBe(false);
       expect(count('GET /runs soft')).toBe(0);
+      expect(count('GET /runs refresh')).toBe(0);
       expect(await sameDocument()).toBe(true);
       // Escape was Back through the entry the router pushed: Forward reopens the same modal.
       await read('history.forward()');
@@ -269,6 +271,7 @@ describe.skipIf(noBrowser)('client navigation · route-presented modals', () => 
       await closed();
       expect(await at()).toBe('/runs');
       expect(count('GET /runs soft')).toBe(0);
+      expect(count('GET /runs refresh')).toBe(0);
       expect(await sameDocument()).toBe(true);
     },
     TIMEOUT_MS,
@@ -448,7 +451,9 @@ describe.skipIf(noBrowser)('client navigation · route-presented modals', () => 
       await read('window.__xNavigation.refresh()');
       await waitFor('document.getElementById("count")?.textContent === "5 runs"', 'the refresh');
       expect(await read('scrollY')).toBe(900);
-      expect(count('GET /runs soft')).toBe(1);
+      // Its own word, never a visit's: offline, a worker answers a visit with the offline page.
+      expect(count('GET /runs refresh')).toBe(1);
+      expect(count('GET /runs soft')).toBe(0);
       expect(await sameDocument()).toBe(true);
     },
     TIMEOUT_MS,

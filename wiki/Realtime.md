@@ -523,6 +523,23 @@ useChannel(ORG_FEED, { orgId }, { onEvent: () => scheduleRefresh() });
 onCleanup(visibleInterval(scheduleRefresh, 30_000));
 ```
 
+`As of 2026-12`. **Keep the subscribing island mounted through its own refresh.** Without
+persistence, the refresh scheduled by `scheduleRefresh()` unmounts the island and releases its
+channel subscription. When it is the last holder, the channel is dropped, then joined again by
+the replacement island. Events in that drop/add gap are silently missed: the channel can say
+`live` again while the page still shows stale state.
+
+Wrap the subscribing island in an element with `data-x-persist="org-feed-listener"`, using the
+same nonempty value in both the current and refreshed documents. If the wrapper also appears on
+other routes, include `orgId` in the value (for example, `org-feed-listener-42` for org 42) so
+it matches only for the same channel and parameters.
+
+During [the swap](Client-Navigation#the-swap), the router carries the live wrapper across without
+unmounting its island, so it stays subscribed through the refresh. Keep the server-rendered content
+that must refresh outside the wrapper. Persistence closes the refresh's subscription gap, not the
+initial visit's gap between the server read and the first join. Events remain at-most-once: keep
+the 30 s safety re-read above.
+
 | Piece | Why it is that one |
 |---|---|
 | `scheduleRefresh()`, not `refresh()` | a burst of events is one re-read; nothing swaps under an open dialog, a focused field, a selection or a scroll ([Client navigation](Client-Navigation#scheduling-a-refresh)) |
