@@ -113,34 +113,31 @@ const html = (body: string): Response =>
   new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
 
 /**
- * `/held`: its registration script is not answered before the module after the tag has run, or for
- * so long that it never will. `first` is which of the two it was.
+ * `/held`: its registration script is not answered before the module after the tag has run, so a
+ * module that waits for the script never does.
  */
-const HELD_MS = 5_000;
-const held = { ran: Promise.withResolvers<string>(), on: false, first: '' };
+const held = { ran: Promise.withResolvers<void>(), on: false };
 const heldDocument = documentFor(MARKER.held).replace(
   '</head>',
-  `<script type="module">fetch('/module-ran')</script></head>`,
+  `<script type="module">document.title = 'ran'; fetch('/module-ran')</script></head>`,
 );
 
 const server = Bun.serve({
   port: 0,
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request, own): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (path === '/held') {
       held.on = true;
       return html(heldDocument);
     }
     if (path === '/module-ran') {
-      held.ran.resolve('the module');
+      held.ran.resolve();
       return new Response(null, { status: 204 });
     }
     if (path === SW_REGISTER_PATH && held.on) {
-      held.on = false;
-      held.first = await Promise.race([
-        held.ran.promise,
-        Bun.sleep(HELD_MS).then(() => 'the end of the wait'),
-      ]);
+      // Else it is cut after ten seconds, and a page that did wait goes on as if it had not.
+      own.timeout(request, 0);
+      await held.ran.promise;
     }
     if (path === SERVICE_WORKER_PATH) {
       return new Response(artifacts.source, {
@@ -243,8 +240,13 @@ describe.skipIf(chrome === undefined && !required)(
     test(
       'a module on the page does not wait for the registration script',
       async () => {
-        await page.goto('/held');
-        expect([await heading(), held.first]).toEqual([MARKER.held, 'the module']);
+        try {
+          await page.goto('/held');
+          expect(await page.evaluate(() => document.title)).toBe('ran');
+        } finally {
+          held.on = false; // no later page waits for it
+          held.ran.resolve();
+        }
       },
       TEST_TIMEOUT_MS,
     );
