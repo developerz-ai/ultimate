@@ -141,18 +141,77 @@ describe('live · x docs against the installed framework', () => {
   // The section read, end to end: the topic a search returns, handed back, prints that section
   // whole — every entry of that major — and not one line of the major beside it.
   test('Upgrading#<anchor> prints that whole section and nothing past it', async () => {
-    const result = await run(['docs', 'Upgrading#28x--2900-entry-by-entry']);
+    const query = 'Upgrading#28x--2900-entry-by-entry';
+    const result = await run(['docs', query]);
+    const prefixed = await run(['docs', `wiki.${query}`]);
     expect(result.ok).toBe(true);
-    const text = String(matchesOf(result)[0]?.['text']);
+    expect(prefixed.ok).toBe(true);
+    const matches = matchesOf(result);
+    expect(matches).toHaveLength(1);
+    expect(matchesOf(prefixed)).toEqual(matches);
+    expect(prefixed.lines).toEqual(result.lines);
+    const text = String(matches[0]?.['text']);
     expect(text).toStartWith('## 28.x → 29.0.0, entry by entry');
     expect(text).toContain('### ');
     expect(text).not.toContain('## 27.x → 28.0.0');
     expect(text).not.toContain('## 29.x → 30.0.0');
-    expect(matchesOf(result)[0]?.['topic']).toBe('wiki.Upgrading#28x--2900-entry-by-entry');
+    expect(matches[0]?.['topic']).toBe(`wiki.${query}`);
   });
 
   // A terminal search printed titles only, and the id it listed, handed back, was read as one more
   // search: the body existed only under `--json`, cut at 1,200 characters.
+  // The reported symptom: the bare page name fell through to search and answered five other
+  // topics, while the wiki. prefix opened the page. Both spellings now open the same page.
+  test('a bare wiki page name opens the whole page, not a search', async () => {
+    const bare = await run(['docs', 'Upgrading']);
+    expect(bare.ok).toBe(true);
+    const matches = matchesOf(bare);
+    expect(matches).toHaveLength(1);
+    const source = String(matches[0]?.['source']);
+    expect(source).toEndWith('/Upgrading.md');
+    const text = (await Bun.file(join(import.meta.dir, '..', source)).text()).trim();
+    const body = text.split('\n').map((line) => `  ${line}`);
+    expect(matches[0]?.['topic']).toBe('wiki.Upgrading');
+    expect(matches[0]?.['text']).toBe(text);
+    expect(bare.lines).toEqual([`  wiki.Upgrading  @ultimat3/cli/${source}`, '', ...body]);
+
+    const prefixed = await run(['docs', 'wiki.Upgrading']);
+    expect(prefixed.ok).toBe(true);
+    expect(matchesOf(prefixed)).toEqual(matches);
+    expect(prefixed.lines).toEqual(bare.lines);
+  });
+
+  test('a word with no page or hits returns a search miss', async () => {
+    const result = await run(['docs', 'standstill']);
+    expect(result.ok).toBe(false);
+    expect(matchesOf(result)).toEqual([]);
+    expect(record(result.data)['query']).toBe('standstill');
+  });
+
+  test('a search miss without suggestions lists installed packages in the rendered output', async () => {
+    const result = await run(['docs', 'zzqqwwvv']);
+    expect(result.ok).toBe(false);
+    expect(matchesOf(result)).toEqual([]);
+    expect(record(result.data)['suggestions']).toEqual([]);
+    const installed = result.lines?.find((line) => line.startsWith('  installed: '));
+    expect(installed?.trim().split(' ')).toEqual(
+      expect.arrayContaining(['@ultimat3/cli', '@ultimat3/jobs']),
+    );
+  });
+
+  test('a word with hits still returns ranked results capped by --limit', async () => {
+    const result = await run(['docs', 'retry', '--limit', '2']);
+    expect(result.ok).toBe(true);
+    const matches = matchesOf(result);
+    expect(matches).toHaveLength(2);
+    const [first, second] = matches.map((match) => match['score']);
+    if (typeof first !== 'number' || typeof second !== 'number') {
+      expect.unreachable('Expected numeric ranking scores');
+    }
+    expect(second).toBeGreaterThan(0);
+    expect(first).toBeGreaterThanOrEqual(second);
+  });
+
   test('a package guide topic the search lists, handed back, prints that whole section', async () => {
     const topic = 'jobs.README#fan-out-per-row-is-a-job-not-a-task';
     const listed = await run(['docs', 'fan-out per row is a job']);

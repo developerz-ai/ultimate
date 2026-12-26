@@ -86,6 +86,58 @@ describe('CommandPalette under a real Solid runtime', () => {
     dispose();
   });
 
+  // Focus never leaves the field, so nothing else brings the row into a list longer than its box.
+  test('an arrow scrolls the row it reached into sight; a pointer scrolls nothing', () => {
+    setSolidRuntime(runtimeOf(solid));
+    const listOf = (...ids: string[]) => ids.map((id) => ({ id, label: id, hint: '' }));
+    const [items, setItems] = solid.createSignal(listOf('a', 'b', 'c'));
+    const [active, setActive] = solid.createSignal('a');
+    const scrolled: string[] = [];
+    let dispose = noop;
+    let nodes: ReturnType<typeof nodesOf> = [];
+    solid.createRoot((done) => {
+      dispose = done;
+      nodes = nodesOf(
+        CommandPalette({
+          ...base,
+          open: true,
+          get items() {
+            return items();
+          },
+          get activeId() {
+            return active();
+          },
+          onFilterKeyDown: () => setActive('c'),
+          onHoverItem: (id: string) => setActive(id),
+        } as never),
+      );
+      attachRef(one(byTag(nodes, 'dialog'), '<dialog>'), {
+        setAttribute: noop,
+        querySelector: (selector: string) => ({ scrollIntoView: () => scrolled.push(selector) }),
+      });
+    });
+    solid.flush();
+    const rows = withAttr(nodes, 'role', 'option');
+    scrolled.length = 0;
+    fire(rows[1] as (typeof rows)[number], 'onMouseMove', {});
+    solid.flush();
+    expect([active(), scrolled]).toEqual(['b', []]);
+    fire(one(byTag(nodes, 'input'), '<input>'), 'onKeyDown', { key: 'ArrowDown' });
+    solid.flush();
+    const third = `[id="${rows[2]?.props['id']}"]`;
+    expect([active(), scrolled]).toEqual(['c', [third]]);
+    // Other results, and the row Enter runs is the third again: drawn anew, it may be out of sight.
+    setItems(listOf('x', 'y', 'c'));
+    solid.flush();
+    expect(scrolled).toEqual([third, third]);
+    // The pointer picked the row since: a list that changes under it scrolls nothing away.
+    fire(rows[1] as (typeof rows)[number], 'onMouseMove', {});
+    setItems(listOf('b', 'y'));
+    solid.flush();
+    expect(scrolled).toHaveLength(2);
+    dispose();
+  });
+
   test('an open palette whose filter cannot focus still writes the attribute', () => {
     setSolidRuntime(runtimeOf(solid));
     const attrs: string[] = [];

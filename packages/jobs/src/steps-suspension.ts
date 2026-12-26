@@ -12,13 +12,29 @@ export class StepSuspension extends Error {
   readonly step: string;
   readonly resumeAt: number;
   readonly reason: 'sleep' | 'event';
+  /** This attempt began it: the next one finds it on the record. */
+  readonly begun: boolean;
+  /** A wait on a bus that wakes its waiters: whether its event is there now (`steps-in-flight.ts`). */
+  readonly arrived: (() => Promise<boolean>) | undefined;
+  /** Makes this run due once it is parked, where the bus can. */
+  readonly wake: (() => Promise<void>) | undefined;
 
-  constructor(input: { step: string; resumeAt: number; reason: 'sleep' | 'event' }) {
+  constructor(input: {
+    step: string;
+    resumeAt: number;
+    reason: 'sleep' | 'event';
+    begun?: boolean;
+    arrived?: () => Promise<boolean>;
+    wake?: (() => Promise<void>) | undefined;
+  }) {
     super(`step "${input.step}" suspended until ${new Date(input.resumeAt).toISOString()}`);
     this.name = 'StepSuspension';
     this.step = input.step;
     this.resumeAt = input.resumeAt;
     this.reason = input.reason;
+    this.begun = input.begun ?? false;
+    this.arrived = input.arrived;
+    this.wake = input.wake;
   }
 }
 

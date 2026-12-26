@@ -8,10 +8,12 @@ import { ambientClock, assert, logger, renderThrowable, uuidV7 } from '@ultimat3
 import type { DurationInput } from './clock';
 import { finiteDurationMs, nowMs } from './clock';
 import { jobDriver } from './driver';
+import { JobAbortedError } from './errors';
 import type { HeldLease, LeaseStore } from './leases';
 import { LockLostError, LockNotAcquiredError, LockStoreMissingError } from './lock-errors';
 import type { IntervalScheduler, RenewalTimer } from './renewal-timer';
 import { startRenewalTimer } from './renewal-timer';
+import { askingAround, holdingForSteps } from './step-scope';
 
 /** Between two acquire attempts while another holder has the key. Never above `wait`'s remainder. */
 export const DEFAULT_LOCK_POLL_MS = 100;
@@ -110,24 +112,29 @@ export async function withLock<T>(
   const holder = uuidV7(clock);
   // Stamped BEFORE the acquire that won: the store dates the expiry at its statement.
   let renewedAt = nowMs(clock);
-  const lease = await acquire(
-    store,
-    key,
-    holder,
-    { ttlMs, waitMs, pollMs },
-    clock,
-    options.signal,
-    (sentAt) => {
+  const lease = await askingAround(() =>
+    acquire(store, key, holder, { ttlMs, waitMs, pollMs }, clock, options.signal, (sentAt) => {
       renewedAt = sentAt;
-    },
+    }),
   );
 
   const controller = new AbortController();
   const onOuterAbort = (): void => controller.abort(options.signal?.reason);
   let lost: LockLostError | undefined;
   let timer: RenewalTimer | undefined;
-  // Everything after the acquire is inside the `try`: a throw anywhere still hands the lease back.
-  try {
+  let released: Promise<void> | undefined;
+  const release = (): Promise<void> => {
+    timer?.stop();
+    options.signal?.removeEventListener('abort', onOuterAbort);
+    // Released only by this holder (the store checks `holder`); a failure leaves it to the TTL.
+    released ??= store.release(lease).catch((error: unknown) => {
+      logger.warn('jobs.lock.release_failed', { key, error: renderThrowable(error) });
+    });
+    return released;
+  };
+  // Everything after the acquire is inside: a throw anywhere still hands the lease back, once no
+  // step `fn` started is running under it.
+  return holdingForSteps(async (close) => {
     const token = lease.fence;
     if (token === undefined)
       throw new LockStoreMissingError({ key, driver: undefined, fence: true });
@@ -137,6 +144,7 @@ export async function withLock<T>(
     const lapsed = (): boolean => nowMs(clock) - renewedAt >= ttlMs;
     const lose = (): void => {
       lost ??= new LockLostError({ key, token, ttlMs });
+      close();
       if (!controller.signal.aborted) controller.abort(lost);
     };
     let renewing = false;
@@ -162,15 +170,13 @@ export async function withLock<T>(
       }
     };
     timer = startRenewalTimer(Math.max(1, Math.floor(ttlMs / 3)), renew, options.schedule);
-    const result = await fn({ key, token, signal: controller.signal });
-    if (lost !== undefined) throw lost;
-    return result;
-  } finally {
-    timer?.stop();
-    options.signal?.removeEventListener('abort', onOuterAbort);
-    // Released only by this holder (the store checks `holder`); a failure leaves it to the TTL.
-    await store.release(lease).catch((error: unknown) => {
-      logger.warn('jobs.lock.release_failed', { key, error: renderThrowable(error) });
-    });
-  }
+    try {
+      const result = await fn({ key, token, signal: controller.signal });
+      if (lost !== undefined) throw lost;
+      return result;
+    } catch (error) {
+      // A step refused for want of the lock: that it was lost is what the caller has to hear.
+      throw lost !== undefined && error instanceof JobAbortedError ? lost : error;
+    }
+  }, release);
 }

@@ -12,6 +12,7 @@ import { solid } from '../theme/solid-adapter';
 import styles from './Menu.module.scss';
 import { menuKeys } from './menu-keys';
 import { nativeMenu } from './menu-native';
+import { openLayer } from './open-layers';
 import { listenOutsidePress } from './outside-press';
 
 export interface MenuItem {
@@ -117,31 +118,23 @@ function controlledMenu(props: MenuProps): JSX.Element {
   let root: HTMLDivElement | undefined;
   let list: HTMLDivElement | undefined;
 
+  const close = (): void => props.onOpenChange(false);
   const tabStop = (): number => tabStopIndex(props.items);
   // APG menu button: Tab closes the menu and is NOT prevented — the trap hands focus back to the
   // trigger as the menu unmounts, and the browser's own Tab carries on from there.
   const onKeyDown = menuKeys({
     list: () => list,
     dir: ui.dir,
-    close: () => props.onOpenChange(false),
+    close,
   });
 
   rt.createEffect(
-    () => props.open,
+    // A memo, for `Popover`'s reason: the same answer again must not reopen the layer.
+    rt.createMemo(() => props.open),
     (open) => {
       if (!open || typeof document === 'undefined') return;
-      // Cancelled, so the press is this layer's alone: an Escape nobody cancelled is also the
-      // platform's close request, and a `<dialog>` holding this overlay closed on the same press.
-      const onEscape = (event: KeyboardEvent): void => {
-        if (event.key !== 'Escape') return;
-        event.preventDefault();
-        props.onOpenChange(false);
-      };
-      const stopOutside = listenOutsidePress(
-        () => root,
-        () => props.onOpenChange(false),
-      );
-      document.addEventListener('keydown', onEscape);
+      const closeLayer = openLayer(() => root, close);
+      const stopOutside = listenOutsidePress(() => root, close);
       // Closing unmounts the panel with focus inside it, which resets focus to <body> and makes the
       // next Tab restart at the top of the document. The trap moves focus in on open and hands it
       // back to the trigger on close, so Escape returns the user where they were.
@@ -149,7 +142,7 @@ function controlledMenu(props: MenuProps): JSX.Element {
       trap?.activate();
       return () => {
         stopOutside();
-        document.removeEventListener('keydown', onEscape);
+        closeLayer();
         trap?.release();
       };
     },

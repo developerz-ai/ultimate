@@ -56,14 +56,14 @@ describe('a cancelled run writes nothing', () => {
   };
 
   test('a step that finishes after the cancel is refused instead of recorded', async () => {
-    const runner = stepRunner({
-      runId: 'run-9',
-      jobName: 'j',
-      store,
-      signal: cancelled(),
+    const run = new AbortController();
+    const runner = stepRunner({ runId: 'run-9', jobName: 'j', store, signal: run.signal });
+    const late = runner.step.run('late', () => {
+      run.abort();
+      return 'done';
     });
 
-    await expect(runner.step.run('late', () => 'done')).rejects.toThrow(/X_ABORTED/);
+    await expect(late).rejects.toThrow(/X_ABORTED/);
     expect(await store.get('run-9', 'late')).toBeUndefined();
   });
 
@@ -77,21 +77,30 @@ describe('a cancelled run writes nothing', () => {
       startedAt: T0,
       attempts: 1,
     });
-    const runner = stepRunner({
-      runId: 'run-10',
-      jobName: 'j',
-      store,
-      signal: cancelled(),
-    });
+    const run = new AbortController();
+    const runner = stepRunner({ runId: 'run-10', jobName: 'j', store, signal: run.signal });
 
     // `run` replays a completed step, so reach the failure path through a fresh name.
     await expect(
       runner.step.run('shared-2', () => {
+        run.abort();
         throw new TypeError('the dependency is down');
       }),
     ).rejects.toThrow('the dependency is down');
     expect(await store.get('run-10', 'shared-2')).toBeUndefined();
     expect((await store.get('run-10', 'shared'))?.output).toBe('from the live attempt');
+  });
+
+  test('a run already cancelled starts no step: nobody would know it had', async () => {
+    let started = 0;
+    const runner = stepRunner({ runId: 'run-9b', jobName: 'j', store, signal: cancelled() });
+    for (const once of [false, true]) {
+      const charge = runner.step.run(`charge ${once}`, () => (started += 1), { once });
+      await expect(charge).rejects.toThrow(/X_ABORTED/);
+    }
+    await expect(runner.step.sleep('pause', '1h')).rejects.toThrow(/X_ABORTED/);
+    expect(started).toBe(0);
+    expect(await store.list('run-9b')).toEqual([]);
   });
 
   test('a compensated run already cancelled starts no step at all: nothing would undo it', async () => {
@@ -191,6 +200,7 @@ describe('a step timeout cancels the body it is timing', () => {
       await time.sleep(5);
       return 'done';
     });
+    await time.flush();
     controller.abort();
     expect(String(await time.settles(outcomeOf(running), 10, 1))).toContain('X_ABORTED');
 

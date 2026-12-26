@@ -17,6 +17,7 @@ import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import { TOAST_MAX_VISIBLE, type ToastHold } from '../toast/toast-state';
 import { INERT_TOAST_ENV, type ToastStore, toastStore } from '../toast/toast-store';
+import { Button } from './Button';
 import { Toast, ToastRegion } from './Toast';
 import { Toaster } from './Toaster';
 
@@ -119,6 +120,26 @@ describe('Toaster', () => {
     fire(buttons[0] as never, 'onClick', {});
     expect(undone).toEqual([1]);
     expect(store.queue().items).toEqual([]);
+  });
+
+  test('the action is a native button, never `<Button>`: a toast owes its page no spinner', () => {
+    const store = toastStore(INERT_TOAST_ENV);
+    store.show({
+      message: 'Post deleted',
+      tone: 'danger',
+      action: { label: 'Undo', onAction: () => {} },
+    });
+    const kept = nodesOf(Toaster({ store, label: 'Notifications' }), { components: 'keep' });
+    expect(kept.filter((node) => (node.type as unknown) === Button)).toEqual([]);
+
+    const [action] = byTag(toaster(store), 'button');
+    // Inside a form a button with no type submits it, and taking an undo would post the form.
+    expect(action?.props['type']).toBe('button');
+    // Its name is its text: no `aria-label` to say something else, and not marked unavailable.
+    expect(action?.props['aria-label']).toBeUndefined();
+    expect(action?.props['disabled']).toBeUndefined();
+    const label = action === undefined ? [] : byTag(nodesOf(action), 'span');
+    expect(label.map((node) => node.props['children'])).toEqual(['Undo']);
   });
 });
 

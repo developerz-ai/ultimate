@@ -36,6 +36,11 @@ export interface EventLookup {
    */
   readonly wakes?: boolean;
   /**
+   * Make the runs parked on this event due, as its publish does. Asked by a run whose event came while
+   * its own row was being parked: the publish met a `running` row, and leaves such a one alone.
+   */
+  wake?(event: string, correlationKey: string | undefined): Promise<void>;
+  /**
    * The bus's OWN clock, in epoch ms: what a publish issued now would be stamped with. A consumer
    * that wants "published after I asked" takes its "asked at" from here and never from its own
    * process — `publishedAt` is this clock's, and two clocks compared is a skew between pods

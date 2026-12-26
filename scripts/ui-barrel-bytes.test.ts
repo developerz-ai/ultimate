@@ -60,10 +60,10 @@ const SERVER_ONLY_PACKAGES = ['i18n', 'time', 'money'] as const;
 
 /**
  * Every module of THIS package the island may retain — `ThemeToggle` (both modes: `mode` is a
- * prop, so `Select` rides along), `IconButton`, the provider and the runtime adapter, the theme
- * rules, and `errors.ts` with its registry behind the throw sites. A list rather than a count so
- * a regression names its module. The `.module.scss` files ride along as assets and are allowed by
- * suffix below rather than named one by one.
+ * prop, so `Select` rides along, with the pick it holds), `IconButton`, the provider and the
+ * runtime adapter, the theme rules, and `errors.ts` with its registry behind the throw sites. A
+ * list rather than a count so a regression names its module. The `.module.scss` files ride along as
+ * assets and are allowed by suffix below rather than named one by one.
  */
 const THEME_TOGGLE_UI_MODULES: readonly string[] = [
   'a11y.ts',
@@ -73,6 +73,7 @@ const THEME_TOGGLE_UI_MODULES: readonly string[] = [
   'i18n-keys.ts',
   'ui-keys.ts',
   'index.ts',
+  'components/field-state.ts',
   'components/IconButton.tsx',
   'components/Select.tsx',
   'components/ThemeToggle.tsx',

@@ -46,7 +46,7 @@ const NOT_AGED: ReadonlySet<string> = new Set(['x_scheduler_state']);
  * `x_backfills` and `x_scheduler_leader` in `reset`, and `x_outbox`'s claim in `age`, so a table
  * the DDL grows is held to both promises with no edit here.
  */
-async function catalogOf(
+export async function catalogOf(
   query: <R>(text: string, values: readonly unknown[]) => Promise<readonly R[]>,
 ): Promise<{
   readonly tables: readonly string[];

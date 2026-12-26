@@ -49,6 +49,43 @@ describe('addToast', () => {
     expect(push(queue, 'b', { message: 'Saved', tone: 'danger' }).items).toHaveLength(2);
     expect(push(queue, 'c', { message: 'Saved', title: 'Draft' }).items).toHaveLength(2);
   });
+
+  // "Post deleted · Undo" twice was one card holding the FIRST post's undo: pressing it brought back
+  // the wrong post, and nothing on the page brought back the second.
+  test('two toasts in the same words with an undo of their own are two toasts', () => {
+    const undone: string[] = [];
+    const deleted = (post: string): ToastInput => ({
+      message: 'Post deleted',
+      action: { label: 'Undo', onAction: () => undone.push(post) },
+    });
+    const first = addToast(EMPTY_TOAST_QUEUE, toastItem('a', deleted('A')));
+    const both = addToast(first.queue, toastItem('b', deleted('B')));
+    expect(both.id).toBe('b');
+    expect(both.queue.items.map((item) => item.id)).toEqual(['a', 'b']);
+    for (const item of both.queue.items) item.action?.onAction();
+    expect(undone).toEqual(['A', 'B']);
+  });
+
+  test('an action on one side only keeps them apart, in either order', () => {
+    const plain: ToastInput = { message: 'Post deleted' };
+    const offered: ToastInput = {
+      ...plain,
+      action: { label: 'Undo', onAction: () => undefined },
+    };
+    expect(push(push(queueOf(), 'a', plain), 'b', offered).items).toHaveLength(2);
+    expect(push(push(queueOf(), 'a', offered), 'b', plain).items).toHaveLength(2);
+  });
+
+  test('the same handler under the same label is the same offer: a retry loop is one card', () => {
+    const retry = (): void => undefined;
+    const failed = (label: string): ToastInput => ({
+      message: 'Could not save',
+      action: { label, onAction: retry },
+    });
+    const once = push(queueOf(), 'a', failed('Retry'));
+    expect(push(once, 'b', failed('Retry')).items.map((item) => item.id)).toEqual(['a']);
+    expect(push(once, 'c', failed('Try again')).items).toHaveLength(2);
+  });
 });
 
 describe('the visible cap', () => {

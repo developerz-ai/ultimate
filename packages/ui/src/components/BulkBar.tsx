@@ -10,7 +10,9 @@ import { finiteCount } from '@ultimat3/core/page';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
+import { solid } from '../theme/solid-adapter';
 import styles from './BulkBar.module.scss';
+import { followed } from './field-state';
 
 /** Every row the list's filter matches, across pages: what the "all matching" box posts. */
 export interface SelectionMatching {
@@ -48,28 +50,48 @@ export interface BulkBarProps {
 
 export function BulkBar(props: BulkBarProps): JSX.Element {
   const ui = useUi();
+  const rt = solid();
   const count = (): number | undefined =>
     props.count === undefined ? undefined : finiteCount('BulkBar', 'count', props.count);
+  const all = (): boolean => props.allMatching === true;
   const onAllMatching = (event: Event & { currentTarget: HTMLInputElement }): void => {
     props.onAllMatching?.(event.currentTarget.checked);
-    event.currentTarget.checked = props.allMatching === true;
+    event.currentTarget.checked = all();
   };
 
-  const matchingBox = (matching: SelectionMatching): JSX.Element => (
-    <label class={styles['matching']}>
-      <input
-        type="checkbox"
-        name={matching.name}
-        value={matching.filter}
-        form={props.form}
-        checked={props.allMatching === true}
-        onChange={props.onAllMatching === undefined ? undefined : onAllMatching}
-      />
-      {ui.t(UI_KEYS.selectionMatching, {
-        count: finiteCount('BulkBar', 'matching.count', matching.count),
-      })}
-    </label>
-  );
+  const live = rt.createMemo((): boolean => props.onAllMatching !== undefined);
+  const filter = rt.createMemo((): string | undefined => props.matching?.filter);
+
+  // One box for each filter, and one for each mode: a tick, and what a form reset gives back, are
+  // for the filter they were made on. A new count is read in the text, and is no new box.
+  const matchingBox = (): JSX.Element => {
+    filter();
+    const callbacks = live();
+    let box: HTMLInputElement | undefined;
+    const first = followed(all, (next) => {
+      if (box !== undefined) box.checked = next;
+    });
+    return (
+      <label class={styles['matching']}>
+        <input
+          ref={(el: HTMLInputElement) => {
+            box = el;
+          }}
+          type="checkbox"
+          name={props.matching?.name}
+          value={props.matching?.filter}
+          form={props.form}
+          // In callback mode the caller holds the tick: a form reset, which it does not hear, is no
+          // change of it.
+          defaultChecked={callbacks ? all() : first()}
+          onChange={callbacks ? onAllMatching : undefined}
+        />
+        {ui.t(UI_KEYS.selectionMatching, {
+          count: finiteCount('BulkBar', 'matching.count', props.matching?.count ?? 0),
+        })}
+      </label>
+    );
+  };
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: a named group of controls, not a form's fieldset
@@ -86,7 +108,7 @@ export function BulkBar(props: BulkBarProps): JSX.Element {
           {ui.t(UI_KEYS.selectionCount, { count: count() ?? 0 })}
         </p>
       )}
-      {props.matching === undefined ? null : matchingBox(props.matching)}
+      {props.matching === undefined ? null : matchingBox()}
       {props.onClear === undefined ? null : (
         <button type="button" class={styles['clear']} onClick={() => props.onClear?.()}>
           {ui.t(UI_KEYS.selectionClear)}

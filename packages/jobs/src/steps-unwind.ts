@@ -2,13 +2,13 @@
 // stored — the body replays from the top, so each `step.run` re-registers its own — and every
 // compensator runs as an ordinary step `compensate:<name>`, so a replay skips what already ran.
 
-import { ambientClock, renderThrowable } from '@ultimat3/core';
-import { systemClock } from '@ultimat3/core/adapter';
+import { renderThrowable } from '@ultimat3/core';
 import { COMPENSATE_PREFIX, JobCompensationFailedError, UNWINDING_STEP } from './errors-saga';
 import type { RunnerCore } from './steps-core';
 import { owedUndos, unwindingRecord, unwindMark } from './steps-owed';
 import type { StepRecord } from './steps-store';
 import type { StepWrites } from './steps-write';
+import { watchedWait } from './watched-wait';
 
 /**
  * How long the unwind waits for what the body left behind: a step in flight, whose effect may land
@@ -16,9 +16,6 @@ import type { StepWrites } from './steps-write';
  * milliseconds; past this, one that does not is not waited for.
  */
 export const UNWIND_SETTLE_MS = 5_000;
-
-/** Turns of the event loop what is waited for gets on a clock whose own time takes none. */
-const SETTLE_TURNS = 1_000;
 
 interface Compensation {
   readonly step: string;
@@ -68,11 +65,11 @@ export function compensationStack(
 ): CompensationStack {
   const entries: Compensation[] = [];
   let inFlight = 0;
-  let changed = (): void => undefined;
+  const wait = watchedWait();
 
   const register = (entry: Compensation): void => {
     entries.push(entry);
-    changed();
+    wait.changed();
   };
   /** Owed, and not registered by this attempt: nothing here knows how to undo it. */
   const unreached = (): readonly string[] => {
@@ -85,35 +82,8 @@ export function compensationStack(
   let patienceMs = UNWIND_SETTLE_MS;
 
   const settled = async (limitMs = patienceMs): Promise<void> => {
-    // The bound is the `clock` port's, never a timer of its own, which a simulation could not move
-    // (`steps-write.ts`). An installed clock sleeps by moving its instant, so the bound would be over
-    // before one step in flight had answered: those get real turns first.
-    const clock = ambientClock();
-    for (let turns = 0; clock !== systemClock && turns < SETTLE_TURNS && pending(); turns += 1) {
-      await new Promise<void>((next) => setImmediate(next));
-    }
-    const boundMs = Math.min(limitMs, patienceMs);
-    if (!pending() || boundMs <= 0) return;
-    let expired = false;
-    const deadline = new AbortController();
-    clock.sleep(boundMs, deadline.signal).then(
-      () => {
-        expired = true;
-        patienceMs -= boundMs;
-        changed();
-      },
-      () => undefined,
-    );
-    try {
-      while (!expired && pending()) {
-        await new Promise<void>((resolve) => {
-          changed = resolve;
-        });
-      }
-    } finally {
-      deadline.abort();
-      changed = () => undefined;
-    }
+    const boundMs = Math.max(0, Math.min(limitMs, patienceMs));
+    if (!(await wait.until(() => !pending(), boundMs))) patienceMs -= boundMs;
   };
 
   return {
@@ -125,7 +95,7 @@ export function compensationStack(
         return await work();
       } finally {
         inFlight -= 1;
-        changed();
+        wait.changed();
       }
     },
     pending,

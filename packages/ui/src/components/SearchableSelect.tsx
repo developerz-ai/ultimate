@@ -1,7 +1,7 @@
 // One — or many — of a long, closed list, chosen by typing, where the posted value is not the
 // label. Without script it IS a native `<select>` (`multiple`, `<optgroup>`), which posts the same
 // `name` and values; with script an effect swaps in a WAI-ARIA combobox whose text is never posted:
-// hidden inputs carry the chosen values, so a half-typed name cannot reach the server.
+// a second native select, unseen, holds the picks, so a half-typed name cannot reach the server.
 
 import type { JSX } from '@solidjs/web';
 import { finiteCount, finiteOption } from '@ultimat3/core/page';
@@ -12,6 +12,8 @@ import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import { solid } from '../theme/solid-adapter';
 import { COMBOBOX_LIMIT } from './combobox-filter';
+import { onFormReset } from './field-state';
+import { keepFocus } from './focus-kept';
 import { makeRoomForList } from './list-room';
 import styles from './SearchableSelect.module.scss';
 import { SearchableSelectChips } from './SearchableSelectChips';
@@ -36,7 +38,7 @@ interface SearchableSelectBase {
   debounceMs?: number | undefined;
   /** Rows shown at most; past it the control says "first N of M". Default `COMBOBOX_LIMIT`. */
   limit?: number | undefined;
-  /** Already translated: the no-script placeholder option and the empty field's hint. */
+  /** Already translated: what an empty one says. Without it, `ui.select.none`. */
   placeholder?: string | undefined;
   /** Lands on whichever control is live, so `Field`'s `<label for>` names it in both modes. */
   id?: string | undefined;
@@ -77,13 +79,19 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   const statusId = `${base}-status`;
   // The seed, read once on purpose: the effect below follows `value` from here on.
   const initial = rt.untrack(() => valuesOf(props));
+  /** Their options, in the list's order: a reset needs them, and a search may have left them out. */
+  const drawn = rt.untrack(() => props.options.filter(({ value }) => initial.includes(value)));
+  // Under `onSearch` alone: what is taken out of a local list is no longer offered, picked or not.
+  const kept = (): readonly SearchableOption[] => (props.onSearch === undefined ? [] : drawn);
   const [mounted, setMounted] = rt.createSignal(false, { ownedWrite: true });
   const [chosen, setChosen] = rt.createSignal<readonly string[]>(initial, { ownedWrite: true });
+  const isChosen = (value: string): boolean => chosen().includes(value);
   // `null` is "not typing": the field shows the chosen label. Free text lives only here.
   const [query, setQuery] = rt.createSignal<string | null>(null);
   const [open, setOpen] = rt.createSignal(false);
   const [active, setActive] = rt.createSignal(-1);
   let select: HTMLSelectElement | undefined;
+  let posted: HTMLSelectElement | undefined;
   let input: HTMLInputElement | undefined;
   let list: HTMLDivElement | undefined;
   let root: HTMLSpanElement | undefined;
@@ -121,10 +129,24 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
     return last.view;
   };
   const view = rt.createMemo((): SearchableView => {
-    checkOptions(rankedOptions(), chosen());
+    checkOptions(
+      rankedOptions(),
+      chosen().filter((value) => !kept().some((option) => option.value === value)),
+    );
     return viewAt(query());
   });
-  const picked = (): readonly SearchableOption[] => chosenOptions(props.options, chosen());
+  const picked = (): readonly SearchableOption[] =>
+    chosenOptions([...kept(), ...props.options], chosen());
+  /**
+   * What the form can send, in the list's order, as the server's select does. What a search hands
+   * back has no order of its own: the first ones, then as picked.
+   */
+  const sendable = (): readonly string[] => {
+    const values = new Set([...drawn.map(({ value }) => value), ...chosen()]);
+    if (props.onSearch !== undefined) return [...values];
+    return props.options.map(({ value }) => value).filter((value) => values.has(value));
+  };
+  const placeholder = (): string => props.placeholder ?? ui.t(UI_KEYS.selectNone);
   const text = (): string => query() ?? (many() ? '' : (picked()[0]?.label ?? ''));
 
   const commit = (next: readonly string[]): void => {
@@ -154,32 +176,32 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
     },
   );
   let held = false;
-  let form: HTMLFormElement | null = null;
-  const reset = (): void => {
-    setQuery(null);
-    setOpen(false);
-    commit(initial);
-  };
-  // A required control with nothing chosen refuses the submit; typed text never satisfies it.
-  // Written only once `required` was ever asked for: an optional control has no refusal to clear.
-  let refuses = false;
-  const validity = (): void => {
-    if (props.required !== true && !refuses) return;
-    refuses = props.required === true && chosen().length === 0;
-    input?.setCustomValidity(refuses ? ui.t(UI_KEYS.selectNone) : '');
-  };
-  /**
-   * The field's ref. A ref runs before the element is in the document — no form, no focus — so
-   * the work waits one microtask, by when the swap has inserted it.
-   */
+  /** With the page's own `value`; as text: read again, it is another array of the same picks. */
+  const picks = (): string => rt.untrack(() => JSON.stringify([chosen(), valuesOf(props)]));
+  // The native select is the one in the page as this is asked for.
+  onFormReset(
+    rt,
+    () => select,
+    () => {
+      const found = picks();
+      return () => {
+        setQuery(null);
+        setOpen(false);
+        // A value the page gave in the same turn stands. Given by a `reset` listener of its own, it
+        // may have been drawn before the browser reset what is sent.
+        if (picks() === found) commit(initial.filter((value) => sendable().includes(value)));
+        else for (const option of posted?.options ?? []) option.selected = isChosen(option.value);
+        // The same for the field, which it emptied.
+        if (input !== undefined) input.value = rt.untrack(text);
+      };
+    },
+  );
+  /** The field's ref. It runs before the element is in the document, so the focus waits for the swap. */
   const adopt = (el: HTMLInputElement): void => {
     input = el;
     queueMicrotask(() => {
       // The swap: the select held focus, so the field takes it — the reader is never dropped.
       if (held) el.focus();
-      validity();
-      form = el.form;
-      form?.addEventListener('reset', reset);
     });
   };
   rt.createEffect(
@@ -196,15 +218,16 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
       });
       return () => {
         disposed = true;
-        form?.removeEventListener('reset', reset);
         notify.cancel();
       };
     },
   );
-  rt.createEffect(
-    () => [chosen(), props.required],
-    // The compute tracked both; `validity` reads them again, and an apply's read is meant untracked.
-    () => rt.untrack(validity),
+  // Clear and a chip's own button go with what they take away: a key on one goes on in the field.
+  keepFocus(
+    rt,
+    () => root,
+    chosen,
+    () => input ?? null,
   );
   rt.createEffect(
     () => open(),
@@ -249,7 +272,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
         options={props.options}
         chosen={seed}
         multiple={many()}
-        placeholder={props.placeholder}
+        placeholder={placeholder()}
         id={props.id}
         required={props.required}
         disabled={props.disabled}
@@ -293,7 +316,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
             role="option"
             tabindex={-1}
             class={styles['option']}
-            aria-selected={chosen().includes(row.option.value) ? 'true' : 'false'}
+            aria-selected={isChosen(row.option.value) ? 'true' : 'false'}
             aria-disabled={row.option.disabled === true ? 'true' : undefined}
             // With a description its name is the label alone; the description describes it.
             aria-labelledby={
@@ -338,7 +361,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
           role="combobox"
           id={props.id}
           value={text()}
-          placeholder={props.placeholder ?? ui.t(UI_KEYS.selectNone)}
+          placeholder={placeholder()}
           disabled={props.disabled === true}
           autocomplete="off"
           aria-autocomplete="list"
@@ -373,9 +396,32 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
           </button>
         ) : null}
       </span>
-      {chosen().map((value) => (
-        <input type="hidden" name={props.name} value={value} data-posted="true" />
-      ))}
+      {/*
+        What the form sends, and what refuses a submit with nothing chosen: a native control, so the
+        browser resets it with the form. `multiple`, or it would choose the first by itself; only the
+        first ones and the picks, for a list may be long. It is no stop of its own.
+      */}
+      <select
+        ref={(el: HTMLSelectElement) => {
+          posted = el;
+        }}
+        class={styles['quiet']}
+        name={props.name}
+        multiple
+        required={props.required === true}
+        disabled={props.disabled === true}
+        tabindex={-1}
+        aria-hidden="true"
+        onFocus={() => input?.focus()}
+      >
+        {sendable().map((value) => (
+          <option
+            value={value}
+            defaultSelected={initial.includes(value)}
+            selected={isChosen(value)}
+          />
+        ))}
+      </select>
       {listbox()}
       <p id={statusId} role="status" class={status() === '' ? styles['quiet'] : styles['status']}>
         {status()}

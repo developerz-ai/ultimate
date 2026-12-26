@@ -1,6 +1,6 @@
 // A publish racing a park, on two sessions of a real server: whichever lands first, the waiter is
-// answered — by the wake, by the second `find` after the park, or at worst by the backstop poll
-// (set low here so the worst case is observable). Skips unless `TEST_DATABASE_URL` is set.
+// answered — by the wake, by the second `find` after the wait is written, by the third once the row is
+// parked, or at worst by the backstop poll. Skips unless `TEST_DATABASE_URL` is set.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { ctxOf, probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
@@ -59,7 +59,10 @@ describe.skipIf(!hasPostgres)('live · postgres · a publish racing a park', () 
    * runner's `find` number `afterFind` answered — 1: between the first ask and the park, 2: after
    * the second ask, while the row is still `running`, which no wake touches.
    */
-  async function race(afterFind: 1 | 2): Promise<{ ticks: number; answered: string[] }> {
+  async function race(
+    afterFind: 1 | 2,
+    { asksAgain, eventPoll }: { asksAgain: boolean; eventPoll: '300ms' | '1h' },
+  ): Promise<{ ticks: number; answered: string[] }> {
     await workerPod.execute(raw('truncate x_jobs, x_job_steps, x_job_events'));
     const executor = dbExecutor(() => workerPod);
     const driver = postgresJobDriver({ executor });
@@ -73,8 +76,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a publish racing a park', () 
       input: t.object({ id: t.string }),
       idempotencyKey: ({ id }) => `race:${id}`,
       retry: { attempts: 1 },
-      // The backstop, lowered so the worst case — an event no wake could reach — shows up here.
-      eventPoll: '300ms',
+      eventPoll,
       run: async ({ input, step }) => {
         const paid = await step.waitForEvent('paid', 'race.paid', {
           schema: t.object({ id: t.string }),
@@ -88,6 +90,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a publish racing a park', () 
       driver,
       events: {
         wakes: true,
+        ...(asksAgain && bus.wake !== undefined ? { wake: bus.wake } : {}),
         now: () => bus.now(),
         find: async (event, key, after) => {
           const hit = await bus.find(event, key, after);
@@ -123,10 +126,23 @@ describe.skipIf(!hasPostgres)('live · postgres · a publish racing a park', () 
   }
 
   test('an event landing between the first find and the park is caught by the second find', async () => {
-    expect(await race(1)).toEqual({ ticks: 1, answered: ['inv-1'] });
+    expect(await race(1, { asksAgain: true, eventPoll: '1h' })).toEqual({
+      ticks: 1,
+      answered: ['inv-1'],
+    });
   }, 30_000);
 
-  test('an event landing after the second find resumes the waiter on the backstop', async () => {
-    expect(await race(2)).toEqual({ ticks: 2, answered: ['inv-1'] });
+  test('an event landing after the second find, before the row is parked, resumes the waiter at once', async () => {
+    expect(await race(2, { asksAgain: true, eventPoll: '1h' })).toEqual({
+      ticks: 2,
+      answered: ['inv-1'],
+    });
+  }, 30_000);
+
+  test('on a bus that cannot be asked to wake it is the backstop that resumes it', async () => {
+    expect(await race(2, { asksAgain: false, eventPoll: '300ms' })).toEqual({
+      ticks: 2,
+      answered: ['inv-1'],
+    });
   }, 30_000);
 });

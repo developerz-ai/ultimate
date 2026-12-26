@@ -7,6 +7,7 @@ import type { JSX } from '@solidjs/web';
 import { focusTrap, useId } from '../a11y';
 import { cx } from '../cx';
 import { solid } from '../theme/solid-adapter';
+import { openLayer } from './open-layers';
 import { listenOutsidePress } from './outside-press';
 import styles from './Popover.module.scss';
 
@@ -40,21 +41,14 @@ export function Popover(props: PopoverProps): JSX.Element {
   let panel: HTMLDivElement | undefined;
 
   rt.createEffect(
-    () => props.open,
+    // A memo: an effect runs again whenever what `open` READS is written, the same answer included,
+    // and that put this layer over the one open inside it and focus back at the panel's start.
+    rt.createMemo(() => props.open),
     (open) => {
       if (!open || typeof document === 'undefined') return;
-      // Cancelled, so the press is this layer's alone: an Escape nobody cancelled is also the
-      // platform's close request, and a `<dialog>` holding this overlay closed on the same press.
-      const onKeyDown = (event: KeyboardEvent): void => {
-        if (event.key !== 'Escape') return;
-        event.preventDefault();
-        props.onOpenChange(false);
-      };
-      const stopOutside = listenOutsidePress(
-        () => root,
-        () => props.onOpenChange(false),
-      );
-      document.addEventListener('keydown', onKeyDown);
+      const close = (): void => props.onOpenChange(false);
+      const closeLayer = openLayer(() => root, close);
+      const stopOutside = listenOutsidePress(() => root, close);
       // Closing unmounts the panel with focus inside it, which drops focus to <body> and makes the
       // next Tab restart at the top of the document. The trap moves focus into the panel on open and
       // hands it back to the trigger on close.
@@ -62,7 +56,7 @@ export function Popover(props: PopoverProps): JSX.Element {
       trap?.activate();
       return () => {
         stopOutside();
-        document.removeEventListener('keydown', onKeyDown);
+        closeLayer();
         trap?.release();
       };
     },

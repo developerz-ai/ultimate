@@ -52,6 +52,7 @@ export function redisStepStore({ ns, run, client }: StepStoreSeams): StepStore {
         record.runId,
         record.name,
         text,
+        record.status === 'started' ? record.attempts : '',
       ]);
       if (Number(landed) !== 1) throw new LeaseLostError({ job: by.job, jobId: by.jobId });
     },

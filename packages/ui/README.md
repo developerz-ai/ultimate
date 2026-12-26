@@ -175,10 +175,11 @@ const region = <Toaster store={toasts} label={t('notifications')} />;
 
 Auto-dismiss on a **token** (`short` 4s, `long` 8s, `sticky` never), a three-deep visible cap with
 the rest queued — a queued toast has not started its dwell, because nobody has read it — identical
-messages deduped rather than stacked, and the countdown held for three independent reasons: pointer
-over the stack, focus inside it, **and `document.hidden`**. The last is the one everybody forgets
-and the only one that loses the message outright: a backgrounded tab spends the whole dwell and the
-corner is empty when the user comes back.
+messages deduped rather than stacked (two with an action only when label and callback are the same
+too: each Undo is for its own thing), and the countdown held for three independent reasons: pointer over the stack, focus
+inside it, **and `document.hidden`**. The last is the one everybody forgets and the only one that
+loses the message outright: a backgrounded tab spends the whole dwell and the corner is empty when
+the user comes back.
 
 The stack rests clear of the bars at its edge of the window: `AppShell`'s sticky header and bottom
 bar, and a selection's `BulkBar`. Put `data-edge-bar` on a bar of your own.
@@ -199,7 +200,8 @@ if (region !== null) drawToasts(region, { store, dismissLabel });
 ```
 
 A toast never takes focus, never carries the only copy of anything, and carries at most one
-undo-shaped action. The region renders server-side and empty, which is what makes it announce at
+undo-shaped action: a native button in `Button`'s look, so a page with toasts ships neither `Button`
+nor its spinner for it. The region renders server-side and empty, which is what makes it announce at
 all — a live region created with its content already inside it is not read.
 
 ## Page layout
@@ -244,7 +246,7 @@ never `/`. The safe area is `t.safe-area-inset(block-end | block-start | inline)
 | `ConfirmDialog` | a trigger (`commandfor` + `command="show-modal"`) and a modal `<dialog>` holding a real `<form method="post">` | Cancel holds `autofocus`, so Enter straight after open cancels; Esc closes; the backdrop never does. `action` posts natively with no script; `onConfirm` in an island resolves `undefined` (done) or a refusal, shown in the form summary, focused. `confirmLabel` is a verb with no default |
 | `useHotkeys(table)` | `{ keys, label, run }[]` over one `keydown` listener per page (`Symbol.for` slot) | a bare key never fires while typing or with a modifier; `mod+k` (⌘ / Ctrl) fires anywhere; a chord is two keys inside `CHORD_WINDOW_MS`. A binding twice, a chord over two keys or a prefix clash is `X_UI_INVALID_VALUE` |
 | `ShortcutSheet` | a `Dialog` listing every island's rows | opened by `?`, itself a row: the sheet shows exactly the bindings that work. Not offered on `(hover: none)` |
-| `useCommandPalette({ items, onRun, label })` | the open flag, query, active row, focus back to the opener, `mod+k` | spread `.props` into the presentational `CommandPalette`. Items carry `group` and `keywords`; `filterItems` ranks with `rankOptions`, so `cafe` finds `Café` |
+| `useCommandPalette({ items, onRun, label })` | the open flag, query, active row, focus back to the opener, `mod+k` | spread `.props` into the presentational `CommandPalette`. Items carry `group` and `keywords`; `filterItems` ranks with `rankOptions`, so `cafe` finds `Café`. Focus stays in the field; the arrows move `aria-activedescendant` over a `role="listbox"` |
 
 No binding ships: `/` or `g r` is an app's. A shipped guard, `guards/native-confirm.ts`, refuses
 `confirm(` in an island or under `apps/web/` (`x g guard native-confirm`).
@@ -620,7 +622,7 @@ has the behaviour. Each is correct server-rendered, and the script layer only ad
 | `Accordion` | `<details>` / `<summary>`; `exclusive` is the native `name` group | `onToggle` notification, after the browser has applied it |
 | `Combobox` | `<input list>` + `<datalist>`, posting what was typed | a WAI-ARIA listbox on the same input (`As of 2026-12`); `onFilter`, debounced, for a live/server-side query |
 | `Menu` with no `open` (`As of 2026-12`) | links (`href`) and posts (`action`, `fields`) in a native `popover`; spread the `trigger` control on `<Button>` or `<IconButton>` | arrows, Home, End and typeahead. Commands (`onSelect`) are the other mode: an island holds `open` and `onOpenChange` |
-| `SearchableSelect` | the real `<select>` (`multiple`, `<optgroup>`), posting the same `name` and values | a WAI-ARIA combobox over a listbox; hidden inputs post the value, never the typed text |
+| `SearchableSelect` | the real `<select>` (`multiple`, `<optgroup>`), posting the same `name` and values, several in the list's order, and nothing while nothing is chosen: one of a single choice starts with a disabled `placeholder` | a WAI-ARIA combobox over a listbox; an unseen native `<select>` posts the value, never the typed text; several under `onSearch` as the first ones, then as picked |
 | `InfiniteScroll` | a real `rel="next"` link to the next page | an `IntersectionObserver` sentinel that calls `onLoadMore` and intercepts the click |
 | `Pagination` with `hrefFor` | `<a rel="next">` / `<a rel="prev">`, one per cursor | none — link mode attaches no handler |
 | `Link appearance="button"` | an `<a href>` wearing Button's classes | none |
@@ -671,7 +673,8 @@ export const OrderRows = (props: {
 closed list where the label is not the value — a customer, a country, a time zone. `Combobox`: free
 text with suggestions. Ranking is `rankOptions` (label prefix, word prefix, substring, over label,
 description and keywords, one `normalizeQuery`); past `limit` the list says "first N of M", and
-`onSearch` hands the query to the caller, who must keep the chosen options in what it returns.
+`onSearch` hands the query to the caller, who must keep the chosen options in what it returns
+(those it was first drawn with are remembered).
 Two options under one value, a split group and a value naming no option are `X_UI_INVALID_VALUE`.
 Label it with `<label for>` (or `Field`), never a wrapping label.
 
@@ -1081,6 +1084,11 @@ export function CreatePostForm() {
   );
 }
 ```
+
+A refused submit takes nothing that was typed: the text and the caret stay. The focus moves only where
+`Form` is told to send it: to its summary with `error`, or first to the control `invalidField` names
+(`form.firstInvalidField()`). Spread `control`, or read it inside the control's attributes; destructured in the parameter list, each new
+error draws an empty control.
 
 | Rule | Why |
 |---|---|
