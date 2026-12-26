@@ -172,10 +172,10 @@ export function toolFrom(listed: ListedPrimitive): AnyMcpTool {
 }
 
 /**
- * A cancelled call's signal as `ctx.signal` — what an action's handler, a query's driver and a
- * `defineTool` body already read — composed with a request's own by core's child scope.
+ * A cancelled call's signal as `ctx.signal` — what an action's handler, a query's driver, a
+ * `defineTool` body and a `split:` hook read — composed with a request's own by core's child scope.
  */
-function withSignal<T>(signal: AbortSignal | undefined, fn: () => T): T {
+export function withSignal<T>(signal: AbortSignal | undefined, fn: () => T): T {
   if (signal === undefined) return fn();
   return hasContext() ? withChildContext({ signal }, fn) : runWithContext(ctxOf({ signal }), fn);
 }

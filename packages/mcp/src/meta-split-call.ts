@@ -5,7 +5,8 @@
 //
 // `delete_resource` is the STRICTER door, so it also takes a write, and a read the app's
 // `stricter` hook demands it for (`meta-split-options.ts`). The other two are never widened.
-// A call that locates nothing answers the hidden not-found, unless the app's `miss` hook throws.
+// A call that locates nothing answers the hidden not-found, unless the app's `miss` hook throws; a
+// preview or a confirmation prompt answers in the tool's place, unless its `previewing` hook does.
 
 import { isJsonObject } from '@ultimat3/core';
 import {
@@ -16,7 +17,8 @@ import {
 import type { MetaHost } from './meta-host';
 import { resolveAddressed } from './meta-host';
 import { DELETE_RESOURCE, effectOf, toolForEffect } from './meta-split';
-import { demandsStricter, fieldsOf, missRefusal } from './meta-split-options';
+import type { McpSplitCall } from './meta-split-options';
+import { demandsStricter, fieldsOf, missRefusal, previewRefusal } from './meta-split-options';
 import type { MetaSurface } from './meta-surface';
 import { schemaOf } from './meta-surface';
 import type { AnyMcpTool, McpCaller, ToolArgs } from './registry';
@@ -36,6 +38,8 @@ export interface SplitRequest {
   readonly caller: McpCaller;
   /** The envelope, already validated against the dispatcher's own schema. */
   readonly args: ToolArgs;
+  /** The call's cancellation, which each hook reads as `useContext().signal`. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 /**
@@ -55,7 +59,7 @@ export async function splitCall(
   meta: MetaSurface,
   request: SplitRequest,
 ): Promise<JsonRpcResponse> {
-  const { id, name, args } = request;
+  const { id, name, args, signal } = request;
   const resource = args['resource'] as string;
   const action = args['action'] as string;
   // The door rides on the caller from here on, so every audit entry of this call names it and a
@@ -65,7 +69,8 @@ export async function splitCall(
   const params = isJsonObject(args['params']) ? args['params'] : {};
   const tool = meta.locate(resource, action, caller);
   if (tool === undefined) {
-    const missed = await missRefusal(meta.split, { caller, tool: name, resource, action, params });
+    const asked = { caller, tool: name, resource, action, params };
+    const missed = await missRefusal(meta.split, asked, signal);
     return missed === undefined
       ? host.notFound(id, action, caller, META_UNKNOWN_FIX)
       : host.refuse(id, action, missed.thrown, caller);
@@ -91,11 +96,20 @@ export async function splitCall(
       caller,
     );
   const hooked = meta.split?.stricter !== undefined;
+  /** The call as both hooks are asked about it. */
+  const asking = (valid: ToolArgs): McpSplitCall => ({
+    caller,
+    tool: name,
+    resource,
+    action,
+    effect,
+    params: valid,
+    fields: door.fields,
+  });
   /** Whether the app sends THIS call to `delete_resource`; its throw is the call's refusal. */
   const demanded = async (valid: ToolArgs): Promise<boolean | JsonRpcResponse> => {
     try {
-      const asking = { caller, tool: name, resource, action, effect, params: valid };
-      return await demandsStricter(meta.split, { ...asking, fields: door.fields });
+      return await demandsStricter(meta.split, asking(valid), signal);
     } catch (thrown) {
       return host.refuse(id, action, thrown, caller);
     }
@@ -128,7 +142,14 @@ export async function splitCall(
     if (typeof stricter !== 'boolean') return stricter;
     if (!stricter) return wrongTool(useTool);
   }
-  if (lifted.live && lifted.confirmed !== true) {
+  const unconfirmed = lifted.live && lifted.confirmed !== true;
+  // The framework answers the next two in the tool's place, so the app may refuse first: no user is
+  // asked to approve a call that never runs. An action that declares `live` refuses in its own preview.
+  if ((unconfirmed || !lifted.live) && !lifted.ownsPreview) {
+    const never = await previewRefusal(meta.split, asking(resolved.args), signal);
+    if (never !== undefined) return host.refuse(id, action, never.thrown, caller);
+  }
+  if (unconfirmed) {
     return host.refuse(
       id,
       action,
