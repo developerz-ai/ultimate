@@ -3,7 +3,7 @@
 // the 32.0.1 move now runs before `down`; the whole dump passes it. A database of the user's named
 // like the scratch one survives every check. Skipped only with no Docker daemon.
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { paced } from '@ultimat3/core/test-pace';
 import { DUMP_CHECK } from './compose-dev-name-refusal';
 
@@ -35,7 +35,14 @@ const hasImage = (image: string) =>
   docker(['image', 'inspect', image]).exitCode === 0;
 // A digest-pinned reference can be absent while the same tag is present locally; take the first
 // reference this box holds. One image is all the test ever runs.
-const IMAGE = IMAGES.find(hasImage) ?? '';
+const selectImage = (inspect: (image: string) => boolean): string | undefined =>
+  IMAGES.find(inspect);
+let IMAGE = selectImage(hasImage);
+const requireImage = (image: string | undefined): string => {
+  if (image === undefined || image === '')
+    expect.unreachable(`No usable Postgres image; checked: ${IMAGES.join(', ')}`);
+  return image;
+};
 
 // Skipped, and why: no docker binary or a daemon that does not answer. The canary below fails
 // loudly when docker is up but no declared postgres image is present, rather than skipping the
@@ -43,11 +50,29 @@ const IMAGE = IMAGES.find(hasImage) ?? '';
 const ready =
   Bun.which('docker') !== null && docker(['info', '--format', '{{.ID}}']).exitCode === 0;
 const name = `xtest-dump-${crypto.randomUUID()}`;
+let started = false;
+
+// Coverage shards have a daemon but start no test services. Provision the same pinned image,
+// rather than depending on another suite having pulled it first. Never pull a floating tag.
+beforeAll(
+  () => {
+    if (!ready || IMAGE !== undefined) return;
+    const pinned = requireImage(IMAGES[0]);
+    const pulled = docker(['pull', pinned]);
+    expect(
+      pulled.exitCode,
+      `docker pull ${pinned}: ${pulled.stderr.toString()}; checked: ${IMAGES.join(', ')}`,
+    ).toBe(0);
+    IMAGE = selectImage(hasImage);
+    requireImage(IMAGE);
+  },
+  paced(2 * TIMEOUT),
+);
 
 // By the name alone, never only after a clean start: a `run` cut short may still have made it. And
 // with its volume, which the image declares: `rm --force` alone left one Postgres cluster a run.
 afterAll(() => {
-  if (!ready) return;
+  if (!started) return;
   const mounts = docker(['inspect', '--format', '{{range .Mounts}}{{println .Name}}{{end}}', name]);
   docker(['rm', '--force', '--volumes', name]);
   const volumes = mounts.stdout.toString().trim().split('\n');
@@ -55,18 +80,30 @@ afterAll(() => {
 }, paced(TIMEOUT));
 
 test('declared Postgres images remain usable by digest or by tag', () => {
-  for (const match of COMPOSE.matchAll(/image: ((?:postgres:|pgvector\/pgvector:)\S+)/g)) {
-    const pinned = match[1] ?? '';
-    expect(IMAGES).toContain(pinned);
-    expect(IMAGES).toContain(pinned.replace(/@sha256:[0-9a-f]{64}$/, ''));
+  const tags = [...new Set(IMAGES.filter((image) => !image.includes('@')))];
+  expect(tags.length).toBeGreaterThan(0);
+  for (const tag of tags) {
+    const inspected: string[] = [];
+    expect(
+      selectImage((image) => {
+        inspected.push(image);
+        return image === tag;
+      }),
+    ).toBe(tag);
+    expect(inspected.some((image) => image.startsWith(`${tag}@sha256:`))).toBe(true);
   }
+  expect(selectImage(() => false)).toBeUndefined();
+});
+
+test('an unresolved image fails with every checked reference before run', () => {
+  expect(() => requireImage(undefined)).toThrow(`checked: ${IMAGES.join(', ')}`);
+  expect(() => requireImage('')).toThrow('No usable Postgres image');
 });
 
 test('the test services pin a plain postgres image this test can run', () => {
   expect(IMAGES.map((image) => image.startsWith('postgres:'))).toContain(true);
   if (!ready) return; // no docker here: the live case skips by design
-  expect(IMAGE).not.toBe('');
-  expect(hasImage(IMAGE)).toBe(true);
+  expect(hasImage(requireImage(IMAGE))).toBe(true);
 });
 
 describe('live · compose-dev-name, the dump is proven before down', () => {
@@ -75,7 +112,9 @@ describe('live · compose-dev-name, the dump is proven before down', () => {
   test.skipIf(!ready)(
     'a truncated dump lists but fails the check; the whole one passes',
     () => {
-      const run = docker(['run', '-d', '--rm', '--name', name, '-e', 'POSTGRES_PASSWORD=x', IMAGE]);
+      const image = requireImage(IMAGE);
+      started = true;
+      const run = docker(['run', '-d', '--rm', '--name', name, '-e', 'POSTGRES_PASSWORD=x', image]);
       expect(run.exitCode).toBe(0);
       // The image's init server listens on its socket only: TCP answering is the real server.
       const wait = 'until pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.2; done';
