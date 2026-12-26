@@ -60,10 +60,11 @@ export const config = defineRoute({
   // that does not say this (`@ultimat3/http`'s navigation gate).
   navigation: 'prefetch',
   // What each earlier raise bought is in this file's `git log`.
-  // measured: 274,557 B (2026-12-25; x build --target static; was 273,423) — why: the page boot
-  // +1,134 B (94,802 → 95,936): what a full disk refused to note about a queued write is written
-  // again, so a write that was saved is not sent a second time. Raised 267.5kb → 268.5kb.
-  budget: { js: '268.5kb' },
+  // measured: 276,632 B (2026-12-26; x build --target static; main built the same way: 274,889) — why:
+  // the feed island +1,743 B: a field keeps what was typed and its focus while the page around it
+  // changes, one Escape closes one layer, and a dialog outlives a dismissed file picker.
+  // Raised 268.5kb → 271kb.
+  budget: { js: '271kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
 

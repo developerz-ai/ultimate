@@ -303,6 +303,8 @@ import(${JSON.stringify(chunk.url)}).then((island) => island.mount(document.getE
       await page().type('#city', 'zz');
       expect(await status()).not.toBe(untouched);
       await page().click('#reset');
+      // A component answers a reset a task later, when no listener can cancel it any more.
+      await page().evaluate('new Promise((done) => setTimeout(done))');
       // Unheard, "nothing matched" stayed on screen under an empty field.
       expect(await status()).toBe(untouched);
       expect(await field()).toBe('');
