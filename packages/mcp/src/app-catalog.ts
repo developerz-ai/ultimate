@@ -3,10 +3,12 @@
 // Only `runtimeTool()` values pass (so every runtime tool borrows a declared permission); each one's
 // `scope` is held to the boot `scopes:` map exactly as `withScopes` holds a static tool; and each is
 // wrapped by the registered confirmation gate a static tool gets. The catalog is asked per request,
-// never cached; what one tool's own declaration decides is kept with that tool.
+// never cached; what one tool's own declaration decides is kept with that tool, and what a whole
+// answer decides with that set of tools (`catalog-sets.ts`).
 
 import { renderCauseValue } from '@ultimat3/core';
 import { McpCatalogUnresolvedError } from './catalog-errors';
+import { catalogSets } from './catalog-sets';
 import { gateLabelCurrent, registeredGate } from './confirmation-gate';
 import type { McpResourceGroups } from './meta-surface';
 import type { AnyMcpTool, McpCaller } from './registry';
@@ -36,7 +38,9 @@ export function appCatalogSource(
 ): McpCatalogSource {
   // Per server, because `scopes` is: another server checks the same tool against its own map.
   const accepted: Accepted = new WeakMap();
-  return async (caller) => checked(await catalog(caller), scopes, accepted);
+  const sets = catalogSets();
+  return async (caller) =>
+    sets.resolve(await catalog(caller), (answer) => checked(answer, scopes, accepted));
 }
 
 /**

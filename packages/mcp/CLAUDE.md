@@ -101,7 +101,9 @@ import. The CLI wires it.
   fails, every caller simply sees every tool.
 - **A thrown value is a framework error only when its `code` matches core's `FRAMEWORK_CODE`**,
   never `code.startsWith('X_')` (`asFrameworkError` puts the code in a command). Full rule: `docs/history/mcp.md`.
-- **`catalog(caller)` runs per `tools/list`/`tools/call`**, never cached; a duplicate or a throw fails
+- **`catalog(caller)` runs per `tools/list`/`tools/call`**, never cached; the registry and meta surface
+  of its answer are kept per SET of tools and groups (`catalog-sets.ts`), so nothing of a caller may
+  ever enter them: ask the caller of the finished view. A duplicate or a throw fails
   the REQUEST (`X_MCP_CATALOG_*`), never a smaller list. **`tenant` runs first on a call**: `null` =
   the hidden-tool answer; a thrown 4xx of the APP's own, never 404, is the answer, audited `refused`
   (`isTenantRefusal`), any other throw `X_MCP_TENANT_UNRESOLVED`. Its actor is the caller from there on.

@@ -286,6 +286,10 @@ export type ToolResolution =
       readonly tool?: AnyMcpTool;
     };
 
+/** Test-only probe. A count that climbs with every REQUEST rather than with every set is the memo gone. */
+let registered = 0;
+export const registeredToolCount = (): number => registered;
+
 export class ToolRegistry {
   readonly #tools = new Map<string, AnyMcpTool>();
   /**
@@ -311,6 +315,7 @@ export class ToolRegistry {
       throw new McpToolDuplicateError({ name: tool.name });
     }
     this.#tools.set(tool.name, tool);
+    registered += 1;
     return this;
   }
 

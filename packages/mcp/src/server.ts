@@ -103,6 +103,7 @@ export function mcpServer(input: McpServerInput = {}): McpServer {
       surface: input.surface,
       groups: input.groups,
       split: input.split,
+      views: new WeakMap(),
     },
   );
 }

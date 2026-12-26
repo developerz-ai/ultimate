@@ -408,8 +408,9 @@ defineAppMcp({
 
 `As of 2026-11`. A tool that exists per tenant — a connector row, a project's integration — is a
 `runtimeTool()` answered by `catalog(caller)`, resolved for **every** `tools/list` and `tools/call`
-(never cached) and merged with the static tools into one per-request registry, so visibility →
-scope → args → admit → confirmation → policy run on it unchanged.
+(never cached) and merged with the static tools into a registry of its own, so visibility →
+scope → args → admit → confirmation → policy run on it unchanged. The same `runtimeTool()` values in
+the same groups are merged once and not on every request; the caller is asked about every time.
 
 ```ts
 import { defineAppMcp, runtimeTool } from '@ultimat3/mcp';

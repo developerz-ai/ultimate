@@ -1,6 +1,7 @@
 // The per-caller catalog: what `tools/list` and `tools/call` read for ONE request, resolved per
-// request (never cached) and merged with the boot catalog into a fresh `ToolRegistry` and meta
-// surface, so every gate runs unchanged. A failure fails the request (`X_MCP_CATALOG_*`).
+// request (never cached) and merged with the boot catalog into a `ToolRegistry` and meta surface of
+// its own, so every gate runs unchanged. That merge is made once for an answer its source declares
+// `settled`; it holds no caller. A failure fails the request (`X_MCP_CATALOG_*`) and is never kept.
 //
 // Never a smaller catalog, never one name twice.
 
@@ -24,6 +25,18 @@ export interface McpResolvedCatalog {
   readonly tools: readonly AnyMcpTool[];
   /** Resources for `list_resources`, beside the boot `groups:` — never one of the same name. */
   readonly groups?: McpResourceGroups | undefined;
+}
+
+const SETTLED = new WeakSet<McpResolvedCatalog>();
+
+/**
+ * Marks `resolved` as an answer that never changes: its source hands over this very object only for
+ * these tools and groups, and copied both. Any other answer is merged again on every request.
+ */
+export function settled(resolved: McpResolvedCatalog): McpResolvedCatalog {
+  const fixed = Object.freeze({ ...resolved, tools: Object.freeze([...resolved.tools]) });
+  SETTLED.add(fixed);
+  return fixed;
 }
 
 /** `defineAppMcp({ catalog })`, already checked there (`runtimeTool()` only, scopes, confirmations). */
@@ -51,6 +64,8 @@ export interface PerCall {
   readonly surface?: McpSurfaceOption | undefined;
   readonly groups?: McpResourceGroups | undefined;
   readonly split?: McpSplitOptions | undefined;
+  /** This server's merged view of each settled answer, for as long as its source keeps the answer. */
+  readonly views: WeakMap<McpResolvedCatalog, CatalogView>;
 }
 
 export interface CatalogRefused {
@@ -72,6 +87,7 @@ export async function viewOf(
       split: perCall.split,
       source: perCall.catalog,
       tenantArg: perCall.tenant?.arg,
+      views: perCall.views,
     },
     caller,
   );
@@ -115,12 +131,16 @@ export interface CatalogBoot {
   readonly source: McpCatalogSource;
   /** `tenant.arg`, which no runtime tool may declare either. */
   readonly tenantArg: string | undefined;
+  readonly views: WeakMap<McpResolvedCatalog, CatalogView>;
 }
 
 /** Resolve `boot.source` for this caller and merge it, or the refusal — logged once, here. */
 export async function catalogFor(boot: CatalogBoot, caller: McpCaller): Promise<CatalogAnswer> {
   try {
-    return { ok: true, view: merge(boot, await boot.source(caller)) };
+    const resolved = await boot.source(caller);
+    const view = boot.views.get(resolved) ?? merge(boot, resolved);
+    if (SETTLED.has(resolved)) boot.views.set(resolved, view);
+    return { ok: true, view };
   } catch (thrown) {
     const error =
       thrown instanceof McpCatalogToolDuplicateError || thrown instanceof McpCatalogUnresolvedError
