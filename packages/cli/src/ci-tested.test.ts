@@ -4,20 +4,31 @@
 
 import { describe, expect, test } from 'bun:test';
 import { UltimateError } from '@ultimat3/core';
-import type { CiTestedReads, TestedCommit, TestedPull, TestedRun } from './ci-tested';
+import type {
+  CiTestedReads,
+  RecordedTrees,
+  TestedCommit,
+  TestedPull,
+  TestedRun,
+} from './ci-tested';
 import {
   ciTested,
   ghTestedReads,
   mergedPullOf,
+  recordedTrees,
   TESTED_CALL_TIMEOUT_MS,
   TESTED_CONDITIONS,
   withDeadline,
 } from './ci-tested';
 import type { GhHost } from './gh';
+import { msg } from './messages';
 
 const SHA = 'a'.repeat(40);
 const HEAD = 'b'.repeat(40);
 const TREE = 'c'.repeat(40);
+/** What `main` was before the push, and its tree. */
+const PARENT = '1'.repeat(40);
+const BASE = '2'.repeat(40);
 const REPO = 'developerz-ai/ultimate';
 const NOW = Date.parse('2026-11-03T12:00:00Z');
 const DAY = 24 * 60 * 60 * 1000;
@@ -32,12 +43,15 @@ interface World {
   readonly commits: Readonly<Record<string, TestedCommit>>;
   readonly pull: TestedPull;
   readonly runs: readonly TestedRun[];
+  /** By run id: the trees each run says it tested. A run not named recorded none. */
+  readonly recorded?: Readonly<Record<number, RecordedTrees>>;
 }
 
 const green: World = {
   commits: {
-    [SHA]: { subject: 'feat: a change (#972)', tree: TREE },
-    [HEAD]: { subject: 'feat: a change', tree: TREE },
+    [SHA]: { subject: 'feat: a change (#972)', tree: TREE, parent: PARENT },
+    [HEAD]: { subject: 'feat: a change', tree: TREE, parent: null },
+    [PARENT]: { subject: 'main before it', tree: BASE, parent: null },
   },
   pull: { merged: true, mergeCommitSha: SHA, headSha: HEAD, headRepo: REPO },
   runs: [
@@ -68,6 +82,10 @@ const readsOf = (world: World, broken?: keyof CiTestedReads): CiTestedReads => (
     expect(headSha).toBe(HEAD);
     return world.runs;
   },
+  trees: async (run) => {
+    if (broken === 'trees') throw new ReadRefused();
+    return world.recorded?.[run] ?? { trees: [], complete: true };
+  },
 });
 
 const ask = (world: World, broken?: keyof CiTestedReads) =>
@@ -86,7 +104,10 @@ describe('unit · x ci tested · a push whose tree a green PR run already tested
   test('a subject with no (#N) is no merge of a pull request', async () => {
     const world = {
       ...green,
-      commits: { ...green.commits, [SHA]: { subject: 'fix: pushed by hand', tree: TREE } },
+      commits: {
+        ...green.commits,
+        [SHA]: { subject: 'fix: pushed by hand', tree: TREE, parent: PARENT },
+      },
     };
     expect(await ask(world)).toEqual({ tested: false, condition: 'subject' });
   });
@@ -114,9 +135,12 @@ describe('unit · x ci tested · a push whose tree a green PR run already tested
   test('a tree that moved since the head the PR run tested', async () => {
     const moved = {
       ...green,
-      commits: { ...green.commits, [HEAD]: { subject: 'feat: a change', tree: 'e'.repeat(40) } },
+      commits: {
+        ...green.commits,
+        [HEAD]: { subject: 'feat: a change', tree: 'e'.repeat(40), parent: null },
+      },
     };
-    expect(await ask(moved)).toEqual({ tested: false, condition: 'tree', pr: 972 });
+    expect(await ask(moved)).toEqual({ tested: false, condition: 'tree', pr: 972, run: 41 });
   });
 
   test('no green run on the head: none, red, unfinished, or a fork run', async () => {
@@ -167,7 +191,7 @@ describe('unit · x ci tested · a push whose tree a green PR run already tested
   });
 
   test('an API failure at any read widens the gate, with the read named', async () => {
-    for (const broken of ['commit', 'pull', 'runs'] as const) {
+    for (const broken of ['commit', 'pull', 'runs', 'trees'] as const) {
       const answer = await ask(green, broken);
       expect(answer.tested).toBe(false);
       expect(answer.condition).toBe('api');
@@ -181,12 +205,126 @@ describe('unit · x ci tested · a push whose tree a green PR run already tested
       'subject',
       'merged',
       'fork',
+      'record',
       'tree',
+      'base',
       'run',
       'stale',
       'api',
       'sha',
     ]);
+  });
+});
+
+// A pull request's run tests the merge of its head into the base of that moment, not the head. What a
+// wrong yes skips is the whole run of that push: the gate, the app gates, every suite and every image.
+describe('unit · x ci tested · the tree the run says it tested', () => {
+  const OTHER = 'e'.repeat(40);
+  const only = (tree: string, base?: string): RecordedTrees => ({
+    trees: [{ tree, ...(base === undefined ? {} : { base }) }],
+    complete: true,
+  });
+  /** The branch is behind main: its head's tree is not the tree that was pushed. */
+  const behind: World = {
+    ...green,
+    commits: { ...green.commits, [HEAD]: { subject: 'feat: a change', tree: OTHER, parent: null } },
+  };
+  const NO = { tested: false, condition: 'tree', pr: 972, run: 41 } as const;
+  const UNREAD = { ...NO, condition: 'record' } as const;
+
+  test('the merge it tested is the tree that was pushed, though the head`s own is not', async () => {
+    expect(await ask({ ...behind, recorded: { 41: only(TREE) } })).toEqual({
+      tested: true,
+      condition: 'tested',
+      pr: 972,
+      run: 41,
+    });
+  });
+
+  // The base moved between the run and the merge: nobody has tested what was pushed.
+  test('a merge with an older base is another tree', async () => {
+    expect(await ask({ ...behind, recorded: { 41: only('f'.repeat(40)) } })).toEqual(NO);
+    expect(await ask(behind)).toEqual(NO);
+  });
+
+  // The base held a change that main reverted before the merge: the pushed tree is the head's, and
+  // the run tested the head WITH that change.
+  test('what the run recorded decides, also against a head whose tree is the pushed one', async () => {
+    expect(await ask({ ...green, recorded: { 41: only(OTHER) } })).toEqual(NO);
+  });
+
+  // The base already had the pull request's code, so its run saw a diff of prose and measured no
+  // package. Main took that code back before the merge: the push brings it again, in the same tree.
+  test('a run that judged its tree by another diff did not run what this push needs', async () => {
+    expect(await ask({ ...behind, recorded: { 41: only(TREE, OTHER) } })).toEqual({
+      ...NO,
+      condition: 'base',
+    });
+    expect(await ask({ ...behind, recorded: { 41: only(TREE, BASE) } })).toMatchObject({
+      tested: true,
+    });
+    // Another tree is the first thing wrong, whatever it was compared with.
+    expect(await ask({ ...behind, recorded: { 41: only(OTHER, BASE) } })).toEqual(NO);
+    // Without a parent nothing says what this push changed.
+    const first = { ...green.commits[SHA], parent: null } as TestedCommit;
+    const orphan = { ...behind, commits: { ...behind.commits, [SHA]: first } };
+    expect(await ask({ ...orphan, recorded: { 41: only(TREE, BASE) } })).toMatchObject({
+      tested: false,
+      condition: 'base',
+    });
+  });
+
+  test('the newest run answers: the right tree on an older one, or on a red one, is no answer', async () => {
+    const [first] = green.runs as readonly [TestedRun];
+    const again = { ...behind, runs: [first, { ...first, id: 42 }] };
+    const recorded = { 41: only(TREE), 42: only(OTHER) };
+    expect(await ask({ ...again, recorded })).toEqual({ ...NO, run: 42 });
+    const red = { ...again, runs: [first, { ...first, id: 42, conclusion: 'failure' }] };
+    expect(await ask({ ...red, recorded: { 41: only(TREE), 42: only(TREE) } })).toEqual({
+      ...NO,
+      condition: 'run',
+      run: 42,
+    });
+  });
+
+  test('a fork`s run that names the pushed tree is not read', async () => {
+    const fork = { ...withRun({ headRepo: 'someone/ultimate' }), recorded: { 41: only(TREE) } };
+    expect(await ask(fork)).toEqual({ tested: false, condition: 'run', pr: 972 });
+  });
+
+  test('two trees of one run prove nothing', async () => {
+    const two = { trees: [{ tree: TREE }, { tree: OTHER }], complete: true };
+    expect(await ask({ ...green, recorded: { 41: two } })).toEqual(NO);
+  });
+
+  // No tree was read, so none was found to differ: the answer names the reading.
+  test('a list cut short is its own reason, whatever the part that was read says', async () => {
+    const none = { trees: [], complete: false };
+    expect(await ask({ ...green, recorded: { 41: none } })).toEqual(UNREAD);
+    // The part that was not read may name another tree.
+    const cut = { trees: [{ tree: TREE }], complete: false };
+    expect(await ask({ ...green, recorded: { 41: cut } })).toEqual(UNREAD);
+    const named = { pr: 972, run: 41, workflow: 'ci.yml' };
+    expect(msg('cli.ci.tested.record', named)).toContain('was not read whole: over 100 artifacts');
+    expect(msg('cli.ci.tested.tree', named)).not.toContain('moved');
+  });
+
+  test('only a whole object id after the prefix is a tree', () => {
+    const names = [`tested-tree-${TREE}`, `tested-tree-${TREE}-on-${BASE}`, 'coverage-x'];
+    expect(recordedTrees({ total: 3, names })).toEqual({
+      trees: [{ tree: TREE }, { tree: TREE, base: BASE }],
+      complete: true,
+    });
+    expect(recordedTrees({ total: 101, names }).complete).toBe(false);
+  });
+
+  // A run that says something this version cannot read is not a run that says nothing.
+  test('a record that cannot be read proves nothing, and is not read as no record', async () => {
+    for (const name of [`${TREE}-old`, `${TREE}-on-`, `${TREE}-on-${BASE}-x`, '']) {
+      const recorded = recordedTrees({ total: 1, names: [`tested-tree-${name}`] });
+      expect(recorded).toEqual({ trees: [], complete: false });
+      expect(await ask({ ...green, recorded: { 41: recorded } })).toEqual(UNREAD);
+    }
   });
 });
 

@@ -62,10 +62,12 @@ export async function handOff(
   env: Readonly<Record<string, string | undefined>>,
   options: HandOffOptions = {},
 ): Promise<number> {
-  const child = (options.spawn ?? spawnInherited)(command, env);
+  // Every listener stands before the child does: a Ctrl-C in between ended this process alone. None
+  // of them runs before the spawn below has answered, for nothing here waits until then.
+  let child: HandOffChild | undefined;
   const schedule = options.schedule ?? scheduleTimer;
   const forwards = HAND_OFF_SIGNALS.map((signal) => {
-    const forward = (): void => child.kill(signal);
+    const forward = (): void => child?.kill(signal);
     process.on(signal, forward);
     return () => process.off(signal, forward);
   });
@@ -76,11 +78,12 @@ export async function handOff(
     if (cancelGrace !== undefined) return;
     cancelGrace = schedule(() => {
       cancelGrace = undefined;
-      child.kill('SIGINT');
+      child?.kill('SIGINT');
     }, INTERRUPT_GRACE_MS);
   };
   process.on('SIGINT', holdInterrupt);
   try {
+    child = (options.spawn ?? spawnInherited)(command, env);
     return await child.exited;
   } finally {
     for (const release of forwards) release();

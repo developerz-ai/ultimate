@@ -38,12 +38,13 @@ import { installedNotRun } from './upgrade-scope';
 // Where it always was: `verify-exercise.ts` and `verify-budgets-build.ts` read it from here.
 export { documentIn } from './upgrade-document';
 
-const FINDING = t.object({
+const FINDING_FIELDS = {
   code: t.string,
   cause: t.string,
   fix: t.string,
   at: t.optional(t.string),
-});
+};
+const FINDING = t.object(FINDING_FIELDS);
 const STEP = t.object({ name: t.string, ok: t.boolean, findings: t.optional(t.array(FINDING)) });
 const VERIFY = t.object({
   ok: t.boolean,
@@ -55,10 +56,12 @@ const MANIFEST = t.object({ ok: t.boolean, findings: t.optional(t.array(FINDING)
 const REPO_MANIFEST = t.object({ scripts: t.optional(t.record(t.string)) });
 const GUARD_MISSING = t.object({ name: t.string, add: t.string });
 const GUARD_DIFFERS = t.object({ name: t.string, refresh: t.string });
+/** `advice`: nothing is red without it, on this major or by the app's own doing. */
+const WARNING = t.object({ ...FINDING_FIELDS, advice: t.optional(t.boolean) });
 const DOCTOR = t.object({
   data: t.optional(
     t.object({
-      warnings: t.optional(t.array(FINDING)),
+      warnings: t.optional(t.array(WARNING)),
       guards: t.optional(
         t.object({
           missing: t.optional(t.array(GUARD_MISSING)),
@@ -98,7 +101,7 @@ interface VerifyDocument {
 
 interface DoctorDocument {
   readonly data?: {
-    readonly warnings?: readonly RawFinding[];
+    readonly warnings?: readonly (RawFinding & { readonly advice?: boolean })[];
     readonly guards?: {
       readonly missing?: readonly { readonly name: string; readonly add: string }[];
       readonly differs?: readonly { readonly name: string; readonly refresh: string }[];
@@ -146,6 +149,8 @@ export interface HopGate {
    * said by the hop that installed the doctor saying them (`X_VERIFY_STEP_UNFLOORED` among them).
    */
   readonly doctorWarnings: readonly GateFinding[];
+  /** The doctor's warnings that ask for no edit: better with it, green without. */
+  readonly advice: readonly GateFinding[];
   readonly guards: HopGuards;
   /** The managed agent kit the installed CLI wrote (`upgrade-kit.ts`); absent on a gate that ran none. */
   readonly kit?: HopKit;
@@ -316,7 +321,9 @@ export async function runHopGate(input: {
   const manifest = readManifest(await installed(['manifest', '--json']));
   onStage('doctor');
   const doctor = readDoctor(await installed(['doctor', '--json']));
-  const doctorWarnings = (doctor?.warnings ?? []).map(pick);
+  const told = doctor?.warnings ?? [];
+  const doctorWarnings = told.filter((one) => one.advice !== true).map(pick);
+  const advice = told.filter((one) => one.advice === true).map(pick);
   const listed = readGuards(doctor);
   let guards = listed;
   if (listed.missing.length > 0) {
@@ -369,6 +376,7 @@ export async function runHopGate(input: {
     superseded,
     manifest,
     doctorWarnings,
+    advice,
     guards,
     kit,
     coverage,

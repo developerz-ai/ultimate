@@ -41,6 +41,26 @@ describe('unit · x upgrade, the hop and the doctor', () => {
     expect(said.filter((line) => line.includes('doctor warning: X_'))).toHaveLength(3);
   });
 
+  test('advice is no warning: its own list and its own words, for a machine and for a reader', async () => {
+    const step = {
+      code: 'X_MANIFEST_BREAKING',
+      cause: 'nothing is compared',
+      fix: '- run: git fetch',
+    };
+    const warnings = [...held, { ...step, at: 'ci.yml', advice: true }];
+    const doctor = JSON.stringify({ ok: true, findings: [], data: { ...listing, warnings } });
+    const { output } = await run(await fixture(), doctorAnswering(doctor, 0));
+    expect(output.data?.doctorWarnings?.map((warning) => warning.code)).toEqual(HELD);
+    expect(output.data?.advice).toEqual([{ ...step, at: 'ci.yml' }]);
+    const human = await run(await fixture(), doctorAnswering(doctor, 0), [], { json: false });
+    const said = human.lines.join('\n').split('\n');
+    expect(said.filter((line) => line.includes('X_MANIFEST_BREAKING'))).toEqual([]);
+    const [line, ...more] = said.filter((one) => one.includes('nothing is compared'));
+    expect(more).toEqual([]);
+    expect(line).toContain('advice, no edit is owed: ');
+    expect(line).toContain('- run: git fetch');
+  });
+
   test('a doctor that exits red on them still leaves a hop green whose verify is green', async () => {
     const doctor = JSON.stringify({ ok: false, findings: held, data: listing });
     const { code, output } = await run(await fixture(), doctorAnswering(doctor, 1));

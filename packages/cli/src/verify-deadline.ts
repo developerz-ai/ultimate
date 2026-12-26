@@ -1,4 +1,6 @@
-// Enforce a step's deadline without leaving any of its tagged descendants behind (#589).
+// A gate step's deadline enforced: the tag every process a step starts carries, and the kill that
+// leaves none of them behind. A hung step used to eat the whole CI job timeout and report nothing
+// (#589); now it fails by name. The number itself is `verify-step-deadline.ts`'s.
 
 import { realPerformanceNow } from '@ultimat3/testing';
 import type { ExecResult, OutputStream, Runner } from './exec';
@@ -8,11 +10,9 @@ import type { ProcessEnviron } from './process-listing';
 import { PS_TIMEOUT_MS, procfsProcesses, psProcesses } from './process-listing';
 import type { FailedRuns } from './verify-failed-runs';
 import { failedRunsTally } from './verify-failed-runs';
-import { redactedArgv, shownCommandLine } from './verify-stalled-redact';
+import { knowSecretsOf, redactedArgv, shownCommandLine } from './verify-stalled-redact';
 import { STEP_TAG_ENV, taggedPids } from './verify-tagged';
-import type { ReportFile, TimeoutReport } from './verify-timeout-junit';
-import { isParallelTest, prepareTimeoutReport } from './verify-timeout-junit';
-import { gateStops } from './verify-worker-stops';
+import { gateStops, unnamedStops } from './verify-worker-stops';
 
 export { STEP_TAG_ENV, taggedPids } from './verify-tagged';
 
@@ -33,16 +33,25 @@ export interface InFlightRun {
   readonly command: readonly string[];
   /** Everything it had printed before the kill; absent when it did not settle after it. */
   readonly output?: string;
-  readonly cwd?: string;
-  readonly ok?: boolean;
-  readonly report?: readonly ReportFile[];
   /** How long it had been running when the deadline passed. */
   readonly runningMs?: number;
-  /** Legacy worker stops correlated to this guard's SIGKILL, not independent crashes. */
+  /**
+   * The files whose `--parallel` workers the deadline's own kill stopped: worker-stop lines the run
+   * printed from that kill's first signal on, no more than the workers it killed under this run
+   * (`verify-worker-stops.ts`). Any other `worker crashed: SIGKILL` line — an OOM kill, a test
+   * killing its own worker — is the run's own crash. Absent is none.
+   */
   readonly gateStops?: readonly string[];
+  /** Of the workers that kill found under this run, how many it printed no word of. Absent is none. */
+  readonly unnamedStops?: number;
 }
 
-/** Batched progress distinguishes a step that outgrew its deadline from a hang. */
+/**
+ * The runs a step had already seen settle when its deadline passed. A batched step (a coverage
+ * run's slices) that finished ninety of them did not hang — it outgrew its deadline — and a
+ * finding that cannot tell the two apart sends its reader hunting a stuck file that is not there.
+ * A `type`: it rides in `Finding.meta`, which an interface is not assignable to.
+ */
 export type StepProgress = {
   readonly runs: number;
   /** The longest any of them took, as its runner reported it. */
@@ -55,18 +64,24 @@ export interface StepExpiry {
   readonly inFlight: readonly InFlightRun[];
   /** Absent is none: a step that never started a child, or a fixture that does not say. */
   readonly finished?: StepProgress;
-  /** Bounded failure diagnostic, independent of the full transcript. */
+  /**
+   * The runs that settled red BEFORE the deadline: their own failures, which the step's verdict
+   * replaced by the timeout would otherwise drop — bounded, however many there were. Absent is none.
+   */
   readonly failed?: FailedRuns;
-  /** Full settled output, including green runs, with argv to identify test runs. */
-  readonly settled?: readonly InFlightRun[];
-  readonly selectedFiles?: readonly string[];
-  readonly root?: string;
 }
 
 /** A killed child's pipes close with it; this is only the bound on a runner that is not `exec`. */
 const SETTLE_MS = 2_000;
 
-/** The legacy stop kills workers first so the coordinator can name what they were holding. */
+/**
+ * How a `bun test --parallel` worker is told from its coordinator: the flag bun starts each with
+ * (probed on 1.4.0). Killing the WORKERS first is what names the stuck file — the coordinator
+ * outlives them just long enough to print `✗ <file> (worker crashed: SIGKILL)` for whatever each
+ * was holding, in every reporter mode: plain, GitHub Actions' `::group::`, and the failures-only
+ * one an agent's shell switches on. A file's own header line cannot do it — bun prints that as
+ * results stream, so a file stuck in its third test has one.
+ */
 const isTestWorker = (command: string): boolean => command.includes(' --test-worker');
 
 /** How long a coordinator gets to say what its workers were holding before it is killed too. */
@@ -80,22 +95,29 @@ export interface StepActivity {
   readonly pids: readonly number[];
   /** Runs still in flight, spawned or not. */
   readonly inFlight: number;
-  /** The children's latest output, both streams, its last `TAIL_CHARS`: where the last line is. */
-  readonly tail: string;
 }
-
-const TAIL_CHARS = 2_048;
 
 export interface StepGuard {
   /** `runner`, with every child tagged — and refusing to start one once the step has expired. */
   readonly runner: Runner;
-  /** What the children are doing now: when they last did anything, and what they last printed. */
+  /** What the children are doing now, and when they last did anything. */
   activity(): StepActivity;
-  /** Stop new spawns, sweep the tagged tree, and retain what was in flight. */
-  expire(reason?: 'deadline'): Promise<StepExpiry>;
+  /** Stop the step: no further child starts, every tagged process is killed, and what was in flight is told. */
+  expire(): Promise<StepExpiry>;
 }
 
-/** Descendants inherit the tag through reparenting and nested gates; Windows uses tree kill. */
+/**
+ * The step's own view of the subprocess boundary. The tag is an ENVIRONMENT variable rather than a
+ * pid list or a process group because it is the one mark a grandchild keeps after its parent dies:
+ * `bun test --parallel` workers, `bunx`'s child and an e2e browser are all re-parented to init the
+ * moment the process this file started exits, and a walk down the ppid chain loses them there.
+ *
+ * A nested gate (a test that runs `x verify`) appends its tag to the one it inherited, so the
+ * outer step's kill still finds the inner step's children.
+ *
+ * Windows reads no process's environment, so there the tag finds nothing: every child's pid is
+ * recorded at spawn (`ExecOptions.onSpawn`) and `expire` tree-kills each one (`taskkillTree`).
+ */
 export function guardStep(
   runner: Runner,
   tag: string,
@@ -105,20 +127,22 @@ export function guardStep(
   let expired = false;
   // Keyed by the promise itself: two batches of one step may run the very same argv.
   const inFlight = new Map<Promise<ExecResult>, Waiting>();
+  // Settled runs, counted only before the deadline: a kill settles the rest, and those are not
+  // progress.
   let finished = { runs: 0, slowestMs: 0 };
   const failed = failedRunsTally();
-  const settled: InFlightRun[] = [];
   // real-clock: the idle limit judges a child's silence on the clock a test cannot pin.
   let lastAt = realPerformanceNow();
-  let tail = '';
-  // Drop the pid when its run settles, before it may be reused.
+  // Every child's pid, recorded the moment it exists and dropped when its run settles (a settled
+  // pid may be reused). Windows reads no process's environment, so this is the step's only handle.
   const spawned = new Map<number, readonly string[]>();
   const windows = (platform.platform ?? process.platform) === 'win32';
   const inherited = env[STEP_TAG_ENV];
   const value = inherited === undefined || inherited === '' ? tag : `${inherited} ${tag}`;
   return {
     runner: async (command, options): Promise<ExecResult> => {
-      // A batch loop can still advance once the killed invocation returns.
+      // The step's own code keeps running after its deadline — a batch loop moves on to the next
+      // batch when the killed one returns — and a child started then would outlive the gate.
       if (expired) {
         return {
           command,
@@ -129,59 +153,42 @@ export function guardStep(
           durationMs: 0,
         };
       }
+      // Before it runs: what it prints is shown once it has settled, or the step was stopped.
+      knowSecretsOf(options.env, command);
       let pid: number | undefined;
-      const streams = { stdout: '', stderr: '' };
-      const report =
-        !windows && platform.deadlineJUnit && isParallelTest(command)
-          ? prepareTimeoutReport(command)
-          : undefined;
-      const start = async (): Promise<ExecResult> =>
-        runner(report?.command ?? command, {
-          ...options,
-          env: { ...options.env, [STEP_TAG_ENV]: value },
-          onSpawn: (spawnedPid) => {
-            pid = spawnedPid;
-            lastAt = realPerformanceNow();
-            spawned.set(spawnedPid, command);
-            options.onSpawn?.(spawnedPid);
-          },
-          onOutput: (stream, text) => {
-            streams[stream] += text;
-            lastAt = realPerformanceNow();
-            tail = (tail + text).slice(-TAIL_CHARS);
-            options.onOutput?.(stream, text);
-          },
-        });
-      const run = start();
+      const printed = { stdout: 0, stderr: 0 };
+      const run = runner(command, {
+        ...options,
+        env: { ...options.env, [STEP_TAG_ENV]: value },
+        onSpawn: (spawnedPid) => {
+          pid = spawnedPid;
+          lastAt = realPerformanceNow();
+          spawned.set(spawnedPid, command);
+          options.onSpawn?.(spawnedPid);
+        },
+        onOutput: (stream, text) => {
+          printed[stream] += text.length;
+          lastAt = realPerformanceNow();
+          options.onOutput?.(stream, text);
+        },
+      });
       inFlight.set(run, {
         command,
-        cwd: options.cwd,
-        report,
         startedAt: performance.now(),
         pid: () => pid,
-        printed: () => ({ stdout: streams.stdout.length, stderr: streams.stderr.length }),
-        output: () => mergeStreams(streams),
+        printed: () => ({ ...printed }),
       });
       try {
         const result = await run;
         if (!expired) {
-          const evidence = report?.read();
-          settled.push({
-            command,
-            cwd: options.cwd,
-            ok: result.ok,
-            output: mergeStreams(result),
-            ...(evidence === undefined ? {} : { report: evidence }),
-          });
           finished = {
             runs: finished.runs + 1,
             slowestMs: Math.max(finished.slowestMs, result.durationMs),
           };
           if (!result.ok) failed.add(command, execOutput(result));
         }
-        return report === undefined ? result : { ...result, command };
+        return result;
       } finally {
-        if (!expired) report?.dispose();
         inFlight.delete(run);
         lastAt = realPerformanceNow();
         if (pid !== undefined) spawned.delete(pid);
@@ -191,33 +198,31 @@ export function guardStep(
       lastAt,
       pids: [...spawned.keys()],
       inFlight: inFlight.size,
-      tail,
     }),
-    async expire(reason): Promise<StepExpiry> {
+    async expire(): Promise<StepExpiry> {
       expired = true;
       const red = failed.read();
       const progress = {
-        settled: [...settled],
         ...(finished.runs === 0 ? {} : { finished }),
         ...(red === undefined ? {} : { failed: red }),
       };
       // Before the kill: a killed child settles its runner call, which takes it off the map.
       const at = performance.now();
       const waiting = [...inFlight].map(
-        ([run, { startedAt, pid, ...entry }]): WaitingRun => ({
-          ...entry,
+        ([run, { command, startedAt, pid, printed }]): WaitingRun => ({
           run,
+          command,
           runningMs: Math.round(at - startedAt),
           pid: pid(),
+          printed,
         }),
       );
       if (windows) {
         const killed = await killTrees(spawned, platform.killTree ?? taskkillTree);
         return { killed, inFlight: await settleAll(waiting), ...progress };
       }
-      const reporting = reason === 'deadline' && waiting.some(({ report }) => report !== undefined);
-      const reports = reporting ? await finishReports(tag, waiting, spawned) : undefined;
-      // A legacy stop still uses worker crash lines, attributed after the first signal.
+      // What each had printed at the first signal, not before the listing: only a crash line
+      // after this mark can be the kill's — one printed during the scan is the run's own.
       let marks: readonly Printed[] = [];
       const workers = await killTagged(tag, undefined, isTestWorker, () => {
         marks = waiting.map(({ printed }) => printed());
@@ -227,7 +232,9 @@ export function guardStep(
       }
       const rest = await killTagged(tag);
       const killed = [...workers, ...rest.filter((one) => workers.every((w) => w.pid !== one.pid))];
-      return { killed, inFlight: await settleAll(waiting, workers, marks, reports), ...progress };
+      // After it: the kill closed the child's pipes, so its call now resolves with everything it
+      // had printed — for `bun test`, the crash line of each file a worker was holding.
+      return { killed, inFlight: await settleAll(waiting, workers, marks), ...progress };
     },
   };
 }
@@ -235,80 +242,50 @@ export function guardStep(
 /** How much of each stream a run had printed — counted by `ExecOptions.onOutput`. */
 type Printed = Readonly<Record<OutputStream, number>>;
 
-const mergeStreams = ({ stdout, stderr }: Readonly<Record<OutputStream, string>>): string =>
-  stdout === '' || stderr === '' ? stdout + stderr : `${stdout}\n${stderr}`;
-
 interface Waiting {
   readonly command: readonly string[];
-  readonly cwd: string;
-  readonly report: TimeoutReport | undefined;
   readonly startedAt: number;
   /** Its pid once spawned: the parent of every worker a `bun test --parallel` starts. */
   readonly pid: () => number | undefined;
   readonly printed: () => Printed;
-  readonly output: () => string;
 }
 
-interface WaitingRun extends Omit<Waiting, 'pid' | 'startedAt'> {
+/** A run the deadline found in flight, and how much it has printed so far. */
+interface WaitingRun {
   readonly run: Promise<ExecResult>;
+  readonly command: readonly string[];
   readonly runningMs: number;
   readonly pid: number | undefined;
+  readonly printed: () => Printed;
 }
 
-async function finishReports(
-  tag: string,
-  waiting: readonly WaitingRun[],
-  spawned: ReadonlyMap<number, readonly string[]>,
-): Promise<ReadonlyMap<Promise<ExecResult>, readonly ReportFile[]>> {
-  const reports = new Map<Promise<ExecResult>, readonly ReportFile[]>();
-  const listing = procfsProcesses(STEP_TAG_ENV).then((found) => found ?? psProcesses());
-  const tagged = new Set(taggedPids(await listing.catch(() => []), tag));
-  await Promise.all(
-    waiting.map(async ({ pid, report, run }) => {
-      if (report === undefined || pid === undefined || pid === process.pid || !tagged.has(pid)) {
-        return;
-      }
-      try {
-        const argv = await commandOf(pid);
-        const flag = report.command.at(-1) ?? '\0';
-        if (!spawned.has(pid) || !`${argv.raw} `.includes(` ${flag} `)) return;
-        process.kill(pid, 'SIGTERM');
-        const done = await raceDeadline(run, CRASH_REPORT_MS, () => 0);
-        if (!done.timedOut) {
-          const files = report.read();
-          if (files !== undefined) reports.set(run, files);
-        }
-      } catch {
-        // The forced tag sweep below still owns all cleanup.
-      }
-    }),
-  );
-  return reports;
-}
-
+/**
+ * What each child had printed, once the kill closed its pipes — or just its argv past `SETTLE_MS` —
+ * with the files the kill of its own `workers` stopped.
+ */
 function settleAll(
   waiting: readonly WaitingRun[],
   workers: readonly KilledProcess[] = [],
   marks: readonly Printed[] = [],
-  reports: ReadonlyMap<Promise<ExecResult>, readonly ReportFile[]> = new Map(),
 ): Promise<readonly InFlightRun[]> {
   return Promise.all(
-    waiting.map(async (entry, index): Promise<InFlightRun> => {
-      const { run, command, cwd, runningMs, pid, output, report } = entry;
+    waiting.map(async ({ run, command, runningMs, pid }, index): Promise<InFlightRun> => {
       const raced = await raceDeadline(run, SETTLE_MS).catch(() => undefined);
-      report?.dispose();
-      // A complete report is only read on coordinator exit; otherwise keep the streamed capture.
-      const evidence = reports.get(run);
-      const info = { command, cwd, runningMs, ...(evidence ? { report: evidence } : {}) };
-      if (raced === undefined || raced.timedOut) return { ...info, output: output() };
+      if (raced === undefined || raced.timedOut) return { command, runningMs };
       const result = raced.value;
       // No mark is no signal sent: everything it printed came before any kill.
       const mark = marks[index] ?? { stdout: result.stdout.length, stderr: result.stderr.length };
       const after = `${result.stdout.slice(mark.stdout)}\n${result.stderr.slice(mark.stderr)}`;
       const alive = pid === undefined ? 0 : workers.filter((one) => one.parent === pid).length;
       const stops = gateStops(after, alive);
-      const gate = stops.length > 0 ? { gateStops: stops } : {};
-      return { ...info, output: mergeStreams(result), ...gate };
+      const unnamed = unnamedStops(after, alive);
+      return {
+        command,
+        output: execOutput(result),
+        runningMs,
+        ...(stops.length === 0 ? {} : { gateStops: stops }),
+        ...(unnamed === 0 ? {} : { unnamedStops: unnamed }),
+      };
     }),
   );
 }
@@ -318,14 +295,17 @@ export type KillTree = (pid: number) => Promise<boolean>;
 
 /** The platform a guard kills on, injectable so the Windows path runs on any host's tests. */
 export interface PlatformKill {
-  readonly deadlineJUnit?: boolean;
   /** `process.platform` unless a test names one. */
   readonly platform?: string;
   /** Windows' tree kill. Absent is `taskkill /T /F /PID`. */
   readonly killTree?: KillTree;
 }
 
-/** Windows needs a bounded tree kill: no environment tag listing is available there. */
+/**
+ * Windows: `taskkill /T /F` — the tree under the pid, forced. POSIX's tag sweep cannot run there
+ * (no process exposes its environment) and `process.kill` ends one process, leaving a
+ * `bun test --parallel` coordinator's workers behind. Bounded like `ps`, for the same reason.
+ */
 export async function taskkillTree(pid: number): Promise<boolean> {
   try {
     const proc = Bun.spawn(['taskkill', '/T', '/F', '/PID', String(pid)], {
@@ -340,7 +320,11 @@ export async function taskkillTree(pid: number): Promise<boolean> {
   }
 }
 
-/** Kill live recorded roots with their trees; Windows cannot find reparented grandchildren. */
+/**
+ * Every recorded child, each with its tree, named by the argv it was started with. A child that
+ * already exited is not recorded — its run settled — so what is left is what was still running.
+ * A grandchild whose parent already exited is out of reach here: Windows keeps no tag to find it.
+ */
 export async function killTrees(
   spawned: ReadonlyMap<number, readonly string[]>,
   killTree: KillTree,

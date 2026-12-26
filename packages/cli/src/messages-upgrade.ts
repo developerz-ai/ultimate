@@ -64,6 +64,7 @@ export const UPGRADE_MESSAGES = {
   'cli.upgrade.plan.searchFailed':
     'files unknown: git grep could not search the tree — run git grep -n -w <name> -- . yourself',
   'cli.upgrade.guard': 'guard, yours to take or leave: {fix}',
+  'cli.upgrade.advice': 'advice, no edit is owed: {cause} — to have it: {fix}',
   'cli.upgrade.doctorWarning': 'doctor warning: {code}, red on the next major — fix: {fix}',
   'cli.upgrade.guardInstalled':
     'guard installed: guards/{name}.ts, from this release (delete the file to drop the rule)',

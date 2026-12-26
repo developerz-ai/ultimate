@@ -36,6 +36,11 @@ export const PROTO_INDEX_PINS: Readonly<Record<string, ProtoIndexPin>> = {
     reason:
       "why: `errors.ts` `ADDRESS_FIXES[field]` and `smtp-client.ts` `FIXES[stage]` — keys are the closed unions `EnvelopeAddressField` and `SendStage`, and both are fix tables `@ultimat3/cli`'s `fix-scan.ts` reads only as a bare literal read by `fix: TABLE[key]`; a null-prototype build hides 12 fix lines from the errors and fix-prose gates (measured, sweep 8b). Permanent until fix-scan accepts `Object.assign(Object.create(null), {`.",
   },
+  cli: {
+    count: 1,
+    reason:
+      "why: `verify-contract-self.ts` `REASONS[reason]` — `reason` is `keyof typeof REASONS`, written by this gate's own three call sites as a literal and never parsed from anything; a `Map` would lose the check that each reason has a sentence",
+  },
   // why: 26 -> 27 because core's source-mask now reads past a regex inside a template ${}, which
   // had hidden scripts/side-effects.ts's FINDINGS[gap.kind] — the same shape this row already pins.
   // why: 26 -> 27 again with scripts/health.ts: `judge()` reads ROW_COMMANDS[row], the RowId union
