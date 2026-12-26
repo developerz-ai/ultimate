@@ -369,7 +369,7 @@ describe('who takes the focus when its holder left', () => {
     });
   };
   const target = (extra: Record<string, unknown> = {}) => {
-    const hit = { count: 0, focus: () => (hit.count += 1), ...extra };
+    const hit = { count: 0, focus: () => (hit.count += 1), closest: () => null, ...extra };
     return hit;
   };
   const ENABLED = 'a[href], button:not(:disabled)';

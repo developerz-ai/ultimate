@@ -12,7 +12,7 @@ import type { SolidRuntime } from '../theme/solid-adapter';
 export const firstEnabled = (within: HTMLElement): HTMLElement | null =>
   [...within.querySelectorAll<HTMLElement>('a[href], button:not(:disabled)')].find(
     // `visibilityProperty`: a `visibility: hidden` one has a box, and refuses focus all the same.
-    (el) => el.checkVisibility?.({ visibilityProperty: true }) !== false,
+    (el) => el.checkVisibility?.({ visibilityProperty: true }) !== false && !el.closest('[inert]'),
   ) ?? null;
 
 /**

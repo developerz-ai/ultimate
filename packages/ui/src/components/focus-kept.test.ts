@@ -16,7 +16,7 @@ class Control {
   isConnected = true;
   disabled = false;
   /** By `display: none`, or by a property the browser speaks of only when it is asked to. */
-  hidden: 'display' | 'visibility' | undefined;
+  hidden: 'display' | 'visibility' | 'inert' | undefined;
   constructor(
     readonly page: Page,
     readonly name: string,
@@ -26,7 +26,12 @@ class Control {
   }
   checkVisibility(asked?: { readonly visibilityProperty?: boolean }): boolean {
     if (this.hidden === 'visibility') return asked?.visibilityProperty !== true;
-    return this.hidden === undefined;
+    return this.hidden !== 'display';
+  }
+  /** `inert` around it, which leaves it visible. */
+  closest(selector: string): Control | null {
+    if (selector !== '[inert]') expect.unreachable(selector);
+    return this.hidden === 'inert' ? this : null;
   }
   focus(): void {
     this.page.activeElement = this;
@@ -118,6 +123,7 @@ describe('keepFocus', () => {
     const previous = page.add('previous');
     page.add('closed menu').hidden = 'display';
     page.add('faded out').hidden = 'visibility';
+    page.add('set aside').hidden = 'inert';
     page.add('next');
     previous.focus();
     const update = list(page, () => {

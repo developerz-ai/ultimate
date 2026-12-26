@@ -37,6 +37,7 @@ function Page() {
   const [panel, setPanel] = createSignal(false);
   page['__setPanel'] = setPanel;
   const [menu, setMenu] = createSignal(false);
+  const [account, setAccount] = createSignal(false);
   const [edit, setEdit] = createSignal(false);
   const [dialog, setDialog] = createSignal(false);
   const [drawer, setDrawer] = createSignal(false);
@@ -74,6 +75,10 @@ function Page() {
         trigger="Delete" onConfirm={() => Promise.resolve(undefined)} />
       <div id="tip-text" popover="auto" tabindex={-1} autofocus>A tip</div>
       <div id="pin-text" popover="manual" tabindex={-1} autofocus>Stays</div>
+      <div id="nav" popover="auto"><a id="nav-link" href="#nav">Home</a>
+        <Popover open={account()} onOpenChange={setAccount} label="Account"
+          trigger={() => <button type="button" id="account" onClick={() => setAccount(true)}>Account</button>}><p id="account-text">You</p></Popover>
+      </div>
       <button type="button" id="open-dialog" onClick={() => setDialog(true)}>Upload</button>
       <Dialog open={dialog()} title="Upload" onClose={unlessBusy(setDialog)} class="busy-dialog">
         <input id="dialog-name" aria-label="Name" /><input type="file" id="dialog-file" aria-label="File" />
@@ -233,6 +238,40 @@ describe.skipIf(chrome === undefined && !required)('open layers in a browser', (
       await press('Escape');
       expect(await read(state)).toEqual([false, false, true]);
       await page().evaluate(`document.getElementById('pin-text').hidePopover()`);
+    },
+    STEP_MS * 2,
+  );
+
+  test(
+    'a native popover open before a Popover closes first while the reader is in it',
+    async () => {
+      const state = `[${POPOVER}, document.getElementById('tip-text').matches(':popover-open')]`;
+      await page().evaluate(`document.getElementById('tip-text').showPopover()`);
+      await page().evaluate('window.__setPanel(true)');
+      await settled();
+      // The Popover took the focus as it opened; the reader goes back.
+      await page().evaluate(`document.getElementById('tip-text').focus()`);
+      expect(await read(state)).toEqual([true, true]);
+      await press('Escape');
+      expect(await read(state)).toEqual([true, false]);
+      await press('Escape');
+      expect(await read(state)).toEqual([false, false]);
+    },
+    STEP_MS * 2,
+  );
+
+  test(
+    'a Popover in a native popover closes first, wherever in that one the reader is',
+    async () => {
+      const state = `[document.getElementById('account-text') !== null, document.getElementById('nav').matches(':popover-open')]`;
+      await page().evaluate(`document.getElementById('nav').showPopover()`);
+      await click('#account');
+      await page().evaluate(`document.getElementById('nav-link').focus()`);
+      expect(await read(state)).toEqual([true, true]);
+      await press('Escape');
+      expect(await read(state)).toEqual([false, true]);
+      await press('Escape');
+      expect(await read(state)).toEqual([false, false]);
     },
     STEP_MS * 2,
   );

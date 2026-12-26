@@ -79,6 +79,8 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   const statusId = `${base}-status`;
   // The seed, read once on purpose: the effect below follows `value` from here on.
   const initial = rt.untrack(() => valuesOf(props));
+  /** Their options, in the list's order: a reset needs them, and a search may have left them out. */
+  const drawn = rt.untrack(() => props.options.filter(({ value }) => initial.includes(value)));
   const [mounted, setMounted] = rt.createSignal(false, { ownedWrite: true });
   const [chosen, setChosen] = rt.createSignal<readonly string[]>(initial, { ownedWrite: true });
   const isChosen = (value: string): boolean => chosen().includes(value);
@@ -125,10 +127,24 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
     return last.view;
   };
   const view = rt.createMemo((): SearchableView => {
-    checkOptions(rankedOptions(), chosen());
+    checkOptions(
+      rankedOptions(),
+      chosen().filter((value) => !drawn.some((option) => option.value === value)),
+    );
     return viewAt(query());
   });
-  const picked = (): readonly SearchableOption[] => chosenOptions(props.options, chosen());
+  const picked = (): readonly SearchableOption[] =>
+    chosenOptions([...drawn, ...props.options], chosen());
+  /**
+   * What the form can send, in the list's order, as the server's select does. What a search hands
+   * back has no order of its own: the first ones, then as picked.
+   */
+  const sendable = (): readonly string[] => {
+    const values = [...new Set([...drawn.map(({ value }) => value), ...chosen()])];
+    if (props.onSearch !== undefined) return values;
+    const at = new Map(props.options.map(({ value }, index) => [value, index]));
+    return values.sort((a, b) => (at.get(a) ?? -1) - (at.get(b) ?? -1));
+  };
   const placeholder = (): string => props.placeholder ?? ui.t(UI_KEYS.selectNone);
   const text = (): string => query() ?? (many() ? '' : (picked()[0]?.label ?? ''));
 
@@ -382,7 +398,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
       {/*
         What the form sends, and what refuses a submit with nothing chosen: a native control, so the
         browser resets it with the form. `multiple`, or it would choose the first by itself; only the
-        first ones, in their order, and the picks, for a list may be long. It is no stop of its own.
+        first ones and the picks, for a list may be long. It is no stop of its own.
       */}
       <select
         ref={(el: HTMLSelectElement) => {
@@ -397,7 +413,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
         aria-hidden="true"
         onFocus={() => input?.focus()}
       >
-        {[...new Set([...initial, ...chosen()])].map((value) => (
+        {sendable().map((value) => (
           <option
             value={value}
             defaultSelected={initial.includes(value)}

@@ -327,24 +327,27 @@ describe('SearchableSelect under a real Solid runtime', () => {
       name: 'tz',
       options: ZONES,
       multiple: true,
-      value: ['Europe/Berlin', 'America/New_York'],
+      value: ['America/New_York', 'Europe/Berlin'],
     });
+    // In the list's order, as the server's select sends them, whatever order they are given in…
     const first = [
       ['tz', 'Europe/Berlin'],
       ['tz', 'America/New_York'],
     ];
+    expect(posted(view.nodes())).toEqual(first);
     act(view.combobox(), 'onKeyDown', keydown('Backspace'));
     act(view.combobox(), 'onKeyDown', keydown('Backspace'));
     expect(posted(view.nodes())).toEqual([]);
     // Still there, unselected: the browser has them to give back.
     expect(posted(view.nodes(), 'defaultSelected')).toEqual(first);
-    // And in the order they were given in, whatever order they are picked in again.
+    // … or picked in again.
     for (const typed of ['york', 'zur', 'ber']) {
       act(view.combobox(), 'onInput', { currentTarget: { value: typed } });
       act(view.combobox(), 'onKeyDown', keydown('Enter'));
     }
     expect(posted(view.nodes(), 'defaultSelected')).toEqual(first);
-    expect(posted(view.nodes())).toEqual([...first, ['tz', 'Europe/Zurich']]);
+    const [berlin = [], york = []] = first;
+    expect(posted(view.nodes())).toEqual([berlin, ['tz', 'Europe/Zurich'], york]);
     // One stop for the reader, and that one is the field.
     const { props } = sender(view.nodes());
     expect([props['multiple'], props['tabindex'], props['aria-hidden']]).toEqual([

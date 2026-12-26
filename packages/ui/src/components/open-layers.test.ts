@@ -67,16 +67,29 @@ describe('openLayer', () => {
     expect(closed).toEqual([]);
   });
 
-  /** A native popover, and the browser saying of it that it opens or closes. */
+  /** A native popover on the page, and the browser saying of it that it opens or closes. */
+  let page: { shown: boolean }[] = [];
+  let modals: FakeElement[] = [];
   const native = (popover: string) => {
     const element = Object.assign(new FakeElement('div'), { popover, shown: false });
-    Object.assign(element, { matches: () => element.shown });
+    page.push(element);
     const say = (newState: 'open' | 'closed'): void => {
       dom.document.dispatch('beforetoggle', { target: element, newState });
       element.shown = newState === 'open';
     };
     return { element, say };
   };
+  beforeEach(() => {
+    page = [];
+    modals = [];
+    Object.assign(dom.document, {
+      querySelectorAll: (selector: string) => {
+        // Forgiving, or a browser without one of the pseudo-classes throws on every key.
+        expect(selector).toMatch(/^:is\(.+\)$/);
+        return selector.includes('dialog:modal') ? modals : page.filter((one) => one.shown);
+      },
+    });
+  });
 
   test.each(['auto', 'hint'])(
     'a popover="%s" opened after the layer has the Escape first',
@@ -85,7 +98,7 @@ describe('openLayer', () => {
       open('popover', new FakeElement('div'));
       tip.say('open');
       // Wherever the focus is: not cancelled, the browser closes the popover on the press.
-      expect(pressEscape({ target: null })).toBe(false);
+      expect(pressEscape()).toBe(false);
       expect(closed).toEqual([]);
       tip.say('closed');
       expect(pressEscape()).toBe(true);
@@ -98,37 +111,69 @@ describe('openLayer', () => {
     },
   );
 
-  test('one that was open before the layer is beneath it, and one no Escape closes is never asked', () => {
-    // The navigation of a phone, and a menu opened in it.
-    const around = native('auto');
-    around.say('open');
-    open('menu', new FakeElement('div'));
+  test('one that was open before has it while the reader is in it, unless the layer is in it too', () => {
+    const root = new FakeElement('div');
+    const button = new FakeElement('button');
+    const before = native('auto');
+    before.element.append(button);
+    before.say('open');
+    open('popover', root);
+    expect(pressEscape({ target: button })).toBe(false);
+    expect(closed).toEqual([]);
+    expect(pressEscape()).toBe(true);
+    // The navigation of a phone, and a menu opened in it: opened again around it, it is no nearer.
+    before.element.append(root);
+    before.say('open');
+    expect(pressEscape({ target: button })).toBe(true);
+    expect(closed).toEqual(['popover', 'popover']);
+  });
+
+  test('one that no Escape closes never has it, though the reader is in it', () => {
+    open('popover', new FakeElement('div'));
     const pinned = native('manual');
     pinned.say('open');
     expect(pressEscape({ target: pinned.element })).toBe(true);
-    expect(closed).toEqual(['menu']);
+    expect(closed).toEqual(['popover']);
   });
 
   test('a layer opened over a native popover closes before it, and the one beneath after it', () => {
     const tip = native('auto');
-    open('popover');
+    const offPopover = open('popover');
     tip.say('open');
-    const off = open('menu');
+    const offMenu = open('menu');
     expect(pressEscape()).toBe(true);
-    off();
+    offMenu();
     expect(pressEscape()).toBe(false);
     expect(closed).toEqual(['menu']);
+    // What the browser did on that press.
+    tip.say('closed');
+    expect(pressEscape()).toBe(true);
+    offPopover();
+    expect(closed).toEqual(['menu', 'popover']);
+  });
+
+  test('fifty native popovers opened and taken off the page leave a long-lived layer nothing to ask', () => {
+    let asked = 0;
+    open('popover', new FakeElement('div'));
+    for (let time = 0; time < 50; time += 1) {
+      const gone = native('auto');
+      const ask = (): boolean => {
+        asked += 1;
+        return false;
+      };
+      Object.assign(gone.element, { matches: ask, contains: ask });
+      gone.say('open');
+      page = [];
+    }
+    const kept = native('auto');
+    kept.say('open');
+    expect(pressEscape()).toBe(false);
+    expect(asked).toBe(0);
   });
 
   /** Modals open on the page, as the browser answers for them. */
-  const showing = (...modals: FakeElement[]): void => {
-    Object.assign(dom.document, {
-      querySelectorAll: (selector: string) => {
-        // Forgiving, or a browser without `:modal` throws on every key.
-        expect(selector).toMatch(/^:is\(dialog:modal,.+\)$/);
-        return modals;
-      },
-    });
+  const showing = (...open: FakeElement[]): void => {
+    modals = open;
   };
 
   test('a layer in no modal is under every open one, also one open before it and opened again', () => {

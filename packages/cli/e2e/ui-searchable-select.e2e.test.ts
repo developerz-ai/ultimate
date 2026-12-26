@@ -46,9 +46,14 @@ import { SearchableSelect, setSolidRuntime } from '@ultimat3/ui';
 export function mount(el: HTMLElement): void {
   setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
   const [value] = createSignal(location.search === '?none' ? undefined : 'Europe/Berlin');
+  const [options, setOptions] = createSignal(${JSON.stringify(ZONES)});
+  // A server's answer: the matches alone, the first value not among them.
+  const search = (query: string) =>
+    setOptions(${JSON.stringify(ZONES)}.filter((zone) => zone.label.toLowerCase().includes(query)));
   el.textContent = '';
   render(
-    () => <SearchableSelect id="tz" name="tz" required options={${JSON.stringify(ZONES)}} value={value()} />,
+    () => <SearchableSelect id="tz" name="tz" required options={options()} value={value()}
+      debounceMs={0} onSearch={location.search === '?search' ? search : undefined} />,
     el,
   );
 }
@@ -252,6 +257,34 @@ describe.skipIf(chrome === undefined && !required)('SearchableSelect at 390px', 
       expect(seen).toBe(
         'before,Asia/Tokyo,Asia/Tokyo,after before,Asia/Tokyo,Asia/Tokyo,after before,Asia/Tokyo,after',
       );
+    },
+    HOOK_TIMEOUT_MS,
+  );
+
+  test(
+    'a reset gives the first value back though the last search did not return it',
+    async () => {
+      const page = session?.page ?? expect.unreachable('no session');
+      await page.goto(`${base()}/js?search`);
+      await page.waitFor('[data-mounted="true"]', { state: 'attached' });
+      await page.focus('[role="combobox"]');
+      await page.press('Control+A');
+      await page.type('[role="combobox"]', 'tok');
+      await page.waitFor('[role="listbox"]:not(:has([data-value="UTC"]))');
+      await page.press('Enter');
+      const state = `(() => {
+        const field = document.querySelector('[role="combobox"]').value;
+        return [field, new FormData(document.querySelector('form')).getAll('tz'), ...window.__errors].join();
+      })()`;
+      expect(await page.evaluate(state)).toBe('Tokyo,Asia/Tokyo');
+      await page.evaluate(`document.querySelector('form').reset()`);
+      await page.evaluate('new Promise((r) => requestAnimationFrame(() => setTimeout(r)))');
+      expect(await page.evaluate(state)).toBe('Berlin,Europe/Berlin');
+      // And the choice goes on from there.
+      await page.focus('[role="combobox"]');
+      await page.press('ArrowDown');
+      await page.press('Enter');
+      expect(await page.evaluate(state)).toBe('Tokyo,Asia/Tokyo');
     },
     HOOK_TIMEOUT_MS,
   );

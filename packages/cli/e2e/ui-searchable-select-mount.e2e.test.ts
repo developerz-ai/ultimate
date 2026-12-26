@@ -27,6 +27,8 @@ const VIEWS = {
   one: { name: 'tz', id: 'tz', options: OPTIONS, value: 'utc' },
   bare: { name: 'tz', id: 'tz', options: OPTIONS, required: true },
   many: { name: 'tz', id: 'tz', options: OPTIONS, multiple: true as const, value: ['utc'] },
+  /** Given against the list's order. */
+  pair: { name: 'tz', id: 'tz', options: OPTIONS, multiple: true as const, value: ['jst', 'utc'] },
 };
 type View = keyof typeof VIEWS;
 
@@ -160,6 +162,34 @@ addEventListener('error', (event) => __errors.push(String(event.message)));
       await mounted();
       expect(await posts()).toEqual(['utc', 'cet']);
       expect(await read('window.__heard')).toEqual([['utc', 'cet']]);
+    },
+    HOOK_TIMEOUT_MS,
+  );
+
+  test(
+    'several are sent in the list’s order: before the mount, after it, picked again, and after a reset',
+    async () => {
+      await visit('pair');
+      const pair = ['utc', 'jst'];
+      expect(await posts()).toEqual(pair);
+      await mounted();
+      expect(await posts()).toEqual(pair);
+      await page().focus('[role="combobox"]');
+      for (const key of ['Backspace', 'Backspace']) await page().press(key);
+      expect(await posts()).toEqual([]);
+      for (const typed of ['Tok', 'Ber', 'UTC']) {
+        await page().type('[role="combobox"]', typed);
+        await page().press('Enter');
+      }
+      expect(await posts()).toEqual(['utc', 'cet', 'jst']);
+      expect(
+        await read(`(() => {
+          const form = document.querySelector('form');
+          form.reset();
+          return new FormData(form).getAll('tz');
+        })()`),
+      ).toEqual(pair);
+      expect(await read('window.__errors')).toEqual([]);
     },
     HOOK_TIMEOUT_MS,
   );

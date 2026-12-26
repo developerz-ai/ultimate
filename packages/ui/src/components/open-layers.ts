@@ -35,31 +35,37 @@ export function holdLayer(layer: Layer = {}): () => void {
  * `<dialog>` around closes on the same press), and a cancelled one is somebody's already — a
  * `SearchableSelect` that shut its list, a `CommandPalette`.
  *
- * A native popover opened after the layer is over it, wherever it stands and wherever the focus is,
- * and the browser closes it on the press: `NativePopover`, a `Menu` of links, an app's own. One that
- * was open before is beneath: a phone's navigation, with a menu open in it.
+ * The browser closes a native popover on the press itself: `NativePopover`, a `Menu` of links, an
+ * app's own. The layer yields to an open one that opened after it, wherever the focus is, or that
+ * holds the key's target; never to one that holds the layer (a phone's navigation, with a menu open
+ * in it), nor to a `popover="manual"`, which no Escape closes. Which are open the page is asked.
  */
 export function openLayer(root: () => Element | undefined, close: () => void): () => void {
   const layer: Layer = { root };
   const letGo = holdLayer(layer);
-  const over = new Set<HTMLElement>();
-  // `beforetoggle`, not `toggle`: it comes as the popover opens, not a task later.
+  /** Opened or closed since the layer: open now, it opened after it. Weak: it keeps no element. */
+  const later = new WeakSet<EventTarget>();
   const onToggle = (event: Event): void => {
-    if ((event as ToggleEvent).newState === 'open') over.add(event.target as HTMLElement);
+    if (event.target !== null) later.add(event.target);
   };
-  /** Open still, and closed by an Escape: a `popover="manual"`, where a toast may stand, is not. */
-  const covers = (popover: HTMLElement): boolean =>
-    popover.popover !== 'manual' && popover.matches(':popover-open');
+  const yields = (at: Node | null): boolean =>
+    // `:is()`: a plain selector an engine does not know is a `SyntaxError`, not an empty answer.
+    Array.from(document.querySelectorAll?.<HTMLElement>(':is(:popover-open)') ?? []).some(
+      (open) =>
+        open.popover !== 'manual' &&
+        !open.contains(root() ?? null) &&
+        (later.has(open) || open.contains(at)),
+    );
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event)) return;
     const reaches = keyReaches(event);
     const top = (document as LayerHost)[SLOT]?.findLast((held) => reaches(held.root?.()));
-    if (top !== layer || [...over].some(covers)) return;
+    if (top !== layer || yields(event.target as Node | null)) return;
     event.preventDefault();
     close();
   };
   document.addEventListener('keydown', onKeyDown);
-  // Captured: it does not bubble.
+  // Captured: it does not bubble. And not `toggle`, which comes a task after the popover opened.
   document.addEventListener('beforetoggle', onToggle, true);
   return () => {
     letGo();

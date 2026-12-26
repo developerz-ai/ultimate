@@ -25,7 +25,7 @@
 - **A key no longer drops the focus to the page.** Arrow keys and PageUp/PageDown into another month of a `Calendar`
   went on nowhere; so did sorting a `DataTable`, paging it or a `Pagination`, and taking a chip, or all of them, off
   a `SearchableSelect`. When the pressed control goes or is disabled, on the first or last page, the next usable one takes
-  the focus. One that a `<fieldset disabled>` disables, or that is hidden, is passed over, and a focus your own update moved
+  the focus. One that a `<fieldset disabled>` disables, or that is hidden or `inert`, is passed over, and a focus your own update moved
   stays where you put it. The links of a `Pagination` with `hrefFor` stay the same ones from page to page.
 - **A `DataTable` with `selection.onChange` goes on after an error.** Its tick-all box, drawn again with the table, stopped
   every update of the island in `x dev`. And an `onChange` that comes or goes while the table is mounted is followed: by the
@@ -38,7 +38,7 @@
 - `@ultimat3/ui`: a mounted `SearchableSelect` sends its picks through an unseen native `<select multiple>`, no longer
   through hidden inputs. A test that read `input[type="hidden"][name="tz"]` reads `select[name="tz"]`. So a `disabled`
   one sends nothing, as it did with scripting off, and a required one is refused in the browser's own words. Several
-  picks are sent with the first values before the later ones.
-- `@ultimat3/ui`: a `SearchableSelect` with no `value` sends nothing until something is picked, with scripting off and
+  picks are sent in the list's order, as with scripting off, and with `onSearch` the first values before the later ones.
+- `@ultimat3/ui`: a `SearchableSelect` of one choice with no `value` sends nothing until something is picked, with scripting off and
   before the island mounts too: a disabled first option says `placeholder`, or `ui.select.none`. It sent its first option
   there, and `required` let that pass.
