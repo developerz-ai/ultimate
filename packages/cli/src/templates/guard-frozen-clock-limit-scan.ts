@@ -111,7 +111,7 @@ const BROWSER = /\.evaluate\w*$/;
 const REAL_CLOCK = /(?:^|\.)(?:realClock|restoreDeterminism)$/;
 /** A call that moves the test's clock, or puts another there: what a limit is on is not in the text. */
 const MOVES_CLOCK =
-  /(?<![\w$])(?:(?:advanceClock|advanceTimersByTime|clock\.advance|clock\.set|installDeterminism|setFrozenClock|setSystemTime|useFakeTimers|withFrozenClock)\s*\(|spyOn\(Date\b|Date\.now\s*=(?!=))/;
+  /(?<![\w$])(?:(?:advanceClock|advanceTimersByTime|clock\s*\??\.\s*(?:advance|set)|installDeterminism|setFrozenClock|setSystemTime|useFakeTimers|withFrozenClock)\s*\(|advanceClock\s+as\b|spyOn\(Date\b|Date\.now\s*=(?!=))/;
 /** The callee alone, between `using _real =` and its `(`: the block it stands in ends it. */
 const CALLEE = /^[\w$.\s]*$/;
 /** What declares a name for its block alone; any other `=` writes the one that is there. */

@@ -54,13 +54,14 @@ const run = async (options: Partial<RouteE2eOptions>, visit: Visit): Promise<str
   // Blank until something navigates, as a tab is.
   let doc = BLANK;
   let cut = false;
-  const show = async (): Promise<void> => {
+  const show = (step: 'goto' | 'reload') => async (): Promise<void> => {
+    steps.push(step);
     doc = cut ? visit.offline : visit.online;
   };
   const fixtures = {
     page: {
-      goto: show,
-      reload: show,
+      goto: show('goto'),
+      reload: show('reload'),
       evaluate: async (read: () => unknown) => await read(),
       waitForServiceWorker: async () => void steps.push('worker'),
     },
@@ -114,22 +115,23 @@ describe('unit · what the generated offline test takes for the page', () => {
       'a page on app/ and the offline document',
       {},
       { config, online: OWN, offline: OFFLINE },
-      ['worker', 'offline'],
+      ['goto', 'worker', 'offline', 'goto'],
     ],
     [
       "a page on app/ and its last member's copy",
       {},
       { config: pwa('last-member'), online: OWN, offline: OWN },
-      ['worker', 'offline'],
+      ['goto', 'worker', 'offline', 'goto'],
     ],
     [
       'a page on site/ and itself',
       site,
       { config, online: OWN, offline: OWN },
-      ['nobody', 'worker', 'offline'],
+      ['goto', 'nobody', 'goto', 'worker', 'offline', 'reload'],
     ],
   ] as const)('%s', async (_name, options, visit, steps) => {
-    // In this order: a network cut before the worker is in control leaves it nothing to answer with.
+    // In this order: a network cut before the worker is in control leaves it nothing to answer with,
+    // and a page nobody asks for again after the cut still shows what the network answered.
     expect(await run(options, visit)).toEqual([...steps]);
   });
 
@@ -181,7 +183,7 @@ describe('unit · what the generated offline test takes for the page', () => {
   test('an app with no catalog module is held by the page’s own address', async () => {
     const plain = { catalogModule: undefined };
     const visit = { config, online: { ...OWN, heading: 'Feed' }, offline: OFFLINE };
-    expect(await run(plain, visit)).toEqual(['worker', 'offline']);
+    expect(await run(plain, visit)).toEqual(['goto', 'worker', 'offline', 'goto']);
     expect(await refused(plain, { ...visit, online: FAILED })).toBe(true);
     expect(routeE2eTest({ surface: 'app', path: 'feed', url: 'feed', ...plain })).not.toContain(
       'useT',

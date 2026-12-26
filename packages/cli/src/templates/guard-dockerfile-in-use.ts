@@ -53,6 +53,8 @@ const PLAIN = /^[\w.][\w.@+-]*(?:\/[\w.@+-]+)*$/;
  */
 const IMAGE_BUILD =
   /\b(?:docker|podman|nerdctl|depot|buildah)\s+(?:(?:buildx|image)\s+)?(?:--?[\w-]+(?:[= ][^\s;&|-]\S*)?\s+){0,4}(?:build|bud)\b((?:\$\{\{[^}\n]{0,200}\}\}|(?!"\s*[,}\]])[^\n;&|<>])*)/g;
+/** One word with spaces in it: an expression, or what stands in quotes, to the end where none closes. */
+const SPACED = /\$\{\{[^}\n]{0,200}\}\}|"[^"]*"?|'[^']*'?/g;
 /** One flag of a build with the value it takes; a switch takes none, and leaves the next word be. */
 const FLAG =
   /\s(?:(?:-[qD]|--(?:check|compress|debug|force-rm|load|no-cache|pull|push|quiet|rm|squash))(?=\s|$)|(-[\w-]+)(?:=|\s+)(\S+))/g;
@@ -82,9 +84,9 @@ const unquoted = (word: string): string => word.replaceAll(/^["'`\\]+|["'`\\)]+$
 /** What a command names: its `-f`, and the last word that is no flag's, `''` where it is the root. */
 function commandOf(args: string): { readonly context: string; readonly file: string | undefined } {
   let file: string | undefined;
-  // An expression with spaces in it is one word; the digit is what is left of a `2>&1`.
+  // The digit is what is left of a `2>&1`.
   const words = args
-    .replaceAll(/\$\{\{[^}\n]{0,200}\}\}/g, (one) => one.replaceAll(' ', ''))
+    .replaceAll(SPACED, (one) => one.replaceAll(' ', ''))
     .replace(/\s\d$/, '')
     .replaceAll(FLAG, (_, flag: string | undefined, value: string) => {
       if (flag === '-f' || flag === '--file') file = unquoted(value);

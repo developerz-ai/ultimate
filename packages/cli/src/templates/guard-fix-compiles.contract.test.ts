@@ -27,6 +27,7 @@ const UNZONED = [
 const HALF_ZONED = [
   "at.toLocaleTimeString('en', { hour12: false })",
   "at.toLocaleDateString('en')",
+  "at.toLocaleDateString('en', undefined)",
   "at.toLocaleString('en', { dateStyle: 'short' })",
   "at.toLocaleString('en', {  })",
   "new Intl.DateTimeFormat('en', { timeZoneName: 'short' }).format(at)",
@@ -49,9 +50,10 @@ const zoned = (broken: string, fix: string): string => {
   return broken.replace(/(?:to\w+String|Intl\.DateTimeFormat)\(\)/, `${call[1]}${call[2]}`);
 };
 
-/** The code a fix opens with, put where its comment says: among the options, or after the locale. */
+/** The code a fix opens with, put where its comment says. */
 const withZone = (broken: string, fix: string): string => {
   const [code = '', where = ''] = fix.split('   // ');
+  if (where.startsWith('in place of the undefined')) return broken.replace('undefined', code);
   return where.startsWith('into the options')
     ? broken.replace('{ ', () => `{ ${code} `)
     : broken.replace("'en'", () => `'en', ${code}`);

@@ -340,6 +340,10 @@ describe('unit · the Dockerfile in use · what names one', () => {
       'deploy --tag web --pull -q',
       '--build-arg MODE=. deploy',
       '--build-arg "TITLE=a b" deploy',
+      'deploy --build-arg "TITLE=a b"',
+      "deploy --build-arg 'TITLE=a b' --label \"a='b c' d\"",
+      'deploy --build-arg "TITLE=a b & c"',
+      '"deploy" --pull',
       `deploy -t web:${LATER}`,
       `-t ${LATER} deploy --push 2>&1`,
     ]) {
@@ -361,6 +365,8 @@ describe('unit · the Dockerfile in use · what names one', () => {
     ]);
     for (const root of [
       '. -t web',
+      '. --build-arg "TITLE=a b"',
+      ". --build-arg 'TITLE=a b' --pull",
       '. > log',
       '. 2>&1',
       '-t web "$PWD"',

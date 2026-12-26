@@ -54,9 +54,11 @@ describe('unit · shipped guard · unzoned-date', () => {
       expect(fix).toStartWith("{ timeZone: 'UTC' }   // after the locale ");
       expect(fix).not.toContain('currentLocale');
     }
+    expect(await fixOf("at.toLocaleDateString('en', undefined)")).toStartWith(
+      "{ timeZone: 'UTC' }   // in place of the undefined toLocaleDateString is passed in ",
+    );
     // Split at a comma or a `)` of a string, and printed again, the reader's own call was broken.
     for (const passed of [
-      "'en', undefined",
       "'en', options",
       "'en', pick('a  b')",
       "'en', pick(')')",
@@ -66,7 +68,7 @@ describe('unit · shipped guard · unzoned-date', () => {
       'pick(a, b)',
     ]) {
       expect(await fixOf(`at.toLocaleDateString(${passed})`), passed).toBe(
-        `add timeZone: 'UTC' to the options toLocaleDateString is given in ${PAGE}, its second argument, or the IANA zone it is meant in. Then: x verify --only boundaries`,
+        `set timeZone: 'UTC' in the options toLocaleDateString takes second in ${PAGE}, and pass { timeZone: 'UTC' } there where it is given none, or the IANA zone it is meant in. Then: x verify --only boundaries`,
       );
     }
     // A number formats with the arguments it has, and no zone among them.

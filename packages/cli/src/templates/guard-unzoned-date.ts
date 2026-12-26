@@ -57,8 +57,8 @@ const ZONED_ARGS = "(currentLocale(), { timeZone: 'UTC' })";
 const WITH_IMPORT =
   "with import { currentLocale } from '@ultimat3/i18n' (in an island: the locale its page passes it) — then: x verify --only boundaries";
 
-/** Arguments read at a glance: a locale by name or by tag, and after it maybe one flat literal. */
-const PLAIN = /^\\s*(?:[\\w$.]+|(['"])[\\w-]*\\1)\\s*(?:,\\s*(\\{[^{}]*\\}\\s*,?\\s*)?)?$/;
+/** Arguments read at a glance: a locale by name or by tag, and after it maybe one flat literal or \`undefined\`. */
+const PLAIN = /^\\s*(?:[\\w$.]+|(['"])[\\w-]*\\1)\\s*(?:,\\s*(?:(\\{[^{}]*\\}|undefined)\\s*,?\\s*)?)?$/;
 
 /**
  * The zone, added to what the call already passes: a call written over it would lose a locale the
@@ -66,12 +66,13 @@ const PLAIN = /^\\s*(?:[\\w$.]+|(['"])[\\w-]*\\1)\\s*(?:,\\s*(\\{[^{}]*\\}\\s*,?
  */
 const zoneFor = (args: string, called: string, path: string): string => {
   const plain = PLAIN.exec(args);
+  const [, , options = ''] = plain ?? [];
   const code =
     plain === null
-      ? \`add timeZone: 'UTC' to the options \${called} is given in \${path}, its second argument\`
-      : plain[2] === undefined
-        ? \`{ timeZone: 'UTC' }   // after the locale \${called} is passed in \${path}\`
-        : \`timeZone: 'UTC',   // into the options \${called} is passed in \${path}\`;
+      ? \`set timeZone: 'UTC' in the options \${called} takes second in \${path}, and pass { timeZone: 'UTC' } there where it is given none\`
+      : options.startsWith('{')
+        ? \`timeZone: 'UTC',   // into the options \${called} is passed in \${path}\`
+        : \`{ timeZone: 'UTC' }   // \${options === '' ? 'after the locale' : 'in place of the undefined'} \${called} is passed in \${path}\`;
   const number =
     called === 'toLocaleString'
       ? '. A NUMBER has no zone: new Intl.NumberFormat(…).format(n), with the arguments it has'

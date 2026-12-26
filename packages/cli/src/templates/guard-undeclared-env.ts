@@ -202,6 +202,7 @@ const recordFindings = (file: SourceFile, declared: ReadonlySet<string>): readon
   const text = blank(file.source);
   const code = codeOnly(text);
   const from = configFrom(file.path);
+  const held = says(code, 'envSchema');
   const findings: Finding[] = [];
   for (const call of text.matchAll(CALL)) {
     const open = code.charAt(call.index) === ' ' ? undefined : recordOpen(code, call);
@@ -212,7 +213,7 @@ const recordFindings = (file: SourceFile, declared: ReadonlySet<string>): readon
         code: CODE,
         cause: \`\${file.path}:\${lineOf(text, call.index)} hands defineEnv a record declaring \${name}, which envSchema in app.config.ts does not — x env check, x env example, x secrets and x deploy never ask for it\`,
         fix: \`\${
-          says(code, 'envSchema')
+          held
             ? \`take \${name} from the envSchema that '\${from}' exports, in place of the \${name} of that record in \${file.path}\`
             : \`\${name}: envSchema.\${name},   // in place of the \${name} of that record in \${file.path}, with import { envSchema } from '\${from}'\`
         }; the entry there now moves as it is into envSchema in app.config.ts, then: x env example\`,
@@ -231,12 +232,13 @@ export function undeclaredEnv(files: readonly SourceFile[], config: string): rea
     findings.push(...recordFindings(file, declared));
     const text = blank(file.source);
     const code = codeOnly(text);
+    const from = configFrom(file.path);
+    const held = says(code, 'env');
     for (const match of text.matchAll(READ)) {
       const name = match[1] ?? match[3] ?? '';
       if (code.charAt(match.index) === ' ') continue;
       if (declared.has(name) || isFramework(name) || AMBIENT.has(name)) continue;
-      const from = configFrom(file.path);
-      const read = says(code, 'env')
+      const read = held
         ? \`read \${name} from the env that '\${from}' exports\`
         : \`import { env } from '\${from}' and read env.\${name}\`;
       findings.push({

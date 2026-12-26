@@ -143,6 +143,10 @@ describe('unit · frozen-clock-limit · what is right', () => {
       'beforeEach(() => installDeterminism({ now: LATER }));',
       "fixtureTest('a', ({ clock }) => { clock.advance('3d'); });",
       "clock.set('2026-01-02T00:00:00Z');",
+      "clock?.advance('3d');",
+      "clock\n  .advance('3d');",
+      "ctx.clock ?. set ('2026-01-02T00:00:00Z');",
+      "import { advanceClock as tick } from '@ultimat3/testing';",
       'jest.useFakeTimers();',
       'jest.advanceTimersByTime(10);',
       'setSystemTime(LATER);',
@@ -152,7 +156,7 @@ describe('unit · frozen-clock-limit · what is right', () => {
       expect(found(`${move}\n${limit}`), move).toEqual([]);
       expect(found(`${limit}\n${move}`), move).toEqual([]);
       // Named in a comment alone, it moves nothing.
-      expect(found(`${limit} // ${move}`), move).toEqual(LIMIT);
+      expect(found(`${limit} // ${move.replaceAll('\n', '')}`), move).toEqual(LIMIT);
     }
     // An import is no call, and a name that only opens as one moves nothing either.
     for (const other of [
