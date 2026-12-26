@@ -24,6 +24,8 @@ export interface PublishedBaseline {
   readonly manifest?: Manifest;
   /** What the code is compared with, always said. */
   readonly notice: string;
+  /** CI could not reach a published commit distinct from the tested HEAD. */
+  readonly unread?: { readonly why: string; readonly fix: string };
 }
 
 /**
@@ -38,6 +40,17 @@ export async function publishedBaseline(
   env: Env,
 ): Promise<PublishedBaseline> {
   const headOnly = { notice: msg('cli.verify.contract.head', { file }) };
+  const incomplete = (notice: string, fetch: string): PublishedBaseline => ({
+    notice,
+    ...(inCi(env)
+      ? {
+          unread: {
+            why: msg('cli.verify.contract.selfCompared', { file }),
+            fix: msg('cli.verify.contract.pushRepair', { fetch }),
+          },
+        }
+      : {}),
+  });
   const commit = async (rev: string) =>
     (await gitOut(root, runner, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]))?.trim();
   const at = async (rev: string, notice: string): Promise<PublishedBaseline> => {
@@ -52,18 +65,19 @@ export async function publishedBaseline(
   if (tip === undefined) {
     const wanted = ref === DEFAULT_BASE ? `${DEFAULT_REMOTE}/${DEFAULT_BASE}` : ref;
     const fix = fetchFixFor(wanted);
-    return { notice: msg('cli.verify.contract.baseUnfetched', { ref: wanted, file, fix }) };
+    return incomplete(msg('cli.verify.contract.baseUnfetched', { ref: wanted, file, fix }), fix);
   }
   const fork = (await gitOut(root, runner, ['merge-base', 'HEAD', ref]))?.trim();
   if (fork === undefined || fork === '') {
-    return at(tip, msg('cli.verify.contract.baseTip', { file, ref }));
+    if (tip !== head) return at(tip, msg('cli.verify.contract.baseTip', { file, ref }));
   }
-  if (fork !== head) return at(fork, msg('cli.verify.contract.mergeBase', { file, ref }));
+  if (fork !== undefined && fork !== '' && fork !== head)
+    return at(fork, msg('cli.verify.contract.mergeBase', { file, ref }));
   if (!inCi(env)) return headOnly;
   const before = await commit('HEAD^1');
   if (before !== undefined) return at(before, msg('cli.verify.contract.previous', { file }));
   const shallow = await gitOut(root, runner, ['rev-parse', '--is-shallow-repository']);
   return shallow?.trim() === 'true'
-    ? { notice: msg('cli.verify.contract.previousUnfetched', { file }) }
-    : headOnly;
+    ? incomplete(msg('cli.verify.contract.previousUnfetched', { file }), 'git fetch --deepen=1')
+    : incomplete(headOnly.notice, fetchFixFor(ref));
 }
