@@ -365,7 +365,7 @@ To `x db gen` a new entity name, or another `table:`, is one table gone and one 
 |---|---|
 | `x db gen "<name>"` | `X_MIGRATION_IRREVERSIBLE`. When the new table has every column of the old one, retired ones apart, the `fix:` opens with `table: '<old name>'` |
 | the same with a column taken out in the same step | the same code, and only `--allow-destructive` in its `fix:`. Set `table:` first, then take the column out |
-| with `--allow-destructive` | the old table is dropped with its rows, and nothing is asked. A migration named `rename posts to articles` does not change that: the name answers for columns only |
+| with `--allow-destructive` | the old table is dropped with its rows, and nothing is asked. Only a migration named `rename posts to articles` is refused all the same: no name moves a table, and a rename is no consent to a drop |
 
 `x db gen` writes no `alter table … rename to`. What follows the entity's name and not the table's: [Adopting an existing database](Entities-And-Migrations#adopting-an-existing-database).
 

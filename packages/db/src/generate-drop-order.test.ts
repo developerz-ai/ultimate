@@ -230,6 +230,38 @@ describe('dropping a referenced table', () => {
     expect(other.fix).toStartWith('x db gen ');
   });
 
+  // `rename a to b` answers for a column. Under the flag the same words dropped the table.
+  test('a table the migration`s name calls renamed is refused, --allow-destructive or not', () => {
+    const [slug] = linked.columns;
+    const articles = {
+      ...linked,
+      name: 'Article',
+      table: 'articles',
+      columns: [slug ?? column('id')],
+    };
+    const generate = (name: string) =>
+      generateMigration({
+        entities: [authors, { ...articles, indexes: [] }],
+        current: snapshotOf([authors, linked]),
+        name,
+        now: at,
+        allowDestructive: true,
+      });
+    let refused: { code?: string; cause?: string; fix?: string } = {};
+    try {
+      generate('rename posts to articles');
+    } catch (error) {
+      refused = error as typeof refused;
+    }
+    expect(refused.code).toBe('X_MIGRATION_IRREVERSIBLE');
+    expect(refused.cause).toContain('the name of this migration calls it a rename');
+    expect(refused.fix).toStartWith("table: 'posts'   # in entity('Article', …)");
+    expect(refused.fix).toContain('x db gen "drop posts" --allow-destructive');
+    // Any other name, the one the fix prints included, is the consent it was.
+    expect(generate('drop posts').up).toContain('drop table "posts";');
+    expect(generate('rename posts to stories').up).toContain('drop table "posts";');
+  });
+
   test('a self-referencing table needs no constraint drop of its own', () => {
     const tree: EntityDescriptionLike = {
       name: 'Node',

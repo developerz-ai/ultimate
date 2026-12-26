@@ -96,6 +96,27 @@ describe.skipIf(!hasPostgres)('live · postgres · a partition is what its bound
     }
   });
 
+  test.each(held)(
+    '%s keeps one that is another table`s by its second look',
+    async (_, by, hold) => {
+      const name = month(-9);
+      await run(
+        migrator,
+        'create table elsewhere (like events) partition by range (at)',
+        partition(-9, -9, -8),
+        `alter table ${name} enable row level security, force row level security`,
+        `insert into ${name} (id, at, kind, org_id) values (gen_random_uuid(), '${start(-9)}', 'k', gen_random_uuid())`,
+      );
+      const outcome = await startedWhileHeld(database, [hold()], () => maintain(by()), [
+        `alter table events detach partition ${name}`,
+        `alter table elsewhere attach partition ${name} for values from ('${start(-9)}') to ('${start(-8)}')`,
+      ]);
+      expect(outcome).toEqual({ created: [], dropped: [] });
+      expect(await partitionsOf(migrator, 'elsewhere')).toEqual([name]);
+      await run(migrator, 'drop table elsewhere');
+    },
+  );
+
   test.each(runs)(
     '%s says so when the partition of this month holds another one',
     async (_, by) => {

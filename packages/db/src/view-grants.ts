@@ -37,13 +37,22 @@ end $grants$;`;
  * Every right on each view and on its columns: whose, and whether it may be handed on. The owner's
  * own are `null`'s, whoever owns the new one. A `grant` waits for no lock on a relation, so a
  * revoke that changes nothing comes first: one of another session then waits for this transaction and
- * fails, where it would have been given to a view that is dropped a moment later.
+ * fails, where it would have been given to a view that is dropped a moment later. A right that
+ * somebody but the owner handed on ends the migration: only that role can give it again. As the
+ * owner's it would stay when what it hangs on is revoked.
  */
 export const keepViewGrantsSql = (views: readonly string[]): string =>
   block(
     views,
-    `held record; kept jsonb := set_config('${KEPT}', '{}', false);`,
+    `held record; given record; kept jsonb := set_config('${KEPT}', '{}', false);`,
     `    execute format('revoke grant option for select on table %s from public', held.oid::regclass);
+    for given in select a.privilege_type as may, quote_ident(pg_get_userbyid(a.grantor)) as giver, ${who('a.grantee')}
+      from (select c.relacl as acl from pg_class c where c.oid = held.oid
+        union all select t.attacl from pg_attribute t where t.attrelid = held.oid and not t.attisdropped) l, aclexplode(l.acl) a
+      where a.grantor <> held.owner loop
+      raise exception 'on view %, % handed % on to %, and a rebuilt view cannot have that from %', held.name, given.giver, lower(given.may), given.who, given.giver
+        using errcode = '0LP01', hint = format('as %s, revoke it from %s; run the migration again, and hand it on again after', given.giver, given.who);
+    end loop;
     kept := kept || jsonb_build_object(held.name, (select coalesce(jsonb_agg(g), '[]') from (
       select null::text as part, nullif(a.grantee, held.owner)::bigint as grantee, a.privilege_type as may, a.is_grantable as hands_on
         from pg_class c, aclexplode(c.relacl) a where c.oid = held.oid

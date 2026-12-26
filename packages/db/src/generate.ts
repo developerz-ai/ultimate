@@ -10,7 +10,7 @@ import { defaultExpression } from './column-default';
 import { admitRebuilds, dropColumns } from './column-drop';
 import { renameColumns } from './column-rename';
 import { emptyConcurrentPlan } from './concurrent-plan';
-import { dropOrder, tableDropRefusal } from './drop-order';
+import { dropOrder, namedRename, tableDropRefusal } from './drop-order';
 import type { ColumnDescriptionLike, EntityDescriptionLike } from './entity-shape';
 import { type ConstraintPlans, foreignKeyPlan, type Plan } from './foreign-key-plan';
 import { appendOnlyBackfillRefused, appendOnlyPlan } from './generate-append-only';
@@ -381,9 +381,10 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   }
 
   const order = dropOrder(current.tables.filter((table) => !wanted.has(table.name)));
+  const arrived = options.entities.filter((entity) => created.has(entity.table));
   for (const table of order.tables) {
-    if (options.allowDestructive !== true) {
-      const arrived = options.entities.filter((entity) => created.has(entity.table));
+    const renamed = namedRename(table, arrived, options.name) !== undefined;
+    if (options.allowDestructive !== true || renamed) {
       throw tableDropRefusal(table, arrived, options.name);
     }
   }

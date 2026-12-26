@@ -130,7 +130,7 @@ begin
       select h.inhdetachpending into pending from pg_class c
         left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
         where c.oid = child.id and c.oid = to_regclass(format('%I.%I', home, child.name))
-        and c.relowner = parent_owner and ((regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp <= cut or (not c.relispartition and
+        and c.relowner = parent_owner and ((h.inhrelid is not null and (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp <= cut) or (not c.relispartition and
           obj_description(c.oid, 'pg_class') = 'ultimate:partition-retiring'));
       continue when not found;
       if pending is not null then

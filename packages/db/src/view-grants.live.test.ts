@@ -40,4 +40,25 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
       await run(migrator, `drop ${kind} rebuilt`);
     },
   );
+
+  // Given again it would be the migrator's grant, and outlive a revoke from the one who handed it on.
+  test.each(['select', 'select (one)'])(
+    'a %s that somebody handed on ends the migration, and names who it is from',
+    async (right) => {
+      const { migrator, serving, tool } = database;
+      const create = 'create view rebuilt as select 1 as one';
+      await run(migrator, create, `grant ${right} on rebuilt to ${serving} with grant option`);
+      await run(database.as(serving), `grant ${right} on rebuilt to ${tool}`);
+      const refused = await run(migrator, keepViewGrantsSql(['rebuilt'])).catch((error) => error);
+      expect(refused).toMatchObject({ meta: { sqlState: '0LP01' } });
+      expect(String(refused.cause)).toContain(`${serving} handed`);
+      // Taken back by who gave it, what is left is the owner's to give again.
+      await run(database.as(serving), `revoke ${right} on rebuilt from ${tool}`);
+      const session = database.as(database.owner);
+      await run(session, keepViewGrantsSql(['rebuilt']), 'drop view rebuilt', create);
+      await run(session, giveViewGrantsSql(['rebuilt']));
+      await run(database.as(serving), 'select one from rebuilt');
+      await run(migrator, 'drop view rebuilt');
+    },
+  );
 });

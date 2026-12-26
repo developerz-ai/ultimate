@@ -115,7 +115,8 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
  * from before the lock is refused, and the runner and the migrations name theirs. What is
  * dropped is judged again under its own lock, by its OID, and never by its name alone: the name may
  * be another table's by then. Nor does the name say what a partition holds: it has expired when the
- * end of its range has, and one without an end never does. What has a due partition's name and does
+ * end of its range has, and one without an end never does; and one that hangs in another table by then
+ * is that table's. What has a due partition's name and does
  * not hold that period is an error, since the rows of it would have nowhere to go.
  */
 export const partitionFunctionSql = (tables: readonly PartitionRegistration[]): string =>
@@ -242,7 +243,7 @@ begin
       select h.inhdetachpending into pending from pg_class c
         left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
         where c.oid = child.id and c.oid = to_regclass(format('%I.%I', home, child.name))
-        and c.relowner = parent_owner and (${partitionEnd('to')} <= cut or (not c.relispartition and
+        and c.relowner = parent_owner and ((h.inhrelid is not null and ${partitionEnd('to')} <= cut) or (not c.relispartition and
           obj_description(c.oid, 'pg_class') = '${RETIRING_COMMENT}'));
       continue when not found;
       if pending is not null then
