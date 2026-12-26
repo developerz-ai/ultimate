@@ -18,9 +18,11 @@ import {
   type FakeForm,
   h,
   htmlAnswer,
+  parsed,
   routerHead,
   settle,
 } from './navigation-dom-fixture';
+import { STREAM_FLUSH_MARK } from './stream-scripts';
 
 afterEach(stopRouter);
 
@@ -299,6 +301,60 @@ describe('refresh()', () => {
       expect(doc.body.querySelector('[aria-live]')?.textContent).toBe('B');
     });
 
+    /** The update a view transition would run once the browser has its picture of the old page. */
+    const waiting = (doc: FakeDocument): { update: () => void } => {
+      const held = {
+        update: (): void => expect.unreachable('the refresh never came to its transition'),
+      };
+      doc.startViewTransition = (apply) => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        held.update = () => {
+          apply();
+          resolve();
+        };
+        return { ready: promise, updateCallbackDone: promise, finished: promise };
+      };
+      return held;
+    };
+
+    test('is held while its view transition waits, too', async () => {
+      let typing = false;
+      const { doc } = tab(
+        { '/a': moved, '/b': () => htmlAnswer('page:B', withInput('B')) },
+        withInput('A'),
+      );
+      const transition = waiting(doc);
+      const ran = currentRouter()?.refresh(() => typing);
+      await settle();
+      typing = true;
+      transition.update();
+      expect(await ran).toBe(false);
+      await settle();
+      expect(doc.title).toBe('A');
+    });
+
+    test('is held while the rest of the modal it was sent to is read', async () => {
+      let typing = false;
+      parsed.set('page:M', modalOf('M'));
+      const chunk = new TextEncoder();
+      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+      const writer = writable.getWriter();
+      void writer.write(chunk.encode(`page:M${STREAM_FLUSH_MARK}`));
+      const headers = { 'content-type': 'text/html; charset=utf-8' };
+      const { doc } = tab(
+        { '/a': moved, '/b': () => new Response(readable, { headers }) },
+        withInput('A'),
+      );
+      const ran = currentRouter()?.refresh(() => typing);
+      await settle();
+      typing = true;
+      parsed.set(`page:M${STREAM_FLUSH_MARK}`, modalOf('M'));
+      await writer.close();
+      expect(await ran).toBe(false);
+      await settle();
+      expect([doc.title, doc.body.querySelector('dialog')]).toEqual(['A', null]);
+    });
+
     test('has not landed when a click takes over while its view transition waits', async () => {
       const { doc, win } = tab(
         {
@@ -308,21 +364,13 @@ describe('refresh()', () => {
         },
         withInput('A', [h('a', { id: 'to-c', href: '/c' }, 'C')]),
       );
-      let update = (): void => expect.unreachable('the refresh never came to its transition');
-      doc.startViewTransition = (apply) => {
-        const { promise, resolve } = Promise.withResolvers<void>();
-        update = () => {
-          apply();
-          resolve();
-        };
-        return { ready: promise, updateCallbackDone: promise, finished: promise };
-      };
+      const transition = waiting(doc);
       const ran = currentRouter()?.refresh();
       await settle();
       delete doc.startViewTransition;
       click(win, 'to-c');
       await settle();
-      update();
+      transition.update();
       expect(await ran).toBe(false);
       await settle();
       expect(doc.title).toBe('C');

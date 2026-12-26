@@ -6,15 +6,18 @@ import { CdpCallFailedError } from '@ultimat3/scraping/cdp';
 import { axRecord } from './ax-node';
 import { shown } from './cdp-console-capture';
 
+const isFrame = (line: string): boolean =>
+  line.startsWith('    at ') && /(?:\d|<anonymous>|native)\)?$/.test(line);
+
 /**
  * What was thrown, on one line. An error's frames are left out: they are positions in the expression
  * the driver sent. Anything else that is thrown has none, so a line of it is a line of what it says.
  */
 const sentence = (exception: unknown): string => {
   const lines = (shown(exception) ?? '').split('\n');
-  // From the end: a line of the message may read like a frame.
+  // From the end, and only what ends on a place: a line of the message may read like a frame.
   if (axRecord(exception)?.['subtype'] === 'error') {
-    while (lines.length > 1 && lines.at(-1)?.startsWith('    at ')) lines.pop();
+    while (lines.length > 1 && isFrame(lines.at(-1) ?? '')) lines.pop();
   }
   return lines.join('\\n').replaceAll('\r', '\\r');
 };

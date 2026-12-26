@@ -328,8 +328,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
           win,
           hold,
           () => {
-            // A newer navigation started while the sheets loaded: this answer is no longer asked for.
-            if (mine.signal.aborted) return;
+            // While a view transition waited, a newer navigation started, or the visitor began to type.
+            if (mine.signal.aborted || refresh?.held?.() === true) return;
             // The page leaving stops reading its holes: nothing of it lands in this one.
             filling?.abort();
             swapped = swapDocument(doc, next, owned, sheetsLoaded);

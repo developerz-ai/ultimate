@@ -119,6 +119,15 @@ describe('unit · mergeCatalogText', () => {
       expect(both(at(ESCAPED), at(ESCAPED, 'new'), at(RAW))).toEqual([merged, merged]);
     });
 
+    test('nor is one that holds it twice in one spelling, which a parser says nothing of', () => {
+      const twice = '{ "key": "A", "key": "B" }';
+      expect(both(NONE, twice, NONE)).toEqual([undefined, undefined]);
+      expect(both(NONE, `{ "in": [${twice}] }`, NONE)).toEqual([undefined, undefined]);
+      // A colon in a word is no key's, and the same key in two objects is two keys.
+      const text = json({ a: { key: 'k: "A"' }, b: { key: '" : "' } });
+      expect(mergeCatalogText(NONE, text, NONE)).toBe(text);
+    });
+
     test('a file that holds it twice is not merged', () => {
       const twice = `{ "${ESCAPED}": "a", "${RAW}": "b" }`;
       expect(both(at(ESCAPED), twice, at(ESCAPED))).toEqual([undefined, undefined]);

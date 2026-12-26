@@ -39,12 +39,25 @@ export function readDeep(value: unknown): unknown {
 export const spellings = (side: JsonObject): ReadonlyMap<string, string> =>
   new Map(Object.keys(side).map((key) => [readSpelled(key), key]));
 
-/** Whether an object anywhere in `value` holds one key twice, in two spellings. */
-export const holdsTwins = (value: unknown): boolean =>
-  Array.isArray(value)
-    ? value.some(holdsTwins)
-    : isJsonObject(value) &&
-      (spellings(value).size < Object.keys(value).length || Object.values(value).some(holdsTwins));
+const keysIn = (value: unknown): number => {
+  if (typeof value !== 'object' || value === null) return 0;
+  const held = Object.values(value).reduce<number>((sum, one) => sum + keysIn(one), 0);
+  return Array.isArray(value) ? held : held + Object.keys(value).length;
+};
+
+/**
+ * Whether an object anywhere in `text`, which is JSON, has one key on two lines, spelled alike or
+ * not. Counted in the text, since `JSON.parse` keeps the last of them and says nothing.
+ */
+export function repeatsKey(text: string): boolean {
+  let keys = 0;
+  for (const match of text.matchAll(STRING)) {
+    let next = match.index + match[0].length;
+    while (/\s/.test(text[next] ?? '')) next += 1;
+    if (text[next] === ':') keys += 1;
+  }
+  return keys > keysIn(JSON.parse(text));
+}
 
 /** `value` with its keys spelled as `like` spells them, where `like` has them. */
 export function keysSpelledAs(value: JsonObject, like: JsonObject): JsonObject {

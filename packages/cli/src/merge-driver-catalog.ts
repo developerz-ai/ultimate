@@ -5,7 +5,7 @@
 import { isJsonObject } from '@ultimat3/core';
 import type { JsonObject } from './json-merge';
 import { sortJsonDeep } from './json-merge';
-import { holdsTwins, parseSpelled, printSpelled, readDeep, spellings } from './json-spelled';
+import { parseSpelled, printSpelled, readDeep, repeatsKey, spellings } from './json-spelled';
 
 const CONFLICT = Symbol('conflict');
 const ABSENT = Symbol('absent');
@@ -70,23 +70,25 @@ function mergeObject(base: JsonObject, ours: JsonObject, theirs: JsonObject): un
   return Object.fromEntries(merged);
 }
 
-const parsed = (text: string): JsonObject | undefined =>
-  parseSpelled(text.trim() === '' ? '{}' : text);
+/** One version of the file. The merge goes by its keys, so none of them may be there twice. */
+function parsed(text: string): JsonObject | undefined {
+  const json = text.trim() === '' ? '{}' : text;
+  const object = parseSpelled(json);
+  return object === undefined || repeatsKey(json) ? undefined : object;
+}
 
 const isSortedDeep = (value: unknown): boolean =>
   JSON.stringify(value) === JSON.stringify(sortJsonDeep(value));
 
 /**
  * The merged catalog as `x g` prints one, every string as its side spelled it, or `undefined` when a
- * side is not JSON or holds one key on two lines, or two sides disagree on a key: the caller then merges the text, with markers.
+ * version is not JSON or holds one key on two lines, or two sides disagree on a key: the caller then merges the text, with markers.
  * Sorted where both sides were, which is every catalog a generator wrote, so the merge order leaves
  * no trace; a hand-grouped catalog keeps its order, the other side's new keys after it.
  */
 export function mergeCatalogText(base: string, ours: string, theirs: string): string | undefined {
   const [b, o, t] = [parsed(base), parsed(ours), parsed(theirs)];
   if (b === undefined || o === undefined || t === undefined) return undefined;
-  // Asked of the whole file: a side is also taken as it stands, a level at a time.
-  if (holdsTwins(o) || holdsTwins(t)) return undefined;
   const merged = mergeObject(b, o, t);
   if (merged === CONFLICT) return undefined;
   const value = isSortedDeep(o) && isSortedDeep(t) ? sortJsonDeep(merged) : merged;

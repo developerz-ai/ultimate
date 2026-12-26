@@ -79,6 +79,11 @@ describe('unit · a read of the page that threw', () => {
     expect(thrownIn({ exceptionDetails: { text: 'Uncaught', exception } })).toBe(
       String.raw`Error: Missing input\n    at checkout\nTry again`,
     );
+    const last = 'Error: Missing input\n    at checkout\n    at pay (https://a.test/x.js:1:7)';
+    const ending = { ...exception, description: last };
+    expect(thrownIn({ exceptionDetails: { text: 'Uncaught', exception: ending } })).toBe(
+      String.raw`Error: Missing input\n    at checkout`,
+    );
   });
 
   test('names the line that asked, above the driver’s own', async () => {
