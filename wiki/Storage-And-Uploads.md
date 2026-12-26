@@ -55,11 +55,11 @@ first write, list or delete with `X_CONFIG_INVALID`, and the fix line names the 
 ## Not there, or not readable
 
 `exists()` is `false`, `stat()` is `undefined` and every other read is `X_STORAGE_NOT_FOUND` only where
-there is no object. An object the disk may not read is `X_STORAGE_READ_FAILED`, on every disk and from
-each of those calls: a denied `s3:GetObject`, a local directory this process may not enter. A local
-file that may be found and not read refuses the calls that read its bytes, while `exists()` and
-`stat()` answer. So "not there, make it again" never runs over an object that is. A `list()` refused a part of what it lists is
-`X_STORAGE_LIST_FAILED`, never a shorter page. The local disk keeps an object's type and its lock in a
+there is no object. Where the disk may not look, each of those calls is `X_STORAGE_READ_FAILED`: a denied
+`s3:GetObject`, a local directory this process may not enter. Where it finds the object and may not read
+its bytes, as with a local file of another user, the calls that read them are, while `exists()` and
+`stat()` answer. So "not there, make it again" never runs over an object that is. A `list()` refused a
+part of what it lists is `X_STORAGE_LIST_FAILED`, never a shorter page. The local disk keeps an object's type and its lock in a
 sidecar under `.meta/`: one that cannot be read refuses what needs it, `stat()`, `get()`, `copy()`, an
 overwrite, `retentionOf()` and `delete()`. `exists()` asks for the object alone and is still `true`. One
 that can be read and does not parse (a file cut short) may have held a lock: an overwrite,

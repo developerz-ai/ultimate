@@ -37,6 +37,15 @@ const held = async (): Promise<number> => {
   return (await Promise.all(links)).filter((path) => path === `${root}/${KEY}`).length;
 };
 
+/** Looks until `done`, and fails as `otherwise` well before the test's own time is up. */
+const soon = async (otherwise: string, done: () => boolean | Promise<boolean>): Promise<void> => {
+  const deadline = performance.now() + 3_000;
+  while (!(await done())) {
+    if (performance.now() > deadline) expect.unreachable(otherwise);
+    await Bun.sleep(0);
+  }
+};
+
 /**
  * The sidecar as a pipe: a pinned read opens the object, then waits here for what describes it.
  * `opened` settles once it does, and `describe` lets it go on.
@@ -121,17 +130,20 @@ describe('an unpinned local read', () => {
       const opening = await sidecar.opened();
       try {
         expect(await held()).toBe(1);
-        await reader.cancel();
+        // Not awaited at once: one that waited for the open would wait for good.
+        let cancelled = false;
+        const cancelling = reader.cancel().then(() => {
+          cancelled = true;
+        });
+        await soon('the cancel waits for the open', () => cancelled);
+        await cancelling;
         expect(await first).toEqual({ done: true, value: undefined });
       } finally {
         // Also where one of those fails: the read would wait on the pipe for good.
         await opening.describe();
       }
       // Nobody waits for that open any more, so its end is looked for.
-      const deadline = performance.now() + 5_000;
-      while ((await held()) > 0) {
-        if (performance.now() > deadline) expect.unreachable('the file is still open');
-      }
+      await soon('the file is still open', async () => (await held()) === 0);
     });
 
     test('the last byte closes it, for a caller who takes no more', async () => {

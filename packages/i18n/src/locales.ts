@@ -75,6 +75,9 @@ export function impliedScriptTag(lower: string): string | undefined {
   }
 }
 
+/** A subtag that names a variant (`valencia`, `1996`), no script and no region: BCP 47 tells by length. */
+const isVariant = (subtag: string): boolean => /^(?:[a-z\d]{5,8}|\d[a-z\d]{3})$/i.test(subtag);
+
 /**
  * The tags whose strings suit `lower`, the nearest last: `zh`, `zh-hans`, `zh-sg`, `zh-hans-sg` for
  * `zh-hans-sg`. The script it implies stands beside the one it spells, a variant outlives the region
@@ -86,10 +89,17 @@ export function tagLineage(lower: string): readonly string[] {
     const { language, region, baseName } = new Intl.Locale(lower);
     const script = impliedScriptTag(lower)?.split('-')[1];
     const written = script === undefined ? [language] : [language, `${language}-${script}`];
-    const regional = region === undefined ? [] : written.map((tag) => `${tag}-${region}`);
-    const placeless = region === undefined ? baseName : baseName.replace(`-${region}`, '');
-    const variant = written.includes(placeless.toLowerCase()) ? [] : [placeless];
-    return [...written, ...regional, ...variant, baseName, lower].map((tag) => tag.toLowerCase());
+    const variant = baseName.split('-').slice(1).filter(isVariant);
+    const spelled = (...rest: readonly string[]): readonly string[] =>
+      rest.length === 0 ? [] : written.map((tag) => [tag, ...rest].join('-'));
+    const place = region === undefined ? [] : [region];
+    const lineage = [
+      ...written,
+      ...spelled(...place),
+      ...spelled(...variant),
+      ...spelled(...place, ...variant),
+    ];
+    return [...lineage, baseName, lower].map((tag) => tag.toLowerCase());
   } catch {
     return [lower];
   }

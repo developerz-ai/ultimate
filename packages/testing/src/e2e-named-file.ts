@@ -69,6 +69,11 @@ export function namesFile(
   });
 }
 
+interface Disk {
+  readonly cwd: string;
+  readonly exists: (path: string) => boolean;
+}
+
 interface CommandLine {
   readonly pid: number;
   readonly ppid: number;
@@ -76,15 +81,27 @@ interface CommandLine {
   readonly read: (pid: number) => string | null;
 }
 
-/** A word that begins as a path does. Any other may be the end of a name with a space in it. */
-const beginsPath = (word: string): boolean => /^\.{0,2}\//.test(word);
+/**
+ * The words of a `ps` line that stand for arguments, or none where one word might not: `ps` prints an
+ * argument's spaces as it prints those between two (`psCmdline`), so `./sign in.e2e.test.ts` may be one
+ * file or two. Every word has to be accounted for, as an option, an option's value or a path that is
+ * there; and none after a pattern counts, whose words may be anything.
+ */
+function wordsAsArguments(words: readonly string[], { cwd, exists }: Disk): readonly string[] {
+  const own = words.slice(words.indexOf('test') + 1);
+  const pattern = own.findIndex(takesName);
+  const asked = pattern === -1 ? own : own.slice(0, pattern);
+  const isValue = (word: string, at: number): boolean =>
+    asked[at - 1]?.startsWith('-') === true && !word.includes('/');
+  const known = (word: string, at: number): boolean =>
+    word.startsWith('-') || isValue(word, at) || exists(resolve(cwd, word));
+  return asked.every(known) ? asked : [];
+}
 
 /**
  * What the run was started with. A `--parallel` worker's own command line names no file, so its
- * parent's is read. Empty where neither can be: a run that cannot be judged stays a skip. Off `ps`,
- * which prints an argument's spaces as it prints those between two (`psCmdline`), only the words
- * that are sure to be an argument each: before a pattern, whose words may look like any other, and
- * begun as a path, since `one.e2e.test.ts` may be the end of `./e2e/sign one.e2e.test.ts`.
+ * parent's is read. Empty where neither can be, or where it can be read two ways: a run that cannot
+ * be judged stays a skip.
  */
 export function runArguments(
   { pid, ppid, read }: CommandLine = {
@@ -92,14 +109,12 @@ export function runArguments(
     ppid: process.ppid,
     read: readCmdline,
   },
+  disk: Disk = { cwd: process.cwd(), exists: existsSync },
 ): readonly string[] {
   const argsIn = (line: string): readonly string[] => line.split('\0').filter((arg) => arg !== '');
   const own = read(pid) ?? '';
   const line = argsIn(own).includes('--test-worker') ? (read(ppid) ?? '') : own;
-  const args = argsIn(line);
-  if (line.endsWith('\0')) return args;
-  const pattern = args.findIndex(takesName);
-  return (pattern === -1 ? args : args.slice(0, pattern)).filter(beginsPath);
+  return line.endsWith('\0') ? argsIn(line) : wordsAsArguments(argsIn(line), disk);
 }
 
 export class E2eFileNotRunError extends UltimateError {

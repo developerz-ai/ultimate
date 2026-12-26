@@ -283,9 +283,9 @@ bunx x test e2e --filter apps/web/e2e/checkout.e2e.test.ts
 |---|---|
 | `bun test <the file>`, one or several, `--parallel` too | exit 1, `X_TEST_FIXTURE_UNAVAILABLE` naming the file and the command |
 | `bun test`, `bun test <a directory>`, a part of a name | a skip: the run found the file, nobody asked for it |
-| `x test`, `x verify` | a skip, and the step says so ([exit codes](CLI-Reference-Gate)) |
+| `x test`, `x verify` | a skip, and the step says so ([exit codes](CLI-Reference-Gate)); red as `X_VERIFY_E2E_BROWSER_MISSING` or `X_VERIFY_SUITE_VANISHED` where `x.verify.json` requires `e2e` |
 | the file named, and another test in it ran | a skip in the counts |
-| Windows, where a process's command line cannot be read, and macOS for a file named after `-t`, with a space in its name, or without `./` or `/` in front | a skip, its name carrying the command |
+| Windows, where a process's command line cannot be read, and macOS, where its spaces are lost, for a file named after `-t` or beside a word that is no option, no value of one and no path that is there | a skip, its name carrying the command |
 
 A script of yours that names e2e files and reads the counts itself sets `ULTIMATE_TEST_COUNTED=1`, as `x test` and `x verify` do. The verdict comes with `@ultimat3/testing/preload`.
 
