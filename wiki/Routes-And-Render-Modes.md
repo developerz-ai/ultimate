@@ -51,7 +51,7 @@ export const config = defineRoute({
 
 | Aspect | Rule |
 |---|---|
-| Projects to | router entry, prerender list, `sw.js` precache/runtime rule, sitemap + RSS row, `<head>` + JSON-LD, per-route budget check |
+| Projects to | router entry, prerender list, `sw.js` precache/runtime rule, sitemap row, `<head>` + JSON-LD, per-route budget check |
 | Owns | render mode, hydration timing, metadata, offline strategy |
 | Never | touch the DB directly, hold business logic, or omit `meta.description` in `site/` — that is a build error |
 
@@ -512,11 +512,144 @@ A missing required property is a **type error**, not a Rich Results Test failure
 |---|---|---|
 | `sitemap.xml` | all indexable routes + `prerender()` results | one `<url>` per page per locale with `xhtml:link` alternates; `lastmod` and the locales a page is listed in from its `prerender()` entry (`{ params, lastmod: row.updatedAt, locales }`); an index of named sections by `seo.sitemap.sections`, else auto-split at 50k URLs — [SEO](SEO#robotstxt-and-sitemapxml) |
 | `robots.txt` | `seo.robots.disallow` and `seo.robots.groups` in `app.config.ts` | sitemap reference included; anything but `ULTIMATE_ENV=production` is `Disallow: /` |
-| `rss.xml` / `atom.xml` / `feed.json` | routes tagged as feed items | one declaration, three formats |
 | `llms.txt` | `site/` route titles + descriptions | machine-readable site summary for agents: `GET /llms.txt` and the static export, `seo.llms: false` to opt out ([SEO](SEO)) |
 | `404` / `500` | required routes | missing one is a build error |
 
 Nothing here is a plugin. Deleting a route removes it from the sitemap in the same build.
+
+## Publish feeds explicitly
+
+`As of 2026-12`. `buildFeed` from `@ultimat3/seo` returns RSS, Atom and JSON Feed
+bodies. It does not discover tagged routes, mount endpoints or write files. Your application
+owns the public item selection, channel metadata, addresses and publication.
+
+Create `apps/web/feed-publications.ts` in your application with this function.
+`loadPublicFeedItems` is an application data loader you implement, not a framework export:
+select only published, public items and map them to `FeedItem`. Replace its declaration with
+an import from your own loader module. Use this one publication module from both entries
+below, replacing each `declare function feedPublications` with
+`import { feedPublications } from './feed-publications';`. Each fence declares its application
+inputs independently so it can be typechecked without your application's modules.
+
+```ts
+import { buildFeed, type FeedItem } from '@ultimat3/seo';
+
+declare function loadPublicFeedItems(): Promise<readonly FeedItem[]>;
+
+export async function feedPublications(siteUrl: string) {
+  const addresses = { rss: '/rss.xml', atom: '/atom.xml', json: '/feed.json' };
+  const bodies = buildFeed({
+    title: 'Public posts',
+    description: 'Published articles from our team.',
+    siteUrl,
+    language: 'en',
+    feedUrl: addresses,
+  }, await loadPublicFeedItems());
+  return [
+    { path: addresses.rss, body: bodies.rss, contentType: 'application/rss+xml; charset=utf-8' },
+    { path: addresses.atom, body: bodies.atom, contentType: 'application/atom+xml; charset=utf-8' },
+    { path: addresses.json, body: bodies.json, contentType: 'application/feed+json; charset=utf-8' },
+  ];
+}
+```
+
+All three object keys are required. Each value may be a path resolved against `siteUrl` or an
+absolute URL. A string `feedUrl` remains supported and supplies the same self address to all
+three formats, unchanged. The object supplies the corresponding format's self address instead.
+The existing optional `feedUrls: { rss, atom, json }` accepts a partial object: a supplied
+`feedUrls[format]` overrides that format's address, falling back to the corresponding `feedUrl`
+object member or the legacy string when omitted. Addresses describe publication; they do not
+create endpoints. In this recipe the same three site-relative paths name the self addresses,
+runtime routes and static files. If you change or override an address, publish there too.
+
+### Runtime GET routes
+
+In `apps/web/runtime.ts`, append typed public routes to the existing overrides, not a replacement
+route list. The real [`examples/dummy/apps/web/runtime.ts`](https://github.com/developerz-ai/ultimate/blob/main/examples/dummy/apps/web/runtime.ts)
+preserves partner OAuth and sign-in routes, audit, reporting and upload scanning. Here
+`existingRuntime` denotes your existing overrides object, retained under that local name before
+the final export; replace its declaration with that object. `siteUrl` must be your configured
+public origin, the same one used for the static build.
+
+```ts
+import type { RuntimeOverrides } from '@ultimat3/cli/serve';
+import type { Route } from '@ultimat3/http';
+
+declare const existingRuntime: RuntimeOverrides;
+declare const siteUrl: string;
+declare function feedPublications(siteUrl: string): Promise<readonly {
+  path: string; body: string; contentType: string;
+}[]>;
+
+const publications = await feedPublications(siteUrl);
+const feedRoutes: readonly Route[] = publications.map((publication): Route => ({
+  method: 'GET',
+  path: publication.path,
+  meta: { name: `feed:${publication.path}`, auth: 'public' },
+  handler: () => new Response(publication.body, {
+    headers: { 'content-type': publication.contentType },
+  }),
+}));
+
+export const runtime = {
+  ...existingRuntime,
+  routes: [...(existingRuntime.routes ?? []), ...feedRoutes],
+} satisfies RuntimeOverrides;
+```
+
+This snapshot refreshes when the process starts. If posts change between deployments, refresh
+the application-owned publications on your chosen schedule or load them in the handlers.
+
+### Static files
+
+In `apps/web/prerender.ts`, await `prerenderSite` **before** writing feeds: it clears the output
+directory. Follow [`examples/dummy/apps/web/prerender.ts`](https://github.com/developerz-ai/ultimate/blob/main/examples/dummy/apps/web/prerender.ts)
+for `--out` and `import.meta.main`. Keep existing SEO writes: the scaffold's
+[`writeSeoFiles`](https://github.com/developerz-ai/ultimate/blob/main/packages/cli/src/templates/scaffold-entries.ts) writes sitemap parts,
+robots and llms files. This complete entry retains those writes and adds the same publication
+bodies at the same paths. Configure the static host to serve the `contentType` values shown
+above; filesystem files cannot carry HTTP headers. Rebuild to publish changed items.
+
+```ts
+// why: Bun's path handling uses the node:path compatibility API.
+import { join } from 'node:path';
+import { loadSiteSettings, prerenderSite, siteSeo, writeSiteSeo } from '@ultimat3/cli';
+
+declare function feedPublications(siteUrl: string): Promise<readonly {
+  path: string; body: string; contentType: string;
+}[]>;
+
+const root = join(import.meta.dir, '..', '..');
+const flag = Bun.argv.indexOf('--out');
+const out = (flag === -1 ? undefined : Bun.argv[flag + 1]) ?? join(root, '.x', 'static');
+const origin = Bun.env['SITE_ORIGIN'];
+
+if (import.meta.main) {
+  const report = await prerenderSite({ root, out, ...(origin === undefined ? {} : { origin }) });
+  const settings = await loadSiteSettings(root);
+  const seo = await siteSeo({
+    baseUrl: report.origin,
+    disallow: settings.disallow,
+    robotsGroups: settings.robotsGroups,
+    sitemap: settings.sitemap,
+    llms: settings.llms,
+    root,
+    pagesFor: (route) => report.pages.filter((page) => page.route === route).map((page) => page.path),
+    entries: report.entries,
+    llmsPages: report.llmsPages,
+  });
+  const seoFiles = await writeSiteSeo(report.out, seo, { llms: settings.llms });
+  const publications = await feedPublications(report.origin);
+  for (const publication of publications) {
+    await Bun.write(join(report.out, publication.path.slice(1)), publication.body);
+  }
+  await Bun.stdout.write(`${JSON.stringify({
+    ok: true, out: report.out, emitted: report.pages, skipped: report.skipped,
+    unmeasured: report.unmeasured, report: report.report, seo: seoFiles,
+    feeds: publications.map(({ path, contentType }) => ({ path, contentType })),
+  })}\n`);
+}
+```
 
 ## i18n routing
 
