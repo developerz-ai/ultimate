@@ -3,8 +3,7 @@
 // confirmation rules as the buttons — this file adds a transport, not a second back door.
 // What one call DOES is `mcp-dispatch.ts`; this file is the catalog, the schemas and the caller.
 
-import type { Actor } from '@ultimat3/core';
-import { agentActor, ctxOf, hasContext, runWithContext, withChildContext } from '@ultimat3/core';
+import { agentActor } from '@ultimat3/core';
 import {
   type AnyMcpTool,
   type AppMcp,
@@ -18,7 +17,7 @@ import {
   type ResolvedToken,
   type ToolArgs,
 } from '@ultimat3/mcp';
-import { adminActorOf } from './actor';
+import { adminActorOf, asActor } from './actor';
 import type { AdminApp } from './admin';
 import type { AdminActor } from './authz';
 import type { AdminFieldType } from './fields';
@@ -183,28 +182,6 @@ function allowedToolNames(
   return names;
 }
 
-/**
- * Run the call AS the MCP caller — the ambient actor, not only the `CrudCtx` one.
- *
- * `AdminApp.ctx()` builds a plain `CrudCtx` and never touches core's async context, so everything
- * deriving from `tryUseContext()` — entity's tenant guard, the query cache authority, the
- * jit-preload store — saw whatever actor the TRANSPORT's surrounding request installed rather than
- * the token's. Over `mcpHttpRoute` mounted in a pipeline that resolves a session cookie, an agent
- * token authorized as agent X while the repo reads ran as cookie-user Y's tenant; over stdio there
- * was no context at all, so `actorTenant` was `undefined` and `assertRowTenant` became a no-op and
- * an admin `create` could name any `orgId`. Same rule as `@ultimat3/mcp`'s `app-tool.ts`: the
- * caller is the actor for the WHOLE call, by construction rather than by two call sites agreeing.
- *
- * Two spellings, one rule, because there are two transports: a child context when a request is
- * already in flight (it keeps the parent's `requestId` and rebuilds the managed services against
- * the child's actor), a fresh ROOT context over stdio — where `withChildContext` would throw
- * `X_NO_CONTEXT` from its own `useContext()`.
- */
-const asCaller = <T>(actor: Actor, requestId: string, run: () => Promise<T>): Promise<T> =>
-  hasContext()
-    ? withChildContext({ actor }, run)
-    : runWithContext(ctxOf({ actor, requestId }), run);
-
 function toMcpTool(opts: AdminMcpOptions, requestId: () => string, tool: AdminMcpTool): AnyMcpTool {
   return {
     name: tool.name,
@@ -220,7 +197,12 @@ function toMcpTool(opts: AdminMcpOptions, requestId: () => string, tool: AdminMc
     async handle(args: ToolArgs, caller: McpCaller): Promise<McpToolResult> {
       const id = requestId();
       const ctx = opts.app.ctx({ actor: callerActor(caller), requestId: id });
-      const result = await asCaller(caller.actor, id, () =>
+      // AS the caller, the ambient actor and not only the `CrudCtx` one. `AdminApp.ctx()` never
+      // touches core's async context, so entity's tenant guard, the query cache authority and the
+      // jit-preload store saw whoever the TRANSPORT's request had installed: an agent token
+      // authorized as X while the repo reads ran as cookie-user Y's tenant, and over stdio, with no
+      // context at all, an admin `create` could name any `orgId`.
+      const result = await asActor(caller.actor, id, () =>
         callAdminTool(opts.app, ctx, tool.name, args),
       );
       if (result.ok) return jsonResult(result.data);
@@ -275,10 +257,10 @@ export function adminMcp(opts: AdminMcpOptions): AppMcp {
       //
       // Whatever `kind` the resolver set, the caller here IS an agent: this is the agent surface.
       //
-      // `orgId`, `scopes` and `onBehalfOf` are carried because this is the FIRST of the two hops
-      // between the app's resolver and an authz decision (`callerActor` is the second): dropped
-      // here, they are gone before any tool, catalog filter or child context can see them, and
-      // nothing downstream can put them back. `tokenScopes` is the token's, never `scopes`.
+      // `orgId`, `scopes`, `onBehalfOf` and `facts` are carried because this is the FIRST of the
+      // two hops between the app's resolver and an authz decision (`callerActor` is the second):
+      // dropped here, they are gone before any tool, catalog filter or child context can see them,
+      // and nothing downstream can put them back. `tokenScopes` is the token's, never `scopes`.
       return actor === null
         ? null
         : {
@@ -289,6 +271,7 @@ export function adminMcp(opts: AdminMcpOptions): AppMcp {
               scopes: actor.scopes ?? [],
               orgId: actor.orgId,
               onBehalfOf: actor.onBehalfOf,
+              facts: actor.facts,
             }),
             scopes: adminTokenScopes(actor.tokenScopes),
           };
