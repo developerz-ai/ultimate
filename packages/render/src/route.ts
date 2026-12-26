@@ -358,13 +358,13 @@ export function defineRoute<TData = RouteData>(
   if (def.offline === undefined) {
     throw new RouteOfflineMissingError(
       'defineRoute() called without an `offline` strategy',
-      "offline: 'precache'   // or 'runtime' | 'network-only', in defineRoute",
+      "offline: 'runtime'   // or 'network-only', or 'precache' (every visitor fetches it ahead), in defineRoute",
     );
   }
   if (!OFFLINE_STRATEGIES.includes(def.offline)) {
     throw new RouteOfflineMissingError(
       `offline: ${renderCauseValue(def.offline)} is not a known strategy`,
-      `offline: 'precache'   // one of ${OFFLINE_STRATEGIES.join(' | ')}`,
+      `offline: 'runtime'   // one of ${OFFLINE_STRATEGIES.join(' | ')}`,
     );
   }
   if (typeof def.meta !== 'function') {

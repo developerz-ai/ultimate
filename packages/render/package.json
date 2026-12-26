@@ -1,7 +1,7 @@
 {
   "name": "@ultimat3/render",
   "version": "33.3.0",
-  "description": "The route primitive and the five render modes: static, isr, ssr, stream, spa.",
+  "description": "The route primitive and the four render modes: static, isr, ssr, stream.",
   "keywords": [
     "ultimate",
     "bun",

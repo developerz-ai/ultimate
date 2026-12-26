@@ -114,6 +114,36 @@ describe.skipIf(!hasPostgres)('live · postgres · a step write locks its job ro
     expect(after.map((row) => row.id)).toEqual([id]);
   });
 
+  // Both under the one claim, and the later one is first at the row: what decides is the row as it stands
+  // when the lock is given, not as it was when the statement began.
+  test('a `started` that waits behind the record that takes it back does not land over it', async () => {
+    const { id, runId } = await job('running');
+    const put = (status: string, attempts: number): readonly unknown[] => [
+      ...[runId, 'charge', status, 'null', Date.now(), null, null, null, null],
+      ...[attempts, null, id, 'w1', 1],
+    ];
+    using session = await client.reserve();
+    const write = (text: string, values: readonly unknown[] = []) =>
+      session.query({ text, values });
+    await write('begin');
+    let late: Promise<readonly unknown[]>;
+    try {
+      expect(await write(SQL_STEP_PUT, put('cleared', 1))).toHaveLength(1);
+      late = executor.query(SQL_STEP_PUT, put('started', 0));
+      const blocked = 'select 1 from pg_stat_activity where datname = $1 and wait_event_type = $2';
+      for (let asked = 0; ; asked += 1) {
+        if ((await executor.query(blocked, [PROBE_DB, 'Lock'])).length > 0) break;
+        if (asked > 5_000) expect.unreachable('the second write never waited for the first');
+      }
+    } finally {
+      await write('commit');
+    }
+    expect(await late).toEqual([]);
+    expect(await driver.steps.get(runId, 'charge')).toMatchObject({ status: 'cleared' });
+    // The next attempt has read that record, and begins the step over it.
+    expect(await executor.query(SQL_STEP_PUT, put('started', 1))).toHaveLength(1);
+  });
+
   test('a resolve holds the ready row: no claim runs it under a step half-resolved', async () => {
     const { id, runId } = await job('ready');
     await executor.query(

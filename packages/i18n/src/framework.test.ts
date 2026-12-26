@@ -10,6 +10,7 @@ import { DEFAULT_LOCALE } from '@ultimat3/core';
 import { flattenCatalog } from './catalog';
 import {
   catalogFor,
+  holdBaseCatalogs,
   registerBaseCatalog,
   registerCatalog,
   resetCatalogs,
@@ -46,7 +47,7 @@ describe('the framework catalog is not an app responsibility', () => {
 
     // `registerCatalog` merges `existing` first and the argument second, so seeding the base layer
     // into a locale an app has already registered would put the English string back on top of
-    // every key that app overrode. `installBase` skips a locale that has anything in it.
+    // every key that app overrode.
     registerCatalog('en', flattenCatalog({ app: { second: 'Second' } }));
 
     expect(translatorFor('en')('errors.notFound.title')).toBe('Nothing here');
@@ -57,21 +58,24 @@ describe('the framework catalog is not an app responsibility', () => {
     expect(catalogFor('es')).toEqual({});
   });
 
-  // Last in the file deliberately: `base` has no reset seam — that is the point of it — so the key
-  // this test adds outlives the test, and `probe.only` is one nothing else here asserts about.
   test('a base layer installed AFTER an app catalog lands under it, never over it', () => {
-    registerCatalog('en', appOverride);
+    const restoreBase = holdBaseCatalogs();
+    try {
+      registerCatalog('en', appOverride);
+      registerBaseCatalog(
+        'en',
+        flattenCatalog({
+          probe: { only: 'Probe' },
+          errors: { notFound: { title: 'Page not found' } },
+        }),
+      );
 
-    registerBaseCatalog(
-      'en',
-      flattenCatalog({
-        probe: { only: 'Probe' },
-        errors: { notFound: { title: 'Page not found' } },
-      }),
-    );
-
-    // The late arrival is readable, and the app still owns the key it overrode.
-    expect(translatorFor('en')('probe.only')).toBe('Probe');
-    expect(translatorFor('en')('errors.notFound.title')).toBe('Nothing here');
+      // The late arrival is readable, and the app still owns the key it overrode.
+      expect(translatorFor('en')('probe.only')).toBe('Probe');
+      expect(translatorFor('en')('errors.notFound.title')).toBe('Nothing here');
+    } finally {
+      restoreBase();
+    }
+    expect(isMiss(translatorFor('en')('probe.only'))).toBe(true);
   });
 });

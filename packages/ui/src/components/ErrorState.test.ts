@@ -6,7 +6,7 @@
 // components by their module paths (issue #490).
 import '../theme/ambient';
 import { describe, expect, test } from 'bun:test';
-import { UltimateError } from '@ultimat3/core';
+import { installFixSpelling, UltimateError } from '@ultimat3/core';
 import { byTag, renderNodes } from '@ultimat3/core/render-nodes';
 import { FRAMEWORK_CATALOG } from '@ultimat3/i18n';
 import { UI_KEYS } from '../i18n-keys';
@@ -36,6 +36,22 @@ describe('errorParts', () => {
       fix: 'parseId()',
       docs: error.docs,
     });
+  });
+
+  // A page printed `x db gen …`, which an app has no `x` for; the terminal and the JSON answer to the
+  // same failure printed `bunx x db gen …`. The CLI installs the speller where a server renders.
+  test('a fix reads as this process spells it, and as written where nothing spells one', () => {
+    const error = new UltimateError({ code: 'X_DB_SCHEMA_STALE', cause: 'c', fix: 'x db migrate' });
+    const rendered = (): unknown =>
+      byTag(renderNodes(ErrorState, { error }), 'code').map((node) => node.props['children']);
+    const undo = installFixSpelling((fix) => fix.replace(/^x /, 'bunx x '));
+    try {
+      expect(errorParts(error).fix).toBe('bunx x db migrate');
+      expect(rendered()).toContain('bunx x db migrate');
+    } finally {
+      undo();
+    }
+    expect(errorParts(error).fix).toBe('x db migrate');
   });
 
   test('an ordinary Error keeps its message as the cause', () => {

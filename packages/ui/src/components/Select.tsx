@@ -4,6 +4,7 @@
 import type { JSX } from '@solidjs/web';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
+import { heldPick } from './field-state';
 import styles from './Select.module.scss';
 import type { Size } from './variants';
 
@@ -18,6 +19,7 @@ export interface SelectProps {
   options: readonly SelectOption[];
   id?: string | undefined;
   name?: string | undefined;
+  /** Picked when it changes; the reader's own pick stays until then. */
   value?: string | undefined;
   /** Rendered as a disabled first option, so it is never a submittable value. */
   placeholder?: string | undefined;
@@ -38,14 +40,22 @@ export interface SelectProps {
  * is also what keeps an unset field unsubmittable: that option is `disabled`.
  */
 export function Select(props: SelectProps): JSX.Element {
-  // Thunks, not setup-time reads: a prop read once at setup never tracks, so under a client Solid
-  // runtime the selection would freeze at whatever the first render saw (ThemeToggle already feeds
-  // this a signal). Every other value-formatting component in the package wraps its read the same way.
-  const current = (): string => props.value ?? '';
-  const matched = (): boolean => props.options.some((option) => option.value === current());
+  let select: HTMLSelectElement | undefined;
+  // Held, not read off the prop: an option whose label or `disabled` changed is drawn again, and
+  // drawn from the prop it took the reader's pick with it.
+  const held = heldPick(
+    () => props.value,
+    () => select,
+  );
+  const matched = (value: string | undefined): boolean =>
+    props.options.some((option) => option.value === (value ?? ''));
   return (
     <span class={cx(styles['wrap'], styles[`size-${props.size ?? 'md'}`], props.class)}>
       <select
+        ref={(el: HTMLSelectElement) => {
+          select = el;
+          el.addEventListener('change', () => held.pick(el.value));
+        }}
         class={styles['select']}
         id={props.id}
         name={props.name}
@@ -57,7 +67,12 @@ export function Select(props: SelectProps): JSX.Element {
         onChange={props.onChange}
       >
         {props.placeholder === undefined ? null : (
-          <option value="" disabled selected={!matched()}>
+          <option
+            value=""
+            disabled
+            defaultSelected={!matched(held.first())}
+            selected={!matched(held.now())}
+          >
             {props.placeholder}
           </option>
         )}
@@ -65,7 +80,8 @@ export function Select(props: SelectProps): JSX.Element {
           <option
             value={option.value}
             disabled={option.disabled === true}
-            selected={option.value === current()}
+            defaultSelected={option.value === (held.first() ?? '')}
+            selected={option.value === (held.now() ?? '')}
           >
             {option.label}
           </option>
