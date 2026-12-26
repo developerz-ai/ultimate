@@ -4,7 +4,7 @@ import { echoProvider } from './echo-provider';
 import { providerGateway } from './gateway';
 import { FIXTURE_MODEL, useFixtureModels } from './model-fixture';
 import { definePrompt, resetPrompts } from './prompt';
-import type { GenerateRequest, Provider } from './provider';
+import type { GenerateRequest, Provider, StopReason } from './provider';
 import {
   clampScore,
   contains,
@@ -14,6 +14,7 @@ import {
   llmJudge,
   numericTolerance,
 } from './scorers';
+import { scriptedProvider } from './scripted-provider';
 
 // The framework registers no model: this suite registers the rows it names (`model-fixture.ts`).
 useFixtureModels();
@@ -134,6 +135,66 @@ describe('unit · llm judge', () => {
 
     expect(await scorer.score({ output: 'good', expected: 'ref' })).toBe(0.8);
     expect(await scorer.score({ output: 'vague', expected: 'ref' })).toBe(0);
+  });
+
+  // Each of these is the START of a number, and `parseFloat` read that start: 8, 90, 7 and 1, all
+  // clamped to a perfect score. A judge that answers on another scale has not answered.
+  test.each([
+    ['8/10', 0],
+    ['90%', 0],
+    ['7', 0],
+    ['1 of the 5 facts is right', 0],
+    ['0.8 because it cites the source', 0],
+    ['-0.4', 0],
+    ['1.01', 0],
+    // Rounded to a `number` first, this one was in range.
+    ['1.00000000000000001', 0],
+    ['1.', 0],
+    ['.', 0],
+    ['01.10', 0],
+    ['00.5', 0.5],
+    ['1.000', 1],
+    ['Infinity', 0],
+    ['0x1', 0],
+    ['0,8', 0],
+    ['', 0],
+    ['0', 0],
+    ['1', 1],
+    ['1.0', 1],
+    ['0.2', 0.2],
+    ['.75', 0.75],
+    ['  0.8\n', 0.8],
+    ['+0.8', 0.8],
+    ['+1', 1],
+    ['+1.01', 0],
+    ['++1', 0],
+    ['+ 1', 0],
+    ['+', 0],
+  ])('the reply %j scores %d', async (reply, score) => {
+    const judge = judgePrompt();
+    const gateway = providerGateway({
+      defaultModel: FIXTURE_MODEL,
+      providers: [
+        echoProvider({ replies: { [judge.render({ output: 'a', expected: 'ref' })]: reply } }),
+      ],
+    });
+    expect(await llmJudge({ gateway, judge }).score({ output: 'a', expected: 'ref' })).toBe(score);
+  });
+
+  // The start of a reply that would have gone on: `1 of the 5 facts is right`, cut after the `1`.
+  test.each<[StopReason, number]>([
+    ['end_turn', 1],
+    ['stop_sequence', 1],
+    ['refusal', 0],
+    ['max_tokens', 0],
+    ['model_context_window_exceeded', 0],
+  ])('a "1" that ended with %s scores %d', async (stop, score) => {
+    const gateway = providerGateway({
+      defaultModel: FIXTURE_MODEL,
+      providers: [scriptedProvider({ turns: [{ text: '1', stop }] })],
+    });
+    const scorer = llmJudge({ gateway, judge: judgePrompt() });
+    expect(await scorer.score({ output: 'a', expected: 'ref' })).toBe(score);
   });
 
   test('the judge is called with the whole prompt configuration it was declared with', async () => {

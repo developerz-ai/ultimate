@@ -60,6 +60,29 @@ describe(testName('unit', 'every listener of a type runs, and removal is by iden
     expect(mounted.el.textContent).toBe('1');
   });
 
+  // `addEventListener(name, props.onScroll)` where nobody passed one: a browser adds nothing.
+  test('a listener that is undefined or null is none, and the ones beside it still run', async () => {
+    const code = `export function mount(el) {
+  for (const none of [undefined, null]) {
+    el.addEventListener('keyup', none);
+    el.addEventListener('keydown', none);
+    document.addEventListener('keydown', none);
+    document.removeEventListener('keyup', none);
+  }
+  el.addEventListener('keydown', () => { el.textContent = 'heard'; });
+}
+`;
+    using mounted = await mountIsland({
+      build: builderOf([{ file: FILE, code }]),
+      root: ROOT,
+      file: FILE,
+    });
+    expect(mounted.fire(mounted.el, 'keydown', { key: 'x' })).toBe(true);
+    expect(mounted.el.textContent).toBe('heard');
+    expect(mounted.fire(mounted.el, 'keyup', { key: 'x' })).toBe(false);
+    expect(mounted.fire(mounted.documentElement, 'keydown', { key: 'x' })).toBe(false);
+  });
+
   // The DOM's dispatch rule: a listener removed before its turn does not run, and one removed and
   // added again is a NEW registration the running dispatch never saw — it runs from the next one.
   test('a listener removed by an earlier one in the same dispatch does not run; re-added, it waits', async () => {

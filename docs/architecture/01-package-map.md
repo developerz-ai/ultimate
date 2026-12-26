@@ -88,7 +88,7 @@ Decided **2026-08**, when the Postgres entity driver needed a home. `db` imports
 | `query` | 3 | reads, optionally live; tag acquisition from touched tables | `query()`, snapshot execution, tag inference, live registration | write, enqueue, or send mail |
 | `jobs` | 3 | durable background work, steps, drivers, outbox, scheduler | step executor, `JobDriver` implementations, claim loop, cron dispatch | serve HTTP; assume exactly-once |
 | `realtime` | 3 | three-tier realtime over one protocol and one mutator shape | change feed, incremental matcher, wire protocol, client store | authorize on its own — it calls `policy` |
-| `render` | 4 | five render modes, islands, streaming envelope, ISR | mode implementations, hydration emit, streaming protocol, ISR single-flight | contain business logic; import `ui` (same tier, and not a declared edge) |
+| `render` | 4 | four render modes, islands, streaming envelope, ISR | mode implementations, hydration emit, streaming protocol, ISR single-flight | contain business logic; import `ui` (same tier, and not a declared edge) |
 | `pwa` | 4 | `sw.js`, manifest, icons, offline strategies, skew handling | SW codegen + checksum, precache set derivation, build-ID scoping | emit a hand-editable service worker |
 | `mcp` | 4 | actions/queries as MCP tools; the dev-server tool set; `defineAppMcp` | tool registry, transport, scope gate, visibility rules | introduce a second authz path |
 | `ai` | 4 | `llm()` primitive, versioned prompts, evals, embeddings | provider adapters, structured-output retry, cost accounting, semantic cache | spend past `budget`; inline a prompt string |

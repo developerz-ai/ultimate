@@ -113,6 +113,9 @@ describe('forReader', () => {
     const people = [{}, { CLAUDECODE: '0' }, { AGENT: 'true' }, { CLAUDECODE: undefined }];
     expect(agents.map(failuresOnly)).toEqual(agents.map(() => true));
     expect(people.map(failuresOnly)).toEqual(people.map(() => false));
-    expect(everyFileEnv({ CLAUDECODE: '1', PATH: '/bin' })).toEqual({ CLAUDECODE: undefined });
+    expect(everyFileEnv({ CLAUDECODE: '1', PATH: '/bin' })).toStrictEqual({
+      CLAUDECODE: undefined,
+      ULTIMATE_TEST_COUNTED: '1',
+    });
   });
 });
