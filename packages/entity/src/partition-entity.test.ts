@@ -46,7 +46,7 @@ describe('entity({ partitionBy })', () => {
     const up = generateMigration({ entities: [described], name: 'events' }).up;
     expect(up).toContain(') partition by range ("at");');
     expect(up).toContain(
-      `select "ultimate_partitions"('pe_events', 'timestamptz', 'month', 2, null);`,
+      `select "ultimate_partitions"('pe_events', 'timestamptz', 'month', 2, null::bigint, now(), null::timestamptz);`,
     );
   });
 });
