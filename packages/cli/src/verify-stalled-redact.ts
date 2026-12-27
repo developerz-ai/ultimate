@@ -39,10 +39,11 @@ const USER =
   /(?<![\w.-])(?:(?:-[A-Za-z]*[uU]|--(?:proxy-)?user)(?:[ \t]+|[ \t]*=[ \t]*|\\*["'`]\s*,\s*)|-[fgikLsSv]*[uU])(?=(?!\\*["'`]?\+%)((?:\\*["'`][^:"'`\n]{0,256}|[^\s:"'`]{0,256}):(?!\/\/))[^\s"'`])/g;
 /**
  * The command in front of a `-u` that is docker's own: who to run as, `1000:1000`. Any word but a
- * flag may be the image, and behind that one the `-u` is another program's.
+ * flag may be the image, and behind that one the `-u` is another program's. One way to read a flag's
+ * dashes, or each flag doubles the ways a text that is no such command is tried.
  */
 const RUNS_AS =
-  /^(?:\S*\/)?(?:docker|podman)(?: compose)? (?:run|exec|create)(?: --?[\w-]+(?:=[\w./@:-]*)?)*$/;
+  /^(?:\S*\/)?(?:docker|podman)(?: compose)? (?:run|exec|create)(?: -[\w-]+(?:=[\w./@:-]*)?)*$/;
 /** How far back in a text that command is looked for. */
 const RUNS_AS_CHARS = 256;
 

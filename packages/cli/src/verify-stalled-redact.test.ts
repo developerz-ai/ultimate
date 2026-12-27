@@ -409,6 +409,9 @@ describe('unit · redactedText', () => {
     // As far back as is looked, this reads as docker's.
     const far = `curl ${'docker run --name='.padEnd(255, 'a')} -u me:`;
     expect(redactedText(`${far}hunter2`, {})).toBe(`${far}[redacted]`);
+    // One way to read a flag's dashes: with two, sixty of them took longer than anybody waits.
+    const flags = `docker run${' --a'.repeat(60)} !`;
+    expect(redactedText(`${flags} -u me:hunter2`, {})).toBe(`${flags} -u me:[redacted]`);
   });
 
   test('a command line with no argument boundaries is shown as its program alone', () => {
