@@ -59,7 +59,14 @@ import {
   workersFor,
 } from './lib/coverage-schedule';
 import type { CoverageUnit } from './lib/coverage-units';
-import { atOf, testFilesOf, unitOf, unitPlan, unitsFor } from './lib/coverage-units';
+import {
+  atOf,
+  COVERAGE_KNOWN,
+  testFilesOf,
+  unitOf,
+  unitPlan,
+  unitsFor,
+} from './lib/coverage-units';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import type { RunResult } from './lib/run';
@@ -344,7 +351,7 @@ function foldAll(
 if (import.meta.main) {
   // Stopped, it stops the suites it started: an orphan kept the ledger reservation it inherited.
   stopTreeOnSignal('coverage-gate');
-  const args = parseScriptArgs(Bun.argv.slice(2));
+  const args = parseScriptArgs(Bun.argv.slice(2), COVERAGE_KNOWN);
   const json = flagBool(args, 'json');
   const root = repoRoot();
   let names: readonly string[];
@@ -365,15 +372,25 @@ if (import.meta.main) {
   const unitTimeout = unitTimeoutOf(flagString(args, 'unit-timeout'));
   const jobs = concurrency(flagString(args, 'jobs'));
   if (jobs === undefined || unitTimeout === undefined) {
+    const finding: Finding =
+      jobs === undefined
+        ? {
+            code: 'X_CLI_BAD_FLAG',
+            cause: '--jobs takes a positive integer — the number of unit suites run at once',
+            fix: 'bun run scripts/coverage-gate.ts --all --jobs 4',
+          }
+        : {
+            code: 'X_CLI_BAD_FLAG',
+            cause:
+              "--unit-timeout takes whole seconds — one unit's deadline, below the CI job's own",
+            fix: 'bun run scripts/coverage-gate.ts --all --unit-timeout 450',
+          };
     report(
       {
         ok: false,
         script: 'coverage-gate',
-        summary:
-          jobs === undefined
-            ? '--jobs takes a positive integer — the number of unit suites run at once'
-            : "--unit-timeout takes whole seconds — one unit's deadline, below the CI job's own",
-        findings: [],
+        summary: 'refused',
+        findings: [finding],
       },
       json,
     );

@@ -144,6 +144,22 @@ describe('live process · a value that narrows a check to nothing is refused', (
   });
 });
 
+describe('live process · a red answer says what to run instead', () => {
+  test('coverage --jobs abc was refused with no code and no fix', async () => {
+    for (const [flag, value] of [
+      ['--jobs', 'abc'],
+      ['--unit-timeout', '4x'],
+    ] as const) {
+      const argv = ['--package', 'time', flag, value, '--json'];
+      const { code, out } = await ran('scripts/coverage-gate.ts', argv);
+      expect(code).toBe(1);
+      const answer = answerOf(out) as { findings: readonly { code: string; fix: string }[] };
+      expect(answer.findings.map((finding) => finding.code)).toEqual(['X_CLI_BAD_FLAG']);
+      expect(answer.findings[0]?.fix).toContain(`bun run scripts/coverage-gate.ts --all ${flag} `);
+    }
+  });
+});
+
 describe('live process · --help is the header, and runs nothing', () => {
   test('--help and -h print the header and the flags, exit 0', async () => {
     for (const ask of ['--help', '-h']) {
