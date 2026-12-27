@@ -424,7 +424,7 @@ export class QueryScopeUncomposableError extends UltimateError {
           : reason === 'compound'
             ? `policy: scoped(rule, (actor) => [{ column: 'ownerId', op: 'eq', value: actor?.id }])   // in query "${name}": a column that holds one value in place of ${column} — or, for an array, read it paged: ${name}.page(input, { first })`
             : reason === 'unsettled'
-              ? `policy: scoped(rule, (actor) => [{ column: 'authorId', op: 'in', value: [...friendsOf(actor)] }])   // in query "${name}": the scope and the rule read the facts and write none — what changes them runs before the read`
+              ? `grep -rnE 'facts.*[.](add|delete|set|clear|push|splice)[(]' apps packages --include='*.ts'   # finds the line that writes to the actor's facts in the scope or the rule of query "${name}": move it to before the read, and leave the rest of both as it is`
               : `sql: (input) => from<Row>('<table>', (window) => repo.window(window))  # in query "${name}": the provider applies window.nodes with .andWhereNode(node) — or, where sql itself keeps out every row this scope does, answer [] from the scope: the rule is still asked per row`,
     });
   }

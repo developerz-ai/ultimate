@@ -267,7 +267,9 @@ async function readRowsIn(
     // entry and a database read per value, each evicting a hot one (`read-cache-key.test.ts`). And as
     // the rule and `sql` are handed it: either may write to it.
     const prefix = asked ? 'asked:' : '';
-    const key = asker && cacheKeyFor(name, input, tags, `${prefix}${asker.authority}`);
+    const authority = asker?.authority;
+    const key =
+      authority === undefined ? undefined : cacheKeyFor(name, input, tags, `${prefix}${authority}`);
     // Whether THIS call executed, for the audit record: a refused one is no replay, a memo or tier hit is.
     const replayed = (is: boolean): void => {
       if (trace !== null) trace.replayed = is;
@@ -289,12 +291,14 @@ async function readRowsIn(
       const bounded = () => withStatementTimeout(bound ?? 0, execute);
       return judgedRead(target, name, bound === undefined ? execute : bounded);
     };
-    // Canned rows, or no key can name this actor's facts.
-    if (asker === undefined || key === undefined) return { run };
+    // Canned rows, or rows no rule was asked about.
+    if (asker === undefined) return { run };
     // The rule or the scope changed them itself: what was built is of neither set.
     if (asker.moved()) {
       return { run, moved: () => new QueryScopeUncomposableError(name, 'unsettled') };
     }
+    // No key can name this actor's facts: kept nowhere, and looked at like any other.
+    if (key === undefined) return { run, kept: { asker } };
     const through: Through = (read) => {
       // `fresh`: no cache may answer this one, the memo included. It still *publishes* into the memo:
       // it is the newest answer the request has, so the next plain read of the key joins it rather
