@@ -316,11 +316,9 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     now,
   });
   const run: StepApi['run'] = (name, fn, runOptions) =>
-    inFlight.track(
-      name,
-      () => compensations.track(() => runStep(name, fn, runOptions)),
-      runOptions?.once !== true,
-    );
+    inFlight.track(name, () => compensations.track(() => runStep(name, fn, runOptions)), {
+      again: runOptions?.once !== true,
+    });
 
   async function runStep<T>(
     name: string,
@@ -441,10 +439,10 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     sleep: (a: string | DurationInput, b?: DurationInput) => {
       // `sleep('3d')` — the duration doubles as the step name, which stays deterministic.
       const name = b === undefined ? names.derivedSleep(String(a)) : String(a);
-      return inFlight.track(name, () => sleep(name, b ?? (a as DurationInput)));
+      return inFlight.track(name, () => sleep(name, b ?? (a as DurationInput)), { wakes: true });
     },
     waitForEvent: (name, event, waitOptions) =>
-      inFlight.track(name, () => waitForEvent(name, event, waitOptions)),
+      inFlight.track(name, () => waitForEvent(name, event, waitOptions), { wakes: true }),
   };
 
   return {

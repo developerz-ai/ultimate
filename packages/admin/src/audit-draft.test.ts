@@ -8,6 +8,7 @@ import { ctxOf, resetInstrumentation, subscribe, UltimateError, userActor } from
 import { clearRegistry, database, entity, memoryDriver, text, uuid } from '@ultimat3/entity';
 import { type JobDriver, type JobExecution, jobWorker, memoryJobDriver } from '@ultimat3/jobs';
 import { installJobDriver, resetJobDriver } from '@ultimat3/jobs/adapter';
+import { invokeRowAction } from './action-row';
 import { adminActorFrom } from './actor';
 import { type AdminApp, defineAdmin } from './admin';
 import { type AuditDraft, type AuditLog, auditEntry, memoryAuditLog } from './audit';
@@ -114,12 +115,14 @@ const archive = async (app: AdminApp, count: number) => {
   const answer = await callAdminTool(app, ctx, 'admin.action.draft.archive', { ids });
   return { ids, answer };
 };
-const drain = async (): Promise<readonly JobExecution[]> => {
-  const worker = jobWorker({
+const workerOf = () =>
+  jobWorker({
     driver: jobs,
     context: () => ctxOf({ role: 'worker' }),
     drainOnShutdown: false,
   });
+const drain = async (): Promise<readonly JobExecution[]> => {
+  const worker = workerOf();
   const runs = await worker.tick();
   await worker.stop('test');
   return runs;
@@ -183,6 +186,26 @@ describe('unit · a chunk whose audit entry cannot be written', () => {
     expect(warned).toMatchObject([
       { action: 'draft.archive', row: ids[1], code: 'X_DB_UNAVAILABLE' },
     ]);
+  });
+
+  test('and once it is retried, a row that has its entry is not run again', async () => {
+    let lost: string | undefined;
+    const app = appOver(whole((draft) => lost !== undefined && draft.entityId === lost));
+    const { ids } = await archive(app, 4);
+    [, lost] = ids;
+    // One worker for both attempts: to stop it is to close this queue.
+    const worker = workerOf();
+    const [failed] = await worker.tick();
+    expect(failed?.outcome).not.toBe('completed');
+    expect(ran).toEqual(ids.slice(0, 2));
+
+    lost = undefined;
+    await jobs.introspect?.requeue(String(failed?.jobId));
+    expect((await worker.tick()).map((run) => run.outcome)).toEqual(['completed']);
+    await worker.stop('test');
+    // The second ran with no entry, so it is owed one; the first is on the log and stays as it was.
+    expect(ran).toEqual([0, 1, 1, 2, 3].map((at) => ids[at] ?? 'none'));
+    expect(rowEntries().map((entry) => entry.entityId)).toEqual(ids);
   });
 
   test('so is one whose log took the `failed` entry and not the `allowed` one', async () => {
@@ -288,3 +311,64 @@ function draftBy(actor: AdminActor): AuditDraft {
     diff: [],
   } as unknown as AuditDraft;
 }
+
+// What a queue carries is JSON: a class arrives as its declared fields, on the worker and in the look before.
+test('unit · admin · a row scope that calls a method of the operator runs no row of a queued batch', async () => {
+  class Lead implements AdminActor {
+    readonly id = 'op-4';
+    readonly permissions = PERMS;
+    constructor(readonly facts?: ActorFactMap) {}
+    title() {
+      return 't0';
+    }
+  }
+  const app = defineAdmin({
+    basePath: '/draft-method',
+    entities: [draft_docs],
+    db,
+    audit: whole(),
+    resources: {
+      admin_draft_docs: {
+        rows: (actor) => [{ field: 'title', op: 'eq', value: (actor as Lead).title() }],
+      },
+    },
+    auth: { authz: staticAuthz(PERMS) },
+    actions: [
+      {
+        name: 'draft.sign',
+        permission: 'admin_draft_docs:write',
+        entity: 'admin_draft_docs',
+        batch: { threshold: 1, chunk: 10 },
+        handle: async ({ input }) => {
+          ran.push(String(input['id']));
+        },
+      },
+    ],
+  });
+  const ids: string[] = [];
+  for (const title of ['t0', 't0']) ids.push(String((await db.draft_docs.insert({ title })).id));
+  const sign = (operator: AdminActor) =>
+    callAdminTool(app, app.ctx({ actor: operator, requestId: 'r' }), 'admin.action.draft.sign', {
+      ids,
+    });
+
+  const facts = { plan: 'pro' } as unknown as ActorFactMap;
+  await expect(sign(new Lead(facts))).rejects.toThrow(TypeError);
+  expect(await drain()).toEqual([]);
+
+  expect(await sign(new Lead())).toMatchObject({ ok: true, data: { queued: 2 } });
+  expect((await drain()).map((run) => run.outcome)).toEqual(['completed']);
+  expect(ran).toEqual([]);
+  // The scope threw before the gate was asked, and the log names each row all the same.
+  const failed = ids.map((entityId) => ({ entityId, outcome: 'failed' }));
+  expect(rowEntries()).toMatchObject(failed);
+
+  // One row, in the request: the entry, and the scope's own error.
+  const resource = app.resource('admin_draft_docs');
+  const [action] = resource.actions;
+  const [id] = ids;
+  if (action === undefined || id === undefined) return expect.unreachable('an action and a row');
+  const ctx = app.ctx({ actor: { id: 'op-5', permissions: PERMS }, requestId: 'r' });
+  await expect(invokeRowAction({ resource, action, id, ctx })).rejects.toThrow('title');
+  expect(rowEntries()).toMatchObject([...failed, { entityId: id, outcome: 'failed' }]);
+});

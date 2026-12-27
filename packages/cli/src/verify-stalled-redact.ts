@@ -9,7 +9,7 @@
 import { asyncContext, isRedactedKey, REDACTED, replaceUrlUserinfo } from '@ultimat3/core';
 import { plainBunOutput, testFileHeader } from './bun-output';
 import type { ExecResult } from './exec';
-import { knownIn, type Span, without } from './verify-stalled-spans';
+import { blanked, firstOf, knownIn, lineEnd, type Span, without } from './verify-stalled-spans';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -27,6 +27,35 @@ const HEAD =
   /(?<![\w.-])(?:([\w.-]+)(?:\\*["'`][ \t]*(?::=?|=+>?)\s*|[ \t]*(?::=?|=+>?)[ \t]*)|(--?[A-Za-z][\w-]*)[ \t]+|(--?[A-Za-z][\w-]*)\\*["'`]\s*,\s*(?=\\*["'`]))/g;
 const named = (name: string): boolean =>
   isRedactedKey(name.replace(/^[-.]+/, '')) || isRedactedKey(name.slice(name.lastIndexOf('.') + 1));
+
+/** The flag a name and its password follow: `curl -u me:secret`, a proxy's `-U`; `-sSfu` too. */
+const USER_FLAG = /^(?:-[\w#]*[uU]|--(?:proxy-)?user)$/;
+/** At the head of an argument: `--user=me:secret`, `-ume:secret` behind each letter curl takes alone. */
+const USER_INLINE = /^(?:--(?:proxy-)?user=|-[0-46#aBfgGhiIjJklLMnNOpqRsSvVZ]*[uU]=?)/;
+/** `me:` with a password behind it. A URL has a rule of its own, and `date -u +%H:%M` is a format. */
+const USER_NAME = /^(?!\+%)[^:]*:(?!\/\/)(?=.)/s;
+/** Either in a text, and the quote that may open a name; where such a name ends, or one of one word. */
+const USER =
+  /(?<![\w.-])(?:(?:-[\w#]*[uU]|--(?:proxy-)?user)(?:[ \t]+(?:=[ \t]*)?|=[ \t]*|\\*["'`]\s*,\s*)|-[0-46#aBfgGhiIjJklLMnNOpqRsSvVZ]*[uU])(\\*["'`])?/g;
+const QUOTED_END = /[:"'`\n]/g;
+const WORD_END = /[\s:"'`]/g;
+const PASSWORD = /^:(?!\/\/)[^\s"'`]/;
+/**
+ * The command in front of a `-u` that is docker's own: who to run as, `1000:1000`. Any word but a
+ * flag may be the image, and behind that one the `-u` is another program's. One way to read a flag's
+ * dashes, or each flag doubles the ways a text that is no such command is tried.
+ */
+const RUNS_AS =
+  /^(?:\S*\/)?(?:docker|podman)(?: compose)? (?:run|exec|create)(?: -[\w-]+(?:=[\w./@:-]*)?)*$/;
+/** How far back in a text that command is looked for. */
+const RUNS_AS_CHARS = 256;
+
+/** Where in `arg` the password begins, if the argument `before` it or its own head is such a flag. */
+function passwordAt(arg: string, before: string): number | undefined {
+  const flag = USER_FLAG.test(before) ? '' : USER_INLINE.exec(arg)?.[0];
+  const name = flag === undefined ? undefined : USER_NAME.exec(arg.slice(flag.length))?.[0];
+  return flag === undefined || name === undefined ? undefined : flag.length + name.length;
+}
 
 /** A quoted text that every language ends at the same quote: no other one in it, and no backslash. */
 const PLAIN = /"[^"'`\\]*"|'[^"'`\\]*'|`[^"'`\\]*`/g;
@@ -77,11 +106,6 @@ interface Found {
   readonly open?: number;
 }
 
-const lineEnd = (text: string, from: number): number => {
-  const end = text.indexOf('\n', from);
-  return end < 0 ? text.length : end;
-};
-
 /**
  * Whatever stands behind a secret name, to the end of the line; where it may go on below that, all the
  * rest. A name that is NOT secret is stepped past alone: in `log: API_KEY=sk-…` the value of `log`
@@ -91,14 +115,38 @@ function namedIn(text: string): Found {
   const spans: Span[] = [];
   let to = 0;
   for (const match of text.matchAll(HEAD)) {
-    const from = match.index + match[0].length;
-    if (from < to || !named(match[1] ?? match[2] ?? match[3] ?? '')) continue;
-    to = lineEnd(text, from);
-    spans.push({ from, to });
-    const value = text.slice(from, to);
+    const start = match.index + match[0].length;
+    if (start < to) continue;
+    const name = match[1] ?? match[2] ?? match[3] ?? '';
+    if (!named(name)) continue;
+    to = lineEnd(text, start);
+    spans.push({ from: start, to });
+    const value = text.slice(start, to);
     const separator = match[1] === undefined ? '' : match[0].slice(match[1].length);
     if (staysOpen(value) || goesOn(separator, value, text.slice(to + 1)))
       return { spans, open: to };
+  }
+  return { spans };
+}
+
+/** The password behind each `-u name:`, to the end of the line as `namedIn` has it. */
+function usersIn(text: string): Found {
+  const spans: Span[] = [];
+  let [to, wordEnd] = [0, 0];
+  for (const { 0: flag, 1: quote, index } of text.matchAll(USER)) {
+    const name = index + flag.length;
+    if (name < to) continue;
+    // One word may hold many flags, and is read to its end once.
+    if (quote === undefined && wordEnd < name) wordEnd = firstOf(WORD_END, text, name);
+    const colon = quote === undefined ? wordEnd : firstOf(QUOTED_END, text, name);
+    if (!PASSWORD.test(text.slice(colon, colon + 3)) || text.startsWith('+%', name)) continue;
+    const before = text.slice(Math.max(0, index - RUNS_AS_CHARS), index).split(/[\n;&|]/);
+    const command = (before.at(-1) ?? '').replace(/^[+$\s]+/, '').trimEnd();
+    // One that begins further back is not known to be docker's.
+    if ((before.length > 1 || index <= RUNS_AS_CHARS) && RUNS_AS.test(command)) continue;
+    to = lineEnd(text, name);
+    spans.push({ from: colon + 1, to });
+    if (staysOpen((quote ?? '') + text.slice(name, to))) return { spans, open: to };
   }
   return { spans };
 }
@@ -182,26 +230,31 @@ const envSecrets = (env: Env): readonly string[] =>
  * The credentials an argv has as arguments of their own, or behind the `=` or the header's name that
  * one begins with. Each is known as it is, a quote in it too.
  */
-const argvSecrets = (argv: readonly string[], least?: number): readonly string[] =>
-  argv.flatMap((arg, at) => {
-    const from = hiddenFrom(arg, argv[at - 1]);
+const argvSecrets = (argv: readonly string[], least?: number): readonly string[] => {
+  const hidden = hiddenIn(argv);
+  return argv.flatMap((arg, at) => {
+    const from = hidden[at];
     return from === undefined ? [] : spellings(arg.slice(from), least);
   });
+};
 
 /**
  * Whether an argument is a text with a credential in it, as the line of a `sh -c` is. What the program
  * makes of that text is a shell's to say, so its value is not known and cannot be looked for.
  */
-export const credentialInText = (argv: readonly string[]): boolean =>
-  argv.some((arg, at) => {
+export const credentialInText = (argv: readonly string[]): boolean => {
+  const hidden = hiddenIn(argv);
+  return argv.some((arg, at) => {
     // Before the exact ones: a URL is known as a whole, and its password alone is not.
     if (urlsIn(arg).length > 0) return true;
-    const from = hiddenFrom(arg, argv[at - 1]);
+    const from = hidden[at];
     if (from !== undefined && (from === 0 || !MAY_BE_LINE.test(arg))) return false;
     // A test file may have such a name, and that is all of it.
     if (!/\s/.test(arg) && testFileHeader(`${arg}:`) !== undefined) return false;
-    return namedIn(arg).spans.some(({ from: start, to }) => to > start);
+    const { spans } = namedIn(arg);
+    return [...spans, ...usersIn(arg).spans].some(({ from: start, to }) => to > start);
   });
+};
 
 /** All that is shown of what such a command printed. */
 const NOT_SHOWN =
@@ -251,13 +304,12 @@ function cutText(text: string, known: readonly string[], part = false): Cut {
   // As a printer lays one out, a key has brackets, quotes and names on none of its lines.
   const beside = keys.spans.length === 0 ? printed : blanked(printed, keys.spans);
   const names = namedIn(beside);
-  const open = Math.min(
-    keys.open ?? Number.POSITIVE_INFINITY,
-    names.open ?? Number.POSITIVE_INFINITY,
-  );
+  const users = usersIn(beside);
+  const open = Math.min(...[keys, names, users].map((one) => one.open ?? Number.POSITIVE_INFINITY));
   const spans = [
     ...keys.spans,
     ...names.spans,
+    ...users.spans,
     ...urlsIn(printed),
     ...schemesIn(printed),
     ...knownIn(printed, known),
@@ -272,14 +324,6 @@ function cutText(text: string, known: readonly string[], part = false): Cut {
     shown: shown + printed.slice(open, open + 1) + withheld(printed.slice(open + 1)),
     open: true,
   };
-}
-
-/** `text`, as long as it is, with blanks for `spans`: apart from each other, and in their order. */
-function blanked(text: string, spans: readonly Span[]): string {
-  let out = '';
-  for (const { from, to } of spans)
-    out += text.slice(out.length, from) + text.slice(from, to).replace(/[^\n]/g, ' ');
-  return out + text.slice(out.length);
 }
 
 function endOf(out: string, known: readonly string[]): Span {
@@ -377,18 +421,27 @@ function hidesNext(before: string): boolean {
 }
 
 /**
- * Where in `arg` the part begins that is a credential to its end, if there is one: `--define=TOKEN=…`
- * has it behind the second `=`.
+ * Where in each argument the part begins that is a credential to its end, if there is one:
+ * `--define=TOKEN=…` has it behind the second `=`.
  */
-function hiddenFrom(arg: string, before = ''): number | undefined {
-  if (hidesNext(before)) return 0;
-  let from = 0;
-  for (;;) {
-    const [assigned, name] = ARG_ASSIGNED.exec(arg.slice(from)) ?? [];
-    if (assigned === undefined || name === undefined) return undefined;
-    from += assigned.length;
-    if (named(name)) return from;
-  }
+function hiddenIn(argv: readonly string[]): readonly (number | undefined)[] {
+  // The first `-u` alone can be docker's own: behind another one stands what that one took.
+  // `--user=1000:1000` is cut whatever the command is: a word of its own, it costs the group alone.
+  const user = argv.findIndex((arg) => USER_FLAG.test(arg));
+  const runsAs = user > 0 && RUNS_AS.test(argv.slice(0, user).join(' ')) ? user + 1 : 0;
+  return argv.map((arg, at) => {
+    const before = argv[at - 1] ?? '';
+    if (hidesNext(before)) return 0;
+    const password = at > 0 && at === runsAs ? undefined : passwordAt(arg, before);
+    if (password !== undefined) return password;
+    let from = 0;
+    for (;;) {
+      const [assigned, name] = ARG_ASSIGNED.exec(arg.slice(from)) ?? [];
+      if (assigned === undefined || name === undefined) return undefined;
+      from += assigned.length;
+      if (named(name)) return from;
+    }
+  });
 }
 
 /**
@@ -404,8 +457,9 @@ export function redactedWords(
   command: readonly string[] = [],
 ): readonly string[] {
   const known = [...new Set([...knownSecrets(), ...argvSecrets(command, 1)])];
+  const hidden = hiddenIn(argv);
   return argv.map((arg, at) => {
-    const from = hiddenFrom(arg, argv[at - 1]);
+    const from = hidden[at];
     if (from !== undefined) {
       const spans = knownIn(arg, known);
       // One that reaches into the value is hidden from where it begins, and the value to its end.

@@ -5,7 +5,8 @@
 //
 // Run as a program it is the WATCHER of one run (`verify-orphans.ts` is the gate's, and says why a
 // process and not a signal handler): it reads a pipe the wrapper holds open, and one that closes means
-// the wrapper is gone, with nobody left to keep the limit. It loads nothing but the listings.
+// the wrapper is gone, with nobody left to keep the limit. One that is suspended is ended for it. It
+// loads nothing but the listings.
 
 // why: a process ends between two reads, and Bun reads no file synchronously.
 import { readFileSync } from 'node:fs';
@@ -144,24 +145,31 @@ export async function endHolders(hold: string, seen?: SeenHolders): Promise<numb
 /**
  * Starts the watcher of `hold`; `over` ends it, and `lifeMs` whatever becomes of `over`. It is there
  * before the command is, so it answers what tells it the group the command leads, if it leads one.
+ *
+ * After `limitMs`, by its own clock, it ends this process too: one that is suspended (Ctrl-Z) keeps no
+ * limit, and its place with it.
  */
 export function watchHold(
   hold: string,
   over: AbortSignal,
   lifeMs: number,
+  limitMs: number,
 ): (group: number) => void {
   try {
     // The running binary, never the `bun` on PATH: `over` kills this child, not a script around it.
-    const watcher = Bun.spawn([process.execPath, import.meta.path, hold], {
-      // Not the caller's directory: its `bunfig.toml` may preload what a project needs, not this.
-      cwd: import.meta.dir,
-      // Its own session, so what ends the wrapper's whole process group does not end it.
-      detached: true,
-      stdio: ['pipe', 'ignore', 'ignore'],
-      signal: over,
-      timeout: lifeMs,
-      killSignal: 'SIGKILL',
-    });
+    const watcher = Bun.spawn(
+      [process.execPath, import.meta.path, hold, ...[process.pid, limitMs].map(String)],
+      {
+        // Not the caller's directory: its `bunfig.toml` may preload what a project needs, not this.
+        cwd: import.meta.dir,
+        // Its own session, so what ends the wrapper's whole process group does not end it.
+        detached: true,
+        stdio: ['pipe', 'ignore', 'ignore'],
+        signal: over,
+        timeout: lifeMs,
+        killSignal: 'SIGKILL',
+      },
+    );
     watcher.unref();
     return (group) => {
       watcher.stdin.write(String(group));
@@ -180,8 +188,14 @@ const SWEEPS_AT_MS = [0, 50, 500, 1_500];
 const HOLD = /\/holds\/\d+-[0-9a-f-]{36}$/;
 
 if (import.meta.main) {
-  const hold = process.argv[2] ?? '';
+  const [hold = '', wrapper, limitMs] = process.argv.slice(2);
+  // By its own pid, and only while the pipe is open: once it is not, the number may be another's.
+  const late =
+    limitMs === undefined
+      ? undefined
+      : setTimeout(() => signalOne(Number(wrapper), 'SIGKILL'), Number(limitMs));
   const group = Number(await Bun.stdin.text());
+  clearTimeout(late);
   if (HOLD.test(hold)) {
     // Once: a signal reaches all of a group, and later the number may be another's. Never 0 or 1,
     // which are this watcher's own group and every process there is.

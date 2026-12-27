@@ -14,6 +14,7 @@ import { stepsLateWrites } from './steps-late-write-fixture';
 import { stepsLeftBehind } from './steps-left-behind-fixture';
 import { stepsThatLose } from './steps-losers-fixture';
 import { stepsInOrder } from './steps-order-fixture';
+import { stepsWokenFor } from './steps-woken-for-fixture';
 
 /** The embedded Postgres boot rides the first scenario — the ceiling `queue-wake.job.test.ts` pins. */
 setDefaultTimeout(120_000);
@@ -42,6 +43,7 @@ describe('a step still running when its body is over, on the pg driver', () => {
   stepsLeftBehind('pg', harness);
   stepsHeldAround('pg', harness);
   stepsInOrder('pg', harness);
+  stepsWokenFor('pg', harness);
   stepsThatLose('pg', harness);
   stepsCutShort('pg', harness, {
     bus: async () => postgresEventBus({ executor: (await embeddedPg()).executor, wakes: true }),

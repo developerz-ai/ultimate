@@ -385,5 +385,6 @@
  * Raised 1973 to 1974 (2026-12-26, #2043 combined merge): `realtime/src/channel-position.ts`, the same
  * shared invalidation position module named on `SERVING_ROLE_CEILING`. No web-only module added.
  * Keeps #2054's reserved modules for the open parts of #2004, plus this separate module.
+ * raised 1974 → 1976, measured 1976 (2026-12-27, #2044): the two on `SERVING_ROLE_CEILING`.
  */
-export const WEB_ROLE_CEILING = 1974;
+export const WEB_ROLE_CEILING = 1976;

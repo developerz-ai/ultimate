@@ -2,7 +2,8 @@
 // `seed.live.test.ts` runs the same replay against a real server; this file pins the rules a driver
 // stub can decide — the write verbs, the refusals, the metrics and the tier table.
 
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { logger } from '@ultimat3/core';
 import { boolean, integer, money, text, timestamp, uuid } from './columns';
 import type { Driver } from './database';
 import { memoryDriver } from './database';
@@ -58,6 +59,16 @@ const notes = entity('seed_test_notes', {
     body: text({ max: 80 }),
     deletedAt: timestamp().nullable(),
   },
+});
+
+const tags = entity('seed_test_tags', {
+  columns: {
+    id: uuid().primaryKey(),
+    region: text({ max: 10 }).nullable(),
+    body: text({ max: 80 }),
+    deletedAt: timestamp().nullable(),
+  },
+  indexes: [{ on: ['region'], unique: true }],
 });
 
 const ORG = '00000000-0000-7000-8000-0000000000b1';
@@ -236,6 +247,45 @@ describe('defineSeed() · upsert on a natural key', () => {
     expect(stored.rows[0]?.body).toBe('first');
     expect(stored.rows[0]?.deletedAt).toBeInstanceOf(Date);
   });
+
+  // `+` is a live row, `-` a deleted one, by id: which row a replay writes, and which second one it names.
+  test.each([
+    ['++', ['new', 'old'], '2'],
+    ['+-', ['new', 'old'], undefined],
+    ['+-+', ['new', 'old', 'old'], '3'],
+    ['+--+', ['new', 'old', 'old', 'old'], '4'],
+    // The lowest id is the row of the key, and a deleted one is left as it is, with all behind it.
+    ['-+', ['old', 'old'], undefined],
+    ['-++', ['old', 'old', 'old'], undefined],
+  ])(
+    'of the rows %s with one NULL in the key, live and deleted ones are told apart',
+    async (rows, bodies, second) => {
+      const idOf = (place: string | number) => `00000000-0000-7000-8000-0000000000b${place}`;
+      const repo = driver.repo(tags);
+      for (const [at, kind] of [...rows].entries()) {
+        await repo.insert(tags.$parse({ id: idOf(at + 1), region: null, body: 'old' }));
+        if (kind === '-') await repo.delete(idOf(at + 1));
+      }
+      const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+      try {
+        const { metrics } = await defineSeed('seed_test_tag', async ({ upsert }) => {
+          await upsert(tags, { by: ['region'] }, { region: null, body: 'new' });
+        }).run({ driver });
+        const wrote = bodies.includes('new') ? 1 : 0;
+        expect(metrics).toEqual({ inserted: 0, updated: wrote, skipped: 1 - wrote });
+        const stored = (await repo.findMany({ includeDeleted: true })).rows;
+        expect(stored.map((row) => row.body)).toEqual(bodies);
+        expect(stored.map((row) => (row.deletedAt === null ? '+' : '-')).join('')).toBe(rows);
+        const said = warn.mock.calls.map(([, detail]) => detail);
+        expect(said).toMatchObject(
+          second === undefined ? [] : [{ kept: idOf(1), other: idOf(second) }],
+        );
+        expect(said).toHaveLength(second === undefined ? 0 : 1);
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
 
   test('an update never resets createdAt — a replay must not move when the row arrived', async () => {
     await driver.repo(plans).insert(

@@ -60,12 +60,16 @@ export interface InFlightOptions {
   readonly now: () => number;
 }
 
+export interface TrackHow {
+  /** Cut, it runs on the next attempt, which a `once` step does not. */
+  readonly again?: boolean;
+  /** A sleep or a wait: the run is woken for its answer. */
+  readonly wakes?: boolean;
+}
+
 export interface StepsInFlight {
-  /**
-   * A step of the body's, by the name it is recorded under. Answered in the order of the record.
-   * `again`: cut, it runs on the next attempt, which a `once` step does not.
-   */
-  track<T>(step: string, work: () => Promise<T>, again?: boolean): Promise<T>;
+  /** A step of the body's, by the name it is recorded under. Answered in the order of the record. */
+  track<T>(step: string, work: () => Promise<T>, how?: TrackHow): Promise<T>;
   /**
    * `work` records that a step begins, or takes that back: `leave` never closes in between. Given what
    * resolves once `leave` waits for no answer to the first any more: it is the second it needs then.
@@ -109,12 +113,16 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
   let unheard: UnheardFailure | undefined;
   /** A step was told to stop, or not started, because the attempt was ending. */
   let interrupted = false;
+  /** The body was told of a park, and may be over by it. */
+  let toldOfPark = false;
+  /** What the run was woken for came after that: asleep again, its body would hear of it at the next wake. */
+  let unheardWake = false;
   let late: LeaveBounds['late'];
   const enough = Promise.withResolvers<void>();
   const held = new Map<unknown, number>();
 
   return {
-    track: (step, work, again = true) =>
+    track: (step, work, { again = true, wakes = false } = {}) =>
       asStep(async () => {
         const id = Symbol(step);
         running.set(id, { step, again });
@@ -122,7 +130,9 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
         const tooLate = late;
         try {
           const answer = await work();
-          await order.answer(step, askedAt);
+          const isNew = await order.answer(step, askedAt);
+          // Not a replay's: a run would be due again for it at every attempt, for as long as it sleeps.
+          unheardWake ||= wakes && isNew && toldOfPark;
           return answer;
         } catch (error) {
           if (error instanceof JobAbortedError) tooLate?.(step);
@@ -135,6 +145,7 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
           const ms = ambientClock().monotonic() - failedAt;
           // Hardly ever: an attempt that catches many failures keeps none of them for this.
           if (ms >= 1) held.set(error, ms);
+          toldOfPark ||= park;
           if (!park && signal.aborted) {
             interrupted = true;
           } else if (!park && bodyReturned() && options.recordable()) {
@@ -216,7 +227,7 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
       // Nothing of that step failed: under a sleep of 30 days a deploy, or the bound, put it off for as
       // long. The bound once for each sleep: a step it cuts every time would run at every lease.
       const retries = cut.some((one) => one.again) && [...parked].some((one) => one.begun);
-      if (interrupted || retries) wakes.push(now());
+      if (interrupted || retries || unheardWake) wakes.push(now());
       // A publish wakes the runs it finds parked, and this one was still running: what arrived
       // meanwhile is asked for once more, or it would wait for the backstop poll.
       if (waited && cutAt === undefined) {

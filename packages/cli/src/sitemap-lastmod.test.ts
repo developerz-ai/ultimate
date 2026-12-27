@@ -119,6 +119,26 @@ describe("lastmodOf — 'git' with no date to give", () => {
     expect(lastmodOf('__proto__', 'git', root)).toBeUndefined();
   });
 
+  // One line for the process, as a git that fails for one page fails for the next.
+  test('a page git does not answer for has none, and that is said once, with what says why', async () => {
+    const tree = owned();
+    await Bun.write(join(tree.path, PAGE), SOURCE);
+    await run(tree, tree.path, FIRST, 'init', '-q');
+    const pages = [PAGE, 'apps/web/site/[slug]/page.tsx'];
+    const lines = warnedBy(() => {
+      for (const page of pages) expect(lastmodOf(page, 'git', tree.path)).toBeUndefined();
+    });
+    expect(lines).toEqual([
+      [
+        'seo.sitemap.undated',
+        {
+          cause: `git log failed for ${PAGE}, so it gets no <lastmod>, nor does any other page it fails for`,
+          fix: `git --literal-pathspecs log -1 --format=%cI HEAD -- ${PAGE}   # says why`,
+        },
+      ],
+    ]);
+  });
+
   test('a record that is not JSON dates nothing', async () => {
     const root = await image();
     await Bun.write(join(root, LASTMOD_RECORD), '{');

@@ -3,7 +3,7 @@
 // held by the command it started, so a recorded pid cannot say what would free it.
 
 // why: Bun ships no directory listing, readlink or realpath primitive.
-import { existsSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import type { Runner } from './exec';
@@ -72,6 +72,18 @@ export function isProcessRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether `pid` is suspended, by Ctrl-Z or SIGSTOP. Only `/proc` says so without a process of its own,
+ * so elsewhere none is.
+ */
+export function isStopped(pid: number): boolean {
+  try {
+    return /^State:\tT/m.test(readFileSync(`${PROC}/${String(pid)}/status`, 'utf8'));
   } catch {
     return false;
   }

@@ -93,14 +93,18 @@ const answerOrRaise = (answer: JsonRpcResponse | null): Response => {
   throw fromAnswer(answer);
 };
 
-const get = async (handler: RouteHandler): Promise<{ status: number; body: string }> => {
+const get = async (
+  handler: RouteHandler,
+  signal: AbortSignal | null = null,
+): Promise<{ status: number; body: string }> => {
   const pipeline = httpPipeline({
     table: httpRouter([
       { method: 'GET', path: '/reports', meta: { name: 'reports', auth: 'public' }, handler },
     ]),
     config: defineHttpConfig({ rateLimit: { scope: 'process' }, dev: false, buildId: null }),
   });
-  const answer = await pipeline.handle(new Request('http://app.test/reports'), { role: 'web' });
+  const request = new Request('http://app.test/reports', { signal });
+  const answer = await pipeline.handle(request, { role: 'web' });
   return { status: answer.status, body: await answer.text() };
 };
 
@@ -208,18 +212,60 @@ describe('a tool that fails once', () => {
     }
   });
 
-  test('a catalog cut short by the caller who hung up is nobody’s failure', async () => {
-    const gone = new AbortController();
-    const catalog = async () => {
+  // was: "a catalog cut short by the caller who hung up is nobody’s failure"
+  test.each(['tools/list', 'tools/call'])(
+    'a catalog cut short by the caller who hung up is nobody’s failure, nor is its answer to %s raised',
+    async (method) => {
+      const gone = new AbortController();
+      const left = new DOMException('The connection was closed.', 'AbortError');
+      const catalog = async () => {
+        gone.abort();
+        return raising(left)();
+      };
+      const { server } = defineAppMcp({ include: 'exposed', catalog });
+      const answer = await runWithContext(ctxOf({ requestId: 'req-1', signal: gone.signal }), () =>
+        ask(server, { ...callOf('any'), method }),
+      );
+      expect(operations()).toEqual([]);
+      // What a route raises is the hang-up, which HTTP reports to nobody, never a 5xx made of it.
+      expect(toolErrorOf(answer)).toBe(gone.signal.reason);
+    },
+  );
+
+  test('nor is a tool cut short that way, whoever the errors are written for', async () => {
+    for (const errorAudience of ['caller', 'developer'] as const) {
+      const gone = new AbortController();
       gone.abort();
-      return raising(new DOMException('The connection was closed.', 'AbortError'))();
-    };
-    const { server } = defineAppMcp({ include: 'exposed', catalog });
-    await runWithContext(ctxOf({ requestId: 'req-1', signal: gone.signal }), () =>
-      ask(server, { ...callOf('any'), method: 'tools/list' }),
-    );
-    expect(operations()).toEqual([]);
+      const cut = new DOMException('read of /srv/secret was cut', 'AbortError');
+      const answer = await runWithContext(ctxOf({ requestId: 'req-1', signal: gone.signal }), () =>
+        ask(serving(cut, { errorAudience })),
+      );
+      expect(operations()).toEqual([]);
+      expect(toolErrorOf(answer)).toBe(gone.signal.reason);
+    }
   });
+
+  test.each(['a tool', 'a catalog', 'a catalog that is listed'])(
+    'and HTTP answers 499 to one who left while %s was read, with no word to the monitor',
+    async (what) => {
+      const gone = new AbortController();
+      const cut = async (): Promise<never> => {
+        gone.abort();
+        return raising(new DOMException('The connection was closed.', 'AbortError'))();
+      };
+      const server =
+        what === 'a tool'
+          ? serving(undefined, { tools: [{ ...tool('reports.export', undefined), handle: cut }] })
+          : defineAppMcp({ include: 'exposed', catalog: cut }).server;
+      const method = what === 'a catalog that is listed' ? 'tools/list' : 'tools/call';
+      const answer = await get(
+        async () => answerOrRaise(await ask(server, { ...callOf('reports.export'), method })),
+        gone.signal,
+      );
+      expect(answer.status).toBe(499);
+      expect(operations()).toEqual([]);
+    },
+  );
 
   test('declared by an app, whose handler throws under its own policy', async () => {
     definePermissions(['report:export']);

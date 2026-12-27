@@ -13,6 +13,8 @@ export interface TypeError {
   readonly code: string;
   /** The compiler's own words, cut to a terminal line: the types it spells out are in the output. */
   readonly text: string;
+  /** Its first line, uncut: a long key stands in it whole. */
+  readonly said: string;
 }
 
 const HEAD = /^(?:(.+?)\((\d+),(\d+)\): )?error TS(\d+): (.*)$/;
@@ -42,7 +44,8 @@ export function typeErrorsIn(output: string): readonly TypeError[] {
   const close = (): void => {
     if (open === undefined) return;
     const [, file, line, column, code = '', head = ''] = open.head;
-    errors.push({ file, line, column, code, text: textOf(code, head.trim(), open.under) });
+    const said = head.trim();
+    errors.push({ file, line, column, code, said, text: textOf(code, said, open.under) });
     open = undefined;
   };
   for (const line of output.split(/\r?\n/)) {
@@ -78,7 +81,7 @@ export function missingKeyIn(
   error: TypeError,
   sourceOf: (file: string) => string | undefined,
 ): string | undefined {
-  const key = error.code === '2345' ? MISSING_KEY.exec(error.text)?.[1] : undefined;
+  const key = error.code === '2345' ? MISSING_KEY.exec(error.said)?.[1] : undefined;
   const source = key === undefined || error.file === undefined ? undefined : sourceOf(error.file);
   if (source === undefined) return undefined;
   const at = Number(error.line) - 1;

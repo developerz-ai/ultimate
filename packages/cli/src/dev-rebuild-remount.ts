@@ -3,7 +3,10 @@
 // appeared or vanished in a save is a 404 (or a dead handler) until a new process mounts it. A load
 // finding that appeared or cleared is the same question, asked of the modules that did not import.
 
+// why: Bun exposes no path-join primitive; Bun.file takes one already joined.
+import { join } from 'node:path';
 import type { Manifest } from '@ultimat3/manifest';
+import { routeEntries } from '@ultimat3/render';
 import type { MessageKey } from './messages';
 import { msg } from './messages';
 import type { Finding } from './output';
@@ -27,6 +30,21 @@ export type Remount =
       readonly failing: readonly string[];
       readonly loads: readonly string[];
     };
+
+/**
+ * `manifest` without the pages whose file is gone. A rescan registers what it finds and takes nothing
+ * back, so the route of a deleted file would be mounted for as long as the process lives.
+ */
+export async function withoutGonePages(root: string, manifest: Manifest): Promise<Manifest> {
+  const gone = new Set<string>();
+  await Promise.all(
+    routeEntries().map(async ({ file, path }) => {
+      if (!(await Bun.file(join(root, file)).exists())) gone.add(path);
+    }),
+  );
+  if (gone.size === 0) return manifest;
+  return { ...manifest, routes: manifest.routes.filter((route) => !gone.has(route.url)) };
+}
 
 /** What the boot mounted from `manifest`. Never the handlers' bodies: an edited body reloads. */
 function mountedOf(manifest: Manifest): readonly Mounted[] {
@@ -144,7 +162,7 @@ export function remountFinding(remount: Remount, file: string): Finding {
     code: 'X_DEV_RESTART_REQUIRED',
     cause:
       remount.kind === 'surface'
-        ? `the save to ${file} changed what x dev mounts (${changes(remount)}) — the route table is built once, at boot, so this process answers 404 for what was added`
+        ? `the save to ${file} changed what x dev mounts (${changes(remount)}) — the route table is built once, at boot, so this process answers 404 for what was added and still serves what was removed`
         : `the save to ${file} changed which modules load (${changes(remount)}) — a module that failed to import is served only by a new process`,
     fix: 'x stop && x dev',
     at: file,

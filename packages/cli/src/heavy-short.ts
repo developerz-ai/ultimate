@@ -72,7 +72,7 @@ export const ledgerLines = (capacityMb: number): LedgerLines =>
  * One too big that waits for nothing but short runs has the whole line kept free for it: those in
  * their places end at their limit, and new ones in their stead would keep it out for good.
  */
-const takenInShort =
+export const takenInShort =
   (mainMb: number) =>
   (holds: readonly LedgerEntry[], head: LedgerEntry | undefined): Taken => {
     const short = holds.filter(isShort);

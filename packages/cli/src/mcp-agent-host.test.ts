@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; the absolute-path case builds one.
 import { join } from 'node:path';
 import { isUltimateError, NotImplementedError } from '@ultimat3/core';
+import { wikiHeadings } from '@ultimat3/manifest';
 import { docsCommand } from './cmd-docs';
 import { wikiSource } from './docs-sources';
 import type { Runner } from './exec';
@@ -211,6 +212,18 @@ describe('docs.search never hands an agent a whole long page', () => {
       expect(hits[0]?.topic).toMatch(/upgrad/i);
     },
   );
+
+  // The names are documented, and a heading `Opening 2` on a long page would be under one of them.
+  test('no page of the wiki has a heading by the name of a part', async () => {
+    const wiki = (await wikiSource())?.dir ?? expect.unreachable('no wiki');
+    const taken: string[] = [];
+    for await (const file of new Bun.Glob('*.md').scan({ cwd: wiki })) {
+      const headings = wikiHeadings(await Bun.file(join(wiki, file)).text());
+      for (const { anchor } of headings)
+        if (/^opening-\d+$/.test(anchor)) taken.push(`${file}#${anchor}`);
+    }
+    expect(taken).toEqual([]);
+  });
 
   test('a name it lists, handed back, is that section whole, however long', async () => {
     const [page] = await ask('Upgrading');

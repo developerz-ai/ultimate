@@ -16,7 +16,8 @@ export const WEIGHTS_FILE = 'scripts/lib/ci/test-weights.json';
  * no CI part records an `e2e` file's time (one serial `bun test`, no `--timings`), so the writer
  * would drop them. Measured in one local run, 2026-12-24, each half then scaled to the seconds its
  * CI shard took (86.4 and 223.0, the mean of twelve green runs): a two-way deal needs the ratio of
- * the files, and the scale keeps it the runner's. Refresh, with Chrome and the test Postgres:
+ * the files, and the scale keeps it the runner's. 16 files joined on 2026-12-27, beside five known
+ * ones that put CI's time at 0.774 of the machine's. Refresh, with Chrome and the test Postgres:
  *   bun test --timeout=60000 --timings=scripts/lib/ci/e2e-weights.json --update-timings \
  *     $(git ls-files packages | grep -E '\.e2e\.test\.tsx?$')
  */

@@ -145,3 +145,50 @@ test('scaffold-smoke has the new app’s images before that app’s own gate run
   expect(created).toBeLessThan(pulled);
   expect(runs.findIndex((run) => run.includes('scaffold-smoke-steps.ts'))).toBeGreaterThan(pulled);
 });
+
+// It answered connections for 15 hours with no word from its primary, which had recycled the WAL it
+// still needed, and `up --wait` called it healthy: a suite then waits for a row that never comes.
+describe('unit · the standby of the test services', () => {
+  interface Service {
+    readonly command?: readonly string[];
+    readonly healthcheck?: { readonly test?: readonly string[] };
+  }
+  const serviceOf = async (name: string): Promise<Service> => {
+    const file = await Bun.file(`${repoRoot()}/docker/docker-compose.test.yml`).text();
+    const { services } = Bun.YAML.parse(file) as { services: Readonly<Record<string, Service>> };
+    return services[name] ?? {};
+  };
+
+  test('is healthy only while it streams from its primary', async () => {
+    const [kind, check = ''] = (await serviceOf('postgres-standby')).healthcheck?.test ?? [];
+    expect(kind).toBe('CMD-SHELL');
+    await using tree = tempTree('standby-health-');
+    const healthy = async (ready: number, status: string): Promise<boolean> => {
+      for (const [name, body] of [
+        ['pg_isready', `exit ${String(ready)}`],
+        ['psql', `case "$*" in *pg_stat_wal_receiver*) printf '%s' "${status}" ;; esac`],
+      ] as const) {
+        await Bun.write(join(tree.path, 'bin', name), `#!/bin/sh\n${body}\n`);
+        await chmod(join(tree.path, 'bin', name), 0o755);
+      }
+      const ran = Bun.spawnSync(['sh', '-c', check.replaceAll('$$', '$')], {
+        env: { PATH: `${join(tree.path, 'bin')}:${Bun.env['PATH'] ?? ''}` },
+        timeout: 30_000,
+      });
+      return ran.exitCode === 0;
+    };
+    expect(await healthy(0, 'streaming\n')).toBe(true);
+    // No receiver at all is an empty answer; one that waits for its primary has another word.
+    for (const status of ['', 'waiting\n', 'stopping\n'])
+      expect(await healthy(0, status), status).toBe(false);
+    // One that streams and takes no connection is of no use to a suite either.
+    expect(await healthy(1, 'streaming\n')).toBe(false);
+  });
+
+  test('its primary keeps the WAL of a while, so a pause of the machine does not cut it off', async () => {
+    const setting = ((await serviceOf('postgres')).command ?? []).find((word) =>
+      word.startsWith('wal_keep_size='),
+    );
+    expect(Number(/=(\d+)MB$/.exec(setting ?? '')?.[1] ?? 0)).toBeGreaterThanOrEqual(256);
+  });
+});

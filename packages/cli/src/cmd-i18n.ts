@@ -92,6 +92,15 @@ function resolveOneLocale(ctx: CommandContext, sub: string): string {
 const unansweredAdminKeys = (locale: string, keys: readonly string[]): readonly string[] =>
   unanswered(catalogFor(locale), keys);
 
+/**
+ * A key the framework reads itself, or another plural form of one: Romanian has a `_few`, which no
+ * English catalog holds.
+ */
+const isFrameworkKey = (key: string): boolean =>
+  [key, key.replace(/_(?:zero|one|two|few|many|other)$/, '')].some((one) =>
+    Object.hasOwn(FRAMEWORK_CATALOG, one),
+  );
+
 async function runCheck(root: string): Promise<CommandResult> {
   const { report: audited, catalogs, extraction, ignoreUnused, layout } = await auditApp(root);
   // Corrected once, before anything reads it: the table's `missing` column, the summary count, the
@@ -112,12 +121,12 @@ async function runCheck(root: string): Promise<CommandResult> {
   // (`ui.copy`). Listed as "never used" they read as safe to delete, and one deleted is a ⟦key⟧ on
   // the admin's screen, or the framework's word back in place of the app's.
   const adminKeys = await mountedAdminKeys();
-  const drawn = new Set([...adminKeys, ...Object.keys(FRAMEWORK_CATALOG)]);
+  const drawn = new Set(adminKeys);
   const report = {
     ...placed,
     locales: placed.locales.map((audit) => ({
       ...audit,
-      unused: audit.unused.filter((key) => !drawn.has(key)),
+      unused: audit.unused.filter((key) => !drawn.has(key) && !isFrameworkKey(key)),
     })),
   };
   // The two rules only a comparison with the reference locale can see: a slot one side does not

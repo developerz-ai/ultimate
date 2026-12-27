@@ -1,7 +1,8 @@
 // What a stopped step's finding may repeat of its children: their last line and their argv, with
 // every credential cut — a finding is published (CI annotations, `--json`, a PR comment), and a
 // child's text is data it never vetted. What a run of the gate knows: `verify-stalled-known.test.ts`;
-// the roads that text takes: `verify-stalled-road.test.ts`.
+// the roads that text takes: `verify-stalled-road.test.ts`; the password behind a `-u`:
+// `verify-stalled-redact-user.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
 import type { StepExpiry } from './verify-deadline';

@@ -33,6 +33,13 @@ export function callerLeft(error: unknown): boolean {
 }
 
 /**
+ * The request's own hang-up where `error` is it surfacing. What a route may raise in place of an error made
+ * of the answer: HTTP answers it 499 and reports it to nobody, and it holds nothing of what threw.
+ */
+export const hangUpOf = (error: unknown): Thrown | undefined =>
+  callerLeft(error) ? { error: tryUseContext()?.signal.reason } : undefined;
+
+/**
  * This server's fault, by the rule `@ultimat3/http` reports by: a 5xx, or a throw with no code.
  * A denial or a 4xx is the caller's, and a client that hung up is nobody's.
  */

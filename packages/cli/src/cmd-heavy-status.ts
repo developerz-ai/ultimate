@@ -10,11 +10,11 @@ import type { MadeAt } from './heavy-age';
 import { ageMsOf, ageText, machineUpMs } from './heavy-age';
 import { coreCap, runnableTasks } from './heavy-cores';
 import type { LedgerEntry, LedgerHold } from './heavy-files';
-import { holderPids, isProcessRunning } from './heavy-holders';
+import { holderPids, isProcessRunning, isStopped } from './heavy-holders';
 import type { LedgerView } from './heavy-ledger';
 import { readLedger } from './heavy-ledger';
 import { cpuGateOn, cpuText, readCpuPressure } from './heavy-pressure';
-import { SHORT_LIMIT_MS, SHORT_PLACES } from './heavy-short';
+import { SHORT_LIMIT_MS, SHORT_PLACES, takenInShort } from './heavy-short';
 import { availableMemoryBytes, detectMemoryLimit, liveAvailableBytes } from './memory-limit';
 import { msg } from './messages';
 import type { CommandResult, JsonValue } from './output';
@@ -76,18 +76,21 @@ interface Report {
 
 type Row = { readonly hold: LedgerHold; readonly processes: HoldProcesses };
 
-/** The ledger, or one line of it, for both renders. `queue` is oldest first. */
+/**
+ * The ledger, or one line of it, for both renders. `queue` is oldest first. `usedMb` is what its rows
+ * hold, unless more of the line is taken than they do.
+ */
 function reportOf(
   rows: readonly Row[],
   queue: readonly LedgerEntry[],
   capacityMb: number,
   cores: string,
+  usedMb = rows.reduce((sum, { hold }) => sum + hold.mb, 0),
 ): Report {
   const now = Date.now();
   const up = machineUpMs();
   /** A number in every release since 33.3, so 0 where nothing says how old it is; the text says `?`. */
   const ageMs = (entry: LedgerEntry): number => ageMsOf(entry, now, up) ?? 0;
-  const usedMb = rows.reduce((sum, { hold }) => sum + hold.mb, 0);
   const entryJson = (entry: LedgerEntry): Record<string, JsonValue> => ({
     pid: entry.pid,
     mb: entry.mb,
@@ -192,6 +195,11 @@ export async function heavyStatus(ctx: CommandContext): Promise<CommandResult> {
   const [mainRows, shortRows] = await Promise.all([rowsOf(mainView), rowsOf(shortView)]);
   const line = state.on ? state.short : undefined;
   const mainMb = state.on ? state.capacityMb : 0;
+  // As the next short run is judged by it: with what the main line holds of this one.
+  const inShort = takenInShort(mainMb)(
+    [...mainView.holds, ...shortView.holds],
+    mainView.queue.find((entry) => !isStopped(entry.pid)),
+  );
   // What these figures have always been: all of the ledger, whichever line a run stands in.
   const whole = reportOf(
     [...mainRows, ...shortRows],
@@ -204,7 +212,13 @@ export async function heavyStatus(ctx: CommandContext): Promise<CommandResult> {
       ? undefined
       : {
           main: reportOf(mainRows, mainView.queue, mainMb, coreText),
-          short: reportOf(shortRows, shortView.queue, line.capacityMb, coreText),
+          short: reportOf(
+            shortRows,
+            shortView.queue,
+            line.capacityMb,
+            coreText,
+            Math.min(inShort.usedMb, line.capacityMb),
+          ),
         };
   return {
     ok: true,

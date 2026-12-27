@@ -185,13 +185,19 @@ export async function staleWhileRevalidate(
   return refresh;
 }
 
+/**
+ * The server's answer or none. `no-cache`, because a plain fetch may be answered by the browser's own
+ * HTTP cache: an `isr` page's `stale-while-revalidate` lets it, and without a connection it did. A
+ * preload is still taken: the browser has sent it by then, and leaving it asked the server for every
+ * such page twice. It is never given a late answer, only what the page's own `maxAgeSeconds` keeps.
+ */
 export async function networkOnly(
   request: Request,
   env: StrategyEnv,
   options: StrategyOptions,
 ): Promise<Response> {
   try {
-    return await fromNetwork(request, env, options);
+    return await fromNetwork(new Request(request, { cache: 'no-cache' }), env, options);
   } catch (error) {
     if (options.fallback !== undefined) return options.fallback();
     throw error;
@@ -277,7 +283,8 @@ export const STRATEGY_SOURCE = Object.freeze<Record<StrategyName, string>>({
   return refresh
 }`,
   'network-only': `async function networkOnly(req,cn,fb,wait,pre){
-  try{return await net(req,pre)}catch(e){if(fb)return fb();throw e}
+  // Past the browser's own cache, which may answer an isr page late, and offline did.
+  try{return await net(new Request(req,{cache:'no-cache'}),pre)}catch(e){if(fb)return fb();throw e}
 }`,
 });
 
