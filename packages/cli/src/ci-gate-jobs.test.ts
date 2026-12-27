@@ -134,6 +134,7 @@ describe('ci-gate-jobs · a fetch of tags alone', () => {
     ['nor one that deepens', 'git fetch --unshallow origin refs/tags/v1', false],
     ['a tag stored as one', 'git fetch origin refs/tags/v1:refs/tags/v2', true],
     ['or nowhere, which is the same as no colon', 'git fetch origin refs/tags/v1:', true],
+    ['in quotes as well', 'git fetch origin \'refs/tags/v1:\' "refs/tags/v2:"', true],
     [
       'and not one stored as a branch by its bare name',
       'git fetch origin refs/tags/v1:main',

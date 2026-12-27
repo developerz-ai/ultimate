@@ -32,7 +32,7 @@ interface ScriptRead extends CommandsRead {
  * and what a depth reaches is left in doubt.
  */
 const TAGS_ALONE =
-  /\sfetch(?:\s+(?:--depth=1|-[fnpqtv]+|--(?:force|no-tags|prune|quiet|tags)))*\s+[\w.-]+(?:\s+(?:tag\s+\S+|["']?\+?refs\/tags\/[^\s:]+(?::(?:refs\/tags\/\S+)?)?))+\s*$/;
+  /\sfetch(?:\s+(?:--depth=1|-[fnpqtv]+|--(?:force|no-tags|prune|quiet|tags)))*\s+[\w.-]+(?:\s+(?:tag\s+\S+|["']?\+?refs\/tags\/[^\s:]+(?::(?:refs\/tags\/\S+|["']?))?))+\s*$/;
 
 const NOTHING: Ran = { git: false, fetches: false, moves: false };
 const seen = (commands: string): Ran => ({
