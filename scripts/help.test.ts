@@ -14,6 +14,7 @@ import { findScripts, SCRIPTS, WRITES } from './help';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import { scriptTree } from './lib/script-tree-fixture';
 import { headerText } from './lib/script-usage';
+import { NEW_ERROR_CODE_USAGE } from './new-error-code-help';
 
 // `findScripts` reads every script in the tree, so the file runs on the repo-scan backstop.
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
@@ -177,16 +178,18 @@ describe('live tree · which script is for what', () => {
   // Told by its source alone, a script that names the parser and never calls it would write here.
   test('what is shown for a script that writes is run, and writes nothing', async () => {
     const { tree } = await scriptTree('scripts/help.ts');
-    const state = (): Promise<readonly string[]> =>
-      Promise.all(
-        ['*', 'scripts/**/*']
-          .flatMap((files) => [...new Bun.Glob(files).scanSync({ cwd: tree.path, dot: true })])
-          .sort()
-          .map(async (file) => {
-            const bytes = await Bun.file(join(tree.path, file)).bytes();
-            return `${file} ${Bun.hash(bytes).toString(36)}`;
-          }),
-      );
+    // `packages/` as well: what is no link there is the tree's own, and a new file is a new name.
+    const state = async (): Promise<readonly string[]> => {
+      const all = ['*', 'scripts/**/*', 'packages/**/*'].flatMap((files) => [
+        ...new Bun.Glob(files).scanSync({ cwd: tree.path, dot: true }),
+      ]);
+      const read: string[] = [];
+      for (const file of all.sort()) {
+        const bytes = await Bun.file(join(tree.path, file)).bytes();
+        read.push(`${file} ${Bun.hash(bytes).toString(36)}`);
+      }
+      return read;
+    };
     try {
       const before = await state();
       expect(before.length).toBeGreaterThan(500);
@@ -205,7 +208,14 @@ describe('live tree · which script is for what', () => {
         );
         const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
         expect([file, code]).toEqual([file, 0]);
-        expect(out.length, file).toBeGreaterThan(80);
+        // Its own header or usage whole, then one line of what it takes: no report of what it did.
+        const text =
+          file === 'scripts/new-error-code.ts'
+            ? NEW_ERROR_CODE_USAGE
+            : headerText(await Bun.file(join(tree.path, file)).text());
+        const lines = out.trimEnd().split('\n');
+        expect(lines.slice(0, -1), file).toEqual([...text]);
+        expect(lines.at(-1), file).toMatch(/^✓ (?:takes .*--json|two modes: .*)$/);
       }
       expect(await state()).toEqual(before);
     } finally {

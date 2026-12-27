@@ -16,7 +16,7 @@
  */
 
 import type { Ctx } from '@ultimat3/core';
-import { fingerprint } from '@ultimat3/core';
+import { actorAuthority, fingerprint } from '@ultimat3/core';
 import { parseDuration } from '@ultimat3/time';
 import { embedOne } from './embeddings';
 import { aiEmbedder, semanticCacheFor } from './runtime';
@@ -37,11 +37,11 @@ export interface LlmSemanticCache<TParsed> {
    * cosine similarity has no notion of a tenant, so a shared cache answers one tenant with
    * another's data — by construction, since `lookup` is a nearest neighbour with no predicate.
    *
-   * **Omitting it is safe.** The default is the narrowest key the ctx can supply — the actor,
-   * its kind and its org — which is `@ultimat3/query`'s `readAuthority` rule applied here: a
-   * declaration that says nothing gets the narrowest partition, which is always correct, and
-   * WIDENING is a written statement about what the answers are. It defaulted to `'global'`, so a
-   * `cache: { semantic: { ttl: '1h' } }` put every tenant in one store.
+   * **Omitting it is safe.** The default is the narrowest key the ctx can supply — the actor, its
+   * kind, its org, its grants and its facts — which is `@ultimat3/query`'s `readAuthority` rule
+   * applied here: a declaration that says nothing gets the narrowest partition, which is always
+   * correct, and WIDENING is a written statement about what the answers are. It defaulted to
+   * `'global'`, so a `cache: { semantic: { ttl: '1h' } }` put every tenant in one store.
    *
    * **Breaking: it receives `{ input, ctx }`, not the bare `input`.** Taking `input` alone meant
    * the partition could only be chosen from a value the caller sends, which is the one thing a
@@ -66,11 +66,11 @@ export interface PromptCache {
 
 /**
  * The partition a declaration that named none gets: the narrowest key this call can prove, which
- * is the actor itself AND its grant set — one id is not one grant set (a role revoked inside the
- * `ttl`, one identity holding two role sets), and `vars()` may read `ctx.actor.roles`, so an
- * id-only key handed a member an admin's answer. Verbatim the shape `@ultimat3/query`'s `actorAuthority` builds, for the
- * same reason it is JSON rather than a joined string — an actor id is app data and may carry any
- * separator, and a value that can spell a boundary can spell somebody else's.
+ * is the actor itself AND its grant set AND its facts — one id is not one grant set (a role revoked
+ * inside the `ttl`, one identity holding two role sets), and `vars()` may read `ctx.actor.roles` or
+ * a fact. Core's `actorAuthority`, the key a read is cached under, so the two caches never disagree
+ * about who an answer is for. `undefined` when a fact has no key (it logs which, once): nothing is
+ * cached.
  *
  * The locale is deliberately NOT here. This function is the DEFAULT a declaration replaces by
  * writing its own `scope`, and the locale has to survive that — so it lives in the unconditional
@@ -80,21 +80,7 @@ export interface PromptCache {
  * anonymous caller shares one partition — which is what the anonymous actor already means
  * everywhere else in the framework.
  */
-function actorScope(ctx: Ctx): string {
-  const { actor } = ctx;
-  return JSON.stringify([
-    actor.kind,
-    actor.id,
-    actor.orgId ?? null,
-    grantSet(actor.roles),
-    grantSet(actor.scopes),
-    grantSet(actor.permissions),
-    actor.onBehalfOf === undefined ? null : [actor.onBehalfOf.actorKind, actor.onBehalfOf.actorId],
-  ]);
-}
-
-/** Sorted, de-duplicated: a set, so two orderings of one grant are one partition. */
-const grantSet = (values: readonly string[]): readonly string[] => [...new Set(values)].sort();
+const actorScope = (ctx: Ctx): string | undefined => actorAuthority(ctx.actor);
 
 /**
  * The semantic cache for one declaration, or `undefined` when none was declared. The instance
@@ -118,6 +104,7 @@ export async function openCache<TParsed>(
   const semantic = args.cache?.semantic;
   if (semantic === undefined) return undefined;
   const scope = semantic.scope?.({ input: args.input, ctx: args.ctx }) ?? actorScope(args.ctx);
+  if (scope === undefined) return undefined;
   // The locale sits with the prompt HASH and not with the scope, on purpose: a scope answers "who
   // may share this answer" and the locale is part of what the answer IS — so a written-down
   // `scope: () => 'global'` is still partitioned by it. An app declaring a shared store is saying

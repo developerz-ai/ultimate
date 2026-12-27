@@ -7,7 +7,7 @@ import { userActor } from '@ultimat3/core';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { resetRateLimitStore } from '@ultimat3/http/adapter';
 import type { Actor } from '@ultimat3/policy';
-import { can } from '@ultimat3/policy';
+import { can, scoped } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { toQueryRoute } from './http';
 import { type AnyQuery, query } from './query';
@@ -73,6 +73,30 @@ describe('query({ etag: true }) over HTTP', () => {
     expect(await again.text()).toBe('');
     expect(again.headers.get('etag')).toBe(etag);
     expect(again.headers.get('cache-control')).toBe('private, no-cache');
+  });
+
+  test.each([
+    ['', posts.slice(0, 1)],
+    ['?_first=5', { rows: posts.slice(0, 1), nextCursor: null, hasMore: false }],
+  ])('an answer a row was left out of has none%s', async (search, served) => {
+    const author = (row: object) => (row as { readonly author: { readonly id: string } }).author;
+    const byRank = can<unknown, Post>(
+      'feed:read',
+      ({ row }) => row === null || row.rank === 1 || author(row).id === 'u1',
+    );
+    const target = query({
+      input: t.object({}),
+      policy: scoped(byRank, () => []),
+      etag: true,
+      sql: () => from<Post>('posts', posts).orderBy('rank'),
+    }).named('feed');
+    const answer = await serve(target, reader('u1')).fetch(
+      new Request(`http://dev.test/_x/query/feed${search}`, { headers: { 'if-none-match': '*' } }),
+    );
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual(served);
+    expect(answer.headers.get('etag')).toBeNull();
+    expect(answer.headers.get('cache-control')).toContain('no-store');
   });
 
   test("another actor's validator does not match, even over the same rows", async () => {

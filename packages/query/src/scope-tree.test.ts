@@ -139,6 +139,26 @@ describe('an or scope', () => {
       'X_QUERY_SCOPE_UNCOMPOSABLE',
     );
   });
+
+  test('the shared live window has no subject, so its authorize refuses the tree per subscriber', async () => {
+    const adminOrTree = scoped(rule, (actor): readonly ScopeNode<Row>[] =>
+      actor?.roles.includes('admin') === true
+        ? []
+        : [{ or: [{ column: 'authorId', op: 'eq', value: actor?.id }] }],
+    );
+    const target = query({
+      input: t.object({}),
+      policy: adminOrTree,
+      live: true,
+      sql: () => from<Row>('t', ROWS).orderBy('id').limit(10),
+    }).named('orShared');
+    const live = await target.live({}, { ctx: ctx(), enforce: false });
+    const as = (actor: PolicyActor) => ({ actor, input: {}, ctx: ctx(), query: 'orShared' });
+    expect(await codeOf(() => live.authorize(as(reader)))).toBe('X_QUERY_SCOPE_UNCOMPOSABLE');
+    expect(await codeOf(() => live.authorize(as({ ...reader, roles: ['admin'] })))).toBe(
+      'resolved',
+    );
+  });
 });
 
 describe('an and scope', () => {
