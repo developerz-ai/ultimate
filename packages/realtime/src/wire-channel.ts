@@ -13,7 +13,7 @@ import type {
   ReplayGapFrame,
 } from './channel-wire';
 import { isParsedJsonObject, type JsonObject } from './json';
-import { fail, list, num, object, str } from './wire-read';
+import { fail, list, num, object, pick, str } from './wire-read';
 import { FRAME_LIMITS, PROTOCOL_VERSION } from './wire-version';
 
 export function records(parsed: JsonObject): ChannelRecordsFrame {
@@ -39,15 +39,20 @@ export function records(parsed: JsonObject): ChannelRecordsFrame {
 }
 
 export function events(parsed: JsonObject): ChannelEventsFrame {
+  const comparisonSid =
+    parsed['comparisonSid'] === undefined ? undefined : str(parsed, 'comparisonSid');
+  const comparisonVerdict =
+    parsed['comparisonVerdict'] === undefined
+      ? undefined
+      : pick(parsed, 'comparisonVerdict', ['unchanged', 'changed', 'unknown']);
   return {
     type: 'events',
     v: PROTOCOL_VERSION,
     channel: str(parsed, 'channel'),
     event: object(parsed['event']),
     ...positionOf(parsed),
-    ...(parsed['comparisonSid'] === undefined
-      ? {}
-      : { comparisonSid: str(parsed, 'comparisonSid') }),
+    ...(comparisonSid === undefined ? {} : { comparisonSid }),
+    ...(comparisonVerdict === undefined ? {} : { comparisonVerdict }),
   };
 }
 

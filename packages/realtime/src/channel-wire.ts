@@ -59,6 +59,11 @@ export interface ChannelEventsFrame {
   readonly eventPosition?: string;
   /** Only a comparison reply carries this, never a published event. */
   readonly comparisonSid?: string;
+  /**
+   * Compares the requested page token, not the server's current position. Only `unchanged`
+   * confirms the token. Ordinary events and legacy rosters can omit the verdict.
+   */
+  readonly comparisonVerdict?: 'unchanged' | 'changed' | 'unknown';
 }
 
 /** Re-run the records catch-up read; with eventPosition, notify onGap instead (no records read). */
