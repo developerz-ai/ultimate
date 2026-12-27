@@ -6,7 +6,7 @@ body:
     id: question
     attributes:
       label: The question
-      description: What you are trying to do, and where you looked. `x docs "<question>"` first — it searches the wiki offline.
+      description: What you are trying to do, and where you looked. `bunx x docs "<question>"` first, inside your app — it searches the wiki offline.
     validations:
       required: true
 
@@ -23,7 +23,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: '`x version`, or `none` if you have not installed it yet.'
-      placeholder: 30.0.0
+      description: '`bunx x version` inside your app, or `none` if you have not installed it yet.'
+      placeholder: 33.3.0
     validations:
       required: true

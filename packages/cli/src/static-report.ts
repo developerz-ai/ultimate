@@ -126,6 +126,11 @@ export type StaticReport = {
    * nobody. Empty for an app with no service worker.
    */
   readonly serviceWorkerWarnings: readonly string[];
+  /**
+   * How many files the worker this build generated fetches ahead, for every visitor. Absent for an
+   * app without one: a worker of the app's own is not this build's to count.
+   */
+  readonly precached?: number;
 };
 
 /**
@@ -230,6 +235,7 @@ const isEmitted = (value: unknown): value is EmittedPage =>
 export function parseStaticReport(value: unknown): StaticReport | undefined {
   if (!isJsonObject(value)) return undefined;
   const { target, out, buildId, emitted, skipped, unmeasured, serviceWorkerWarnings } = value;
+  const precached = value['precached'];
   if (target !== 'static' || typeof out !== 'string' || typeof buildId !== 'string') {
     return undefined;
   }
@@ -252,6 +258,8 @@ export function parseStaticReport(value: unknown): StaticReport | undefined {
   ) {
     return undefined;
   }
+  const counted = typeof precached === 'number' && Number.isSafeInteger(precached);
+  if (precached !== undefined && !(counted && precached >= 0)) return undefined;
   return {
     target,
     out,
@@ -260,6 +268,7 @@ export function parseStaticReport(value: unknown): StaticReport | undefined {
     skipped,
     unmeasured: unmeasured ?? [],
     serviceWorkerWarnings: (serviceWorkerWarnings as readonly string[] | undefined) ?? [],
+    ...(precached === undefined ? {} : { precached }),
   };
 }
 
@@ -307,6 +316,7 @@ export function staticReportData(report: StaticReport | undefined): Record<strin
         skipped: report.skipped,
         unmeasured: report.unmeasured,
         serviceWorkerWarnings: report.serviceWorkerWarnings,
+        ...(report.precached === undefined ? {} : { precached: report.precached }),
       };
 }
 

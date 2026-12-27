@@ -50,8 +50,12 @@ export interface FirstRun {
   readonly diagnostics: string;
   /** Biome's stdout and stderr together. */
   readonly lint: string;
-  /** The generated tests' stdout and stderr, and their exit code. */
-  readonly tests: { readonly code: number; readonly output: string };
+  /** The generated tests' stdout and stderr, their exit code, and the name of each that passed. */
+  readonly tests: {
+    readonly code: number;
+    readonly output: string;
+    readonly passed: readonly string[];
+  };
 }
 
 /**
@@ -63,22 +67,32 @@ export interface FirstRun {
  */
 export async function firstRun(app: Generated, testPaths: readonly string[]): Promise<FirstRun> {
   const biome = await exec(
-    [join(workspaceRoot(), 'node_modules/.bin/biome'), 'check', 'apps/web', 'app.config.ts'],
+    [
+      join(workspaceRoot(), 'node_modules/.bin/biome'),
+      ...['check', 'apps/web', 'packages/db', 'app.config.ts'],
+    ],
     { cwd: app.root },
   );
   // One after the other: a `tsc` of the scaffold (1.3 GB) beside the app's own `bun test` (1 GB)
   // doubled what one test worker holds, past the per-worker figure its run was planned at.
-  const report = await typecheckScaffold({ files: app.files, app: APP });
+  const compiled = await typecheckScaffold({ files: app.files, app: APP });
   // Running needs the packages by name: `tsc` resolves through its overlay, Bun through these.
   await linkWorkspace(app.root);
-  const tests = await exec([process.execPath, 'test', ...testPaths], {
-    cwd: app.root,
-    env: { NODE_ENV: 'test' },
-  });
+  // Its report beside the output: under an agent Bun prints no passed test's name.
+  const report = join(app.root, '.x/first-run.xml');
+  const tests = await exec(
+    [process.execPath, 'test', '--reporter=junit', `--reporter-outfile=${report}`, ...testPaths],
+    { cwd: app.root, env: { NODE_ENV: 'test' } },
+  );
+  const cases = (await Bun.file(report).text()).matchAll(/<testcase name="([^"]*)"[^>]*\/>/g);
   return {
-    diagnostics: formatDiagnostics(report.diagnostics),
+    diagnostics: formatDiagnostics(compiled.diagnostics),
     lint: `${biome.stdout}${biome.stderr}`,
-    tests: { code: tests.code, output: `${tests.stdout}\n${tests.stderr}` },
+    tests: {
+      code: tests.code,
+      output: `${tests.stdout}\n${tests.stderr}`,
+      passed: [...cases].map(([, name = '']) => name),
+    },
   };
 }
 

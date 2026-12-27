@@ -58,7 +58,7 @@ The bottom rung is `git push` on a plan that costs nothing. No Kubernetes, no Co
 | Concern | What the framework already does |
 |---|---|
 | Port | `packages/http/src/config.ts` reads `env('PORT')`, default 3000 — a platform-assigned port works with no change |
-| Health | `web` and `sync` serve `/healthz` and `/readyz` from `packages/http/src/server.ts`; `/readyz` flips to 503 on SIGTERM before the socket closes. They are the only roles that construct a server — `worker`, `scheduler` and `replicator` open only the metrics listener, which is exactly what rung 0 runs one of |
+| Health | `web` and `sync` serve `/healthz` and `/readyz` from `packages/http/src/server.ts`; `/readyz` flips to 503 on SIGTERM before the socket closes. They are the only roles that construct a server — `worker`, `scheduler` and `replicator` answer both on the metrics listener, the one they open |
 | Release-phase migrations | `ROLE=migrate` runs to completion and exits ([`packages/cli/src/serve.ts`](../../packages/cli/src/serve.ts)); map it to Heroku's release phase or Render's pre-deploy command |
 | Drain | SIGTERM drain is framework behaviour, not a deployment guide ([`11-topology.md`](./11-topology.md)) |
 | Image | Heroku and Render both accept a `Dockerfile`; `x new` writes one at `docker/Dockerfile`, entrypoint `bun apps/web/server.ts` |
@@ -155,7 +155,7 @@ What actually turns on at this rung:
 
 **Do not run `replicator` until live queries are in use.** The chart ships it `enabled: false` for exactly that reason.
 
-**The 50k number is per-node, not per-cluster.** `scripts/bench/restart-bench.ts` boots one `sync` node over `InProcessTransport` and SIGKILLs it. 50,000 clients: all 50,000 reconnected, 49,981 had received a channel patch inside the window; time to that first patch on the reconnected socket p50 54.0s / p90 105.5s; 156,851 connect attempts shed by the `AcceptBudget` before reaching any query path. Recovery is bounded by admission control at its 500/s default, not by the matcher. Multi-node fanout over NATS is *not* what that benchmark measured.
+**The 50k number is per-node, not per-cluster.** `scripts/bench/restart-bench.ts` boots one `sync` node over `InProcessTransport` and SIGKILLs it. 50,000 clients: all 50,000 reconnected, 49,981 had received a channel patch inside the window; time to that first patch on the reconnected socket p50 54.0s / p90 105.5s; 156,851 connect attempts shed by the `AcceptBudget` before reaching any query path. A channel's recovery is bounded by admission control at its 500/s default. Live queries, DB load and multi-node fanout over NATS are *not* what that benchmark measured.
 
 **Reachability, not consistency** — the metric was published as "time-to-consistent" until 2026-08 and could not see a lost patch: a channel topic has no cursor and no re-snapshot, so the timer that stops on the first patch cannot notice a second one that never arrived. The timings are unchanged. Loss is the second run's question: 10,000 clients, a probe every 200ms, **1,666,882 patches received, 0 observed sequence gaps** ([`scripts/bench/results/10k-restart-seq.json`](../../scripts/bench/results/10k-restart-seq.json)), `As of 2026-08` the only run with delivery accounting, and not evidence about 50,000. That zero is a **lower bound on loss**: a gap needs a received frame on each side of it, so anything lost before a connection's first arrival or after its last is uncounted, as is a connection that received nothing at all. The defensible sentence is "no client observed a lost frame" — writing "0 lost" restates a bounded measurement as an absolute, which is the same error "time-to-consistent" made.
 
@@ -407,7 +407,7 @@ Two rules underneath all of them:
 | `x build --target docker\|static` producing an artifact from `x new` output | **true** — the scaffold writes `apps/web/server.ts` and `prerender.ts` |
 | `x build --target binary` producing a runnable artifact | **starts** — compiled and executed by an e2e on every push; never served from a VM |
 | a value that must not be printed staying out of the log | **true** — `Secret` redacts by value, at any depth |
-| a rolling restart on Kubernetes drops no request | **measured green locally, not yet on CI** — `deploy-proof` on kind, `As of 2026-09-23`: 0 of 8,686 requests failed across `helm upgrade` (it was 695 of 8,692 `X_DRAINING` 503s before the HTTP drain fix). Roadmap milestone 11 ([`14-roadmap.md`](./14-roadmap.md)) |
+| a rolling restart on Kubernetes drops no request | **measured, green on CI** — `deploy-proof` on kind, `As of 2026-12-25`: 0 of 9,274 requests failed across `helm upgrade` (it was 695 of 8,692 `X_DRAINING` 503s before the HTTP drain fix). Roadmap milestone 11 ([`14-roadmap.md`](./14-roadmap.md)) |
 | a restart on Compose invisible | **not claimed** — one published port, one binder; rung 2 restarts |
 | YugabyteDB as a target | **untested, with four known blockers** — advisory locks below v2025.1, `USING gin`, replica identity `CHANGE`, non-transactional DDL |
 | Redis / Valkey as the shared tier | **true** — five core commands and one declared-keys `EVAL` |

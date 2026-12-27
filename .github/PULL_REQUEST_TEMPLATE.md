@@ -33,7 +33,7 @@
 ## Verification
 
 ```
-$ x verify
+$ bun run verify
 ```
 
 <!-- Paste the output. If a step is skipped, say why. -->

@@ -8,7 +8,7 @@
     {
       "url": "/",
       "render": "static",
-      "offline": "precache",
+      "offline": "runtime",
       "hydrate": "never",
       "revalidateTags": [],
       "surface": "site",
@@ -281,7 +281,7 @@
     {
       "url": "/search",
       "render": "static",
-      "offline": "precache",
+      "offline": "runtime",
       "hydrate": "idle",
       "revalidateTags": [],
       "surface": "site",
@@ -1128,6 +1128,10 @@
     },
     {
       "code": "X_FOCUS_VISIBLE",
+      "package": "@ultimat3/cli"
+    },
+    {
+      "code": "X_FROZEN_CLOCK_LIMIT",
       "package": "@ultimat3/cli"
     },
     {

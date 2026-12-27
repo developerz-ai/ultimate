@@ -1,5 +1,5 @@
 // The `image-excluded-import` guard `x new` ships, REPORT ONLY: a file the production image ships
-// never imports a path `docker/Dockerfile.dockerignore` drops — the in-image module scan fails on it
+// never imports a path its Dockerfile's ignore file drops — the in-image module scan fails on it
 // after the merge. The excluded set is read from the ignore file. Promoted from two apps' copies.
 
 import { guardCode } from './guard';
@@ -16,11 +16,13 @@ const source =
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
 // step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
-// Why: \`docker/Dockerfile.dockerignore\` keeps \`docs/\`, the tests and whatever else the app lists
+// Why: the image's ignore file keeps \`docs/\`, the tests and whatever else the app lists
 // out of the build context, and the in-image \`x build --target prebuilt\` imports every module under
 // apps/ and packages/ — so one shipped file reaching into an excluded path fails the publish AFTER
 // the merge, where the local gate (which has every directory) cannot see it. The excluded set is
-// READ from the dockerignore, never copied here, so the two cannot drift. A specifier resolves
+// READ from the ignore file, never copied here, so the two cannot drift: the one Docker reads for the
+// Dockerfile a workflow, a compose file, package.json or a script builds, else the only one there is.
+// Where neither settles it, the finding says which file was read. A specifier resolves
 // relatively, through a workspace package's \`exports\`, then through tsconfig \`paths\`. A test-only
 // specifier is \`fixture-in-image\`'s finding, never a second one here. \`import type\` never counts.
 // Not read: a path a file READS (\`Bun.file\`), a specifier built at runtime.
@@ -38,6 +40,7 @@ export function excludedImports(
   ignored: (path: string) => boolean,
   resolve: Resolve,
   devOnly: ReadonlySet<string> = new Set(),
+  ignore: IgnoreName = SCAFFOLDED_IGNORE,
 ): readonly Finding[] {
   const known = new Set(files.map((file) => file.path));
   const findings: Finding[] = [];
@@ -52,8 +55,8 @@ export function excludedImports(
       const at = \`\${file.path}:\${lineOf(text, index)}\`;
       findings.push({
         code: CODE,
-        cause: \`\${at} imports '\${spec}' (\${excluded}), which \${DOCKERIGNORE} keeps out of the production image, and the image ships this file: its \\\`x build --target prebuilt\\\` fails on the import and nothing is published\`,
-        fix: \`if \${file.path} is test support, rename it to *.test.ts or add it to \${DOCKERIGNORE}; if the image needs it, move what it uses out of \${excluded} into apps/ or packages/ — then: x verify --only boundaries\`,
+        cause: \`\${at} imports '\${spec}' (\${excluded}), which \${ignore.path} keeps out of the production image, and the image ships this file: its \\\`x build --target prebuilt\\\` fails on the import and nothing is published\${ignore.doubt}\`,
+        fix: \`if \${file.path} is test support, rename it to *.test.ts or add it to \${ignore.path}; if the image needs it, move what it uses out of \${excluded} into apps/ or packages/ — then: x verify --only boundaries\`,
         at,
       });
     }
@@ -68,7 +71,8 @@ export const guard: Guard = {
   async check(_root, sources) {
     const image = await imageOf(sources);
     if (image === undefined) return [];
-    return excludedImports(image.files, image.ignored, resolverOf(image), image.devOnly);
+    const { files, ignored, devOnly, ignore } = image;
+    return excludedImports(files, ignored, resolverOf(image), devOnly, ignore);
   },
 };
 `;

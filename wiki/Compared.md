@@ -14,7 +14,7 @@ point the harness at yours.
 | any database but Postgres | the same list; [Home](Home) |
 | any renderer but SolidJS | the same list; [Routes and render modes](Routes-And-Render-Modes) |
 | a long track record: released in 2026; who builds on it is stated below | [FAQ](FAQ#is-it-production-ready) |
-| a slow major cadence: from v31, at most one major per 90 days | [Stability](Stability) |
+| a proven major cadence: at most one major per 90 days is the rule from now on, and no full window has passed under it yet, `As of 2026-12` | [Stability](Stability) |
 | a third-party security audit: there has been none | [`SECURITY.md`](https://github.com/developerz-ai/ultimate/blob/main/SECURITY.md) |
 | a plugin API: an app wraps a primitive instead | [Home](Home) |
 | a serverless or edge target: containers only | [Deployment](Deployment) |
@@ -80,7 +80,7 @@ and on dispatch, on a free `ubuntu-latest` runner, and opens a pull request with
 
 | | |
 |---|---|
-| **Pick Meteor instead when** | your data is in MongoDB, Meteor's primary database ([Meteor docs](https://docs.meteor.com/)); you already run a Meteor app |
+| **Pick Meteor instead when** | your data is in MongoDB, Meteor's primary database ([Meteor guide](https://guide.meteor.com/collections)); you already run a Meteor app |
 | **Pick this when** | you want realtime that reuses the one authz system per delivered row: a live query is a `query` with its `policy` ([Queries and live queries](Queries-And-Live-Queries)); you want Postgres and SQL you can read (`postgresDriver()`, `packages/entity/src/pg-driver.ts`) |
 | **What you give up** | MongoDB, and Meteor's package ecosystem |
 
@@ -90,7 +90,7 @@ and on dispatch, on a free `ubuntu-latest` runner, and opens a pull request with
 |---|---|
 | **Pick Phoenix instead when** | you want the BEAM: lightweight processes, supervision and clustering ([Phoenix docs](https://hexdocs.pm/phoenix/overview.html)); you want LiveView's server-held state over a socket |
 | **Pick this when** | you want TypeScript on both sides with one schema per declaration ([Actions](Actions)); you want durable step workflows as a primitive rather than a library choice ([Jobs and workflows](Jobs-And-Workflows)) |
-| **What you give up** | the BEAM's concurrency model and a long-proven runtime. Realtime capacity here is measured on one node: `scripts/bench/results/README.md` |
+| **What you give up** | the BEAM's concurrency model and a long-proven runtime. Real-socket capacity here is measured on one node, fan-out on three: `scripts/bench/results/README.md` |
 
 ## Inngest and Zero
 

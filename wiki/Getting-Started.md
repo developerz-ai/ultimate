@@ -242,7 +242,7 @@ bun run verify
 
 One command. Green means shippable. It is `x verify`: 21 steps, in this order: typecheck, lint, boundaries, filesize, package-shape, errors, unit, contract, live, job, exercise, e2e, eval, drift, contract-diff, budgets, seo, i18n, policy, manifest, roadmap. An app runs 20 of them: `roadmap` is this repository's own.
 
-With a browser installed, a fresh scaffold is green on its first run: 84 s on the laptop above, and the `scaffold-smoke` job in this repository's `ci.yml` holds it there on every push.
+With a browser installed, a fresh scaffold is green on its first run: 84 s on the laptop above, and the `scaffold-smoke` job in this repository's `ci.yml` holds it there on every change that is not prose only.
 
 | The gate, unlike the app, looks for | Without it |
 |---|---|
@@ -254,10 +254,10 @@ A red step names its fix:
 ```text
 X_DB_DRIFT: schema differs from migrations
   cause: table "posts" has column "publish_at" not present in any migration
-  fix:   bunx x db gen "add publish_at"
+  fix:   bunx x db gen "add publish_at"   # declare publish_at on its entity first, or this writes nothing; no entity should hold it: restore the edited migration, then bunx x db reset
 ```
 
-`x verify --json` emits the same content machine-readably. CI runs the same gate, cut into parts — a check that lives only in CI is a check you cannot run.
+`bunx x verify --json` emits the same content machine-readably. CI runs the same gate, cut into parts — a check that lives only in CI is a check you cannot run.
 
 ## Where next
 

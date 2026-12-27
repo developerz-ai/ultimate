@@ -206,6 +206,29 @@ describe('unit · the dev-notice seam is passed in, never reached for', () => {
   });
 });
 
+test("unit · x dev's script opens the app's own error page, where no comment of the file holds it", async () => {
+  const served = async (own: string): Promise<string | undefined> =>
+    devHooks({ devHead: () => '<script></script>', errorPage: async () => own }).errorPage?.(
+      404,
+      context('/gone'),
+    );
+  // After the doctype: anything before one puts the page in quirks mode.
+  expect(await served('\n<!DOCTYPE html>\n<html lang="de"><h1>Gone</h1><!-- to do')).toBe(
+    '\n<!DOCTYPE html><script></script>\n<html lang="de"><h1>Gone</h1><!-- to do',
+  );
+  expect(await served('<!-- ours -->\n<!doctype html><h1>Gone</h1>')).toBe(
+    '<!-- ours -->\n<!doctype html><script></script><h1>Gone</h1>',
+  );
+  // No doctype of the document's, whatever its text or a comment says.
+  for (const own of [
+    '<h1>Gone</h1>',
+    '<h1>Gone</h1><!-- add <!DOCTYPE html>',
+    '<!-- add <!DOCTYPE html> <h1>Gone</h1>',
+  ]) {
+    expect(await served(own)).toBe(`<script></script>${own}`);
+  }
+});
+
 // The fourth seam: what a miss means. Every web role boots through these hooks, so a caller that
 // derived an action's URL under the wrong path style is told so in `x dev` and in production alike.
 describe('unit · a route miss is explained by the action surface', () => {

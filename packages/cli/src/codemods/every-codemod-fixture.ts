@@ -23,6 +23,7 @@ import { FROZEN_SETUP_EDIT } from './ci-frozen-install';
 import type { Codemod } from './codemod';
 import { composeDevName, DEV_COMPOSE_PATH } from './compose-dev-name';
 import { FROZEN_DEV_COMPOSE_SHOP } from './compose-dev-name-frozen-fixture';
+import { VIEWER_CAUSE } from './dev-viewer-cause';
 import { DOCS_ENV_GUARD_EDITS } from './docs-env-guard';
 import { MANY_AGENTS_ROW } from './docs-many-agents';
 import {
@@ -370,6 +371,10 @@ const SINCE_33_2: Readonly<Record<string, () => Files>> = {
   'offline-budget': () => ({
     'apps/web/app/posts/page.tsx': `export const config = defineRoute({\n${OFFLINE_33_2}\n});\n`,
   }),
+  'dev-viewer-cause': () => {
+    const path = 'apps/web/app/auth/authenticator.ts';
+    return { [path]: undo(today(authFiles(names('shop')), path), [VIEWER_CAUSE]) };
+  },
   'dockerignore-tests': () => ({ 'docker/Dockerfile.dockerignore': '**/.env\nnode_modules\n' }),
 };
 
