@@ -315,6 +315,56 @@ describe('the clear-pages message', () => {
     },
   );
 
+  // Two tabs sign out, or one button is pressed twice. Whichever listing answers late, the other
+  // sign-out has ended by then, and must not have let a page in before the first has.
+  // The mode that keeps a member's pages lists theirs first, each time.
+  test.each([
+    { mode: 'never', late: 0 },
+    { mode: 'never', late: 1 },
+    { mode: 'last-member', late: 0 },
+    { mode: 'last-member', late: 1 },
+    { mode: 'last-member', late: 2 },
+    { mode: 'last-member', late: 3 },
+  ] as const)(
+    'asked for twice at once, a page after both is kept ($mode, listing $late late)',
+    async (run) => {
+      const sw = swHarness();
+      const offline = { ...config.offline, personalPages: run.mode };
+      const feed: PwaRoute = { path: '/feed', surface: 'app', mode: 'stream', offline: 'runtime' };
+      sw.load(generateServiceWorker([...routes, feed], { ...config, offline }, 'build-1').source);
+      await sw.install();
+      let who = 'ana';
+      sw.answerWith((request) =>
+        request.url.endsWith('/feed')
+          ? new Response(`feed of ${who}`, { headers: { 'x-ultimate-scope': who } })
+          : new Response(`about, as ${who} saw it`),
+      );
+      await sw.request('/about');
+      await sw.request('/feed');
+      let list: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        list = resolve;
+      });
+      let asked = 0;
+      sw.listAfter(async () => {
+        asked += 1;
+        if (asked === run.late + 1) await held;
+      });
+      const left = [1, 2].map(() => sw.message({ type: 'clear-pages' }));
+      who = 'ben';
+      await sw.respond('/about');
+      await sw.respond('/feed');
+      for (let turn = 0; turn < 20; turn += 1) await new Promise((done) => setTimeout(done, 0));
+      list();
+      await Promise.all(left);
+      await sw.settled();
+      sw.goOffline();
+      expect(await (await sw.request('/about')).text()).toBe('about, as ben saw it');
+      const shown = await (await sw.respondNavigate('/feed')).text();
+      expect(shown).toBe(run.mode === 'never' ? 'bytes for /offline' : 'feed of ben');
+    },
+  );
+
   test('leaves the precache alone — the marketing pages still answer offline', async () => {
     const sw = swHarness();
     sw.load(generateServiceWorker(routes, config, 'build-1').source);

@@ -355,6 +355,9 @@ describe('unit · searchDocs · a question that is a command line', () => {
     ] as const) {
       expect(searchDocs([page('wiki.A', says)], query)).toHaveLength(1);
     }
+    // By the command, and not by the one word of it that any page may hold.
+    const says = 'x g route <path>';
+    expect(better('x g route my --json', 'a route of ours', says)).toBe(says);
   });
 
   // `x` and `g` are no words to rank by, and the command is there all the same.
@@ -365,6 +368,13 @@ describe('unit · searchDocs · a question that is a command line', () => {
       ['wiki.B', ['x g']],
     ]);
     expect(searchDocs(pages, 'x')).toEqual([]);
+  });
+
+  test('a heading says it as well as the prose under it does', () => {
+    const titled = { ...page('wiki.B', 'writes what you name'), title: 'Generators: `x g`' };
+    expect(searchDocs([page('wiki.A', 'an x and a g'), titled], 'x g')).toMatchObject([
+      { entry: { topic: 'wiki.B' }, matched: ['x g'] },
+    ]);
   });
 
   test('and one that shares its flags alone is not', () => {

@@ -148,6 +148,7 @@ describe('unit · frozen-clock-limit · what is right', () => {
       "ctx.clock ?. set ('2026-01-02T00:00:00Z');",
       "clock.advance?.('3d');",
       'import { advanceClock as tick } from "@ultimat3/testing"; tick(10);',
+      'import { advanceClock as tick } from "@ultimat3/testing"; tick?.(10);',
       'jest.useFakeTimers();',
       'jest.advanceTimersByTime(10);',
       'setSystemTime(LATER);',
@@ -163,6 +164,8 @@ describe('unit · frozen-clock-limit · what is right', () => {
     for (const other of [
       "import { advanceClock } from '@ultimat3/testing';",
       "import { advanceClock as tick } from '@ultimat3/testing';",
+      // Another `tick`, in its own block alone.
+      "import { advanceClock as tick } from '@ultimat3/testing'; { const tick = beat; tick(10); }",
       'await pager.advancePage();',
       'advance(10);',
       'cursor.advance(10);',

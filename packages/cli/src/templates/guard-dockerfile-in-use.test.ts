@@ -267,6 +267,7 @@ describe('unit · the Dockerfile in use · what names one', () => {
     const escaped = 'docker build --build-arg "TITLE=a | b" -f deploy/web.Dockerfile .';
     expect(named('package.json', JSON.stringify({ image: escaped }))).toEqual(web);
     expect(named('a.sh', 'docker build -f "deploy/my file" .')).toEqual(['deploy/my file']);
+    expect(named('a.sh', 'docker build -f "deploy/my\tfile" .')).toEqual(['deploy/my\tfile']);
     // The quote that ends the command opens none.
     const spawned = `exec("docker build -f deploy/web.Dockerfile ."); exec("test -f a.Dockerfile")`;
     expect(named('scripts/image.ts', spawned)).toEqual(web);

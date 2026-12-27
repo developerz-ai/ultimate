@@ -101,8 +101,8 @@ const untagged = (document: Response): Response =>
 
 interface Tab {
   readonly to: ReadableStreamDefaultController<Uint8Array>;
-  /** It had not read the last thing it was sent when there was a new verdict: it is given the newest. */
-  behind: boolean;
+  /** What it is told once it has read the last thing: the newest verdict, or that its place is gone. */
+  owed: 'page' | 'rest' | undefined;
 }
 
 const encoder = new TextEncoder();
@@ -123,6 +123,8 @@ export function devRefresh(input: {
   /** What the build under way has over the generation served, a failed one before it included. */
   const building = new Set<string>();
   const tabs = new Set<Tab>();
+  /** Those that lost their place and have not read so yet. */
+  const leaving = new Set<Tab>();
 
   /** A generation the tabs were not told to refresh for, since more had been saved when it landed. */
   let untold = false;
@@ -133,11 +135,19 @@ export function devRefresh(input: {
     frame('page', JSON.stringify({ generation: generation(), ready: ready() }));
   /** Room for one: a tab that has not read the last thing it was sent would queue the rest for good. */
   const reads = ({ to }: Tab): boolean => (to.desiredSize ?? 0) > 0;
+  const hand = (tab: Tab): void => {
+    const { owed } = tab;
+    if (owed === undefined) return;
+    // Before it is given: a tab that waits for it has it at once, and asks for more from in here.
+    tab.owed = undefined;
+    tab.to.enqueue(owed === 'page' ? page() : frame('rest', ''));
+  };
+  const owe = (tab: Tab, what: 'page' | 'rest'): void => {
+    tab.owed = what;
+    if (reads(tab)) hand(tab);
+  };
   const tell = (): void => {
-    for (const tab of tabs) {
-      if (reads(tab)) tab.to.enqueue(page());
-      else tab.behind = true;
-    }
+    for (const tab of tabs) owe(tab, 'page');
   };
   const beat = setInterval(() => {
     for (const tab of tabs) if (reads(tab)) tab.to.enqueue(frame('beat', ''));
@@ -147,23 +157,33 @@ export function devRefresh(input: {
   const close = (): void => {
     closed = true;
     clearInterval(beat);
-    for (const tab of tabs) tab.to.close();
+    for (const tab of [...tabs, ...leaving]) {
+      hand(tab);
+      tab.to.close();
+    }
     tabs.clear();
+    leaving.clear();
   };
   // At the drain's first phase: a stream never ends by itself, and a restart waited for each one
   // until the drain's deadline cut it.
   const unregister = onShutdown('dev-refresh', close, { phase: 'accept' });
+
+  /** Ends the stream of a tab that was told its place is gone. */
+  const left = (tab: Tab): void => {
+    if (tab.owed === undefined && leaving.delete(tab)) tab.to.close();
+  };
 
   /** The newest three keep their place: the tab opened or shown last is the one being looked at. */
   const admit = (tab: Tab): void => {
     for (const oldest of tabs) {
       if (tabs.size < REFRESH_STREAMS) break;
       tabs.delete(oldest);
-      oldest.to.enqueue(frame('rest', ''));
-      oldest.to.close();
+      leaving.add(oldest);
+      owe(oldest, 'rest');
+      left(oldest);
     }
     tabs.add(tab);
-    tab.to.enqueue(page());
+    owe(tab, 'page');
   };
 
   const events = (request: UltimateRequest): Response => {
@@ -174,17 +194,19 @@ export function devRefresh(input: {
     let held: Tab | undefined;
     const body = new ReadableStream<Uint8Array>({
       start(to) {
-        held = { to, behind: false };
+        held = { to, owed: undefined };
         admit(held);
       },
       // It has read: the verdicts it missed are one now.
-      pull(to) {
-        if (held?.behind !== true) return;
-        held.behind = false;
-        to.enqueue(page());
+      pull() {
+        if (held === undefined) return;
+        hand(held);
+        left(held);
       },
       cancel() {
-        if (held !== undefined) tabs.delete(held);
+        if (held === undefined) return;
+        tabs.delete(held);
+        leaving.delete(held);
       },
     });
     return applyCacheHeaders(stream(body, { contentType: 'text/event-stream' }), NO_STORE);

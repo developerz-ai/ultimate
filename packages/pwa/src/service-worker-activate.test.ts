@@ -247,17 +247,27 @@ describe('the emitted activate block, executed', () => {
     expect(since).toEqual(['/styles/a.css', '/_x/assets/b.js', '/styles/c.css']);
   });
 
+  test('a tag is known by its whole name', async () => {
+    const { since } = await openedFirst(
+      '<script-widget></script-widget><link rel="stylesheet" href="/styles/a.css">' +
+        '<script>"</script-widget><link href=/styles/text.css>"</script >' +
+        '<link-card href="/styles/card.css"></link-card><base-line href="/styles/no/"></base-line>' +
+        '<link rel="stylesheet" href="styles/b.css"><script defer src="/_x/assets/c.js"></script>',
+    );
+    expect(since).toEqual(['/styles/a.css', '/styles/b.css', '/_x/assets/c.js']);
+  });
+
   test.each([
-    ['<base href="/styles/">', ['/styles/theme.css', '/styles/b.css']],
-    ["<BASE target=_top href='/styles/dark/'>", ['/styles/dark/theme.css', '/styles/b.css']],
+    ['<base href="/styles/">', ['/styles/styles/theme.css', '/styles/b.css']],
+    ["<BASE target=_top href='/styles/dark/'>", ['/styles/dark/styles/theme.css', '/styles/b.css']],
     // Its sheets are the other origin's, and only an address in full is this one's.
     ['<base href="https://cdn.test/styles/">', []],
-    ['<!-- <base href="/styles/"> -->', ['/styles/b.css']],
-    // No address: the browser passes it over.
-    ['<base href="http://[">', ['/styles/b.css']],
+    ['<!-- <base href="/styles/"> -->', ['/styles/theme.css', '/styles/b.css']],
+    // No address: the browser passes it over, and goes by the document's.
+    ['<base href="http://[">', ['/styles/theme.css', '/styles/b.css']],
   ])('a relative address is one under the page’s %s', async (base, kept) => {
     const { since } = await openedFirst(
-      `${base}<link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="/styles/b.css">`,
+      `${base}<link rel="stylesheet" href="styles/theme.css"><link rel="stylesheet" href="/styles/b.css">`,
     );
     expect(since).toEqual(kept);
   });

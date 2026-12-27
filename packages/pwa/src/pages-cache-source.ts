@@ -131,12 +131,13 @@ function fallbackFor(rule,req){return rule.c==='pages'?()=>pageOffline(req):()=>
 // before the last sign-out, cleared, is kept, whoever is signed in by the time it is answered.
 let asks=0,cleared=0;
 // Every build's pages cache, and every per-member partition. The browser may take its time: a page
-// asked for since the sign-out goes into a cache opened after it, never into one on its way out.
+// asked for since the sign-out goes into a cache opened after it, never into one on its way out. Two
+// sign-outs at once end one after the other, and clearing is the end of the last.
 let clearing=Promise.resolve();
 const opened=()=>clearing.then(()=>caches.open(PAGES));
 function dropPages(before){
-  const dropped=(async()=>{
-    await before;
+  const first=clearing,dropped=(async()=>{
+    await first;await before;
     const names=await caches.keys();
     await Promise.all(names.filter((n)=>n.startsWith(PAGES_PREFIX)).map((n)=>caches.delete(n)))
   })();

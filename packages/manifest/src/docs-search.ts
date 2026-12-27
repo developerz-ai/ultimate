@@ -34,7 +34,7 @@ const COMMAND_WORDS = 3;
 
 /**
  * The words after `x`, or none for a sentence, `x is what`: a stop word says so where no flag follows.
- * Before one it is a name, `x g route my --json`, and the command ends at it.
+ * Where one does it is a name, and it and all after it are left out: `x g route my --json` is `g route`.
  */
 function commandWords(query: string): readonly string[] {
   const [, said, flag] = COMMAND.exec(joinSignIn(query)) ?? [];
@@ -227,7 +227,7 @@ function scoreEntry(entry: DocEntry, question: Question): DocHit | undefined {
     if (score + textScore > before && owed.has(word)) covered += 1;
   }
   score += Math.min(textScore, MAX_TEXT_SCORE);
-  const said = command.find((form) => form.said.test(textLower));
+  const said = command.find((form) => form.said.test(titleLower) || form.said.test(textLower));
   score += said?.bonus ?? 0;
   if (said !== undefined && matched.length === 0) matched.push(said.text);
   // The coverage floor exists to refuse an entry that merely MENTIONS one word of a long question.

@@ -160,15 +160,17 @@ describe('a streamed response through the worker', () => {
   });
 
   test.each([
-    ['a private stream (network-first)', '/feed', { 'x-ultimate-scope': 's1' }],
-    ['a shareable isr page (network-first)', '/about', {}],
-    ['a shareable ssr page (network-first)', '/news', {}],
-    ['a shareable page (stale-while-revalidate, by override)', '/legacy', {}],
+    ['a private stream (network-first)', '/feed', { 'x-ultimate-scope': 's1' }, 'never'],
+    ['a private stream that is kept', '/feed', { 'x-ultimate-scope': 's1' }, 'last-member'],
+    ['a shareable isr page (network-first)', '/about', {}, 'never'],
+    ['a shareable ssr page (network-first)', '/news', {}, 'never'],
+    ['a shareable page (stale-while-revalidate, by override)', '/legacy', {}, 'never'],
   ] as const)(
     '%s: the page reads the first chunk before the body ends',
-    async (_label, path, extra) => {
+    async (_label, path, extra, personalPages) => {
       const sw = swHarness();
-      sw.load(generateServiceWorker(streamedRoutes, config, 'build-1').source);
+      const app = { ...config, offline: { ...config.offline, personalPages } };
+      sw.load(generateServiceWorker(streamedRoutes, app, 'build-1').source);
       const gate = gatedBody();
       sw.answerWith(() => new Response(gate.body, { headers: { ...extra } }));
 

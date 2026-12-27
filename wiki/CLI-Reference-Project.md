@@ -132,7 +132,7 @@ per save ([`app-reload-graph.ts`](https://github.com/developerz-ai/ultimate/blob
 
 **The open tab refreshes itself, `As of 2026-12`.** Once the new code is served, a page `x dev`
 rendered before it is refreshed, after a reload and after a restart. The three tabs that connected last
-are told at once, any other when it is shown or focused, and one with text you typed asks first. The terminal's line says how many were told, as `, 1 open tab(s) told to refresh` for one, and nothing of it when no tab is open.
+are told at once, any other when it is shown or focused, and one with text you typed asks first. The terminal's line says how many open tabs were offered the update, as `, 1 open tab(s) told to refresh` for one, and nothing of it when no tab is open.
 
 | Case | The tab |
 |---|---|

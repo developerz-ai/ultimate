@@ -1,7 +1,7 @@
 // What `x dev` tells the open tabs, asked of the real routes through the real pipeline: when a page
 // is refreshed, when it waits, and that no number of tabs holds more than three connections.
 
-import { afterEach, describe, expect, jest, test } from 'bun:test';
+import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { drain, resetLifecycle } from '@ultimat3/core';
 import { defineHttpConfig, html, httpServer } from '@ultimat3/http';
 import { E2E_ROOT_ENV } from '@ultimat3/testing';
@@ -287,6 +287,52 @@ describe('connections', () => {
     expect(await pageOf(tab)).toEqual({ generation: newest, ready: true });
     of.touch(PAGE);
     expect(await pageOf(tab)).toEqual({ generation: newest, ready: false });
+  });
+
+  test('a stream that ends says first what its tab was behind by', async () => {
+    const of = started();
+    const [tab, evicted] = [await open(of), await open(of)];
+    of.land(PAGE, []);
+    const newest = generationIn(of.tag());
+    of.close();
+    for (const each of [tab, evicted]) {
+      expect((await pageOf(each)).generation).not.toBe(newest);
+      expect(await pageOf(each)).toEqual({ generation: newest, ready: true });
+      expect(await each.next()).toBeUndefined();
+    }
+  });
+
+  test('a tab that has not read its last word is given no second one, not even that it lost its place', async () => {
+    const full: string[] = [];
+    const real = ReadableStreamDefaultController.prototype.enqueue;
+    const given = spyOn(ReadableStreamDefaultController.prototype, 'enqueue').mockImplementation(
+      function (this: ReadableStreamDefaultController, chunk) {
+        const text = chunk instanceof Uint8Array ? new TextDecoder().decode(chunk) : '';
+        if ((this.desiredSize ?? 0) <= 0) full.push(text);
+        real.call(this, chunk);
+      },
+    );
+    try {
+      const of = started();
+      const oldest = await open(of);
+      for (let index = 0; index < REFRESH_STREAMS; index += 1) await open(of);
+      expect(given).toHaveBeenCalledTimes(REFRESH_STREAMS + 1);
+      expect((await oldest.next())?.event).toBe('page');
+      expect((await oldest.next())?.event).toBe('rest');
+      expect(await oldest.next()).toBeUndefined();
+      expect(full).toEqual([]);
+    } finally {
+      given.mockRestore();
+    }
+  });
+
+  test('a drain ends the stream of a tab that has not read that it lost its place', async () => {
+    const of = started();
+    const oldest = await open(of);
+    for (let index = 0; index < REFRESH_STREAMS; index += 1) await open(of);
+    of.close();
+    const said = [await oldest.next(), await oldest.next(), await oldest.next()];
+    expect(said.map((one) => one?.event)).toEqual(['page', 'rest', undefined]);
   });
 
   test('a tab that left is counted no more', async () => {

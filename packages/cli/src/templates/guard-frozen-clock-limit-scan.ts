@@ -135,11 +135,11 @@ interface Frame {
   readonly outside: Map<string, Held | undefined>;
 }
 
-/** What a name holds: a `Date.now()`, or a difference of two. */
-type Held = 'instant' | 'elapsed';
+/** What a name holds: a `Date.now()`, a difference of two, or `advanceClock` under another name. */
+type Held = 'instant' | 'elapsed' | 'mover';
 
-/** What stands between a word and what is written after it, read once per word. */
-const SPACE = /\s*/y;
+/** What stands between a word and what is written after it, a `?.(`'s dot too. Read once per word. */
+const SPACE = /\s*(?:\?\.\s*(?=\())?/y;
 
 const sticky = (pattern: RegExp, text: string, at: number): RegExpExecArray | null => {
   pattern.lastIndex = at;
@@ -167,9 +167,9 @@ export function frozenElapsed(source: string): readonly FrozenElapsed[] {
   if (!READS_CLOCK.test(source)) return [];
   const code = codeOf(source);
   if (MOVES_CLOCK.test(code)) return [];
-  const renamed = RENAMED.exec(code)?.[1];
   const found: FrozenElapsed[] = [];
-  const held = new Map<string, Held>();
+  const renamed = RENAMED.exec(code)?.[1];
+  const held = new Map<string, Held>(renamed === undefined ? [] : [[renamed, 'mover']]);
   const frames: { readonly frame: Frame; readonly own: boolean; readonly block: boolean }[] = [];
   /** The open `{` alone, innermost last: where a declared name lives. */
   const blocks: Frame[] = [];
@@ -194,7 +194,7 @@ export function frozenElapsed(source: string): readonly FrozenElapsed[] {
       const top = frames.at(-1)?.frame;
       if ('([{'.includes(text)) {
         const called = text === '(' && beside ? word.name : '';
-        if (called === renamed) return [];
+        if (held.get(called) === 'mover') return [];
         if (REAL_CLOCK.test(called)) {
           const scope = binding.using ? blocks.at(-1) : undefined;
           if (scope === undefined || !CALLEE.test(code.slice(binding.from, at))) return [];
@@ -234,7 +234,7 @@ export function frozenElapsed(source: string): readonly FrozenElapsed[] {
       continue;
     }
     const kind = name === undefined ? 'instant' : held.get(name);
-    if (kind === undefined) continue;
+    if (kind === undefined || kind === 'mover') continue;
     if (kind === 'instant') {
       const start = sticky(MINUS, code, end)?.[1];
       if (start === undefined) {
