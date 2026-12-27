@@ -80,6 +80,8 @@ describe('unit · memoryLocks', () => {
     // The one beside it has the bound, so once it gave up the bound is past for both.
     const bounded = locks.turn('k', undefined, () => order.push('never'));
     expect(await bounded.catch(() => 'gave up')).toBe('gave up');
+    // The holder's work is under way still, and so nothing behind it began.
+    expect(order).toEqual([]);
     release.resolve();
     await Promise.all([held, patient]);
     expect(order).toEqual(['holder done', 'patient ran']);

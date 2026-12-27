@@ -272,8 +272,8 @@ export const aggregateMinor = <Row>(
     return Number(units);
   }
   // The answer is here already: a smallest or a largest IS one row, which no filter may leave out and
-  // a read of the rows refuses.
+  // a read of the rows refuses. Asked again, the rows may have changed.
   const cause = `${entity.$name}.${fn}('${property}') is ${total} minor units, past ±2^53 — no JS number holds it and MoneyValue.minor is one`;
-  const fix = `db.${entity.$name}.${fn}('${property}').catch((error) => { if (error.meta?.minor === undefined) throw error; return BigInt(error.meta.minor); })   // on your chain: the exact amount in minor units, as a bigint`;
+  const fix = `BigInt(error.meta.minor)   // error being this refusal, as the catch around ${fn}('${property}') has it: the exact amount in minor units`;
   throw new AmountPastMinor({ cause, fix }, total);
 };

@@ -23,8 +23,8 @@ export const WIDENED: Readonly<Record<string, Widened>> = Object.freeze({
     why: "why: every ColumnExpr is expr.ts's own, handed to a check; the app calls atLeast(), which takes another column beside the number or bigint it took, as eq() always did",
   },
   '@ultimat3/entity#ReadBuilder.andWhere': {
-    code: '54ca5d69',
-    why: "why: every ReadBuilder is entity's own, and the app calls andWhere(), which takes 'price.currency' and 'price.minor' beside every column it took: both ran already and did not compile",
+    code: '72a89317',
+    why: "why: the two overloads of 33.3 stand word for word, last, so a column type read off andWhere() is what it was (type-pins-money-path.ts); one more, first, takes 'price.currency' and 'price.minor', which ran already and did not compile",
   },
   '@ultimat3/seo#FeedChannel.feedUrl': {
     code: 'f54b4211',

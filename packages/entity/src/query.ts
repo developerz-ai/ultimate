@@ -65,15 +65,20 @@ export interface ReadBuilder<Row, S extends SealedKeySet = NoSealedKeys>
     ChainWrites<Row> {
   /** Equality on the columns given. `where({ orgId })` is what satisfies the tenancy guard. */
   where(filter: RowPatch<Filterable<Row, S>>): ReadBuilder<Row, S>;
-  // NULL is never sealed, so its tests take ANY column. First: `Parameters<…>` reads the last.
-  // A money column is compared by its parts, `'total.currency'`: whole, it is three columns.
+  // A money column is compared by its parts, `'total.currency'`: whole, it is three columns. They
+  // stand in no other overload, so the column an app reads off this method is still a column.
   andWhere(
-    column: (keyof Row & string) | MoneyPath<Row>,
+    column: MoneyPath<Row>,
+    ...asked: [op: 'is-null' | 'is-not-null', value?: unknown] | [op: Operator, value: unknown]
+  ): ReadBuilder<Row, S>;
+  // NULL is never sealed, so its tests take ANY column. First: `Parameters<…>` reads the last.
+  andWhere(
+    column: keyof Row & string,
     op: 'is-null' | 'is-not-null',
     value?: unknown,
   ): ReadBuilder<Row, S>;
   andWhere(
-    column: Exclude<keyof Row & string, S['opaque']> | MoneyPath<Row>,
+    column: Exclude<keyof Row & string, S['opaque']>,
     op: Operator,
     value: unknown,
   ): ReadBuilder<Row, S>;

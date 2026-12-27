@@ -91,21 +91,37 @@ describe.each(drivers)(
       }),
     ];
 
-    /** How many rows a delete reached, taken back. */
-    const deleted = async (chain: { deleteAll(): Promise<number> }): Promise<number> => {
+    /** What `work` answers before all it wrote is taken back. */
+    const undone = async <R>(work: () => Promise<R>): Promise<R> => {
       const undo = new RangeError('undone by the test');
-      let reached = -1;
+      const answers: R[] = [];
       await driver
         .transactor()
         .run(async () => {
-          reached = await chain.deleteAll();
+          answers.push(await work());
           throw undo;
         })
         .catch((error: unknown) => {
           if (error !== undo) throw error;
         });
-      return reached;
+      return answers[0] as R;
     };
+    const labelsOf = (rows: readonly { readonly label: string }[]) =>
+      rows.map((row) => row.label).sort();
+
+    /** The rows a delete reached. */
+    const deleted = (chain: { deleteAll(): Promise<number> }) =>
+      undone(async () => {
+        const count = await chain.deleteAll();
+        const left = labelsOf(await db.docs.all());
+        const gone = every.filter((label) => !left.includes(label));
+        expect(gone).toHaveLength(count);
+        return gone;
+      });
+
+    /** The rows an update reached: no row holds this note before. */
+    const NOTE = { n: 9 };
+    const noted = async () => labelsOf(await db.docs.andWhere('note', 'eq', NOTE).all());
 
     const none = { kind: undefined, tag: undefined };
     const far = { b: { y: [1, { p: 0.1 }] } };
@@ -141,7 +157,19 @@ describe.each(drivers)(
         { b: { y: [1] }, c: {} },
         'c in the operand',
       ],
-      // A key may be somebody's address: one that is no name is not repeated.
+      // A key may be somebody's address or number: only a list's place is counted.
+      [
+        'every key of one under a number',
+        { a: null, 4711: none },
+        { a: null, 4711: {} },
+        '[…] in the operand',
+      ],
+      [
+        'every key of one under a key with digits',
+        { b2c4: none },
+        { b2c4: {} },
+        '[…] in the operand',
+      ],
       [
         'every key of one under a key that is data',
         { 'a@b.c': none },
@@ -169,10 +197,14 @@ describe.each(drivers)(
           warn.mockClear();
           const plain = chainsOf(op, left);
           for (const [at, chain] of chainsOf(op, value).entries()) {
-            const wanted = (await plain[at]?.count()) ?? -1;
-            expect(wanted).toBeGreaterThan(0);
+            const wanted = labelsOf((await plain[at]?.all()) ?? []);
+            expect(wanted).not.toEqual([]);
             expect([op, at, await deleted(chain)]).toEqual([op, at, wanted]);
-            expect([op, at, await chain.updateAll({ note: null })]).toEqual([op, at, wanted]);
+            const updated = await undone(async () => {
+              await chain.updateAll({ note: NOTE });
+              return noted();
+            });
+            expect([op, at, updated]).toEqual([op, at, wanted]);
           }
           expect(warn.mock.calls.map(([event]) => event)).toEqual(['entity.json.unset_key']);
         }
@@ -193,7 +225,7 @@ describe.each(drivers)(
               expect(refusal.cause).toContain(
                 ` every key of ${named} of ${op} on data is undefined`,
               );
-              expect(refusal.cause).not.toContain('a@b.c');
+              expect(refusal.cause).not.toMatch(/a@b\.c|4711|b2c4/);
             }
           }
         }
@@ -201,22 +233,51 @@ describe.each(drivers)(
       },
     );
 
+    test('a key counts as it is written, whatever a toJSON makes of its object afterwards', async () => {
+      const asked = () => {
+        const whole: Record<string, unknown> = {
+          a: {
+            toJSON: () => {
+              whole['a'] = undefined;
+              return 1;
+            },
+          },
+          b: undefined,
+        };
+        return whole;
+      };
+      for (const op of ['contains', 'neq'] as const) {
+        const wanted = await labels(op, { a: 1 });
+        expect(await deleted(db.docs.andWhere('data', op, asked()))).toEqual(wanted);
+      }
+    });
+
     test('an empty object somebody wrote is meant, at any depth: every write goes on, and nothing is said', async () => {
       for (const written of [{}, { b: {} }, { a: null, b: {} }, { b: { y: [1, {}] } }]) {
         for (const op of ['contains', 'neq'] as const) {
-          const wanted = await db.docs.andWhere('data', op, written).count();
-          expect(wanted).toBeGreaterThan(0);
-          for (const chain of chainsOf(op, written)) expect(await deleted(chain)).toBe(wanted);
+          const wanted = await labels(op, written);
+          expect(wanted).not.toEqual([]);
+          for (const chain of chainsOf(op, written)) expect(await deleted(chain)).toEqual(wanted);
         }
       }
       expect(warn).not.toHaveBeenCalled();
     });
 
-    test('a write by eq, in or contained-by finds no more rows by a key that is left out', async () => {
-      const at = db.docs.where({ label: 'nobody' });
-      expect(await at.andWhere('data', 'eq', none).deleteAll()).toBe(0);
-      expect(await at.andWhere('data', 'in', [none]).deleteAll()).toBe(0);
-      expect(await at.andWhere('data', 'contained-by', none).deleteAll()).toBe(0);
+    test('a write by eq, in or contained-by reaches what is left, and no row more', async () => {
+      for (const [op, value] of [
+        ['eq', none],
+        ['in', [none, 'draft']],
+        ['contained-by', none],
+        ['contained-by', { a: 1, ...none }],
+      ] as const) {
+        const wanted = {
+          eq: ['empty'],
+          in: ['empty', 'text'],
+          'contained-by': 'a' in value ? ['empty', 'object'] : ['empty'],
+        }[op];
+        const reached = await deleted(db.docs.andWhere('data', op, value));
+        expect([op, value, reached]).toEqual([op, value, wanted]);
+      }
     });
 
     /** Answers `first` once, and then another value each time, as a counter or a clock would. */
@@ -230,45 +291,54 @@ describe.each(drivers)(
     };
 
     test.each(['object', 'function'] as const)(
-      'the toJSON of an %s is asked once, for all the statements of a call',
+      'the toJSON of an %s is asked once for all the statements of a call, which reach the rows of its first answer',
       async (shape) => {
-        const at = () => db.docs.where({ label: 'object' });
+        const docsRepo = () => driver.repo(docs);
         for (const op of OPS) {
-          const calls: readonly (readonly [
-            string,
-            (value: unknown) => Promise<unknown> | undefined,
-          ])[] = [
-            ['all', (value) => at().andWhere('data', op, value).all()],
-            ['count', (value) => at().andWhere('data', op, value).count()],
-            ['countBy', (value) => at().andWhere('data', op, value).countBy('label')],
-            ['countBy filter', (value) => at().countBy('label', { where: [['data', op, value]] })],
+          const asOperand = (value: unknown) => (op === 'in' ? [value, 'draft'] : value);
+          const wanted = await labels(op, asOperand({ a: 1 }));
+          expect(await labels(op, asOperand({ other: 2 }))).not.toEqual(wanted);
+          const where = (value: unknown) => [{ column: 'data', op, value }];
+          const chain = (value: unknown) => db.docs.andWhere('data', op, value);
+          const calls: readonly (readonly [string, (value: unknown) => Promise<unknown>])[] = [
+            ['all', async (value) => labelsOf(await chain(value).all())],
+            ['count', async (value) => wanted.slice(0, await chain(value).count())],
+            ['countBy', async (value) => [...(await chain(value).countBy('label')).keys()].sort()],
+            [
+              'countBy filter',
+              async (value) =>
+                [...(await db.docs.countBy('label', { where: [['data', op, value]] }))]
+                  .flatMap(([label, count]) => (count === 1 ? [label] : []))
+                  .sort(),
+            ],
             [
               'latestBy',
-              (value) => at().andWhere('data', op, value).latestBy('label', { order: 'id' }),
+              async (value) => labelsOf(await chain(value).latestBy('label', { order: 'id' })),
             ],
             [
               'updateAll',
-              (value) => at().andWhere('data', op, value).updateAll({ label: 'object' }),
+              (value) =>
+                undone(async () => {
+                  await chain(value).updateAll({ note: NOTE });
+                  return noted();
+                }),
             ],
             [
               'updateWhereReturning',
               (value) =>
-                driver
-                  .repo(docs)
-                  .updateWhereReturning?.(
-                    { label: 'object' },
-                    { label: 'object' },
-                    { where: [{ column: 'data', op, value }] },
-                  ),
+                undone(async () => {
+                  const options = { where: where(value) };
+                  const rows = await docsRepo().updateWhereReturning?.({}, { note: NOTE }, options);
+                  expect(labelsOf(rows ?? [])).toEqual(await noted());
+                  return noted();
+                }),
             ],
-            [
-              'deleteAll',
-              (value) => db.docs.where({ label: 'nobody' }).andWhere('data', op, value).deleteAll(),
-            ],
+            ['deleteAll', (value) => deleted(chain(value))],
           ];
           for (const [name, call] of calls) {
             const { asked, value } = turning({ a: 1 }, shape);
-            await call(op === 'in' ? [value, 'nobody'] : value);
+            const reached = await call(asOperand(value));
+            expect([op, name, reached]).toEqual([op, name, wanted]);
             expect([op, name, asked.times]).toEqual([op, name, 1]);
           }
         }

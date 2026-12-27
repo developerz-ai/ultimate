@@ -271,32 +271,4 @@ describe('the minor unit an aggregate answers with', () => {
       caught(() => aggregateMinor(ledger, 'sum', 'amount', '-9007199254740992')),
     ).toBeUltimateError('X_AGGREGATE_UNSUPPORTED');
   });
-
-  test('the fix is a call that answers, over the same rows: the exact amount as a bigint', async () => {
-    const db = database({ books: ledger }, { driver: memoryDriver() });
-    const half = { minor: Number.MAX_SAFE_INTEGER, currency: 'EUR' };
-    await db.books.insertAll([
-      { label: 'a', rate: '1', amount: half },
-      { label: 'b', rate: '1', amount: half },
-    ]);
-    const refusal = (await db.books.sum('amount').catch((error: unknown) => error)) as EntityError;
-    expect(refusal.meta).toEqual({ minor: '18014398509481982' });
-    expect(refusal.fix).toStartWith("db.aggregate_test_ledger.sum('amount').catch(");
-    expect(await pasted(db.books, refusal.fix)).toBe(18_014_398_509_481_982n);
-    // Another failure of the call stays that failure.
-    const failing = { sum: () => Promise.reject(new RangeError('no server')) };
-    await expect(pasted(failing as never, refusal.fix)).rejects.toThrow('no server');
-
-    // One row past the bound, which SQL put there: it is the largest, and no smaller row stands in.
-    for (const [fn, total] of [
-      ['max', '9007199254740992'],
-      ['min', '-9007199254740992'],
-    ] as const) {
-      const past = caught(() => aggregateMinor(ledger, fn, 'amount', total)) as EntityError;
-      expect(past.fix).toStartWith(`db.aggregate_test_ledger.${fn}('amount').catch(`);
-      expect(past.fix).not.toContain('andWhere');
-      const refusing = { [fn]: () => Promise.reject(past) };
-      expect(await pasted(refusing as never, past.fix)).toBe(BigInt(total));
-    }
-  });
 });

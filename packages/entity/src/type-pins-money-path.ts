@@ -17,10 +17,30 @@ interface Order {
   readonly payload: { readonly minor: number; readonly currency: string; readonly note: string };
 }
 
-/** What a comparison takes: `Parameters<…>` reads the last overload. */
-type Compared = Parameters<ReadBuilder<Order>['andWhere']>[0];
-type Names<Path extends string> = Path extends Compared ? true : false;
-type Refuses<Path extends string> = Path extends Compared ? false : true;
+type AndWhere = ReadBuilder<Order>['andWhere'];
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+/** An app that reads the column's type off the method gets columns alone, as before the parts. */
+export type _TheColumnReadOffTheMethodIsAColumn = Assert<
+  Same<Parameters<AndWhere>[0], keyof Order & string>
+>;
+type Sealing = { readonly sealed: 'label'; readonly opaque: 'label' };
+export type _AndNoSealedOne = Assert<
+  Same<
+    Parameters<ReadBuilder<Order, Sealing>['andWhere']>[0],
+    Exclude<keyof Order & string, 'label'>
+  >
+>;
+
+/** Whether a comparison of that path compiles. */
+type Names<Path extends string> = AndWhere extends (
+  column: Path,
+  op: 'eq',
+  value: unknown,
+) => ReadBuilder<Order>
+  ? true
+  : false;
+type Refuses<Path extends string> = Names<Path> extends true ? false : true;
 
 export type _AmountAndCurrencyAreFilterable = Assert<Names<'total.minor' | 'total.currency'>>;
 export type _ANullableAmountIsToo = Assert<Names<'refund.minor' | 'refund.currency'>>;
@@ -30,12 +50,12 @@ export type _NorAPartNoAmountHas = Assert<Refuses<'total.amount'>>;
 export type _NorAPartOfAnotherKind = Assert<Refuses<'label.currency'>>;
 export type _NorAPartOfAWiderObject = Assert<Refuses<'payload.currency'>>;
 export type _NorAColumnTheRowLacks = Assert<Refuses<'price.currency'>>;
-export type _NorAnyString = Assert<string extends Compared ? false : true>;
+export type _NorAnyString = Assert<Refuses<string>>;
 
-/** The NULL tests are the first overload, and take the same parts. */
-declare const chain: ReadBuilder<Order>;
+/** A NULL test takes the same parts and no value; a comparison of one has to name it. */
 export type _ANullTestTakesAPart = Assert<
-  (typeof chain)['andWhere'] extends (column: 'refund.minor', op: 'is-null') => ReadBuilder<Order>
-    ? true
-    : false
+  AndWhere extends (column: 'refund.minor', op: 'is-null') => ReadBuilder<Order> ? true : false
+>;
+export type _AComparisonNamesItsValue = Assert<
+  AndWhere extends (column: 'refund.minor', op: 'eq') => ReadBuilder<Order> ? false : true
 >;

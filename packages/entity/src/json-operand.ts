@@ -58,16 +58,28 @@ export interface Read {
   emptied?: string;
 }
 
+/** An object on the way down to the key that is written now. */
 interface Step {
   readonly part: object;
+  /** Its key in the object above, or its place in the list. */
   readonly key: string;
+  readonly isItem: boolean;
+  /** Whether a key of it was left out, and whether one was written. */
+  isShort: boolean;
+  isHeld: boolean;
 }
 
-/** Where an object stands in the operand. A key may be somebody's data: one that is no name is `[…]`. */
+/**
+ * Where an object stands in the operand. A key may be somebody's data, an address or a number, so
+ * one that is not letters alone is `[…]`; only a place in a list is counted.
+ */
 const placeOf = (trail: readonly Step[]): string => {
   const place = trail
     .slice(1)
-    .map(({ key }) => (/^\d+$/.test(key) ? `[${key}]` : /^\w{1,40}$/.test(key) ? `.${key}` : '[…]'))
+    .map(({ key, isItem }) => {
+      if (isItem) return `[${key}]`;
+      return /^[A-Za-z_]{1,40}$/.test(key) ? `.${key}` : '[…]';
+    })
     .join('');
   return place === '' ? 'the operand' : `${place.replace(/^\./, '')} in the operand`;
 };
@@ -95,27 +107,39 @@ const isLost = (holder: unknown, key: string, part: unknown): boolean =>
  */
 const textOf = (value: unknown, operand?: Read): string | undefined => {
   let held = true;
-  /** The objects from the operand down to the one whose keys are written now. */
+  /** The objects from the operand down to the one whose keys are written now, `holder`. */
   const trail: Step[] = [];
+  const leaveTo = (holder: unknown): Step | undefined => {
+    let last = trail.at(-1);
+    while (last !== undefined && last.part !== holder) {
+      if (operand !== undefined && last.isShort && !last.isHeld) operand.emptied ??= placeOf(trail);
+      trail.pop();
+      last = trail.at(-1);
+    }
+    return last;
+  };
   const judge = function (this: unknown, key: string, given: unknown): unknown {
-    while (trail.length > 0 && trail.at(-1)?.part !== this) trail.pop();
+    const holder = leaveTo(this);
     if (isRawJson(given) && !comesBack(given.rawJSON)) held = false;
     const part = unboxed(given);
     if (!storable(key) || (typeof part === 'string' && !storable(part))) held = false;
     if (operand !== undefined && isLost(this, key, part)) {
       if (part === undefined && !Array.isArray(this) && isUnset(this as object, key)) {
         operand.unset = true;
-        const holder = this as object;
-        if (Object.keys(holder).every((each) => isUnset(holder, each))) {
-          operand.emptied ??= placeOf(trail);
-        }
-      } else held = false;
+        if (holder !== undefined) holder.isShort = true;
+        return part;
+      }
+      held = false;
     }
-    if (typeof part === 'object' && part !== null) trail.push({ part, key });
+    if (holder !== undefined) holder.isHeld = true;
+    if (typeof part === 'object' && part !== null) {
+      trail.push({ part, key, isItem: Array.isArray(this), isShort: false, isHeld: false });
+    }
     return part;
   };
   try {
     const text = JSON.stringify(value, judge);
+    leaveTo(undefined);
     return held ? text : undefined;
   } catch {
     // A bigint and a cycle have no JSON: that is the answer, and the caller refuses it.
