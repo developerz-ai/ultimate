@@ -8,8 +8,10 @@ import { type Actor, ctxOf, runWithContext, userActor } from '@ultimat3/core';
 import { clearRegistry, database, entity, memoryDriver, text, uuid } from '@ultimat3/entity';
 import { from, query, resetQueries, t } from '@ultimat3/query';
 import { registerQuery } from '@ultimat3/query/loader';
+import { applyPatches } from './apply-patches';
 import { RingChangeBuffer } from './change-buffer';
 import type { ChangeEvent } from './changefeed';
+import type { LiveRow } from './json';
 import { liveQueryDefinition } from './live-definition';
 import { LiveQueryRegistry } from './live-query';
 import { type LiveReplicator, startLiveReplicator } from './live-replicator';
@@ -155,6 +157,66 @@ describe('the in-process replicator scopes a change by the entity’s declared t
     });
     expect(seen).not.toContain('ORG-B-SECRET');
   });
+});
+
+describe('a row that went to another tenant', () => {
+  const [first, second, third] = [1, 2, 3].map(id) as [string, string, string];
+  /** Alice's page over three rows of hers, and the feed telling of one that is `B`'s by now. */
+  async function pageOf(table: 'tc_docs_ws' | 'tc_docs_org') {
+    const [name, repo] =
+      table === 'tc_docs_ws'
+        ? (['feedWs', db.byWorkspace] as const)
+        : (['feedOrg', db.byOrg] as const);
+    for (const each of [first, second, third]) {
+      const row = { id: each, orgId: A, workspaceId: A, label: each };
+      await as(alice, async () => {
+        await repo.insert(row as never);
+      });
+    }
+    const ws = new FakeWs();
+    const about = { ws, id: 's1', clientBuildId: 'build-1', serverBuildId: 'build-1' };
+    await replicator.stop();
+    const socket = new SyncSocket({ ...about, actor: alice });
+    const { frame } = await registry.subscribe({ socket, name, input: {} });
+    if (frame.type !== 'snapshot') return expect.unreachable('expected a snapshot');
+    const tell = async (gone: string, more: Partial<ChangeEvent>) => {
+      if (shown().includes(gone)) await as(alice, () => repo.delete(gone));
+      const after = { id: gone, orgId: B, workspaceId: B, label: gone };
+      const told = { table, op: 'update', before: null, after, txid: '', orgId: B, at: 0 } as const;
+      await registry.deliver({ ...told, lsn: `${'f'.repeat(23)}0`, write: null, ...more });
+    };
+    const shown = () =>
+      ws.frames
+        .reduce<readonly LiveRow[]>(
+          (rows, each) =>
+            each.type === 'patch'
+              ? applyPatches(rows, each.patches)
+              : each.type === 'snapshot'
+                ? (each.rows as readonly LiveRow[])
+                : rows,
+          frame.rows as readonly LiveRow[],
+        )
+        .map((row) => row.id);
+    return { tell, shown, frames: ws.frames };
+  }
+
+  test.each(['tc_docs_ws', 'tc_docs_org'] as const)(
+    'leaves the pages of %s it was on, where the feed says only what it is now',
+    async (table) => {
+      const page = await pageOf(table);
+      expect(page.shown()).toEqual([first, second, third]);
+      await page.tell(second, {});
+      expect(page.shown()).toEqual([first, third]);
+      expect(JSON.stringify(page.frames)).not.toContain(B);
+      // Too big for the bus, it says no more than that either.
+      await page.tell(third, { oversized: true, lsn: `${'f'.repeat(23)}1` });
+      expect(page.shown()).toEqual([first]);
+      // One that no page of this tenant holds is nothing to it.
+      const sent = page.frames.length;
+      await page.tell(third, { lsn: `${'f'.repeat(23)}2` });
+      expect(page.frames).toHaveLength(sent);
+    },
+  );
 });
 
 describe('canAffect fails closed on a tenanted table’s change that carries no tenant', () => {

@@ -201,7 +201,7 @@ describe('reauthorize', () => {
     const dropped = await registry.reauthorize(alice.socket);
 
     // Not dropped: a database timeout is not a revoked grant, and a client does not resubscribe
-    // to a denial. Desynced instead, so the next flush re-reads under the new actor.
+    // to a denial. Desynced instead, and sent nothing until the new actor is answered for.
     expect(dropped).toEqual([]);
     expect(registry.subscription(alice.socket.id, subscription.sid)).toBeDefined();
     expect(alice.socket.desynced.has(subscription.sid)).toBe(true);

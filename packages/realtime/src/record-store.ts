@@ -5,6 +5,7 @@
 
 import type { ConflictPolicy, RecordRows, RecordSink, Row } from '@ultimat3/core/page';
 import { finiteCount, resolveConflict } from '@ultimat3/core/page';
+import { hasColumn } from './json';
 import { RebaseConflictError, RecordRejectedError } from './page-errors';
 import { ServerWait } from './record-await';
 import { isRow, type RecordKey, recordKey } from './record-key';
@@ -192,6 +193,24 @@ export class RecordStore implements RecordSink {
       });
     }
     return row;
+  }
+
+  /**
+   * Takes each column off a record that one of `shown` says is gone, as `undefined`, and none of them
+   * has: the one way a column leaves a record that is held.
+   */
+  withdraw(rk: RecordKey, shown: readonly Row[]): void {
+    const row = { ...this.#synced.get(rk) };
+    const lost = Object.keys(row).filter(
+      (name) =>
+        shown.some((each) => Object.hasOwn(each, name)) &&
+        !shown.some((each) => hasColumn(each, name)) &&
+        delete row[name],
+    );
+    if (lost.length) {
+      this.#synced.set(rk, row);
+      this.#touchSynced(rk);
+    }
   }
 
   retain(type: string, key: string): void {

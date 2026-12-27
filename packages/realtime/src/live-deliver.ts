@@ -5,7 +5,9 @@ import { finiteOption } from '@ultimat3/core';
 import type { ChangeEvent } from './changefeed';
 import { type FanoutDeps, fanoutChange } from './live-fanout';
 import { DEFAULT_MAX_LANE_DEPTH } from './live-query-options';
+import { markAll } from './live-send';
 import type { QueryEntry } from './query-window';
+import { stateOf } from './window-version';
 
 /**
  * The two counters every delivery on a node feeds, and the lane bound it sheds at. Owned by the
@@ -65,18 +67,21 @@ export async function deliverChange(
       counts.changesShed += 1;
       return 0;
     }
+    const window = stateOf(entry);
+    let held = window.version;
     try {
-      const result = await entry.lock.run(() => fanoutChange(fanout, entry, change));
+      const result = await entry.lock.run(() => {
+        held = window.version;
+        return fanoutChange(fanout, entry, change);
+      });
       counts.staleChanges += result.stale;
       return result.sent;
     } catch (error) {
-      // The window advanced under a fanout that did not finish, so every subscriber of this one
-      // query id now holds a cursor below the change and no later flush would correct them:
-      // desynced here, re-snapshotted on the next one. Silent divergence is the whole reason
-      // `markDesynced` exists, and skipping this is how a failure became one.
-      for (const subscription of entry.subscribers.values()) {
-        subscription.socket.markDesynced(subscription.sid);
-      }
+      // A window that moved under a fanout that did not finish is held by nobody for certain: marked.
+      // One that did not is as every page has it. Owed soon either way, because no later change need
+      // come: silent divergence is how a failure here became one.
+      if (window.version !== held) markAll(entry);
+      fanout.owe?.(entry);
       throw error;
     }
   });

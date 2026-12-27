@@ -53,10 +53,11 @@ export const config = defineRoute({
   offline: 'runtime',
   hydrate: 'idle',
   // What each earlier raise bought is in this file's `git log`.
-  // measured: 309,383 B (x build --target static). why: the shared page boot reads the roster's
-  // comparison verdict so a dropped gap notice cannot make a stale channel join report live.
-  // Raised from 302kb to 303kb.
-  budget: { js: '303kb' },
+  // measured: 310,407 B (2026-12-27; x build --target static; main built the same way: 309,383) — why:
+  // the page boot +1,024 B: rows that share an id are told apart by their record key, in a live window
+  // and in the place a page comes back with, and `core`'s actor says which facts it knows by name
+  // alone. Raised 303kb → 303.5kb.
+  budget: { js: '303.5kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.
   load: async ({ url }) => ({
     connections: await runConnections({ orgId: useActor().orgId }),

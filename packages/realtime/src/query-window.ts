@@ -5,7 +5,7 @@
 import type { LiveReadPhase } from '@ultimat3/query';
 import { tenantColumnOfTable } from './change-tenant';
 import { WindowReadTimeoutError } from './errors';
-import type { JsonValue, LiveRow } from './json';
+import type { JsonValue, LiveRow, RowPatch } from './json';
 import type {
   LiveQueryDefinition,
   LiveSubscription,
@@ -15,7 +15,9 @@ import type {
 import type { IncrementalMatcher, SubscriptionShape } from './matcher-bridge';
 import type { Scheduler } from './thundering-herd';
 import { timeoutScheduler } from './thundering-herd';
+import { diffWindows } from './window-diff';
 import { WindowLock } from './window-lock';
+import { moveRows, placeOf, stateOf } from './window-version';
 
 /**
  * How long the SHARED read may hold the slot before it is released. On by default and with no
@@ -25,6 +27,13 @@ import { WindowLock } from './window-lock';
  * one names a bigger number.
  */
 export const DEFAULT_READ_DEADLINE_MS = 30_000;
+
+/**
+ * The most a read made for a change or a repair may take of it. It holds the window's lane and is made
+ * again when it fails (`live-retry.ts`), so one lost with its connection is given up for a new one
+ * soon. No shorter than the `sync` role lets a statement run.
+ */
+export const REREAD_DEADLINE_MS = 10_000;
 
 export interface EntryOptions {
   /** Non-finite or non-positive falls back to the default — `0` cannot mean both "now" and "never". */
@@ -53,8 +62,10 @@ export interface QueryEntry {
   /**
    * The shared, *pre-policy* result window. One per query id, bounded by the query's `limit`, and
    * the reason the matcher can run once for N subscribers: the read is shared, the authz is not.
+   * Written by `moveRows` alone (`window-version.ts`).
    */
   rows: readonly LiveRow[];
+  /** The change position `rows` holds: every change up to it, and perhaps some after it. */
   lsn: string;
   /**
    * This window is known to have missed at least one change, so patching it would compound the
@@ -93,6 +104,9 @@ export interface PendingRead {
   readonly generation: number;
   readonly result: Promise<SnapshotResult>;
 }
+
+/** What a subscriber does to a read for a change that it has to wait for: `startRead`'s own. */
+const hurries = new WeakMap<PendingRead, () => void>();
 
 export function queryEntry(
   qid: string,
@@ -219,6 +233,16 @@ export function noteTraceparent(entry: QueryEntry, traceparent: string | null | 
 /** `00-<32>-<16>-<2>` is 55 characters; anything far past it is not one. */
 const TRACEPARENT_MAX = 128;
 
+/** What a read did to the window it landed in. */
+export interface Landing {
+  /** From the rows that stood there to the ones it returned: what a page on the window is owed. */
+  readonly moved: readonly RowPatch[];
+  /** Where the window stood in the change stream before it. */
+  readonly from: string;
+  /** The rows that stood there: what every page on the window was sent. */
+  readonly before: readonly LiveRow[];
+}
+
 /**
  * The window this subscriber is served from, read once per entry. A subscriber arriving while
  * another's read is in flight joins that read rather than issuing its own — N cold subscribers on
@@ -227,13 +251,21 @@ const TRACEPARENT_MAX = 128;
  * The result lands in the lane, and never backwards. A snapshot that resolved after a newer change
  * had already been fanned out would rewind every later subscriber to rows the window has moved
  * past, so a stale read is discarded and its caller is served from the newer window instead.
+ *
+ * `tell` runs in the lane, right after a read replaced rows that pages are open on: they were sent
+ * the old ones, and nothing else would say so.
  */
-export async function fillWindow(entry: QueryEntry): Promise<FilledWindow> {
+export async function fillWindow(
+  entry: QueryEntry,
+  tell?: (landing: Landing) => Promise<void>,
+): Promise<FilledWindow> {
   let landed: FilledWindow['landed'] = null;
   for (let attempt = 0; ; attempt += 1) {
     // Read before `startRead` clears it: a second caller arriving during the read joins it and is
     // not the one that forced it, which is what keeps one forced read from becoming N.
     const forced = entry.stale;
+    // One made for a change stands in the node's line, with the lane. Now a subscriber waits for it.
+    if (entry.reading !== null) hurries.get(entry.reading)?.();
     const pending = forced || entry.reading === null ? startRead(entry, 'snapshot') : entry.reading;
     const result = await pending.result;
     const again = await entry.lock.run(async () => {
@@ -250,9 +282,13 @@ export async function fillWindow(entry: QueryEntry): Promise<FilledWindow> {
       // patches a window no read has landed in (`live-fanout.ts`), it marks it stale instead.
       const first = entry.applied === 0;
       if (isNewestRead(entry, pending) && (forced || first || result.lsn >= entry.lsn)) {
-        applyRead(entry, pending, result);
+        const landing = applyRead(entry, pending, result);
         // A forced read outranks a first one: what it replaced was known to be wrong.
         landed = forced || landed === 'forced' ? 'forced' : first ? 'first' : landed;
+        // Forced with nothing moved, the pages marked with it are still owed the window. What moved is
+        // told with nobody here too: it is retained for a page that is away.
+        const owed = forced || landing.moved.length > 0;
+        if (owed && (!first || entry.subscribers.size > 0)) await tell?.(landing);
       } else if (isNewestRead(entry, pending)) {
         // Discarded: the window is already past this answer. Settled all the same, or `applied`
         // reads as a read still out and no repair ever trusts this window again.
@@ -262,7 +298,8 @@ export async function fillWindow(entry: QueryEntry): Promise<FilledWindow> {
       // so what just landed may predate it: read once more before serving anyone a partial window.
       return first && entry.stale && attempt < COLD_REREADS;
     });
-    if (!again) return { rows: entry.rows, lsn: entry.lsn, landed };
+    const { rows, lsn } = entry;
+    if (!again) return { rows, version: stateOf(entry).version, lsn, landed };
   }
 }
 
@@ -273,6 +310,7 @@ export async function fillWindow(entry: QueryEntry): Promise<FilledWindow> {
  */
 export interface FilledWindow {
   readonly rows: readonly LiveRow[];
+  readonly version: number;
   readonly lsn: string;
   readonly landed: 'first' | 'forced' | null;
 }
@@ -288,14 +326,21 @@ const COLD_REREADS = 3;
  * The same replacement, for a caller that is already holding the lane. A fanout cannot call
  * `fillWindow` — that takes the entry's own lane, and a lane is not reentrant — so the one path
  * that repairs a stale window mid-fanout is spelled here rather than deadlocking on the other.
+ * Whoever calls it owes every page on the window what `moved`, or the window whole.
  */
-export async function refillWindowInLane(entry: QueryEntry): Promise<void> {
+export async function readInLane(entry: QueryEntry): Promise<Landing> {
   // A change asked for this read, not a subscriber: it links to the window's trace (`rerun`).
   const pending = startRead(entry, 'rerun');
   const result = await pending.result;
   // Same identity rule as `fillWindow`: a read issued before this one may still be in flight, and
   // whichever was issued LAST is the one the window keeps.
-  if (isNewestRead(entry, pending)) applyRead(entry, pending, result);
+  if (isNewestRead(entry, pending)) return applyRead(entry, pending, result);
+  return { moved: [], from: entry.lsn, before: entry.rows };
+}
+
+/** `readInLane` for a caller outside this package, who sends every page the window whole. */
+export async function refillWindowInLane(entry: QueryEntry): Promise<void> {
+  await readInLane(entry);
 }
 
 /** Is this the newest read to have landed? An older one's rows are behind the window, not on it. */
@@ -303,11 +348,21 @@ function isNewestRead(entry: QueryEntry, pending: PendingRead): boolean {
   return pending.generation > entry.applied;
 }
 
-function applyRead(entry: QueryEntry, pending: PendingRead, result: SnapshotResult): void {
+function applyRead(entry: QueryEntry, pending: PendingRead, result: SnapshotResult): Landing {
+  const { rows, rowKey, lsn: from } = entry;
   entry.applied = pending.generation;
-  entry.rows = result.rows;
-  if (result.lsn > entry.lsn) entry.lsn = result.lsn;
+  if (result.lsn > from) entry.lsn = result.lsn;
+  const moved = diffWindows(rows, result.rows, { lsn: entry.lsn, rowKey });
+  moveRows(entry, result.rows, moved.length > 0);
+  return { moved: placed(entry, moved), from, before: rows };
 }
+
+/** `patches` as of the window they left behind, which is where a page that folds them stands. */
+export const placed = (entry: QueryEntry, patches: readonly RowPatch[]): readonly RowPatch[] => {
+  if (!stateOf(entry).byRead) return patches;
+  const lsn = placeOf(entry);
+  return patches.map((patch) => (patch.lsn === lsn ? patch : { ...patch, lsn }));
+};
 
 function usableDeadline(declared: number | undefined): number {
   if (declared === undefined) return DEFAULT_READ_DEADLINE_MS;
@@ -317,9 +372,9 @@ function usableDeadline(declared: number | undefined): number {
 /**
  * Publishes the in-flight read, and clears it as it settles — the share is per read, not a cache.
  *
- * The deadline frees the SLOT. It cannot cancel the read — nothing here can, and pretending
- * otherwise would be a second, false promise — so the abandoned read runs to completion with
- * nobody listening, and the next caller issues its own instead of joining a corpse.
+ * The deadline frees the SLOT, so the next caller issues its own read instead of joining a corpse, and
+ * tells the read that nobody waits for it (`SnapshotArgs.signal`). A statement ends by it; a read that
+ * does not is still out, and is counted as one until it is over (`read-places.ts`).
  */
 function startRead(entry: QueryEntry, phase: LiveReadPhase): PendingRead {
   // Cleared here rather than when the read lands: the read about to be issued is the one that
@@ -327,20 +382,39 @@ function startRead(entry: QueryEntry, phase: LiveReadPhase): PendingRead {
   entry.stale = false;
   entry.generation += 1;
 
-  const read = readSnapshot(entry, phase);
+  const afterMs =
+    phase === 'rerun' ? Math.min(entry.readDeadlineMs, REREAD_DEADLINE_MS) : entry.readDeadlineMs;
+  const expired = new AbortController();
   let expire: () => void = noop;
+  let arm: () => void = noop;
   const deadline = new Promise<never>((_resolve, reject) => {
     // Assigned synchronously — a Promise executor runs before the constructor returns — so `done`
     // can never fire against the placeholder and leave a timer armed.
-    expire = entry.schedule(() => {
+    const giveUp = (): void => {
       // The same restoration `readSnapshot`'s catch makes, and for the same reason: a read that
       // did not answer must not leave the window looking authoritative. Unconditional even when a
       // NEWER read already holds the slot, which can only cost one extra read — over-reading is
       // safe here and under-reading is the divergence `stale` exists to prevent.
       entry.stale = true;
-      reject(new WindowReadTimeoutError({ qid: entry.qid, afterMs: entry.readDeadlineMs }));
-    }, entry.readDeadlineMs);
+      const late = new WindowReadTimeoutError({ qid: entry.qid, afterMs });
+      reject(late);
+      expired.abort(late);
+    };
+    arm = () => {
+      expire();
+      expire = entry.schedule(giveUp, afterMs);
+    };
+    arm();
   });
+  const hurried = new AbortController();
+  let begun = false;
+  const begin = (): void => {
+    begun = true;
+    // What it waited in the line was for others: a read has its whole time from here.
+    arm();
+  };
+  const line: InLine = { hurried: hurried.signal, begin };
+  const read = readSnapshot(entry, phase, expired.signal, line);
 
   const reading: PendingRead = {
     generation: entry.generation,
@@ -350,6 +424,11 @@ function startRead(entry: QueryEntry, phase: LiveReadPhase): PendingRead {
     result: Promise.race([read, deadline]),
   };
   entry.reading = reading;
+  hurries.set(reading, () => {
+    if (begun || hurried.signal.aborted) return;
+    arm();
+    hurried.abort();
+  });
 
   const done = (): void => {
     // An armed timer per completed read keeps the process alive and is a leak in its own right.
@@ -363,6 +442,12 @@ function startRead(entry: QueryEntry, phase: LiveReadPhase): PendingRead {
   return reading;
 }
 
+/** A read on its way to a place: told when a subscriber comes to wait for it, and to say that it has one. */
+interface InLine {
+  readonly hurried: AbortSignal;
+  readonly begin: () => void;
+}
+
 /**
  * The definition's read, with the staleness put back when it does not answer.
  *
@@ -374,16 +459,30 @@ function startRead(entry: QueryEntry, phase: LiveReadPhase): PendingRead {
  * to prevent is now permanent and silent. `async` so a definition that throws synchronously takes
  * the same path as one that rejects.
  */
-async function readSnapshot(entry: QueryEntry, phase: LiveReadPhase): Promise<SnapshotResult> {
+async function readSnapshot(
+  entry: QueryEntry,
+  phase: LiveReadPhase,
+  signal: AbortSignal,
+  line: InLine,
+): Promise<SnapshotResult> {
+  const { input, tenant, traceparent } = entry;
+  const state = stateOf(entry);
+  const read = async (): Promise<SnapshotResult> =>
+    await entry.definition.snapshot({ input, tenant, traceparent, phase, signal });
+  const inTurn = async (): Promise<SnapshotResult> => {
+    line.begin();
+    const open = entry.subscribers.size > 0 || state.arriving > 0;
+    // Its pages went while it stood in the line, and the window with them: nobody is owed a read.
+    return open ? await read() : { rows: entry.rows, lsn: '' };
+  };
   try {
-    return await entry.definition.snapshot({
-      input: entry.input,
-      tenant: entry.tenant,
-      traceparent: entry.traceparent,
-      phase,
-    });
+    // One for a change holds the lane, and so holds up a page that is on its way here: as good as asked.
+    const asked = state.arriving > 0 ? 'snapshot' : phase;
+    const placed = state.places?.run(entry.definition, asked, signal, inTurn, line.hurried);
+    return await (placed ?? read());
   } catch (error) {
-    entry.stale = true;
+    // Given up, it was marked then, and what was read since may have answered it.
+    if (!signal.aborted) entry.stale = true;
     throw error;
   }
 }

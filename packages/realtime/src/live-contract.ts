@@ -10,7 +10,7 @@
 // decision and every window lookup keyed differently.
 
 import type { Actor } from '@ultimat3/core';
-import type { LiveReadPhase } from '@ultimat3/query';
+import type { commitReader, LiveReadPhase } from '@ultimat3/query';
 import type { LiveCursor } from './cursor';
 import type { JsonValue, LiveRow } from './json';
 import type { IncrementalMatcher } from './matcher-bridge';
@@ -33,12 +33,14 @@ export interface SnapshotResult<R extends LiveRow = LiveRow> {
  * frame — raw, so an invalid one is ignored where it is parsed (`@ultimat3/query`'s
  * `traceLiveRead`), never refused. `phase` says why the read runs: a subscribe asked for it, or a
  * change made the window re-read. Both optional: a definition that traces nothing ignores them.
+ * `signal` aborts when the read's deadline is over and nobody waits for its rows any more.
  */
 export interface SnapshotArgs {
   readonly input: JsonValue;
   readonly tenant: string | null;
   readonly traceparent?: string | null | undefined;
   readonly phase?: LiveReadPhase | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface LiveQueryDefinition<R extends LiveRow = LiveRow> {
@@ -96,6 +98,12 @@ export interface LiveQueryDefinition<R extends LiveRow = LiveRow> {
    * Absent, the registry keys the window by the input as sent.
    */
   queryId?(input: JsonValue): Promise<string>;
+  /**
+   * How to ask which commits a `snapshot` begun now would hold, for a definition that reads the
+   * database its changes come from: the registry holds a change until then (`commit-door.ts`).
+   * Absent, a change is taken to be readable as it arrives.
+   */
+  readonly commits?: typeof commitReader;
 }
 
 /** Who a live subscribe is charged to: the socket's actor, else its address, on the node's clock. */
@@ -112,4 +120,6 @@ export interface LiveSubscription {
   readonly input: JsonValue;
   readonly definition: LiveQueryDefinition;
   cursor: LiveCursor;
+  /** The actor `authorize` last answered for. Absent, or not the one on the socket: sent nothing. */
+  admitted?: Actor | null;
 }

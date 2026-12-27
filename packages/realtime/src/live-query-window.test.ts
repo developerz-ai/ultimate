@@ -318,7 +318,11 @@ describe('a delta resume decides about whole rows', () => {
     const source = new RingChangeBuffer();
     const registry = new LiveQueryRegistry({ source, clock: frozenClock(1_000) }).register(
       feed({
-        snapshot: async () => ({ rows, lsn: formatLsn(3) }),
+        // Read at 3, so it holds what changed at 2.
+        snapshot: async () => ({
+          rows: rows.map((row) => (row.id === 'p2' ? { ...row, likes: 1 } : row)),
+          lsn: formatLsn(3),
+        }),
         visible: ({ row }) => {
           seen.push(row);
           return true;

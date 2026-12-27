@@ -8,6 +8,7 @@ import type { LiveSubscription } from './live-contract';
 import { refuseSubscription } from './live-refusal';
 import type { SubscribeArgs } from './live-spend';
 import { liveTenantOf, retenant } from './live-tenant';
+import { isScopeRefusal } from './policy-gate';
 import type { SyncSocket } from './socket';
 import type { SubscriberGate } from './subscriber-gate';
 import type { SubscriptionBook } from './subscription-book';
@@ -21,16 +22,27 @@ export interface ReauthDeps {
   /** The tenant a window is read for; `undefined` when no entry holds that id. */
   tenantOf(qid: string): string | null | undefined;
   /** Subscribe again under the same sid, uncharged — a re-seat is not a new subscription. */
-  resubscribe(args: SubscribeArgs): Promise<{ readonly frame: Frame }>;
+  resubscribe(args: SubscribeArgs): Promise<unknown>;
   /** One more subscription is decided: a caller's deadline measures silence, not their number. */
   decided?(): void;
 }
 
 /**
+ * The last question asked about each subscription. Two passes may be out over one socket, for one
+ * actor even, and only the later one's answer is of what the store holds now.
+ */
+const latest = new WeakMap<LiveSubscription, symbol>();
+
+/**
  * Actor changed mid-connection (login, logout, role change): re-run subscribe-time authz and drop
- * what is no longer allowed. Survivors are marked desynced so the next flush re-snapshots them
- * under the new actor's row policy. Returns the sids that were dropped — a denial and nothing
+ * what is no longer allowed. Until a subscription is decided it is sent nothing (`live-send.ts`).
+ * Survivors are marked desynced, so each is sent its window whole under the new actor's row policy:
+ * the registry does it as this returns. Returns the sids that were dropped — a denial and nothing
  * else, so a caller may tell the client "you may no longer see this" and be right.
+ *
+ * An actor whose SCOPE the live window cannot serve is refused as their subscribe would be: the
+ * subscription ends, the code and its fix go out under the sid, and the node reports it, since it is
+ * the declaration that has to change. Not a denial, so not in the answer.
  *
  * A survivor whose actor now belongs to ANOTHER tenant cannot stay where it is: its window is the
  * old org's. It is re-seated — dropped, subscribed again under the new tenant, and sent that
@@ -49,35 +61,41 @@ export async function reauthorizeSocket(
   deps.book.retenant(socket);
   for (const subscription of deps.book.ofSocket(socket.id)) {
     deps.decided?.();
+    const { sid, qid, input, definition } = subscription;
     let failed: { readonly error: unknown } | undefined;
+    const asked = socket.actor;
+    const question = Symbol(sid);
+    latest.set(subscription, question);
     try {
-      await subscription.definition.authorize?.({
-        actor: socket.actor,
-        input: subscription.input,
-      });
+      await definition.authorize?.({ actor: asked, input });
     } catch (error) {
-      if (isPolicyDenial(error)) {
-        deps.unsubscribe(socket.id, subscription.sid);
-        // Said under the sid, as a refused subscribe is: unsaid, the client kept the rows on
-        // screen in state `live` for a subscription this node no longer serves.
-        refuseSubscription(socket, subscription.sid, error);
-        dropped.push(subscription.sid);
-        continue;
-      }
-      // Not a decision — the gate never reached one. Destroying the subscription would report a
-      // database timeout as a revoked grant, and a client does not resubscribe to a denial. It
-      // survives, desynced: nothing is delivered from the window built under the old actor, and
-      // the row gate still decides every row under the new one, from the same policy `authorize`
-      // consults. The failure is counted and reported rather than silently absorbed.
-      deps.gate.failedAuthorize(
-        subscription.qid,
-        { sid: subscription.sid, actor: socket.actor },
-        error,
-      );
       failed = { error };
     }
+    const denied = failed !== undefined && isPolicyDenial(failed.error);
+    // Not a decision — the gate never reached one. Destroying the subscription would report a
+    // database timeout as a revoked grant, and a client does not resubscribe to a denial. It
+    // survives and waits: `admitted` stays the one last answered for, so an actor nobody answered
+    // for is sent nothing until the node has asked again (`GrantBook.askAgain`). The failure is
+    // counted and reported rather than silently absorbed.
+    if (failed !== undefined && !denied) {
+      deps.gate.failedAuthorize(qid, { sid, actor: asked }, failed.error);
+    }
+    // An answer that comes after the next change decides nothing: it says nothing of the actor that
+    // change brought, whose own pass is under way. Nor one that a later question has overtaken, nor
+    // one of another subscription by the same name.
+    if (socket.actor !== asked || latest.get(subscription) !== question) continue;
+    if (deps.book.get(socket.id, sid) !== subscription) continue;
+    if (failed !== undefined && (denied || isScopeRefusal(failed.error))) {
+      deps.unsubscribe(socket.id, sid);
+      // Said under the sid, as a refused subscribe is: unsaid, the client kept the rows on
+      // screen in state `live` for a subscription this node no longer serves.
+      refuseSubscription(socket, sid, failed.error);
+      if (denied) dropped.push(sid);
+      continue;
+    }
+    if (failed === undefined) subscription.admitted = asked;
     if (await reseat(deps, socket, subscription, failed)) continue;
-    socket.markDesynced(subscription.sid);
+    socket.markDesynced(sid);
   }
   return dropped;
 }
@@ -112,8 +130,8 @@ async function reseat(
     return true;
   }
   try {
-    const { frame } = await deps.resubscribe({ socket, name: definition.name, input, sid });
-    if (!socket.send(frame)) socket.markDesynced(sid);
+    const answer = (frame: Frame): boolean => socket.send(frame);
+    await deps.resubscribe({ socket, name: definition.name, input, sid, answer });
   } catch (error) {
     deps.gate.failedAuthorize(wanted, { sid, actor: socket.actor }, error);
     refuseSubscription(socket, sid, error);

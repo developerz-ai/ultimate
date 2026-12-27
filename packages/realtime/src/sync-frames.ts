@@ -10,7 +10,7 @@ import type { ChannelEventsFrame } from './channel-wire';
 import { FrameRateLimitError, ProtocolVersionError } from './errors';
 import { FrameLanes, laneKeyOf } from './frame-lanes';
 import type { LiveQueryRegistry } from './live-query';
-import { type PresenceRegistry, presenceFrame } from './presence';
+import { type PresenceRegistry, type PresenceRoster, presenceFrame } from './presence';
 import type { SyncSocket } from './socket';
 import { type Frame, PROTOCOL_VERSION } from './sync-protocol';
 
@@ -78,19 +78,16 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
     >,
   ): Promise<void> => {
     if (options.hub.channelOf(name)?.channel.events !== true) return;
-    const roster = !presence
-      ? { members: [], total: 0 }
-      : beat && (await presence.heartbeat(name, socket.id))
-        ? await presence.roster(name)
-        : await presence.join(name, { id: socket.id, actorId: socket.actorId });
-    if (presence) options.busAnswered?.();
-    // Asked after the awaits, because the race IS the awaits: `teardown` ran during the beat, the
-    // beat answered false, and the `join` above wrote a member no close will ever remove — a ghost
-    // on every other client's roster until the TTL. Taken back here, by this write's own author.
-    if (presence && socket.closed) {
-      await presence.leave(name, socket.id);
-      return;
+    let roster: PresenceRoster = { members: [], total: 0 };
+    if (presence) {
+      await presence.seats.settle(socket, name, { beat });
+      // Asked after each await, because the race IS the awaits: a socket that closed, a seat that was
+      // refused or is held for another actor now is nobody in the room, and is sent no roster.
+      if (!socket.topics.has(name)) return;
+      roster = await presence.roster(name);
+      options.busAnswered?.();
     }
+    if (!socket.topics.has(name)) return;
     // Read, though nothing here can repair it: the next beat re-sends the set, and the log is the
     // only trace a dropped one leaves anywhere.
     if (
@@ -171,13 +168,12 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
             channelSids.delete(socket, name);
             const events = options.hub.channelOf(name)?.channel.events === true;
             options.hub.unsubscribe(socket, name);
-            if (presence && events) await presence.leave(name, socket.id);
+            if (presence && events) await presence.seats.settle(socket, name);
             return;
           }
           // A seat this sid already names may be DENIED by this ask (a suspended seat re-decided):
           // the hub drops it, and the sid and the presence member must not outlive it.
           const held = channelSids.topicOf(socket, membershipSid);
-          const room = held !== undefined && options.hub.channelOf(held)?.channel.events === true;
           let name: Topic;
           let comparisonVerdict: ChannelEventsFrame['comparisonVerdict'];
           try {
@@ -187,28 +183,26 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
           } catch (error) {
             if (held !== undefined && !options.hub.topicsOf(socket).includes(held)) {
               channelSids.delete(socket, held);
-              if (presence && room) await presence.leave(held, socket.id);
+              // The hub said so to whoever shows the room; the refusal is what this page is told.
+              await presence?.seats.settle(socket, held).catch(() => undefined);
             }
             throw error;
           }
-          // Not seated: the socket died while the guard was answering (a presence member written
-          // now is one no close will ever remove), or the seat is SUSPENDED — its guard could not
-          // decide — and a roster is exactly the delivery a suspension withholds.
-          if (socket.closed || !socket.topics.has(name)) return;
+          // Not seated: the socket died while the guard was answering, and a presence member written
+          // now is one no close will ever remove.
+          if (socket.closed || !options.hub.topicsOf(socket).includes(name)) return;
           // A seat this socket already held makes the frame its beat, never a second join.
           const beat = channelSids.sidOf(socket, name) !== undefined;
           channelSids.set(socket, name, membershipSid);
+          // SUSPENDED — nobody has decided it — and a roster is exactly what that withholds: asked in there.
+          const { eventPosition } = frame.target;
           await joinPresence(
             socket,
             name,
             beat,
-            frame.target.eventPosition === undefined || comparisonVerdict === undefined
+            eventPosition === undefined || comparisonVerdict === undefined
               ? undefined
-              : {
-                  eventPosition: frame.target.eventPosition,
-                  comparisonSid: frame.sid,
-                  comparisonVerdict,
-                },
+              : { eventPosition, comparisonSid: frame.sid, comparisonVerdict },
           );
           return;
         }
@@ -218,20 +212,17 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
           options.registry.unsubscribe(socket.id, frame.sid);
           return;
         }
-        const { frame: reply } = await options.registry.subscribe({
+        await options.registry.subscribe({
           socket,
           name: frame.target.qid,
           input: frame.target.input,
           sid: frame.sid,
           cursor: frame.target.cursor,
           ...(frame.traceparent === undefined ? {} : { traceparent: frame.traceparent }),
+          // A reply the socket refuses marks the subscription: it is seated and holds no rows, and
+          // a patch sent to it would be folded onto nothing. The drain sends it the window whole.
+          answer: (reply) => socket.send(reply),
         });
-        // `subscribe` has already seated the subscription and cleared its desync mark, so a reply
-        // the socket refuses leaves the server believing a client that holds no rows is in sync:
-        // the next change reaches it as a PATCH folded onto nothing, forever, on a socket that has
-        // since drained. Marked instead, which is the state it is actually in — the next delivery
-        // re-snapshots it out of the shared window, exactly as `live-fanout` does for a lost patch.
-        if (!socket.send(reply)) socket.markDesynced(frame.sid);
         return;
       }
       // Server-authored frames are never received from a client.

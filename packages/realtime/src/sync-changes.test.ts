@@ -11,7 +11,7 @@ import { ChannelHub } from './channel';
 import { InProcessTransport } from './fanout';
 import { LiveQueryRegistry } from './live-query';
 import { CHANGE_SUBJECT_PREFIX } from './replicator';
-import { SocketRegistry } from './socket';
+import { SocketRegistry, SyncSocket } from './socket';
 import { type SyncNode, syncNode } from './sync-node';
 import { turns } from './turns-fixture';
 
@@ -133,4 +133,67 @@ describe('the change bus subscription', () => {
     await node.stop();
     expect(registry.delivered).toEqual([]);
   });
+});
+
+// What was published before this node was on the bus is told to nobody here, and the commit of it may be
+// held still when the first pages are read for.
+test('a window opened as the node starts is read again a second later, and twice after that', async () => {
+  const clock = frozenClock(0);
+  let timers: { readonly run: () => void; readonly at: number }[] = [];
+  /** `ms` go by, one timer after the other as each is due. */
+  const pass = async (ms: number): Promise<void> => {
+    const end = clock.monotonic() + ms;
+    for (;;) {
+      const [next] = timers.filter(({ at }) => at <= end).sort((a, b) => a.at - b.at);
+      if (next === undefined) break;
+      timers = timers.filter((held) => held !== next);
+      clock.advance(Math.max(0, next.at - clock.monotonic()));
+      next.run();
+      await turns(3);
+    }
+    clock.advance(end - clock.monotonic());
+    await turns(3);
+  };
+  const registry = new LiveQueryRegistry({
+    source: new RingChangeBuffer(),
+    clock,
+    schedule: (run, ms) => {
+      const timer = { run, at: clock.monotonic() + ms };
+      timers.push(timer);
+      return () => {
+        timers = timers.filter((held) => held !== timer);
+      };
+    },
+  });
+  let reads = 0;
+  registry.register({
+    name: 'feed',
+    entities: ['posts'],
+    snapshot: async () => {
+      reads += 1;
+      return { rows: [], lsn: '' };
+    },
+    visible: () => true,
+    matcher: () => ({ entities: ['posts'], match: () => ({ patches: [], refill: false }) }),
+    commits: () => async () => Object.assign(() => true, { over: () => true }),
+  });
+  const { node } = harness(registry);
+  await node.start();
+  const ws = { send: () => 1, close: () => undefined, getBufferedAmount: () => 0 };
+  const none = { subscribe: () => undefined, unsubscribe: () => undefined };
+  const ids = { clientBuildId: BUILD_ID, serverBuildId: BUILD_ID, actor: null };
+  const socket = new SyncSocket({ ws: { ...ws, ...none }, ...ids });
+  await registry.subscribe({ socket, name: 'feed', input: {} });
+  expect(reads).toBe(1);
+  // In numbers, not by the name of the constant: a delay that grew to an hour is a page behind for one.
+  for (const [before, due] of [1_000, 10_000, 65_000].entries()) {
+    await pass(due - 1 - clock.monotonic());
+    expect(reads).toBe(1 + before);
+    // Owed then, and spread over the tenth of a second after it (`live-retry.ts`).
+    await pass(1 + 100);
+    expect(reads).toBe(2 + before);
+  }
+  await pass(600_000);
+  expect(reads).toBe(4);
+  await node.stop();
 });

@@ -40,7 +40,11 @@ export function busOutage(): BusOutage {
     if (said) reportError(error, { source: 'realtime', scope: { operation } });
     return true;
   };
+  // One failure is one, however many paths wait for the same work.
+  const watched = new WeakSet<Promise<unknown>>();
   const detached = (work: Promise<unknown>, operation: string, at?: string): void => {
+    if (watched.has(work)) return;
+    watched.add(work);
     void work.catch((error: unknown) => {
       if (!refused(error, operation, at)) reportDetached(error, operation, at);
     });
