@@ -9,6 +9,7 @@ import { renderFixShellArg } from '@ultimat3/core';
 import { columnFor } from './column';
 import type { EntityCore } from './entity';
 import { EntityError } from './errors';
+import { DECIMAL_TEXT, numericOrder } from './numeric-compare';
 import type { AnyColumn, ColumnKind } from './types';
 
 /**
@@ -118,14 +119,15 @@ export const groupColumnOf = <Row>(
 export const groupValue = (column: AnyColumn, value: unknown): unknown =>
   value === null || value === undefined ? null : column.$parse(value);
 
-/** Ties: numbers and bigints numerically, everything else by its text, `null` last. */
-const byValue = (left: unknown, right: unknown): number => {
+/**
+ * Ties: numbers and bigints numerically, everything else by its text, `null` last. Numeric by the
+ * column's KIND: a `bigint()` value is decimal text, and compared as text 10 came before 9.
+ */
+const byValue = (kind: ColumnKind | undefined, left: unknown, right: unknown): number => {
   if (left === null) return right === null ? 0 : 1;
   if (right === null) return -1;
-  if (typeof left === 'number' && typeof right === 'number') return left - right;
-  if (typeof left === 'bigint' && typeof right === 'bigint') {
-    return left < right ? -1 : left > right ? 1 : 0;
-  }
+  const numeric = numericOrder(kind !== undefined && DECIMAL_TEXT.has(kind), left, right);
+  if (numeric !== undefined) return numeric;
   const [a, b] = [String(left), String(right)];
   return a < b ? -1 : a > b ? 1 : 0;
 };
@@ -145,7 +147,8 @@ export const countsFrom = <Row>(
   groups: readonly (readonly [unknown, number])[],
 ): ReadonlyMap<unknown, number> => {
   if (groups.length > MAX_GROUPS) throw tooManyGroups(entity, operation, property);
+  const kind = columnFor(entity.$columns, property)?.$meta.kind;
   return new Map(
-    [...groups].sort((left, right) => right[1] - left[1] || byValue(left[0], right[0])),
+    [...groups].sort((left, right) => right[1] - left[1] || byValue(kind, left[0], right[0])),
   );
 };

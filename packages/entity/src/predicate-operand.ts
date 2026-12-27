@@ -11,6 +11,15 @@ import type { EntityCore } from './entity';
 import { EntityError } from './errors';
 import { instantCrosses, instantMicros } from './instant';
 import { isNullish as isNull } from './is-null';
+import {
+  JudgedJson,
+  jsonOperand,
+  judgedJson,
+  plannedJson,
+  type Read,
+  sayJsonText,
+  sayUnsetKey,
+} from './json-operand';
 import { danglingEscape, endsInEscape } from './like';
 import { beyondRange, equalsNoValue, INTEGER_TEXT, spelledOperand } from './operand-value';
 import { asStored, hasNul, sayHalfCharacter } from './storable-text';
@@ -19,6 +28,8 @@ import type { ColumnKind } from './types';
 
 /** The operators whose operand is compared to the column's value as a value of its kind. */
 const COMPARING: ReadonlySet<string> = new Set(['eq', 'neq', 'in', 'gt', 'gte', 'lt', 'lte']);
+
+const RANGE: ReadonlySet<string> = new Set(['gt', 'gte', 'lt', 'lte']);
 
 /**
  * Postgres has no `like` for these: `integer ~~ unknown`, `uuid ~~ unknown`, `boolean ~~ unknown`
@@ -72,8 +83,8 @@ export const IN_LIST_AS_ARRAY_FROM = 32_768;
 
 /**
  * The kinds whose `in` list has an array form: each element's text is what the same value bound
- * alone parses to (proved per kind, `predicate-operand.test.ts`). `bytea`, `jsonb` and an array
- * column have no element literal (`arrayElement`, `pg-row.ts`).
+ * alone parses to (proved per kind, `predicate-operand.test.ts`). A `jsonb` list is one JSON list
+ * (`pg-sql-in.ts`). `bytea` and an array column have no element literal (`arrayElement`, `pg-row.ts`).
  */
 const ARRAY_BOUND_KINDS: ReadonlySet<ColumnKind | undefined> = new Set<ColumnKind | undefined>([
   'uuid',
@@ -85,10 +96,15 @@ const ARRAY_BOUND_KINDS: ReadonlySet<ColumnKind | undefined> = new Set<ColumnKin
   'numeric',
   'timestamptz',
   'date',
+  'jsonb',
 ]);
 
+/**
+ * A `jsonb` list always does, past its one value: two lists of 32,767 with a limit beside them are
+ * more than one statement binds. The planner joins the list, by the column's index where it has one.
+ */
 export const bindsAsArray = (kind: ColumnKind | undefined, length: number): boolean =>
-  length >= IN_LIST_AS_ARRAY_FROM && ARRAY_BOUND_KINDS.has(kind);
+  kind === 'jsonb' ? length > 1 : length >= IN_LIST_AS_ARRAY_FROM && ARRAY_BOUND_KINDS.has(kind);
 
 /** A digit string is a cursor's MICROSECOND count to `instantMicros`, and no instant to Postgres. */
 const DIGITS = /^\s*-?\d+\s*$/;
@@ -195,6 +211,76 @@ const textOperand = <Row>(entity: EntityCore<Row>, predicate: Predicate, value: 
   return stored;
 };
 
+const noJson = <Row>(entity: EntityCore<Row>, predicate: Predicate): EntityError =>
+  refused(
+    entity,
+    predicate,
+    'expected a JSON value: a bigint, a function, a Map, a Set, NaN, an invalid date, undefined in a list or from a getter, a value whose toJSON() answers undefined, a cycle, raw JSON of a number JS rounds, or text with a NUL or half a character is in no json() column',
+    `.andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, '${predicate.op}', ${predicate.op === 'in' ? '[{ a: 1 }]' : '{ a: 1 }'})   // a plain object, list, string, finite number or boolean; a bigint, or a number of more digits than JS keeps, as the string or number the row holds`,
+  );
+
+/** The operators whose operand is a JSON value. A range has no rule here, and `has-key` reads a key. */
+const READS_JSON: ReadonlySet<string> = new Set(['eq', 'neq', 'in', 'contains', 'contained-by']);
+
+/** Where a key that is left out finds more rows, or spares fewer. The others find fewer by it. */
+const WIDENED: ReadonlySet<string> = new Set(['contains', 'neq']);
+
+/**
+ * The ONE place a `json()` operand is read, each item of an `in` list too: it is its JSON text from
+ * here on, or the plain value of that in a plan, so what a guard judged is what is counted and
+ * written, on either driver. A string is left for the operator. One no `jsonb` holds is refused
+ * rather than read as "equals no row": as a `neq` it would reach every row of a filtered write. A key
+ * that was `undefined` is said, and an object that was nothing else, at any depth, is `lost`'s refusal
+ * where a write would reach more rows by it.
+ */
+const settled = <Row>(
+  entity: EntityCore<Row>,
+  predicate: Predicate,
+  as: (judged: JudgedJson) => unknown,
+  lost?: (leaf: Predicate, emptied: string) => EntityError,
+): Predicate => {
+  const { column, op, value } = predicate;
+  if (!READS_JSON.has(op) || operandKind(entity, column) !== 'jsonb') return predicate;
+  const read: Read = { unset: false };
+  const one = (asked: unknown): unknown => {
+    if (isNull(asked) || typeof asked === 'string') return asked;
+    const judged = judgedJson(asked, read);
+    if (judged === undefined) throw noJson(entity, predicate);
+    return as(judged);
+  };
+  // What is no list is no row (`operandFor`), whatever it would say of itself.
+  if (op === 'in' && !Array.isArray(value)) return predicate;
+  const sent = Array.isArray(value) && op === 'in' ? value.map(one) : one(value);
+  const { emptied } = read;
+  if (emptied !== undefined && lost !== undefined && WIDENED.has(op))
+    throw lost(predicate, emptied);
+  if (read.unset) sayUnsetKey(entity.$name, column, op);
+  return sent === value ? predicate : { ...predicate, value: sent };
+};
+
+/** The predicate as a plan holds it. */
+export const settledOperand = <Row>(
+  entity: EntityCore<Row>,
+  predicate: Predicate,
+  lost?: (leaf: Predicate, emptied: string) => EntityError,
+): Predicate => settled(entity, predicate, plannedJson, lost);
+
+/** A settled operand as `=` reads it: a string that is JSON text is the value it spells. */
+const equalJson = <Row>(entity: EntityCore<Row>, predicate: Predicate, value: unknown): unknown => {
+  if (value instanceof JudgedJson) return value;
+  const text = jsonOperand(value);
+  if (text === undefined) throw noJson(entity, predicate);
+  sayJsonText(entity.$name, predicate.column, predicate.op, value);
+  return new JudgedJson(text);
+};
+
+/** A settled operand as `@>` and `<@` read it: a string is the JSON string, a `null` JSON's own. */
+const containedJson = <Row>(entity: EntityCore<Row>, predicate: Predicate): unknown => {
+  const judged = judgedJson(predicate.value ?? null, { unset: false });
+  if (judged === undefined) throw noJson(entity, predicate);
+  return judged.value;
+};
+
 const scalarOperand = <Row>(
   entity: EntityCore<Row>,
   predicate: Predicate,
@@ -204,6 +290,10 @@ const scalarOperand = <Row>(
   if (isNull(value)) return value;
   if (kind === 'timestamptz') return instantOperand(entity, predicate, value);
   if (kind === 'date') return spelledOperand(kind, dateOperand(entity, predicate, value));
+  // A range keeps its operand as sent: `jsonb` has an order nobody means, and no rule for it here.
+  if (kind === 'jsonb') {
+    return RANGE.has(predicate.op) ? value : equalJson(entity, predicate, value);
+  }
   if (kind === 'integer' || kind === 'bigint') {
     return spelledOperand(kind, integerOperand(entity, predicate, value));
   }
@@ -241,8 +331,6 @@ const inList = <Row>(
     `for (let at = 0; at < values.length; at += 10_000) await db.${entity.$name}.andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, 'in', values.slice(at, at + 10_000)).all()   // one statement per slice`,
   );
 };
-
-const RANGE = new Set(['gt', 'gte', 'lt', 'lte']);
 
 /** What each kind orders, and the edit for an operand it cannot. */
 const RANGE_EDITS: ReadonlyMap<ColumnKind, { readonly noun: string; readonly check: string }> =
@@ -304,7 +392,8 @@ const refuseContainment = <Row>(
  * outside the comparing set passes through untouched — containment, NULL tests and search have
  * their own rules (`containment.ts`, `is-null.ts`, `search.ts`).
  */
-export const operandFor = <Row>(entity: EntityCore<Row>, predicate: Predicate): Predicate => {
+export const operandFor = <Row>(entity: EntityCore<Row>, asked: Predicate): Predicate => {
+  const predicate = settled(entity, asked, (judged) => judged);
   const kind = operandKind(entity, predicate.column);
   if (predicate.op === 'like' && NO_LIKE_KINDS.has(kind)) {
     const column = renderFixLiteral(predicate.column, "'<column>'");
@@ -329,10 +418,15 @@ export const operandFor = <Row>(entity: EntityCore<Row>, predicate: Predicate): 
     if (hasNul(predicate.value)) return noRow(predicate);
     return { ...predicate, value: textOperand(entity, predicate, predicate.value) };
   }
+  if (kind === 'jsonb' && (predicate.op === 'contains' || predicate.op === 'contained-by')) {
+    return { ...predicate, value: containedJson(entity, predicate) };
+  }
   if (!COMPARING.has(predicate.op)) return predicate;
   if (predicate.op === 'in' && Array.isArray(predicate.value)) {
     return { ...predicate, value: inList(entity, predicate, kind, predicate.value) };
   }
+  // No list, so no row (`inListSql`): it is judged as no JSON value, which nobody compares it with.
+  if (predicate.op === 'in' && kind === 'jsonb') return noRow(predicate);
   const value = scalarOperand(entity, predicate, kind, predicate.value);
   const ranged = RANGE.has(predicate.op);
   const side = ranged ? beyondRange(kind, value) : 0;

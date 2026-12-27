@@ -23,8 +23,9 @@ export interface TransitionObservation {
  * The kinds whose `=` means one thing in both drivers for the value a READ hands back. Not the
  * others, and each for a measured reason: a `timestamptz` holds microseconds in Postgres and a
  * decoded `Date` milliseconds, so an equality pin on a `defaultNow()` column refuses every move
- * there and none in memory; `jsonb`, `array` and `bytea` compare structurally in neither driver's
- * `eq`; `money` is three physical columns. A sealed column is never pinned: its filter is refused.
+ * there and none in memory; `bytea` is compared by reference in memory; `jsonb` and `array` are
+ * compared by value in both, whole, which is a document per move and not a column's value; `money`
+ * is three physical columns. A sealed column is never pinned: its filter is refused.
  */
 const PINNABLE: ReadonlySet<ColumnKind> = new Set<ColumnKind>([
   'uuid',
