@@ -2,6 +2,7 @@
 // carry it as a key, never lose it into the prototype of the map that holds it.
 
 import { describe, expect, test } from 'bun:test';
+import type { ChannelEventsFrame } from './channel-wire';
 import type { AttachedPort, PortMessage } from './socket-port';
 import { PortRouter } from './socket-routes';
 import { decode, type SubscribeFrame } from './sync-protocol';
@@ -38,6 +39,30 @@ test('event positions round trip on events, gaps and joins, with legacy fields o
         if (position === undefined) expect(Object.hasOwn(target, 'eventPosition')).toBe(false);
       }
     }
+  }
+});
+
+test('comparison verdicts are optional but validated when present', () => {
+  const roster: ChannelEventsFrame = {
+    type: 'events',
+    v: PROTOCOL_VERSION,
+    channel: 'feed',
+    event: { presence: 'sync', members: [] },
+    eventPosition: 'page',
+    comparisonSid: '1|channel:feed',
+  };
+  const legacy = decode(JSON.stringify(roster));
+  if (legacy.type !== 'events') return expect.unreachable('not a legacy roster');
+  expect(legacy).toEqual(roster);
+  expect(Object.hasOwn(legacy, 'comparisonVerdict')).toBe(false);
+  for (const comparisonVerdict of ['unchanged', 'changed', 'unknown'] as const) {
+    const expected: ChannelEventsFrame = { ...roster, comparisonVerdict };
+    const decoded = decode(JSON.stringify(expected));
+    if (decoded.type !== 'events') return expect.unreachable('not a comparison roster');
+    expect(decoded).toEqual(expected);
+  }
+  for (const comparisonVerdict of ['', 'current', null, 1, {}, []]) {
+    expect(() => decode(JSON.stringify({ ...roster, comparisonVerdict }))).toThrow();
   }
 });
 
@@ -184,6 +209,25 @@ test('shared socket position gaps and comparison refusals belong only to asking 
     ['2|channel:org-feed.o1', expect.objectContaining({ eventPosition: 'older-island' })],
     ['3|channel:org-feed.o1', expect.objectContaining({ eventPosition: 'current' })],
   ]);
+  received.clear();
+  const roster: ChannelEventsFrame = {
+    type: 'events',
+    v: PROTOCOL_VERSION,
+    channel: 'org-feed.o1',
+    event: { presence: 'sync', members: [] },
+    eventPosition: 'stale',
+    comparisonSid: '2|channel:org-feed.o1',
+    comparisonVerdict: 'changed',
+  };
+  const decoded = decode(JSON.stringify(roster));
+  if (decoded.type !== 'events') return expect.unreachable('not a comparison roster');
+  router.route(decoded, JSON.stringify(roster));
+  expect(received.size).toBe(1);
+  const message = received.get(2)?.[0];
+  if (message?.t !== 'frame') return expect.unreachable('no comparison roster');
+  const routed = decode(message.data);
+  if (routed.type !== 'events') return expect.unreachable('not a routed comparison roster');
+  expect(routed).toEqual(roster);
   received.clear();
   router.route(gap, JSON.stringify(gap));
   expect(received.get(2)).toHaveLength(1);
