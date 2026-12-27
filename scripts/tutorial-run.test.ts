@@ -91,6 +91,46 @@ describe('runTutorials', () => {
     expect(divergence(plain, { code: 2, output: 'boom', cwd: '/' })).toContain('exited 2');
   });
 
+  test('a gate that went red is told by its red steps and their first cause, not by its last lines', () => {
+    const page = '```bash\nbun run verify\n```\n```text\n✓ 20 of 21 steps passed in …ms\n```';
+    const step = tutorialSteps('wiki/T.md', page)[0];
+    if (step === undefined) return expect.unreachable('the fixture has one bash fence');
+    const output =
+      '✗ e2e 9.1s\n    cause: no browser\n✓ policy 0.0s\n✓ manifest 0.6s\n✗ 1 of 21 steps failed';
+    expect(divergence(step, { code: 1, output, cwd: '/' })).toEndWith(
+      'ended with 1 and printed ✗ e2e 9.1s | ✗ 1 of 21 steps failed, its first cause: no browser',
+    );
+    expect(divergence(step, { code: 0, output: '✓ a\n✓ b', cwd: '/' })).toEndWith(
+      'printed ✓ a | ✓ b',
+    );
+  });
+
+  test('a credential the run printed is in no part of what is said about it', () => {
+    const URL = 'postgres://app:hunter2-x@db/app';
+    const fence = '```bash\nx db status\n```\n';
+    const told = (page: string, code: number, output: string) => {
+      const step = tutorialSteps('wiki/T.md', `${fence}${page}`)[0];
+      if (step === undefined) return expect.unreachable('the fixture has one bash fence');
+      return divergence(step, { code, output, cwd: '/' });
+    };
+    const summary = '```text\n✓ 3 migrations\n```';
+    const cut = 'postgres://app:[redacted]@db/app';
+    expect(told(summary, 1, `✗ no answer from ${URL}\n    cause: ${URL} is down`)).toEndWith(
+      `printed ✗ no answer from ${cut}, its first cause: ${cut} is down`,
+    );
+    expect(told(summary, 0, `✓ up at ${URL}`)).toEndWith(`printed ✓ up at ${cut}`);
+    expect(told('```json\n{"id":"…"}\n```', 0, `{"at":"${URL}"}`)).toEndWith(
+      `it answered {"at":"${cut}"}`,
+    );
+    // The value opens above the lines that are kept, where nothing says that they are one.
+    const key = ['-----BEGIN PRIVATE KEY-----', 'hunter2-a', 'hunter2-b', 'hunter2-c'].join('\n');
+    const tail = told('', 2, key);
+    expect(tail).toContain('it exited 2');
+    expect(tail).not.toContain('hunter2');
+    // What the page shows is compared with what was printed, not with what may be shown of it.
+    expect(told(`\`\`\`text\n✓ up at ${URL}\n\`\`\``, 0, `✓ up at ${URL}`)).toBeUndefined();
+  });
+
   test('an answer the page shows whole is held whole, its … spans aside', () => {
     const page = '```bash\ncurl a\n```\n```json\n{"id":"…","title":"Hello"}\n```';
     const step = tutorialSteps('wiki/T.md', page)[0];
@@ -304,14 +344,14 @@ test('each app the pages made has its test services stopped, and one that stays 
       asked.push(command);
       expect(cwd).toBe(start);
       return command.includes('shop')
-        ? { code: 1, output: 'no daemon\n', cwd }
+        ? { code: 1, output: 'no daemon for postgres://app:hunter2-x@db\n', cwd }
         : { code: 0, output: '', cwd };
     });
     const down = (app: string) => `docker compose -f ${file(app)} down --volumes`;
     // A directory is a name, never a word of the command: this one is one argument, and runs nothing.
     const spaced = `docker compose -f '${file('my $(app)')}' down --volumes`;
     expect(asked.toSorted()).toEqual([spaced, down('blog'), down('shop')]);
-    expect(left).toEqual([`${down('shop')} exited 1: no daemon`]);
+    expect(left).toEqual([`${down('shop')} exited 1: no daemon for postgres://app:[redacted]@db`]);
   } finally {
     await rm(start, { recursive: true, force: true });
   }

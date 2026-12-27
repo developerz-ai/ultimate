@@ -60,11 +60,11 @@ on:
     - cron: '29 5 * * 0'
   workflow_dispatch:
 
-# One group per ref: a newer push to main supersedes the run before it, as it always did, and a pull
-# request's run is superseded only by its own next push — never by main's, nor main's by it.
+# A newer push to a pull request supersedes its older run, and a re-run of an older one ends nobody's.
+# A push to main is keyed by SHA and ends no other's: ci.yml's rules and their reasons.
 concurrency:
-  group: tutorial-run-${{ github.ref }}
-  cancel-in-progress: true
+  group: tutorial-run-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 permissions:
   contents: read

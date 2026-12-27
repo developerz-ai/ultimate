@@ -4688,7 +4688,7 @@
     {
       "code": "X_PREFLIGHT_STEP_FAILED",
       "owner": "scripts",
-      "at": "scripts/preflight.ts"
+      "at": "scripts/preflight-step.ts"
     },
     {
       "code": "X_PREFLIGHT_TOOLCHAIN_MISSING",

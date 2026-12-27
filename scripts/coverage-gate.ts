@@ -16,8 +16,8 @@
 // `--shard i/n` is one CI runner's share of `--all`, dealt by each unit's measured core-seconds
 // (`UNIT_SECONDS`), so shard 1/2 is the same units on every runner. A unit too heavy for one runner
 // is measured as parts (`lib/coverage-parts.ts`): a shard holding a part leaves its coverage in
-// `.x/coverage-parts/`, and `--merge` folds every part into the one reading the bar judges. The lcov
-// reader is the CLI's (`coverage-lcov.ts`), the one an app's `x verify` reads its own floor through.
+// `.x/coverage-parts/`, and `--merge` folds every part into the one reading the bar judges, and is red
+// for a unit no shard ran (`lib/coverage-receipts.ts`). The lcov reader is the CLI's (`coverage-lcov.ts`), the one an app's `x verify` reads its own floor through.
 
 // why: mkdirSync/rmSync — Bun has no recursive directory creation or removal; `join`/`resolve` —
 // Bun ships no path joiner.
@@ -28,6 +28,7 @@ import { BadFlagError } from '../packages/cli/src/errors';
 import { withHeavy } from '../packages/cli/src/heavy';
 import { TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from '../packages/cli/src/heavy-weights';
 import { quoteArg } from '../packages/cli/src/shell-quote';
+import { redactedText } from '../packages/cli/src/verify-stalled-redact';
 import { failedTests } from './flake-hunt-parse';
 import { flagBool, flagString, parseScriptArgs, rerunWith } from './lib/args';
 import { testCommand } from './lib/coverage-command';
@@ -47,6 +48,7 @@ import type { CoveragePin } from './lib/coverage-pins';
 import { COVERAGE_PINS, COVERAGE_TARGET, PIN_SLACK, PINS_FILE } from './lib/coverage-pins';
 import type { CoverageReading } from './lib/coverage-reading';
 import { ownSourceOf, readingOf } from './lib/coverage-reading';
+import { readReceipts, unreportedFindings, writeReceipt } from './lib/coverage-receipts';
 import {
   concurrency,
   leasePool,
@@ -58,16 +60,19 @@ import {
   unitTimeoutOf,
   workersFor,
 } from './lib/coverage-schedule';
+import { keptWords } from './lib/coverage-stopped';
 import type { Weights } from './lib/coverage-units';
 import {
   atOf,
   COVERAGE_KNOWN,
   readWeights,
+  scheduledNames,
   testFilesOf,
   timingsFile,
   unitOf,
   unitPlan,
   unitsFor,
+  unitsToGate,
 } from './lib/coverage-units';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
@@ -207,8 +212,23 @@ export function unitFailure(
   timeoutMs: number = UNIT_TIMEOUT_MS,
   files: readonly string[] = [],
 ): { code: string; cause: string; fix: string } | undefined {
+  if (!ran.timedOut && ran.code === 0) return undefined;
   if (ran.timedOut) return timedOutFinding(name, unitOf(name).test, ran.output, timeoutMs, files);
-  return suiteFailure(name, ran.code ?? 1, ran.output);
+  // Whole, before a line is taken from it: the finding stands in a public CI log.
+  return suiteFailure(name, ran.code ?? 1, redactedText(ran.output));
+}
+
+/** A green run that left no lcov: nothing was measured. */
+export function noReport(
+  name: string,
+  ran: Pick<RunResult, 'output'>,
+): { code: string; cause: string; fix: string } {
+  const { test } = unitOf(name);
+  return {
+    code: 'X_COVERAGE_UNMEASURED',
+    cause: `bun test wrote no lcov report for ${test}: ${redactedText(ran.output).trim().split('\n').at(-1) ?? 'no output'}`,
+    fix: `bun test ${quoteArg(test)}   # fix the failure it reports; coverage cannot be read from a suite that did not finish`,
+  };
 }
 
 /** One scheduled name: a whole unit, or one part of a unit's plan. */
@@ -265,15 +285,14 @@ async function measure(
   );
   const files = item.part?.files ?? testFilesOf(root, unit);
   const failure = unitFailure(item.unit, ran, timeoutMs, files);
-  if (failure !== undefined) throw new ScriptError(failure);
-  const file = Bun.file(join(dir, 'lcov.info'));
-  if (!(await file.exists())) {
-    throw new ScriptError({
-      code: 'X_COVERAGE_UNMEASURED',
-      cause: `bun test wrote no lcov report for ${unit.test}: ${ran.output.trim().split('\n').at(-1) ?? 'no output'}`,
-      fix: `bun test ${quoteArg(unit.test)}   # fix the failure it reports; coverage cannot be read from a suite that did not finish`,
-    });
+  if (failure !== undefined) {
+    const kept = ran.timedOut
+      ? await keptWords({ root, name: item.name, command, output: ran.output, timeoutMs })
+      : '';
+    throw new ScriptError({ ...failure, cause: `${failure.cause}${kept}` });
   }
+  const file = Bun.file(join(dir, 'lcov.info'));
+  if (!(await file.exists())) throw new ScriptError(noReport(item.unit, ran));
   const lcov = await file.text();
   rmSync(dir, { recursive: true, force: true });
   return { lcov, seconds: Math.round((performance.now() - started) / 100) / 10 };
@@ -357,7 +376,10 @@ if (import.meta.main) {
   const outcomes: (CoverageVerdict | Finding)[] = [];
   const parts: PartDocument[] = [];
   if (merge !== undefined) {
-    outcomes.push(...foldAll(root, names, await readParts(resolve(root, merge)), weights));
+    const dir = resolve(root, merge);
+    outcomes.push(...foldAll(root, names, await readParts(dir), weights));
+    const scheduled = scheduledNames(root, unitsToGate(root), weights);
+    outcomes.push(...unreportedFindings(scheduled, await readReceipts(dir)));
   } else {
     // Each name resolved once: a part carries its files, dealt by the plan every runner computes.
     const plans = new Map<string, readonly UnitPart[]>();
@@ -420,6 +442,8 @@ if (import.meta.main) {
     if (left.length > 0) mkdirSync(join(root, PARTS_DIR), { recursive: true });
     for (const doc of left)
       await Bun.write(join(root, PARTS_DIR, partFile(doc)), JSON.stringify(doc));
+    const own = flagString(args, 'shard');
+    if (own !== undefined) await writeReceipt(join(root, PARTS_DIR), own, names);
   }
   const verdicts: CoverageVerdict[] = [];
   const findings: Finding[] = [];

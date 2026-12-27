@@ -1,0 +1,50 @@
+name: changes
+description: Is every path this diff changed prose, and which scaffolds run? One answer for every job that asks.
+
+# Asked by the `changes` job, which six jobs and `packages (merge)` read, and by every `packages`
+# shard for itself: a job that waits for another queues for a runner twice (ci.yml, above `packages`).
+# The caller has checked out at depth 2 (a pull request's commit is its merge commit, and the first
+# parent is the base tip) and has Bun.
+#
+# Fail-open: no list, an empty one or a quoted path is `heavy=true` and every scaffold row. So two
+# callers can only answer apart when one could not read the diff, and that one runs.
+
+outputs:
+  heavy:
+    description: '"false" when every changed path is prose; "true" otherwise, and on any doubt.'
+    value: ${{ steps.classify.outputs.heavy }}
+  scaffold:
+    description: The `scaffold-smoke` matrix for this diff, as JSON.
+    value: ${{ steps.classify.outputs.scaffold }}
+
+runs:
+  using: composite
+  steps:
+    - name: the paths this diff changed
+      shell: bash
+      env:
+        BEFORE: ${{ github.event.before }}
+      run: |
+        list="$RUNNER_TEMP/changed.txt"
+        case "$GITHUB_EVENT_NAME" in
+          pull_request)
+            git diff --no-renames --name-only HEAD^1 HEAD > "$list" || rm -f "$list" ;;
+          push)
+            # A push of one commit started from HEAD's parent, which depth 2 holds: nothing to fetch.
+            if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+              && { [ "$(git rev-parse -q --verify HEAD^1)" = "$BEFORE" ] \
+                || "$GITHUB_ACTION_PATH/../git-again.sh" fetch --no-tags --depth=1 origin "$BEFORE"; }; then
+              git diff --no-renames --name-only "$BEFORE" HEAD > "$list" || rm -f "$list"
+            fi ;;
+        esac
+        if [ -f "$list" ]; then wc -l < "$list"; else echo "no list: a full run"; fi
+    # `--no-install`: Bun resolves the workspace imports through tsconfig `paths`, and a new import
+    # from npm is red here instead of a silent download. The `changes` job installs nothing.
+    - name: is every changed path prose? which scaffolds run?
+      id: classify
+      shell: bash
+      run: |
+        bun --no-install run scripts/ci-changes.ts "$RUNNER_TEMP/changed.txt" --event "$GITHUB_EVENT_NAME" --json > "$RUNNER_TEMP/changes.json"
+        jq -r '.summary, (.data.code[:20][] | "  " + .)' "$RUNNER_TEMP/changes.json"
+        echo "heavy=$(jq -r '.data.heavy' "$RUNNER_TEMP/changes.json")" >> "$GITHUB_OUTPUT"
+        echo "scaffold=$(jq -c '.data.scaffold.matrix' "$RUNNER_TEMP/changes.json")" >> "$GITHUB_OUTPUT"

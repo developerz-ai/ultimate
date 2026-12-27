@@ -1,5 +1,6 @@
 // A dump the gate's own `x db reset` rewrote before `drift` could judge it is said on the step that
 // ran it, and never refused: driven through the real runner and the real command.
+// slow: a rewritten dump is judged through the real gate with a real `x db reset` as its child, each case over an embedded database of its own.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no way to set an mtime, no synchronous read and no directory listing.
