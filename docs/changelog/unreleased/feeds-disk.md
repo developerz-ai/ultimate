@@ -1,7 +1,3 @@
-### Added
-
-- `@ultimat3/seo`: `buildFeed()` takes one address per format, `feedUrls: { rss, atom, json }` beside `feedUrl`, and each document names its own. With the one string, the Atom and the JSON document gave the RSS file as their address, and a reader that follows it landed on another format. `feedUrl` is still a string and the address of every document that `feedUrls` leaves out, so an app that publishes one format changes nothing. The new type is `FeedUrls` (#1905).
-
 ### Fixed
 
 - `@ultimat3/storage`: the local disk says that it may not read an object, where it said that there is none. `exists()` answered `false`, and `get()`, `stream()`, `streamRange()` and `retentionOf()` answered `X_STORAGE_NOT_FOUND`, for a file in a directory this process may not enter: wrong permissions after a restore looked like lost data. All of them are `X_STORAGE_READ_FAILED` now, as on s3 (#1930). `stream()` and `streamRange()` open the file before they answer: one this process may not read gave a stream, and the bare `EACCES` came once the response had begun. A directory that takes an object's place between two reads of it (`a` deleted, `a/b` stored) is `X_STORAGE_NOT_FOUND`, in `copy()` too. A stream closes its file with the last byte, where a caller who took it and asked no more left the file open.

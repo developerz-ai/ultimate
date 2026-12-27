@@ -6,7 +6,7 @@ Honest answers. Where something is not built yet, it says so.
 
 ### Is it production ready?
 
-**Yes, for a single-region app on one Postgres, `As of 2026-11`, on the evidence below.** What you can check: [the live demo](https://social-media.ultimate.demo.developerz.ai), built from `dummy/social-media-clone/` and deployed on every push to `main` (`deploy-social-demo.yml`); two apps in the repository build on it and gate on every push, the demo and the reference app `examples/dummy/` (`scripts/lib/gated-apps.ts`). The API is under semver, and the window and the next major's date are on [Stability](Stability). No outside security audit has been done ([`SECURITY.md`](https://github.com/developerz-ai/ultimate/blob/main/SECURITY.md)).
+**Yes, for a single-region app on one Postgres, `As of 2026-11`, on the evidence below.** What you can check: [the live demo](https://social-media.ultimate.demo.developerz.ai), built from `dummy/social-media-clone/`, its image published from `main` after a green CI run that changed what the image ships (`deploy-social-demo.yml`); two apps in the repository build on it and gate on every push, the demo and the reference app `examples/dummy/` (`scripts/lib/gated-apps.ts`). The API is under semver, and the window and the next major's date are on [Stability](Stability). No outside security audit has been done ([`SECURITY.md`](https://github.com/developerz-ai/ultimate/blob/main/SECURITY.md)).
 
 Outside the repository, the one claim no command here can check:
 
@@ -16,8 +16,8 @@ Outside the repository, the one claim no command here can check:
 
 | Proven | By |
 |---|---|
-| a rolling restart on Kubernetes drops no request | `ci.yml`'s `deploy-proof` job, `docker/deploy-proof/run.sh`: 0 of 9,201 requests failed, `As of 2026-11-10` |
-| a fresh scaffold is green on its first gate run | `ci.yml`'s `scaffold-smoke` job, every push |
+| a rolling upgrade on Kubernetes drops no request | `ci.yml`'s `deploy-proof` job, `docker/deploy-proof/run.sh`: 0 of 9,274 requests failed, `As of 2026-12-25` |
+| with a browser installed, a fresh scaffold is green on its first gate run | `ci.yml`'s `scaffold-smoke` job, on every change that is not prose only |
 | every package is on npm at one version, published by the workflow over OIDC, attested | `bun run scripts/registry-audit.ts --json`, and `registry-audit.yml` daily |
 | one `sync` node reconnects all 50,000 clients after a forced restart | [`scripts/bench/results/`](https://github.com/developerz-ai/ultimate/tree/main/scripts/bench/results) |
 
@@ -27,7 +27,7 @@ What it does **not** claim:
 
 | Not claimed | Detail |
 |---|---|
-| A multi-node realtime **rate** | correctness across nodes is proven over a real NATS bus (`multi-node.live.test.ts`, `As of 2026-11-14`): a publish on one node delivered by another in order, a page resuming on a survivor from its cursor with nothing lost or twice, a restarted node's snapshot, a missed-bus gap re-served at once ([Realtime](Realtime#across-nodes-over-a-real-bus)). The 50k forced-restart benchmark is still **one** `sync` node over `InProcessTransport`; fanout throughput and per-node socket capacity across nodes are unmeasured targets, not results |
+| Multi-node **socket capacity** | correctness across nodes is proven over a real NATS bus (`multi-node.live.test.ts`, `As of 2026-11-14`): a publish on one node delivered by another in order, a page resuming on a survivor from its cursor with nothing lost or twice, a restarted node's snapshot, a missed-bus gap re-served at once ([Realtime](Realtime#across-nodes-over-a-real-bus)). The 50k forced-restart benchmark is still **one** `sync` node over `InProcessTransport`; fan-out is measured across 3 nodes with in-process sockets (`fanout-3-nodes.json`), and socket capacity across nodes is an unmeasured target, not a result |
 | A rolling restart on **Compose** | Compose is the single-node rung: one published port has one binder, so a restart there is a restart. The invisible-restart proof is Kubernetes only ([Deployment](Deployment)) |
 | Not shipped, `As of 2026-11-18` | the plugin API and multi-region replication, both decided ([Known gaps](Known-Gaps#open-by-decision)). The Redis **job** driver does ship: `redisJobDriver()` from `@ultimat3/jobs/redis`, without `introspect`, `backfills` or `leases`. There is no NATS job driver since 25.0.0 |
 
@@ -63,7 +63,7 @@ Wrong runtime for RSC, and the mental model taxes exactly the audience being opt
 
 ### Why SolidJS and your own router?
 
-The router must own render mode, offline strategy, and metadata — those are framework concerns, so it cannot be a third-party dependency that disagrees with the build. `As of 2026-08` the pin is **`solid-js@1.9.14`, the stable line**: Solid 2 is still pre-release (`2.0.0-beta.N`, DOM renderer split out into `@solidjs/web`), and every app inherits whatever reactive core this repo pins, so a beta core is a risk handed downstream. The ecosystem around Solid is thin either way, which is why the UI kit is ours too.
+The router must own render mode, offline strategy, and metadata — those are framework concerns, so it cannot be a third-party dependency that disagrees with the build. The pin is **`solid-js@2.0.5`**, `As of 2026-12` (root `package.json`; Solid 2 since 32.0.0). Every app inherits the reactive core this repo pins, so a beta is never the pin. The ecosystem around Solid is thin either way, which is why the UI kit is ours too.
 
 ### Which schema library?
 
@@ -113,13 +113,13 @@ One container running `ROLE=web` and one Postgres — there is **no** `ROLE=all`
 
 ### Can I use it without the realtime tiers?
 
-Yes. `realtime: { enabled: false }` in `app.config.ts` is the opt-out (its default: [Configuration → `realtime`](Configuration#realtime)), and there is no tier key to set — a tier is what your app **declares** (a `channel()` topic, a `live: true` query), never a config value. An app that declares none needs no `sync` role, no `replicator`, and no NATS. That is a complete product without any realtime at all: entities, actions, a typed client, five render modes, a 0kb static path, and durable jobs.
+Yes. `realtime: { enabled: false }` in `app.config.ts` is the opt-out (its default: [Configuration → `realtime`](Configuration#realtime)), and there is no tier key to set — a tier is what your app **declares** (a `channel()` topic, a `live: true` query), never a config value. An app that declares none needs no `sync` role, no `replicator`, and no NATS. That is a complete product without any realtime at all: entities, actions, a typed client, four render modes, a 0kb static path, and durable jobs.
 
 ## Risk
 
 ### What happens if the sync engine doesn't work out?
 
-It is roughly **70% of total effort** and the single largest risk. Tiers 1–2 shipped in milestone 6 and are under semver; tier 3 local-first shipped in 21.0.0, opt-in per entity (`entity(name, { persist: true })`). The reconnect benchmark that gated topology — 50k sockets, a forced `sync` restart, recovery time and DB load — **is measured at 1.1.0**: all 50,000 reconnected, 49,981 received a channel patch inside the window, p50 54.0s / p90 105.5s, 156,851 connect attempts shed before any query path ([Realtime](Realtime)). That is **reachability** — first patch on the reconnected socket — not consistency; the delivery half is a separate 10,000-client run, **1,666,882 patches received, 0 observed sequence gaps** — a lower bound, since a hole is only visible between two frames one connection received ([Realtime](Realtime)) — and `As of 2026-08` the only run that counts lost patches at all. Both were run on **one** node. Correctness across nodes — delivery, ordering, cursor resume on a survivor, gap repair — is proven separately over a real NATS bus ([Realtime](Realtime#across-nodes-over-a-real-bus)); multi-node fanout throughput and socket capacity are still unmeasured. If the incremental matcher turns out to be the bottleneck, wrapping an existing protocol (Zero's) is an accepted fallback.
+It is roughly **70% of total effort** and the single largest risk. Tiers 1–2 shipped in milestone 6 and are under semver; tier 3 local-first shipped in 21.0.0, opt-in per entity (`entity(name, { persist: true })`). The reconnect benchmark that gated topology — 50k sockets, a forced `sync` restart, recovery time — **is measured at 1.1.0**: all 50,000 reconnected, 49,981 received a channel patch inside the window, p50 54.0s / p90 105.5s, 156,851 connect attempts shed at the door ([Realtime](Realtime)). That is **reachability** — first patch on the reconnected socket — not consistency, and **DB load was not measured**: the bench server has no database and no live query; the delivery half is a separate 10,000-client run, **1,666,882 patches received, 0 observed sequence gaps** — a lower bound, since a hole is only visible between two frames one connection received ([Realtime](Realtime)) — and `As of 2026-08` the only run that counts lost patches at all. Both were run on **one** node. Correctness across nodes — delivery, ordering, cursor resume on a survivor, gap repair — is proven separately over a real NATS bus ([Realtime](Realtime#across-nodes-over-a-real-bus)); fan-out is measured across 3 nodes with in-process sockets; multi-node socket capacity is still unmeasured. If the incremental matcher turns out to be the bottleneck, wrapping an existing protocol (Zero's) is an accepted fallback.
 
 ### Why ship realtime last if it's the differentiator?
 

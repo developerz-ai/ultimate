@@ -120,7 +120,7 @@ export const Page = () => <main><Note /></main>;
 
 const PAGE_BOOT = /\/_x\/assets\/page-boot\/[0-9a-f]+\.js/g;
 
-// Named by one line and precached by another: apart, a page opened offline asks for a boot nobody kept.
+// Named by one line and kept by a rule of another: apart, a page opened offline asks for a boot nobody kept.
 describe('integration · the page boot a document names is the one its service worker keeps', () => {
   test.each([
     [
@@ -149,8 +149,23 @@ describe('integration · the page boot a document names is the one its service w
           page.match(/ src="[^"]+"/g)?.flatMap((src) => src.match(PAGE_BOOT) ?? []),
         );
         expect(named.size).toBe(1);
-        expect(new Set((await text('/sw.js')).match(PAGE_BOOT))).toEqual(named);
         const [boot = ''] = named;
+        const worker = await text('/sw.js');
+        const listOf = (name: string): unknown =>
+          JSON.parse(new RegExp(`^const ${name}=(\\[.*\\]);$`, 'm').exec(worker)?.[1] ?? '[]');
+        // No boot is fetched ahead, this private page's own neither, and it is kept at the first
+        // request for it: the first rule its path falls under, as the worker reads them, is the one
+        // for assets.
+        const ahead = JSON.stringify(listOf('PRECACHE_MANIFEST'));
+        expect(ahead).toContain('/offline');
+        expect(ahead.match(PAGE_BOOT)).toBeNull();
+        const rules = listOf('ROUTE_RULES') as {
+          readonly p: string;
+          readonly a?: unknown;
+          readonly s: string;
+        }[];
+        const kept = rules.find((rule) => new RegExp(rule.p).test(boot));
+        expect([Boolean(kept?.a), kept?.s]).toEqual([true, 'cacheFirst']);
         expect((await text(boot)).includes('ultimate:outbox')).toBe(does === 'writes');
       } finally {
         await web.stop();
@@ -162,3 +177,48 @@ describe('integration · the page boot a document names is the one its service w
     120_000,
   );
 });
+
+// No page has rendered when a container builds its worker, so no document says which script it loads.
+test('integration · the client router is fetched ahead for a precached page of a surface that uses it', async () => {
+  const [pkg, config] = pageOf('');
+  if (pkg === undefined || config === undefined)
+    return expect.unreachable('the fixture app is empty');
+  using app = await fixtureAppRoot('serve-web-router', [
+    pkg,
+    {
+      ...config,
+      contents: config.contents.replace(
+        'realtime: { enabled: true },',
+        "navigation: { client: ['app'] },",
+      ),
+    },
+    {
+      path: 'apps/web/app/status/page.tsx',
+      contents: `import { defineRoute } from '@ultimat3/render';
+export const config = defineRoute({
+  render: 'ssr',
+  offline: 'precache',
+  hydrate: 'never',
+  meta: () => ({ title: 'Status', description: 'open to everybody' }),
+});
+export const Page = () => <main>all is well</main>;
+`,
+    },
+  ]);
+  const env = { NODE_ENV: 'test', ULTIMATE_STATE_DIR: join(app.path, '.x'), BUILD_ID: 'router' };
+  const web = await serveApp({ root: app.path, env, role: 'web', port: 0, metricsPort: 0 });
+  try {
+    const text = async (path: string): Promise<string> =>
+      (await fetch(`${web.url}${path}`, { headers: { accept: '*/*' } })).text();
+    const [router = 'no router'] =
+      (await text('/status')).match(/\/_x\/assets\/navigation\/[0-9a-f]+\.js/) ?? [];
+    const manifest = /^const PRECACHE_MANIFEST=(.*);$/m.exec(await text('/sw.js'))?.[1] ?? '';
+    expect(manifest).toContain('"/status"');
+    expect(manifest).toContain(router);
+  } finally {
+    await web.stop();
+    clearRoutes();
+    resetAppLoad();
+    resetLifecycle();
+  }
+}, 120_000);
