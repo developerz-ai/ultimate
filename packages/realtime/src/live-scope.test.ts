@@ -50,9 +50,13 @@ const ownRowsOnly: QueryPolicy = {
 
 let reads = 0;
 
-function declareFeed(policy: QueryPolicy, limit = 50): ReturnType<typeof registerQuery> {
+function declareFeed(
+  policy: QueryPolicy,
+  limit = 50,
+  name = 'liveFeed',
+): ReturnType<typeof registerQuery> {
   return registerQuery(
-    'liveFeed',
+    name,
     query({
       input: t.object({ orgId: t.string }),
       policy,
@@ -384,6 +388,8 @@ test('a window compiled again after it was forgotten is asked whether its limit 
     const target = declareFeed(
       scopedTo((actor) => [{ column: 'ownerId', op: 'eq', value: actor?.id }]),
       1,
+      // Told once for a query, by its name: a repeat of this test is another one's.
+      `cut${crypto.randomUUID().replaceAll('-', '')}`,
     );
     const definition = liveQueryDefinition(target, { ctx: nodeCtx(), maxWindows: 1 });
     const actor = userActor({ id: 'bob', orgId: 'o1' });
