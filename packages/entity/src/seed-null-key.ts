@@ -1,17 +1,21 @@
-// Single responsibility: the writes of a seed's `upsert` whose natural key holds a NULL, and the lock
-// all seeds share. A unique index is `NULLS DISTINCT`, so `on conflict` never matches such a row: the
-// one a seed has read is written by its primary key, and the first is inserted under that lock,
-// since no index settles which of two runs does.
+// Single responsibility: seeds that run at once, and the key that holds a NULL. A unique index is
+// `NULLS DISTINCT`, so `on conflict` never matches such a row: one a seed has read is written by its
+// primary key, and the first is inserted under the lock all seeds share. A memory driver isolates
+// nothing, so there whole runs take turns, dry ones included.
 
+import { asyncContext, isUltimateError } from '@ultimat3/core';
 import { currentTx, driverError, SQLSTATE } from '@ultimat3/db';
 import { upsertPlan } from './bulk-write';
 import { columnFor } from './column';
+import type { Driver } from './database';
 import type { EntityCore } from './entity';
 import { EntityError } from './errors';
 import { isSqlNull } from './json-null';
 import { seedLock } from './lock-key';
+import { lockHeldOutsideTx } from './lock-unsupported';
 import { memoryJournal, memoryRoot } from './memory-journal';
-import type { Repo, RepoOptions, Tx } from './repo';
+import { type MemoryLocks, memoryLocks } from './memory-lock';
+import type { Repo, RepoOptions, Transactor, Tx } from './repo';
 import type { Predicate } from './tenancy';
 import { touch } from './touch';
 import type { RowPatch } from './types';
@@ -37,19 +41,32 @@ export const keyNeverHeld = (table: string): Error =>
     message: `the row this seed read by its key was gone before each of ${MAX_KEY_READS} writes — nothing was written; run the seed again`,
   });
 
-/** The transaction a write made now would join, on either driver, and the root it is a part of. */
-const openScope = (): { readonly scope: object; readonly root: unknown } | undefined => {
-  const open = currentTx();
-  if (open !== undefined) return { scope: open, root: open.id.split('/')[0] };
-  const memory = memoryJournal();
-  return memory === undefined ? undefined : { scope: memory, root: memoryRoot(memory) };
-};
+/** The root of a transaction, by the id each savepoint in it begins with. */
+const rootOf = (open: Tx): string => open.id.split('/')[0] ?? open.id;
 
 /** What a write in its turn runs in: its options, and the isolation the driver that locked said. */
 export interface SeedTurn {
   readonly undo: RepoOptions;
   readonly isolation: string | undefined;
 }
+
+/** The turns the writes of a run take. */
+export interface SeedTurns {
+  /** Whether a read made now is in one, or under the lock, already. */
+  isHeld(): boolean;
+  write<Row, R>(
+    repo: Repo<Row>,
+    undo: RepoOptions,
+    needsLock: boolean,
+    work: (turn: SeedTurn) => Promise<R>,
+  ): Promise<R>;
+}
+
+/**
+ * The last write of each root transaction, whichever run asked for it: they share its session, so
+ * the lock keeps none of them from another. Those of a run with none open stand under that run.
+ */
+const lastWrites = new Map<unknown, Promise<unknown>>();
 
 /**
  * The writes of one seed run, one after the other and under the ONE lock the seeds share
@@ -62,15 +79,15 @@ export interface SeedTurn {
  *
  * Not one lock per row or table: thousands would fill the server's lock table, and two seeds that
  * take theirs in another order would wait for each other. The turns are a transaction's, since one
- * that waits for the lock may wait for the end of another this same run has open.
+ * that waits for the lock may wait for the end of another this same run has open. A memory driver has
+ * no use for any of it: its runs take turns whole (`wholeSeed`).
  *
  * A transaction that wrote before it seeds can still meet another crosswise. The lock is one Postgres
  * looks for circles in, so one of the two is ended with the retryable deadlock and nothing is there
  * twice (`seed.live.test.ts`): seed first, then write.
  */
-export const seedTurns = () => {
+export const seedTurns = (): SeedTurns => {
   const held = new WeakMap<object, SeedTurn>();
-  const last = new Map<unknown, Promise<unknown>>();
 
   /** `undefined` where the open transaction is not this driver's, so nothing is held to its end. */
   const hold = async <Row>(
@@ -96,10 +113,9 @@ export const seedTurns = () => {
   };
 
   return {
-    /** Whether a read made now is under the lock already. */
-    isHeld: (): boolean => {
-      const open = openScope();
-      return open !== undefined && held.has(open.scope);
+    isHeld: () => {
+      const open = currentTx();
+      return open !== undefined && held.has(open);
     },
 
     write: <Row, R>(
@@ -108,12 +124,12 @@ export const seedTurns = () => {
       needsLock: boolean,
       work: (turn: SeedTurn) => Promise<R>,
     ): Promise<R> => {
-      const open = openScope();
+      const open = currentTx();
       const free: SeedTurn = { undo, isolation: undefined };
       if (open === undefined && !needsLock) return work(free);
       const { lockKey } = repo;
       const locked = async (): Promise<R> => {
-        const turn = open === undefined ? undefined : await hold(repo, open.scope, undo);
+        const turn = open === undefined ? undefined : await hold(repo, open, undo);
         if (turn !== undefined || !needsLock || lockKey === undefined) return work(turn ?? free);
         let isolation: string | undefined;
         const told = (level: string): void => {
@@ -122,8 +138,13 @@ export const seedTurns = () => {
         const alone = (tx: Tx) => work({ undo: { ...undo, tx }, isolation });
         return (await lockKey.call(repo, 'seed', alone, { ...undo, ...seedLock(told) })) as R;
       };
-      const turn = (last.get(open?.root) ?? Promise.resolve()).then(locked, locked);
-      last.set(open?.root, turn);
+      const queue = open === undefined ? held : rootOf(open);
+      const turn = (lastWrites.get(queue) ?? Promise.resolve()).then(locked, locked);
+      lastWrites.set(queue, turn);
+      const leave = (): void => {
+        if (lastWrites.get(queue) === turn) lastWrites.delete(queue);
+      };
+      void turn.then(leave, leave);
       return turn;
     },
   };
@@ -178,4 +199,125 @@ export const updateByNullKey = async <Row>(
   const address = pick(stored, entity.$primaryKey);
   const patch = pick(touch(entity, row), set);
   return (await repo.updateWhere(address, patch, { ...undo, where })) > 0;
+};
+
+/** What is done one after the other: the runs on a driver, or the writes and the runs in one run. */
+interface Line {
+  /** The driver's, and what tells one driver from another. */
+  readonly locks: MemoryLocks;
+  readonly name: string;
+  /** The transaction the line was opened in: it is over with the line, or after it. */
+  readonly root: Tx | undefined;
+  /** The run this one stands in, on whatever driver. */
+  readonly outer: Line | undefined;
+  isOpen: boolean;
+}
+
+const drivers = new WeakMap<Transactor, Line>();
+const inside = asyncContext<Line>('the seed this code is a part of');
+let runs = 0;
+
+/**
+ * A memory driver's transactor, by which its seeds find their line. Not the driver itself: one that
+ * wraps it is another object, and hands on this very transactor (`Driver.transactor`).
+ */
+export const queueSeeds = (transactor: Transactor, waitMs?: number): Transactor => {
+  const line = { name: 'seeds', root: undefined, outer: undefined, isOpen: true };
+  drivers.set(transactor, { ...line, locks: memoryLocks(waitMs) });
+  return transactor;
+};
+
+/** The line of a memory driver's runs; `undefined` for a driver that has isolation of its own. */
+const lineOf = (driver: Driver): Line | undefined => {
+  try {
+    return drivers.get(driver.transactor());
+  } catch (error) {
+    // A store that declares no transactions: only a dry run needs one, and refuses there.
+    if (isUltimateError(error) && error.code === 'X_DRIVER_UNSUPPORTED') return undefined;
+    throw error;
+  }
+};
+
+const isPartOf = (line: Line | undefined, whole: Line): boolean =>
+  line !== undefined && (line === whole || isPartOf(line.outer, whole));
+
+/** The first run around this code that is still open, `ofDriver` where that is asked for. */
+const openAround = (ofDriver?: Line): Line | undefined => {
+  let at = inside.get();
+  while (at !== undefined && !(at.isOpen && (ofDriver ?? at).locks === at.locks)) at = at.outer;
+  return at;
+};
+
+/**
+ * Where work asked for here stands: in the innermost run on the driver, whose end nothing in it may
+ * wait for. That is the run around this code, or `own`, whose context it was asked through, where
+ * that one is further in, or where this code is in none.
+ */
+const lineHere = (driver: Line, own: Line | undefined): Line => {
+  const around = openAround(driver);
+  if (own?.isOpen === true && (around === undefined || isPartOf(own, around))) return own;
+  return around ?? driver;
+};
+
+/**
+ * `work` once all that was asked for before it in the line is done. In a transaction that was open
+ * before, the place is held to that one's end, since a rollback takes back what the work wrote; what
+ * else the transaction does there stands in a line of its own.
+ */
+const inTurn = async <R>(
+  driver: Line,
+  own: Line | undefined,
+  work: () => Promise<R>,
+): Promise<R> => {
+  const line = lineHere(driver, own);
+  const { locks, name } = line;
+  const tx = memoryJournal();
+  if (tx !== undefined && memoryRoot(tx) !== line.root) {
+    await locks.hold([name], tx, () => lockHeldOutsideTx(name, 'holdKey'));
+    return locks.turn(`${name} ${memoryRoot(tx).id}`, undefined, work, true);
+  }
+  // A run inside another driver's could close a circle, so its wait is bounded. Any other waits for
+  // as long as a seed takes.
+  return locks.turn(name, undefined, work, line !== driver || openAround() === undefined);
+};
+
+/** A whole run, from before a dry one's transaction to after its rollback. */
+export const wholeSeed = <R>(driver: Driver, run: () => Promise<R>): Promise<R> => {
+  const line = lineOf(driver);
+  return line === undefined ? run() : inTurn(line, undefined, run);
+};
+
+/**
+ * The body of a run, given the turns its writes take in it, or `undefined` where the driver's own
+ * lock decides them. The line is empty before the run is over: a write that stood beside one that
+ * threw is still under way, and the next seed would read half of it.
+ */
+export const seedBody = async (
+  driver: Driver,
+  build: (turns: SeedTurns | undefined) => Promise<void>,
+): Promise<void> => {
+  const whole = lineOf(driver);
+  if (whole === undefined) return build(undefined);
+  const { locks } = whole;
+  const tx = memoryJournal();
+  runs += 1;
+  const line: Line = {
+    locks,
+    name: `seed ${String(runs)}`,
+    root: tx && memoryRoot(tx),
+    outer: inside.get(),
+    isOpen: true,
+  };
+  const turns: SeedTurns = {
+    // Whatever a write reads is read in its turn.
+    isHeld: () => true,
+    write: (_repo, undo, _needsLock, work) =>
+      inTurn(whole, line, () => work({ undo, isolation: undefined })),
+  };
+  try {
+    await inside.run(line, () => build(turns));
+  } finally {
+    line.isOpen = false;
+    await locks.turn(line.name, undefined, () => undefined, true);
+  }
 };

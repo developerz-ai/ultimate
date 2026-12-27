@@ -273,8 +273,19 @@ describe('a list is read once', () => {
       }
       return filed;
     };
-    expect(filings(['a', 7, 7n, true, null, undefined])).toBe(1);
+    expect(filings(['a', 7, 7n, true, null])).toBe(1);
     expect(filings(['a', new Date(AT)])).toBe(50);
+  });
+
+  test('a hole asks for nothing, and an `undefined` put in its place for the rows with no value', () => {
+    const value: unknown[] = new Array(1);
+    const asked: Predicate = { column: 'label', op: 'in', value };
+    const holds = () => matchesPredicate(kinds, rowOf('label', null), asked);
+    expect(holds()).toBe(false);
+    value[0] = undefined;
+    expect(holds()).toBe(true);
+    delete value[0];
+    expect(holds()).toBe(false);
   });
 
   test('one predicate asked of another column is read as that column declares it', () => {

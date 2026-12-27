@@ -188,7 +188,7 @@ export const readAggregates = <Row, S extends SealedKeySet>(
   max: async <K extends keyof Row & string>(column: K) =>
     (await repo.aggregate('max', column, args())) as Row[K] | null,
 
-  approximateCount: () => repo.approximateCount(args()),
+  approximateCount: async () => repo.approximateCount(args()),
 
   countBy: async <K extends keyof Row & string>(
     column: K,

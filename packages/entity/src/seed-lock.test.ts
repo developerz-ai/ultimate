@@ -106,14 +106,27 @@ describe('the seeds` lock, in a transaction', () => {
     expect(await withTransaction(() => run(postgresDriver))).toEqual({ ...wrote, held: 1 });
   });
 
-  test('on the memory driver is held by a dry run, and by no seed in a database transaction', async () => {
+  test('is not asked of the memory driver, whose seeds take turns whole (`seed-queue.test.ts`)', async () => {
     const memory = memoryDriver();
     const wrote = { inserted: 3, updated: 0, skipped: 0 };
-    expect(await run(() => memory, { dryRun: true })).toEqual({ ...wrote, held: 1 });
+    expect(await run(() => memory, { dryRun: true })).toEqual({ ...wrote, held: 0 });
+  });
+
+  /** A store with locks and a transactor of its own, so no memory driver to the seeds. */
+  const ownStore = (): Driver => {
+    const calm = memoryDriver();
+    return {
+      repo: (target) => calm.repo(target),
+      transactor: () => ({ run: (work) => calm.transactor().run(work) }),
+    };
+  };
+
+  test('is taken for the NULL key and given back where the open transaction is not the driver`s', async () => {
+    const own = ownStore();
     await withTransaction(async () => {
-      // That transaction is not this driver's: the lock is taken for the NULL key and given back.
-      expect(await run(() => memory)).toEqual({ ...wrote, held: 0 });
-      const free = memory.repo(plans).lockKey?.('seed', async () => 'free', seedLock());
+      const wrote = { inserted: 3, updated: 0, skipped: 0 };
+      expect(await run(() => own)).toEqual({ ...wrote, held: 0 });
+      const free = own.repo(plans).lockKey?.('seed', async () => 'free', seedLock());
       expect(await free).toBe('free');
       expect(memoryLockWaiters()).toBe(0);
     });
@@ -157,7 +170,7 @@ describe('the seeds` lock, in a transaction', () => {
 
   test('is not asked of a driver that cannot hold one', async () => {
     const without = (): Driver => {
-      const calm = memoryDriver();
+      const calm = ownStore();
       return {
         ...calm,
         repo: (target) => {

@@ -173,13 +173,13 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
   (`assertShared`, `describe.ts`); the reach check is the CLI's `exercise-static.ts`
   (`X_ENTITY_TENANT_UNDECLARED`), over `EntityDescription.shared`.
 - **`scan: '<why>'`**: a table read whole (`assertScan`).
-- **A seed is replayable**; a dry run is the real one rolled back; in a transaction it holds `seedLock` from its first write. †
+- **A seed is replayable**; a dry run is one rolled back; in a transaction it holds `seedLock` from its first write; memory runs take turns whole. †
 - **`row-observer.ts` emits committed row changes above the driver** as `entity.row` on core's bus
   (`EntityRowEvent`), applied by `database()`; one map read per write with no subscriber, `before`
-  only when the PK is `id`, a filtered write is `entity.bulk`. No slot (v31,
-  `X_INSTRUMENT_SLOT_FORBIDDEN`). Not a second change-feed path. `crossTenant()` emits
+  only when the PK is `id`, a filtered write is `entity.bulk`. No slot
+  (`X_INSTRUMENT_SLOT_FORBIDDEN`). Not a second change-feed path. `crossTenant()` emits
   `entity.cross_tenant` once the capability is proven; `memory-observed.ts` emits `db.statement`
-  for the memory driver.
+  for memory.
 - **Search mirroring is `search-mirrored-repo.ts`, beneath the observer and at commit**
   (`write-commit.ts`), never the bus; a driver answers a delete's or filtered write's rows only inside
   `collectWrittenRows` (`search-written-rows.ts`). `search-mirror-batch.ts` merges a transaction's ops

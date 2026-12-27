@@ -8,9 +8,9 @@ import { describeCommand, EntityError, patchEmpty, writeUnfiltered } from './err
 import { equalsNoValue } from './operand-value';
 import type { RowUpdate } from './patch-increment';
 import { namedColumns, readPlan } from './plan';
-import { isGroup, orMembers, viaValue } from './predicate-node';
-import { operandKind, settledJson } from './predicate-operand';
-import { viaTarget } from './predicate-screen';
+import { isGroup, orMembers } from './predicate-node';
+import { operandKind } from './predicate-operand';
+import { settledWhere } from './predicate-screen';
 import type { FilteredWriteOptions } from './repo';
 import { SEARCH_PROPERTY } from './search';
 import type { Predicate, QueryPlan } from './tenancy';
@@ -117,38 +117,19 @@ const exceptsNoRow = <Row>(
 };
 
 /**
- * An operand that lost every key it had is `{}`: every object contains it, and `neq` excepts the
- * empty one alone. A read answers those rows, and a write that meant some of them is refused, as
- * `chainUndefined` is. `eq`, `in` and `contained-by` find fewer rows by it, never more.
+ * An object of the operand that lost every key is `{}`: any object there has what `contains` asks for,
+ * and `neq` spares the empty one alone. A read answers those rows and says so, and a write that meant
+ * some of them is refused, as `chainUndefined` is. With one key left it is bounded by that one, and
+ * goes on. `emptied` says which object it was.
  */
-const lostEveryKey = <Row>(entity: EntityCore<Row>, op: string, leaf: Predicate): EntityError =>
-  new EntityError({
-    code: 'X_WRITE_UNFILTERED',
-    cause: `${entity.$name}.where(…).${verbOf(op)}() — every key of the operand of ${leaf.op} on ${leaf.column} is undefined, so nothing is left of it and the write would reach rows nobody named`,
-    fix: `db.${entity.$name}.andWhere('${leaf.column}', '${leaf.op}', { key: value })   # check the value is defined before the write; {} says the empty object, where that is meant`,
-  });
-
-/**
- * The filter with each object a `contains` or a `neq` compares a `json()` column with as the plain
- * value it is sent as, at every depth and past a hop: judged here and bound by the write, one value.
- */
-const settled = (
-  entity: EntityCore,
-  op: string,
-  where: readonly Predicate[],
-): readonly Predicate[] =>
-  where.map((leaf) => {
-    if (isGroup(leaf)) return { ...leaf, value: settled(entity, op, orMembers(leaf)) };
-    if (leaf.op === 'via') {
-      const hop = viaValue(leaf);
-      const inner = settled(viaTarget(entity, leaf), op, hop.where);
-      return { ...leaf, value: { ...hop, where: inner } };
-    }
-    if (leaf.op !== 'contains' && leaf.op !== 'neq') return leaf;
-    const read = settledJson(entity, leaf);
-    if (read?.isEmptied === true) throw lostEveryKey(entity, op, leaf);
-    return read === undefined ? leaf : { ...leaf, value: read.value };
-  });
+const lostEveryKey =
+  (op: string) =>
+  (entity: EntityCore, leaf: Predicate, emptied: string): EntityError =>
+    new EntityError({
+      code: 'X_WRITE_UNFILTERED',
+      cause: `${entity.$name}.where(…).${verbOf(op)}() — every key of ${emptied} of ${leaf.op} on ${leaf.column} is undefined, so nothing is left of it and the write would reach rows nobody named`,
+      fix: `db.${entity.$name}.andWhere('${leaf.column}', '${leaf.op}', { key: value })   # check the value is defined before the write; {} says the empty object, where that is meant`,
+    });
 
 /**
  * The fix spelled as the call the author wrote. `X_WRITE_UNFILTERED` is one situation whichever
@@ -178,7 +159,7 @@ export const writeWherePlan = <Row>(
 ): QueryPlan => {
   const refused = chainUndefined(entity, op, options?.where ?? []);
   if (refused !== undefined) throw refused;
-  const where = settled(entity as EntityCore, op, boundedBy(filter, options));
+  const where = settledWhere(entity as EntityCore, boundedBy(filter, options), lostEveryKey(op));
   const blind = exceptsNoRow(entity, op, where);
   if (blind !== undefined) throw blind;
   // A tree that holds for every row is no filter: `andWhereNode({ and: [] }).deleteAll()` would

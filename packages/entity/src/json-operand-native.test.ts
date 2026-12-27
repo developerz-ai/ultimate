@@ -2,10 +2,12 @@
 // that is not refused: overrides, iterators, getters and a `toJSON` that changes what comes after it.
 
 import { describe, expect, test } from 'bun:test';
-import { jsonText } from './json-operand';
+import { judgedJson } from './json-operand';
 
 /** `JSON.rawJSON`: how a number past 2^53 is written with all its digits. No type declares it yet. */
 const { rawJSON } = JSON as unknown as { readonly rawJSON: (text: string) => object };
+
+const jsonText = (asked: unknown) => judgedJson(asked, { unset: false })?.text;
 
 describe('an operand is the JSON that `JSON.stringify` writes', () => {
   class Listed extends Array<number> {

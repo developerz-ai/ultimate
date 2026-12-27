@@ -61,6 +61,10 @@ const filed = new WeakMap<Predicate, Filed>();
 const isFixed = (value: unknown): boolean =>
   value === null || (typeof value !== 'object' && typeof value !== 'function');
 
+/** Nor does an `undefined` show whether it is one: a hole asks for nothing, and reads the same. */
+const isKept = (list: readonly unknown[]): boolean =>
+  !list.includes(undefined) && list.every(isFixed);
+
 const sameItems = (left: readonly unknown[], right: readonly unknown[]): boolean => {
   if (left.length !== right.length) return false;
   for (let at = 0; at < left.length; at += 1) if (!Object.is(left[at], right[at])) return false;
@@ -89,7 +93,7 @@ export const inListOf = <Row>(
   const isSame = known?.entity === entity && known.column === asked.column;
   if (isSame && sameItems(known.from, given)) return known.list;
   const list = fileList(column, operands());
-  if (given.every(isFixed)) {
+  if (isKept(given)) {
     filed.set(asked, { entity, column: asked.column, from: [...given], list });
   }
   return list;

@@ -46,44 +46,72 @@ const isUnset = (holder: object, key: string): boolean => {
   return own !== undefined && 'value' in own && own.value === undefined;
 };
 
+/** What `JSON.stringify` writes as `null` for want of a date, and not by a `toJSON` of its own. */
+const isInvalidDate = (held: unknown): boolean =>
+  held instanceof Date && held.toJSON === Date.prototype.toJSON;
+
 /** What the reading of an operand found that is answered and has to be said. */
-interface Read {
-  /** A key was `undefined`, and is left out. */
+export interface Read {
+  /** A key was `undefined`, at whatever depth, and is left out. */
   unset: boolean;
+  /** The first object that had keys and lost each of them: what stands there names nothing more. */
+  emptied?: string;
 }
+
+interface Step {
+  readonly part: object;
+  readonly key: string;
+}
+
+/** Where an object stands in the operand. A key may be somebody's data: one that is no name is `[…]`. */
+const placeOf = (trail: readonly Step[]): string => {
+  const place = trail
+    .slice(1)
+    .map(({ key }) => (/^\d+$/.test(key) ? `[${key}]` : /^\w{1,40}$/.test(key) ? `.${key}` : '[…]'))
+    .join('');
+  return place === '' ? 'the operand' : `${place.replace(/^\./, '')} in the operand`;
+};
 
 /**
  * What `JSON.stringify` drops, or writes as `null` or `{}`, without a word: the operand would ask for
  * another value than the caller named, and with a key gone for more rows. So an `undefined` is
- * refused, a key's own aside, which is left out as it always was (`isUnset`). A `toJSON` has made
- * `null` of an invalid date by now, which the property still holds; a getter is not asked again, and
- * its `null` stands.
+ * refused, a key's own aside, which is left out as it always was (`isUnset`). `Date`'s own `toJSON` has
+ * made `null` of an invalid date by now, which the property still holds; the `null` any other `toJSON`
+ * answers stands, and so does a getter's, which is not asked again.
  */
 const isLost = (holder: unknown, key: string, part: unknown): boolean =>
   part === undefined ||
   typeof part === 'function' ||
   typeof part === 'symbol' ||
   (typeof part === 'number' && !Number.isFinite(part)) ||
-  (part === null && Object.getOwnPropertyDescriptor(holder, key)?.value instanceof Date) ||
+  (part === null && isInvalidDate(Object.getOwnPropertyDescriptor(holder, key)?.value)) ||
   (typeof part === 'object' && part !== null && writesNothing(part));
 
 /**
  * The value as JSON text, or `undefined` when no `jsonb` holds it: ONE `JSON.stringify`, whose
  * replacer judges each key and value as it is written, so there is no second reading of a value that
  * could differ from what is sent. `operand` is a filter's rule: nothing the caller named may be lost
- * on the way. A key that is `undefined` is left out and said.
+ * on the way. A key that is `undefined` is left out and said, and so is an object it was all of.
  */
 const textOf = (value: unknown, operand?: Read): string | undefined => {
   let held = true;
+  /** The objects from the operand down to the one whose keys are written now. */
+  const trail: Step[] = [];
   const judge = function (this: unknown, key: string, given: unknown): unknown {
+    while (trail.length > 0 && trail.at(-1)?.part !== this) trail.pop();
     if (isRawJson(given) && !comesBack(given.rawJSON)) held = false;
     const part = unboxed(given);
     if (!storable(key) || (typeof part === 'string' && !storable(part))) held = false;
     if (operand !== undefined && isLost(this, key, part)) {
       if (part === undefined && !Array.isArray(this) && isUnset(this as object, key)) {
         operand.unset = true;
+        const holder = this as object;
+        if (Object.keys(holder).every((each) => isUnset(holder, each))) {
+          operand.emptied ??= placeOf(trail);
+        }
       } else held = false;
     }
+    if (typeof part === 'object' && part !== null) trail.push({ part, key });
     return part;
   };
   try {
@@ -94,13 +122,6 @@ const textOf = (value: unknown, operand?: Read): string | undefined => {
     return undefined;
   }
 };
-
-/**
- * An operand as JSON text, for equality and containment alike: `{ a: () => 1 }` is not `{}`, which
- * every object contains.
- */
-export const jsonText = (asked: unknown, read: Read = { unset: false }): string | undefined =>
-  textOf(asked, read);
 
 /** `JSON.parse` hands each number's own digits over: ES2025, in every Bun this package runs on. */
 type SourceReviver = (key: string, part: unknown, at: { readonly source?: string }) => unknown;
@@ -170,12 +191,13 @@ const comesBack = (text: string): boolean =>
 /**
  * An operand that was judged, as the text it was judged by. `toJSON` may answer another value the
  * next time, so nothing reads the caller's own again: a `neq` would compare with what nobody judged.
- * Its key is made once, however many rows are compared with it, and the text it is made of never
- * changes.
+ * Its value and its key are made once, however many rows are compared with it, and the text they are
+ * made of never changes.
  */
 export class JudgedJson {
   readonly text: string;
   private keyed: string | undefined;
+  private read: { readonly value: unknown } | undefined;
   constructor(text: string) {
     this.text = text;
   }
@@ -183,17 +205,47 @@ export class JudgedJson {
     this.keyed ??= keyOfText(this.text);
     return this.keyed;
   }
+  get value(): unknown {
+    this.read ??= { value: JSON.parse(this.text) };
+    return this.read.value;
+  }
 }
+
+/** What each value of a plan was judged as: its text is made once, by whatever it is read again. */
+const planned = new WeakMap<object, JudgedJson>();
+
+/**
+ * The ONE reading of an operand, for equality and containment alike: `{ a: () => 1 }` is not `{}`.
+ * `undefined` for one no `jsonb` holds.
+ */
+export const judgedJson = (asked: unknown, read: Read): JudgedJson | undefined => {
+  if (asked instanceof JudgedJson) return asked;
+  const known = typeof asked === 'object' && asked !== null ? planned.get(asked) : undefined;
+  if (known !== undefined) return known;
+  const text = textOf(asked, read);
+  return text === undefined ? undefined : new JudgedJson(text);
+};
+
+/**
+ * What a plan holds for it: the plain value, since a store of its own may be who reads the plan. A
+ * string and a `null` keep a `toJSON`: by themselves they are read as JSON text and as SQL NULL.
+ */
+export const plannedJson = (judged: JudgedJson): unknown => {
+  const { value } = judged;
+  const isBare = value !== null && typeof value !== 'string';
+  const given = isBare ? value : { toJSON: () => value };
+  if (typeof given === 'object' && given !== null) planned.set(given, judged);
+  return given;
+};
 
 /**
  * The one `jsonb` an equality operand asks for, as text; `undefined` when nothing holds it. A string
  * that is JSON text asks for the value it spells and NEVER for that very string, not beside the value
  * and not in place of one no `jsonb` holds: a filtered delete would reach rows it never did.
  */
-export const jsonOperand = (asked: unknown, read?: Read): string | undefined => {
-  if (asked instanceof JudgedJson) return asked.text;
+export const jsonOperand = (asked: unknown): string | undefined => {
   const spelled = spelledBy(asked);
-  if (spelled === undefined) return jsonText(asked, read);
+  if (spelled === undefined) return judgedJson(asked, { unset: false })?.text;
   return spelled.held ? spelled.text : undefined;
 };
 
@@ -274,7 +326,7 @@ export const sayUnsetKey = (entity: string, property: string, op: string): void 
   const asked = '{ a, ...(b === undefined ? {} : { b }) }';
   logger.warn('entity.json.unset_key', {
     column,
-    cause: `a filter on ${column} holds a key whose value is undefined; the key is left out, so the filter asks for less than it looks, and an update or a delete by a contains with no key left is refused; 34.0.0 refuses every such key`,
+    cause: `a filter on ${column} holds a key whose value is undefined; the key is left out, so the filter asks for less than it looks, and an update or a delete by a contains or a neq is refused where an object has no key left; 34.0.0 refuses every such key`,
     fix: `db.${entity}.andWhere('${property}', '${op}', ${op === 'in' ? `[${asked}]` : asked})   // leave out the key that is not set, or write { a, b: null } where JSON's null is meant`,
   });
 };

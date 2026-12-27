@@ -272,7 +272,7 @@ describe('the minor unit an aggregate answers with', () => {
     ).toBeUltimateError('X_AGGREGATE_UNSUPPORTED');
   });
 
-  test('the fix is a call that answers: a fold for a sum, and a bound for the largest', async () => {
+  test('the fix is a call that answers, over the same rows: the exact amount as a bigint', async () => {
     const db = database({ books: ledger }, { driver: memoryDriver() });
     const half = { minor: Number.MAX_SAFE_INTEGER, currency: 'EUR' };
     await db.books.insertAll([
@@ -280,35 +280,23 @@ describe('the minor unit an aggregate answers with', () => {
       { label: 'b', rate: '1', amount: half },
     ]);
     const refusal = (await db.books.sum('amount').catch((error: unknown) => error)) as EntityError;
-    expect(refusal.fix).toBe(
-      'db.aggregate_test_ledger.inBatches(1000)   // on your filters, without limit() or after(): for await (const rows of …), total += BigInt(row.amount?.minor ?? 0) from 0n',
-    );
-    // `sum` ignores a page and a batch refuses one, so the fix says to leave it off.
-    const paged = db.books.limit(1);
-    await expect(paged.sum('amount')).rejects.toBeUltimateError('X_AGGREGATE_UNSUPPORTED');
-    expect(() => paged.inBatches(1000)).toThrow();
-    let total = 0n;
-    const batches = pasted(db.books, refusal.fix) as ReturnType<typeof db.books.inBatches>;
-    for await (const rows of batches) for (const row of rows) total += BigInt(row.amount.minor);
-    expect(total).toBe(18_014_398_509_481_982n);
+    expect(refusal.meta).toEqual({ minor: '18014398509481982' });
+    expect(refusal.fix).toStartWith("db.aggregate_test_ledger.sum('amount').catch(");
+    expect(await pasted(db.books, refusal.fix)).toBe(18_014_398_509_481_982n);
+    // Another failure of the call stays that failure.
+    const failing = { sum: () => Promise.reject(new RangeError('no server')) };
+    await expect(pasted(failing as never, refusal.fix)).rejects.toThrow('no server');
 
-    // As printed, on a column that may be NULL: `sum` skips those rows, and so does the fold.
-    const added = /total \+= (.+) from 0n$/.exec(refusal.fix)?.[1] ?? '';
-    const term = new Function('row', `return ${added}`) as (row: object) => bigint;
-    expect([{ amount: half }, { amount: null }].map(term)).toEqual([9_007_199_254_740_991n, 0n]);
-
-    // A row no write of ours stores: SQL put it there.
-    const past = caught(() => aggregateMinor(ledger, 'max', 'amount', '9007199254740992'));
-    expect((past as EntityError).fix).toStartWith(
-      "db.aggregate_test_ledger.andWhere('amount.minor', 'lte', 9007199254740991).max('amount')   //",
-    );
-    expect(await pasted(db.books, (past as EntityError).fix)).toEqual(half);
-    expect(await db.books.andWhere('amount.minor', 'lte', 9007199254740991).max('amount')).toEqual(
-      half,
-    );
-    const below = caught(() => aggregateMinor(ledger, 'min', 'amount', '-9007199254740992'));
-    expect((below as EntityError).fix).toStartWith(
-      "db.aggregate_test_ledger.andWhere('amount.minor', 'gte', -9007199254740991).min('amount')   //",
-    );
+    // One row past the bound, which SQL put there: it is the largest, and no smaller row stands in.
+    for (const [fn, total] of [
+      ['max', '9007199254740992'],
+      ['min', '-9007199254740992'],
+    ] as const) {
+      const past = caught(() => aggregateMinor(ledger, fn, 'amount', total)) as EntityError;
+      expect(past.fix).toStartWith(`db.aggregate_test_ledger.${fn}('amount').catch(`);
+      expect(past.fix).not.toContain('andWhere');
+      const refusing = { [fn]: () => Promise.reject(past) };
+      expect(await pasted(refusing as never, past.fix)).toBe(BigInt(total));
+    }
   });
 });

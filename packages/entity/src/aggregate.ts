@@ -246,6 +246,15 @@ export const assertOneUnit = <Row>(
   return distinct[0];
 };
 
+/** An amount no `MoneyValue` holds, whose digits go with the refusal as text. */
+class AmountPastMinor extends EntityError {
+  override readonly meta: { readonly minor: string };
+  constructor(init: { readonly cause: string; readonly fix: string }, minor: string) {
+    super({ code: 'X_AGGREGATE_UNSUPPORTED', ...init });
+    this.meta = { minor };
+  }
+}
+
 /**
  * The minor unit an aggregate answers with, narrowed exactly where every other reader of that
  * column narrows it. The column is `bigint` and `MoneyValue.minor` is a `number`, so a total past
@@ -262,15 +271,9 @@ export const aggregateMinor = <Row>(
   if (units <= BigInt(Number.MAX_SAFE_INTEGER) && units >= BigInt(-Number.MAX_SAFE_INTEGER)) {
     return Number(units);
   }
-  const bound =
-    units > 0n ? `'lte', ${Number.MAX_SAFE_INTEGER}` : `'gte', -${Number.MAX_SAFE_INTEGER}`;
-  throw new EntityError({
-    code: 'X_AGGREGATE_UNSUPPORTED',
-    cause: `${entity.$name}.${fn}('${property}') is ${total} minor units, past ±2^53 — no JS number holds it and MoneyValue.minor is one`,
-    // Rows that each fit add up to one that does not; a smallest or a largest IS one row, past it.
-    fix:
-      fn === 'sum'
-        ? `db.${entity.$name}.inBatches(1000)   // on your filters, without limit() or after(): for await (const rows of …), total += BigInt(row.${property}?.minor ?? 0) from 0n`
-        : `db.${entity.$name}.andWhere('${property}.minor', ${bound}).${fn}('${property}')   // on your chain: the rows a MoneyValue can hold`,
-  });
+  // The answer is here already: a smallest or a largest IS one row, which no filter may leave out and
+  // a read of the rows refuses.
+  const cause = `${entity.$name}.${fn}('${property}') is ${total} minor units, past ±2^53 — no JS number holds it and MoneyValue.minor is one`;
+  const fix = `db.${entity.$name}.${fn}('${property}').catch((error) => { if (error.meta?.minor === undefined) throw error; return BigInt(error.meta.minor); })   // on your chain: the exact amount in minor units, as a bigint`;
+  throw new AmountPastMinor({ cause, fix }, total);
 };

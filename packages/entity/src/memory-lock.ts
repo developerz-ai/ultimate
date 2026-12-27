@@ -5,7 +5,7 @@
 import { asyncContext } from '@ultimat3/core';
 import { driverError, refuseAbandoned } from '@ultimat3/db';
 import type { EntityCore } from './entity';
-import { holdInOrder, lockKeyInput, lockKeysInput, seedLockTold } from './lock-key';
+import { holdInOrder, lockKeyInput, lockKeysInput } from './lock-key';
 import { lockHeldOutsideTx } from './lock-unsupported';
 import { asSavepoint } from './memory-abort';
 import { undoingBatch } from './memory-batch';
@@ -26,8 +26,14 @@ export interface MemoryLocks {
   /**
    * A plain write's turn at `key`, the wait an `update` does for a row lock on Postgres: waits for a
    * holder, runs `work`, holds nothing after it. No wait when this chain or `outer` holds the key.
+   * `isPatient` is a wait with no bound, for one that holds nothing another could wait for.
    */
-  turn<R>(key: string, outer: Tx | undefined, work: () => R): Promise<R>;
+  turn<R>(
+    key: string,
+    outer: Tx | undefined,
+    work: () => Promise<R> | R,
+    isPatient?: boolean,
+  ): Promise<R>;
   /**
    * `work` under every key, in the order given (`lockKeysInput` sorts them), in ONE transaction:
    * the first key's `run` opens it and each later one joins it, so all are held to its end.
@@ -102,7 +108,7 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
     // The journal a write in `work` joins is the enclosing transaction's, not this scope's.
     Promise.resolve(undoingBatch(outer, (tx) => asSavepoint(memoryJournal(), () => work(tx))));
 
-  const acquire = async (name: string): Promise<() => void> => {
+  const acquire = async (name: string, isPatient = false): Promise<() => void> => {
     const previous = tails.get(name);
     const mine = Promise.withResolvers<void>();
     const tail = (previous ?? Promise.resolve()).then(() => mine.promise);
@@ -116,7 +122,7 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
     if (previous === undefined) return release;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(timedOut(name, waitMs)), waitMs);
+      if (!isPatient) timer = setTimeout(() => reject(timedOut(name, waitMs)), waitMs);
     });
     waiting += 1;
     try {
@@ -232,13 +238,13 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       }
     },
 
-    async turn(key, outer, work) {
+    async turn(key, outer, work, isPatient) {
       const name = `${instance}:${key}`;
       const chain = heldByChain.get();
       if (holds(name, chain, outer ?? chain?.tx ?? memoryJournal())) return work();
-      const release = await acquire(name);
+      const release = await acquire(name, isPatient);
       try {
-        return work();
+        return await work();
       } finally {
         release();
       }
@@ -260,15 +266,6 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
   return locks;
 };
 
-const seedQueues = new WeakMap<object, MemoryLocks>();
-
-/** The queue of the seeds' one lock, shared by every table of a driver (`tables` is the driver's). */
-const seedQueueOf = (tables: object): MemoryLocks => {
-  const queue = seedQueues.get(tables) ?? memoryLocks();
-  seedQueues.set(tables, queue);
-  return queue;
-};
-
 /**
  * A memory repository's key locks over one `memoryLocks()` queue: `lockKey`, `lockKeys`, `holdKey`
  * and `holdKeys`, with `lock-key.ts`'s inputs, the ones Postgres hashes.
@@ -276,7 +273,6 @@ const seedQueueOf = (tables: object): MemoryLocks => {
 export const memoryKeyLocks = <Row>(
   entity: EntityCore<Row>,
   locks: MemoryLocks,
-  tables: object,
 ): Required<Pick<Repo<Row>, 'lockKey' | 'lockKeys' | 'holdKey' | 'holdKeys'>> => ({
   // Every key through the one-key queue, sorted, each inside the last: `lockKey`'s spelling.
   lockKeys: async (keys, fn, options) => {
@@ -291,15 +287,13 @@ export const memoryKeyLocks = <Row>(
 
   lockKey: async (key, fn, options) => {
     refuseAbandoned();
-    const queue = seedLockTold(options) !== undefined ? seedQueueOf(tables) : locks;
-    return queue.run(`key:${lockKeyInput(entity, key, options)}`, options?.tx, fn);
+    return locks.run(`key:${lockKeyInput(entity, key, options)}`, options?.tx, fn);
   },
 
   // The same queue's keys, held to the open transaction's end instead of for a callback.
   holdKey: async (key, options) => {
     refuseAbandoned();
-    const queue = seedLockTold(options) !== undefined ? seedQueueOf(tables) : locks;
-    return queue.hold([`key:${lockKeyInput(entity, key, options)}`], undefined, () =>
+    return locks.hold([`key:${lockKeyInput(entity, key, options)}`], undefined, () =>
       lockHeldOutsideTx(entity.$name, 'holdKey'),
     );
   },

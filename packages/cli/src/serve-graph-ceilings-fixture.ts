@@ -476,11 +476,8 @@
  * brings it to every role.
  * policy ×2: the edit a read prints (`scope-fix.ts`), and which error of a rule is about its row
  * (`row-error.ts`). `cli/src/runtime-queue-release.ts`: split off its file.
- * raised 1121 → 1125, measured 1125 (2026-12-26, sweep round 4, new files named against main): four, all
- * entity: a `json()` operand as Postgres compares it (`json-operand.ts`), a long `in` list asked once
- * (`memory-in-list.ts`, `value-key.ts`), a seed whose key holds a null (`seed-null-key.ts`).
  */
-export const MIGRATE_CEILING = 1125;
+export const MIGRATE_CEILING = 1121;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

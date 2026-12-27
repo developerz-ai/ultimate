@@ -122,7 +122,8 @@ const drivers: readonly (readonly [string, () => Driver])[] = [
 
 const CREATED = new Date('2020-01-01T00:00:00.000Z');
 
-describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) => {
+describe.each(drivers)('a natural key that holds a NULL, on %s', (name, open) => {
+  const isMemory = name === 'memory';
   let driver: Driver;
   let db: Database<{ plans: typeof plans }>;
 
@@ -194,11 +195,11 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     expect(prices).toEqual(['eu/pro=1', 'null/free=0', 'null/pro=200']);
   });
 
-  /**
-   * `driver`, with `between` run once: after the seed's first read of the key, or after the second,
-   * which is under the lock and which its write follows.
-   */
-  const racing = (between: () => Promise<unknown>, after: 1 | 2): Driver => {
+  /** The read a write follows: the second, under the lock, or the only one of a memory seed's turn. */
+  const LAST_READ = isMemory ? 1 : 2;
+
+  /** `driver`, with `between` run once: after so many reads of the key by the seed. */
+  const racing = (between: () => Promise<unknown>, after: number): Driver => {
     let reads = 0;
     const calm = driver;
     return {
@@ -220,7 +221,7 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
 
   const racedBy = async (
     between: () => Promise<unknown>,
-    after: 1 | 2 = 2,
+    after = LAST_READ,
   ): Promise<SeedWrite | undefined> => {
     const calm = driver;
     driver = racing(between, after);
@@ -255,11 +256,14 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     expect(await shown()).toEqual(['null/pro=200']);
   });
 
-  test('a first row that another run inserts after the read is updated, never joined by a second', async () => {
-    const other = () => db.plans.insert({ region: null, code: 'pro', price: 100 });
-    expect(await racedBy(other, 1)).toBe('updated');
-    expect(await shown()).toEqual(['null/pro=200']);
-  });
+  // A memory seed reads in its turn, while no other run is under way (`seed-queue.test.ts`).
+  if (!isMemory) {
+    test('a first row that another run inserts after the read is updated, never joined by a second', async () => {
+      const other = () => db.plans.insert({ region: null, code: 'pro', price: 100 });
+      expect(await racedBy(other, 1)).toBe('updated');
+      expect(await shown()).toEqual(['null/pro=200']);
+    });
+  }
 
   test('a seed that upserts its rows all at once holds one lock at a time, its own transaction or not', async () => {
     const codes = Array.from({ length: 12 }, (_, at) => `c${at}`);
@@ -296,11 +300,13 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     for (const dryRun of [true, false]) {
       expect((await seed.run({ driver: counted, dryRun })).metrics.inserted).toBe(codes.length);
     }
-    // The dry run holds the seeds' lock to its end instead (`seed-lock.test.ts`).
-    expect([taken, most]).toEqual([codes.length, 1]);
+    // The dry run holds the seeds' lock to its end instead (`seed-lock.test.ts`), and a memory driver
+    // needs none: its seeds take turns whole.
+    const locks = isMemory ? 0 : codes.length;
+    expect([taken, most]).toEqual([locks, Math.min(locks, 1)]);
     // What is stored is read without a lock.
     expect((await seed.run({ driver: counted })).metrics.skipped).toBe(codes.length);
-    expect(taken).toBe(codes.length);
+    expect(taken).toBe(locks);
   });
 
   test('a tenant`s row is found and written by the tenant its key names, with no actor to name one', async () => {

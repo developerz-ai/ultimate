@@ -17,8 +17,11 @@ import {
   keyNeverHeld,
   MAX_KEY_READS,
   type SeedTurn,
+  type SeedTurns,
+  seedBody,
   seedTurns,
   updateByNullKey,
+  wholeSeed,
 } from './seed-null-key';
 import type { Predicate } from './tenancy';
 import { stampedColumns, touch } from './touch';
@@ -310,11 +313,11 @@ export const defineSeed = (
       const dryRun = options.dryRun ?? false;
       const metrics: SeedMetrics = { inserted: 0, updated: 0, skipped: 0 };
       /** The context a seed body writes through; `tx` is the dry run's, and absent otherwise. */
-      const contextFor = (tx: Tx | undefined): SeedContext => {
+      const contextFor = (tx: Tx | undefined, given: SeedTurns | undefined): SeedContext => {
         // The in-memory driver undoes through the `tx` a write is handed; Postgres finds the open
         // transaction itself and ignores it.
         const undo: RepoOptions = tx === undefined ? {} : { tx };
-        const turns = seedTurns();
+        const turns = given ?? seedTurns();
         /**
          * One read of the key and, in a turn (`seedTurns`), the write it asks for. `undefined` when
          * the row went in between, and with no turn when there is something to write: what is read
@@ -354,7 +357,7 @@ export const defineSeed = (
           const compared = Object.keys(row as Record<string, unknown>).filter(
             (property) =>
               !preserve.includes(property) &&
-              Object.hasOwn(values, property) &&
+              (values as Readonly<Record<string, unknown>>)[property] !== undefined &&
               (!entity.$primaryKey.includes(property) || key.by.includes(property as never)),
           );
           if (
@@ -457,18 +460,19 @@ export const defineSeed = (
         };
         return context;
       };
-      if (!dryRun) {
-        await build(contextFor(undefined));
-        return { name, tier, metrics };
-      }
-      try {
-        await driver.transactor().run(async (tx) => {
-          await build(contextFor(tx));
-          throw UNDO;
-        });
-      } catch (thrown) {
-        if (thrown !== UNDO) throw thrown;
-      }
+      const body = (tx: Tx | undefined) =>
+        seedBody(driver, (turns) => build(contextFor(tx, turns)));
+      const rolledBack = async (): Promise<void> => {
+        try {
+          await driver.transactor().run(async (tx) => {
+            await body(tx);
+            throw UNDO;
+          });
+        } catch (thrown) {
+          if (thrown !== UNDO) throw thrown;
+        }
+      };
+      await wholeSeed(driver, () => (dryRun ? rolledBack() : body(undefined)));
       return { name, tier, metrics };
     },
   };
