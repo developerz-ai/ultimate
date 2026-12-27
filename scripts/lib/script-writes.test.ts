@@ -3,8 +3,8 @@
 // what the script renders already, a write that should not have been changes nothing and says nothing.
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-// why: Bun does not say where a link leads, nor when a folder last changed.
-import { realpath, stat } from 'node:fs/promises';
+// why: Bun does not say where a link leads, nor when a folder last changed, and sets no such time.
+import { realpath, stat, utimes } from 'node:fs/promises';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
 import { SCRATCH as GUARD_SCRATCH } from './guard-refresh-archive';
@@ -69,7 +69,10 @@ describe('live process · nothing is written by a run that asked for two things,
       const folder = join(tree.path, scratch);
       await Bun.write(join(folder, 'kept.txt'), 'mine');
       const changed = async () => (await stat(folder).catch(() => undefined))?.mtimeMs;
+      // Long ago, so that no two writes fall into one tick of the file system's clock.
+      await utimes(folder, 1, 1);
       const before = await changed();
+      expect(before).toBe(1_000);
       const { code, out } = await run('--check', '--write');
       expect([code, out.includes('two different runs')]).toEqual([1, true]);
       expect(await changed()).toBe(before);
