@@ -19,7 +19,7 @@ export const SCOPE_PERMISSIONS = `    # Read only, for the \`scope\` step alone:
  * answers this one command through \`gh\`'s credential helper and is written nowhere.
  */
 const fetchHistory = (options: string): string =>
-  `git -c credential.helper='!gh auth git-credential' fetch -q --unshallow ${options}origin "$GITHUB_SHA"`;
+  `git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch -q --unshallow ${options}origin "$GITHUB_SHA"`;
 
 /**
  * The plan job's last step. The diff is measured from the nearest ancestor a green push run of the
@@ -118,7 +118,7 @@ export const CONTRACT_BASE_STEP = `      # The contract as it was before this co
           GH_TOKEN: \${{ github.token }}
           BASE: \${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
         run: |
-          authed() { git -c credential.helper='!gh auth git-credential' "$@"; }
+          authed() { git -c credential.helper= -c credential.helper='!gh auth git-credential' "$@"; }
           # 2 is a remote that answered without that branch: a repository's first push, its own base.
           found=0
           authed ls-remote --exit-code origin "refs/heads/$BASE" > /dev/null || found=$?

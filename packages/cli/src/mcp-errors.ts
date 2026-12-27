@@ -164,7 +164,7 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   // that must not be offered here is the one every other db code answers with. The gate is what
   // reproduces the finding, and the finding names the file and the header line to add.
   X_MIGRATION_UNGENERATABLE:
-    'x verify --only drift --json   # then add the `-- ungeneratable: <n>` header line the finding names',
+    'x verify --only drift --json   # then add the `-- ungeneratable: <n>` line where the finding says',
   // The edit comes first and the command re-runs it, exactly as the two schema codes above do:
   // the cause names the query and the name that matched nothing, and `subscribes:` is a field in
   // that query's own file. Regenerating is safe here — this refusal happens BEFORE anything is
@@ -386,6 +386,7 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
     'x verify --only boundaries --json   # each warning names the file, the line and the param its directory declares',
   X_ROUTE_EXPOSED:
     'x routes --json   # names the file: put back the policy or cache the finding names; only if the change is meant: x manifest, then commit x.manifest.json',
+  X_HEAVY_NOT_SHORT: 'x heavy run --json -- bun test',
 };
 
 const isCliCode = (code: string): code is CliErrorCode =>

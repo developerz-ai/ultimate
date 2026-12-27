@@ -11,9 +11,9 @@ import { renderFixShellArg } from '../packages/core/src/error-render';
 import { flagString, parseScriptArgs } from './lib/args';
 import { textAt } from './lib/base-ref';
 import { changedSince, changedSinceBase } from './lib/changed-files';
-import type { Finding } from './lib/log';
+import type { Finding, ScriptResult } from './lib/log';
 import { renderFinding, report } from './lib/log';
-import { repoRoot } from './lib/run';
+import { repoRoot, run } from './lib/run';
 import { testTitles } from './lib/test-titles';
 
 const SCRIPT = 'vanished-tests';
@@ -78,16 +78,36 @@ export interface VanishedResult {
   readonly base: string | undefined;
 }
 
+/** Why nothing was compared: the commit is not here, or git has it and could not list the changes. */
+async function uncompared(root: string, base: string | undefined): Promise<Finding> {
+  const rerun = 'bun run scripts/vanished-tests.ts';
+  const ref = renderFixShellArg(base ?? 'origin/main', '<the ref --base names>');
+  const commit = `${base ?? 'origin/main'}^{commit}`;
+  const found = await run(['git', 'rev-parse', '--verify', '--quiet', '--end-of-options', commit], {
+    cwd: root,
+  });
+  if (found.ok) {
+    return {
+      code: 'X_PREFLIGHT_BASE_MISSING',
+      cause: `git could not list what changed since ${ref}, a commit it has, so no test file was compared`,
+      fix: `git diff --name-only ${ref} -- && git ls-files --others --exclude-standard   # one of them says what failed; then rerun: ${rerun}${base === undefined ? '' : ` --base ${ref}`}`,
+    };
+  }
+  return {
+    code: 'X_PREFLIGHT_BASE_MISSING',
+    cause: `this checkout has no such commit as ${ref}, so no test file can be compared with it`,
+    fix:
+      base === undefined
+        ? `git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main   # then rerun: ${rerun}`
+        : `git for-each-ref --format='%(refname:short)'   # what this checkout has, or any commit git log shows: ${ref} is none; then rerun ${rerun} with that --base`,
+  };
+}
+
 /** The diff against `base` (default: the merge base with `origin/main`), read and judged. */
 export async function vanishedTests(root: string, base?: string): Promise<VanishedResult> {
   const diff = base === undefined ? await changedSinceBase(root) : await changedSince(root, base);
   if (diff.base === undefined) {
-    const missing: Finding = {
-      code: 'X_PREFLIGHT_BASE_MISSING',
-      cause: 'this checkout has no origin/main, so no test file can be compared with its base',
-      fix: 'git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main   # then rerun: bun run scripts/vanished-tests.ts',
-    };
-    return { ok: false, findings: [missing], warnings: [], base: undefined };
+    return { ok: false, findings: [await uncompared(root, base)], warnings: [], base: undefined };
   }
   const titles = new Map<string, { base: string[]; head: string[] }>();
   const sourceTouched = new Set<string>();
@@ -113,20 +133,24 @@ export async function vanishedTests(root: string, base?: string): Promise<Vanish
   return { ok: findings.length === 0, findings, warnings, base: diff.base };
 }
 
+/** The command's answer against `base`; without one, what `preflight-ratchets.ts` asks for. */
+export async function check(root: string, base?: string): Promise<ScriptResult> {
+  const result = await vanishedTests(root, base);
+  return {
+    ok: result.ok,
+    script: SCRIPT,
+    summary: result.ok
+      ? `no test case vanished without its code (${String(result.warnings.length)} warning(s))`
+      : result.base === undefined
+        ? 'no test file was compared'
+        : `${String(result.findings.length)} test case(s) vanished with no source change beside them`,
+    findings: result.findings,
+    lines: result.warnings.map((warning) => `warning:\n${renderFinding(warning)}`),
+    data: { base: result.base, warnings: result.warnings },
+  };
+}
+
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  const result = await vanishedTests(repoRoot(), flagString(args, 'base'));
-  report(
-    {
-      ok: result.ok,
-      script: SCRIPT,
-      summary: result.ok
-        ? `no test case vanished without its code (${String(result.warnings.length)} warning(s))`
-        : `${String(result.findings.length)} test case(s) vanished with no source change beside them`,
-      findings: result.findings,
-      lines: result.warnings.map((warning) => `warning:\n${renderFinding(warning)}`),
-      data: { base: result.base, warnings: result.warnings },
-    },
-    args.json,
-  );
+  report(await check(repoRoot(), flagString(args, 'base')), args.json);
 }

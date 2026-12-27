@@ -11,6 +11,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
+import { UltimateError } from '@ultimat3/core';
 import type { HandOffChild, HandOffSignal, Schedule } from './local-cli-handoff';
 import { HAND_OFF_SIGNALS, handOff } from './local-cli-handoff';
 
@@ -113,6 +114,26 @@ describe('unit · the local-CLI hand-off forwards the stop signals', () => {
     expect(fake.sent).toEqual(['SIGTERM', 'SIGHUP']);
     // Released with the child: a listener left behind would keep forwarding to a dead pid.
     expect(WATCHED.map((signal) => process.listenerCount(signal))).toEqual(before);
+  });
+
+  // A Ctrl-C between the two ended the parent alone, `130` for a child that had its own answer.
+  test('every listener stands before the child does, and none once it could not start', async () => {
+    const counts = () => WATCHED.map((signal) => process.listenerCount(signal));
+    const before = counts();
+    let atSpawn: readonly number[] = [];
+    const refused = handOff(
+      ['no-such'],
+      {},
+      {
+        spawn: () => {
+          atSpawn = counts();
+          throw new UltimateError({ code: 'X_CLI_UNEXPECTED', cause: 'ENOENT', fix: 'x doctor' });
+        },
+      },
+    );
+    expect(await refused.catch((error: unknown) => error)).toMatchObject({ cause: 'ENOENT' });
+    expect(atSpawn).toEqual(before.map((count) => count + 1));
+    expect(counts()).toEqual(before);
   });
 
   test('a SIGINT the child did not stop on within the grace is forwarded, once', async () => {

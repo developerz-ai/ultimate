@@ -18,10 +18,11 @@
 // a fix line pastes, which is what `fix-shell-arg` asks for.
 import { quoteArg } from '../packages/cli/src/shell-quote';
 import { timingSafeEqual } from '../packages/core/src/timing-safe-equal';
-import { parseScriptArgs } from './lib/args';
-import { servingTag } from './lib/dist-tag';
+import { flagBool, parseScriptArgs } from './lib/args';
+import { olderMajor, servingTag } from './lib/dist-tag';
 import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
+import { ONLY_LATEST_MAJOR } from './lib/release-preflight';
 import { repoRoot, run } from './lib/run';
 import type { Workspace } from './lib/workspaces';
 import { listWorkspaces, publishFloorFindings, publishOrder } from './lib/workspaces';
@@ -58,8 +59,8 @@ export interface PublishState extends AuditTarget {
   /** `dist-tags.latest`, when the registry answered. */
   readonly latest?: string;
   /**
-   * The dist-tag that must name the stamped version, when it is not `latest`: `maint-<major>` for
-   * a tree on an older major (wiki/Stability.md), `next` for a prerelease. `served` is what it names.
+   * The dist-tag that must name the stamped version, when it is not `latest`: `next` for a
+   * prerelease (wiki/Stability.md). `served` is what it names.
    */
   readonly tag?: string;
   readonly served?: string;
@@ -202,7 +203,7 @@ export function classify(
   const record = found.packument.versions?.[target.version];
   if (record === undefined) return { ...base, kind: 'behind', latest };
   const publishedBy = publisherOf(record);
-  const expected = servingTag(target.version, latest);
+  const expected = servingTag(target.version);
   const served = tags[expected];
   return {
     ...base,
@@ -305,7 +306,15 @@ const latestSplitFinding = (state: PublishState): Finding | undefined =>
 /** Whether the audited tag names the stamped version — two public version strings, no secret. */
 const servedStamped = ({ served, version }: PublishState): boolean => served === version;
 
-/** The tree is on an older major (or a prerelease): the tag that must name it is not `latest`. */
+/** `npm dist-tag add … latest` here would hand every `npm install` the older major for good. */
+const olderMajorFinding = (state: PublishState): Finding => ({
+  code: 'X_REGISTRY_LATEST_DRIFT',
+  at: state.name,
+  cause: `this checkout stamps ${state.version}, and npm's latest is ${state.latest ?? 'none'}, a newer major: ${ONLY_LATEST_MAJOR}`,
+  fix: 'git switch main && git pull --ff-only && bun run scripts/registry-audit.ts --json   # an older major is not audited, and no tag moves back to it',
+});
+
+/** The tree is a prerelease: the tag that must name it is not `latest`. */
 const servingTagFinding = (state: PublishState, tag: string): Finding | undefined =>
   servedStamped(state)
     ? undefined
@@ -313,7 +322,7 @@ const servingTagFinding = (state: PublishState, tag: string): Finding | undefine
         code: 'X_REGISTRY_LATEST_DRIFT',
         at: state.name,
         cause: `${state.name}@${state.version} is on the registry and attested, but its dist-tag ${tag} names ${state.served ?? 'nothing'} — so npm install ${state.name}@${tag} resolves something other than the version this tree stamps`,
-        fix: `npm dist-tag add ${quoteArg(state.name)}@${quoteArg(state.version)} ${quoteArg(tag)}   # wiki/Stability.md: an older major is served under maint-MAJOR, never latest`,
+        fix: `npm dist-tag add ${quoteArg(state.name)}@${quoteArg(state.version)} ${quoteArg(tag)}   # wiki/Stability.md: a prerelease is served under next, never latest`,
       };
 
 /** One builder per kind; its `undefined` IS the verdict that the shape is clean, not a hole. */
@@ -330,8 +339,11 @@ const FINDINGS: Readonly<Record<PublishStateKind, FindingBuilder | undefined>> =
   } satisfies Record<PublishStateKind, FindingBuilder | undefined>,
 );
 
+/** An older major is told so before anything its version lacks: every other fix would release it. */
 export const findingFor = (state: PublishState): Finding | undefined =>
-  FINDINGS[state.kind]?.(state);
+  olderMajor(state.version, state.latest)
+    ? olderMajorFinding(state)
+    : FINDINGS[state.kind]?.(state);
 
 export const registryFindings = (states: readonly PublishState[]): readonly Finding[] =>
   states.flatMap((state) => {
@@ -439,7 +451,7 @@ export async function registryAuditResult(
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   // `--tarballs`: also HEAD every listed tarball — release.yml's wait, before it installs any.
-  const tarballs = args.flags.get('tarballs') === true;
+  const tarballs = flagBool(args, 'tarballs');
   const workspaces = await listWorkspaces(repoRoot());
   report(
     await registryAuditResult(workspaces, defaultFetch, remoteTagProbe(repoRoot()), tarballs),

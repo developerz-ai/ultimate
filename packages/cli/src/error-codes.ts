@@ -236,6 +236,7 @@ export const CLI_OWNED_ERROR_CODES = [
   'X_QUERY_REF_DRIFT',
   'X_ROUTE_PARAM_UNKNOWN',
   'X_ROUTE_EXPOSED',
+  'X_HEAVY_NOT_SHORT',
 ] as const;
 
 /**
@@ -468,6 +469,7 @@ export const CLI_ERROR_TITLES: Readonly<Record<CliListedErrorCode, string>> = {
   X_QUERY_REF_DRIFT: 'a client QueryRef says something its query does not declare',
   X_ROUTE_PARAM_UNKNOWN: 'a page reads a path param its route does not have',
   X_ROUTE_EXPOSED: 'a page now answers someone the committed manifest refused',
+  X_HEAVY_NOT_SHORT: 'work in the short line of the machine ledger is not short',
 };
 
 // One unconditional call, so a second package claiming one of the CLI's codes throws

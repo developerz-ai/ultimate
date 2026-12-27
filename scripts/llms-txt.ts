@@ -5,9 +5,9 @@
 // stale. Everything outside the marked blocks stays prose; `--write` rewrites the blocks, and the
 // gate's `manifest` step refuses drift.
 //
-//   bun run llms-txt [--write] [--json]
+//   bun run llms-txt [--check | --write] [--json]
 
-import { flagBool, parseScriptArgs } from './lib/args';
+import { asksToWrite, parseScriptArgs } from './lib/args';
 import { fillGenerated, GENERATED_CLOSE, generatedOpen } from './lib/generated-block';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
@@ -208,7 +208,7 @@ if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();
   const rendered = await renderLlmsTxt(root);
-  const write = flagBool(args, 'write') && rendered.missing.length === 0;
+  const write = asksToWrite(args) && rendered.missing.length === 0;
   if (write) await Bun.write(`${root}/${LLMS_TXT}`, rendered.text);
   // `--write` repairs the lists, never the order: that is prose, and its finding outlives a write.
   const findings = [...(write ? [] : rendered.findings), ...appFirstFindings(rendered.text)];

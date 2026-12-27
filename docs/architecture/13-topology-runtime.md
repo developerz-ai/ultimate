@@ -316,7 +316,7 @@ Skew handling during a rolling deploy:
 | `X_MIGRATE_CONCURRENT` | another migrator still held advisory lock `4919202607` when the 60s wait budget ran out | `psql "$DATABASE_URL"` for the advisory-lock holder, terminate the wedged backend, then `x db migrate` |
 | `X_REPLICATOR_SLOT_HELD` | `x dev --role replicator` against a database another replicator already holds (a container stands by instead) | stop the other replicator, or run `x dev` without `--role replicator` |
 | `X_BUILD_SKEW` | client build incompatible with the current contract | client reload signal |
-| `X_SHUTDOWN_TIMEOUT` | graceful shutdown exceeded its deadline | `raise configureLifecycle({ deadlineMs })` or shorten the slow handler |
+| `X_SHUTDOWN_TIMEOUT` | graceful shutdown exceeded its deadline | raise `drain: { deadlineMs }` in `app.config.ts`, or shorten the slow handler |
 | `X_DRAINING` | work arrived after SIGTERM | retry against another replica; the LB should already have removed this one |
 | `X_ROLE_INVALID` | `ROLE` is not a known runtime role | set `ROLE` to `web`, `sync`, `worker`, `scheduler`, `migrate` or `replicator` |
 | `X_ROLE_LOAD_INCOMPLETE` | a worker or scheduler does not register what the whole app does — a finding from the gate, a logged fallback at boot | import the named module from `apps/web/api/index.ts`, or move the declaration out of the module that imports a component |

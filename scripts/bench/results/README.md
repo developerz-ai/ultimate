@@ -81,7 +81,9 @@ run). A typed read through the whole pipeline, `/_x/query/post-list?limit=10`
 **Live-query fan-out, unrelated tables** ([`realtime-fanout.bench.ts`](../realtime-fanout.bench.ts)),
 `As of 2026-11-09`: 10,000 windows reading `posts`, 5,000 changes on `comments`, in process. Before
 the registry indexed windows by table, 34.6 ms per change (29/s); after, 0.13 ms (7,868/s) — one
-machine, no committed JSON, so unchecked by `bench-claims.ts`. `realtime-fanout.bench.test.ts` holds
+machine, no committed JSON, so unchecked by `bench-claims.ts`. It is the cost of a change that moves no
+window; one that does costs a read of it too, `As of 2026-12-25`
+([what a change reads](../../../wiki/Queries-And-Live-Queries.md#what-a-change-to-a-live-query-reads)). `realtime-fanout.bench.test.ts` holds
 the shape instead: 20× the windows stays under 8× the cost.
 
 ## Server rendering a big page — `As of 2026-11-10`

@@ -255,6 +255,7 @@ if (import.meta.main) {
   stopTreeOnSignal('preflight');
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: [],
+    values: [],
     refuse: (unknown) =>
       new ScriptError({
         code: 'X_CLI_BAD_FLAG',

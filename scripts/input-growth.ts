@@ -235,6 +235,7 @@ const noRow = (words: string): ScriptResult => ({
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: ['only'],
+    values: ['only'],
     refuse: (unknown) =>
       new ScriptError({
         code: 'X_CLI_BAD_FLAG',
