@@ -10,6 +10,7 @@ import type { RowUpdate } from './patch-increment';
 import { namedColumns, readPlan } from './plan';
 import { isGroup, orMembers } from './predicate-node';
 import { operandKind } from './predicate-operand';
+import { settledWhere } from './predicate-screen';
 import type { FilteredWriteOptions } from './repo';
 import { SEARCH_PROPERTY } from './search';
 import type { Predicate, QueryPlan } from './tenancy';
@@ -116,6 +117,21 @@ const exceptsNoRow = <Row>(
 };
 
 /**
+ * An object of the operand that lost every key is `{}`: any object there has what `contains` asks for,
+ * and `neq` spares the empty one alone. A read answers those rows and says so, and a write that meant
+ * some of them is refused, as `chainUndefined` is. With one key left it is bounded by that one, and
+ * goes on. `emptied` says which object it was.
+ */
+const lostEveryKey =
+  (op: string) =>
+  (entity: EntityCore, leaf: Predicate, emptied: string): EntityError =>
+    new EntityError({
+      code: 'X_WRITE_UNFILTERED',
+      cause: `${entity.$name}.where(…).${verbOf(op)}() — every key of ${emptied} of ${leaf.op} on ${leaf.column} is undefined, so nothing is left of it and the write would reach rows nobody named`,
+      fix: `db.${entity.$name}.andWhere('${leaf.column}', '${leaf.op}', { key: value })   # check the value is defined before the write; {} says the empty object, where that is meant`,
+    });
+
+/**
  * The fix spelled as the call the author wrote. `X_WRITE_UNFILTERED` is one situation whichever
  * spelling hit it, so it stays one code; only the line to paste differs.
  */
@@ -143,7 +159,7 @@ export const writeWherePlan = <Row>(
 ): QueryPlan => {
   const refused = chainUndefined(entity, op, options?.where ?? []);
   if (refused !== undefined) throw refused;
-  const where = boundedBy(filter, options);
+  const where = settledWhere(entity as EntityCore, boundedBy(filter, options), lostEveryKey(op));
   const blind = exceptsNoRow(entity, op, where);
   if (blind !== undefined) throw blind;
   // A tree that holds for every row is no filter: `andWhereNode({ and: [] }).deleteAll()` would

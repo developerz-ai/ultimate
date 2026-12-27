@@ -260,6 +260,17 @@ describe('unit · the Dockerfile in use · what names one', () => {
     const own = ['deploy/Containerfile'];
     expect(named('a.sh', 'docker build -f deploy/Containerfile .')).toEqual(own);
     expect(named('fly.toml', '[build]\n  dockerfile = "deploy/Containerfile"')).toEqual(own);
+    // A quoted text is one word, whatever stands in it: no `&` in one ends the command.
+    const web = ['deploy/web.Dockerfile'];
+    const titled = "--build-arg 'TITLE=a & b; c' -f deploy/web.Dockerfile .";
+    expect(named('a.sh', `docker build ${titled}`)).toEqual(web);
+    const escaped = 'docker build --build-arg "TITLE=a | b" -f deploy/web.Dockerfile .';
+    expect(named('package.json', JSON.stringify({ image: escaped }))).toEqual(web);
+    expect(named('a.sh', 'docker build -f "deploy/my file" .')).toEqual(['deploy/my file']);
+    expect(named('a.sh', 'docker build -f "deploy/my\tfile" .')).toEqual(['deploy/my\tfile']);
+    // The quote that ends the command opens none.
+    const spawned = `exec("docker build -f deploy/web.Dockerfile ."); exec("test -f a.Dockerfile")`;
+    expect(named('scripts/image.ts', spawned)).toEqual(web);
     const step = (file: string): string =>
       `- uses: docker/build-push-action@v6\n  with:\n    context: .\n    file: ${file}`;
     expect(named('a.yml', step('deploy/Containerfile'))).toEqual(own);
@@ -343,6 +354,7 @@ describe('unit · the Dockerfile in use · what names one', () => {
       'deploy --build-arg "TITLE=a b"',
       "deploy --build-arg 'TITLE=a b' --label \"a='b c' d\"",
       'deploy --build-arg "TITLE=a b & c"',
+      '--build-arg "TITLE=a b & c" deploy',
       '"deploy" --pull',
       `deploy -t web:${LATER}`,
       `-t ${LATER} deploy --push 2>&1`,

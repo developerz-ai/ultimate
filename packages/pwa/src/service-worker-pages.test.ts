@@ -315,6 +315,91 @@ describe('the clear-pages message', () => {
     },
   );
 
+  // The first to be refused is not the last to end: the cache still being deleted is the one pages go to.
+  test.each(['never', 'last-member'] as const)(
+    'a deletion that is refused ends no sign-out while another is under way (%s)',
+    async (personalPages) => {
+      const sw = swHarness();
+      const app = { ...config, offline: { ...config.offline, personalPages } };
+      sw.load(generateServiceWorker(routes, app, 'build-1').source);
+      await sw.install();
+      await sw.request('/about');
+      sw.caches.set('x-pages-build-0', sw.caches.get('x-pages-build-1') ?? never());
+      let deleted: () => void = () => {};
+      const slow = new Promise<void>((resolve) => {
+        deleted = resolve;
+      });
+      const remove = sw.caches.delete.bind(sw.caches);
+      sw.caches.delete = ((name: string) =>
+        name === 'x-pages-build-0'
+          ? Promise.reject(new DOMException('the disk is full', 'UnknownError'))
+          : slow.then(() => remove(name))) as never;
+      const left = sw.message({ type: 'clear-pages' }).then(
+        () => 'cleared',
+        (refused: unknown) => String(refused),
+      );
+      sw.answerWith(() => new Response('about, since'));
+      await sw.respond('/about');
+      for (let turn = 0; turn < 10; turn += 1) await new Promise((done) => setTimeout(done, 0));
+      deleted();
+      // And the page that asked is told of it: it gets no `pages-cleared`.
+      expect(await left).toContain('the disk is full');
+      await sw.settled();
+      sw.goOffline();
+      expect(await (await sw.request('/about')).text()).toBe('about, since');
+    },
+  );
+
+  // Two tabs sign out, or one button is pressed twice. Whichever listing of the two answers late,
+  // neither sign-out deletes a page that was asked for after both.
+  // The mode that keeps a member's pages lists theirs first, each time.
+  test.each([
+    { mode: 'never', late: 0 },
+    { mode: 'never', late: 1 },
+    { mode: 'last-member', late: 0 },
+    { mode: 'last-member', late: 1 },
+    { mode: 'last-member', late: 2 },
+    { mode: 'last-member', late: 3 },
+  ] as const)(
+    'asked for twice at once, a page after both is kept ($mode, listing $late late)',
+    async (run) => {
+      const sw = swHarness();
+      const offline = { ...config.offline, personalPages: run.mode };
+      const feed: PwaRoute = { path: '/feed', surface: 'app', mode: 'stream', offline: 'runtime' };
+      sw.load(generateServiceWorker([...routes, feed], { ...config, offline }, 'build-1').source);
+      await sw.install();
+      let who = 'ana';
+      sw.answerWith((request) =>
+        request.url.endsWith('/feed')
+          ? new Response(`feed of ${who}`, { headers: { 'x-ultimate-scope': who } })
+          : new Response(`about, as ${who} saw it`),
+      );
+      await sw.request('/about');
+      await sw.request('/feed');
+      let list: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        list = resolve;
+      });
+      let asked = 0;
+      sw.listAfter(async () => {
+        asked += 1;
+        if (asked === run.late + 1) await held;
+      });
+      const left = [1, 2].map(() => sw.message({ type: 'clear-pages' }));
+      who = 'ben';
+      await sw.respond('/about');
+      await sw.respond('/feed');
+      for (let turn = 0; turn < 20; turn += 1) await new Promise((done) => setTimeout(done, 0));
+      list();
+      await Promise.all(left);
+      await sw.settled();
+      sw.goOffline();
+      expect(await (await sw.request('/about')).text()).toBe('about, as ben saw it');
+      const shown = await (await sw.respondNavigate('/feed')).text();
+      expect(shown).toBe(run.mode === 'never' ? 'bytes for /offline' : 'feed of ben');
+    },
+  );
+
   test('leaves the precache alone — the marketing pages still answer offline', async () => {
     const sw = swHarness();
     sw.load(generateServiceWorker(routes, config, 'build-1').source);

@@ -17,7 +17,10 @@ import { isJsonObject, logger } from '@ultimat3/core';
  * `node_modules/` are what every ignore file keeps out of the build context.
  */
 export const LASTMOD_RECORD = 'apps/web/.sitemap-lastmod.json';
-/** `x build --target docker`'s own: it is taken away when that build ends, and the other one stays. */
+/**
+ * `x build --target docker`'s own: it is taken away when that build ends, and the other one stays.
+ * One a killed build left goes with the next build of either kind.
+ */
 export const IMAGE_RECORD = 'apps/web/.sitemap-lastmod.image.json';
 
 /** The moment this process first built a sitemap — `'build'`'s one timestamp for every URL. */
@@ -89,15 +92,14 @@ function gitSource(root: string): DateOf {
   const known = sources.get(root);
   if (known !== undefined) return known;
   const history = historyOf(git(SHALLOW_QUESTION, root));
-  // The build that made this image speaks first; the other record may be from before it.
-  const records = [IMAGE_RECORD, LASTMOD_RECORD]
-    .map((path) => recordAt(join(root, path)))
-    .filter((record) => record !== undefined);
-  if (history !== 'whole' && records.length === 0) {
+  // One record counts, the one of the build that made this image: a page it left out has no date,
+  // whatever the other says, which may be from before it.
+  const record = recordAt(join(root, IMAGE_RECORD)) ?? recordAt(join(root, LASTMOD_RECORD));
+  if (history !== 'whole' && record === undefined) {
     logger.warn('seo.sitemap.undated', UNDATED[history]);
   }
   const dateOf: DateOf = (file) =>
-    (history === 'whole' ? gitDate(file, root) : undefined) ?? recordedDate(file, root, records);
+    (history === 'whole' ? gitDate(file, root) : undefined) ?? recordedDate(file, root, record);
   sources.set(root, dateOf);
   return dateOf;
 }
@@ -159,19 +161,16 @@ function recordAt(path: string): LastmodRecord | undefined {
 function recordedDate(
   file: string,
   root: string,
-  records: readonly LastmodRecord[],
+  record: LastmodRecord | undefined,
 ): string | undefined {
-  for (const record of records) {
-    const entry = Object.hasOwn(record, file) ? record[file] : undefined;
-    if (!isJsonObject(entry) || typeof entry['date'] !== 'string') continue;
-    try {
-      const same = entry['revision'] === revisionOf(readFileSync(join(root, file)));
-      if (same) return isoOf(entry['date']);
-    } catch {
-      return undefined;
-    }
+  const entry = record !== undefined && Object.hasOwn(record, file) ? record[file] : undefined;
+  if (!isJsonObject(entry) || typeof entry['date'] !== 'string') return undefined;
+  try {
+    const same = entry['revision'] === revisionOf(readFileSync(join(root, file)));
+    return same ? isoOf(entry['date']) : undefined;
+  } catch {
+    return undefined;
   }
-  return undefined;
 }
 
 function mtimeOf(path: string): string | undefined {

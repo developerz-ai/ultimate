@@ -9,6 +9,7 @@ import type { Table } from './query';
 import { tableFor } from './query';
 import type { Repo, Transactor } from './repo';
 import { observedRepo } from './row-observer';
+import { queueSeeds } from './seed-null-key';
 
 export type EntitySet = Readonly<Record<string, EntityCore>>;
 
@@ -61,12 +62,13 @@ export const memoryDriver = (): Driver => {
     if (entity.$history !== null) repo(entity.$history);
     return created;
   };
+  const transactor = queueSeeds(memoryTransactor());
   return {
     repo,
     reset() {
       for (const reset of resets) reset();
     },
-    transactor: () => memoryTransactor(),
+    transactor: () => transactor,
   };
 };
 

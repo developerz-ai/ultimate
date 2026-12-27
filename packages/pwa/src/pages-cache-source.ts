@@ -131,14 +131,19 @@ function fallbackFor(rule,req){return rule.c==='pages'?()=>pageOffline(req):()=>
 // before the last sign-out, cleared, is kept, whoever is signed in by the time it is answered.
 let asks=0,cleared=0;
 // Every build's pages cache, and every per-member partition. The browser may take its time: a page
-// asked for since the sign-out goes into a cache opened after it, never into one on its way out.
+// asked for since the sign-out goes into a cache opened after it, never into one on its way out. Two
+// sign-outs at once end one after the other, and clearing is the end of the last.
 let clearing=Promise.resolve();
+// Over when every deletion is, refused or not; then a refusal is passed on.
+async function remove(names){
+  for(const d of await Promise.allSettled(names.map((n)=>caches.delete(n))))if(d.status==='rejected')throw d.reason
+}
 const opened=()=>clearing.then(()=>caches.open(PAGES));
 function dropPages(before){
-  const dropped=(async()=>{
-    await before;
+  const first=clearing,dropped=(async()=>{
+    await first;await before;
     const names=await caches.keys();
-    await Promise.all(names.filter((n)=>n.startsWith(PAGES_PREFIX)).map((n)=>caches.delete(n)))
+    await remove(names.filter((n)=>n.startsWith(PAGES_PREFIX)))
   })();
   clearing=dropped.catch(()=>{});return dropped
 }`;
@@ -173,7 +178,7 @@ function pagesCache(){const asked=++asks;return{
       // request does: a private document is usually a stream, and one may never end. The offline read
       // waits for those in KEEPING.
       if(theirs){
-        const own=theirs.then((n)=>n&&caches.open(n));
+        const after=clearing,own=theirs.then((n)=>n&&after.then(()=>caches.open(n)));
         const copy=putPage(own,req,r,asked).catch(()=>{}).then(()=>KEEPING.delete(copy));KEEPING.add(copy);
         return Promise.all([own,copy])
       }
@@ -202,7 +207,7 @@ async function note(name){
 async function sweep(name){
   try{
     const names=await caches.keys();
-    await Promise.all(names.filter((n)=>n.startsWith(PAGES+'~')&&n!==name).map((n)=>caches.delete(n)))
+    await remove(names.filter((n)=>n.startsWith(PAGES+'~')&&n!==name))
   }catch(e){failed=true}
 }
 // The device changes hands, ONCE for every answer that says so, and one change after the other. The
