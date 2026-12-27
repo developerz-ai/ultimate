@@ -12,7 +12,7 @@ name: next-sync
 #
 # GitHub refuses a job-token push that creates, updates or deletes a file under `.github/workflows/`
 # (the token has no `workflows` permission). A merge that brings such a change is therefore never
-# pushed with it: it files the same issue with the command a maintainer runs, and the run is red. The
+# pushed with it: the report names the block and files the same issue with a maintainer command. The
 # optional repository secret `NEXT_SYNC_TOKEN` (a fine-grained token with `contents: write` and
 # `workflows: write` on this repository) lifts that: set, every push carries it, and such a push
 # starts ci.yml on `next` by itself, so no dispatch follows it.
@@ -178,8 +178,8 @@ jobs:
 
   report:
     needs: [merge, push]
-    # On their answer AND on their failure: a red job (no `next`, a merge that failed with no
-    # conflict, a refused push) is a week `next` fell behind, and it files the same issue.
+    # Report both explicit refusals and red jobs. Success here means the tracker was handled,
+    # not that next is current; a red merge or push still fails the workflow independently.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -200,14 +200,28 @@ jobs:
         run: |
           set -euo pipefail
           TITLE='next-sync: main is not merged into next'
-          # The search is fuzzy; the title is compared whole, so a look-alike is never the twin.
-          # Only this workflow's own issue: anyone may open one with the same title.
-          page="$(gh issue list --state open --author 'app/github-actions' --search "$TITLE in:title" \
-            --limit 100 --json number,title)"
-          open="$(jq -r --arg t "$TITLE" 'map(select(.title == $t)) | .[0].number // empty' <<< "$page")"
-          # A full page without it may hide it: never read as "no issue open".
-          if [ -z "$open" ] && [ "$(jq length <<< "$page")" -ge 100 ]; then
-            echo "::error::100 open issues match and none is the tracking issue, so whether one is open is unknown: gh issue list --state open --author app/github-actions --search '$TITLE in:title' --limit 1000"
+          # Check gh's exit before parsing: a failed later page may leave partial stdout.
+          if ! pages="$(gh api --paginate --slurp "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100")"; then
+            echo '::error::Could not read all pages of open next-sync issues; no issue was changed.'
+            exit 1
+          fi
+          # REST lists PRs alongside issues. Validate every page before deciding absence.
+          if ! open="$(jq -ers --arg t "$TITLE" '
+            def issue_row:
+              type == "object" and
+              (.number | type == "number" and . > 0 and . <= 9007199254740991 and floor == .) and
+              (.title | type == "string") and (.user.login | type == "string") and
+              (if has("pull_request") then (.pull_request | type == "object") else true end);
+            if length != 1 or (.[0] | type != "array" or length == 0 or
+              any(.[]; type != "array" or any(.[]; issue_row | not))) then
+              error("Malformed next-sync issue lookup")
+            else
+              [.[0][][] | select(.title == $t and .user.login == "github-actions[bot]" and
+                (has("pull_request") | not)) | .number] |
+              if length > 1 then error("Ambiguous next-sync issue lookup") else .[0] // "" end
+            end
+          ' <<< "$pages")"; then
+            echo '::error::Could not identify a unique next-sync tracking issue; no issue was changed.'
             exit 1
           fi
           # A job that went red handed nothing on: never read as a clean week, never closing.
@@ -273,5 +287,9 @@ jobs:
           else
             gh issue create --title "$TITLE" --body-file "$body"
           fi
-          # A blocked week stays red, so the run's conclusion says what the issue says.
-          exit 1
+          status="next-sync blocked=$BLOCKED merge=$MERGE_RESULT push=$PUSH_RESULT."
+          if [ "$BLOCKED" != 'failed' ]; then
+            status="$status No push occurred."
+          fi
+          echo "::warning::$status"
+          printf '%s\n' "$status" >> "$GITHUB_STEP_SUMMARY"

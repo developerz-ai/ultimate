@@ -59,7 +59,16 @@ export const healthyReaders = (now: string = new Date().toISOString()): HealthRe
       runs: [{ conclusion: 'success', status: 'completed', createdAt: now }],
     }),
     'next-sync': async () => ({
-      runs: [{ conclusion: 'success', status: 'completed', createdAt: now }],
+      runs: [
+        {
+          conclusion: 'success',
+          status: 'completed',
+          headBranch: 'main',
+          headSha: 'a'.repeat(40),
+          createdAt: now,
+        },
+      ],
+      aheadBy: 0,
     }),
     'registry-trust': async () => ({ otp: true, doc: { ok: true } }),
     'private-names-secret': async () => ({

@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { quoteArg } from '../../packages/cli/src/shell-quote';
 import { ROW_COMMANDS } from '../health';
 import { narrowRuns } from './health-narrow';
+import { NEXT_SYNC_COMMAND } from './health-next-sync';
 import type { GhRunner } from './health-readers';
 import { defaultReaders, jsonDocument, TAG_RUN_FIELDS } from './health-readers';
 import { tagRunsVerdict } from './health-rule';
@@ -22,8 +23,8 @@ const unquotePlaceholder = (word: string): string =>
 const commandLine = (argv: readonly string[]) =>
   `gh ${argv.map((word) => unquotePlaceholder(quoteArg(word))).join(' ')}`;
 
-/** A runner that records the argv it was asked for and answers one document. */
-const stubRunner = (document: string) => {
+/** A runner that records the argv it was asked for and answers by call order. */
+const stubRunner = (document: string, ...following: string[]) => {
   const asked: string[][] = [];
   const runner: GhRunner = async (args) => {
     asked.push([...args]);
@@ -31,7 +32,7 @@ const stubRunner = (document: string) => {
       command: ['gh', ...args],
       code: 0,
       ok: true,
-      output: document,
+      output: [document, ...following][asked.length - 1] ?? document,
       durationMs: 1,
       timedOut: false,
     };
@@ -98,7 +99,6 @@ describe('unit · health-readers · every gh row spawns the command its refusal 
     'flake-hunt',
     'bench',
     'compat',
-    'next-sync',
     'private-names-secret',
     'docs-site-origin',
     'stale-bot-issues',
@@ -107,6 +107,32 @@ describe('unit · health-readers · every gh row spawns the command its refusal 
     const stub = stubRunner('[]');
     await defaultReaders('.', stub.runner)[row]();
     expect(stub.asked.map(commandLine).join('; ')).toBe(ROW_COMMANDS[row]);
+  });
+
+  test('next-sync compares next with the completed main run SHA', async () => {
+    const runs = [{ conclusion: 'success', status: 'completed', headBranch: 'main', headSha: SHA }];
+    const stub = stubRunner(JSON.stringify(runs), '0\n');
+    expect(await defaultReaders('.', stub.runner)['next-sync']()).toEqual({ runs, aheadBy: 0 });
+    expect(stub.asked).toEqual([
+      [
+        'run',
+        'list',
+        '--workflow',
+        'next-sync.yml',
+        '--branch',
+        'main',
+        '--limit',
+        '1',
+        '--json',
+        'databaseId,event,status,conclusion,headBranch,headSha,displayTitle,url,createdAt',
+      ],
+      ['api', `repos/{owner}/{repo}/compare/next...${SHA}`, '--jq', '.ahead_by'],
+    ]);
+    expect(NEXT_SYNC_COMMAND).toContain('<run-sha>');
+    expect(stub.asked.map(commandLine).join('; ')).toBe(
+      NEXT_SYNC_COMMAND.replace('<run-sha>', SHA),
+    );
+    expect(ROW_COMMANDS['next-sync']).toBe(NEXT_SYNC_COMMAND);
   });
 
   test('argv boundaries survive: a spaced --search is quoted, and a different split differs', () => {

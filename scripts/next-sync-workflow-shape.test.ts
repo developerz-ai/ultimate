@@ -97,14 +97,21 @@ describe('unit · next-sync.yml files one issue per blocked week, closed by its 
   test('found by its exact title, then commented on, created once, or closed', () => {
     const script = runOf(report);
     expect(script).toContain(`TITLE='${TITLE}'`);
-    expect(script).toContain('select(.title == $t)');
+    expect(script).toContain('gh api --paginate --slurp');
+    expect(script).toContain('state=open&creator=github-actions%5Bbot%5D&per_page=100');
+    expect(script).toContain('select(.title == $t and .user.login == "github-actions[bot]"');
+    expect(script).toContain('(has("pull_request") | not)');
     expect(script).toContain('gh issue comment "$open"');
     expect(script).toContain('gh issue create --title "$TITLE"');
     expect(script).toContain('gh issue close "$open"');
   });
 
-  test('a blocked week stays red', () => {
-    expect(runOf(report)).toMatch(/gh issue create[^\n]*\n[\s\S]*exit 1/);
+  test('the report exposes the sync status and both job results separately from its exit', () => {
+    expect(runOf(report)).toContain(
+      'next-sync blocked=$BLOCKED merge=$MERGE_RESULT push=$PUSH_RESULT',
+    );
+    expect(runOf(report)).toContain('>> "$GITHUB_STEP_SUMMARY"');
+    expect(report?.steps?.map((step) => step.uses).filter(Boolean)).toEqual([]);
   });
 });
 

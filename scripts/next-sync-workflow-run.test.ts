@@ -42,13 +42,29 @@ const stub = async (bin: string, name: string, body: string): Promise<void> => {
   await chmod(join(bin, name), 0o755);
 };
 
-/** A `gh` that appends its argv to `calls` and answers `issue list` with `$GH_ISSUES`. */
+/** Record calls and emulate only the commands the three steps actually use. */
 async function ghStub(dir: string): Promise<string> {
   const bin = join(dir, 'bin');
   await stub(
     bin,
     'gh',
-    'echo "$*" >> "$GH_CALLS"\nif [ "$1 $2" = "issue list" ]; then echo "$GH_ISSUES"; fi\n',
+    `printf '%s\\n' "$*" >> "$GH_CALLS"
+case "$*" in
+  'workflow run ci.yml --ref next') ;;
+  'api --paginate --slurp repos/owner/repo/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100')
+    printf '%s\\n' "$GH_PAGES"
+    exit "\${GH_LOOKUP_EXIT:-0}"
+    ;;
+  'issue comment '[1-9]*' --body-file '*|'issue create --title '*' --body-file '*)
+    if [ "$2" = 'create' ]; then shift; fi
+    [ "$#" -eq 5 ] && [ -s "$5" ] || exit 9
+    if [ "\${GH_WRITE_EXIT:-0}" -eq 0 ]; then echo 'https://github.com/developerz-ai/ultimate/issues/2078'; fi
+    exit "\${GH_WRITE_EXIT:-0}"
+    ;;
+  'issue close '[1-9]*' --comment '*) exit "\${GH_WRITE_EXIT:-0}" ;;
+  *) printf 'unexpected gh call: %s\\n' "$*" >&2; exit 9 ;;
+esac
+`,
   );
   return bin;
 }
@@ -313,102 +329,168 @@ describe('unit · next-sync.yml · the push step reads back what it was handed',
 
 describe('unit · next-sync.yml · the report step, run', () => {
   const TITLE = 'next-sync: main is not merged into next';
-  const report = async (
-    blocked: '' | 'conflict' | 'workflows',
-    issues: readonly object[],
-    result: 'success' | 'failure' = 'success',
-    pushed: 'success' | 'failure' | 'skipped' = 'success',
-  ) => {
+  const RUN_URL = 'https://github.com/developerz-ai/ultimate/actions/runs/52101315283';
+  const issue = (number: number, title = TITLE, login = 'github-actions[bot]') => ({
+    number,
+    title,
+    user: { login },
+  });
+  const tracker = issue(2078);
+  const lookAlikes = Array.from({ length: 100 }, (_, n) => issue(n + 1, `${TITLE} (${n})`));
+  const otherOwners = [issue(101, TITLE, 'maintainer'), { ...issue(102), pull_request: {} }];
+  const pages = [lookAlikes, [...otherOwners, tracker]];
+  const files = [
+    'packages/cli/src/verify-contract-diff.ts',
+    'packages/entity/src/predicate-operand.ts',
+    'packages/entity/src/view.ts',
+    'packages/testing/README.md',
+    'wiki/CLI-Reference-Gate.md',
+  ].join('\n');
+  const report = async (overrides: Record<string, string> = {}) => {
     const dir = await scratch();
     const bin = await ghStub(dir);
+    const bodyPath = join(dir, 'next-sync.md');
     const env = {
       PATH: `${bin}:${Bun.env['PATH'] ?? ''}`,
+      GH_REPO: REPO,
       GH_CALLS: join(dir, 'calls'),
-      GH_ISSUES: JSON.stringify(issues),
-      BLOCKED: blocked,
-      MERGE_RESULT: result,
-      PUSH_RESULT: pushed,
-      FILES: 'a.txt',
-      RUN_URL: 'https://example.test/run/1',
+      GH_PAGES: JSON.stringify(pages),
+      GH_LOOKUP_EXIT: '0',
+      GH_WRITE_EXIT: '0',
+      BLOCKED: '',
+      MERGE_RESULT: 'success',
+      PUSH_RESULT: 'success',
+      FILES: files,
+      RUN_URL,
       RUNNER_TEMP: dir,
+      GITHUB_STEP_SUMMARY: join(dir, 'summary'),
+      ...overrides,
     };
     await Bun.write(join(dir, 'work', '.keep'), '');
     const out = await bash(script('report'), join(dir, 'work'), env);
     const [list, ...calls] = (await Bun.file(env.GH_CALLS).text()).split('\n').filter(Boolean);
-    // The lookup comes first, every time: nothing is filed or closed unread.
-    expect(list).toStartWith('issue list --state open --author app/github-actions --search ');
-    const bodyFile = Bun.file(join(dir, 'next-sync.md'));
-    return { ok: out.ok, calls, body: (await bodyFile.exists()) ? await bodyFile.text() : '' };
+    expect(list).toBe(
+      `api --paginate --slurp repos/${REPO}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100`,
+    );
+    const optionalText = async (path: string) => {
+      const file = Bun.file(path);
+      return (await file.exists()) ? await file.text() : '';
+    };
+    return {
+      ...out,
+      calls,
+      body: await optionalText(bodyPath),
+      summary: await optionalText(env.GITHUB_STEP_SUMMARY),
+      comment: `issue comment 2078 --body-file ${bodyPath}`,
+      create: `issue create --title ${TITLE} --body-file ${bodyPath}`,
+      close: `issue close 2078 --comment main merged cleanly into next: ${RUN_URL}`,
+    };
   };
 
-  test('a conflict with no twin open files one issue, and the run is red', async () => {
-    const got = await report('conflict', [{ number: 9, title: `${TITLE} (old)` }]);
-    expect(got.ok).toBe(false);
-    expect(got.calls).toHaveLength(1);
-    expect(got.calls[0]).toStartWith(`issue create --title ${TITLE} --body-file `);
-    expect(got.body).toContain('a.txt');
+  test('proven absence across pages lets a conflict open exactly one issue', async () => {
+    const got = await report({
+      BLOCKED: 'conflict',
+      PUSH_RESULT: 'skipped',
+      GH_PAGES: JSON.stringify([lookAlikes, otherOwners]),
+    });
+    expect(got.ok).toBe(true);
+    expect(got.calls).toEqual([got.create]);
+    expect(got.body).toContain(files);
     expect(got.body).toContain('bun run scripts/next-sync.ts');
     expect(got.body).toContain('git push origin chore/next-sync:next');
   });
 
-  test('a conflict with its twin open comments on it', async () => {
-    const got = await report('conflict', [{ number: 7, title: TITLE }]);
-    expect(got.ok).toBe(false);
-    expect(got.calls[0]).toStartWith('issue comment 7 --body-file ');
-    expect(got.calls).toHaveLength(1);
+  test('run 52101315283: a reported conflict is not a report failure', async () => {
+    const got = await report({ BLOCKED: 'conflict', PUSH_RESULT: 'skipped' });
+    expect(got.calls).toEqual([got.comment]);
+    expect(got.output).toContain('https://github.com/developerz-ai/ultimate/issues/2078');
+    expect(got.code).toBe(0);
+    const status = 'next-sync blocked=conflict merge=success push=skipped. No push occurred.';
+    expect(got.output).toContain(`::warning::${status}`);
+    expect(got.summary).toBe(`${status}\n`);
+    expect(got.body).toContain(`conflicted and was not pushed: ${RUN_URL}`);
+    expect(got.body).toContain(files);
   });
 
-  test('a clean week closes the open twin, and is green', async () => {
-    const got = await report('', [{ number: 7, title: TITLE }]);
+  test('a clean week closes the exact tracker on a later page', async () => {
+    const got = await report();
     expect(got.ok).toBe(true);
-    expect(got.calls).toEqual([
-      'issue close 7 --comment main merged cleanly into next: https://example.test/run/1',
-    ]);
+    expect(got.calls).toEqual([got.close]);
+    expect(got.summary).toBe('');
   });
 
-  test('a merge job that failed files the issue with the run, never closes it, and is red', async () => {
-    const opened = await report('', [], 'failure');
-    expect(opened.ok).toBe(false);
-    expect(opened.calls).toHaveLength(1);
-    expect(opened.calls[0]).toStartWith(`issue create --title ${TITLE} --body-file `);
-    expect(opened.body).toContain('https://example.test/run/1');
-    expect(opened.body).toContain('gh workflow run next-sync.yml');
-    const twin = await report('', [{ number: 7, title: TITLE }], 'failure');
-    expect(twin.ok).toBe(false);
-    expect(twin.calls).toHaveLength(1);
-    expect(twin.calls[0]).toStartWith('issue comment 7 --body-file ');
+  test.each([
+    ['failure', 'skipped'],
+    ['success', 'failure'],
+  ])('failed jobs (merge=%s, push=%s) are reported, never closed', async (merge, push) => {
+    const got = await report({ MERGE_RESULT: merge, PUSH_RESULT: push });
+    expect(got.ok).toBe(true);
+    expect(got.calls).toEqual([got.comment]);
+    expect(got.body).toContain(`failed (merge job: ${merge}, push job: ${push}), so`);
+    expect(got.body).toContain(RUN_URL);
+    expect(got.body).toContain('gh workflow run next-sync.yml');
+    expect(got.body).not.toContain('conflicted');
+    expect(got.summary).toBe(`next-sync blocked=failed merge=${merge} push=${push}.\n`);
   });
 
-  test('a push job that failed files the issue too: a refused push is not a clean week', async () => {
-    const got = await report('', [{ number: 7, title: TITLE }], 'success', 'failure');
-    expect(got.ok).toBe(false);
-    expect(got.calls).toHaveLength(1);
-    expect(got.calls[0]).toStartWith('issue comment 7 --body-file ');
-    expect(got.body).toContain('push job: failure');
+  test('complete empty lookup leaves clean runs alone, with or without a push', async () => {
+    for (const push of ['success', 'skipped']) {
+      const got = await report({ GH_PAGES: '[[]]', PUSH_RESULT: push });
+      expect(got).toMatchObject({ ok: true, calls: [], summary: '' });
+    }
   });
 
-  test('a clean week with nothing open does nothing, whether or not there was a merge to push', async () => {
-    expect(await report('', [])).toMatchObject({ ok: true, calls: [] });
-    expect(await report('', [], 'success', 'skipped')).toMatchObject({ ok: true, calls: [] });
+  test.each([
+    ['no document', ''],
+    ['truncated JSON', '[['],
+    ['multiple documents', '[[]]\n[[]]'],
+    ['no pages', '[]'],
+    ['malformed later page', JSON.stringify([lookAlikes, {}])],
+    ['malformed row after the tracker', JSON.stringify([lookAlikes, [tracker, { title: TITLE }]])],
+  ])('lookup with %s fails before any write', async (_, payload) => {
+    const got = await report({ BLOCKED: 'conflict', GH_PAGES: payload });
+    expect(got).toMatchObject({ ok: false, calls: [], summary: '' });
+    expect(got.output).toContain('no issue was changed');
   });
 
-  test('a full page of look-alikes is no answer: red, and nothing filed or closed', async () => {
-    const page = Array.from({ length: 100 }, (_, n) => ({
-      number: n + 1,
-      title: `${TITLE} (${n})`,
-    }));
-    expect(await report('', page)).toMatchObject({ ok: false, calls: [] });
-    expect(await report('conflict', page)).toMatchObject({ ok: false, calls: [] });
-    // One short of the page, the list is whole and the answer is "none open".
-    expect(await report('', page.slice(1))).toMatchObject({ ok: true, calls: [] });
+  test.each([
+    ['no stdout', ''],
+    ['valid-looking partial stdout', JSON.stringify([lookAlikes])],
+  ])('a failed lookup with %s makes no writes', async (_, payload) => {
+    const got = await report({ BLOCKED: 'conflict', GH_PAGES: payload, GH_LOOKUP_EXIT: '17' });
+    expect(got).toMatchObject({ ok: false, calls: [], summary: '' });
+    expect(got.output).toContain('Could not read all pages');
   });
 
-  test('a workflow-touching merge files the same issue with the command to push it, and is red', async () => {
-    const got = await report('workflows', []);
-    expect(got.ok).toBe(false);
-    expect(got.calls).toHaveLength(1);
-    expect(got.calls[0]).toStartWith(`issue create --title ${TITLE} --body-file `);
-    expect(got.body).toContain('a.txt');
+  test('two exact trackers are ambiguous even across pages', async () => {
+    const first = [...lookAlikes.slice(1), tracker];
+    const got = await report({ GH_PAGES: JSON.stringify([first, [issue(2079)]]) });
+    expect(got).toMatchObject({ ok: false, calls: [], summary: '' });
+    expect(got.output).toContain('Ambiguous next-sync issue lookup');
+  });
+
+  test.each(['comment', 'create', 'close'] as const)(
+    'a failed %s leaves the report red',
+    async (op) => {
+      const got = await report({
+        BLOCKED: op === 'close' ? '' : 'conflict',
+        GH_PAGES: op === 'create' ? '[[]]' : JSON.stringify(pages),
+        GH_WRITE_EXIT: '19',
+      });
+      expect(got.code).toBe(19);
+      expect(got.calls).toEqual([got[op]]);
+      expect(got.summary).toBe('');
+    },
+  );
+
+  test('a workflow-file refusal reports the maintainer command, not a conflict', async () => {
+    const got = await report({ BLOCKED: 'workflows', FILES: WORKFLOW_FILE });
+    expect(got.ok).toBe(true);
+    expect(got.calls).toEqual([got.comment]);
+    expect(got.summary).toBe(
+      'next-sync blocked=workflows merge=success push=success. No push occurred.\n',
+    );
+    expect(got.body).toContain(WORKFLOW_FILE);
     expect(got.body).toContain(
       'bun run scripts/next-sync.ts && git push origin chore/next-sync:next',
     );

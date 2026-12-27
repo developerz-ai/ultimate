@@ -1,15 +1,27 @@
 # `next` is behind `main`
 
 **`next` carries the breaks of the next major, so a fix it lacks is a fix that major loses.**
-`.github/workflows/next-sync.yml` merges `main` into it every Sunday. A week it could not is one open
-issue, `next-sync: main is not merged into next`, and a red run.
+`.github/workflows/next-sync.yml` merges `main` into it every Sunday. A successfully reported block
+leaves a `next-sync blocked=…` entry in the run summary, both job results, and one open tracking
+issue. A green report only means issue handling succeeded. A report failure means the lookup,
+validation or issue write failed; a merge or push job failure stays red independently.
 
 ## Notice
 
-| Signal | Command | Behind when |
+| Signal | Where to check | What it shows |
 |---|---|---|
-| the tracking issue | `gh issue list --state open --author app/github-actions --search 'next-sync: main is not merged into next in:title' --limit 100 --json number,title,url` | the exact title is open |
-| the commits `next` lacks | `gh api repos/{owner}/{repo}/compare/next...main --jq .ahead_by` | more than the week's |
+| blocked status | latest scheduled `next-sync.yml` run summary | a conflict, a workflow-file refusal, or a failed merge or push job |
+| the tracking issue | paginated exact lookup below | report of a block; closing the issue by hand does not sync the branches |
+| the commits `next` lacks | `gh api repos/{owner}/{repo}/compare/next...main --jq .ahead_by` | how many commits on `main` are missing from `next` |
+
+From the repository, list exact open bot issues, not PRs. More than one match is ambiguous.
+
+```bash
+set -o pipefail
+gh api --paginate --slurp 'repos/{owner}/{repo}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100' |
+  jq '[.[][] | select(.title == "next-sync: main is not merged into next" and
+    .user.login == "github-actions[bot]" and (has("pull_request") | not)) | {number, html_url}]'
+```
 
 ## Do
 
