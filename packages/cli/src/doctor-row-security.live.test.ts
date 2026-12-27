@@ -3,7 +3,7 @@
 // that role may create where the migrator does; with the flag off it never connects. Skips unless
 // `TEST_DATABASE_URL` is set.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs'; // why: Bun has no mkdtemp and no recursive remove.
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
@@ -20,6 +20,8 @@ import {
 const url = Bun.env['TEST_DATABASE_URL'] ?? '';
 const ROLE = 'x_doctor_rls_probe';
 const env = { ROLE: 'web' };
+// A database of its own and a few hundred statements: a busy machine needs more than five seconds.
+setDefaultTimeout(30_000);
 
 async function app(rowSecurity: boolean): Promise<string> {
   const root = mkdtempSync(join(tmpdir(), 'x-doctor-rls-'));
@@ -262,6 +264,181 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
         `function public.mine() owner to "${migrator}"`,
       );
       await server.execute(raw('drop function mine()'));
+      // A right it handed on: the line takes it from the role and from whoever has it through that
+      // alone, names those, and leaves it to everybody else.
+      const [near, far, alone] = [`${name}_c`, `${name}_d`, `${name}_e`];
+      for (const role of [near, far, alone]) await server.execute(raw(`create role ${role}`));
+      const cast = { serving: ROLE, group: `${name}_a`, migrator, near, far, alone };
+      /** In an order of its own, and a name that nobody here has stays what it is. */
+      const labels = (names: readonly string[]): readonly string[] =>
+        [...new Set(names)]
+          .map((each) => Object.entries(cast).find(([, role]) => role === each)?.[0] ?? each)
+          .sort();
+      const mayCreate = async (home = 'public', of = Object.values(cast)) =>
+        labels(
+          (
+            (await server?.query<{ role: string }>(
+              raw(
+                `select rolname::text as role from pg_roles where rolname in ('${of.join("','")}') and has_schema_privilege(oid, '${home}', 'CREATE')`,
+              ),
+            )) ?? []
+          ).map(({ role }) => role),
+        );
+      const settle = async (fix: string): Promise<readonly string[]> => {
+        const line = /^psql "\$DATABASE_URL" -c '([^']+)'/.exec(fix)?.[1] ?? '';
+        for (const statement of line.split('; ')) await server?.execute(raw(statement));
+        return labels(/cascade takes it from (.*?) too/.exec(fix)?.[1]?.split(', ') ?? []);
+      };
+      const create = 'grant create on schema public to';
+      const by = (role: string, statement: string) => [`set role ${role}`, statement, 'reset role'];
+      for (const [own, to, lost, kept] of [
+        // The migrator has it from there alone, and the same line gives it one of its own first.
+        [
+          [`revoke create on schema public from ${migrator}`],
+          [alone, migrator],
+          ['alone', 'far', 'near'],
+          ['migrator'],
+        ],
+        // One of them has it from the owner too, and so whom it gave it to keeps it.
+        [[`${create} ${near} with grant option`], [alone], ['alone'], ['far', 'migrator', 'near']],
+        // Nobody loses it then, and the revoke needs its cascade all the same.
+        [[], [], [], ['far', 'migrator', 'near']],
+        // That one gives it back to the serving role: the owner's revoke does not take that grant.
+        [
+          by(near, `${create} ${ROLE} with grant option`),
+          [alone],
+          ['alone'],
+          ['far', 'migrator', 'near'],
+        ],
+        // That one is a superuser by now, who revokes as the owner and not as itself.
+        [
+          [...by(near, `${create} ${ROLE} with grant option`), `alter role ${near} superuser`],
+          [alone],
+          ['alone'],
+          ['far', 'migrator', 'near'],
+        ],
+        // Whom it was handed on to is in a role that keeps it: a grant is lost, and not the right.
+        [[`grant ${near} to ${alone}`], [alone], [], ['alone', 'far', 'migrator', 'near']],
+        // The same, and the owner took its own from that one since: the two hold it by each other.
+        [
+          [
+            ...by(near, `${create} ${ROLE} with grant option`),
+            `revoke ${near} from ${alone}`,
+            `revoke create on schema public from ${near} cascade`,
+          ],
+          [alone],
+          ['alone', 'far', 'near'],
+          ['migrator'],
+        ],
+        // Two grants of a role that has no option any more, which it had by another role when it lost
+        // its own: it is lent one, and what else hangs on that goes with it.
+        [
+          [
+            `revoke create on schema public from ${ROLE} cascade`,
+            `grant ${far} to ${near}`,
+            `${create} ${near}, ${far} with grant option`,
+            ...by(near, `${create} ${ROLE}, ${alone}`),
+            `revoke create on schema public from ${near} cascade`,
+            `revoke create on schema public from ${far} cascade`,
+            `revoke ${far} from ${near}`,
+            `${create} ${near}, ${far}`,
+          ],
+          [alone],
+          ['alone'],
+          ['far', 'migrator', 'near'],
+        ],
+      ] as const) {
+        const handing = postgresClient({ url: bound.toString(), profile: { max: 1 } });
+        await server.execute(raw(`${create} ${ROLE} with grant option`));
+        await handing.execute(raw(`${create} ${near} with grant option`));
+        for (const role of to) await handing.execute(raw(`${create} ${role}`));
+        await handing.close();
+        for (const statement of [...by(near, `${create} ${far}`), ...own]) {
+          await server.execute(raw(statement));
+        }
+        expect(await mayCreate()).toEqual(labels([ROLE, migrator, near, far, ...to]));
+        expect(await settle((await warned()).at(-1)?.fix ?? '')).toEqual(lost);
+        expect(await mayCreate()).toEqual(kept);
+        expect(await warned()).toHaveLength(1);
+        await server.execute(raw(`alter role ${near} nosuperuser`));
+      }
+
+      // Forty schemas whose rights went from hand to hand at random, with revokes in between, among
+      // roles that are in each other, one of which becomes a superuser: after the lines nobody serves
+      // by any, not after `set role` either, and who lost the right is who was named.
+      const [boss, beyond] = [`${name}_f`, `${name}_g`];
+      for (const statement of [
+        `create role ${boss}`,
+        `create role ${beyond}`,
+        `grant ${near} to ${far}`,
+        // In reach of the serving role after a `set role`, and by no right that it has itself.
+        `grant ${beyond} to ${name}_a with inherit true, set false`,
+      ]) {
+        await server.execute(raw(statement));
+      }
+      const all = [...Object.values(cast), boss, beyond];
+      const homes = Array.from({ length: 40 }, (_, at) => `g${at}`);
+      let seed = 2074;
+      const pick = <T>(from: readonly T[]): T => {
+        seed = (seed * 48271) % 2147483647;
+        return from[seed % from.length] ?? expect.unreachable('nothing to pick from');
+      };
+      for (const home of homes) {
+        const steps = Array.from({ length: 32 }, () => {
+          const [giver, taker] = [pick(['none', 'none', 'none', ...all]), pick(all)];
+          const step = pick([
+            `grant create on schema ${home} to ${taker} with grant option`,
+            `grant create on schema ${home} to ${taker} with grant option`,
+            `grant create on schema ${home} to ${pick([taker, 'public'])}`,
+            `revoke create on schema ${home} from ${taker} cascade`,
+          ]);
+          return `begin set role ${giver}; ${step}; reset role; exception when others then null; end;`;
+        });
+        await server.execute(raw(`create schema ${home}`));
+        await server.execute(raw(`grant usage on schema ${home} to ${ROLE}`));
+        await server.execute(raw(`do $$ begin ${steps.join(' ')} end $$`));
+      }
+      const over = `alter role ${ROLE} in database ${name} set search_path = `;
+      await server.execute(raw(`${over}${homes.join(', ')}`));
+      await server.execute(raw(`alter role ${boss} superuser`));
+      const named = async (query: string): Promise<readonly string[]> =>
+        ((await server?.query<{ role: string }>(raw(query))) ?? []).map(({ role }) => role);
+      const forms = { 'set role': 0, x_doctor_revoke: 0, 'with grant option': 0 };
+      for (const { cause, fix: line } of await warned()) {
+        const home = /schema "(g\d+)"/.exec(cause)?.[1] ?? expect.unreachable(cause);
+        const serves = await named(
+          `select rolname::text as role from pg_roles r where r.rolname in ('public', '${all.join("', '")}') and exists (select from pg_roles m where pg_has_role('${ROLE}', m.oid, 'SET') and pg_has_role(m.oid, r.oid, 'USAGE'))`,
+        );
+        const holding = await named(
+          `select distinct pg_get_userbyid(a.grantee)::text as role from pg_namespace n, aclexplode(n.nspacl) a where n.nspname = '${home}' and a.privilege_type = 'CREATE' and a.grantee not in (0, n.nspowner)`,
+        );
+        const others = holding.filter((each) => !serves.includes(each));
+        const said = await settle(line);
+        const kept = await mayCreate(home, others);
+        for (const [form] of Object.entries(forms) as [keyof typeof forms, number][]) {
+          if (line.includes(form)) forms[form] += 1;
+        }
+        expect([home, line, said]).toEqual([
+          home,
+          line,
+          labels(others).filter((each) => !kept.includes(each)),
+        ]);
+        expect([home, await mayCreate(home, [migrator])]).toEqual([home, ['migrator']]);
+        expect([
+          home,
+          await named(
+            `select rolname::text as role from pg_roles m where pg_has_role('${ROLE}', m.oid, 'SET') and has_schema_privilege(m.oid, '${home}', 'CREATE')`,
+          ),
+        ]).toEqual([home, []]);
+      }
+      // Each kind of line was among them.
+      for (const [form, times] of Object.entries(forms))
+        expect([form, times > 0]).toEqual([form, true]);
+      expect(await warned()).toEqual([]);
+      expect(
+        await named(`select rolname::text as role from pg_roles where rolname = 'x_doctor_revoke'`),
+      ).toEqual([]);
+      await server.execute(raw(`${over}aside, public`));
       // And where nothing says who it is, the command names nobody it cannot know.
       await server.execute(raw('drop table x_migrations'));
       const fix = (await warned())[0]?.fix ?? '';
@@ -272,7 +449,11 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
     } finally {
       await server?.close();
       await admin.execute(raw(`drop database if exists ${name} with (force)`));
-      await admin.execute(raw(`drop role if exists ${migrator}, ${name}_a, ${name}_b`));
+      await admin.execute(
+        raw(
+          `drop role if exists ${migrator}, ${name}_a, ${name}_b, ${name}_c, ${name}_d, ${name}_e, ${name}_f, ${name}_g`,
+        ),
+      );
       await admin.close();
     }
   });

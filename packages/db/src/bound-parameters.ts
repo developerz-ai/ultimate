@@ -24,15 +24,6 @@ function refuseTooMany(values: readonly unknown[]): void {
 const needsEncoding = (value: unknown): boolean => Array.isArray(value) || value instanceof Date;
 
 /**
- * A NEW ARRAY ONLY WHEN SOMETHING CHANGED — every statement in the process passes through here, so
- * the common path is one `some` and the caller's own array, byte for byte (axiom 6). A
- * `Uint8Array` is BYTEA, never an array: `Array.isArray` answers `false` for a typed array.
- *
- * It REFUSES what cannot be sent — a ragged array, an Invalid Date, too many values — with `X_INVARIANT`, so the
- * funnel calls it BEFORE the driver's `try`: inside it, a refusal was re-wrapped as a driver
- * failure and read "cannot reach the database".
- */
-/**
  * The refusals alone, for a driver that does its own encoding. PGlite renders an array and a
  * `Date` correctly, so `pglite.ts` sends the caller's values untouched — but what cannot be sent
  * must be refused alike on both funnels: an Invalid Date (its serializer answers a bare
@@ -48,6 +39,16 @@ export function refuseUnsendable(values: readonly unknown[]): void {
   }
 }
 
+/**
+ * A NEW ARRAY ONLY WHEN SOMETHING CHANGED — every statement a pool sends passes through here (one of
+ * PGlite's through `refuseUnsendable`), so the common path is one `some` and the caller's own array,
+ * byte for byte (axiom 6). A `Uint8Array` is BYTEA, never an array: `Array.isArray` answers `false`
+ * for a typed array.
+ *
+ * It REFUSES what cannot be sent — a ragged array, an Invalid Date, too many values — with
+ * `X_INVARIANT`, so the funnel calls it BEFORE the driver's `try`: inside it, a refusal was
+ * re-wrapped as a driver failure and read "cannot reach the database".
+ */
 export function encodeBoundParameters(values: readonly unknown[]): readonly unknown[] {
   refuseTooMany(values);
   if (!values.some(needsEncoding)) return values;

@@ -76,7 +76,7 @@ export function warnScopeAfterCut(query: string, policy: QueryPolicy, limit: num
     rule: policy.label,
     limit,
     cause: `query "${query}" is live and its policy is scoped: one window of ${limit} rows is read for every subscriber, and each is shown the rows of it their scope admits, so one whose rows come after those ${limit} is shown fewer than the same read answers over HTTP`,
-    fix: `sql: ({ ownerId }) => <the chain>.where({ ownerId })   # in query "${query}": take the column its scope compares from the input, and refuse another reader's in its policy: each then has a window of their own — or read it paged: ${query}.page(input, { first })`,
+    fix: `sql: ({ ownerId }) => <the chain>.where({ ownerId })   # in query "${query}": take the column its scope compares from the input, and refuse another reader's in its policy: each then has a window of their own. That fits a scope of one value; one that admits several, as with 'in', is read paged: ${query}.page(input, { first })`,
   });
 }
 

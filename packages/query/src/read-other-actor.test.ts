@@ -327,11 +327,12 @@ test.each(BESIDE)(
             await Promise.resolve();
             ran += 1;
             if (ran <= MAX_MOVED) friendsOf(me).delete([...friendsOf(me)].at(-1) ?? '');
-            return POSTS;
+            return [...POSTS, { id: 'p9', authorId: 'c' }];
           }).orderBy('id'),
       }),
     ) as unknown as ReturnType<typeof posts>;
-    // Three went, ann and bob stayed: the fourth is of a scope that names who is there by its end.
+    // Three went, ann and bob stayed: the fourth is of a scope that names who is there by its end. The
+    // third's still named c, who has a post.
     expect(idsOf(await runQuery(target, {}, { ctx: ctxOf({ actor: me }) }))).toEqual(
       POSTS.filter((post) => ['ann', 'bob'].includes(post.authorId)).map((post) => post.id),
     );

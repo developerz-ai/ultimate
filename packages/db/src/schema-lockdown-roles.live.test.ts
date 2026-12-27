@@ -84,6 +84,24 @@ describe.skipIf(!hasPostgres)('live · postgres · whose objects stop the lockdo
     await neitherRefuses();
   });
 
+  // Postgres asks each of the two alone: the login has no right of the owner's, and may not become it.
+  test('one whose rights the serving login has only after a set role to another stops it', async () => {
+    const { tool, serving } = database;
+    const between = `${tool}_between`;
+    await run(database.as(tool), MATCHES);
+    await run(server, `create role ${between}`);
+    try {
+      await run(server, `grant ${tool} to ${between} with inherit true, set false`);
+      await run(server, `grant ${between} to ${serving} with inherit false, set true`);
+      await bothRefuse(`"${tool}" owns function public.matches(character,character)`);
+      // In reach of a role it may not become, and whose rights it has not.
+      await run(server, `grant ${between} to ${serving} with admin true, inherit false, set false`);
+      await neitherRefuses();
+    } finally {
+      await run(server, `drop role ${between}`);
+    }
+  });
+
   // An owner may create whatever is revoked, and in no grant is it said.
   test('a schema that the serving role owns stops it, with nothing in it yet', async () => {
     const { owner, name, serving } = database;

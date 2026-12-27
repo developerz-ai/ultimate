@@ -132,13 +132,14 @@ export const ownedObjectsSql = (homes: string): string => `with owned as (
         or (h.classid = 'pg_type'::regclass and h.objid in (c.castsource, c.casttarget))) e`;
 
 /**
- * Whether the role `one` may act as `other`, each an oid: with its rights, or after `set role`. In a
- * role only to hand it on, which is what Postgres 16 gives whoever creates one, is neither. Before 16,
- * which the framework asks for (`wiki/Installation.md`), there is no `SET` to ask about, and every
- * member may `set role`.
+ * Whether the role `one` may act as `other`, each an oid: with its rights, or after a `set role`, to it or
+ * to a role that has them. In a role only to hand it on, which is what Postgres 16 gives whoever creates
+ * one, is neither. Before 16, which the framework asks for (`wiki/Installation.md`), there is no `SET` to
+ * ask about, and every member may `set role`.
  */
 export const actsAsSql = (one: string, other: string): string =>
-  `(pg_has_role(${one}, ${other}, 'USAGE') or pg_has_role(${one}, ${other}, case when current_setting('server_version_num')::integer < 160000 then 'MEMBER' else 'SET' end))`;
+  `exists (select from pg_roles acting where pg_has_role(acting.oid, ${other}, 'USAGE') and (pg_has_role(${one}, acting.oid, 'USAGE')
+      or pg_has_role(${one}, acting.oid, case when current_setting('server_version_num')::integer < 160000 then 'MEMBER' else 'SET' end)))`;
 
 /** Of a `pg_class` row `c`: a table under a policy, or one of the framework's own. */
 const POLICED = `c.relkind in ('r', 'p') and (c.relrowsecurity or left(c.relname, 2) = 'x_')`;

@@ -73,14 +73,16 @@ export const typecheckPeakMb = (argv: readonly string[]): number => {
 
 /**
  * `biome check .` at this repository's root on four threads, whole-tree RSS, 8 cores / 31 GB,
- * `As of 2026-12-25`: 2,564 MB in 96 s. It grows with the tree: 2,072 MB on 2026-11-18.
+ * `As of 2026-12-25`: 2,564 MB in 96 s. It grows with the tree: 2,072 MB on 2026-11-18. Two days
+ * later `biome check packages` alone took 2,576 MB.
  */
 export const LINT_PEAK_MB = 2624;
 
 /**
  * One `bun test` worker: the planner's figure (`WORKER_BYTES`, with its table in `test-workers.ts`).
  * Re-read here: `bun test ./packages/core ./packages/schema ./packages/entity ./packages/action`,
- * one process tree, peaked at 1,229 MB.
+ * one process tree, peaked at 1,229 MB. Under coverage no more: 98 files of `packages/cli` on four
+ * workers, one tree with the parent, read 4,674 MB on 2026-12-27, where four are charged 5,824.
  */
 export const TEST_WORKER_PEAK_MB = Math.ceil(WORKER_BYTES / MIB);
 

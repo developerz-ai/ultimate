@@ -209,6 +209,69 @@ describe('unit · frozen-clock-limit · what is right', () => {
     expect(found(`{ started = performance.now(); }\n${limit}`)).toEqual([]);
   });
 
+  test('a parameter of that name is what its caller hands over, until the function ends', () => {
+    const within = 'Date.now() - started < 5';
+    for (const own of [
+      `function isRecent(started: number): boolean { return ${within}; }`,
+      `function isRecent(id: string, started?: number) { if (id) { return ${within}; } }`,
+      `function isRecent({ started }: { started: number }) { return ${within}; }`,
+      `const o = { isRecent(started: number) { return ${within}; } };`,
+      `const isRecent = (started: number) => ${within};`,
+      `const isRecent = (started: number): boolean => { return ${within}; };`,
+      `rows.filter((started) => ${within});`,
+      `rows.filter((started) => { return ${within}; });`,
+    ])
+      expect(found(own), own).toEqual([]);
+    // Past the function the name is the reading again.
+    const after = `function isRecent(started: number) { return ${within}; }\nif (${within}) run();`;
+    expect(found(after)).toEqual(LIMIT);
+    const arrow = `test('a', () => { const at = (started: number) => ${within}; });\nif (${within}) run();`;
+    expect(found(arrow)).toEqual(LIMIT);
+    // An arrow with no braces ends with its expression, whatever brackets stand around it.
+    for (const own of [
+      `const isRecent = (started: number) => ${within};`,
+      `const isRecent = (started: number): Map<string, number> => ages(${within}, 1);`,
+      `const isRecent = (started: number): boolean => { return ${within}; };`,
+    ])
+      expect(found(`${own}\nif (${within}) run();`), own).toEqual(LIMIT);
+    expect(found(`pick((started: number) => ${within}, ${within});`)).toEqual(LIMIT);
+    // One function inside of another: each name is its own until its own function ends.
+    const two = 'const started = Date.now();\nconst at = Date.now();\n';
+    const both = `const old = (started: number) => ids.some((at: number) => at) && ${within};`;
+    expect(found(both, two)).toEqual([]);
+    expect(found(`${both}\nif (${within}) run();`, two)).toEqual(LIMIT);
+    const late = 'Date.now() - at < 5';
+    for (const some of [
+      `ids.some((at: number) => ${late})`,
+      `ids.some((at: number) => { return ${late}; })`,
+      `ids.some((at: number) => ${late}, 1)`,
+      `((at: number) => ${late})(1)`,
+    ]) {
+      const inner = `const old = (started: number) => ${some} && ${within} && ${late};`;
+      // The one behind the inner function, and not the one in it, which reads the same.
+      const [only, ...more] = frozenElapsed(two + inner);
+      expect(only?.index, some).toBe((two + inner).lastIndexOf(late));
+      expect(more).toEqual([]);
+    }
+    // One that answers another: both are over at the same place.
+    const curried = `const old = (started: number) => (at: number) => ${within} && ${late};`;
+    expect(found(curried, two)).toEqual([]);
+    expect(found(`${curried}\nif (${within} && ${late}) run();`, two)).toEqual([
+      ...LIMIT,
+      'limit Date.now() - at',
+    ]);
+    // With no body at all it ends too.
+    const typed = `declare function isRecent(started: number): boolean;\nif (${within}) run();`;
+    expect(found(typed)).toEqual(LIMIT);
+    // The middle of a choice, or a default, is what is there already.
+    expect(found(`note(flag ? started : number);\nif (${within}) run();`)).toEqual(LIMIT);
+    expect(found(`note(flag ? started : number, ${within});`)).toEqual(LIMIT);
+    expect(found(`note((at = started) => ${within});`)).toEqual(LIMIT);
+    // Handed to a call, or named in a type, it is no parameter.
+    expect(found(`interface Run { started: number }\nif (${within}) run();`)).toEqual(LIMIT);
+    expect(found(`note(started, started);\nif (${within}) run();`)).toEqual(LIMIT);
+  });
+
   test('a real clock is real in its own scope, and nowhere else in the file', () => {
     const body = 'const t = Date.now();\nexpect(Date.now() - t).toBeLessThan(5);';
     const real = `test('a', async () => {\nusing _real = realClock();\n${body}\nrun(() => { ${body} });\n});`;
@@ -234,6 +297,9 @@ describe('unit · frozen-clock-limit · what is right', () => {
     for (const call of ['page', 'locator.first()', '(await tab())']) {
       expect(found(`await ${call}.evaluate(() => Date.now() - started < 5);`)).toEqual([]);
     }
+    // What the page is handed is worked out in the test, before it.
+    expect(found('await page.evaluate(late, Date.now() - started < 5);')).toEqual(LIMIT);
+    expect(found('await page.evaluate((a, b) => Date.now() - started < 5, 1);')).toEqual([]);
     // A function of the test's own runs on the test's clock, whatever it is called.
     expect(
       found('evaluate(() => expect(Date.now() - started).toBeLessThan(5));', undefined),
@@ -303,6 +369,9 @@ describe('unit · frozen-clock-limit · the scanner', () => {
       '((Date.now()-t)',
       '{const t = 0;',
       '{using _ = realClock();',
+      '(t: number) => {',
+      '((t) => ',
+      'a.evaluate(b,',
       'return /',
     ]) {
       frozenElapsed(`const t = Date.now();${piece.repeat(40_000)}`);

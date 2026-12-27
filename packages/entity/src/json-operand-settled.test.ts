@@ -302,7 +302,13 @@ describe.each(drivers)(
           const chain = (value: unknown) => db.docs.andWhere('data', op, value);
           const calls: readonly (readonly [string, (value: unknown) => Promise<unknown>])[] = [
             ['all', async (value) => labelsOf(await chain(value).all())],
-            ['count', async (value) => wanted.slice(0, await chain(value).count())],
+            [
+              'count',
+              async (value) => {
+                expect(await chain(value).count()).toBe(wanted.length);
+                return wanted;
+              },
+            ],
             ['countBy', async (value) => [...(await chain(value).countBy('label')).keys()].sort()],
             [
               'countBy filter',

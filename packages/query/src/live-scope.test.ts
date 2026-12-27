@@ -142,6 +142,7 @@ describe('a condition admits the same rows composed and asked of a row', () => {
     test.each([
       ['whether a money is there', { column: 'price', op: 'is-not-null' }, true],
       ['whether an array is', { column: 'tags', op: 'eq', value: null }, false],
+      ['a json value, equal', { column: 'meta', op: 'eq', value: { colour: 'red' } }, true],
       ['one of an empty list', { column: 'tags', op: 'in', value: [] }, false],
     ] as const satisfies readonly (readonly [string, ScopeNode, boolean])[])(
       '%s is answered',

@@ -86,6 +86,29 @@ describe('live process · what nothing reads is refused before anything runs', (
     );
   });
 
+  test('a URL with a password in it is in no refusal, and in no command that is handed back', async () => {
+    const [one, two] = ['postgres://app:first-pw@db.test/a', 'postgres://app:second-pw@db.test/b'];
+    for (const argv of [
+      ['--base', one, '--base', two],
+      ['--base', one, `--base=${two}`],
+      // Another refusal hands back the whole line, or names the word nothing reads.
+      ['--bsae', one],
+      [one],
+    ]) {
+      const { code, out } = await ran('scripts/vanished-tests.ts', argv);
+      expect([code, out.includes('X_CLI_BAD_FLAG')], argv.join(' ')).toEqual([1, true]);
+      expect(out).toContain('fix:   bun run scripts/vanished-tests.ts --help');
+      expect(out).not.toMatch(/first-pw|second-pw|app:/);
+    }
+  });
+
+  test('a misspelt flag beside the one it was meant for is handed --help, not both', async () => {
+    const line = ['--bsae', 'HEAD', '--base', 'HEAD~1'];
+    const { code, out } = await ran('scripts/vanished-tests.ts', line);
+    expect(code).toBe(1);
+    expect(out).toContain('fix:   bun run scripts/vanished-tests.ts --help');
+  });
+
   // Each of these came back as a command that writes. All are refused before anything runs.
   test('a switch told two things, or something else than a switch, is handed no command', async () => {
     const fixOf = async (script: string, argv: readonly string[]): Promise<string> => {
@@ -209,6 +232,13 @@ describe('live process · --help is the header, and runs nothing', () => {
       expect(out).toContain('takes --base <value>, --json');
       expect(out).not.toContain('no test case vanished');
     }
+  });
+
+  test('--help turned off is refused, and never answered with the help', async () => {
+    const { code, out } = await ran('scripts/vanished-tests.ts', ['--help=false']);
+    expect(code).toBe(1);
+    expect(out).toContain('--help is a boolean flag and was given a value (false)');
+    expect(out).toMatch(/fix: {3}bun run scripts\/vanished-tests\.ts$/m);
   });
 
   test('a script that takes words says so', async () => {

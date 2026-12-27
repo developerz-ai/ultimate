@@ -2,8 +2,10 @@
 // proved over a throwaway git repository with a recording runner, so no step really runs.
 
 import { afterAll, describe, expect, test } from 'bun:test';
+// why: `Bun.file(…).exists()` is async, and the plan is handed a plain predicate.
+import { existsSync } from 'node:fs';
 import { UNIT_TIMEOUT_MS } from './lib/coverage-schedule';
-import { LONG_RUN_TIMEOUT_MS } from './lib/run';
+import { LONG_RUN_TIMEOUT_MS, repoRoot } from './lib/run';
 import { preflight } from './preflight';
 import { dropRepos, git, repo, result } from './preflight-fixture';
 import {
@@ -64,6 +66,8 @@ describe('the plan', () => {
       'scripts/coverage-gate.ts',
       '--package',
       'cli',
+      '--jobs',
+      '4',
       '--json',
     ]);
     const moved = preflightSteps({ touched: [], moved: ['packages/cli/src/new.ts'] });
@@ -130,6 +134,35 @@ describe('the plan', () => {
     expect(capped.skipped).toBe(3);
   });
 
+  test('a file that something is generated from brings the test that holds the two together', () => {
+    const exists = (path: string) => existsSync(`${repoRoot()}/${path}`);
+    const of = (path: string, touched: string) => rerunTargets([path], [touched], exists).paths;
+    // The test is the unit's own, or stands in one that the diff does not touch.
+    expect(of('packages/cli/src/templates/guard-raw-fetch.ts', 'cli')).toEqual([
+      './packages/cli/src/guards-vendored.test.ts',
+      './packages/cli/src/templates/guard-raw-fetch.test.ts',
+      './scripts/template-codemods.test.ts',
+    ]);
+    expect(of('scripts/lib/script-error.ts', 'scripts')).toEqual(['./scripts/guards-doc.test.ts']);
+    expect(of('packages/core/src/secret.ts', 'core')).not.toContain('./scripts/guards-doc.test.ts');
+    // In a large diff it is the files beside a source that the cap leaves out.
+    const many = Array.from(
+      { length: PREFLIGHT_RERUN_CAP + 3 },
+      (_, index) => `packages/cli/src/f${String(index).padStart(2, '0')}.test.ts`,
+    );
+    const large = rerunTargets(
+      [...many, 'packages/cli/src/templates/guard-raw-fetch.ts'],
+      ['cli'],
+      () => true,
+    );
+    expect(large.paths).toHaveLength(PREFLIGHT_RERUN_CAP);
+    expect(large.paths).toContain('./packages/cli/src/guards-vendored.test.ts');
+    expect(large.paths).toContain('./scripts/template-codemods.test.ts');
+    expect(large.paths).toEqual([...large.paths].sort());
+    // The 23, the guard's own two and the two readers.
+    expect(large.skipped).toBe(PREFLIGHT_RERUN_CAP + 7 - PREFLIGHT_RERUN_CAP);
+  });
+
   test('preflightSteps: the rerun is one heavy test step, its bound in its name', () => {
     const rerun = { paths: ['./packages/db/src/pool-worker.test.ts'], skipped: 4 };
     const step = preflightSteps({ touched: ['db'], moved: [], rerun }).find((one) =>
@@ -179,7 +212,7 @@ describe('preflight, over a real diff', () => {
     };
     const green = await preflight(dir, runner);
     expect(green.touched).toEqual(['cli']);
-    expect(ran).toContain('bun run scripts/coverage-gate.ts --package cli --json');
+    expect(ran).toContain('bun run scripts/coverage-gate.ts --package cli --jobs 4 --json');
     expect(ran.some((command) => command.includes('--package core'))).toBe(false);
     expect(ran.some((command) => command.includes(SERVE_GRAPH_TEST))).toBe(false);
     // A module-level memo passes one run and fails the second: the sibling test runs twice.

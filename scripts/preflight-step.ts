@@ -103,6 +103,18 @@ const silent = (step: PreflightStep, result: RunResult): Finding => {
   return { code: 'X_PREFLIGHT_STEP_FAILED', cause, fix };
 };
 
+/**
+ * What a heavy step reserves. A script starts its whole width whatever is granted, so it waits for all
+ * of it: a coverage part takes 4,674 MB, where a hold of 1,984 was enough to start it. A `bun test` is
+ * one process, and may start on less.
+ */
+export const reservationOf = (step: Pick<PreflightStep, 'kind'>) => ({
+  unitMb: TEST_WORKER_PEAK_MB,
+  baseMb: TEST_RUN_BASE_MB,
+  units: LOCAL_CORE_CAP,
+  minUnits: step.kind === 'test' ? 1 : LOCAL_CORE_CAP,
+});
+
 export async function runStep(
   root: string,
   step: PreflightStep,
@@ -116,10 +128,7 @@ export async function runStep(
           label: `preflight ${step.name}`,
           cwd: root,
           env: Bun.env,
-          unitMb: TEST_WORKER_PEAK_MB,
-          baseMb: TEST_RUN_BASE_MB,
-          units: LOCAL_CORE_CAP,
-          minUnits: 1,
+          ...reservationOf(step),
         },
         (child) =>
           runner(step.command, {

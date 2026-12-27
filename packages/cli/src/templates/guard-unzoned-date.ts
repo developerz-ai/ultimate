@@ -75,7 +75,7 @@ const zoneFor = (args: string, called: string, path: string): string => {
         : \`{ timeZone: 'UTC' }   // \${options === '' ? 'after the locale' : 'in place of the undefined'} \${called} is passed in \${path}\`;
   const number =
     called === 'toLocaleString'
-      ? '. A NUMBER has no zone: new Intl.NumberFormat(…).format(n), with the arguments it has'
+      ? '. A NUMBER n has no zone: hand its arguments to new Intl.NumberFormat() and call .format(n) on that'
       : '';
   return \`\${code}, or the IANA zone it is meant in\${number}. Then: x verify --only boundaries\`;
 };
@@ -144,12 +144,12 @@ export function unzonedDates(
         code: CODE,
         cause: \`\${file.path}:\${line} calls \${match[0].trim()}) with no timeZone — it formats in whatever zone the process happens to run in, so one row reads as two different days across two containers\`,
         fix:
-          args.trim() !== ''
-            ? zoneFor(args, called, file.path)
-            : zoned !== undefined
-              ? \`\${called}() has no zone option — in \${file.path} call \${zoned}\${ZONED_ARGS} instead, \${WITH_IMPORT}\`
+          zoned !== undefined
+            ? \`\${called}() has no zone option — in \${file.path} call \${zoned}\${ZONED_ARGS} instead, \${WITH_IMPORT}\`
+            : args.trim() !== ''
+              ? zoneFor(args, called, file.path)
               : bare
-                ? \`in \${file.path}: a Date → pass an explicit IANA zone, toLocaleString\${ZONED_ARGS}; a NUMBER → new Intl.NumberFormat(currentLocale()).format(…) around it instead, \${WITH_IMPORT}\`
+                ? \`in \${file.path}: a Date → pass an explicit IANA zone, toLocaleString\${ZONED_ARGS}; a NUMBER n → new Intl.NumberFormat(currentLocale()).format(n) instead, \${WITH_IMPORT}\`
                 : \`pass an explicit IANA zone in \${file.path}: \${called}\${ZONED_ARGS}, \${WITH_IMPORT}\`,
         at: \`\${file.path}:\${line}\`,
       });
