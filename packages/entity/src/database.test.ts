@@ -159,6 +159,7 @@ describe('the test seam', () => {
   // no driver resolves this one, and a preload that built a second memoryDriver() would be seeding
   // rows nothing under test can see.
   test('defaultDriver() is the one process default database() falls back to', async () => {
+    defaultDriver().reset?.();
     const implicit = database({ orgs, posts });
     await defaultDriver()
       .repo(posts)

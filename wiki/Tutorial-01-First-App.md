@@ -204,7 +204,7 @@ ROLE=web
 | `NATS_URL` | in-process fanout | that NATS server |
 | `S3_ENDPOINT` | `.x/storage` on disk | that S3 |
 
-Nothing in the framework branches on `if (dev)` — only the driver behind the seam differs. Same code path, same `db()`, same `enqueue()`. Full table: [CLI reference § x dev](CLI-Reference).
+What your app calls does not branch on `if (dev)`: same `db()`, same `enqueue()`, same code path, and only the driver behind the seam differs. Around it `x dev` adds tools a container has none of: the dashboard at `/_x`, the error overlay, the refresh of an open tab. Full table: [CLI reference § x dev](CLI-Reference).
 
 ## What each directory is
 

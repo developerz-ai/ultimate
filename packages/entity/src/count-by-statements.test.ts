@@ -7,6 +7,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { type RecordingClient, recordingClient, setDbClient } from '@ultimat3/db';
 import { column } from './column';
 import { integer, money, text, timestamp, uuid } from './columns';
+import { bigint } from './columns-data';
 import { MAX_GROUPS } from './count-by';
 import { entity } from './entity';
 import { memoryRepo } from './memory-repo';
@@ -48,6 +49,11 @@ const likes = entity('count_test_likes', {
     createdAt: timestamp().defaultNow(),
     deletedAt: timestamp().nullable(),
   },
+});
+
+/** The shipped `bigint()`, whose value is decimal TEXT: the `weight` above is a JS `bigint`. */
+const tallies = entity('count_test_tallies', {
+  columns: { id: uuid().primaryKey(), big: bigint(), code: text({ max: 20 }) },
 });
 
 const idAt = (suffix: string): string => `00000000-0000-7000-8000-${suffix.padStart(12, '0')}`;
@@ -236,5 +242,28 @@ describe('the order the map comes back in', () => {
     });
     // Bigints numerically too — as text, '100' would sort before '20'.
     expect([...(await repo().countBy('weight', { orgId: ORG })).keys()]).toEqual([20n, 100n]);
+  });
+
+  test('a bigint() column ties numerically on both drivers, though its values are text', async () => {
+    client.on('group by "big"', {
+      rows: ['9', '10', '-1', '9007199254740993', '9007199254740992'].map((value) => ({
+        group_value: value,
+        group_count: '1',
+      })),
+    });
+    const ordered = ['-1', '9', '10', '9007199254740992', '9007199254740993'];
+    expect([...(await postgresRepo(tallies).countBy('big')).keys()]).toEqual(ordered);
+    const rows = ['9', '10', '-1', '9007199254740993', '9007199254740992'].map((big, at) => ({
+      id: idAt(String(at)),
+      big,
+      code: big,
+    }));
+    expect([...(await memoryRepo(tallies, rows).countBy('big')).keys()]).toEqual(ordered);
+    // A text column that holds digits is still text.
+    expect([...(await memoryRepo(tallies, rows.slice(0, 3)).countBy('code')).keys()]).toEqual([
+      '-1',
+      '10',
+      '9',
+    ]);
   });
 });

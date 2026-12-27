@@ -14,10 +14,12 @@ import type { EntityCore } from './entity';
 import { searchUndeclared } from './feature-errors';
 import { returningUnsupported } from './invariants';
 import { latestByRows, type ReadLatest } from './latest-by';
+import type { MoneyPath } from './money-path';
 import { checkedPredicate, type Operator } from './operator';
 import type { RowUpdate } from './patch-increment';
 import { assertFinitePageSize, DEFAULT_PAGE_SIZE } from './plan';
 import { nodePredicate, type PredicateNode, type ScopedNode } from './predicate-node';
+import { settledWhere } from './predicate-screen';
 import { preloaded, type RelatedTables } from './preload';
 import { type PreloadOptions, type PreloadRelation, preloadsWith } from './preload-ceiling';
 import {
@@ -63,6 +65,12 @@ export interface ReadBuilder<Row, S extends SealedKeySet = NoSealedKeys>
     ChainWrites<Row> {
   /** Equality on the columns given. `where({ orgId })` is what satisfies the tenancy guard. */
   where(filter: RowPatch<Filterable<Row, S>>): ReadBuilder<Row, S>;
+  // A money column is compared by its parts, `'total.currency'`: whole, it is three columns. They
+  // stand in no other overload, so the column an app reads off this method is still a column.
+  andWhere(
+    column: MoneyPath<Row>,
+    ...asked: [op: 'is-null' | 'is-not-null', value?: unknown] | [op: Operator, value: unknown]
+  ): ReadBuilder<Row, S>;
   // NULL is never sealed, so its tests take ANY column. First: `Parameters<…>` reads the last.
   andWhere(
     column: keyof Row & string,
@@ -264,8 +272,9 @@ const builder = <Source, Row>(
       ? undefined
       : [...new Set([...state.select, ...state.preload.map((relation) => relation.localKey)])];
 
+  /** What a terminal reads by. Its filter is settled here, once for however many statements it sends. */
   const args = () => ({
-    where: state.where,
+    where: settledWhere(entity as EntityCore, state.where),
     orderBy: state.orderBy,
     // Sent only when the caller named one: an unnamed page is the driver's default, and passing
     // it from here would be the same number written in two files.
@@ -352,13 +361,14 @@ const builder = <Source, Row>(
 
     inBatches(size) {
       assertBatchable(entity, size, state);
+      const read = args();
       return batchIterator<Row>({
         from: state.cursor,
         // The chain's own arguments with the batch as the page size and the iteration's position
         // in place of the chain's: one statement per batch, and the same one `page()` sends.
         // Past the page byte bound a batch re-reads its own cursor at half the size (`batch-bytes.ts`).
         page: shrinkingPages(size, async (limit, cursor) => {
-          const result = await repo.findMany({ ...args(), limit, cursor });
+          const result = await repo.findMany({ ...read, limit, cursor });
           return pageOf(await attach(result.rows), result.nextCursor);
         }),
       });
@@ -383,7 +393,7 @@ const builder = <Source, Row>(
       return row === undefined ? null : ((await attach([row]))[0] ?? null);
     },
 
-    count: () => repo.count(args()),
+    count: async () => repo.count(args()),
 
     // The projection and every preload apply after the per-group pick, as a page's do.
     latestBy: async (group, options) =>

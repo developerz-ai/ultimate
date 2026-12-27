@@ -198,13 +198,14 @@ test(
     ]);
     const repaired = await save(island, 'export function mount(): void {}\n');
     expect(repaired).toEqual({ tabs: 1, waitsFor: [] });
-    expect(await heard()).toContain('"ready":true');
+    const green = (await page('/hello')).from;
+    expect(await heard()).toBe(said(green, true));
 
     const broken = await save(PAGE, `${source}\nconst x = ;\n`);
     expect(broken.tabs).toBe(1);
     expect(broken.waitsFor).not.toEqual([]);
     const red = (await page('/hello')).from;
-    expect([await heard(), await heard()]).toEqual([expect.any(String), said(red, false)]);
+    expect([await heard(), await heard()]).toEqual([said(green, false), said(red, false)]);
     await stream?.cancel();
   },
   BOOT_TIMEOUT_MS,

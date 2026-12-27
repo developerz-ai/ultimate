@@ -281,12 +281,15 @@ async function warm(href){
 // is), and the asset rule decides. Not an island's data-x-entry: that chunk is kept when it is asked
 // for, and one that waits to be seen or pressed may never be. Judged by its path, as the fetch
 // handler judges it, however it is spelled.
-const NAMED=/<(?:link|script|meta)\\b[^>]*?\\s(?:href|src|content)\\s*=\\s*["']?([^"'\\s>]+)/gi;
-// Not a parser: comments are out, and an address is one under the page's <base>, where it has one.
-const BASE=/<base\\b[^>]*?\\shref\\s*=\\s*["']?([^"'\\s>]+)/i;
+const NAMED=/<(?:link|script|meta)(?=\\s)[^>]*?\\s(?:href|src|content)\\s*=\\s*["']?([^"'\\s>]+)/gi;
+// Not a parser: comments are out and so is a script's text, whichever starts first, and an address is one
+// under the page's <base>, where it has one.
+const TEXT=/<!--[\\s\\S]*?(?:-->|$)|(<script(?=[\\s/>])[^>]*>)[\\s\\S]*?(?:<\\/script(?=[\\s/>])|$)/gi;
+const BASE=/<base(?=\\s)[^>]*?\\shref\\s*=\\s*["']?([^"'\\s>]+)/i;
 async function keepNamed(markup,at){
-  const html=markup.replace(/<!--[\\s\\S]*?(?:-->|$)/g,'');
-  const base=BASE.exec(html),page=base?new URL(base[1],at):at;
+  const html=markup.replace(TEXT,'$1');
+  const base=BASE.exec(html);let page=at;
+  if(base)try{page=new URL(base[1],at)}catch(e){}
   const listed=await caches.open(PRECACHE);const missing=new Set();
   for(const u of new Set([...html.matchAll(NAMED)].map((m)=>m[1]))){
     let url;try{url=new URL(u,page)}catch(e){continue}

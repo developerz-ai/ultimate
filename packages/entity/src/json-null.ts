@@ -11,3 +11,10 @@ import type { ColumnMeta } from './types';
  * nullable column means by it, and what `is null` answers in both drivers.
  */
 export const holdsJsonNull = (meta: ColumnMeta): boolean => meta.kind === 'jsonb' && meta.notNull;
+
+/**
+ * Whether what a column is handed is SQL NULL: absent, or a `null` that is not the JSON value. In a
+ * key that is the difference between a value like any other and one no unique index compares.
+ */
+export const isSqlNull = (meta: ColumnMeta | undefined, value: unknown): boolean =>
+  value === undefined || (value === null && !(meta !== undefined && holdsJsonNull(meta)));
