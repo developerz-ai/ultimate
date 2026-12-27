@@ -1,9 +1,15 @@
-// What a gate step's red runs printed before its deadline, kept as they settle and bounded: a tail
-// of their output, and the `(fail)` lines of the `bun test` runs among them — counted whole, named
-// by file, the lines themselves capped. A coverage step with hundreds of red slices holds no more
-// than that, and another program's `(fail)` is never read as a failing test.
+// What a stopped step's red runs had printed, bounded: a tail of their output, and the `(fail)` lines
+// of the `bun test` runs among them, counted whole, named by file, the lines themselves capped. A
+// coverage step with hundreds of red slices tells no more than that, and another program's `(fail)` is
+// never read as a failing test.
 
 import { bunOutputOnce, testFileHeader } from './bun-output';
+import type { ExecResult } from './exec';
+import { execOutput } from './exec';
+import { fromRoot, headersOf } from './verify-stalled-files';
+import { markOf } from './verify-stalled-headers';
+import { shownPath } from './verify-stalled-progress';
+import { lineAsShown, redactedRun, redactedText, withoutGap } from './verify-stalled-redact';
 
 /** How much of the step's output a timed-out step keeps: what a reader of a red step looks at first. */
 export const OUTPUT_TAIL_CHARS = 4_000;
@@ -28,15 +34,22 @@ export type FailedTests = {
   readonly files: readonly string[];
 };
 
-/** The red runs that settled before the deadline. */
+/** The red runs that had ended before the stop. */
 export type FailedRuns = FailedTests & {
   /** The tail of what they printed, together, at most `OUTPUT_TAIL_CHARS` (plus the `…` mark). */
   readonly output: string;
 };
 
+/** Which run a text is of. None: a test file's name in it is a header, whatever printed it. */
+export interface RunOf {
+  readonly command: readonly string[];
+  /** `TestRunOutput.dir`. */
+  readonly dir?: string;
+}
+
 export interface TestFailures {
-  /** Reads one `bun test` run's output. */
-  scan(text: string): void;
+  /** Reads one `bun test` run's output, raw. `shown` says how a line of it may be repeated. */
+  scan(text: string, shown?: (line: string) => string, run?: RunOf): void;
   read(): FailedTests;
 }
 
@@ -47,16 +60,20 @@ export function testFailures(from?: FailedTests): TestFailures {
   // Insertion-ordered: the first file is the one a `fix:` runs, and a repeat costs nothing.
   const files = new Set(from?.files ?? []);
   return {
-    scan(text) {
+    scan(text, shown = lineAsShown(text, redactedText(text)), { command, dir } = { command: [] }) {
+      const printed = bunOutputOnce(text)
+        .split('\n')
+        .map((line) => line.trimEnd());
+      const { headers, doubt } = headersOf(command, printed);
+      const starts = new Set(headers.map(({ at }) => at));
       let file: string | undefined;
-      for (const raw of bunOutputOnce(text).split('\n')) {
-        const line = raw.trimEnd();
-        const header = testFileHeader(line);
-        if (header !== undefined) file = header;
-        else if (/^\s*\(fail\)/.test(line)) {
+      for (const [at, line] of printed.entries()) {
+        if (at === doubt) file = undefined;
+        else if (starts.has(at)) file = testFileHeader(shown(line));
+        else if (/^\s*\(fail\)/.test(line) || markOf(line) === 'fail') {
           count += 1;
-          if (lines.length < FAILED_LINES) lines.push(line.trim());
-          if (file !== undefined) files.add(file);
+          if (lines.length < FAILED_LINES) lines.push(shown(line).trim());
+          if (file !== undefined) files.add(shownPath(fromRoot(file, dir)));
         }
       }
     },
@@ -64,25 +81,31 @@ export function testFailures(from?: FailedTests): TestFailures {
   };
 }
 
-export interface FailedRunsTally {
-  /** One run that settled red: `command` is its argv, `text` everything it printed. */
-  add(command: readonly string[], text: string): void;
-  /** Absent until a red run was added. */
-  read(): FailedRuns | undefined;
+/** Bun reports on stderr; what a test logs is stdout, and no line there is bun's own. */
+export const reportedBy = (result: ExecResult): string =>
+  result.stderr.trim() === '' ? result.stdout : result.stderr;
+
+/** A run that had failed before the stop. */
+export interface RedRun extends RunOf {
+  readonly result: ExecResult;
+  /** Its runner gave no result: this is what it had printed by then. */
+  readonly part?: boolean;
 }
 
-export function failedRunsTally(): FailedRunsTally {
-  let runs = 0;
+/**
+ * What they had printed, together, cut of credentials as of now: a run may have printed what a later
+ * one was handed as a secret. Absent when there is none.
+ */
+export function failedRuns(runs: readonly RedRun[]): FailedRuns | undefined {
   let output = '';
   const tests = testFailures();
-  return {
-    add(command, text) {
-      runs += 1;
-      if (isBunTest(command)) tests.scan(text);
-      if (text !== '') {
-        output = clipTail(output === '' ? text : `${output}\n${text}`, OUTPUT_TAIL_CHARS);
-      }
-    },
-    read: () => (runs === 0 ? undefined : { ...tests.read(), output }),
-  };
+  for (const { result, part, ...run } of runs) {
+    const text = execOutput(result);
+    if (text === '') continue;
+    const safe = execOutput(redactedRun(result, part));
+    if (isBunTest(run.command)) tests.scan(reportedBy(result), lineAsShown(text, safe), run);
+    const shown = withoutGap(safe);
+    output = clipTail(output === '' ? shown : `${output}\n${shown}`, OUTPUT_TAIL_CHARS);
+  }
+  return runs.length === 0 ? undefined : { ...tests.read(), output };
 }

@@ -40,8 +40,11 @@ export const TYPECHECK_BUILD_PEAK_MB = 4288;
  */
 export const CHECK_COMPILER_PEAK_MB = 3904;
 
-/** `tsc -p . --pretty false --noEmit` in `examples/dummy`, one program: 763 MB, 8 s. */
-export const TYPECHECK_APP_PEAK_MB = 768;
+/**
+ * `tsc -p . --pretty false --noEmit` in `examples/dummy`, one program: 2,383 MB and 34 s from cold,
+ * 978 MB and 12 s over the build info that run left (`As of 2026-12-25`). A gate runs either.
+ */
+export const TYPECHECK_APP_PEAK_MB = 2432;
 
 /**
  * The narrower builds, for a limit two builders do not fit: `tsc -b --builders 2` under a 4 GB cap
@@ -68,8 +71,11 @@ export const typecheckPeakMb = (argv: readonly string[]): number => {
   return one('--checkers') ? checker.peakMb : builder.peakMb;
 };
 
-/** `biome check .` at this repository's root: 2,072 MB (1,855 in `examples/dummy`). */
-export const LINT_PEAK_MB = 2112;
+/**
+ * `biome check .` at this repository's root on four threads, whole-tree RSS, 8 cores / 31 GB,
+ * `As of 2026-12-25`: 2,564 MB in 96 s. It grows with the tree: 2,072 MB on 2026-11-18.
+ */
+export const LINT_PEAK_MB = 2624;
 
 /**
  * One `bun test` worker: the planner's figure (`WORKER_BYTES`, with its table in `test-workers.ts`).
