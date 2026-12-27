@@ -32,7 +32,7 @@ export const config = defineRoute({
   render:     'isr',                  // static | isr | ssr | stream
   revalidate: { tags: [tag.post] },
   prerender:  () => listPostSlugs(),
-  offline:    'precache',             // precache | runtime | network-only
+  offline:    'runtime',              // runtime | precache (every visitor fetches it) | network-only
   hydrate:    'visible',              // idle | visible | interaction | never
   budget:     { js: '40kb' },
   load:       ({ params }) => loadPost(params['slug'] ?? ''),
@@ -767,7 +767,7 @@ in both.
 | | |
 |---|---|
 | a page that exists and answers 404 | not this page at all — `withStatus(404, data)` in the loader renders the route's own component with the status ([above](#a-route-that-answers-a-status)); the error page is for a **throw** |
-| override, one per status | `apps/web/site/errors/<status>.html` — served byte for byte, exact status match only; read per request under `x dev` (drop a file into the running server), once per status in a container |
+| override, one per status | `apps/web/site/errors/<status>.html` — exact status match only. A container serves it byte for byte, read once per status. `x dev` reads it per request (drop a file into the running server) and, for a browser on this machine, adds the script that [refreshes an open tab](CLI-Reference-Project#x-dev) |
 | static export | `404.html` is written by `x build --target static`, the app's file if present |
 | copy | the `errors.*` keys of the i18n catalog — an app translates or overrides by declaring them |
 | footer | links to the Ultimate repository and developerz.ai; an override replaces the whole page |

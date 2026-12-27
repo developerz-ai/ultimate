@@ -17,7 +17,7 @@ Why Ultimate exists, what it locks down, and what it refuses to build. Read [`00
 | [`10-testing.md`](./10-testing.md) | One cloned Postgres database per worker, sealed network, frozen clock. Parallel is opt-in, and says so. |
 | [`11-topology.md`](./11-topology.md) | One image, six roles, graceful drain that redistributes sockets instead of stampeding. |
 | [`12-build-deploy.md`](./12-build-deploy.md) | `x build --target docker\|binary\|static`. Deploy target = "runs containers". Nothing else. |
-| [`13-dx.md`](./13-dx.md) | First 60 seconds: no Docker, no env scavenger hunt, sub-second HMR that keeps state. |
+| [`13-dx.md`](./13-dx.md) | First 60 seconds: no Docker, no env scavenger hunt, a save that reaches the open tab by itself. |
 | [`14-roadmap.md`](./14-roadmap.md) | 12 milestones, each ending in a working demo app + green `x verify`. Ship 0–5 before realtime. |
 | [`15-risks.md`](./15-risks.md) | Six risks, honestly sized. The sync engine is ~70% of the effort. |
 | [`16-app-targets.md`](./16-app-targets.md) | Web, mobile, desktop from one definition. A screen is a `route`, not a ninth primitive. **Design only.** |
@@ -43,7 +43,7 @@ Why Ultimate exists, what it locks down, and what it refuses to build. Read [`00
 
 ## The one-paragraph version
 
-Bun-only, opinionated, full-stack. Postgres with no ORM, SolidJS pinned at `1.9.14` (the stable line — [`01-stack.md`](./01-stack.md)), SCSS modules + tokens, Standard Schema behind a dependency-free builtin provider, Better Auth. Eight primitives — `entity policy action mutator query job route task` — and nothing else ships. One `action` declaration projects to an HTTP route, an OpenAPI operation, a typed client function, a job handle, an MCP tool, and a test scaffold, all sharing **one** authz system. Realtime is a three-rung ladder with the same mutator shape at every rung. Jobs are durable steps enqueued through a transactional outbox. Caching is four tiers behind one tag graph. `site/` cannot import `app/` — build error. SEO, budgets, migration drift, and import boundaries are build failures, not guidelines. `x verify` green means shippable. Deploy target = anything that runs containers.
+Bun-only, opinionated, full-stack. Postgres with no ORM, SolidJS pinned at `2.0.5` ([`01-stack.md`](./01-stack.md)), SCSS modules + tokens, Standard Schema behind a dependency-free builtin provider, sign-in and sessions of its own (`@ultimat3/auth`). Eight primitives — `entity policy action mutator query job route task` — and nothing else ships. One `action` declaration projects to an HTTP route, an OpenAPI operation, a typed client function, a job handle, an MCP tool, and a test scaffold, all sharing **one** authz system. Realtime is a three-rung ladder with the same mutator shape at every rung. Jobs are durable steps enqueued through a transactional outbox. Caching is four tiers behind one tag graph. `site/` cannot import `app/` — build error. SEO, budgets, migration drift, and import boundaries are build failures, not guidelines. `x verify` green means shippable. Deploy target = anything that runs containers.
 
 ## The axioms, in one table
 
