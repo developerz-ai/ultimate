@@ -1,7 +1,7 @@
 // What one gate run keeps of the blanked texts its guards share: one budget over all keys, by the text
 // and the function that was asked.
 
-import { expect, test } from 'bun:test';
+import { expect, mock, test } from 'bun:test';
 import { guardSources } from './guard-sources';
 
 test.each([false, true])('one budget for the run, whatever the keys, shared: %s', (keyed) => {
@@ -73,4 +73,33 @@ test('an answer larger than the whole budget is given and not kept', () => {
   expect(calls).toBe(2);
   expect([memo(blank, 'a'), memo(blank, 'a')]).toEqual(['a', 'a']);
   expect(calls).toBe(3);
+});
+
+const NOWHERE = '/nowhere';
+const digits = () => mock((text: string) => text.replace(/\d/g, ' '));
+
+test('a text is blanked once for a function, and once more in the next run', () => {
+  const run = guardSources(NOWHERE);
+  const [blankDigits, blankLetters] = [
+    digits(),
+    mock((text: string) => text.replace(/[a-z]/g, ' ')),
+  ];
+  for (const _ of [1, 2]) expect(run.memoBlank?.(blankDigits, 'a1')).toBe('a ');
+  expect(blankDigits).toHaveBeenCalledTimes(1);
+  expect(run.memoBlank?.(blankDigits, '1a')).toBe(' a');
+  expect(run.memoBlank?.(blankLetters, 'a1')).toBe(' 1');
+  expect([blankDigits, blankLetters].map((one) => one.mock.calls.length)).toEqual([2, 1]);
+  expect(guardSources(NOWHERE).memoBlank?.(blankDigits, 'a1')).toBe('a ');
+  expect(blankDigits).toHaveBeenCalledTimes(3);
+});
+
+test('two functions share an answer under the same key only', () => {
+  const run = guardSources(NOWHERE);
+  const [first, second] = [digits(), digits()];
+  for (const one of [first, second])
+    expect(run.memoBlank?.(one, 'a1', 'test:digits:v1')).toBe('a ');
+  expect([first, second].map((one) => one.mock.calls.length)).toEqual([1, 0]);
+  expect(run.memoBlank?.(second, 'a1', 'test:digits:v2')).toBe('a ');
+  expect(run.memoBlank?.(second, 'a1')).toBe('a ');
+  expect(second).toHaveBeenCalledTimes(2);
 });

@@ -3,12 +3,13 @@
 // escape (`@ultimat3/entity`'s `crossTenant`) refuses a boolean argument outright, because it
 // "reads exactly like forgetting the tenant". The same is true of a forgotten policy.
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { isolateTiers, lruTier, registerTier, resetTiers, tag } from '@ultimat3/cache';
 import { ctxOf, userActor } from '@ultimat3/core';
 import { can } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
-import { query } from './query';
-import { sourceFor } from './read';
+import { query, type SourceOptions } from './query';
+import { runQuery, sourceFor } from './read';
 import { resetQueries } from './registry';
 import { from } from './source';
 
@@ -67,5 +68,47 @@ describe('skipping a read policy costs a written reason', () => {
       sourceFor(counted, { noop: true }, { ctx: stranger, unenforced: '' }),
     ).rejects.toThrow(/blank unenforced reason/);
     expect(built).toBe(0);
+  });
+});
+
+describe('rows read without the policy are nobody else’s answer', () => {
+  const mine = (cached: boolean) =>
+    query({
+      input: t.object({}),
+      policy: can<unknown, Row>(
+        'post:read',
+        ({ actor, row }) => row === null || row.id === actor?.id,
+      ),
+      live: true,
+      ...(cached ? { cache: { tags: [tag('posts')] } } : {}),
+      sql: () =>
+        from<Row>('posts', () => [{ id: 'u1' }, { id: 'u2' }])
+          .orderBy('id', 'asc')
+          .limit(5),
+    }).named('mine');
+  const reader = () => ctxOf({ actor: userActor({ id: 'u1', permissions: ['post:read'] }) });
+  const unenforced = 'a test asserting what the reads after it are served';
+
+  let restoreTiers = (): void => undefined;
+  beforeEach(() => {
+    restoreTiers = isolateTiers();
+    resetTiers();
+    registerTier(lruTier());
+  });
+  afterEach(() => restoreTiers());
+
+  test.each([
+    ['the request’s memo', false, false],
+    ['the request’s memo, by a fresh read', false, true],
+    ['a cache tier', true, false],
+  ])('they are not kept in %s, nor taken from it', async (_where, cached, fresh) => {
+    const [target, ctx] = [mine(cached), reader()];
+    const ids = async (options: SourceOptions) =>
+      (await runQuery(target, {}, options)).map((row) => Reflect.get(row, 'id'));
+    expect(await ids({ ctx, unenforced, fresh })).toEqual(['u1', 'u2']);
+    // Another request of the same person's has a memo of its own, and the tiers in common.
+    expect(await ids({ ctx: reader() })).toEqual(['u1']);
+    expect(await ids({ ctx })).toEqual(['u1']);
+    expect(await ids({ ctx, unenforced })).toEqual(['u1', 'u2']);
   });
 });

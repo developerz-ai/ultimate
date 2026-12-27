@@ -4,11 +4,12 @@
 // type-checked calls the server's own route then rejected. The declaration is where that stops.
 
 import { describe, expect, test } from 'bun:test';
-import { isUltimateError } from '@ultimat3/core';
-import { can } from '@ultimat3/policy';
+import { ctxOf, isUltimateError, type UltimateError } from '@ultimat3/core';
+import { allow, can } from '@ultimat3/policy';
 import { coerceQuery, t } from '@ultimat3/schema';
 import { queryClientMethodFor } from './client';
 import { query } from './query';
+import { searchOf } from './search-string';
 import { from } from './source';
 
 interface Row {
@@ -135,6 +136,71 @@ describe('every input the declaration allows round-trips through the wire', () =
   test('a one-element array is still an array on the far side', async () => {
     // `URLSearchParams` cannot tell one repeat from a scalar; `coerceQuery` reads the node.
     expect(coerceQuery(input, await wireFor({ tags: ['only'] }))['tags']).toEqual(['only']);
+  });
+});
+
+describe('a null inside a list is refused when it is sent, never when it is declared', () => {
+  const input = t.object({ owners: t.array(t.nullable(t.string)) });
+
+  test('the declaration is accepted, and a list without one crosses', async () => {
+    expect(refusal(input).code).toBe('resolved');
+    expect(
+      input.parse(coerceQuery(input, await wireFor({ owners: ['ana', 'null'] }))).owners,
+    ).toEqual(['ana', 'null']);
+  });
+
+  test('sent, it is a rejection whose fix is the call that leaves the null out', async () => {
+    // It arrived as the text "null": other rows than the same call in process, and no error.
+    const sent = wireFor({ owners: [null, 'ana'] });
+    const refused = await sent.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    if (!isUltimateError(refused)) return expect.unreachable(`sent, got ${String(refused)}`);
+    expect(refused.code).toBe('X_QUERY_INPUT_UNENCODABLE');
+    expect(refused.cause).toContain('owners');
+    // The printed edit, run as it stands on the input that was refused.
+    const repair = (error: UltimateError, sentInput: object): unknown =>
+      new Function('input', `return ${error.fix}`)(sentInput);
+    expect(repair(refused, { owners: [null, 'ana'], page: 2 })).toEqual({
+      owners: ['ana'],
+      page: 2,
+    });
+    // A member no identifier spells, too.
+    const odd = { 'owner-ids': [null, 'ana'] };
+    try {
+      searchOf(odd);
+      expect.unreachable('a null inside a list was sent');
+    } catch (error) {
+      if (!isUltimateError(error)) throw error;
+      expect(repair(error, odd)).toEqual({ 'owner-ids': ['ana'] });
+    }
+  });
+
+  test('an undefined item is refused as a null is, and either way the call answers a promise', async () => {
+    const send = queryClientMethodFor('feed', {
+      baseUrl: 'http://x',
+      fetch: () => expect.unreachable('no request exists for an input the URL cannot carry'),
+    });
+    for (const item of [null, undefined]) {
+      // Called outside the assertion: a refusal thrown here would miss a caller's `.catch()`.
+      const answer = send({ owners: ['ana', item] } as never);
+      await expect(answer).rejects.toBeUltimateError('X_QUERY_INPUT_UNENCODABLE');
+    }
+  });
+
+  test('a call that never crosses HTTP reads the null as it is', async () => {
+    let seen: unknown;
+    const owned = query({
+      input,
+      policy: allow('public'),
+      sql: ({ owners }) => {
+        seen = owners;
+        return from<Row>('rows', []);
+      },
+    }).named('ownedBy');
+    await owned({ owners: [null, 'ana'] }, { ctx: ctxOf({}) });
+    expect(seen).toEqual([null, 'ana']);
   });
 });
 

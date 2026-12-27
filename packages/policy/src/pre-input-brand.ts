@@ -27,12 +27,19 @@ export type PreInputRun = (
 ) => PolicyDecision | undefined;
 
 const PRE_INPUT = new WeakMap<object, PreInputRun>();
+/** The `run` each was built with. */
+const RUNS = new WeakMap<object, unknown>();
 
 /** Called once per policy `policy.ts` builds. Never exported from `src/index.ts`. */
 export const markPreInput = <P extends object>(policy: P, run: PreInputRun): P => {
   PRE_INPUT.set(policy, run);
+  RUNS.set(policy, Reflect.get(policy, 'run'));
   return policy;
 };
+
+/** Whether `policy.ts` or `scoped()` built this object, and it runs as it was built. */
+export const isBuilt = (policy: object): boolean =>
+  RUNS.has(policy) && RUNS.get(policy) === Reflect.get(policy, 'run');
 
 /** The before-input decision of one clause; unbranded clauses depend on input by definition. */
 export const preInputRun = (

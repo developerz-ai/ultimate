@@ -35,6 +35,18 @@ export const filterOf = (condition: ScopeCondition): Filter => ({
   value: condition.op === 'is-null' || condition.op === 'is-not-null' ? null : condition.value,
 });
 
+/**
+ * A top-level `and` is the scope's own conjunction written as a group: its members join the top
+ * level, at any depth, so only an `or` or a `via` is a tree — and a scope of conditions alone, however
+ * it is grouped, stays filters a live read can patch from.
+ */
+export const conjuncts = (node: ScopeNode): readonly ScopeNode[] =>
+  'and' in node ? node.and.flatMap(conjuncts) : [node];
+
+/** Whether joined top-level nodes hold an `or` or a `via`: what no flat list of filters can say. */
+export const isTree = (nodes: readonly ScopeNode[]): boolean =>
+  nodes.some((node) => !('column' in node));
+
 /** Whether a node holds a `via` anywhere under it — the part no in-memory check can answer. */
 export const hasVia = (node: ScopeNode): boolean =>
   'via' in node ||

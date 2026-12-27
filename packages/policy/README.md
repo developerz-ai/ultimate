@@ -88,9 +88,10 @@ missing row to `null`. A surface that has no row passes `{ input, actor, ctx }` 
 |---|---|
 | `can(p, predicate?)` | permission first, then the row-level predicate |
 | `canActor(p, predicate)` | `can(p, pred)` whose predicate reads only `{ actor, ctx }`, so it is decided **before the input parse** |
+| `canInput(p, predicate)` | `can(p, pred)` whose predicate reads `{ actor, input, ctx }` and is handed **no row**: a live read whose rule holds nothing else, and no `scoped()`, asks it per read, not per row |
 | `allow()` / `deny(reason)` | terminal; `allow()` is how "public" is said out loud |
 | `and(...)` | first denial wins, its reason is the reason; **no clauses is `X_POLICY_CLAUSE_EMPTY`** |
-| `or(...)` | first allowance wins; otherwise the last denial — except one carrying `X_UNAUTHENTICATED`, or one from a predicate that gave no answer, which outranks a later one. **No clauses is `X_POLICY_CLAUSE_EMPTY`** |
+| `or(...)` | first allowance wins; otherwise the last denial — except one carrying `X_UNAUTHENTICATED`, or one from a predicate that gave no answer, which outranks a later one. A clause that throws does not stop the next (`As of 2026-12`): an error is raised only when no clause allows, the first that is not about the row (`isAboutRow`), else the first. **No clauses is `X_POLICY_CLAUSE_EMPTY`** |
 | `not(p)` | inverts — except `X_UNAUTHENTICATED` and a predicate that gave no answer (a Promise, `undefined`, `1`), which propagate unchanged |
 
 `not()` never turns "there is no actor" into an allow. `can()` denies a null actor with
@@ -172,6 +173,15 @@ input for an actor holding `p`: its predicate may read the input.
 | A throwing predicate | before input: undecided, so the full evaluation runs it again and its throw propagates there, only if that evaluation reaches the clause. Never a throw before the parse that the evaluation after it would not raise |
 | Rows, scopes, `evaluateEach` | ignores the row: the same answer for every row of a list. `scoped(canActor(…), scope)` projects only the scope |
 
+## `canInput` — a predicate over the actor and the input
+
+`canInput(permission, ({ actor, input, ctx }) => …)` (`As of 2026-12`) is `can(p, pred)` whose predicate
+has no `row`, in its type (`InputPolicyArgs`) and at run time: "the org in the URL is mine". Decided after
+the parse, with `can()`'s label, permission check and denial. What it buys is on a `live: true` query:
+a `can(p, pred)` predicate may look at the row, so such a read asks it about each one and cuts a page from
+its whole window. A rule of `canInput()`, `canActor()` and `can(permission)` alone is asked for the read, and a
+page reads the rows it serves. Under `scoped()`, or with one `can()` predicate beside it, it is asked per row.
+
 ## Scope — the rule's SQL projection
 
 `scoped(policy, scope)` (`As of 2026-11`) attaches `scope(actor) → where` to a policy: the
@@ -231,8 +241,17 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or `undefined` 
   matcher patches a flat shape) and a `via` over `from()` given a list of rows.
 - **A `via` cannot cross tenants.** Its subselect is planned through the target's own tenant guard;
   an untenanted target behind a tenanted source must declare `shared:` or `global:` (`X_TENANCY_UNSCOPED`).
-- **A scope belongs to the clause it is declared on.** `and`/`or`/`not` over a scoped policy carry
-  none: the conjunction of children's scopes is not the scope of `or`. Scope the outermost policy.
+- **`scopedFix(rule)`** is the edit a warning prints for a rule whose scope is missing: `[]` for whoever a
+  clause of the rule admits to every row, by its permission, and `() => []` where an `allow()` admits all. A clause with a scope of its own is not read:
+  whom that narrows cannot be told from outside, so the line leaves `<permission>` for you to name.
+- **`isAboutRow(error)`** says whether an error a rule threw is about the row it was asked about (a closed
+  list). `@ultimat3/query` leaves out a row for such a one and fails the read for any other. It fails too
+  when the rule threw on more of the rows it was asked about than it let through, so with none let
+  through every such error fails it (`RowTally`). `evaluateEach` leaves out nothing: a throw propagates.
+- **`and()` keeps its clauses' scopes**, joined (`As of 2026-12`): all must hold. `or()` and `not()`
+  carry none, a clause's scope not being the scope of the whole: a read under one logs
+  `policy.scope_discarded`, once per such clause, naming the read. Scope the outermost policy; beside a scoped clause of an `and()`,
+  scope that clause in its place, or the one scope would stand for both.
 - **Not tenancy.** Tenant isolation is the entity layer's (`where({ orgId })`, the tenancy guard);
   a scope narrows what one actor sees inside it and never replaces it.
 - A scope that disagrees with its rule on the exercise seed is to be a finding
@@ -346,6 +365,11 @@ export const allowed = evaluateEach(ownPost, { input: {}, actor, rows }, { surfa
   .map((evaluation, index) => (evaluation.allowed ? rows[index] : undefined))
   .filter((row) => row !== undefined);
 ```
+
+`evaluate(policy, { …, onRowRead })` calls `onRowRead` when the rule is heard to read `row`: for a warning,
+since a function may look at the property unheard. `decidesWithoutRow(policy)` is the answer to go by: no
+part of the rule is ever handed a row, known by how it was built (`allow()`, `deny()`, `can(permission)`,
+`canActor()`, `canInput()`, and `and`/`or`/`not` of those; a `scoped()` rule by the one it wraps, as it is then). `@ultimat3/query` asks every other rule, and any rule under `scoped()`, about each row of a live read.
 
 `evaluate()` once per row, in row order: one `PolicyEvaluation` and one `policy.decision` event
 each — never one verdict standing for the batch. A predicate that throws propagates, so a caller
