@@ -33,7 +33,7 @@ export interface KnownFlags {
   readonly names: readonly string[];
   /** Those of `names` that take a value: refused bare and empty. Any other is a switch. */
   readonly values: readonly string[];
-  /** The modes the script has, when it has some, and the flags of `names` each one takes. */
+  /** The modes the script has, when it has some. */
   readonly modes?: ScriptModes;
   /** The script's own coded refusal, handed the unknown names, sorted: thrown, or `report`ed. */
   readonly refuse?: (
@@ -42,13 +42,21 @@ export interface KnownFlags {
   ) => Error;
 }
 
+/** One mode of a script. What it does not take is refused and never dropped: `--dump 5 --dry-run` wrote. */
+export interface ScriptMode {
+  /** The flags of `names` it takes beside itself and `--json`. */
+  readonly takes: readonly string[];
+  /** It writes, here or on GitHub: a line that asks for it is typed by its author, never handed back. */
+  readonly writes?: boolean;
+  /** `false`: it reads no word but its own value, and one more is refused as a flag is. */
+  readonly words?: boolean;
+}
+
 /**
- * What each mode of a script takes beside itself and `--json`. A mode is spelt as it is typed: `--dump`
- * for a flag that asks for one, `merge` for the word a line begins with. A flag the chosen mode does
- * not take is refused and never dropped: `--dump 5 --dry-run` wrote, and `merge --only lint` answered
- * for every part. A line that asks for no mode in the table is not judged by it.
+ * The modes by how each is typed: `--dump` for a flag that asks for one, `merge` for the word a line
+ * begins with. A line that asks for none of them is not judged by the table.
  */
-export type ScriptModes = Readonly<Record<string, readonly string[]>>;
+export type ScriptModes = Readonly<Record<string, ScriptMode>>;
 
 const shownValue = (value: string): string =>
   INERT.test(value) ? value : 'a word that is not one shell word';
@@ -162,23 +170,25 @@ export const refuseBoth = (
 
 /** The mode `args` asks for, held to the flags it takes. Two at once are two runs: neither is meant. */
 function judgeMode({ argv, flags, positionals }: ScriptArgs, modes: ScriptModes): void {
-  const [mode, other] = Object.keys(modes).filter((name) =>
+  const [asked, other] = Object.entries(modes).filter(([name]) =>
     name.startsWith('--') ? flags.has(name.slice(2)) : positionals[0] === name,
   );
-  if (mode === undefined) return;
-  if (other !== undefined) refuse(argv, badFlag(twoRuns(mode, other), commandOf(undefined)));
-  const takes = [...(modes[mode] ?? []), mode.replace('--', ''), 'json'];
-  const left = [...flags.keys()].filter((name) => !takes.includes(name));
+  if (asked === undefined) return;
+  const [mode, { takes: declares, writes = false, words = true }] = asked;
+  if (other !== undefined) refuse(argv, badFlag(twoRuns(mode, other[0]), commandOf(undefined)));
+  const takes = [...declares, mode.replace('--', ''), 'json'];
+  const left = [...flags.keys()].filter((name) => !takes.includes(name)).map((name) => `--${name}`);
+  if (!words && positionals.length > 0) left.push('word beside it');
   if (left.length === 0) return;
   refuse(
     argv,
     badFlag(
-      `${mode} takes no ${left.map((name) => `--${name}`).join(' and no ')}: ignored, the run would be another than the one the line asks for`,
-      // Whoever typed `--dry-run` wants nothing written, and a mode without one may write.
+      `${mode} takes no ${left.join(' and no ')}: ignored, the run would be another than the one the line asks for`,
+      // Less a part of it, a line that writes does something else than was asked.
       commandOf(
-        left.includes('dry-run')
+        writes
           ? undefined
-          : typedOf(argv).filter((typed) => 'word' in typed || takes.includes(typed.name)),
+          : typedOf(argv).filter((typed) => ('word' in typed ? words : takes.includes(typed.name))),
       ),
     ),
   );

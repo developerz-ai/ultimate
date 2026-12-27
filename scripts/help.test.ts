@@ -12,6 +12,7 @@ import { VERIFY_STEP_NAMES } from '@ultimat3/cli';
 import { stripComments } from '../packages/core/src/source-mask';
 import { findScripts, SCRIPTS, WRITES } from './help';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
+import { scriptTree } from './lib/script-tree-fixture';
 import { headerText } from './lib/script-usage';
 
 // `findScripts` reads every script in the tree, so the file runs on the repo-scan backstop.
@@ -173,9 +174,50 @@ describe('live tree · which script is for what', () => {
     }
   });
 
+  // Told by its source alone, a script that names the parser and never calls it would write here.
+  test('what is shown for a script that writes is run, and writes nothing', async () => {
+    const { tree } = await scriptTree('scripts/help.ts');
+    const state = (): Promise<readonly string[]> =>
+      Promise.all(
+        ['*', 'scripts/**/*']
+          .flatMap((files) => [...new Bun.Glob(files).scanSync({ cwd: tree.path, dot: true })])
+          .sort()
+          .map(async (file) => {
+            const bytes = await Bun.file(join(tree.path, file)).bytes();
+            return `${file} ${Bun.hash(bytes).toString(36)}`;
+          }),
+      );
+    try {
+      const before = await state();
+      expect(before.length).toBeGreaterThan(500);
+      const shown = (await commands('')).flatMap((command) => {
+        const [, file = ''] = /^bun run (\S+) --help$/.exec(command) ?? [];
+        return WRITES.has(file) ? [file] : [];
+      });
+      expect(shown.length).toBeGreaterThan(10);
+      for (const file of shown) {
+        const child = tree.track(
+          Bun.spawn([process.execPath, file, '--help'], {
+            cwd: tree.path,
+            stdout: 'pipe',
+            stderr: 'pipe',
+          }),
+        );
+        const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+        expect([file, code]).toEqual([file, 0]);
+        expect(out.length, file).toBeGreaterThan(80);
+      }
+      expect(await state()).toEqual(before);
+    } finally {
+      await tree.dispose();
+    }
+  });
+
   test('a code every script can raise is one line, and not every script', async () => {
     const [first, ...own] = await findScripts(repoRoot(), ['X_CLI_BAD_FLAG']);
-    expect(first?.command).toBe('bun run scripts/<name>.ts --help');
+    // It runs as it is printed, and is no answer to a word that nothing has.
+    expect(first?.command).toBe('bun run help --help');
+    expect(await commands('X_CLI_BAD_FLAG', 'no-such-word-anywhere')).toEqual([]);
     expect(first?.does).toContain('any script can raise X_CLI_BAD_FLAG');
     // Those that raise it for a reason of their own.
     expect(own.map((entry) => entry.command).join('\n')).toContain('scripts/tag-on-origin.ts');

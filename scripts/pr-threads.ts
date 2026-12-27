@@ -119,7 +119,11 @@ const prNumber = (value: string | undefined, flag: string): number => {
 export const PR_THREADS_KNOWN = {
   names: ['dump', 'resolve', 'stamp', 'head', 'out', 'dry-run'],
   values: ['dump', 'resolve', 'stamp', 'head', 'out'],
-  modes: { '--dump': ['out'], '--resolve': ['dry-run'], '--stamp': ['head'] },
+  modes: {
+    '--dump': { takes: ['out'], writes: true, words: false },
+    '--resolve': { takes: ['dry-run'], writes: true },
+    '--stamp': { takes: ['head'], writes: true },
+  },
   refuse: (unknown) => refuse(`unknown flag(s): ${unknown.map((flag) => `--${flag}`).join(', ')}`),
 } satisfies KnownFlags;
 

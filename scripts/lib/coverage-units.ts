@@ -86,7 +86,7 @@ export const COVERAGE_KNOWN = {
   names: COVERAGE_GATE_FLAGS,
   values: ['package', 'jobs', 'shard', 'unit-timeout', 'merge'],
   // It folds the parts the shards measured and runs no suite.
-  modes: { '--merge': [] },
+  modes: { '--merge': { takes: [] } },
   refuse: ([name = '']: readonly string[]) =>
     refuse(name, `unknown flag --${name}`, `${SELF} --all`),
 } satisfies KnownFlags;

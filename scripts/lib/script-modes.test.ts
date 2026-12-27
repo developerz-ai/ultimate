@@ -40,9 +40,6 @@ const refused = (line: string, known: KnownFlags): readonly [cause: string, rest
 
 describe('unit · a flag the mode does not take is refused, and the fix is the line without it', () => {
   test.each([
-    ['--dump 1234 --head abc --json', PR_THREADS_KNOWN, '--dump 1234 --json'],
-    ['--resolve 5 a.tsv b.tsv --out x', PR_THREADS_KNOWN, 'a.tsv b.tsv --resolve 5'],
-    ['--stamp a.tsv b.tsv --head abc --out x', PR_THREADS_KNOWN, 'b.tsv --stamp a.tsv --head abc'],
     ['merge .x/current/a.json b.json --only lint', VERIFY_KNOWN, 'merge .x/current/a.json b.json'],
     ['merge a.json --workers=4 --shard 1/2 --verbose', VERIFY_KNOWN, 'merge a.json --verbose'],
     ['--merge parts --jobs 1 --unit-timeout 60', COVERAGE_KNOWN, '--merge parts'],
@@ -50,7 +47,6 @@ describe('unit · a flag the mode does not take is refused, and the fix is the l
     ['--merge parts --package cli', COVERAGE_KNOWN, '--merge parts'],
     ['--heap-only --rows 10 --out a.json', RENDER_BENCH_KNOWN, '--heap-only --rows 10'],
     ['--live-only --out a.json', RENDER_BENCH_KNOWN, '--live-only'],
-    ['--unpin a:drift --app nope --jobs 2', APP_GATE_KNOWN, '--unpin a:drift'],
     ['--check 1.2.3 --bump patch', RELEASE_KNOWN, '--check 1.2.3'],
     ['--unpin core --explain', RATCHET_FLAGS, '--explain'],
     ['--write-pin core --explain', PIN_EDIT_FLAGS, '--explain'],
@@ -65,13 +61,19 @@ describe('unit · a flag the mode does not take is refused, and the fix is the l
     expect(() => parseScriptArgs(rest.split(' '), known)).not.toThrow();
   });
 
+  // Less a part of it, each of these would post, resolve or overwrite something else than was asked.
   test.each([
-    ['--dump 1234 --out review --dry-run', PR_THREADS_KNOWN],
-    ['--stamp a.tsv b.tsv --head abc --dry-run', PR_THREADS_KNOWN],
-  ])('%s: a dry run is never answered with a line that writes', (line, known) => {
-    expect(() => parseScriptArgs(line.split(' '), known)).toThrow(
-      expect.objectContaining({ fix: expect.stringMatching(/ --help$/) }),
-    );
+    ['--dump 1234 --out review --dry-run', PR_THREADS_KNOWN, '--dump takes no --dry-run'],
+    ['--dump 1234 --head abc --json', PR_THREADS_KNOWN, '--dump takes no --head'],
+    ['--dump 5 verdicts.tsv', PR_THREADS_KNOWN, '--dump takes no word beside it'],
+    ['--dump 5 a.tsv --head x', PR_THREADS_KNOWN, 'takes no --head and no word beside it'],
+    ['--resolve 5 a.tsv --out review', PR_THREADS_KNOWN, '--resolve takes no --out'],
+    ['--stamp a.tsv b.tsv --head abc --dry-run', PR_THREADS_KNOWN, '--stamp takes no --dry-run'],
+    ['--unpin a:drift --app nope --jobs 2', APP_GATE_KNOWN, 'takes no --app and no --jobs'],
+  ] as const)('%s: a line that writes is never handed back', (line, known, says) => {
+    const [cause, fix] = refused(line, known);
+    expect(cause).toContain(says);
+    expect(fix).toBe('--help');
   });
 
   // The rest would run over more than was asked: the paths are what narrows it.
@@ -116,7 +118,7 @@ describe('unit · a flag the mode does not take is refused, and the fix is the l
 // A mode spelt wrong in its table is asked for by nobody, and a flag spelt wrong is refused.
 test('unit · a table of modes names only flags the script declares', () => {
   for (const [path, { names, modes = {} }] of Object.entries(TABLES))
-    for (const [mode, takes] of Object.entries(modes)) {
+    for (const [mode, { takes }] of Object.entries(modes)) {
       const flags = [...takes, ...(mode.startsWith('--') ? [mode.slice(2)] : [])];
       expect(
         flags.filter((name) => !names.includes(name)),

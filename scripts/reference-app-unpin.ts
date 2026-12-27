@@ -17,7 +17,7 @@ const SCRIPT = 'reference-app-gate';
 export const APP_GATE_KNOWN = {
   names: ['app', 'jobs', 'unpin'],
   values: ['app', 'jobs', 'unpin'],
-  modes: { '--unpin': [] },
+  modes: { '--unpin': { takes: [], writes: true } },
 } satisfies KnownFlags;
 
 /** A refused flag, in the gate's own result shape — `--unpin`'s and `--app`'s alike. */

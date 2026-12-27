@@ -45,7 +45,8 @@ export async function scriptTree(script: string): Promise<ScriptTree> {
     recursive: true,
     filter: (path) => !path.endsWith('.test.ts') && !path.includes('node_modules'),
   });
-  for (const shared of ['node_modules', 'package.json', 'tsconfig.json'])
+  // The base has the `paths` by which a script finds `@ultimat3/*`.
+  for (const shared of ['node_modules', 'package.json', 'tsconfig.json', 'tsconfig.base.json'])
     await symlink(join(root, shared), join(tree.path, shared));
   const inPackages = [...WRITTEN, ...EMPTIED].map((path) => path.slice('packages/'.length));
   await linkEntries(join(root, 'packages'), join(tree.path, 'packages'), inPackages);

@@ -406,7 +406,7 @@ export const unknownFlagsResult = (unknown: readonly string[]): ScriptResult => 
 export const RELEASE_KNOWN = {
   names: RELEASE_FLAGS,
   values: ['version', 'bump', 'check', 'security'],
-  modes: { '--check': [] },
+  modes: { '--check': { takes: [] } },
   refuse: (unknown, flags) => report(unknownFlagsResult(unknown), flags.get('json') === true),
 } satisfies KnownFlags;
 

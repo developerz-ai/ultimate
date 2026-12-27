@@ -81,7 +81,7 @@ export const VERIFY_KNOWN = {
   names: VERIFY_FLAGS,
   values: ['workers', 'only', 'shard', 'timings', 'within'],
   // It folds the parts it is handed and runs no step.
-  modes: { merge: ['verbose'] },
+  modes: { merge: { takes: ['verbose'] } },
   refuse: ([name = '']: readonly string[], flags: ScriptArgs['flags']) =>
     new BadFlagError({
       flag: name,

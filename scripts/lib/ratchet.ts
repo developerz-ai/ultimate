@@ -174,7 +174,7 @@ export interface RatchetSpec<S extends { readonly path: string }> {
 export const RATCHET_FLAGS = {
   names: ['explain', 'unpin'],
   values: ['unpin'],
-  modes: { '--explain': [] },
+  modes: { '--explain': { takes: [] } },
 } satisfies KnownFlags;
 
 /** The two things a guard's command does: report the ratchet, or `--unpin` it. */

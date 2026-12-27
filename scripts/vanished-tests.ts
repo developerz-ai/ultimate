@@ -99,7 +99,7 @@ async function uncompared(root: string, base: string | undefined): Promise<Findi
     fix:
       base === undefined
         ? `git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main   # then rerun: ${rerun}`
-        : `${rerun}   # compares with origin/main; for another base, give --base a commit this checkout has, spelled as git log shows it: ${ref} is none`,
+        : `git for-each-ref --format='%(refname:short)'   # what this checkout has, or any commit git log shows: ${ref} is none; then rerun ${rerun} with that --base`,
   };
 }
 

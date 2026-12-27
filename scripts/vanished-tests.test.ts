@@ -102,7 +102,9 @@ describe('vanishedTests, over a real repository', () => {
     expect(result.findings[0]?.cause).toContain('has no such commit');
     // Nothing to fetch makes it one: the ref is what has to change.
     expect(result.findings[0]?.fix).not.toContain('git fetch');
-    expect(result.findings[0]?.fix).toStartWith('bun run scripts/vanished-tests.ts   # ');
+    // Without its base the run would compare with another commit, and may be green for that.
+    expect(result.findings[0]?.fix).toStartWith('git for-each-ref ');
+    expect(result.findings[0]?.fix).toEndWith('with that --base');
     expect(result.findings[0]?.fix).toContain('no-such-ref');
     // Nothing was compared, so nothing is counted as vanished.
     const { ok, summary } = await check(dir, 'no-such-ref');

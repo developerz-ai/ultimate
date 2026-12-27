@@ -122,7 +122,6 @@ export async function findScripts(
 ): Promise<readonly Entry[]> {
   const commands = await commandsByFile(root);
   const codesOf = codeReader(root);
-  const shared = new Set(await codesOf(PARSER));
   const found: Entry[] = [];
   for (const name of new Bun.Glob('scripts/**/*.ts').scanSync({ cwd: root })) {
     const file = name.replaceAll('\\', '/');
@@ -157,10 +156,12 @@ export async function findScripts(
     );
   }
   found.sort((a, b) => a.command.localeCompare(b.command));
-  const code = words.find((word) => shared.has(word));
-  if (code === undefined) return found;
-  const does = `any script can raise ${code}: the parser they share refuses a flag or a word it does not read; --help prints what it takes`;
-  return [{ command: 'bun run scripts/<name>.ts --help', does }, ...found];
+  const codes = words.filter((word) => word.startsWith('X_'));
+  if (codes.length === 0 || codes.length < words.length) return found;
+  const shared = new Set(await codesOf(PARSER));
+  if (!codes.every((code) => shared.has(code))) return found;
+  const does = `any script can raise ${codes.join(' and ')}: the parser they share refuses a flag or a word it does not read. Every script answers --help with what it takes`;
+  return [{ command: 'bun run help --help', does }, ...found];
 }
 
 // Behind `import.meta.main`, like every other script here: `report()` ends in `process.exit`, so

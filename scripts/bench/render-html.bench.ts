@@ -210,7 +210,7 @@ export const liveInFreshProcess = (rows: number): number => inFreshProcess(LIVE_
 export const RENDER_BENCH_KNOWN = {
   names: ['rows', 'out', HEAP_FLAG, LIVE_FLAG],
   values: ['rows', 'out'],
-  modes: { [`--${HEAP_FLAG}`]: ['rows'], [`--${LIVE_FLAG}`]: ['rows'] },
+  modes: { [`--${HEAP_FLAG}`]: { takes: ['rows'] }, [`--${LIVE_FLAG}`]: { takes: ['rows'] } },
 } satisfies KnownFlags;
 
 if (import.meta.main) {
