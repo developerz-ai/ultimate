@@ -184,17 +184,20 @@ export function suiteFailure(
   name: string,
   exitCode: number,
   stderr: string,
+  /** Before redaction, which hides all after a credential it sees no end of, as in a test's title. */
+  whole: string = stderr,
 ): { code: string; cause: string; fix: string } | undefined {
   if (exitCode === 0) return undefined;
   const unit = unitOf(name);
   const lines = stderr.split('\n').map((line) => line.trim());
-  const failed = lines
-    .filter((line) => /^\(fail\)|^error:|^::error\b|\btimed out\b/.test(line))
-    .filter((line) => !line.startsWith('(pass)'))
-    .slice(0, 12);
+  const red = whole.split('\n').flatMap((line) => /^\s*(\(fail\).*)/.exec(line)?.[1] ?? []);
+  const said = lines.filter((line) =>
+    /^(?!\((?:pass|fail)\)).*(?:^error:|^::error\b|\btimed out\b)/.test(line),
+  );
+  const failed = [...new Set([...red.map(redactedText), ...said])].slice(0, 12);
   // A test's name does not say its file, and a hook that ran out of time has only `(unnamed)`: with
   // hundreds of files in one run, nobody finds that one again.
-  const files = [...new Set(failedTests(stderr).map(({ file }) => file))].slice(0, 5);
+  const files = [...new Set(failedTests(whole).map(({ file }) => file))].slice(0, 5);
   // The assertion's own diff — what the test RECEIVED — is the half that names the cause; a CI
   // flake reported as `error: expect(received).toEqual(expected)` alone cannot be root-caused.
   const diff = lines.filter((line) => /^(?:[-+]\s|Expected:|Received:)/.test(line)).slice(0, 24);
@@ -221,7 +224,7 @@ export function unitFailure(
   if (!ran.timedOut && ran.code === 0) return undefined;
   if (ran.timedOut) return timedOutFinding(name, unitOf(name).test, ran.output, timeoutMs, files);
   // Whole, before a line is taken from it: the finding stands in a public CI log.
-  return suiteFailure(name, ran.code ?? 1, redactedText(ran.output));
+  return suiteFailure(name, ran.code ?? 1, redactedText(ran.output), ran.output);
 }
 
 /** A green run that left no lcov: nothing was measured. */

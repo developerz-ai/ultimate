@@ -371,6 +371,22 @@ describe('a suite that fails alone', () => {
     expect(cause).not.toContain('(pass)');
   });
 
+  // `secret-compare.test.ts` has such a title: every failure after it was hidden with the rest.
+  test('a title that looks like an open credential hides no failure after it, and no secret shows', () => {
+    const output = [
+      'a.test.ts:',
+      "(pass) a literal is inert, as `token === '`",
+      'b.test.ts:',
+      '(fail) token=s3cr3t-value-of-a-run is refused',
+      'password="open-until-the-end',
+    ].join('\n');
+    const cause = unitFailure('cli', { code: 1, output, timedOut: false })?.cause;
+    expect(cause).toStartWith(
+      'bun test ./packages/cli failed when run alone in b.test.ts: (fail) ',
+    );
+    expect(cause).not.toMatch(/s3cr3t|open-until/);
+  });
+
   test('a file is named once however many of its tests are red, and five files at most', () => {
     const red = (file: string): readonly string[] => [
       `${file}.test.ts:`,
