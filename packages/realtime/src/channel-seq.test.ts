@@ -1,7 +1,4 @@
-// A declared channel end to end on one node: a change from the feed becomes a `records` frame with
-// seq and epoch, a frame backpressure drops is repaired by `replay-gap`, a resume `since` replays
-// from the ring or says to re-read — and a deliberately dropped frame still ends with the client's
-// store equal to the server's rows.
+// Declared channels: records ordering, gap recovery, authorization and application events.
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { type Actor, isUltimateError, userActor } from '@ultimat3/core';
@@ -116,8 +113,7 @@ const codeOf = async (run: () => Promise<unknown>): Promise<string> => {
 
 function connect(who: string): { socket: SyncSocket; ws: FakeWs } {
   const ws = new FakeWs();
-  // A subscriber of ORG's topics is a member of ORG: the hub refuses a tenant param that is not the
-  // actor's own (`channel-tenant.ts`).
+  // The hub refuses tenant params outside the actor's own org (`channel-tenant.ts`).
   const actor: Actor = userActor({ id: who, orgId: ORG });
   const socket = new SyncSocket({
     ws,
@@ -312,10 +308,7 @@ describe('records on a declared channel', () => {
 });
 
 describe('resume since', () => {
-  // The client's own read (the island's seed) and this seat are on two connections, so a commit
-  // between the read and the seat reached nobody: measured in the reference app, a like made while
-  // the page's socket was joining never reached the tab that made it. The seat is the one point
-  // after which every commit is a frame — so the re-read has to start from HERE.
+  // The page read and seat use separate connections, so records must catch up after joining.
   test('a fresh join is answered replay-gap once; a repeated add on the socket is not', async () => {
     const a = connect('alice');
     const target = { kind: 'channel', channel: 'org-feed', params: { orgId: ORG } } as const;
@@ -485,8 +478,16 @@ describe('events', () => {
     await hub.publishEvent(typing, { orgId: ORG }, { who: 'bob' });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(a.ws.of('events')).toEqual([
-      { type: 'events', v: expect.any(Number), channel: 'typing.o1', event: { who: 'bob' } },
+      {
+        type: 'events',
+        v: expect.any(Number),
+        channel: 'typing.o1',
+        event: { who: 'bob' },
+        eventPosition: expect.any(String),
+      },
     ]);
+    expect(a.ws.of('events')[0]?.['eventPosition']).not.toBe('');
+    expect(Object.hasOwn(a.ws.of('events')[0] ?? {}, 'seq')).toBe(false);
     expect(records(a.ws)).toEqual([]);
   });
 

@@ -463,5 +463,8 @@
  * (`commit-door.ts`), a failed read comes back soon (`live-retry.ts`), a hung one takes its query's places
  * only (`read-places.ts`). `storage/src/driver-local-object.ts`: a file the OS refuses is no
  * missing one. `cli/src/messages-refresh.ts`: words of `x dev`, part of the one catalog.
+ * Raised 1765 to 1766 (2026-12-26, #2043 combined merge): `realtime/src/channel-position.ts`, the shared
+ * invalidation token that closes the page-read/join gap without retaining application events.
+ * Keeps #2054's reserved modules for the open parts of #2004, plus this separate module.
  */
-export const SERVING_ROLE_CEILING = 1765;
+export const SERVING_ROLE_CEILING = 1766;
