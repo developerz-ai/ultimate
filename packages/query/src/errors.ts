@@ -399,11 +399,12 @@ export class QuerySingleInvalidError extends UltimateError {
  * `rows`: a `via` scope over `from()` given a list of rows, which has no statement to push it into.
  * `unread`: the same over a function that returned its rows and never looked into the scope.
  * `compound`: a condition on `column`, a whole money or an array, asked of a row of a live window.
+ * `unsettled`: the scope or the rule changed the actor's facts each time it was asked about them.
  */
 export class QueryScopeUncomposableError extends UltimateError {
   constructor(
     name: string,
-    reason: 'source' | 'live' | 'rows' | 'unread' | 'compound' = 'source',
+    reason: 'source' | 'live' | 'rows' | 'unread' | 'compound' | 'unsettled' = 'source',
     column = 'a column',
   ) {
     const cause = {
@@ -412,6 +413,7 @@ export class QueryScopeUncomposableError extends UltimateError {
       rows: `query "${name}" has a scope with a via hop and its sql reads from() over a list of rows, which has no statement to run the hop in`,
       unread: `query "${name}" has a scope with a via hop, which only the statement can answer, and the function its sql hands to from() never looked into window.nodes: no row it returned was narrowed by that scope`,
       compound: `query "${name}" is read live and its scope compares ${column}, which holds several values (a money, an array): each row of a live window is judged in memory, where no comparison answers that as the database does`,
+      unsettled: `query "${name}" has a scope or a rule that changed the actor's facts every time it was asked, so what it answered is never about who the actor is by then`,
     }[reason];
     super({
       code: 'X_QUERY_SCOPE_UNCOMPOSABLE',
@@ -421,7 +423,9 @@ export class QueryScopeUncomposableError extends UltimateError {
           ? `${name}.page(input, { first })   # read it paged, not live — or scope its policy with conditions only: an or/via tree is served by a statement, never by the matcher`
           : reason === 'compound'
             ? `policy: scoped(rule, (actor) => [{ column: 'ownerId', op: 'eq', value: actor?.id }])   // in query "${name}": a column that holds one value in place of ${column} — or, for an array, read it paged: ${name}.page(input, { first })`
-            : `sql: (input) => from<Row>('<table>', (window) => repo.window(window))  # in query "${name}": the provider applies window.nodes with .andWhereNode(node) — or, where sql itself keeps out every row this scope does, answer [] from the scope: the rule is still asked per row`,
+            : reason === 'unsettled'
+              ? `policy: scoped(rule, (actor) => [{ column: 'authorId', op: 'in', value: [...friendsOf(actor)] }])   // in query "${name}": the scope and the rule read the facts and write none — what changes them runs before the read`
+              : `sql: (input) => from<Row>('<table>', (window) => repo.window(window))  # in query "${name}": the provider applies window.nodes with .andWhereNode(node) — or, where sql itself keeps out every row this scope does, answer [] from the scope: the rule is still asked per row`,
     });
   }
 }

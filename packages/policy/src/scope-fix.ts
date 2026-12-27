@@ -42,9 +42,8 @@ export const markRowless = <P extends object>(policy: P): P => {
 export const decidesWithoutRow = (policy: Clause): boolean => {
   if (!isBuilt(policy) || rowReaders.has(policy)) return false;
   const rule = wrapped.get(policy);
-  return (
-    (rule === undefined || decidesWithoutRow(rule)) && policy.children.every(decidesWithoutRow)
-  );
+  // It runs the wrapped one, whose children are its own.
+  return rule === undefined ? policy.children.every(decidesWithoutRow) : decidesWithoutRow(rule);
 };
 
 /** Clauses that admit everybody to every row: `allow()` alone. */

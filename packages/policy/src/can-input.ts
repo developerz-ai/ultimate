@@ -24,8 +24,8 @@ export type InputPredicate<I> = (args: InputPolicyArgs<I>) => boolean | PolicyDe
 /**
  * `can()` whose predicate reads the actor and the input, never a row: "the org in the URL is mine". Same
  * kind, label, permission check and denial. What it buys is on a `live: true` read: a `can()` predicate may
- * look at the row, so such a read asks it about each one and cuts a page from its whole window; one that
- * is handed none is asked once, and a page reads the rows it serves.
+ * look at the row, so such a read asks it about each one and cuts a page from its whole window. A rule none
+ * of whose parts is handed one, and that is under no `scoped()`, is asked for the read alone.
  */
 export const canInput = <I = unknown, R = unknown>(
   permission: KnownPermission,

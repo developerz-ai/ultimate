@@ -88,7 +88,7 @@ missing row to `null`. A surface that has no row passes `{ input, actor, ctx }` 
 |---|---|
 | `can(p, predicate?)` | permission first, then the row-level predicate |
 | `canActor(p, predicate)` | `can(p, pred)` whose predicate reads only `{ actor, ctx }`, so it is decided **before the input parse** |
-| `canInput(p, predicate)` | `can(p, pred)` whose predicate reads `{ actor, input, ctx }` and is handed **no row**: a live read asks it once, not per row |
+| `canInput(p, predicate)` | `can(p, pred)` whose predicate reads `{ actor, input, ctx }` and is handed **no row**: a live read whose rule holds nothing else, and no `scoped()`, asks it per read, not per row |
 | `allow()` / `deny(reason)` | terminal; `allow()` is how "public" is said out loud |
 | `and(...)` | first denial wins, its reason is the reason; **no clauses is `X_POLICY_CLAUSE_EMPTY`** |
 | `or(...)` | first allowance wins; otherwise the last denial — except one carrying `X_UNAUTHENTICATED`, or one from a predicate that gave no answer, which outranks a later one. A clause that throws does not stop the next (`As of 2026-12`): an error is raised only when no clause allows, the first that is not about the row (`isAboutRow`), else the first. **No clauses is `X_POLICY_CLAUSE_EMPTY`** |
@@ -179,8 +179,8 @@ input for an actor holding `p`: its predicate may read the input.
 has no `row`, in its type (`InputPolicyArgs`) and at run time: "the org in the URL is mine". Decided after
 the parse, with `can()`'s label, permission check and denial. What it buys is on a `live: true` query:
 a `can(p, pred)` predicate may look at the row, so such a read asks it about each one and cuts a page from
-its whole window. This one is asked once, and a page reads the rows it serves. Under `scoped()` every rule
-is asked per row.
+its whole window. A rule of `canInput()`, `canActor()` and `can(permission)` alone is asked for the read, and a
+page reads the rows it serves. Under `scoped()`, or with one `can()` predicate beside it, it is asked per row.
 
 ## Scope — the rule's SQL projection
 
@@ -369,7 +369,7 @@ export const allowed = evaluateEach(ownPost, { input: {}, actor, rows }, { surfa
 `evaluate(policy, { …, onRowRead })` calls `onRowRead` when the rule is heard to read `row`: for a warning,
 since a function may look at the property unheard. `decidesWithoutRow(policy)` is the answer to go by: no
 part of the rule is ever handed a row, known by how it was built (`allow()`, `deny()`, `can(permission)`,
-`canActor()`, `canInput()`, and `and`/`or`/`not` of those; a `scoped()` rule by the one it wraps, as it is then). `@ultimat3/query` asks every other rule about each row of a live read.
+`canActor()`, `canInput()`, and `and`/`or`/`not` of those; a `scoped()` rule by the one it wraps, as it is then). `@ultimat3/query` asks every other rule, and any rule under `scoped()`, about each row of a live read.
 
 `evaluate()` once per row, in row order: one `PolicyEvaluation` and one `policy.decision` event
 each — never one verdict standing for the batch. A predicate that throws propagates, so a caller

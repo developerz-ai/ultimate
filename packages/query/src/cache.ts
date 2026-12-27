@@ -27,6 +27,7 @@ import {
   memoryTxOpen,
 } from '@ultimat3/entity/internal/memory-tx';
 import { fill } from './cache-fill';
+import { QueryScopeUncomposableError } from './errors';
 import { keepable, readUnkept } from './row-tally';
 
 /**
@@ -263,14 +264,15 @@ export function askerOf(ctx: Ctx, scope: QueryCacheScope): Asker | undefined {
 
 /**
  * `make`, and again where the actor's facts moved as it was made: a scope that takes a friend away may
- * have listed them first. After `MAX_MOVED` it is as it is.
+ * have listed them first. Refused after `MAX_MOVED`: it may have listed one more it took away.
  */
-export function settled<T>(ctx: Ctx, make: () => T): T {
+export function settled<T>(ctx: Ctx, name: string, make: () => T): T {
   for (let passed = 0; ; passed += 1) {
     const asker = askerOf(ctx, 'actor');
     const made = make();
     asker?.look();
-    if (asker?.moved() !== true || passed === MAX_MOVED) return made;
+    if (asker?.moved() !== true) return made;
+    if (passed === MAX_MOVED) throw new QueryScopeUncomposableError(name, 'unsettled');
   }
 }
 
@@ -293,8 +295,8 @@ export type Through = (run: Run) => Promise<readonly object[]>;
 export interface HeldRead {
   readonly run: Run;
   readonly kept?: { readonly asker: Asker; readonly through: Through };
-  /** The actor was another by the time it was built, so it is built again rather than run. */
-  readonly moved?: boolean;
+  /** The actor was another by the time it was built, so it is built again, never run. Says so in the end. */
+  readonly moved?: () => Error;
 }
 
 /** How many answers for somebody who moved one caller passes by, before it reads for itself. */
@@ -308,14 +310,16 @@ export const MAX_MOVED = 3;
  * Whatever answered, the memo, a tier, another's read or this one's own, the caller looks at its OWN facts
  * last: whoever waited may have lost the friend that whoever read still has. Moved, it is `admitted` again,
  * rule, scope, `sql` and key, and asks the stores under the key it has now, so that all who waited with one
- * key are one read. After `MAX_MOVED` it reads alone, and that is kept nowhere.
+ * key are one read. After `MAX_MOVED` it reads alone, and that is kept nowhere; a rule or a scope that
+ * moved the facts each time it was asked is refused, for what it listed last may be what it took away.
  *
  * What no look sees: a fact that `from()` reads after an `await` of its own, changed and changed back.
  */
 export async function readHeld(ctx: Ctx, admitted: () => HeldRead): Promise<readonly object[]> {
   for (let passed = 0; ; passed += 1) {
-    const { run, kept, moved = false } = admitted();
-    if (moved && passed < MAX_MOVED) continue;
+    const { run, kept, moved } = admitted();
+    if (moved !== undefined && passed < MAX_MOVED) continue;
+    if (moved !== undefined) throw moved();
     if (kept === undefined || passed === MAX_MOVED) return await readAlone(ctx, run);
     const { asker, through } = kept;
     const read = async (): Promise<readonly object[]> => {

@@ -46,15 +46,20 @@ export function pinned(ctx: Ctx): Ctx {
 }
 
 /** `run` in the context a `pinned` one was made of, or in a child of it once that holds another actor. */
-export function inside<T>(ctx: Ctx, run: () => T): T {
-  const [own, { actor }] = [ownContext(ctx), ctx];
-  return runWithContext(own, own.actor === actor ? run : () => withChildContext({ actor }, run));
-}
+export const inside = <T>(ctx: Ctx, run: () => T): T =>
+  ownContext(ctx).actor === ctx.actor
+    ? runWithContext(ownContext(ctx), run)
+    : insideChild(ctx, run);
+
+/** `run` in a child that holds `ctx`'s actor to the end, whoever the request is given meanwhile. */
+export const insideChild = <T>(ctx: Ctx, run: () => T): T =>
+  runWithContext(ownContext(ctx), () => withChildContext({ actor: ctx.actor }, run));
 
 /**
  * `inside`, for an answer that is waited for: whoever asks `useContext()` after a wait of its own finds
  * whom the request was given in the meantime. What a read said to somebody else is dropped, a refusal
- * too, and it is asked again in a child, which nobody can give another. For what may be asked twice.
+ * too, and it is asked again in a child, which nobody can give another. For what may be asked twice. Not
+ * in a child from the start: the rows `@ultimat3/entity` preloads for a request are kept per context.
  *
  * Not seen: a request given another actor and the first one back while one answer is on its way. A read
  * for somebody else is made `.as()` them, never by writing to `ctx.actor`.
@@ -69,7 +74,7 @@ export async function answerInside<T>(ctx: Ctx, run: () => Promise<T>): Promise<
       if (own.actor === ctx.actor) throw error;
     }
   }
-  return await inside(ctx, run);
+  return await insideChild(ctx, run);
 }
 
 /**
