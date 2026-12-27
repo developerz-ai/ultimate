@@ -137,7 +137,7 @@ export type { QueryPolicy, QuerySubject, QuerySurface } from './policy-gate';
  * derives `meta.auth` from (`admitsAnonymous`) are `@ultimat3/policy`'s, and the anonymous →
  * `null` mapping (`actorOf`) is `@ultimat3/core`'s — imported from there, never re-published.
  */
-export { guardQuery, guardQueryBeforeInput } from './policy-gate';
+export { guardQuery, guardQueryBeforeInput, queryRowAdmitted } from './policy-gate';
 export type {
   AnyQuery,
   Query,
@@ -159,9 +159,16 @@ export {
   listQueries,
   resetQueries,
 } from './registry';
+export { RowTally } from './row-tally';
+/** The refusal a live subscribe owes a scope it cannot serve — `@ultimat3/realtime`'s gate asks it. */
+export type { ReadRelation } from './scope-compose';
+export { assertLiveScope, inLiveScope, readRelation } from './scope-compose';
 /** The query FACTORY over an entity's searchable columns — a `query`, never a ninth primitive. */
 export type { SearchChain, SearchDef, SearchInput, SearchPage } from './search';
 export { search } from './search';
+/** What the change stream may be ahead of: `@ultimat3/realtime` holds a change until a read sees it. */
+export type { SeenCommits } from './seen-commits';
+export { commitReader } from './seen-commits';
 export type { Filter, FilterOp, OrderKey, QueryShape, SeekKey } from './shape';
 export {
   compareRows,

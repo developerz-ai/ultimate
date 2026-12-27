@@ -5,9 +5,9 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { AuditRecord } from '@ultimat3/core';
-import { tryUseContext, useContext, userActor } from '@ultimat3/core';
+import { ctxOf, runWithContext, tryUseContext, useContext, userActor } from '@ultimat3/core';
 import { installAuditSink, resetAuditSink } from '@ultimat3/core/adapter';
-import { allow } from '@ultimat3/policy';
+import { allow, can } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { exerciseQuery } from './exercise';
 import { query } from './query';
@@ -74,6 +74,70 @@ describe('a handed-out source executes as the actor it was built for', () => {
     expect(await read(source)).toEqual(['2@u1@org-a', '3@u1@org-a', '1@u1@org-a']);
     expect(await read(source.total?.())).toEqual(['2@u1@org-a', '1@u1@org-a', '3@u1@org-a']);
     expect(await read(source.seek?.({ key: [1], id: '1' }, 10))).toEqual(['3@u1@org-a']);
+  });
+
+  test('built under an explicit ctx it executes in that one, wherever it is run', async () => {
+    const bob = ctxOf({ actor: userActor({ id: 'u2', orgId: 'org-b' }) });
+    const source = await sourceFor(target(), { noop: true }, { ctx: ctxOf({ actor: caller }) });
+    const run = () => read(source);
+    expect(await runWithContext(bob, run)).toEqual(['2@u1@org-a', '3@u1@org-a', '1@u1@org-a']);
+    expect(await run()).toEqual(['2@u1@org-a', '3@u1@org-a', '1@u1@org-a']);
+  });
+
+  test('and so does a rule that reads the context itself', async () => {
+    const own = can<unknown, Row>(
+      'post:read',
+      ({ row }) => row === null || row.id === useContext().actor.id,
+    );
+    const rows = [
+      { id: 'u1', rank: 1, seenBy: '' },
+      { id: 'u2', rank: 2, seenBy: '' },
+    ];
+    const mine = query({
+      input: t.object({}),
+      policy: own,
+      live: true,
+      sql: () => from<Row>('posts', rows).orderBy('rank').limit(5),
+    }).named('mine');
+    const as = (id: string) => ctxOf({ actor: userActor({ id, permissions: ['post:read'] }) });
+    const live = await mine.live({}, { ctx: as('u1') });
+    const shown = await runWithContext(as('u2'), () => live.execute());
+    expect(shown.map((row) => Reflect.get(row, 'id'))).toEqual(['u1']);
+  });
+
+  test('built under the context around it, it executes in that one too', async () => {
+    const mine = query({
+      input: t.object({}),
+      policy: can<unknown, Row>(
+        'post:read',
+        ({ row }) => row === null || row.id === useContext().actor.id,
+      ),
+      live: true,
+      sql: () =>
+        from<Row>('posts', () => ['u1', 'u2'].map((id) => ({ id, rank: 1, seenBy: identity() })))
+          .orderBy('rank')
+          .limit(5),
+    }).named('mineAround');
+    const as = (id: string) =>
+      ctxOf({ actor: userActor({ id, orgId: 'org-a', permissions: ['post:read'] }) });
+    const source = await runWithContext(as('u1'), () => sourceFor(mine, {}));
+    expect(await runWithContext(as('u2'), () => read(source))).toEqual(['u1@u1@org-a']);
+  });
+
+  test('it stays that one’s when the context it was built in names another by then', async () => {
+    const ctx = Object.assign({}, ctxOf({ actor: caller }));
+    const source = await sourceFor(target(), { noop: true }, { ctx });
+    Object.assign(ctx, { actor: userActor({ id: 'u2', orgId: 'org-b' }) });
+    expect(await read(source)).toEqual(['2@u1@org-a', '3@u1@org-a', '1@u1@org-a']);
+  });
+
+  test('a window built for nobody is read for whoever runs it', async () => {
+    const live = await target()
+      .named('window')
+      .live({ noop: true }, { ctx: ctxOf({ actor: caller }), enforce: false });
+    const bob = ctxOf({ actor: userActor({ id: 'u2', orgId: 'org-b' }) });
+    await runWithContext(bob, () => live.execute());
+    expect(observed).toEqual(['u2@org-b']);
   });
 
   test('an audited read executes as the actor too, and records that one call', async () => {

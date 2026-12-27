@@ -5,24 +5,16 @@
  * payload, and none of them can become a second read path or a second authz path.
  */
 
-import type { CacheTag } from '@ultimat3/cache';
 import type { Ctx } from '@ultimat3/core';
 import {
   actorOf,
-  anonymousActor,
   assert,
-  ctxOf,
   failureCaptureActive,
-  finiteOption,
   instrument,
   logger,
   REDACTED,
   recordFailureInput,
-  runWithContext,
   subscribed,
-  tryUseContext,
-  useContext,
-  withChildContext,
   withFailureCapture,
   withSpan,
 } from '@ultimat3/core';
@@ -32,25 +24,22 @@ import type { StandardSchemaV1 } from '@ultimat3/schema';
 import { maskSensitive } from '@ultimat3/schema';
 import type { ReadAudit, ReadTrace } from './audit-gate';
 import { audited, auditedBuild, readAuditFor } from './audit-gate';
-import {
-  cacheKeyFor,
-  DEFAULT_READ_CACHE_TTL_MS,
-  readAuthority,
-  readFresh,
-  readOnce,
-  readThrough,
-} from './cache';
+import type { Through } from './cache';
+import { askerOf, cacheKeyFor, readFresh, readHeld, readOnce, settled } from './cache';
+import { readThroughLeased } from './cache-lease';
 import { judgedRead, judgedSql } from './declared-errors';
-import { QueryForeignError, QueryUnregisteredError } from './errors';
+import { QueryForeignError, QueryScopeUncomposableError, QueryUnregisteredError } from './errors';
 import { assertLiveBounded } from './live-bounds';
-import { guardQuery, guardQueryBeforeInput } from './policy-gate';
+import { guardQueryBeforeInput, guardQueryReadsRow } from './policy-gate';
+import { warnRowRuleUnasked } from './policy-warnings';
 import type { AnyQuery, AnyQueryDef, Query, QueryOptions, SourceOptions } from './query';
 import { spendReadLimit } from './rate-limit-gate';
+import { answerInside, asActor, boundTo, inside, insideChild, ownContext } from './read-context';
 import type { RowsOverride } from './rows-override';
 import { rowsOverrideOf, setRowsOverride } from './rows-override';
-import { composeScope } from './scope-compose';
+import { asksPerRow, composeScope } from './scope-compose';
 import type { SqlSource } from './source';
-import { boundTo, from } from './source';
+import { from } from './source';
 import { parsedOrNothing, parseQueryInput } from './validate';
 
 /**
@@ -150,12 +139,13 @@ export function builtFor(
     const audit = auditFor(target, ctx, options);
     // A source handed out is executed by its caller — `@ultimat3/mcp`'s served tool among them —
     // so an audited read records per `execute()`, and a build that refuses records here.
-    // Built as a named actor, it executes as that actor: the actor lives in this frame alone.
-    const bind = options.actor === undefined ? undefined : ctx;
-    if (audit === null) return boundTo(bind, await admitAndBuild(target, raw, ctx, options, null));
+    // Whoever its policy decided about, it executes as that one: the context it is run in may be
+    // another's by then. A build that decided about nobody is run in its reader's (`live.ts`).
+    const bind = options.actor !== undefined || options.unenforced === undefined ? ctx : undefined;
+    if (audit === null) return boundTo(bind, await buildSource(target, raw, ctx, options, null));
     let input: unknown;
     const source = await auditedBuild(audit, async () => {
-      const built = await admitAndBuild(target, raw, ctx, options, audit.trace);
+      const built = await buildSource(target, raw, ctx, options, audit.trace);
       input = built.input;
       return built.source;
     });
@@ -176,10 +166,11 @@ export function readCall<T>(
 ): Promise<T> {
   return asActor(options, async (ctx) => {
     const audit = auditFor(target, ctx, options);
-    if (audit === null) return use(await buildSource(target, raw, ctx, options, null));
-    return audited(audit, async () =>
-      use(await buildSource(target, raw, ctx, options, audit.trace)),
-    );
+    const read = async (trace: ReadTrace | null): Promise<T> => {
+      const { source } = await buildSource(target, raw, ctx, options, trace);
+      return answerInside(ctx, () => use(source));
+    };
+    return audit === null ? read(null) : audited(audit, () => read(audit.trace));
   });
 }
 
@@ -195,28 +186,6 @@ function auditFor(target: AnyQuery, ctx: Ctx, options: SourceOptions): ReadAudit
 }
 
 /**
- * Impersonation, in one place: keep the surrounding context whole — services,
- * clock, locale, trace — and swap only the actor. Policy models "nobody" as null;
- * core models it as the anonymous actor. Omitting `actor` touches no context at all.
- */
-function asActor<T>(options: QueryOptions, run: (ctx: Ctx) => Promise<T>): Promise<T> {
-  if (options.actor === undefined) {
-    // INSTALLED, never only handed over — the same fix `@ultimat3/action`'s `invoke` carries, for
-    // the same reason: `@ultimat3/entity`'s tenant guard derives from `tryUseContext()`, so a read
-    // built under an explicit `ctx` evaluated its policy against that actor and its row tenancy
-    // against nobody. Absent a `ctx` this reinstalls the ambient one, which changes nothing.
-    const ctx = options.ctx ?? useContext();
-    return runWithContext(ctx, () => run(ctx));
-  }
-  const patch = { actor: options.actor ?? anonymousActor() };
-  const inChild = (): Promise<T> => run(useContext());
-  const base = options.ctx ?? tryUseContext();
-  return base === undefined
-    ? runWithContext(ctxOf(patch), inChild)
-    : runWithContext(base, () => withChildContext(patch, inChild));
-}
-
-/**
  * The span covers the WHOLE read, not just `execute()`. Wrapping the execution alone left the
  * input parse, the policy evaluation and `sql()`'s own construction outside every span, so a read
  * whose cost was in building the source reported milliseconds while its parent HTTP span reported
@@ -229,7 +198,7 @@ function readRows(
   target: AnyQuery,
   raw: unknown,
   ctx: Ctx,
-  options: QueryOptions,
+  options: SourceOptions,
   trace: ReadTrace | null,
 ): Promise<readonly object[]> {
   const name = queryName(target);
@@ -268,112 +237,116 @@ async function readRowsIn(
   target: AnyQuery,
   raw: unknown,
   ctx: Ctx,
-  options: QueryOptions,
+  options: SourceOptions,
   trace: ReadTrace | null,
 ): Promise<readonly object[]> {
   const def = defOf(target);
   const name = queryName(target);
-  const { source, input } = await admitAndBuild(target, raw, ctx, options, trace);
-  // Whether THIS call executed, for the audit record: a memo or tier hit never calls `read`, and
-  // its record says so (`replayed: true`) rather than being skipped.
-  if (trace !== null) trace.replayed = true;
-  // `timeoutMs` runs the source inside its own bounded read transaction — on the primary, since a
-  // transaction is pinned there. Inside `judgedRead`, so a fired bound is judged like any refusal.
-  const bound = def.timeoutMs;
-  const execute =
-    bound === undefined
-      ? () => source.execute()
-      : () => withStatementTimeout(bound, () => source.execute());
-  const read = (): Promise<readonly object[]> => {
-    if (trace !== null) trace.replayed = false;
-    return judgedRead(target, name, execute);
-  };
-  // The source came from this query's own `sql()`, so its rows are TRow throughout —
-  // which is what the typed overload above states, and this body never has to assert.
-  const tags = def.cache?.tags ?? [];
-  // The authority is part of the key on EVERY read, cached or not, because there is one key
-  // function and a second one beside it is what this package's own rule forbids. It costs the memo
-  // nothing — a memo is already per-ctx — and it is the whole of what the tier was missing: keyed
-  // on the name, the input and the tags alone, the process-wide tier handed one org's rows to the
-  // next org that asked for them. `actor` when the declaration named no scope, always.
-  // The PARSED input, never `raw`: a key the schema strips (`?junk=N`) would otherwise be a new
-  // entry and a database read per value, each evicting a hot one (`read-cache-key.test.ts`).
-  // A `scoped()` policy makes the rows the actor's whatever `cache.scope` says: keyed per actor.
-  const sharing = def.policy.scope === undefined ? (def.cache?.scope ?? 'actor') : 'actor';
-  const key = cacheKeyFor(name, input, tags, readAuthority(ctx.actor, sharing));
-  // `fresh` is the caller saying no cache may answer this one — the memo included, a memo being
-  // a cache whose lifetime is the request. It still *publishes* into the memo: this read is the
-  // newest answer the request has, so the next plain read of the key joins it rather than the
-  // entry a write earlier in the request already moved past.
-  // Canned rows are never stored — not in the tier, not in the request memo (a `fresh` read
-  // publishes into it): an entry filled from a stub would outlive its undo.
-  if (rowsOverrideOf(def) !== undefined) return await read();
-  if (options.fresh === true) return await readFresh(ctx, key, read);
-  // `cache:` buys the tier, never the memo: a read asked twice in one request is one execution
-  // whether or not its author opted into caching.
-  // A declared `cache:` with no `ttlMs` gets one anyway. Tags are the primary eviction, but a
-  // read whose tags never fire would otherwise hold one entry per distinct input for the life of
-  // the process — a paginated feed over 10k tenants is 10k immortal entries.
-  return def.cache === undefined
-    ? await readOnce(ctx, key, read)
-    : await readThroughLeased(ctx, key, def, read, tags);
+  const input = await admitInput(target, raw, ctx, options, trace);
+  const own = ownContext(ctx);
+  // Synchronous from the key to the source, so all of it is about one moment, and called again for a read
+  // whose actor moved: past the limiter, the parse and the audit record.
+  return await readHeld(own, () => {
+    // Canned rows are never stored, nor in the request memo: an entry of a stub would outlive its undo.
+    // Nor are rows no rule was asked about, which are nobody's under a key that names the actor; and
+    // they are not taken from there, where the rule has left some out.
+    const canned = rowsOverrideOf(def);
+    const stored = canned === undefined && options.unenforced === undefined;
+    // Rows a rule is asked about — a scoped or a live read's — are the actor's, whatever
+    // `cache.scope` says: keyed per actor, and apart from what a version before 33.4 filed there,
+    // where no rule was asked.
+    const asked = asksPerRow(def.policy, target.isLive);
+    const scope = asked ? 'actor' : (def.cache?.scope ?? 'actor');
+    const asker = stored ? askerOf(ctx, scope) : undefined;
+    const tags = def.cache?.tags ?? [];
+    // The authority is part of the key on EVERY read, cached or not, because there is one key
+    // function and a second one beside it is what this package's own rule forbids: keyed on the name,
+    // the input and the tags alone, the process-wide tier handed one org's rows to the next org that
+    // asked for them. `actor` when the declaration named no scope, always.
+    // The PARSED input, never `raw`: a key the schema strips (`?junk=N`) would otherwise be a new
+    // entry and a database read per value, each evicting a hot one (`read-cache-key.test.ts`). And as
+    // the rule and `sql` are handed it: either may write to it.
+    const prefix = asked ? 'asked:' : '';
+    const authority = asker?.authority;
+    const key =
+      authority === undefined ? undefined : cacheKeyFor(name, input, tags, `${prefix}${authority}`);
+    // Whether THIS call executed, for the audit record: a refused one is no replay, a memo or tier hit is.
+    const replayed = (is: boolean): void => {
+      if (trace !== null) trace.replayed = is;
+    };
+    replayed(false);
+    const source = built(target, input, ctx, options, { canned, asking: asker?.look });
+    replayed(true);
+    asker?.look();
+    // Looked right before `from()`'s own function starts: a tier was asked since the key was made.
+    const execute = () => {
+      asker?.look();
+      return answerInside(ctx, () => source.execute());
+    };
+    // `timeoutMs` runs the source inside its own bounded read transaction — on the primary, since a
+    // transaction is pinned there. Inside `judgedRead`, so a fired bound is judged like any refusal.
+    const bound = def.timeoutMs;
+    const run = (): Promise<readonly object[]> => {
+      replayed(false);
+      const bounded = () => withStatementTimeout(bound ?? 0, execute);
+      return judgedRead(target, name, bound === undefined ? execute : bounded);
+    };
+    // Canned rows, or rows no rule was asked about.
+    if (asker === undefined) return { run };
+    // The rule or the scope changed them itself: what was built is of neither set.
+    if (asker.moved()) {
+      return { run, moved: () => new QueryScopeUncomposableError(name, 'unsettled') };
+    }
+    // No key can name this actor's facts: kept nowhere, and looked at like any other.
+    if (key === undefined) return { run, kept: { asker } };
+    const through: Through = (read) => {
+      // `fresh`: no cache may answer this one, the memo included. It still *publishes* into the memo:
+      // it is the newest answer the request has, so the next plain read of the key joins it rather
+      // than the entry a write earlier in the request already moved past.
+      if (options.fresh === true) return readFresh(own, key, read);
+      // `cache:` buys the tier, never the memo: a read asked twice in one request is one execution
+      // whether or not its author opted into caching. One with no `ttlMs` gets one anyway: a read whose
+      // tags never fire would otherwise hold an entry per distinct input for the life of the process.
+      return def.cache === undefined
+        ? readOnce(own, key, read)
+        : readThroughLeased(own, key, def, read, tags);
+    };
+    return { run, kept: { asker, through } };
+  });
 }
 
-/**
- * The tier read with both leases. Only a `single: true` read can answer "none": its miss is stored
- * as `null`, so the stack gives it `negativeTtlMs` — and an empty LIST stays a list with `ttlMs`.
- */
-async function readThroughLeased(
-  ctx: Ctx,
-  key: string,
-  def: AnyQueryDef,
-  read: () => Promise<readonly object[]>,
-  tags: readonly CacheTag[],
-): Promise<readonly object[]> {
-  const ttlMs = finiteOption(
-    'the read cache',
-    'ttlMs',
-    def.cache?.ttlMs ?? DEFAULT_READ_CACHE_TTL_MS,
-  );
-  const negativeTtlMs = def.cache?.negativeTtlMs;
-  if (def.single !== true || negativeTtlMs === undefined) {
-    return readThrough(ctx, key, ttlMs, read, tags);
-  }
-  const held = await readThrough(
-    ctx,
-    key,
-    ttlMs,
-    async (): Promise<readonly object[] | null> => {
-      const rows = await read();
-      return rows.length === 0 ? null : rows;
-    },
-    tags,
-    negativeTtlMs,
-  );
-  return held ?? [];
-}
-
+/** The source, and the admitted input: what a caller files rows under is what the policy decided about. */
 async function buildSource(
   target: AnyQuery,
   raw: unknown,
   ctx: Ctx,
   options: SourceOptions,
   trace: ReadTrace | null,
-): Promise<SqlSource<object>> {
-  return (await admitAndBuild(target, raw, ctx, options, trace)).source;
+): Promise<{ readonly source: SqlSource<object>; readonly input: unknown }> {
+  const input = await admitInput(target, raw, ctx, options, trace);
+  const canned = rowsOverrideOf(defOf(target));
+  const build = () => built(target, input, ctx, options, { canned });
+  return { source: settled(ctx, queryName(target), build), input };
 }
 
-/** `buildSource`, keeping the admitted input: the cache key is what the policy decided about. */
-async function admitAndBuild(
+/** What one build goes by: the canned rows there were then, and who hears that the rule is asked. */
+interface Build {
+  readonly canned: RowsOverride | undefined;
+  readonly asking?: (() => void) | undefined;
+}
+
+/** All after the parse, in one synchronous step: the rule, then the source under its scope. */
+const built = (
   target: AnyQuery,
-  raw: unknown,
+  input: unknown,
   ctx: Ctx,
   options: SourceOptions,
-  trace: ReadTrace | null,
-): Promise<{ readonly source: SqlSource<object>; readonly input: unknown }> {
-  const input = await admit(target, raw, ctx, options, trace);
-  return { source: sourceOver(target, input, ctx, options), input };
-}
+  how: Build,
+): SqlSource<object> =>
+  inside(ctx, () => {
+    decide(target, input, ctx, options);
+    return sourceOver(target, input, ctx, options, how);
+  });
 
 /** `sql()` — or the canned rows — over an input `admit` already let through. */
 function sourceOver(
@@ -381,24 +354,26 @@ function sourceOver(
   input: unknown,
   ctx: Ctx,
   options: SourceOptions,
+  { canned, asking }: Build,
 ): SqlSource<object> {
-  const canned = rowsOverrideOf(defOf(target));
   if (canned !== undefined) {
-    const rows = canned;
     return from(queryName(target), () =>
-      typeof rows === 'function' ? rows({ input, ctx }) : rows,
+      typeof canned === 'function' ? canned({ input, ctx }) : canned,
     );
   }
   // `sql` and the source's `execute` are where `errors:` judges a throw (`declared-errors.ts`).
   const built = judgedSql(target, queryName(target), () => defOf(target).sql(input, ctx));
   // A `live: true` read declares a limit, refused on every surface (`live-bounds.ts`).
   assertLiveBounded(queryName(target), target, built);
-  // A `scoped()` policy narrows the read before a page is cut (`scope-compose.ts`) — never on an
-  // unenforced build, which has no admitted subject to scope by.
+  // A `scoped()` policy narrows the read before a page is cut, and a live read's row rule is asked
+  // about every row on this surface as on the socket (`scope-compose.ts`) — never on an unenforced
+  // build, which has no admitted subject to decide about.
   const subject = { actor: actorOf(ctx), input, ctx, query: queryName(target) };
+  const surface = options.surface ?? 'server';
+  const rule = { live: target.isLive, asking };
   const source =
     options.unenforced === undefined
-      ? composeScope(built, defOf(target).policy, subject, options.surface ?? 'server')
+      ? composeScope(built, defOf(target).policy, subject, surface, rule)
       : built;
   // A live window is served in the order its patches are placed in. The matcher breaks a tie on
   // the declared keys with `id` (`totalOrder`) and so does the keyset re-read a reconnect resumes
@@ -422,15 +397,20 @@ export function admittedCall<T>(
 ): Promise<T> {
   return asActor(options, async (ctx) => {
     const audit = auditFor(target, ctx, options);
-    if (audit === null) return use(await admit(target, raw, ctx, options, null), ctx);
-    return audited(audit, async () =>
-      use(await admit(target, raw, ctx, options, audit.trace), ctx),
-    );
+    // A file is made or minted once, so nothing is asked again here: all of it runs in a child.
+    const call = async (trace: ReadTrace | null): Promise<T> => {
+      const input = await admitInput(target, raw, ctx, options, trace);
+      return insideChild(ctx, () => {
+        decide(target, input, ctx, options);
+        return use(input, ctx);
+      });
+    };
+    return audit === null ? call(null) : audited(audit, () => call(audit.trace));
   });
 }
 
-/** Everything before `sql()`: the actor half, the declared limit, the parse, the policy. */
-async function admit(
+/** All that waits before `sql()`: the actor half, the declared limit, the parse. The parsed input. */
+async function admitInput(
   target: AnyQuery,
   raw: unknown,
   ctx: Ctx,
@@ -475,13 +455,15 @@ async function admit(
   if (failureCaptureActive()) recordFailureInput(maskSensitive(def.input, input, REDACTED));
   // The audit record's copy, masked by THIS read's own schema — never a key table (`action`'s rule).
   if (trace !== null) trace.input = maskSensitive(def.input, input, REDACTED);
-  if (unenforced === undefined) {
-    guardQuery(
-      def.policy,
-      { actor: actorOf(ctx), input, ctx, query: name },
-      options.surface ?? 'server',
-    );
-  } else {
+  return input;
+}
+
+/** The policy over the parsed input, at once. A rule heard to read a row it is not given is said. */
+function decide(target: AnyQuery, input: unknown, ctx: Ctx, options: SourceOptions): void {
+  const { policy } = defOf(target);
+  const name = queryName(target);
+  const { unenforced } = options;
+  if (unenforced !== undefined) {
     // The reason IS the mechanism, exactly as it is for `crossTenant`: a blank one leaves the
     // escape with no argument, and the next reader cannot tell a considered skip from a forgotten
     // policy. Refused before the source is built, so nothing is read on a blank justification.
@@ -494,6 +476,11 @@ async function admit(
     // once-per-query-id window — never a per-request path — and core's logger costs one level
     // comparison when nothing is listening.
     logger.debug('query.policy.unenforced', { query: name, reason: unenforced });
+    return;
   }
-  return input;
+  const subject = { actor: actorOf(ctx), input, ctx, query: name };
+  const readsRow = guardQueryReadsRow(policy, subject, options.surface ?? 'server');
+  // A download has no rows: a scope on it is applied to nothing, whatever its rule reads.
+  const scopeless = target.download === true && policy.scope !== undefined;
+  if (readsRow || scopeless) warnRowRuleUnasked(target, policy);
 }

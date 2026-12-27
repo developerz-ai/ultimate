@@ -216,9 +216,9 @@ export function readDownloadFile(
 /**
  * Admit the caller exactly as a read would, then seal the decision. The URL carries the input as
  * it was HANDED in, and the token binds what the ROUTE will parse that URL back to — never the
- * admitted value itself: a search string is characters, so a value it cannot spell (a `null` INSIDE
- * a list arrives as the text `"null"`) comes back changed, and a token bound to the admitted value
- * refused every URL minted with one. So when the round trip CHANGES the input, the policy judges
+ * admitted value itself: a search string is characters, so a value may come back changed (a list of one,
+ * where the schema takes a text too, as that text), and a token bound to the admitted value refused
+ * every URL minted with one. So when the round trip CHANGES the input, the policy judges
  * the changed one too, as this caller: the serve never re-runs it, and a token may only grant an
  * input the policy admitted.
  */
