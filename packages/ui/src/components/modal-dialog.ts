@@ -27,6 +27,11 @@ export function modalDialog(input: ModalDialogInput): ModalDialogHandlers {
   const [closed, setClosed] = rt.createSignal(0);
   /** What had focus when the browser closed it: `showModal()` would start at the top again. */
   let held: Element | null = null;
+  /** Taken off the page. Its `close` may still be on the way, and `open` says what it said last. */
+  let gone = false;
+  rt.onCleanup(() => {
+    gone = true;
+  });
 
   rt.createEffect(open, (isOpen) => {
     if (!isOpen) return;
@@ -62,8 +67,8 @@ export function modalDialog(input: ModalDialogInput): ModalDialogHandlers {
     },
     onClose: (event) => {
       const dialog = input.element();
-      // Open again already, or closed because the owner said so: nothing was taken from anyone.
-      if (event.target !== dialog || dialog?.open === true || !rt.untrack(open)) return;
+      // Gone, open again already, or closed because the owner said so: nothing was taken from anyone.
+      if (gone || event.target !== dialog || dialog?.open === true || !rt.untrack(open)) return;
       input.close();
       setClosed((count) => count + 1);
     },
