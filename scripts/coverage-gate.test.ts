@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { COVERAGE_BAR } from '../packages/cli/src/coverage-floor';
 import { judge, noReport, suiteFailure, unitFailure } from './coverage-gate';
-import { COVERAGE_PINS, COVERAGE_TARGET, PIN_SLACK } from './lib/coverage-pins';
+import { COVERAGE_PINS, COVERAGE_TARGET, PIN_SLACK, TARGET_CLEARED } from './lib/coverage-pins';
 import {
   readingOf,
   scopeLcov,
@@ -169,6 +169,17 @@ describe('the ratchet', () => {
   test('drift under the slack is not reported — one uncovered line must not fail the build twice', () => {
     const pin = { lines: 80, funcs: 80, why: 'being written' };
     expect(judge(reading(80.5, 80.5), pin).findings).toEqual([]);
+  });
+
+  // The number of a cut unit moves with how its files are dealt. At the target itself it was red with
+  // the pin in one run and red without it in the next.
+  test('a pinned package at the target keeps its pin until it is clear of it', () => {
+    const pin = { lines: 95, funcs: 94.3, why: 'a lower bound' };
+    for (const funcs of [COVERAGE_TARGET - 0.1, COVERAGE_TARGET, COVERAGE_TARGET + 0.01])
+      expect(judge(reading(96.86, funcs), pin).findings, String(funcs)).toEqual([]);
+    expect(judge(reading(96.86, TARGET_CLEARED), pin).findings[0]?.code).toBe(
+      'X_COVERAGE_PIN_STALE',
+    );
   });
 
   test('a package over the target with no pin is silent', () => {
