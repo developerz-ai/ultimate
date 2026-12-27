@@ -118,6 +118,25 @@ describe.skipIf(NO_FLOCK)('x heavy run --short', () => {
     });
   }, 60_000);
 
+  test('a credential the command is given as an argument is cut from the label too', async () => {
+    const env = ledgerEnv();
+    const all = 'find "$ULTIMATE_HEAVY_DIR" -type f -exec cat {} +';
+    const words = ['--', 'sh', '-c', all, 'sh', '--token', 'tok-from-argv'];
+    const run = await finished(x(['heavy', 'run', '--label', 'as tok-from-argv', ...words], env));
+    expect(run.out).toContain('"label":"as [redacted]"');
+    expect(run.out + run.err).not.toContain('tok-from-argv');
+    // Named without a label by its first words, one of which has the value before the flag does.
+    const slow = ['--', 'sh', '-c', 'sleep 60 # tok-from-argv', 'sh', '--token=tok-from-argv'];
+    for (const label of [['--label', 'as tok-from-argv'], []]) {
+      const argv = ['heavy', 'run', '--short', ...label, ...slow];
+      const { findings } = await runHeavy(contextOf(argv, env), 300);
+      expect(findings?.[0]?.fix).toContain(
+        "-- sh -c 'sleep 60 # [redacted]' sh '--token=[redacted]'",
+      );
+      expect(JSON.stringify(findings)).not.toContain('tok-from-argv');
+    }
+  }, 60_000);
+
   test('a word that is no program is named without its credential', async () => {
     const argv = ['heavy', 'run', '--', 'API_KEY=sk-live-1', 'bun', 'test'];
     const { findings } = await runHeavy(contextOf(argv, ledgerEnv()));

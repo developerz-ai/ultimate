@@ -25,11 +25,12 @@ interface Said {
 
 /**
  * A step with one run in flight that has said `before`, says `after` once the stop has begun, and then
- * ends, or `never` does. The runs in `settled` had ended before it.
+ * ends, or `never` does. The runs in `settled` had ended before it; one that streamed `rejected` had
+ * no result.
  */
 const stopped = (
   before: readonly Said[],
-  { after = '', never = false, settled = [] as readonly Partial<ExecResult>[] } = {},
+  { after = '', never = false, rejected = '', settled = [] as readonly Partial<ExecResult>[] } = {},
 ) =>
   inOneRun(async () => {
     const root = trees.make('x-last-');
@@ -41,6 +42,10 @@ const stopped = (
       const result = { command, code: 1, ok: false, stdout: '', stderr: '', durationMs: 1 };
       const first = early.shift();
       if (first !== undefined) return { ...result, ...first };
+      if (rejected !== '' && command.includes('./a.test.ts')) {
+        onOutput?.('stderr', rejected);
+        return Promise.reject(new RangeError('the pipe broke'));
+      }
       const say = ({ stream = 'stderr', text }: Said): void => {
         said[stream] += text;
         onOutput?.(stream, text);
@@ -55,6 +60,10 @@ const stopped = (
     const options = { cwd: root, env: { API_TOKEN: TOKEN } };
     for (const [at] of settled.entries()) {
       await record.runner(['bun', 'test', `./${FILES[at] ?? ''}`], options);
+    }
+    if (rejected !== '') {
+      const lost = record.runner(['bun', 'test', './a.test.ts'], options);
+      expect(await lost.catch((error: unknown) => error)).toBeInstanceOf(RangeError);
     }
     void record.runner(['bun', 'test', './b.test.ts'], options);
     const step = await stopStep({
@@ -131,9 +140,9 @@ describe('a run that never ended', () => {
       expect(text).toContain('said [redacted]\n');
       expect(text).toContain('(fail) adds [1ms]\n  expected 2, received 3\nusing [redacted]');
     }
-    expect(kept).toContain(', and never ended: what could be read of it\n');
+    expect(kept).toContain(', and gave no result: what could be read of it\n');
     expect(cause).toContain(
-      '; what could be read of what it printed, for one run never ended: .x/',
+      '; what could be read of what it printed, for one run gave no result: .x/',
     );
     expect(failedBeforeDeadline('unit', expiry, 'x verify')).toMatchObject({
       at: 'b.test.ts',
@@ -145,6 +154,62 @@ describe('a run that never ended', () => {
       { path: 'b.test.ts', status: 'unknown' },
     ]);
   });
+});
+
+describe('a run whose runner rejected before the stop', () => {
+  test('keeps what it had streamed, cut as a part, and its files have no verdict', async () => {
+    const { cause, expiry, fix, kept, report } = await stopped([{ text: '\nb.test.ts:\n' }], {
+      rejected: `\na.test.ts:\n(fail) adds [1ms]\nusing tok-`,
+    });
+    expect(kept).toContain(
+      '$ bun test ./a.test.ts   # gave no result: what could be read of it\n\na.test.ts:\n(fail) adds [1ms]\nusing [redacted]\n',
+    );
+    expect(cause).toContain(
+      '; what could be read of what it printed, for one run gave no result: ',
+    );
+    expect(expiry.inFlight).toHaveLength(1);
+    expect(report.files).toEqual([
+      { path: 'a.test.ts', status: 'unknown' },
+      { path: 'b.test.ts', status: 'interrupted' },
+    ]);
+    expect(failedBeforeDeadline('unit', expiry, 'x verify')).toMatchObject({
+      at: 'a.test.ts',
+      meta: { count: 1 },
+    });
+    expect(fix).toStartWith('x verify --only unit --json   # 2 of 2 file(s) have no verdict, ');
+  });
+});
+
+test('a run started in a folder of the step is told by the names its files have from the root', async () => {
+  const root = trees.make('x-last-');
+  for (const file of ['a.test.ts', 'sub/a.test.ts']) await Bun.write(join(root, file), '');
+  const command = ['bun', 'test', './a.test.ts'];
+  const stderr = '\na.test.ts:\n';
+  const { promise, resolve } = Promise.withResolvers<ExecResult>();
+  const guard = guardStep(() => promise, `unit@${crypto.randomUUID()}`, {});
+  const record = recordRuns(guard.runner);
+  void record.runner(command, { cwd: join(root, 'sub') });
+  const stopping = stopStep({
+    selecting: { root },
+    step: 'unit',
+    runId: '0a1b2c3d',
+    guard,
+    record,
+  });
+  resolve({ command, code: 1, ok: false, stdout: '', stderr, durationMs: 1 });
+  const { expiry, report } = await stopping;
+  expect(report.files).toEqual([
+    { path: 'a.test.ts', status: 'never_started' },
+    { path: 'sub/a.test.ts', status: 'interrupted' },
+  ]);
+  const { cause } = stepStalledFinding(
+    'unit',
+    { idleMs: 50, quietMs: 60 },
+    expiry,
+    'x verify',
+    report,
+  );
+  expect(cause).toContain('sub/a.test.ts');
 });
 
 describe('a run that had failed before the stop', () => {

@@ -124,6 +124,27 @@ describe.skipIf(NO_FLOCK)('a short run', () => {
   );
 
   test.each(WHERE)(
+    'whoever is stopped is asked to first $where, once, in a session of its own too, and gets its time',
+    async (at) => {
+      const { env } = ledger();
+      // What it says once it was asked, a moment later than the others are gone, is written all the same.
+      const asks = (name: string, stays: string) =>
+        `trap "echo ${name}" TERM; echo $$; sleep 60 & wait; sleep ${stays}`;
+      const away = `Bun.spawn(['sh','-c','${asks('away', '0.5')}; echo ended'],{detached:true,stdio:['ignore','inherit','ignore']}).unref()`;
+      const script = `bun -e '${away.replaceAll("'", "'\\''")}'; sh -c '${asks('beside', '0.1')}' & exit 3`;
+      // The command ends when both are there: no limit to be reached before `bun` is.
+      const run = await shell(env, script, 60_000, at.terminal);
+      expect(run).toMatchObject({ code: 3, stopped: false });
+      const pids = run.printed.filter((word) => /^\d+$/.test(word)).map(Number);
+      expect(pids).toHaveLength(2);
+      expect(pids.filter(isProcessRunning)).toEqual([]);
+      const said = run.printed.filter((word) => !/^\d+$/.test(word));
+      expect(said.sort()).toEqual(['away', 'beside', 'ended']);
+    },
+    30_000,
+  );
+
+  test.each(WHERE)(
     'one that ignores the stop is ended $where, wherever it moved',
     async (at) => {
       const { env } = ledger();

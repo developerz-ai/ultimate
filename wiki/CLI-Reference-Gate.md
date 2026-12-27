@@ -282,10 +282,10 @@ from it, and the line counts `known file(s)`.
 
 | `status` | The file |
 |---|---|
-| `finished` | ran to its end, with its `verdict`: `passed`, `failed`, `skipped` (it ran none of its tests) or `none` (it printed no test) |
+| `finished` | ran to its end, by what `bun` printed of it itself, with its `verdict`: `passed`, `failed`, `skipped` (it ran none of its tests) or `none` (it has no test; said of a serial run only). The count in a summary proves nothing |
 | `interrupted` | was running. `verdict: "failed"` when a test in it had failed by then |
-| `never_started` | had printed nothing. Under `--parallel` a file with no test in it prints nothing either, and reads as this unless the rest of the run had finished |
-| `unknown` | its run did not say. Any run: it prints failures alone (`onlyFailures`), or it never ended. Serial: the file's name was printed out of turn, or right under a line of the file before it, and then both are. Under `--parallel`: on Windows; `bun` was killed before it named what each worker held; it named more files than it had workers, and this one may have been a replacement's; or `--parallel` states no width |
+| `never_started` | had not been handed to any run, or its serial run had printed the name of each file up to one before it, in the order they were handed in. Never said of a file in a `--parallel` run |
+| `unknown` | its run did not say: everything that is none of the above. Any run: it gave no result, or it prints failures alone (`onlyFailures`). Serial: from a file's name out of turn on (a shuffled run, or a test's own text), and the last file of all when a summary stands behind it. Under `--parallel`: a file with no result, for `bun` prints nothing of one with no test and of one it had not begun; and any file where `bun` was killed before it named what each worker held, as on Windows, or named more files than it had workers |
 
 The `fix:` runs the interrupted file alone when every other file had finished without a failure. If not,
 it names each file without a verdict, or the whole step when they are more than ten or no file had
@@ -299,8 +299,8 @@ as `[redacted]`, and a cut name runs nothing.
 
 What the step printed is in the file the cause ends on, `meta.outputFile`:
 `.x/verify-stopped/<step>-<run>.log`. It is everything where the cause says `everything it printed`. A
-run that never ends after the kill is there as far as it could be read, and the cause then says `what
-could be read of what it printed`. It holds 4,000,000 characters of it, the first and the last of a
+run that never ends after the kill, or whose runner failed before it, is there as far as it could be
+read, and the cause then says `what could be read of what it printed`. It holds 4,000,000 characters of it, the first and the last of a
 longer output with a line between them that says how much is left out, and the newest ten such files
 stay. A CI job that wants it uploads that directory.
 
@@ -310,12 +310,15 @@ Credentials are hidden in the file and in the output shown below the finding (`A
 |---|---|
 | behind a credential's name or flag: `API_KEY=`, `"password":`, `--token` | the rest of the line. Where it leaves a quote or a bracket open, has a quote in it that is not plain, or stands behind a `:` with a line deeper in or a list below it, the value may go on: nothing more of that output is shown, nor what the command printed on its other stream, and one line says so and why |
 | `Bearer`, `Basic`, in any case | the word behind it |
-| a private key, the password in a URL | all of it |
-| the value of a credential variable, or of a credential argument a child of the run was started with | wherever it stands |
+| a private key, the password in a URL | all of it. A key with no end is open, as a quote is: nothing more is shown, on either stream |
+| the value of a credential variable, or of a credential argument a child of the run was started with | wherever it stands, in what an earlier child printed too |
 | a command with a credential inside of a text, as in `sh -c 'tool --token …'`, or with a password in a URL | all it printed; one line says so and why |
 
 A value shorter than six characters is not looked for apart from its name, since it would be found
 everywhere: hand a credential over in the environment or a file, not as an argument, and make it longer.
+
+Masking is a net, not a promise: a credential belongs in the environment, and the log stays on the
+machine unless a workflow uploads it.
 
 Errors: `X_VERIFY_FAILED` (with the failing step names), plus each step's own code.
 

@@ -16,18 +16,18 @@ import {
 } from 'node:fs';
 // why: Bun ships no path-join primitive.
 import { dirname, join } from 'node:path';
+import type { MadeAt } from './heavy-age';
 import type { TryLock } from './heavy-flock';
 
 export const LEDGER_POLL_MS = 100;
 /** A temp file this old lost its creator: creating one takes microseconds. */
 const STALE_TEMP_MS = 60_000;
 
-export interface LedgerEntry {
+export interface LedgerEntry extends MadeAt {
   readonly pid: number;
   readonly mb: number;
   readonly label: string;
   readonly cwd: string;
-  readonly at: number;
   /**
    * On a short run's alone, and what marks it as one: the command line that runs it in the main line
    * (`heavy-short.ts`). A version without a short line drops the field and counts the run as its own.
@@ -88,13 +88,14 @@ const parseEntry = (text: string): LedgerEntry | undefined => {
     if (typeof pid !== 'number' || typeof mb !== 'number' || typeof at !== 'number') {
       return undefined;
     }
-    const again = field('again');
+    const [again, up] = [field('again'), field('up')];
     return {
       pid,
       mb,
       at,
       label: String(field('label')),
       cwd: String(field('cwd')),
+      ...(typeof up === 'number' ? { up } : {}),
       ...(typeof again === 'string' ? { again } : {}),
     };
   } catch {
@@ -133,6 +134,9 @@ export interface Live {
  * The entries whose owner still holds their lock, in name order. A dead one is dropped. A live one
  * that does not parse is dropped too, unless `unreadableMb` is given: admission passes the whole
  * capacity, so a hold it cannot read is never one it admits past.
+ *
+ * Asked with a SHARED lock: an owner's is exclusive, and two that ask, or clear a dead one away, do not
+ * see each other as its owner. No entry is ever locked again once it is here.
  */
 export function liveEntries(
   dir: string,
@@ -158,7 +162,7 @@ export function liveEntries(
       throw error;
     }
     try {
-      if (tryLock(fd)) {
+      if (tryLock(fd, true)) {
         if (sweep) {
           // The revision first: a reader between the two still finds the larger original.
           unlinkQuiet(revisedPath(dir, name));
@@ -185,7 +189,7 @@ export function isHeld(path: string, tryLock: TryLock): boolean {
     return false;
   }
   try {
-    return !tryLock(fd);
+    return !tryLock(fd, true);
   } finally {
     closeSync(fd);
   }
@@ -419,17 +423,19 @@ const JOIN_LIMIT_MS = 1_000;
 /**
  * Stand in `line`. The lock lets one join at a time, so that nobody has its file taken but for a
  * reason. It guards neither memory nor the order (`takePlace` keeps that), so past the limit the place
- * is taken without it: nobody waits for a stopped process.
+ * is taken without it: nobody waits for a stopped process. Of what a run may wait in all, half goes to
+ * that at most, so that it still gets a place which is free.
  */
 export async function joinQueue(
   root: string,
   line: LedgerLine,
   entry: LedgerEntry,
   tryLock: TryLock,
+  maxWaitMs: number = Number.POSITIVE_INFINITY,
   random: () => number = Math.random,
 ): Promise<(Held & { readonly name: string }) | undefined> {
   const path = join(root, 'joining');
-  const until = performance.now() + JOIN_LIMIT_MS;
+  const until = performance.now() + Math.min(JOIN_LIMIT_MS, maxWaitMs / 2);
   let joining = tryLockPath(path, entry.label, tryLock);
   while (joining === undefined && performance.now() < until) {
     await Bun.sleep(JOIN_POLL_MS);

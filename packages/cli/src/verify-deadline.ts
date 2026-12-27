@@ -8,14 +8,7 @@ import { execOutput } from './exec';
 import { heavyWaitClock } from './heavy';
 import type { ProcessEnviron } from './process-listing';
 import { PS_TIMEOUT_MS, procfsProcesses, psProcesses } from './process-listing';
-import type { FailedRuns } from './verify-failed-runs';
-import { failedRunsTally } from './verify-failed-runs';
-import {
-  knowSecretsOf,
-  redactedArgv,
-  redactedRun,
-  shownCommandLine,
-} from './verify-stalled-redact';
+import { knowSecretsOf, redactedArgv, shownCommandLine } from './verify-stalled-redact';
 import { STEP_TAG_ENV, taggedPids } from './verify-tagged';
 import { gateStops, unnamedStops } from './verify-worker-stops';
 
@@ -69,11 +62,6 @@ export interface StepExpiry {
   readonly inFlight: readonly InFlightRun[];
   /** Absent is none: a step that never started a child, or a fixture that does not say. */
   readonly finished?: StepProgress;
-  /**
-   * The runs that settled red BEFORE the deadline: their own failures, which the step's verdict
-   * replaced by the timeout would otherwise drop — bounded, however many there were. Absent is none.
-   */
-  readonly failed?: FailedRuns;
 }
 
 /** A killed child's pipes close with it; this is only the bound on a runner that is not `exec`. */
@@ -135,7 +123,6 @@ export function guardStep(
   // Settled runs, counted only before the deadline: a kill settles the rest, and those are not
   // progress.
   let finished = { runs: 0, slowestMs: 0 };
-  const failed = failedRunsTally();
   // real-clock: the idle limit judges a child's silence on the clock a test cannot pin.
   let lastAt = realPerformanceNow();
   // Every child's pid, recorded the moment it exists and dropped when its run settles (a settled
@@ -190,7 +177,6 @@ export function guardStep(
             runs: finished.runs + 1,
             slowestMs: Math.max(finished.slowestMs, result.durationMs),
           };
-          if (!result.ok) failed.add(command, execOutput(result), execOutput(redactedRun(result)));
         }
         return result;
       } finally {
@@ -206,11 +192,7 @@ export function guardStep(
     }),
     async expire(): Promise<StepExpiry> {
       expired = true;
-      const red = failed.read();
-      const progress = {
-        ...(finished.runs === 0 ? {} : { finished }),
-        ...(red === undefined ? {} : { failed: red }),
-      };
+      const progress = finished.runs === 0 ? {} : { finished };
       // Before the kill: a killed child settles its runner call, which takes it off the map.
       const at = performance.now();
       const waiting = [...inFlight].map(

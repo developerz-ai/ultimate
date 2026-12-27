@@ -29,7 +29,9 @@ interface ScriptRead extends CommandsRead {
 const NOTHING: Ran = { git: false, fetches: false, moves: false };
 const seen = (commands: string): Ran => ({
   git: /\bgit\b/.test(commands),
-  fetches: /(?:^|\s)(?:fetch|pull)(?=\s|$)|\bupdate-ref\s/.test(commands),
+  fetches:
+    /(?:^|\s)(?:fetch|pull)(?=\s|$)|\bupdate-ref\s/.test(commands) &&
+    !/\s--dry-run\b/.test(commands),
   moves: /(?:^|[\s;&|(])cd\s|\s-C\s|--git-dir\b|\bGIT_DIR=/.test(commands),
 });
 const both = (one: Ran, other: Ran): Ran => ({

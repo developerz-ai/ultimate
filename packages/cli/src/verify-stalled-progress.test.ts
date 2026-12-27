@@ -200,11 +200,11 @@ test('a file that holds the start and the end is not said to hold everything', (
   expect(meta?.['outputFile']).toBe(path);
 });
 
-test('a file with a run in it that never ended is not said to hold everything', () => {
+test('a file with a run in it that gave no result is not said to hold everything', () => {
   const path = '.x/verify-stopped/e.log';
   for (const clipped of [{}, { clipped: true } as const])
     expect(finding({ output: { path, ...clipped }, unended: true }).cause).toEndWith(
-      `; what could be read of what it printed, for one run never ended: ${path}`,
+      `; what could be read of what it printed, for one run gave no result: ${path}`,
     );
 });
 

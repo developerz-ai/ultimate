@@ -6,7 +6,7 @@
 // In doubt it is cut, and no value is parsed: where one ends only a shell or a printer knows. What is
 // hidden too much costs its reader the rest of a line, what is shown too much costs a credential.
 
-import { asyncContext, isRedactedKey, REDACTED, redactUrlPassword } from '@ultimat3/core';
+import { asyncContext, isRedactedKey, REDACTED, replaceUrlUserinfo } from '@ultimat3/core';
 import { plainBunOutput, testFileHeader } from './bun-output';
 import type { ExecResult } from './exec';
 
@@ -17,8 +17,33 @@ const MIN_KNOWN = 6;
 /** One line of a credential of several is one too, once it is too long to be a word of prose. */
 const MIN_KNOWN_LINE = 16;
 
-/** Line for line, so that line 40 of the raw text is still line 40 of what is shown. */
-const hidden = (value: string): string => value.replace(/[^\n]+/g, REDACTED);
+/** From one character of a text to before another: what a rule hides of it. */
+interface Span {
+  readonly from: number;
+  readonly to: number;
+}
+
+/**
+ * `text` without its `spans`, however they lie over each other. Line for line, so that line 40 of the
+ * raw text is still line 40 of what is shown.
+ */
+function without(text: string, spans: readonly Span[]): string {
+  const apart: { from: number; to: number }[] = [];
+  for (const { from, to } of spans
+    .filter((span) => span.to > span.from)
+    .sort((a, b) => a.from - b.from)) {
+    const last = apart.at(-1);
+    if (last !== undefined && from <= last.to) last.to = Math.max(last.to, to);
+    else apart.push({ from, to });
+  }
+  let out = '';
+  let at = 0;
+  for (const { from, to } of apart) {
+    out += text.slice(at, from) + text.slice(from, to).replace(/[^\n]+/g, REDACTED);
+    at = to;
+  }
+  return out + text.slice(at);
+}
 
 /**
  * A name and what stands between it and its value: `NAME=`, `name: `, `"name": `, `\"name\":`,
@@ -73,40 +98,82 @@ const withheld = (text: string): string =>
 export const withoutGap = (text: string): string =>
   text.replace(/(\[the rest is not shown: [^\n]*\n)\n+/g, '$1');
 
-/** A text as it may be shown. `open`: a value in it had not ended where the text does. */
-interface Cut {
-  readonly shown: string;
-  readonly open: boolean;
+/** What rules found in a text. `open`: the end of the line from which on nobody knows whose it is. */
+interface Found {
+  readonly spans: readonly Span[];
+  readonly open?: number;
 }
+
+const lineEnd = (text: string, from: number): number => {
+  const end = text.indexOf('\n', from);
+  return end < 0 ? text.length : end;
+};
 
 /**
- * Whatever stands behind a secret name, hidden to the end of the line; where it may go on below that,
- * nothing more is shown. A name that is NOT secret is stepped past alone: in `log: API_KEY=sk-…` the
- * value of `log` holds the assignment to find.
+ * Whatever stands behind a secret name, to the end of the line; where it may go on below that, all the
+ * rest. A name that is NOT secret is stepped past alone: in `log: API_KEY=sk-…` the value of `log`
+ * holds the assignment to find.
  */
-function cutNamed(text: string): Cut {
-  let out = '';
-  let from = 0;
+function namedIn(text: string): Found {
+  const spans: Span[] = [];
+  let to = 0;
   for (const match of text.matchAll(HEAD)) {
-    const at = match.index + match[0].length;
-    if (at < from || !named(match[1] ?? match[2] ?? match[3] ?? '')) continue;
-    const end = text.indexOf('\n', at);
-    const value = text.slice(at, end < 0 ? text.length : end);
-    out += text.slice(from, at) + hidden(value);
-    from = at + value.length;
-    const below = text.slice(from + 1);
+    const from = match.index + match[0].length;
+    if (from < to || !named(match[1] ?? match[2] ?? match[3] ?? '')) continue;
+    to = lineEnd(text, from);
+    spans.push({ from, to });
+    const value = text.slice(from, to);
     const separator = match[1] === undefined ? '' : match[0].slice(match[1].length);
-    if (staysOpen(value) || goesOn(separator, value, below))
-      return { shown: out + text.slice(from, from + 1) + withheld(below), open: true };
+    if (staysOpen(value) || goesOn(separator, value, text.slice(to + 1)))
+      return { spans, open: to };
   }
-  return { shown: out + text.slice(from), open: false };
+  return { spans };
 }
 
-/** A private key as it is printed bare, or as JSON writes it; one cut short takes all there is. */
+/** A private key as it is printed bare, or as JSON writes it. */
 const PRIVATE_KEY =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|$)/g;
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY[\s\S]*?(?:(-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)|$)/g;
+
+/** One with no end is open, as any other value that does not end on its line. */
+function keysIn(text: string): Found {
+  const spans: Span[] = [];
+  for (const { 0: key, 1: end, index: from } of text.matchAll(PRIVATE_KEY)) {
+    if (end === undefined) {
+      const open = lineEnd(text, from);
+      return { spans: [...spans, { from, to: open }], open };
+    }
+    spans.push({ from, to: from + key.length });
+  }
+  return { spans };
+}
+
+/** A private-use character, in place of each one of a password: a text that has it itself loses it. */
+const GONE = '\uE000';
+/** The password in each URL, by core's one rule for where it stands. */
+const urlsIn = (text: string): readonly Span[] =>
+  [
+    ...replaceUrlUserinfo(text, (userinfo) => {
+      const from = userinfo.indexOf(':') + 1;
+      return from === 0 ? userinfo : userinfo.slice(0, from).padEnd(userinfo.length, GONE);
+    }).matchAll(/\uE000+/g),
+  ].map(({ 0: gone, index: from }) => ({ from, to: from + gone.length }));
+
 /** A scheme has no case. In `basic auth works` it costs the reader a word. */
-const BEARER = /\b(bearer|basic)([ \t]+)\S+/gi;
+const BEARER = /\b(?:bearer|basic)[ \t]+(\S+)/gi;
+const schemesIn = (text: string): readonly Span[] =>
+  [...text.matchAll(BEARER)].map(({ 0: all, 1: word = '', index }) => ({
+    from: index + all.length - word.length,
+    to: index + all.length,
+  }));
+
+/** Each of the values in `known`, wherever it stands. */
+const knownIn = (text: string, known: readonly string[]): readonly Span[] =>
+  known.flatMap((value) => {
+    const spans: Span[] = [];
+    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + value.length))
+      spans.push({ from: at, to: at + value.length });
+    return spans;
+  });
 
 /** A secret as a child may print it: whole, as JSON writes it, or one of its lines. */
 function spellings(secret: string): readonly string[] {
@@ -157,13 +224,12 @@ const argvSecrets = (argv: readonly string[]): readonly string[] =>
 export const credentialInText = (argv: readonly string[]): boolean =>
   argv.some((arg, at) => {
     // Before the exact ones: a URL is known as a whole, and its password alone is not.
-    const cut = redactUrlPassword(arg);
-    if (cut !== arg) return true;
+    if (urlsIn(arg).length > 0) return true;
     const from = hiddenFrom(arg, argv[at - 1]);
     if (from !== undefined && (from === 0 || !MAY_BE_LINE.test(arg))) return false;
     // A test file may have such a name, and that is all of it.
     if (!/\s/.test(arg) && testFileHeader(`${arg}:`) !== undefined) return false;
-    return cutNamed(arg).shown !== arg;
+    return namedIn(arg).spans.some(({ from: start, to }) => to > start);
   });
 
 /** All that is shown of what such a command printed. */
@@ -188,15 +254,73 @@ export function knowSecretsOf(env: Env | undefined, argv: readonly string[] = []
   for (const secret of [...envSecrets(env ?? {}), ...argvSecrets(argv)]) handed().add(secret);
 }
 
-/** Every value to cut, the longest first. An env that is named stands for itself alone. */
-const knownSecrets = (env?: Env): readonly string[] =>
-  [
-    ...new Set(env === undefined ? [...envSecrets(process.env), ...handed()] : envSecrets(env)),
-  ].sort((a, b) => b.length - a.length);
+/** Every value to cut, as of now. An env that is named stands for itself alone. */
+const knownSecrets = (env?: Env): readonly string[] => [
+  ...new Set(env === undefined ? [...envSecrets(process.env), ...handed()] : envSecrets(env)),
+];
 
 /** Whether a value this process knows as a secret is in `text`, whatever stands around it. */
 export const holdsKnownSecret = (text: string): boolean =>
   knownSecrets().some((value) => text.includes(value));
+
+/** A text as it may be shown. `open`: a value in it had not ended where the text does. */
+interface Cut {
+  readonly shown: string;
+  readonly open: boolean;
+}
+
+/**
+ * Each rule reads the text as it was printed, so what one of them hides takes neither a name nor a
+ * half of a value away from another. In a `part`, one that ends where it was cut off, the word it ends
+ * in goes too, and what a known value may have begun with there: no rule can tell what that was to be.
+ */
+function cutText(text: string, known: readonly string[], part = false): Cut {
+  const printed = plainBunOutput(text);
+  const keys = keysIn(printed);
+  // As a printer lays one out, a key has brackets, quotes and names on none of its lines.
+  const beside = keys.spans.length === 0 ? printed : blanked(printed, keys.spans);
+  const names = namedIn(beside);
+  const open = Math.min(
+    keys.open ?? Number.POSITIVE_INFINITY,
+    names.open ?? Number.POSITIVE_INFINITY,
+  );
+  const spans = [
+    ...keys.spans,
+    ...names.spans,
+    ...urlsIn(printed),
+    ...schemesIn(printed),
+    ...knownIn(printed, known),
+    ...(part ? [endOf(printed, known)] : []),
+  ];
+  if (open === Number.POSITIVE_INFINITY) return { shown: without(printed, spans), open: false };
+  const told = spans
+    .filter(({ from }) => from < open)
+    .map(({ from, to }) => ({ from, to: Math.min(to, open) }));
+  const shown = without(printed.slice(0, open), told);
+  return {
+    shown: shown + printed.slice(open, open + 1) + withheld(printed.slice(open + 1)),
+    open: true,
+  };
+}
+
+/** `text`, as long as it is, with blanks for `spans`: apart from each other, and in their order. */
+function blanked(text: string, spans: readonly Span[]): string {
+  let out = '';
+  for (const { from, to } of spans)
+    out += text.slice(out.length, from) + text.slice(from, to).replace(/[^\n]/g, ' ');
+  return out + text.slice(out.length);
+}
+
+function endOf(out: string, known: readonly string[]): Span {
+  let from = out.length;
+  while (from > 0 && !/\s/.test(out[from - 1] ?? '')) from -= 1;
+  for (const secret of known) {
+    let size = Math.min(secret.length - 1, out.length);
+    while (size > out.length - from && !out.endsWith(secret.slice(0, size))) size -= 1;
+    from = Math.min(from, out.length - size);
+  }
+  return { from, to: out.length };
+}
 
 /**
  * `text` with every credential cut: the secret-named env values of this process and of the children
@@ -209,34 +333,9 @@ export const holdsKnownSecret = (text: string): boolean =>
 export const redactedText = (text: string, env?: Env): string =>
   cutText(text, knownSecrets(env)).shown;
 
-/**
- * `redactedText` of output that ends where it was cut off, not where it was over: the word it ends in,
- * and what a known value may have begun with there, are part of something no rule can tell.
- */
-export const redactedPart = (text: string, env?: Env): string => cutPart(text, env).shown;
-
-function cutPart(text: string, env?: Env): Cut {
-  const known = knownSecrets(env);
-  const { shown } = cutText(text, known, (out) => {
-    let from = out.length;
-    while (from > 0 && !/\s/.test(out[from - 1] ?? '')) from -= 1;
-    for (const secret of known) {
-      let size = Math.min(secret.length - 1, out.length);
-      while (size > out.length - from && !out.endsWith(secret.slice(0, size))) size -= 1;
-      from = Math.min(from, out.length - size);
-    }
-    return out.slice(0, from) + hidden(out.slice(from));
-  });
-  // Asked of the text as it is: the word that is cut may be the one that opens the value.
-  return { shown, open: cutText(text, known).open };
-}
-
-function cutText(text: string, known: readonly string[], end = (out: string): string => out): Cut {
-  let out = plainBunOutput(text);
-  for (const secret of known) out = out.replaceAll(secret, hidden);
-  const { shown, open } = cutNamed(redactUrlPassword(end(out).replace(PRIVATE_KEY, hidden)));
-  return { shown: shown.replace(BEARER, `$1$2${REDACTED}`), open };
-}
+/** `redactedText` of output that ends where it was cut off, not where it was over. */
+export const redactedPart = (text: string, env?: Env): string =>
+  cutText(text, knownSecrets(env), true).shown;
 
 /** What may be shown of a text that `command` printed. */
 export const redactedOutput = (command: readonly string[], text: string): string =>
@@ -259,28 +358,23 @@ export function lineAsShown(raw: string, shown: string): (line: string) => strin
   return (line) => changed.get(line.trimEnd()) ?? line.trimEnd();
 }
 
-const cuts = new WeakMap<ExecResult, ExecResult>();
-
 /**
  * `result` with both its streams cut, each whole, or as a `part` of what it was to be. Two pipes keep no
  * order between them: what one leaves open may go on in the other, and then nothing of that is shown.
- * Once per result, however many ask.
+ * Asked for when it is shown and kept nowhere: a child started since then may have been given a value
+ * that is in it.
  */
 export function redactedRun(result: ExecResult, part = false): ExecResult {
-  const known = cuts.get(result);
-  if (known !== undefined) return known;
   const { command, stdout, stderr } = result;
-  const cut = (text: string): Cut => (part ? cutPart(text) : cutText(text, knownSecrets()));
-  const [out, err] = [cut(stdout), cut(stderr)];
-  const shown = credentialInText(command)
-    ? { ...result, stdout: '', stderr: `${stdout}${stderr}`.trim() === '' ? '' : NOT_SHOWN }
-    : {
-        ...result,
-        stdout: err.open ? withheld(stdout) : out.shown,
-        stderr: out.open ? withheld(stderr) : err.shown,
-      };
-  cuts.set(result, shown);
-  return shown;
+  if (credentialInText(command))
+    return { ...result, stdout: '', stderr: `${stdout}${stderr}`.trim() === '' ? '' : NOT_SHOWN };
+  const known = knownSecrets();
+  const [out, err] = [cutText(stdout, known, part), cutText(stderr, known, part)];
+  return {
+    ...result,
+    stdout: err.open ? withheld(stdout) : out.shown,
+    stderr: out.open ? withheld(stderr) : err.shown,
+  };
 }
 
 /** A flag with no `=`, whose value is therefore the next argument. */

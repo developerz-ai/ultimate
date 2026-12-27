@@ -109,6 +109,11 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
       ['- run: bun run ci'],
       { ci: 'bun run verify; git fetch origin main' },
     ],
+    [
+      'a fetch that only says what it would do',
+      ['- run: git fetch --dry-run origin main', GATE],
+      {},
+    ],
     ['a fetch step switched off', ['- { if: false, run: git fetch origin main }', GATE], {}],
     [
       'a fetch step switched off by an expression',
@@ -228,16 +233,30 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
     expect(await folder(`${starts('./app')}${inside}`)).toBeUndefined();
   });
 
-  test('two commits serve a push and not a pull request, which has no base branch by name', async () => {
-    const steps = [
+  test('two commits serve a push of one, and no pull request, which has no base branch by name', async () => {
+    const deep = (depth: number) => [
       '- uses: actions/checkout@v5',
-      '  with: { fetch-depth: 2 }',
+      `  with: { fetch-depth: ${String(depth)} }`,
       '- run: bun run verify',
     ];
-    expect(await asked(workflow(steps, '[push]'))).toEqual([]);
-    const [warning] = await asked(workflow(steps, '[push, pull_request]'));
-    expect(warning?.cause).toContain('2 commits');
-    expect(await asked(workflow(steps, '\n  pull_request:\n    branches: [main]'))).toHaveLength(1);
+    const [warning] = await asked(workflow(deep(2), '[push, pull_request]'));
+    expect(warning?.cause).toContain('2 commits and not the base branch');
+    expect(await asked(workflow(deep(2), '\n  pull_request:\n    branches: [main]'))).toHaveLength(
+      1,
+    );
+    // A push of several is compared by its last commit alone.
+    const push = await asked(workflow(deep(2), '[push]'));
+    expect(push[0]?.cause).toBe(
+      'not judged as a whole: job gate of .github/workflows/ci.yml checks out 2 commits, so contract-diff compares the last commit alone of a push of 2 or more, and a break in an earlier one is green',
+    );
+    const after = pasted(workflow(deep(2), '[push]'), stepOf(push), '- run: bun run verify');
+    expect(await asked(after)).toEqual([]);
+    // As far as the pasted line reaches, or for builds of one commit each: nothing to add.
+    expect(await asked(workflow(deep(100), '[push]'))).toEqual([]);
+    for (const on of ['[workflow_dispatch]', '\n  push:\n    tags: ["v*"]']) {
+      expect(await asked(workflow(deep(2), on))).toEqual([]);
+    }
+    expect(await asked(workflow(deep(2), '\n  push:\n    branches: [main]'))).toHaveLength(1);
   });
 
   test('an app in a folder of the repository, by the path its reader opens', async () => {
@@ -357,6 +376,26 @@ describe('x doctor · a workflow with nothing to say about', () => {
     expect(
       await asked(workflow([STEPS[0] ?? '', '- uses: ./.github/actions/gone', STEPS[2] ?? ''])),
     ).toHaveLength(1);
+  });
+
+  test('a local action is read as its steps: one that is switched off is none, and a gate is one', async () => {
+    const act = (...steps: readonly string[]) =>
+      Bun.write(
+        join(tree.path, '.github/actions/own/action.yml'),
+        `runs:\n  using: composite\n  steps:\n${steps.map((step) => `    - ${step}\n`).join('')}`,
+      );
+    const calls = [STEPS[0] ?? '', '- uses: ./.github/actions/own'];
+    await act('{ if: false, run: git fetch origin main, shell: bash }');
+    expect(await asked(workflow([...calls, GATE]))).toHaveLength(1);
+    await act('{ run: bunx x verify, shell: bash }');
+    expect(await asked(workflow(calls))).toHaveLength(1);
+    await act('{ run: git fetch origin main, shell: bash }', '{ run: bunx x verify, shell: bash }');
+    expect(await asked(workflow(calls))).toEqual([]);
+    // What a caller hands in, and a gate in another folder, are not told from the text.
+    await act(`{ run: 'bunx x verify --only ${expression('inputs.only')}', shell: bash }`);
+    expect(await asked(workflow(calls))).toEqual([]);
+    await act('{ working-directory: apps/shop, run: bunx x verify, shell: bash }');
+    expect(await asked(workflow(calls))).toEqual([]);
   });
 
   test('a file that is no workflow, and an app that commits no manifest', async () => {

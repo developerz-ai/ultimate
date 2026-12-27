@@ -7,7 +7,11 @@ import { parseJson } from './upgrade-registry';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-const EVENT = t.object({ ref: t.string, before: t.string });
+const EVENT = t.object({
+  ref: t.string,
+  before: t.string,
+  repository: t.optional(t.object({ default_branch: t.optional(t.string) })),
+});
 const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 /** What GitHub sends for a branch the push made. */
 const NO_COMMIT = /^0+$/;
@@ -15,6 +19,8 @@ const NO_COMMIT = /^0+$/;
 export interface PushStart {
   /** Absent: the push created the branch. */
   readonly commit?: string;
+  /** The event says that the branch is the default one, whatever the checkout has a name for. */
+  readonly toDefault: boolean;
 }
 
 /**
@@ -30,7 +36,12 @@ export async function pushStart(env: Env): Promise<PushStart | undefined> {
     .catch(() => '');
   const parsed = EVENT.safeParse(parseJson(text));
   if (parsed.issues !== undefined) return undefined;
-  const { ref, before } = parsed.value as { readonly ref: string; readonly before: string };
+  const { ref, before, repository } = parsed.value as {
+    readonly ref: string;
+    readonly before: string;
+    readonly repository?: { readonly default_branch?: string };
+  };
   if (!ref.startsWith('refs/heads/') || !COMMIT.test(before)) return undefined;
-  return NO_COMMIT.test(before) ? {} : { commit: before };
+  const toDefault = ref === `refs/heads/${repository?.default_branch ?? ''}`;
+  return NO_COMMIT.test(before) ? { toDefault } : { commit: before, toDefault };
 }

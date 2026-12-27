@@ -72,10 +72,10 @@ describe('a serial run', () => {
     ]);
   });
 
-  test('the next file’s name with no empty line above: which of the two was running is not said', () => {
+  test('the next file’s name with no empty line above: nothing behind it is anybody’s', () => {
     // A test's own text, or the header of `b` behind a line that `a` had not ended: the same bytes.
     const a = '\na.test.ts:\n(pass) one [1ms]\nbye';
-    const rest = ['c.test.ts never_started', 'd.test.ts never_started'];
+    const rest = ['c.test.ts unknown', 'd.test.ts unknown'];
     expect(said(runOutcomes(serial(ABCD, `${a}\nb.test.ts:\n`)))).toEqual([
       'a.test.ts unknown',
       'b.test.ts unknown',
@@ -83,71 +83,86 @@ describe('a serial run', () => {
     ]);
     // A failure above that name is `a`'s own, and one below it is one of the two's.
     const red = '(fail) two [2ms]';
-    expect(said(runOutcomes(serial(ABCD, `${a}\n${red}\nb.test.ts:\n`)))[0]).toBe(
+    expect(said(runOutcomes(serial(ABCD, `${a}\n${red}\nbye\nb.test.ts:\n`)))[0]).toBe(
       'a.test.ts unknown/failed',
+    );
+    // Right below a line of bun's own, which has its end, it is no header.
+    expect(said(runOutcomes(serial(ABCD, `${a}\n${red}\nb.test.ts:\n`)))[0]).toBe(
+      'a.test.ts interrupted/failed',
     );
     expect(said(runOutcomes(serial(ABCD, `${a}\nb.test.ts:\n${red}`))).slice(0, 2)).toEqual([
       'a.test.ts unknown',
       'b.test.ts unknown',
     ]);
-    // In a shuffled run it is no less of a doubt.
-    const shuffled = `${['d.test.ts', 'c.test.ts'].map(pass).join('\n')}\nbye\na.test.ts:\n`;
-    expect(said(runOutcomes(serial(ABCD, shuffled)))).toEqual([
-      'a.test.ts unknown',
-      'b.test.ts never_started',
-      'c.test.ts unknown',
-      'd.test.ts finished/passed',
+    // The next header in turn settles it, and no count of a summary does: that may be a child's.
+    const settled = `${a}\nb.test.ts:\n${red}\n\nc.test.ts:\n`;
+    expect(said(runOutcomes(serial(ABCD, settled)))).toEqual([
+      'a.test.ts finished/passed',
+      'b.test.ts finished/failed',
+      'c.test.ts interrupted',
+      'd.test.ts never_started',
     ]);
-    // Bun's own closing line counts it: it was the header.
     const whole = `${a}\nb.test.ts:\n${red}\n\n 1 pass\n 1 fail\nRan 2 tests across 2 files. [9.00ms]`;
     for (const stopped of [true, false])
       expect(said(runOutcomes(serial(ABCD.slice(0, 2), whole, stopped)))).toEqual([
-        'a.test.ts finished/passed',
-        'b.test.ts finished/failed',
+        'a.test.ts unknown',
+        'b.test.ts unknown',
       ]);
   });
 
-  test('a name set apart as a header is, out of turn: that file is in doubt', () => {
+  test('a file’s name out of turn: from there on the run says nothing of any file', () => {
     // A test's own text, or a shuffled run that hangs in its second file: the output is the same.
-    for (const own of ['\nd.test.ts:\n(pass) nested [1ms]', '\nd.test.ts:']) {
-      const text = `\na.test.ts:\n(pass) one [1ms]\n${own}\n`;
+    for (const own of ['\nd.test.ts:\n(fail) nested [1ms]', '\nd.test.ts:', 'bye\nd.test.ts:']) {
+      const text = `${pass('a.test.ts')}\n\nb.test.ts:\n(pass) one [1ms]\n${own}\n`;
       expect(said(runOutcomes(serial(ABCD, text)))).toEqual([
-        'a.test.ts interrupted',
-        'b.test.ts never_started',
-        'c.test.ts never_started',
+        // Its own result, and the next file in turn behind it: that holds in either reading.
+        'a.test.ts finished/passed',
+        'b.test.ts unknown',
+        'c.test.ts unknown',
         'd.test.ts unknown',
       ]);
     }
-  });
-
-  test('a closing line a test printed does not end the run', () => {
-    const text = '\na.test.ts:\n 1 pass\n 0 fail\nRan 1 test across 1 file. [9.00ms]';
-    expect(said(runOutcomes(serial(ABCD, text)))[0]).toBe('a.test.ts interrupted');
-    // Nor one that counts as many files as this run has, or more.
-    for (const files of [4, 9]) {
-      const child = `Ran 4 tests across ${String(files)} files. [9.00ms]`;
-      expect(said(runOutcomes(serial(ABCD, `\na.test.ts:\n 4 pass\n 0 fail\n${child}`)))).toEqual([
-        'a.test.ts interrupted',
-        'b.test.ts never_started',
-        'c.test.ts never_started',
-        'd.test.ts never_started',
-      ]);
-      // In the last file, each header is there: it counts other tests than the run printed.
-      const last = `${ABCD.slice(0, 3).map(pass).join('\n')}\n\nd.test.ts:\n${child}`;
-      expect(said(runOutcomes(serial(ABCD, last)))[3]).toBe('d.test.ts interrupted');
-    }
-    // Bun's own counts every file: they all finished, and the process stayed.
-    const whole = `${ABCD.map(pass).join('\n')}\n\n 4 pass\n 0 fail\nRan 4 tests across 4 files. [9.00ms]`;
-    expect(said(runOutcomes(serial(ABCD, whole)))).toEqual(
-      ABCD.map((file) => `${file} finished/passed`),
+    const shuffled = `${['c.test.ts', 'a.test.ts'].map(pass).join('\n')}\n\nd.test.ts:\n`;
+    expect(said(runOutcomes(serial(ABCD, shuffled)))).toEqual(
+      ABCD.map((file) => `${file} unknown`),
     );
   });
 
-  test('a run that printed no file at all does not say that none had started', () => {
-    // `onlyFailures` in `bunfig.toml`: two files had passed and the third hung, to the line.
+  test('a summary proves nothing: neither the end of the last file, nor that it still ran', () => {
+    const child = 'Ran 4 tests across 4 files. [9.00ms]';
+    // Not the run's own while a file is left that it printed no header of.
+    expect(said(runOutcomes(serial(ABCD, `${pass('a.test.ts')}\n${child}`)))).toEqual([
+      'a.test.ts interrupted',
+      'b.test.ts never_started',
+      'c.test.ts never_started',
+      'd.test.ts never_started',
+    ]);
+    // Of the last file it is one or the other: the run's own, or one a test in it printed.
+    const last = `${ABCD.map(pass).join('\n')}\n\n 4 pass\n 0 fail\n${child}`;
+    expect(said(runOutcomes(serial(ABCD, last)))).toEqual([
+      ...ABCD.slice(0, 3).map((file) => `${file} finished/passed`),
+      'd.test.ts unknown',
+    ]);
+    // A process that ended by itself printed its own at the end.
+    expect(said(runOutcomes(serial(ABCD, last, false)))[3]).toBe('d.test.ts finished/passed');
+  });
+
+  test('a reporter that prints failures alone does not say where the run was, or what had begun', () => {
+    // `onlyFailures` in `bunfig.toml`, or an agent's shell. To the line: it prints a file's name when
+    // a test in it fails, or writes a text, and none of a file that had passed before the hang.
     expect(said(runOutcomes(serial(ABCD, 'bun test v1.5.0 (9749a871a)\n')))).toEqual(
       ABCD.map((file) => `${file} unknown`),
     );
+    const red = '\na.test.ts:\n(fail) one [1ms]\n';
+    expect(said(runOutcomes(serial(ABCD, red)))).toEqual([
+      'a.test.ts unknown/failed',
+      ...ABCD.slice(1).map((file) => `${file} unknown`),
+    ]);
+    const text = `${red}\nb.test.ts:\ntext of it\n\nc.test.ts:\ntext of it\n`;
+    expect(said(runOutcomes(serial(ABCD, text)))).toEqual([
+      'a.test.ts finished/failed',
+      ...ABCD.slice(1).map((file) => `${file} unknown`),
+    ]);
   });
 
   test('output cut in the middle of a line claims nothing for it', () => {
@@ -183,32 +198,25 @@ describe('a serial run', () => {
     }
   });
 
-  test('a shuffled order is followed as printed', () => {
-    const text = `${['c.test.ts', 'a.test.ts'].map(pass).join('\n')}\n\nd.test.ts:\n`;
-    expect(said(runOutcomes(serial(ABCD, text)))).toEqual([
-      'a.test.ts finished/passed',
-      'b.test.ts never_started',
-      'c.test.ts finished/passed',
-      'd.test.ts interrupted',
-    ]);
-  });
-
-  test('a reporter that prints failures alone does not say where the run was', () => {
-    const text = '\nc.test.ts:\n(fail) one [1ms]\n';
-    expect(said(runOutcomes(serial(ABCD, text)))).toEqual([
-      'a.test.ts unknown',
-      'b.test.ts unknown',
-      'c.test.ts finished/failed',
-      'd.test.ts unknown',
-    ]);
-  });
-
-  test('a process that ended by itself with no closing line died in its last file', () => {
+  test('a process that ended by itself with no summary does not say how its last file ended', () => {
     const text = `${pass('a.test.ts')}\n\nb.test.ts:\n(pass) one [1ms]`;
     expect(said(runOutcomes(serial(ABCD, text, false))).slice(0, 3)).toEqual([
       'a.test.ts finished/passed',
-      'b.test.ts finished/failed',
+      'b.test.ts unknown',
       'c.test.ts never_started',
+    ]);
+  });
+
+  test('a run started in a folder of the step has its files there', () => {
+    const run = {
+      ...serial(['a.test.ts', '../b.test.ts'], `${pass('a.test.ts')}\n\n../b.test.ts:`),
+    };
+    expect(
+      said(fileOutcomes(['a.test.ts', 'b.test.ts', 'sub/a.test.ts'], [{ ...run, dir: 'sub' }])),
+    ).toEqual([
+      'a.test.ts never_started',
+      'b.test.ts interrupted',
+      'sub/a.test.ts finished/passed',
     ]);
   });
 });
@@ -217,14 +225,16 @@ test('reading a stopped run takes time by its length alone', () => {
   // Each took minutes: a line was read again from every mark in it, a list of crashes for every file,
   // and every batch's argv for every file of the suite.
   const line = 'text (fail) example '.repeat(100_000);
-  expect(said(runOutcomes(serial(ABCD, `\na.test.ts:\n${line}`)))[0]).toBe('a.test.ts interrupted');
+  expect(said(runOutcomes(serial(ABCD, `${pass('a.test.ts')}\n${line}`)))[0]).toBe(
+    'a.test.ts interrupted',
+  );
   const files = Array.from({ length: 20_000 }, (_, at) => `f${String(at)}.test.ts`);
   const crashes = files.map((file) => `\n${file}:\n✗ ${file} (worker crashed: SIGSEGV)`).join('\n');
   expect(countFiles(runOutcomes(parallel(files, crashes, files.slice(0, 2)))).total).toBe(20_000);
   const batches = Array.from({ length: 2_000 }, (_, at) =>
     serial(files.slice(at * 10, at * 10 + 10), '', false),
   );
-  expect(countFiles(fileOutcomes(files, batches)).neverStarted).toBe(20_000);
+  expect(countFiles(fileOutcomes(files, batches)).unknown).toBe(20_000);
 }, 20_000);
 
 describe('fileOutcomes', () => {
@@ -253,7 +263,7 @@ describe('fileOutcomes', () => {
       [cut, green],
       [green, cut],
     ])
-      expect(said(fileOutcomes([], runs))).toEqual(['b.test.ts interrupted/failed']);
+      expect(said(fileOutcomes([], runs))).toEqual(['b.test.ts unknown/failed']);
   });
 
   test('a run that was handed a filter may have been in any file it was not told of', () => {

@@ -30,16 +30,30 @@ export function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
  */
 export type SeenHolders = Map<number, string>;
 
-/** When `pid` started, in ticks since the machine did. Nothing for one that is over, reaped or not. */
-function startOf(pid: number): string | undefined {
+/** What the system says of `pid`, from its parent on. Nothing for one that is over, reaped or not. */
+function statOf(pid: number): readonly string[] | undefined {
   try {
     const stat = readFileSync(`/proc/${String(pid)}/stat`, 'utf8');
     // The name in the second field may hold anything, a `)` too: the state is behind its last one.
     const [state = 'X', ...rest] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-    return /[ZX]/.test(state) ? undefined : rest[18];
+    return /[ZX]/.test(state) ? undefined : rest;
   } catch {
     return undefined;
   }
+}
+
+/** When `pid` started, in ticks since the machine did. */
+const startOf = (pid: number): string | undefined => statOf(pid)?.[18];
+
+/** The process group each of `pids` is in, as far as the system says. */
+async function groupsOf(pids: readonly number[]): Promise<ReadonlyMap<number, number>> {
+  const read = pids.map((pid) => [pid, Number(statOf(pid)?.[1])] as const);
+  const found = read.some(([, group]) => group > 0)
+    ? read
+    : (await psProcesses(['ps', '-o', 'pid=,pgid=', '-p', pids.join(',')])).map(
+        ({ pid, environ }) => [pid, Number(environ)] as const,
+      );
+  return new Map(found.filter(([, group]) => group > 0));
 }
 
 /**
@@ -78,15 +92,31 @@ export async function holdersOf(
   return [...found];
 }
 
-/** To each of them alone. False once there is none. */
+/**
+ * To each process of the run, once: to the group its command leads (`led`), where it leads one, to each
+ * group another of them leads, and to whoever is in none of those alone. The group it was started from
+ * is never signalled, for that holds others too. False once there is nobody left.
+ */
 export async function signalHolders(
   hold: string,
   signal: NodeJS.Signals | 0,
   seen?: SeenHolders,
+  led?: number,
 ): Promise<boolean> {
+  if (signal === 0) {
+    return (led !== undefined && signalGroup(led, 0)) || (await holdersOf(hold, seen)).length > 0;
+  }
   const inside = await holdersOf(hold, seen);
-  for (const pid of inside) signalOne(pid, signal);
-  return inside.length > 0;
+  const groups = inside.length === 0 ? new Map<number, number>() : await groupsOf(inside);
+  const whole = new Set(led === undefined ? [] : [led]);
+  for (const pid of inside) {
+    const group = groups.get(pid);
+    if (group !== undefined && (group === led || inside.includes(group))) whole.add(group);
+    else signalOne(pid, signal);
+  }
+  let alive = inside.length > 0;
+  for (const group of whole) alive = signalGroup(group, signal) || alive;
+  return alive;
 }
 
 function signalOne(pid: number, signal: NodeJS.Signals | 0): void {

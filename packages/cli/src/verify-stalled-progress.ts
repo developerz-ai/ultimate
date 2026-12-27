@@ -88,7 +88,7 @@ export type StoppedFacts = {
   readonly fileInventoryComplete?: boolean;
   /**
    * The file with what the step printed, relative to its root: the middle of it only up to a size, and
-   * of a run that never ended what could be read.
+   * of a run that gave no result what could be read.
    */
   readonly outputFile?: string;
 };
@@ -109,7 +109,7 @@ export interface StoppedReport {
   /** How many `bun test` runs had failed before the stop with no failed file to show for it. */
   readonly redRuns?: number;
   readonly output?: KeptOutput;
-  /** A run never ended for its runner, so `output` has what could be read of it. */
+  /** A run never ended, or its runner rejected, so `output` has what could be read of it. */
   readonly unended?: boolean;
 }
 
@@ -135,7 +135,7 @@ export const stoppedClause = (report: StoppedReport): string => {
   }
   const what =
     unended === true
-      ? 'what could be read of what it printed, for one run never ended'
+      ? 'what could be read of what it printed, for one run gave no result'
       : `${output.clipped === true ? 'the start and the end of what' : 'everything'} it printed`;
   return `${progress}; ${what}: ${output.path}`;
 };

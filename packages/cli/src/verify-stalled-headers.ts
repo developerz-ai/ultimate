@@ -1,62 +1,19 @@
 // Which lines of a `bun test` run's output are bun's own file headers, and what is under each: a test
-// can print another file's name too. Split from `verify-stalled-files.ts`, which reads the verdicts.
+// can print another file's name too. Where the two cannot be told apart the reading ends (`doubt`).
+// Split from `verify-stalled-files.ts`, which reads how far each file got.
 
 import { headerPath } from './bun-output';
 import { normalPath } from './test-verdict';
 
-interface Header {
+export interface Header {
   readonly path: string;
   readonly at: number;
-  /** Bun leaves a line empty above a header; a path a test prints has the test's lines above it. */
-  readonly alone: boolean;
 }
 
-const headersIn = (lines: readonly string[], files: ReadonlySet<string>): readonly Header[] =>
-  lines.flatMap((line, at) => {
-    const printed = headerPath(line);
-    const path = printed === undefined ? undefined : normalPath(printed);
-    if (path === undefined || !files.has(path)) return [];
-    return [{ path, at, alone: (lines[at - 1] ?? '').trim() === '' }];
-  });
-
-/**
- * A serial run takes its files in the order it was given them, so a header out of turn is a test's
- * own text, empty line or not. One with no empty line above (the file before it ended on text with
- * no newline) counts once the file after it has begun; until then it is `undecided`, a header or a
- * test's text. Where the turns fit fewer than half of the paths printed, the order is another
- * (`randomize` in `bunfig.toml`) and says nothing. `doubted` are the paths set apart as a header is
- * that were taken for a test's own text: a shuffled run cut in its second file prints the same.
- */
-export function serialHeaders(
-  lines: readonly string[],
-  files: readonly string[],
-): {
+export interface Headers {
   readonly headers: readonly Header[];
-  readonly undecided: readonly Header[];
-  readonly ordered: boolean;
-  readonly doubted: ReadonlySet<string>;
-} {
-  const found = headersIn(lines, new Set(files));
-  const turn = new Map(files.map((path, at) => [path, at]));
-  const headers: Header[] = [];
-  const doubtful: Header[] = [];
-  for (const header of found) {
-    const ahead = (turn.get(header.path) ?? -1) - headers.length;
-    if (ahead < 0 || ahead > doubtful.length) continue;
-    doubtful.length = ahead;
-    doubtful.push(header);
-    if (header.alone) headers.push(...doubtful.splice(0));
-  }
-  const alone = found.filter((header) => header.alone);
-  const apart = new Set(alone.map(({ path }) => path));
-  const ordered = headers.length * 2 >= apart.size;
-  if (!ordered) {
-    const last = alone.at(-1)?.at ?? -1;
-    const undecided = found.filter(({ path, at }) => at > last && !apart.has(path));
-    return { headers: alone, undecided, ordered, doubted: new Set() };
-  }
-  for (const { path } of headers) apart.delete(path);
-  return { headers, undecided: doubtful, ordered, doubted: apart };
+  /** The line from which on nobody can say whose the output is. Absent: there is none. */
+  readonly doubt?: number;
 }
 
 const MARK = /^\((pass|fail|skip|todo)\) /;
@@ -77,6 +34,52 @@ function gluedMark(line: string): string | undefined {
 
 /** What bun says of one test on this line, if it does: `pass`, `fail`, `skip` or `todo`. */
 export const markOf = (line: string): string | undefined => MARK.exec(line)?.[1] ?? gluedMark(line);
+
+interface Printed extends Header {
+  /** Bun leaves a line empty above a header; one behind text with no newline has that above it. */
+  readonly alone: boolean;
+}
+
+/** Each line that may be a header of one of `files`. Right below a line of bun's own none is. */
+export function headersIn(
+  lines: readonly string[],
+  files: ReadonlySet<string>,
+): readonly Printed[] {
+  const pathAt = (at: number): string | undefined => {
+    const path = normalPath(headerPath(lines[at] ?? '') ?? '');
+    return files.has(path) ? path : undefined;
+  };
+  return lines.flatMap((_line, at) => {
+    const path = pathAt(at);
+    if (path === undefined) return [];
+    const above = lines[at - 1] ?? '';
+    const alone = above.trim() === '';
+    const below = !alone && (markOf(above) !== undefined || pathAt(at - 1) !== undefined);
+    return below ? [] : [{ path, at, alone }];
+  });
+}
+
+/**
+ * A serial run takes its files in the order it was given them and prints each one's name as it starts
+ * it, so its headers are the first of `files`, none left out. A name in its turn with no empty line
+ * above it counts once the next one has come. One out of turn is a test's own text, or the order is
+ * another (`randomize` in `bunfig.toml`), or silent files stand between (`onlyFailures`): `doubt`.
+ */
+export function serialHeaders(lines: readonly string[], files: readonly string[]): Headers {
+  const turn = new Map(files.map((path, at) => [path, at]));
+  const headers: Header[] = [];
+  const waiting: Header[] = [];
+  for (const header of headersIn(lines, new Set(files))) {
+    const ahead = (turn.get(header.path) ?? -1) - headers.length;
+    // One that has begun is named by a test alone: bun does it once.
+    if (ahead < 0) continue;
+    if (ahead > waiting.length) return { headers, doubt: waiting[0]?.at ?? header.at };
+    waiting.length = ahead;
+    waiting.push(header);
+    if (header.alone) headers.push(...waiting.splice(0));
+  }
+  return waiting[0] === undefined ? { headers } : { headers, doubt: waiting[0].at };
+}
 
 /** What bun says of a file besides its tests: an error between them, a worker that is gone. */
 const BROKEN = /^# Unhandled error|^\s*✗ .+ \(worker crashed: /;
@@ -102,17 +105,17 @@ export function parallelHeaders(
   return headers;
 }
 
-/** The lines under each header, a file printed in pieces put together. */
+/** The lines under each header, a file printed in pieces put together, up to the `doubt`. */
 export function sectionsOf(
   lines: readonly string[],
-  headers: readonly Header[],
+  { headers, doubt = lines.length }: Headers,
   leave: ReadonlySet<number> = new Set(),
 ): ReadonlyMap<string, readonly string[]> {
   const sections = new Map<string, string[]>();
   for (const [index, { path, at }] of headers.entries()) {
     const section = sections.get(path) ?? [];
     sections.set(path, section);
-    for (let line = at + 1; line < (headers[index + 1]?.at ?? lines.length); line += 1) {
+    for (let line = at + 1; line < (headers[index + 1]?.at ?? doubt); line += 1) {
       if (!leave.has(line)) section.push(lines[line] ?? '');
     }
   }

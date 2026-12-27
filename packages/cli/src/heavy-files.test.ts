@@ -21,6 +21,7 @@ import {
   createEntry,
   isHeld,
   joinQueue,
+  liveEntries,
   prepareLedger,
   publishRevised,
   tryLockPath,
@@ -205,6 +206,30 @@ describe.skipIf(NO_FLOCK)('a failure once the lock is taken', () => {
     const failed = await joinQueue(dir, 'main', entry, lock).catch((error: unknown) => error);
     expect(String(failed)).toContain('ENOENT');
     expect([open(), temps(dir)]).toEqual([[], []]);
+  });
+});
+
+describe.skipIf(NO_FLOCK)('a hold whose owner is gone', () => {
+  // Whoever reads the ledger asks the lock of each file, and one that is paused there keeps it.
+  test.each([
+    ['looks at it', false],
+    ['clears it away', true],
+  ])('counts for nobody while another one %s', async (_what, sweep) => {
+    const dir = scratch();
+    prepareLedger(dir);
+    const holds = join(dir, 'holds');
+    const doc = { pid: 1, mb: 10, label: 'dead', cwd: '/w', at: 1 };
+    writeFileSync(join(holds, 'dead'), JSON.stringify(doc));
+    const lock = await tryLock();
+    const meanwhile: unknown[] = [];
+    const paused: typeof lock = (fd, shared) => {
+      const got = lock(fd, shared);
+      meanwhile.push(...liveEntries(holds, lock, false), isHeld(join(holds, 'dead'), lock));
+      return got;
+    };
+    expect(liveEntries(holds, paused, sweep)).toEqual([]);
+    expect(meanwhile).toEqual([false]);
+    expect(readdirSync(holds)).toEqual(sweep ? [] : ['dead']);
   });
 });
 

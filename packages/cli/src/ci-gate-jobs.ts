@@ -12,6 +12,8 @@ export interface ShallowGateJob {
   readonly job: string;
   /** How many commits its checkout holds. */
   readonly depth: number;
+  /** They hold the start of a short push, and what is missing is that of a longer one. */
+  readonly longer: boolean;
   /** The checkout's folder in the workspace. Absent: a step that names none stands there. */
   readonly folder?: string;
   /** The checkout keeps no credential, so a later fetch brings its own. */
@@ -35,15 +37,30 @@ const fields = (value: unknown): Fields =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Fields) : {};
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
-/** The steps of a composite action as one shell text; empty for an action of any other kind. */
+/** A step or a job that is switched off in so many words. */
+const off = (holder: Fields): boolean =>
+  /^\s*(?:false|\$\{\{\s*false\s*\}\})\s*$/.test(String(holder['if']));
+
+/**
+ * The steps of a composite action as one shell text; empty for an action of any other kind. A step
+ * with a folder of its own is a line that changes to one: which, no caller of this asks.
+ */
 export const actionRuns = (action: unknown): string => {
   const { steps } = fields(fields(action)['runs']);
-  return (Array.isArray(steps) ? steps : []).map((step) => text(fields(step)['run'])).join('\n');
+  return (Array.isArray(steps) ? steps : [])
+    .map(fields)
+    .filter((step) => !off(step))
+    .map(
+      (step) =>
+        `${step['working-directory'] === undefined ? '' : 'cd elsewhere\n'}${text(step['run'])}`,
+    )
+    .join('\n');
 };
 
 /** Whether a gate run with these arguments reaches `contract-diff`. */
 function comparesContract(args: string, job: Fields): boolean {
-  if (/^\s*(?:--\s+)?(?:plan|merge)\b/.test(args)) return false;
+  // What the caller of an action hands it is not in its text.
+  if (/^\s*(?:--\s+)?(?:plan|merge)\b|\binputs\./.test(args)) return false;
   const only = /--only[=\s]+["']?([^\s"']+)/.exec(args)?.[1];
   if (only === undefined) return true;
   if (!only.includes('$')) return only.split(',').includes('contract-diff');
@@ -72,10 +89,6 @@ const needsMatrix = (condition: string): boolean =>
     .split('||')
     .every((way) => way.split('&&').some((term) => FALSE.test(term.trim())));
 
-/** A step or a job that is switched off in so many words. */
-const off = (holder: Fields): boolean =>
-  /^\s*(?:false|\$\{\{\s*false\s*\}\})\s*$/.test(String(holder['if']));
-
 const directory = (holder: Fields): unknown =>
   fields(fields(holder['defaults'])['run'])['working-directory'];
 
@@ -85,10 +98,18 @@ const depthOf = (checkout: Fields): number | undefined => {
   return /^\d+$/.test(String(depth)) ? Number(depth) : undefined;
 };
 
-const PULLS = ['pull_request', 'pull_request_target'];
-const gatesPulls = (on: unknown): boolean => {
+/** How far back the line the doctor prints reaches: a checkout this deep has as much. */
+const REACH = 100;
+
+/** Whether a checkout of `depth` commits, not one and not all, lacks what a run of `on` compares with. */
+const lacks = (on: unknown, depth: number): 'base' | 'start' | undefined => {
   const events = typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys(fields(on));
-  return PULLS.some((event) => events.includes(event));
+  // A pull request's base has no name in any depth.
+  if (events.includes('pull_request') || events.includes('pull_request_target')) return 'base';
+  // Two commits hold the one before a push, and before a tag. A push of several started further back.
+  const { tags, branches } = fields(fields(on)['push']);
+  const several = events.includes('push') && (tags === undefined || branches !== undefined);
+  return several && depth < REACH ? 'start' : undefined;
 };
 
 /** Every job of `workflow`, a parsed file, whose `contract-diff` has nothing to compare with. */
@@ -104,7 +125,9 @@ export function shallowGateJobs(
       .map(fields)
       .filter((step) => !off(step));
     const starts = text(directory(job) ?? directory(file)) || '.';
-    const at = (step: Fields): string => text(step['working-directory']) || starts;
+    /** An action's steps start in the workspace, whatever the job's own do. */
+    const at = (step: Fields): string =>
+      text(step['uses']) === '' ? text(step['working-directory']) || starts : '.';
     const read = commandReader(sources.scripts, (args) => comparesContract(args, job));
     const runs = steps.map((step) => {
       const uses = text(step['uses']);
@@ -125,16 +148,18 @@ export function shallowGateJobs(
       return (
         own !== undefined &&
         inside(path(own), at(step)) === sources.app &&
-        text(step['run']) !== '' &&
-        runs[index]?.gate !== undefined
+        runs[index]?.gate !== undefined &&
+        // An action that changes its folder may run the gate of another app.
+        (text(step['uses']) === '' || !runs[index].gate.moves)
       );
     });
     const from = under(steps[gate] ?? {}, gate);
     const checkout = steps[from];
     if (gate === -1 || checkout === undefined) return [];
     const depth = depthOf(checkout);
-    // Two commits hold the one before a push. A pull request's base has no name in any depth.
-    if (depth === undefined || depth === 0 || (depth > 1 && !gatesPulls(file['on']))) return [];
+    if (depth === undefined || depth === 0) return [];
+    const lacking = depth === 1 ? 'base' : lacks(file['on'], depth);
+    if (lacking === undefined) return [];
     const folder = path(checkout);
     /** Whether a step fetches in that checkout before the gate starts. In doubt it does. */
     const brings = (step: Fields, ran: Ran | undefined): boolean => {
@@ -154,6 +179,7 @@ export function shallowGateJobs(
     const kept = fields(checkout['with'])['persist-credentials'];
     const credential = String(kept) === 'false';
     const named = inside(folder, starts) === '.' ? {} : { folder };
-    return [{ job: name, depth, ...named, credential, dead: brought.length > 0 }];
+    const longer = lacking === 'start';
+    return [{ job: name, depth, longer, ...named, credential, dead: brought.length > 0 }];
   });
 }

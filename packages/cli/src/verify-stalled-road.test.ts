@@ -94,7 +94,7 @@ const TOOL = {
   command: ['tool', '--token', 'LEAK-argv'],
   // What it was started with, and nothing around it that says so.
   stdout: `LEAK-argv is not accepted\n${SHAPES}\n${LAID_OUT}\n${OPENED}`,
-  stderr: CUT_SHORT,
+  stderr: 'LEAK-four"',
 };
 /** Its value is spelled otherwise there than it is printed. */
 const SHELL = {
@@ -175,16 +175,20 @@ test.skipIf(process.platform === 'win32').each(STOPS)(
     // The hung ones, whether or not they ended.
     expect(kept).toContain('$ sh -c tool --password [redacted]   # stopped after ');
     expect(kept.match(/^\[not shown: .*$/gm)).toHaveLength(1);
-    // Of `SPLIT` what is on stderr, of `TOOL` the rest of stdout and all of stderr.
-    expect(kept.match(/^\[the rest is not shown: .*$/gm)).toHaveLength(3);
+    // Of `SPLIT` what is on stderr, of `TOOL` and of `HUNG`, a key with no end, all of the other stream
+    // and the rest of the one it is on.
+    expect(kept.match(/^\[the rest is not shown: .*$/gm)).toHaveLength(5);
     expect(kept).toContain('\nthen password=[redacted]\n[the rest ');
     expect(kept).not.toMatch(/\n{4}/);
     expect(kept).toContain('\n[redacted] is not accepted\n');
     expect(kept).toContain('\nc.test.ts:\n(fail) opens with ');
-    expect(stop?.cause).toContain(ends ? '; everything it printed: ' : 'for one run never ended: ');
+    expect(stop?.cause).toContain(
+      ends ? '; everything it printed: ' : 'for one run gave no result: ',
+    );
     if (by === 'its deadline') return;
-    expect(stop?.cause).toContain('; the last line printed was "[redacted]"');
-    expect(stop?.meta?.['lastLine']).toBe('[redacted]');
+    // It is one of the key with no end.
+    expect(stop?.cause).toContain('; the last line printed is not shown: it may be part of a ');
+    expect(Object.keys(stop?.meta ?? {})).not.toContain('lastLine');
   },
   30_000,
 );

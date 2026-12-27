@@ -19,15 +19,22 @@ import { BASE_FETCH } from './verify-contract-self';
 
 const PACKAGE = t.object({ scripts: t.optional(t.record(t.string)) });
 
+/** `BASE_FETCH` where nothing keeps a credential: said to each command that asks the remote. */
+const TOKEN_FETCH = BASE_FETCH.replace(
+  /\bgit (?=fetch|remote)/g,
+  "git -c credential.helper='!gh auth git-credential' ",
+);
+
 /**
  * The step to paste, in the folder of the checkout it is for. A private repository answers no fetch
- * without a token, and the one a checkout did not keep reaches this step alone.
+ * without a token, and the one a checkout did not keep reaches this step alone: nothing is written
+ * into the repository's config, where the steps behind it would find a helper without its token.
  */
 function fetchStep({ folder, credential }: ShallowGateJob): string {
   if (folder === undefined && !credential) return `- run: ${BASE_FETCH}`;
   const at = folder === undefined ? '' : `working-directory: ${JSON.stringify(folder)}, `;
   return credential
-    ? `- { ${at}env: { GH_TOKEN: "\${{ github.token }}" }, run: "git config credential.helper '!gh auth git-credential' && ${BASE_FETCH}" }`
+    ? `- { ${at}env: { GH_TOKEN: "\${{ github.token }}" }, run: "${TOKEN_FETCH}" }`
     : `- { ${at}run: "${BASE_FETCH}" }`;
 }
 
@@ -65,15 +72,19 @@ async function localActions(repository: string): Promise<ReadonlyMap<string, str
 }
 
 function warning(path: string, shallow: ShallowGateJob): Finding {
-  const { job, depth, dead } = shallow;
+  const { job, depth, longer, dead } = shallow;
   const code = 'X_MANIFEST_BREAKING';
-  const holds = depth === 1 ? 'one commit' : `${String(depth)} commits and not the base branch`;
+  const commits = depth === 1 ? 'one commit' : `${String(depth)} commits`;
+  const holds = depth === 1 || longer ? commits : `${commits} and not the base branch`;
+  const unseen = longer
+    ? `so contract-diff compares the last commit alone of a push of ${String(depth)} or more, and a break in an earlier one is green`
+    : 'so contract-diff compares nothing there and a break of the published contract is green';
   const why = dead
     ? ', and its step that fetches the base is under a matrix condition in a job with no matrix, so it never runs'
     : '';
   return {
     code,
-    cause: `not judged: job ${singleLine(job)} of ${singleLine(path)} checks out ${holds}${why}, so contract-diff compares nothing there and a break of the published contract is green`,
+    cause: `not judged${longer ? ' as a whole' : ''}: job ${singleLine(job)} of ${singleLine(path)} checks out ${holds}${why}, ${unseen}`,
     // The comment is YAML's too, so the whole line pastes.
     fix: `${fetchStep(shallow)}   # in ${quoteArg(singleLine(path))}, job ${quoteArg(singleLine(job))}, above the step that runs the gate`,
     docs: errorDocsUrl(code),

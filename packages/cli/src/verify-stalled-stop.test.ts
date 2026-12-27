@@ -143,22 +143,22 @@ describe('a real bun test, stopped', () => {
     expect(Object.values(rest).sort()).toEqual([
       'interrupted',
       'interrupted',
-      'never_started',
-      'never_started',
-      'never_started',
+      'unknown',
+      'unknown',
+      'unknown',
     ]);
     // The two that were running are the two that had said so before the stop.
     expect(step.ran).toHaveLength(2);
     expect(hang.filter((name) => rest[name] === 'interrupted')).toEqual([...step.ran]);
     const { cause, meta } = finding(step);
     expect(cause).toContain(
-      '; 3 of 8 file(s) had finished: 1 passed, 1 failed (b-fail.test.ts), 1 skipped; 2 interrupted, 3 never started; ',
+      '; 3 of 8 file(s) had finished: 1 passed, 1 failed (b-fail.test.ts), 1 skipped; 2 interrupted, 0 never started, 3 the run did not say the end of; ',
     );
     const inFlight = meta?.['inFlight'] as readonly { readonly interrupted: readonly string[] }[];
     expect(inFlight[0]?.interrupted).toHaveLength(2);
   }, 90_000);
 
-  test('parallel: one file hangs, and a file with no test in it still leaves it the only one', async () => {
+  test('parallel: one file hangs, and the others that printed a result had finished', async () => {
     const quick = {
       'a-pass.test.ts': `${IMPORT}test('one', () => {});\n`,
       'b-empty.test.ts': 'export const nothing = 1;\n',
@@ -167,12 +167,13 @@ describe('a real bun test, stopped', () => {
     const step = await stopped(['y-hang.test.ts'], 1, ['--parallel=2'], quick);
     expect(statuses(step)).toEqual({
       'a-pass.test.ts': 'passed',
-      'b-empty.test.ts': 'none',
+      // Bun prints nothing of a file with no test in it, as of one that never began.
+      'b-empty.test.ts': 'unknown',
       'c-skip.test.ts': 'skipped',
       'y-hang.test.ts': 'interrupted',
     });
     expect(finding(step).fix).toStartWith(
-      'bun test ./y-hang.test.ts   # what had not finished, alone: every other file had finished ',
+      'bun test ./b-empty.test.ts ./y-hang.test.ts   # every file without a verdict; ',
     );
   }, 90_000);
 });
@@ -410,7 +411,7 @@ describe('the gate, end to end', () => {
           files: files.slice(2, 4),
           // Out of a test's own mouth: the run was in `c`, and `d` had not started.
           stdout: '\nd.test.ts:',
-          stderr: `\nc.test.ts:\n${'said\n'.repeat(1_500)}dial postgres://u:hunter2@db/x`,
+          stderr: `\nc.test.ts:\n(pass) one [1ms]\n${'said\n'.repeat(1_500)}dial postgres://u:hunter2@db/x`,
         },
       ];
       const unit: VerifyStep = {

@@ -8,6 +8,7 @@ import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { isUltimateError } from '@ultimat3/core';
 import { runnableHere } from './cli-runner';
+import { ageMsOf, ageText, machineUpMs } from './heavy-age';
 import { coreCap, nativeToolEnv } from './heavy-cores';
 import type { HeavyEnv } from './heavy-env';
 import { ciRunner, HEAVY_DIR_ENV, HEAVY_HOLD_ENV } from './heavy-env';
@@ -109,19 +110,16 @@ async function admission(env: HeavyEnv): Promise<HeavyState> {
 const PATH_SHOWN = 48;
 const printable = (text: string): string => text.replace(/\p{Cc}/gu, ' ').slice(0, 120);
 
-export const ageOf = (ms: number): string => {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  return seconds < 60
-    ? `${String(seconds)}s`
-    : `${String(Math.floor(seconds / 60))}m${String(seconds % 60).padStart(2, '0')}s`;
-};
-
 /** A directory's END names the checkout; a long path keeps that and loses its start. */
 const shortPath = (path: string): string =>
   path.length <= PATH_SHOWN ? printable(path) : `…${printable(path.slice(-PATH_SHOWN))}`;
 
-export const describeEntry = (entry: LedgerEntry, now: number): string =>
-  `${printable(entry.label)} (${shortPath(entry.cwd)}, ${String(entry.mb)} MB, ${ageOf(now - entry.at)})`;
+export const describeEntry = (
+  entry: LedgerEntry,
+  now: number,
+  up: number | undefined = machineUpMs(),
+): string =>
+  `${printable(entry.label)} (${shortPath(entry.cwd)}, ${String(entry.mb)} MB, ${ageText(ageMsOf(entry, now, up))})`;
 
 /** The waiter's one line. Stderr always: stdout may be a `--json` document. */
 export const waitLine = (label: string, wait: LedgerWait, now: number = Date.now()): string =>

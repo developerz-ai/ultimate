@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { HeavyChild, HeavyRequest } from './heavy';
 import { heavyState, leaseWorkers, withHeavy } from './heavy';
+import { machineUpMs } from './heavy-age';
 import { CI_RUNNER_ENV } from './heavy-env';
 import { liveEntries, prepareLedger } from './heavy-files';
 import { flockBinding } from './heavy-flock';
@@ -395,8 +396,8 @@ describe.skipIf(NO_FLOCK)('a version without a short line, on the same ledger', 
     await next.started;
     const short = join_(env, 'check', SHORT_PLACE_MB, SHORT);
     await short.started;
-    // The files it reads: the five fields it knows under names of the shape it knows, and one more
-    // on the short run's, which it drops.
+    // The files it reads: the five fields it knows under names of the shape it knows, and what it
+    // drops: how long the machine had run, where the system says so, and one more on the short run's.
     const holds = readdirSync(join(dir, 'holds'));
     expect(holds).toHaveLength(2);
     for (const name of holds) expect(name).toMatch(/^\d+-[0-9a-f-]{36}$/);
@@ -405,7 +406,8 @@ describe.skipIf(NO_FLOCK)('a version without a short line, on the same ledger', 
         .sort()
         .join(' '),
     );
-    expect(fields.sort()).toEqual(['again at cwd label mb pid', 'at cwd label mb pid']);
+    const up = machineUpMs() === undefined ? '' : ' up';
+    expect(fields.sort()).toEqual([`again at cwd label mb pid${up}`, `at cwd label mb pid${up}`]);
     expect(readdirSync(join(dir, 'queue'))).toEqual([]);
     await Promise.all([short.leave(), next.leave()]);
   });

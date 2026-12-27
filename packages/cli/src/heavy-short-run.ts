@@ -12,7 +12,7 @@
 import { closeSync, openSync } from 'node:fs';
 import { SHORT_LIMIT_MS } from './heavy-short';
 import type { SeenHolders } from './heavy-short-watch';
-import { endHolders, holdersOf, signalGroup, signalHolders, watchHold } from './heavy-short-watch';
+import { endHolders, signalGroup, signalHolders, watchHold } from './heavy-short-watch';
 import type { HandOffChild, Schedule } from './local-cli-handoff';
 import { handOff } from './local-cli-handoff';
 
@@ -53,20 +53,19 @@ export function hasTerminal(): boolean {
   }
 }
 
-/** A signal to all of a run, or with 0 the question whether any of it is left. */
-type SignalRun = (signal: NodeJS.Signals | 0) => boolean | Promise<boolean>;
+/** A signal to all of a run, wherever it moved, or with 0 the question whether any of it is left. */
+type SignalRun = (signal: NodeJS.Signals | 0) => Promise<boolean>;
 
 async function stopRun(signalRun: SignalRun, hold: string, seen: SeenHolders): Promise<void> {
-  // Who is in it, before the first of them ends: a child is told by its parent, while that is there.
-  await holdersOf(hold, seen);
-  const asked = performance.now();
+  // Its first look is before the first of them ends: a child is told by its parent, while that is there.
   let alive = await signalRun('SIGTERM');
+  const asked = performance.now();
   while (alive && performance.now() - asked < STOP_GRACE_MS) {
     await Bun.sleep(STOP_POLL_MS);
     alive = await signalRun(0);
   }
   await signalRun('SIGKILL');
-  // What moved to a group of its own, until a look finds nobody.
+  // And what was started since, until a look finds nobody.
   const until = performance.now() + BACKSTOP_MS;
   while ((await endHolders(hold, seen)) > 0 && performance.now() < until) {
     await Bun.sleep(STOP_POLL_MS);
@@ -76,7 +75,7 @@ async function stopRun(signalRun: SignalRun, hold: string, seen: SeenHolders): P
 /** Stops what a command left running, once it had the time to end by itself. */
 async function stopRest(signalRun: SignalRun, hold: string, seen: SeenHolders): Promise<void> {
   const until = performance.now() + SETTLE_MS;
-  while ((await signalRun(0)) || (await holdersOf(hold, seen)).length > 0) {
+  while (await signalRun(0)) {
     if (performance.now() >= until) return stopRun(signalRun, hold, seen);
     await Bun.sleep(STOP_POLL_MS);
   }
@@ -112,7 +111,7 @@ export async function runShort(input: ShortRunInput): Promise<ShortRunResult> {
     });
     if (!terminal) tellGroup(child.pid);
     const signalRun: SignalRun = (signal) =>
-      terminal ? signalHolders(hold, signal, seen) : signalGroup(child.pid, signal);
+      signalHolders(hold, signal, seen, terminal ? undefined : child.pid);
     timer = setTimeout(() => {
       stopping = stopRun(signalRun, hold, seen);
     }, limitMs);

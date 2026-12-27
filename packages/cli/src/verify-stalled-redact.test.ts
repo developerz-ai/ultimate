@@ -1,22 +1,16 @@
 // What a stopped step's finding may repeat of its children: their last line and their argv, with
 // every credential cut — a finding is published (CI annotations, `--json`, a PR comment), and a
-// child's text is data it never vetted. The roads that text takes: `verify-stalled-road.test.ts`.
+// child's text is data it never vetted. What a run of the gate knows: `verify-stalled-known.test.ts`;
+// the roads that text takes: `verify-stalled-road.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
-import { execOutput } from './exec';
 import type { StepExpiry } from './verify-deadline';
 import { stepTimeoutFinding } from './verify-stalled';
 import { stepStalledFinding } from './verify-stalled-idle';
 import {
-  credentialInText,
-  holdsKnownSecret,
-  inOneRun,
-  knowSecretsOf,
   lineAsShown,
   redactedArgv,
-  redactedOutput,
   redactedPart,
-  redactedRun,
   redactedText,
   redactedWords,
   shownCommandLine,
@@ -55,6 +49,21 @@ describe('unit · redactedText', () => {
           `sent ${scheme} [redacted] now`,
         );
     expect(redactedText('using tok-from-env now', ENV)).toBe('using [redacted] now');
+  });
+
+  test('each rule reads what was printed: a known value takes no name away from another', () => {
+    for (const [value, printed, shown] of [
+      ['password', 'password: hunter-two', '[redacted]: [redacted]'],
+      ['password', 'a password: hunter-two\nnext', 'a [redacted]: [redacted]\nnext'],
+      ['bearer', 'sent bearer hunter-two on', 'sent [redacted] [redacted] on'],
+      ['postgres', 'postgres://postgres:hunter-two@db', '[redacted]://[redacted]:[redacted]@db'],
+      ['PRIVATE', '-----BEGIN PRIVATE KEY-----\nhunter-two\n-----END PRIVATE KEY-----', undefined],
+      // Nor does a rule leave half of a known value that it cut in two.
+      ['a Bearer hunter two', 'said a Bearer hunter two', 'said [redacted]'],
+    ] as const) {
+      const text = redactedText(printed, { MY_SECRET: value });
+      expect(text).toBe(shown ?? '[redacted]\n[redacted]\n[redacted]');
+    }
   });
 
   test('the password of a URL in the environment is known alone, once it is too long to be a word', () => {
@@ -199,8 +208,9 @@ describe('unit · redactedText', () => {
     const key = '-----BEGIN RSA PRIVATE KEY-----\nMIIa\nMIIb\n-----END RSA PRIVATE KEY-----';
     const cut = '[redacted]\n[redacted]\n[redacted]\n[redacted]';
     expect(redactedText(`one\n${key}\ntwo`, {})).toBe(`one\n${cut}\ntwo`);
-    expect(redactedText('one\n-----BEGIN PRIVATE KEY-----\nMIIa', {})).toBe(
-      'one\n[redacted]\n[redacted]',
+    // Cut short it is open like any other value: nothing tells where it ends.
+    expect(redactedText('one\n-----BEGIN PRIVATE KEY-----\nMIIa\ntwo', {})).toMatch(
+      /^one\n\[redacted\]\n\[the rest is not shown: .*\]\n$/,
     );
     // One line of a key this process holds, wherever it stands; a short one would match anywhere.
     const env = { SIGNING_KEY: 'first-line-of-the-key\nshort\n' };
@@ -334,125 +344,6 @@ describe('unit · output that ends where it was cut off', () => {
   ])('%s', (_what, printed, shown) => {
     const env = { ...ENV, APP_SECRET: 'two words long' };
     expect(redactedPart(printed, env)).toBe(shown.replaceAll('#', '[redacted]'));
-  });
-});
-
-describe('unit · what a child was started with', () => {
-  /** As a gate's run has it: nothing here is known to the test after it. */
-  const known = (argv: readonly string[], printed: string): Promise<string> =>
-    inOneRun(async () => {
-      knowSecretsOf(undefined, argv);
-      return redactedText(printed);
-    });
-
-  test.each([
-    ['a flag', ['tool', '--token', 'argv-one']],
-    ['a flag with =', ['tool', '--token=argv-one']],
-    ['a variable', ['env', 'API_KEY=argv-one', 'tool']],
-    ['a header', ['curl', '-H', 'Authorization: Bearer argv-one']],
-    ['a header with no blank in it', ['curl', '-H', 'Authorization:Bearer argv-one']],
-    ['a scheme and the next word', ['curl', '-H', 'Authorization:', 'bearer argv-one']],
-    ['a value of another flag', ['tool', '--define=API_TOKEN=argv-one']],
-  ])('the value of %s is cut wherever it stands', async (_what, argv) => {
-    expect(await known(argv, 'argv-one was refused')).toBe('[redacted] was refused');
-    expect(credentialInText(argv)).toBe(false);
-  });
-
-  test('is looked for as it is: a quote in an argument is a letter of it', async () => {
-    for (const value of [`"abcde`, `'abcd'`, 'a b c d']) {
-      expect(await known(['tool', '--password', value], `said ${value} x`)).toBe(
-        'said [redacted] x',
-      );
-      expect(await known(['tool', `--password=${value}`], `said ${value} x`)).toBe(
-        'said [redacted] x',
-      );
-    }
-  });
-
-  test('a value of a few letters is not looked for, and a word that is no value is not one', async () => {
-    expect(await known(['tool', '--token', 'abcde', '--port', '300000'], 'abcde 300000')).toBe(
-      'abcde 300000',
-    );
-  });
-
-  test.each([
-    ['a shell’s line', ['sh', '-c', 'tool --password al\\ pha']],
-    ['a line of quotes', ['bash', '-lc', `tool --password 'al'"pha"`]],
-    ['a line that begins with it', ['sh', '-c', 'API_KEY=alpha tool']],
-    ['one that a runner takes as it is', ['concurrently', 'API_KEY=alpha;tool']],
-    ['a program’s text', ['bun', '-e', 'API_KEY="alpha"; run()']],
-    ['a connection string', ['tool', 'Server=db;Password=alpha']],
-    ['a URL in a shell’s line', ['sh', '-c', 'psql postgres://u:alpha@db/x']],
-    ['a URL', ['psql', 'postgres://u:alpha@db/x']],
-    ['a URL behind a credential’s flag', ['tool', '--database-url=postgres://u:alpha@db/x']],
-  ])('with a credential inside of %s, nothing of what it printed is shown', (_what, command) => {
-    const result = {
-      command,
-      code: 1,
-      ok: false,
-      stdout: 'al pha',
-      stderr: '\nalpha\n',
-      durationMs: 1,
-    };
-    for (const shown of [
-      execOutput(redactedRun(result)),
-      redactedOutput(command, 'al pha\nalpha'),
-      execOutput(redactedRun({ ...result }, true)),
-    ]) {
-      expect(shown).toStartWith('[not shown: ');
-      expect(shown).toContain('in the environment');
-      expect(shown).not.toMatch(/al ?pha|\n/);
-    }
-    expect(execOutput(redactedRun({ ...result, stdout: '', stderr: ' ' }))).toBe('');
-    expect(redactedOutput(command, '')).toBe('');
-  });
-
-  // Two pipes keep no order between them: what one leaves open may go on in the other.
-  test('what one stream leaves open withholds the other, whichever it was, and says so', () => {
-    const run = { command: ['tool'], code: 1, ok: false, durationMs: 1 };
-    const notice = expect.stringMatching(/^\[the rest is not shown: [^\n]*\]\n\n$/);
-    for (const open of ['ok\npassword="bravo', 'ok\npassword="bravo\n', 'ok\ncookies: [\n']) {
-      const other = 'alpha"\n\n(fail) two';
-      const first = redactedRun({ ...run, stdout: open, stderr: other });
-      expect(first).toMatchObject({
-        stdout: expect.stringMatching(/^ok\n.*\]\n?$/),
-        stderr: notice,
-      });
-      const second = redactedRun({ ...run, stdout: other, stderr: open }, true);
-      expect(second).toMatchObject({ stdout: notice, stderr: expect.stringMatching(/^ok\n/) });
-      expect(JSON.stringify([first, second])).not.toMatch(/alpha|bravo|two/);
-    }
-    // Nothing to withhold is not said to be; and a line that is closed withholds nothing.
-    expect(redactedRun({ ...run, stdout: 'password="a', stderr: '\n' }).stderr).toBe('\n');
-    expect(redactedRun({ ...run, stdout: 'password="a"', stderr: 'two' }).stderr).toBe('two');
-  });
-
-  test('a file or a variable by such a name is no text with a credential in it', () => {
-    for (const command of [
-      ['bun', 'test', './token=postgres.test.ts', './src/Basic Auth.test.ts'],
-      ['sh', '-c', 'sleep 1; echo token'],
-      ['docker', 'run', '-e', 'API_KEY=alpha', 'image'],
-      ['git', 'clone', 'https://git@host/a:b'],
-    ])
-      expect(credentialInText(command)).toBe(false);
-  });
-
-  test('is known to its own run and to every step of it, and to nothing after it', async () => {
-    const env = { API_TOKEN: 'env-of-one-run' };
-    const said = 'env-of-one-run';
-    const other = Promise.withResolvers<void>();
-    const beside = inOneRun(async () => {
-      await other.promise;
-      return redactedText(said);
-    });
-    await inOneRun(async () => {
-      await Promise.resolve().then(() => knowSecretsOf(env));
-      expect(redactedText(said)).toBe('[redacted]');
-      expect(holdsKnownSecret(said)).toBe(true);
-      other.resolve();
-      expect(await beside).toBe(said);
-    });
-    expect(redactedText(said)).toBe(said);
   });
 });
 

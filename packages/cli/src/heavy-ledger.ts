@@ -14,6 +14,8 @@
 
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import type { MadeAt } from './heavy-age';
+import { machineUpMs } from './heavy-age';
 import { HeavyLedgerUnavailableError, HeavyWaitExpiredError } from './heavy-errors';
 import type { Held, LedgerEntry, LedgerHold, LedgerLine, Live } from './heavy-files';
 import {
@@ -67,7 +69,10 @@ export interface ReserveInput {
   readonly cwd: string;
   readonly tryLock: TryLock;
   readonly pollMs?: number;
-  /** Give up after this long in the queue. `0` is one attempt; unset waits for as long as it takes. */
+  /**
+   * Give up this long after the call, the wait to join the queue included: no place is given later.
+   * `0` is one attempt; unset waits for as long as it takes.
+   */
   readonly maxWaitMs?: number;
   /** The CPU reading the head is judged by (`heavy-pressure.ts`); absent, CPU never holds it. */
   readonly cpu?: () => CpuReading;
@@ -106,7 +111,7 @@ const takenInMain = (all: readonly LedgerEntry[]): Taken => {
  */
 const takenInBoth = (all: readonly LedgerEntry[]): Taken => ({ usedMb: sumMb(all), holds: all });
 
-/** Past `maxWaitMs`, for a gate that another line's check has: until then nothing was asked. */
+/** What `maxWaitMs: 0` waits for a gate that another line's check has: until then nothing was asked. */
 const GATE_BUSY_MS = 1_000;
 const GATE_POLL_MS = 5;
 
@@ -120,6 +125,12 @@ export interface LedgerWait {
   /** Set when memory fits and the CPU is what holds the head back. */
   readonly cpu?: CpuReading;
 }
+
+/** Now, by the wall clock and by one that nobody sets. */
+const madeNow = (): MadeAt => {
+  const up = machineUpMs();
+  return { at: Date.now(), ...(up === undefined ? {} : { up }) };
+};
 
 export const readLedger = (
   dir: string,
@@ -157,12 +168,12 @@ export function unitsThatFit(input: {
  * time and never across a wait, so a head that dies leaves nothing behind.
  */
 export async function reserve(input: ReserveInput): Promise<Reservation> {
-  const { dir, tryLock, capacityMb, unitMb, units } = input;
+  const started = performance.now();
+  const { dir, tryLock, capacityMb, unitMb, units, maxWaitMs } = input;
   const baseMb = input.baseMb ?? 0;
   // A NaN passes `??` and would turn the wait into a spin on the ledger directory.
   const pollMs = Number.isFinite(input.pollMs) ? (input.pollMs as number) : LEDGER_POLL_MS;
   prepareLedger(dir);
-  const started = performance.now();
   const base = {
     pid: process.pid,
     label: input.label,
@@ -181,8 +192,9 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
   const ticket = await joinQueue(
     dir,
     line,
-    { ...base, mb: baseMb + units * unitMb, at: Date.now() },
+    { ...base, mb: baseMb + units * unitMb, ...madeNow() },
     tryLock,
+    maxWaitMs,
   );
   if (ticket === undefined) throw new HeavyLedgerUnavailableError('a new queue file was locked');
   const minUnits = input.minUnits ?? 1;
@@ -219,9 +231,11 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
               cpuBlockedAt ??= at;
               cpu = reading;
             } else cpuBlockedAt = undefined;
-            if (granted > 0 && verdict === 'admit') {
+            // Over is over, also with a place to give; `0` has no time, and its one attempt is this.
+            const over = maxWaitMs !== undefined && maxWaitMs > 0 && at - started >= maxWaitMs;
+            if (granted > 0 && verdict === 'admit' && !over) {
               const mb = baseMb + granted * unitMb;
-              const entry = { ...base, at: Date.now() };
+              const entry = { ...base, ...madeNow() };
               const holdName = unique();
               const hold = createEntry(dir, 'holds', holdName, { ...entry, mb }, tryLock);
               if (hold === undefined) {
@@ -285,9 +299,8 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
         said = key;
         input.onWait?.(wait);
       }
-      const { maxWaitMs } = input;
       const left = (maxWaitMs ?? Number.POSITIVE_INFINITY) - (performance.now() - started);
-      if (maxWaitMs !== undefined && left <= (gateBusy ? -GATE_BUSY_MS : 0)) {
+      if (maxWaitMs !== undefined && left <= (gateBusy && maxWaitMs === 0 ? -GATE_BUSY_MS : 0)) {
         throw new HeavyWaitExpiredError({ label: input.label, maxWaitMs, wait });
       }
       await Bun.sleep(gateBusy ? Math.min(pollMs, GATE_POLL_MS) : Math.min(pollMs, left));

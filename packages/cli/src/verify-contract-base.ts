@@ -7,6 +7,7 @@ import { MANIFEST_FILENAME, parseManifest } from '@ultimat3/manifest';
 import { DEFAULT_BASE, DEFAULT_REMOTE, defaultBase, fetchFixFor } from './affected-base';
 import type { Runner } from './exec';
 import { msg } from './messages';
+import type { PushStart } from './verify-contract-push';
 import { pushStart } from './verify-contract-push';
 import type { Unread } from './verify-contract-self';
 import { said } from './verify-contract-self';
@@ -78,8 +79,7 @@ async function previous({ commit, at, hasParent }: Checkout): Promise<PublishedB
  * A push to the default branch, against the commit it started from. Where that cannot be read, the
  * commit before HEAD, and why: a break in an earlier commit of the push is not seen then.
  */
-async function pushed(repo: Checkout, env: Env): Promise<PublishedBaseline> {
-  const start = await pushStart(env);
+async function pushed(repo: Checkout, start: PushStart | undefined): Promise<PublishedBaseline> {
   if (start === undefined) return previous(repo);
   const { commit: from } = start;
   if (from === undefined) {
@@ -130,6 +130,8 @@ export async function publishedBaseline(
   const headOnly = { notice: msg('cli.verify.contract.head', { file }) };
   const head = await repo.commit('HEAD');
   if (head === undefined) return headOnly;
+  const start = ci ? await pushStart(env) : undefined;
+  if (start?.toDefault === true) return pushed(repo, start);
   const ref = await defaultBase(runner, root).catch(() => DEFAULT_BASE);
   const tip = await repo.commit(ref);
   if (tip === undefined) {
@@ -137,13 +139,19 @@ export async function publishedBaseline(
     const fix = fetchFixFor(wanted);
     const notice = msg('cli.verify.contract.baseUnfetched', { ref: wanted, file, fix });
     if (!ci || !(await repo.hasParent())) return { notice };
-    return { notice, unread: { reason: 'defaultUnfetched', at: wanted } };
+    const own = start?.commit === undefined ? undefined : await pushed(repo, start);
+    if (own?.unread !== undefined) return own;
+    if (own?.manifest === undefined) {
+      return { notice, unread: { reason: 'defaultUnfetched', at: wanted } };
+    }
+    const unread: Unread = { reason: 'defaultUnfetchedPush', at: wanted };
+    return { ...own, notice: `${own.notice}\n${said(unread).why}`, unread };
   }
-  if (ci && pushedTo(ref, env)) return pushed(repo, env);
+  if (ci && pushedTo(ref, env)) return pushed(repo, start);
   const fork = (await gitOut(root, runner, ['merge-base', 'HEAD', ref]))?.trim();
   if (fork === undefined || fork === '') {
     return repo.at(tip, msg('cli.verify.contract.baseTip', { file, ref }));
   }
   if (fork !== head) return repo.at(fork, msg('cli.verify.contract.mergeBase', { file, ref }));
-  return ci ? pushed(repo, env) : headOnly;
+  return ci ? pushed(repo, start) : headOnly;
 }

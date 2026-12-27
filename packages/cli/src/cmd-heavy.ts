@@ -24,7 +24,7 @@ import { msg } from './messages';
 import type { CommandResult } from './output';
 import { findingFrom } from './output';
 import { flagBool, flagString } from './parse';
-import { redactedWords } from './verify-stalled-redact';
+import { inOneRun, knowSecretsOf, redactedWords } from './verify-stalled-redact';
 
 /** Read through `readIntFlag`, which refuses `5m`, `NaN` and a fraction with the flag's name. */
 const MAX_WAIT_FLAG = 'max-wait';
@@ -40,11 +40,12 @@ const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
 
 /**
  * The run as the ledger's files, the wait lines and a finding name it: a command line may hold a
- * credential, and each of them is read by others, so none is ever given it as it was typed.
+ * credential, and each of them is read by others, so none is ever given it as it was typed. What the
+ * command is given as one is known by now (`runHeavy`), and cut from the label as well.
  */
 function shownRun(ctx: CommandContext) {
   const { json, passthrough } = ctx.args;
-  const shown = (words: readonly string[]) => redactedWords(words, ctx.env);
+  const shown = (words: readonly string[]) => redactedWords(words);
   const kept = ['cwd', 'label', 'mb', MAX_WAIT_FLAG].flatMap((name) => {
     const value = flagString(ctx.args, name);
     return value === undefined ? [] : [`--${name}`, value];
@@ -62,10 +63,17 @@ function shownRun(ctx: CommandContext) {
   };
 }
 
-export async function runHeavy(
+export const runHeavy = (
   ctx: CommandContext,
   limitMs: number = SHORT_LIMIT_MS,
-): Promise<CommandResult> {
+): Promise<CommandResult> =>
+  inOneRun(() => {
+    // Before anything of the run is named: a label may repeat the value of an argument.
+    knowSecretsOf(ctx.env, ctx.args.passthrough);
+    return runKnown(ctx, limitMs);
+  });
+
+async function runKnown(ctx: CommandContext, limitMs: number): Promise<CommandResult> {
   const command = ctx.args.passthrough;
   const first = command[0];
   if (first === undefined || ctx.args.positionals.length > 0) {
@@ -80,7 +88,7 @@ export async function runHeavy(
   const envelope = { command: 'heavy', ...(stream === undefined ? {} : { stream }) };
   const path = ctx.env['PATH'];
   if (Bun.which(first, { cwd: ctx.cwd, ...(path === undefined ? {} : { PATH: path }) }) === null) {
-    const [named = ''] = redactedWords([first], ctx.env);
+    const [named = ''] = redactedWords([first]);
     const finding = findingFrom(new HeavyCommandNotFoundError(named));
     return { ...envelope, ok: false, summary: finding.cause, findings: [finding], exitCode: 127 };
   }

@@ -3,13 +3,17 @@
 // Both stops come through here, the deadline's and the idle limit's (`verify-stalled-idle.ts`), and
 // so does all their output: read raw for how far each file got, shown only cut of credentials.
 
+// why: Bun ships no path-relative primitive.
+import { relative, resolve } from 'node:path';
 import type { TestType } from '@ultimat3/testing';
 import { TEST_TYPES } from '@ultimat3/testing';
 import type { ExecResult, OutputStream, Runner } from './exec';
 import { execOutput } from './exec';
+import { normalPath } from './test-verdict';
 import type { InFlightRun, StepGuard } from './verify-deadline';
 import { raceDeadline } from './verify-deadline';
-import { clipTail, isBunTest, testFailures } from './verify-failed-runs';
+import type { RedRun } from './verify-failed-runs';
+import { clipTail, failedRuns, isBunTest, reportedBy, testFailures } from './verify-failed-runs';
 import type { StoppedExpiry, StoppedRun } from './verify-stalled';
 import { stoppedOutput } from './verify-stalled';
 import type { TestRunOutput } from './verify-stalled-files';
@@ -27,7 +31,8 @@ type Streams = Readonly<Record<OutputStream, string>>;
 
 interface RecordedRun {
   readonly command: readonly string[];
-  /** As it was printed. Absent while it runs, and for good when it never settled. */
+  readonly cwd: string;
+  /** As it was printed. Absent while it runs, and for good when it never settled or was rejected. */
   readonly result?: ExecResult;
   /** What it has printed so far, while there is no `result`. */
   readonly streamed?: Streams;
@@ -81,6 +86,7 @@ const soFar = (command: readonly string[], streamed?: Streams): ExecResult => {
 export function recordRuns(runner: Runner): RunRecord {
   interface Run {
     readonly command: readonly string[];
+    readonly cwd: string;
     /** Dropped once there is a `result`, which has it whole. */
     streamed?: Record<OutputStream, string>;
     result?: ExecResult;
@@ -91,7 +97,7 @@ export function recordRuns(runner: Runner): RunRecord {
   return {
     runner: async (command, options) => {
       const streamed = { stdout: '', stderr: '' };
-      const run: Run = { command, streamed };
+      const run: Run = { command, cwd: options.cwd, streamed };
       runs.push(run);
       const result = await runner(command, {
         ...options,
@@ -106,8 +112,9 @@ export function recordRuns(runner: Runner): RunRecord {
       return result;
     },
     read: () =>
-      runs.map(({ command, result, streamed }) => ({
+      runs.map(({ command, cwd, result, streamed }) => ({
         command,
+        cwd,
         ...(result && { result }),
         ...(streamed && { streamed: { ...streamed } }),
       })),
@@ -125,18 +132,23 @@ export function recordRuns(runner: Runner): RunRecord {
   };
 }
 
-/** Bun reports on stderr; what a test logs is stdout, and no line there is bun's own. */
-const reportedBy = (result: ExecResult): string =>
-  result.stderr.trim() === '' ? result.stdout : result.stderr;
-
 const secondsOf = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 
-const settledRun = (command: readonly string[], result: ExecResult) => ({
-  test: { command, text: reportedBy(result) },
+/** A run that was over before the stop, whether or not it had a result. */
+const settledRun = ({ command, dir, result, part }: RedRun) => ({
+  // Of a part nothing says how far it got.
+  test: {
+    command,
+    ...(dir === undefined ? {} : { dir }),
+    ...(part === true ? {} : { text: reportedBy(result) }),
+  },
   printed: {
     command,
-    ended: `exit ${String(result.code)} after ${secondsOf(result.durationMs)}`,
-    text: execOutput(redactedRun(result)),
+    ended:
+      part === true
+        ? 'gave no result: what could be read of it'
+        : `exit ${String(result.code)} after ${secondsOf(result.durationMs)}`,
+    text: execOutput(redactedRun(result, part)),
   },
 });
 
@@ -161,29 +173,31 @@ const shownRun = (
 };
 
 const cutRun = (run: StoppedRun) => {
-  const { command, gateStops, unnamedStops, reported, output, unended } = run;
+  const { command, dir, gateStops, unnamedStops, reported, output, unended } = run;
   const text = unended === true ? undefined : (reported ?? output);
   return {
     test: {
       command,
       stopped: true,
+      ...(dir === undefined ? {} : { dir }),
       ...(text === undefined ? {} : { text }),
       ...(gateStops === undefined ? {} : { gateStops }),
       ...(unnamedStops === undefined ? {} : { unnamedStops }),
     },
     printed: {
       command,
-      ended: `stopped${run.runningMs === undefined ? '' : ` after ${secondsOf(run.runningMs)}`}${unended === true ? ', and never ended: what could be read of it' : ''}`,
+      ended: `stopped${run.runningMs === undefined ? '' : ` after ${secondsOf(run.runningMs)}`}${unended === true ? ', and gave no result: what could be read of it' : ''}`,
       text: stoppedOutput(run),
     },
   };
 };
 
 /** Whether a red run says of any file that it failed: a preload that throws is no file's failure. */
-function namesFailure(run: TestRunOutput): boolean {
-  if (runOutcomes(run).some((file) => file.verdict === 'failed')) return true;
+function namesFailure({ command, result }: RedRun): boolean {
+  const text = reportedBy(result);
+  if (runOutcomes({ command, text }).some((file) => file.verdict === 'failed')) return true;
   const tally = testFailures();
-  tally.scan(run.text ?? '', (line) => line);
+  tally.scan(text, (line) => line, { command });
   return tally.read().files.length > 0;
 }
 
@@ -239,24 +253,35 @@ export async function stopStep(input: {
   const waiting = [...expired.inFlight];
   const cut: StoppedRun[] = [];
   const runs: { readonly test: TestRunOutput; readonly printed: PrintedRun }[] = [];
-  let redRuns = 0;
-  for (const [index, { command, result }] of atStop.entries()) {
+  const red: RedRun[] = [];
+  for (const [index, { command, cwd, result }] of atStop.entries()) {
     const now = result ?? after[index]?.result;
+    const dir = normalPath(relative(resolve(input.selecting.root), resolve(cwd)));
     const at = result === undefined ? waiting.findIndex((run) => run.command === command) : -1;
     const [run] = at < 0 ? [] : waiting.splice(at, 1);
     if (run === undefined) {
-      if (now === undefined) continue;
-      const settled = settledRun(command, now);
-      runs.push(settled);
-      if (isBunTest(command) && !now.ok && !namesFailure(settled.test)) redRuns += 1;
+      // In flight no more and with no result: its runner rejected, and what it streamed is all there is.
+      const settled: RedRun =
+        now === undefined
+          ? { command, dir, result: soFar(command, after[index]?.streamed), part: true }
+          : { command, dir, result: now };
+      runs.push(settledRun(settled));
+      if (!settled.result.ok) red.push(settled);
       continue;
     }
-    const shown = shownRun(run, after[index]);
+    const shown = { ...shownRun(run, after[index]), dir };
     cut.push(shown);
     runs.push(cutRun(shown));
   }
+  const failed = failedRuns(red);
+  const redRuns = red.filter((run) => isBunTest(run.command) && !namesFailure(run)).length;
+  const lost = red.some((run) => run.part === true) || cut.some((run) => run.unended === true);
   // The guard's own list stays whole, whatever it was handed past the record.
-  const expiry = { ...expired, inFlight: [...cut, ...waiting.map((run) => shownRun(run))] };
+  const expiry = {
+    ...expired,
+    inFlight: [...cut, ...waiting.map((run) => shownRun(run))],
+    ...(failed === undefined ? {} : { failed }),
+  };
   const outcomes = await outcomesOf(
     input.selecting,
     input.step,
@@ -275,7 +300,7 @@ export async function stopStep(input: {
       ...outcomes,
       ...(redRuns === 0 ? {} : { redRuns }),
       ...(output === undefined ? {} : { output }),
-      ...(cut.some((run) => run.unended === true) ? { unended: true } : {}),
+      ...(lost ? { unended: true } : {}),
     },
   };
 }

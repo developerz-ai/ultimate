@@ -1,10 +1,19 @@
 // How far a stopped step's `bun test` runs got, file by file: finished and with what verdict, cut by
-// the stop, never started, or not told. Only what bun itself printed counts, and a doubt is never
-// read as a pass: the finding's `fix:` leaves out every file that is said to have finished here.
+// the stop, never started, or not told. A file has finished only by what bun printed of it itself, and
+// what is not sure is `unknown`: the finding's `fix:` leaves out every file that finished here.
 
-import { bunOutputOnce } from './bun-output';
+// why: Bun ships no path-join primitive.
+import { posix } from 'node:path';
+import { bunOutputOnce, isGroupEnd, testFileHeader } from './bun-output';
 import { failingFiles, normalPath } from './test-verdict';
-import { markOf, parallelHeaders, sectionsOf, serialHeaders } from './verify-stalled-headers';
+import type { Headers } from './verify-stalled-headers';
+import {
+  headersIn,
+  markOf,
+  parallelHeaders,
+  sectionsOf,
+  serialHeaders,
+} from './verify-stalled-headers';
 import { workerStopPath } from './verify-worker-stops';
 
 /** One test file of a stopped step. A `type`: it rides in `Finding.meta`. */
@@ -12,8 +21,8 @@ export type FileOutcome = {
   /** Relative to the step's root, as the suite's discovery spells it. */
   readonly path: string;
   /**
-   * As the step was stopped: `interrupted` was running, `never_started` had printed nothing, and of
-   * an `unknown` one its run did not say (a run whose workers could not be asked, on Windows).
+   * As the step was stopped: `interrupted` was running, `never_started` had not been handed to a run,
+   * or its serial run was in a file before it, and of an `unknown` one its run did not say.
    */
   readonly status: 'finished' | 'interrupted' | 'never_started' | 'unknown';
   /**
@@ -31,6 +40,8 @@ export interface TestRunOutput {
    * comes out. Absent when it never settled, and then nothing is known of its files.
    */
   readonly text?: string;
+  /** Where it was started, relative to the step's root: it names its files from there. */
+  readonly dir?: string;
   /** The stop ended it. Absent or false: it had ended by itself. */
   readonly stopped?: boolean;
   /** `InFlightRun.gateStops`. */
@@ -46,6 +57,10 @@ const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 export const filesOfRun = (command: readonly string[]): readonly string[] => [
   ...new Set(command.slice(2).filter((arg) => !arg.startsWith('--') && TEST_FILE.test(arg))),
 ];
+
+/** `path` as the step's root has it, of a run that was started in `dir`. */
+export const fromRoot = (path: string, dir = ''): string =>
+  dir === '' || posix.isAbsolute(path) ? path : posix.join(dir, normalPath(path));
 
 const namesFiles = (run: TestRunOutput): boolean => filesOfRun(run.command).length > 0;
 
@@ -98,182 +113,135 @@ const finished = (path: string, verdict: Verdict): FileOutcome => ({
   verdict,
 });
 
-/** A file that did not finish: a test that had failed in it stays failed. */
-const unfinished = (path: string, status: FileOutcome['status'], lines?: readonly string[]) =>
-  lines !== undefined && verdictOf(path, lines) === 'failed'
-    ? ({ path, status, verdict: 'failed' } as const)
-    : { path, status };
+/** A file that did not finish, or may not have: a test that had failed in it stays failed. */
+const unfinished = (path: string, status: FileOutcome['status'], verdict?: Verdict): FileOutcome =>
+  verdict === 'failed' ? { path, status, verdict } : { path, status };
 
-/** Bun's last line, `Ran 4 tests across 3 files.`: how many files it got through. */
-const CLOSING = /^Ran (\d+) tests? across (\d+) files?\./;
-interface Closing {
-  readonly tests: number;
-  readonly files: number;
+/** Bun's last line, `Ran 4 tests across 3 files.` A test that starts a `bun test` prints one too. */
+export const isSummary = (line: string): boolean =>
+  /^Ran \d+ tests? across \d+ files?\./.test(line);
+
+/**
+ * Bun's own headers in the output of `command`: the one answer to whose a line is, for how far a file
+ * got and for which one had failed. Without a list to check them against, a test file's name is one.
+ */
+export function headersOf(command: readonly string[], lines: readonly string[]): Headers {
+  const files = filesOfRun(command).map(normalPath);
+  if (files.length > 0 && !isParallel(command)) return serialHeaders(lines, files);
+  const printed = (): readonly string[] =>
+    lines.flatMap((line) => testFileHeader(line) ?? []).map(normalPath);
+  const named = new Set(files.length > 0 ? files : printed());
+  return { headers: (isParallel(command) ? parallelHeaders : headersIn)(lines, named) };
 }
-/** Of a stopped run only when it counts every file: a test can print a run's closing line too. */
-function closingOf(lines: readonly string[], files: number, stopped: boolean): Closing | undefined {
-  const said = CLOSING.exec(lines.findLast((line) => line !== '') ?? '');
-  if (said === null || (stopped && Number(said[2]) < files)) return undefined;
-  return { tests: Number(said[1]), files: Number(said[2]) };
-}
 
-/** What bun counts of these lines as tests: an error outside a test is a failed one to it. */
-const countedOf = (lines: readonly string[]): number =>
-  lines.filter((line) => markOf(line) !== undefined || line.startsWith('# Unhandled error')).length;
+/**
+ * Whether a run prints each file's name as it starts it. One that prints failures alone
+ * (`onlyFailures`, an agent's shell) has something under each: a failure, or what a test wrote.
+ */
+export const namesEach = (sections: ReadonlyMap<string, readonly string[]>): boolean =>
+  [...sections.values()].some(
+    (lines) =>
+      lines.every((line) => line === '' || isGroupEnd(line)) ||
+      lines.some((line) => ['pass', 'skip', 'todo'].includes(markOf(line) ?? '')),
+  );
 
-interface ReadRun {
+interface ReadRun extends TestRunOutput {
   readonly files: readonly string[];
   readonly lines: readonly string[];
-  readonly closing: Closing | undefined;
+  /** It ended by itself, and as it should: its last line is bun's summary. */
+  readonly ended: boolean;
 }
 
 /**
- * The files a run says nothing of. `--parallel` prints no header for a file without a test, so they
- * had finished when bun's closing line counts them all, and else they never started.
+ * A serial run prints a file's header when the file STARTS, so the next one's says that it ended. The
+ * last one is where the run was, unless it is the last of all with a summary behind it: the run's own,
+ * or one that a test in it printed.
  */
-const silent = ({ files, closing }: ReadRun, printed: ReadonlyMap<string, unknown>) => {
-  const quiet = files.filter((path) => !printed.has(path));
-  const over = closing !== undefined && closing.files - printed.size >= quiet.length;
-  return (path: string): FileOutcome =>
-    over ? finished(path, 'none') : { path, status: 'never_started' };
-};
-
-/**
- * A serial run prints a file's header when the file STARTS: the last one is where it was, unless a
- * name behind it may be a header or a test's text (`undecided`), and then it was in one of these. A
- * run that a test started prints a closing line too, of as many files perhaps. A stopped run's own
- * comes when each file has its header, and counts the tests that were printed.
- */
-function serialOutcomes(read: ReadRun, stopped: boolean): readonly FileOutcome[] {
-  const { headers, undecided, ordered, doubted } = serialHeaders(read.lines, read.files);
-  const every = sectionsOf(read.lines, [...headers, ...undecided]);
-  const tests = countedOf(read.lines);
-  const own = !stopped || (every.size === read.files.length && read.closing?.tests === tests);
-  const run = own ? read : { ...read, closing: undefined };
-  // Each file had its header where bun closed the run over all of them.
-  const over = run.closing !== undefined && run.closing.files >= read.files.length;
-  const open = new Set(over ? [] : undecided.map(({ path }) => path));
-  const begun = new Set(headers.map(({ path }) => path));
-  const sections = over ? every : new Map([...every].filter(([path]) => begun.has(path)));
-  const last = run.closing === undefined ? headers.at(-1)?.path : undefined;
-  const marks = new Set(run.lines.map(markOf));
-  // A reporter set to print failures alone (`bunfig.toml`): its last header is the last failure, and
-  // before the first it prints none, though a full one names a file as it starts.
-  const failuresOnly =
-    !ordered && stopped && marks.has('fail') && !marks.has('pass') && !marks.has('skip');
-  const mute = stopped && sections.size === 0;
-  const unprinted = silent(run, sections);
-  return run.files.map((path) => {
-    const lines = sections.get(path);
-    if (lines === undefined) {
-      const doubt = failuresOnly || mute || open.has(path) || (stopped && doubted.has(path));
-      return doubt ? { path, status: 'unknown' } : unprinted(path);
-    }
-    if (path === last && open.size > 0) return unfinished(path, 'unknown', lines);
-    if (path !== last || failuresOnly) return finished(path, verdictOf(path, lines));
-    // A process that ended by itself and printed no summary died in this file.
-    return stopped ? unfinished(path, 'interrupted', lines) : finished(path, 'failed');
+function serialOutcomes({
+  command,
+  files,
+  lines,
+  ended,
+  stopped,
+}: ReadRun): readonly FileOutcome[] {
+  const read = headersOf(command, lines);
+  const sections = sectionsOf(lines, read);
+  const each = namesEach(sections);
+  const sure = read.doubt === undefined;
+  const last = sections.size - 1;
+  return files.map((path, at) => {
+    const under = sections.get(path);
+    if (under === undefined) return { path, status: each && sure ? 'never_started' : 'unknown' };
+    const verdict = verdictOf(path, under);
+    // A silent file and one with no test look alike where not each one is named.
+    if ((at < last || (ended && sure)) && (each || verdict === 'failed'))
+      return finished(path, verdict);
+    const over = at === files.length - 1 && under.some(isSummary);
+    const running = stopped === true && at === last && each && sure && !over;
+    return unfinished(path, running ? 'interrupted' : 'unknown', verdict);
   });
 }
 
-const NO_WORKER = /^(?:no live workers|failed to (?:re)?spawn test worker)/;
-
-/** `✗ a.test.ts (no live workers)`: a file that ended with no result of its own, and why. */
-function crossedOut(line: string): { readonly path: string; readonly why: string } | undefined {
+/** `✗ a.test.ts (no live workers)`: a file bun gave up, and why. A crash is a result, and no such line. */
+function givenUp(line: string): string | undefined {
   const at = line.lastIndexOf(' (');
-  if (!line.startsWith('✗ ') || at < 0) return undefined;
-  return { path: normalPath(line.slice(2, at)), why: line.slice(at + 2) };
+  return line.startsWith('✗ ') && at > 0 && !line.startsWith(' (worker crashed', at)
+    ? normalPath(line.slice(2, at))
+    : undefined;
 }
 
 /**
- * The files bun gave up because no worker was left to take them. It
- * does so after a stop, when each worker it starts again is killed as well, and its closing line
- * counts them. Any other reason but a crash, which is a failure, leaves the file in doubt.
+ * A `--parallel` run prints a header with a file's first result, so a header is no sign of the end.
+ * What was still held is said by the worker stops, one for each worker that was there: where bun named
+ * a file for all of them, one that has a result and is not among these had finished.
+ *
+ * Bun starts a worker again for each one killed, and the stop kills those too. No more stops than
+ * workers, and none was a replacement's. Else one that had printed before the first stop, or by it, was
+ * a first worker's, and the rest cannot be told apart: a worker with much memory dies after its
+ * neighbour's replacement. A file with no result is one with no test, or one that never began.
  */
-function givenUp(
-  lines: readonly string[],
-  files: ReadonlySet<string>,
-): ReadonlyMap<string, FileOutcome['status']> {
-  const left = new Map<string, FileOutcome['status']>();
-  for (const line of lines) {
-    const { path, why } = crossedOut(line) ?? { path: '', why: '' };
-    if (!files.has(path) || why.startsWith('worker crashed')) continue;
-    left.set(path, NO_WORKER.test(why) ? 'never_started' : 'unknown');
-  }
-  return left;
-}
-
-/**
- * A `--parallel` run prints a header with a file's first result, so a header is no sign of the end:
- * what is still held is said by the worker stops. Bun starts a worker again for each one killed, and
- * the stop kills those too. Their order is no sign of which is which: a worker with much memory dies
- * after its neighbour's replacement. A file printed before the first stop, or by it, was a first
- * worker's; where these are not one for each worker, the rest cannot be told apart. With
- * fewer stops than workers, or a killed worker that bun named no file for, and no closing line, any
- * file printed so far may be the one that worker held. Where the run states no width, so may each.
- * A stopped run's own closing line counts what was printed of its files: one for each that was
- * crossed out, whatever it had printed before. One that counts more is another run's, or that of a
- * reporter that prints failures alone, and then no header is no sign that a file had not started.
- */
-function parallelOutcomes(
-  read: ReadRun,
-  stopped: boolean,
-  width: number | undefined,
-  { gateStops, unnamedStops = 0 }: Pick<TestRunOutput, 'gateStops' | 'unnamedStops'>,
-): readonly FileOutcome[] {
-  const files = new Set(read.files);
-  const stops = gateStopLines(read.lines, gateStops);
-  const headers = parallelHeaders(read.lines, files);
-  const sections = sectionsOf(read.lines, headers, new Set(stops));
-  const crossed = read.lines.flatMap((line) => crossedOut(line)?.path ?? []);
-  const gone = new Set(crossed);
-  const ran = [...sections].flatMap(([path, lines]) => (gone.has(path) ? [] : lines));
-  const tests = countedOf(ran) + crossed.length;
-  const run = !stopped || read.closing?.tests === tests ? read : { ...read, closing: undefined };
-  const marks = new Set([...sections.values()].flat().map(markOf));
-  const mute =
-    stopped &&
-    !['pass', 'skip', 'todo'].some((mark) => marks.has(mark)) &&
-    (marks.has('fail') || (read.closing?.tests ?? 0) > tests);
-  // A file first printed after the stop is a restarted worker's: it had not started before it.
-  const since = stops[0] ?? run.lines.length;
-  const before = new Set(headers.filter(({ at }) => at < since).map(({ path }) => path));
-  const cut = stops.map((at) => normalPath(workerStopPath(run.lines[at] ?? '') ?? ''));
-  const first = new Set(cut.filter((path) => before.has(path)));
-  const most = Math.min(width ?? Number.POSITIVE_INFINITY, run.files.length);
-  const told = (cut.length >= most && unnamedStops === 0) || run.closing !== undefined;
-  // No more stops than workers and each of them named: nothing says that one was replaced.
-  const each = width !== undefined && cut.length <= most && unnamedStops === 0;
-  const held = new Set(each ? cut : first);
-  const left = givenUp(run.lines, files);
-  const stoppedLate = new Set(cut);
-  const unprinted = silent(run, sections);
-  return run.files.map((path) => {
-    const lines = sections.get(path);
-    if (held.has(path)) return unfinished(path, 'interrupted', lines);
-    if (stoppedLate.has(path) && held.size < most) return unfinished(path, 'unknown', lines);
-    const why = left.get(path);
-    if (why !== undefined) return unfinished(path, why, lines);
-    if (!told) return unfinished(path, 'unknown', lines);
-    if (lines === undefined) return mute ? { path, status: 'unknown' } : unprinted(path);
-    if (before.has(path)) return finished(path, verdictOf(path, lines));
-    const late = unfinished(path, 'interrupted', lines);
-    return late.verdict === undefined ? { path, status: 'never_started' } : late;
+function parallelOutcomes(run: ReadRun): readonly FileOutcome[] {
+  const { command, files, lines, ended, stopped, gateStops, unnamedStops = 0 } = run;
+  const stops = gateStopLines(lines, gateStops);
+  const read = headersOf(command, lines);
+  const sections = sectionsOf(lines, read, new Set(stops));
+  const since = stops[0] ?? lines.length;
+  const before = new Set(read.headers.flatMap(({ path, at }) => (at < since ? [path] : [])));
+  const cut = new Set(stops.map((at) => normalPath(workerStopPath(lines[at] ?? '') ?? '')));
+  const first = unnamedStops === 0 && cut.size <= (widthOfRun(command) ?? 0);
+  const told = stopped === true ? cut.size > 0 && unnamedStops === 0 : ended;
+  const left = new Set(lines.flatMap((line) => givenUp(line) ?? []));
+  return files.map((path) => {
+    const under = sections.get(path);
+    const verdict = under === undefined ? 'none' : verdictOf(path, under);
+    if (cut.has(path))
+      return unfinished(path, first || before.has(path) ? 'interrupted' : 'unknown', verdict);
+    const over = told && before.has(path) && !left.has(path) && verdict !== 'none';
+    return over ? finished(path, verdict) : unfinished(path, 'unknown', verdict);
   });
 }
 
-/** What one `bun test` says of the files it was handed, in that order. */
+/**
+ * What one `bun test` says of the files it was handed, in that order. One handed a filter was handed
+ * none by name: of a `--parallel` one the files its workers held are known, by their stops.
+ */
 export function runOutcomes(run: TestRunOutput): readonly FileOutcome[] {
-  const files = [...new Set(filesOfRun(run.command).map(normalPath))];
-  if (run.text === undefined) return files.map((path) => ({ path, status: 'unknown' }));
-  const lines = bunOutputOnce(run.text)
-    .split('\n')
-    .map((line) => line.trimEnd());
-  const stopped = run.stopped === true;
-  const read = { files, lines, closing: closingOf(lines, files.length, stopped) };
-  return isParallel(run.command)
-    ? parallelOutcomes(read, stopped, widthOfRun(run.command), run)
-    : serialOutcomes(read, stopped);
+  const { command, dir, gateStops = [], stopped, text } = run;
+  const parallel = isParallel(command);
+  const handed = filesOfRun(command);
+  const files = [
+    ...new Set((handed.length === 0 && parallel ? gateStops : handed).map(normalPath)),
+  ];
+  const outcomes = (): readonly FileOutcome[] => {
+    if (text === undefined) return files.map((path) => ({ path, status: 'unknown' }));
+    const lines = bunOutputOnce(text)
+      .split('\n')
+      .map((line) => line.trimEnd());
+    const ended = stopped !== true && isSummary(lines.findLast((line) => line !== '') ?? '');
+    const read = { ...run, files, lines, ended };
+    return parallel ? parallelOutcomes(read) : serialOutcomes(read);
+  };
+  return outcomes().map((file) => ({ ...file, path: fromRoot(file.path, dir) }));
 }
 
 /**

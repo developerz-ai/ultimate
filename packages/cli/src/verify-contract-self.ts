@@ -16,9 +16,8 @@ interface Said {
   readonly fix: string;
 }
 
-const itself = (from: string): string =>
-  `${file} was read from ${from}, which describes the code beside it whatever that broke`;
-const OWN = itself('the commit under test');
+const ITSELF = 'which describes the code beside it whatever that broke';
+const OWN = `${file} was read from the commit under test, ${ITSELF}`;
 const NO_OWN = `HEAD has no ${file} that can be read`;
 
 /** A command that has to be part of the workflow, as opposed to one that repairs a checkout once. */
@@ -51,7 +50,7 @@ const NO_CHECKOUT =
 /** One sentence per reason. `Alone`: nothing stood in for what is missing, so nothing was compared. */
 const REASONS = {
   noCheckout: () => ({
-    why: `git reads no checkout here, so ${itself('disk')}`,
+    why: `git reads no checkout here, so ${file} on disk was compared, ${ITSELF}`,
     fix: NO_CHECKOUT,
   }),
   noCheckoutAlone: () => ({
@@ -61,6 +60,11 @@ const REASONS = {
   oneCommit: () => ({ why: `this checkout holds one commit, so ${OWN}`, fix: asStep(BASE_FETCH) }),
   defaultUnfetched: (ref) => ({
     why: `${ref} is not in this checkout, so ${OWN}`,
+    fix: asStep(BASE_FETCH),
+  }),
+  /** The start of a push is known without it. What the branch broke before that is not. */
+  defaultUnfetchedPush: (ref) => ({
+    why: `${ref} is not in this checkout, so only this push was compared, and a break an earlier one of its branch made is not seen`,
     fix: asStep(BASE_FETCH),
   }),
   baseUnfetched: (ref) => ({

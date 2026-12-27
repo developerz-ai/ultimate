@@ -210,7 +210,8 @@ async function againstCommitted(
       ...exposed.findings,
       ...broken,
       ...(judged?.deferred ?? []),
-      ...(unread === undefined ? [] : [unreadFinding(unread, false)]),
+      // Outside of git the file on disk was compared, and may be the one that was published.
+      ...(unread === undefined ? [] : [unreadFinding(unread, unread.reason === 'noCheckout')]),
     ],
     ...(notice === undefined ? {} : { output: notice }),
     ...(warnings.length === 0 ? {} : { warnings }),
@@ -231,12 +232,20 @@ export async function contractDiffOutcome(
 ): Promise<StepOutcome> {
   const outcome = await againstCommitted(root, runner, built, env);
   const pull = (env['GITHUB_BASE_REF'] ?? '') !== '';
-  // A first notice means HEAD's own manifest was not there to compare: that is the answer.
-  if (pull || outcome.output !== undefined) return outcome;
+  if (pull) return outcome;
   const { manifest, notice, unread } = await publishedBaseline(root, runner, env);
-  const untold = unread === undefined ? [] : [unreadFinding(unread, manifest !== undefined)];
+  // A first notice: HEAD has no manifest that can be read. What came before it may well have one, and
+  // the two reasons that say HEAD's was read in its place are not so.
+  const own = outcome.output;
+  const itself = unread?.reason === 'oneCommit' || unread?.reason === 'defaultUnfetched';
+  const untold =
+    unread === undefined || (own !== undefined && itself)
+      ? []
+      : [unreadFinding(unread, manifest !== undefined)];
+  if (own !== undefined && manifest === undefined && untold.length === 0) return outcome;
+  const output = own === undefined ? notice : `${own}\n${notice}`;
   if (manifest === undefined) {
-    return { ...outcome, findings: [...outcome.findings, ...untold], output: notice };
+    return { ...outcome, findings: [...outcome.findings, ...untold], output };
   }
   const judged = judge(manifest, built);
   const exposed = await exposureReport(root, judged.diff.exposed);
@@ -257,7 +266,7 @@ export async function contractDiffOutcome(
       ...[...exposed.findings, ...judged.deferred].filter((finding) => !said.has(finding.cause)),
       ...untold,
     ],
-    output: notice,
+    output,
     ...(warnings.length === 0 ? {} : { warnings }),
   };
 }

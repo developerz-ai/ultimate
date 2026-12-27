@@ -1,27 +1,26 @@
-// The guard's record of the runs that failed before a deadline: bounded however many there were,
-// and only a `bun test` run's `(fail)` lines are read as failing tests.
+// What is kept of the runs that failed before a stop: bounded however many there were, and only a
+// `bun test` run's `(fail)` lines are read as failing tests.
 
 import { describe, expect, test } from 'bun:test';
-import {
-  FAILED_LINES,
-  failedRunsTally,
-  OUTPUT_TAIL_CHARS,
-  testFailures,
-} from './verify-failed-runs';
+import { FAILED_LINES, failedRuns, OUTPUT_TAIL_CHARS, testFailures } from './verify-failed-runs';
 
-const BUN_TEST = ['bun', 'test', '--coverage'];
+const red = (stderr: string, command = ['bun', 'test', '--coverage']) => ({
+  command,
+  dir: '',
+  result: { command, code: 1, ok: false, stdout: '', stderr, durationMs: 1 },
+});
 
-describe('failedRunsTally', () => {
-  test('nothing added reads as absent', () => {
-    expect(failedRunsTally().read()).toBeUndefined();
+describe('failedRuns', () => {
+  test('of no run reads as absent', () => {
+    expect(failedRuns([])).toBeUndefined();
   });
 
   test('a thousand red slices keep a bounded tail, a whole count and every file once', () => {
-    const tally = failedRunsTally();
-    for (let slice = 0; slice < 1_000; slice += 1) {
-      tally.add(BUN_TEST, `s${String(slice % 10)}.test.ts:\n(fail) slice ${String(slice)}`);
-    }
-    const read = tally.read();
+    const read = failedRuns(
+      Array.from({ length: 1_000 }, (_, slice) =>
+        red(`s${String(slice % 10)}.test.ts:\n(fail) slice ${String(slice)}`),
+      ),
+    );
     expect(read?.count).toBe(1_000);
     expect(read?.lines).toHaveLength(FAILED_LINES);
     expect(read?.lines[0]).toBe('(fail) slice 0');
@@ -37,12 +36,10 @@ describe('failedRunsTally', () => {
     const before = process.env['PROBE_API_TOKEN'];
     process.env['PROBE_API_TOKEN'] = secret;
     try {
-      const tally = failedRunsTally();
       const filler = 'word '.repeat((OUTPUT_TAIL_CHARS - 40) / 5);
-      tally.add(BUN_TEST, `sent ${secret}${filler}`);
-      expect(tally.read()?.output).not.toContain('zzz');
-      tally.add(BUN_TEST, `again ${secret}${filler}`);
-      expect(tally.read()?.output).not.toContain('zzz');
+      const runs = [red(`sent ${secret}${filler}`), red(`again ${secret}${filler}`)];
+      expect(failedRuns(runs.slice(0, 1))?.output).not.toContain('zzz');
+      expect(failedRuns(runs)?.output).not.toContain('zzz');
     } finally {
       if (before === undefined) delete process.env['PROBE_API_TOKEN'];
       else process.env['PROBE_API_TOKEN'] = before;
@@ -50,9 +47,7 @@ describe('failedRunsTally', () => {
   });
 
   test("another program's `(fail)` is kept as output and never counted", () => {
-    const tally = failedRunsTally();
-    tally.add(['bunx', 'biome', 'check'], 'a.test.ts:\n(fail) check');
-    expect(tally.read()).toEqual({
+    expect(failedRuns([red('a.test.ts:\n(fail) check', ['bunx', 'biome', 'check'])])).toEqual({
       count: 0,
       lines: [],
       files: [],
@@ -64,7 +59,7 @@ describe('failedRunsTally', () => {
 describe('testFailures', () => {
   test('continues from a tally, under the file header each failure was printed below', () => {
     const tally = testFailures({ count: 1, lines: ['(fail) one'], files: ['a.test.ts'] });
-    tally.scan('\u001b[1mb.test.ts:\u001b[0m\n(pass) ok\n(fail) two\na.test.ts:\n  (fail) three');
+    tally.scan('\u001b[1mb.test.ts:\u001b[0m\n(pass) ok\n(fail) two\n\na.test.ts:\n  (fail) three');
     expect(tally.read()).toEqual({
       count: 3,
       lines: ['(fail) one', '(fail) two', '(fail) three'],

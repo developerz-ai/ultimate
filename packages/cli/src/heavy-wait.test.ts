@@ -1,7 +1,7 @@
 // What a waiter is told and how long it stays: the line that says what to do, and `maxWaitMs`, the
 // one bound on a queue that otherwise waits for as long as the holders run.
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 // why: a temp ledger per test; Bun ships no mkdtemp.
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 // why: the test's scratch root.
@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runnableHere } from './cli-runner';
 import { waitLine } from './heavy';
+import { lockPath, prepareLedger } from './heavy-files';
+import type { TryLock } from './heavy-flock';
 import { flockBinding } from './heavy-flock';
 import type { LedgerWait } from './heavy-ledger';
 import { reserve } from './heavy-ledger';
@@ -17,7 +19,9 @@ import { reserve } from './heavy-ledger';
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';
 const dirs: string[] = [];
+const clocks: { mockRestore(): void }[] = [];
 afterEach(() => {
+  for (const clock of clocks.splice(0)) clock.mockRestore();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 const scratch = (): string => {
@@ -98,6 +102,51 @@ describe.skipIf(NO_FLOCK)('reserve with maxWaitMs', () => {
     const held = await reserve(await input(scratch(), 'alone', 0));
     expect(held.units).toBe(1);
     held.release();
+  });
+
+  /** `performance.now` stands still, and goes on by what a test says. */
+  const clockByHand = () => {
+    let at = performance.now();
+    const clock = spyOn(performance, 'now').mockImplementation(() => at);
+    clocks.push(clock);
+    return { pass: (ms: number) => (at += ms) };
+  };
+
+  test('the wait for a place in the queue is part of it', async () => {
+    const dir = scratch();
+    prepareLedger(dir);
+    const plan = await input(dir, 'next', 1_000);
+    // Stopped while it joined, and so never done.
+    const joining = await lockPath(join(dir, 'joining'), 'a stopped process', plan.tryLock);
+    const clock = clockByHand();
+    const slow: TryLock = (fd, shared) => {
+      const got = plan.tryLock(fd, shared);
+      // Each look at that lock takes a tenth of what this run may wait.
+      if (!got && readdirSync(join(dir, 'queue')).length === 0) clock.pass(100);
+      return got;
+    };
+    const held = await reserve({ ...plan, tryLock: slow });
+    expect(held.waitedMs).toBeLessThan(1_000);
+    held.release();
+    joining.release();
+  });
+
+  test('a place that is free once it is over is not taken, but by the one attempt of 0', async () => {
+    const dir = scratch();
+    const clock = clockByHand();
+    // The last thing asked before a place is given.
+    const cpu = () => {
+      clock.pass(1_000);
+      return { source: 'psi', value: 1, limit: 80, busy: false } as const;
+    };
+    const late = await reserve({ ...(await input(dir, 'late', 1_000)), cpu }).catch(
+      (error: unknown) => error,
+    );
+    expect(late).toMatchObject({ code: 'X_HEAVY_WAIT_EXPIRED' });
+    expect([...readdirSync(join(dir, 'holds')), ...readdirSync(join(dir, 'queue'))]).toEqual([]);
+    const once = await reserve({ ...(await input(dir, 'once', 0)), cpu });
+    expect(once.units).toBe(1);
+    once.release();
   });
 
   test('a holder that leaves in time admits the waiter', async () => {

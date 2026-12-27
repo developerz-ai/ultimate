@@ -291,6 +291,63 @@ describe('contract-diff · a push of several commits', () => {
   });
 });
 
+describe('contract-diff · the start of a push is a baseline of its own', () => {
+  const [ALONE, WHOLE] = ['only this push was compared', 'the commit this push started from'];
+  /** The event as GitHub writes it: with the name of the default branch. */
+  const eventOf = async (before: string, ref: string) => {
+    const env = await pushEnv(before, 'push', `refs/heads/${ref}`);
+    const repository = { default_branch: 'main' };
+    await Bun.write(
+      env.GITHUB_EVENT_PATH,
+      JSON.stringify({ ref: `refs/heads/${ref}`, before, repository }),
+    );
+    return env;
+  };
+
+  test.each([
+    ['none', undefined],
+    ['a damaged one', DAMAGED],
+  ])('where HEAD commits no manifest: %s', async (_what, held) => {
+    const before = await commit(published, 'published');
+    if (held === undefined) await git(origin, 'rm', '-q', MANIFEST_FILENAME);
+    await commit(held, 'the manifest is gone');
+    const dir = await clone();
+    const outcome = await contractDiffOutcome(dir, exec, broken, await pushEnv(before));
+    expect([outcome.ok, outcome.findings, outcome.warnings]).toEqual([true, [], [SEEN]]);
+    expect(outcome.output).toContain(
+      `${MANIFEST_FILENAME} ${held === undefined ? 'is not committed' : ''}`.trim(),
+    );
+    expect(outcome.output).toEndWith(WHOLE);
+    // And one that is not here is told, with the fetch that brings it.
+    const shallow = await clone(1);
+    const { findings } = await contractDiffOutcome(shallow, exec, broken, await pushEnv(before));
+    expect(findings.map((one) => one.cause)).toEqual([
+      expect.stringMatching(/^not judged, nothing was compared: this push started from/),
+    ]);
+    const quiet = await contractDiffOutcome(shallow, exec, broken, { CI: 'true' });
+    expect(quiet.findings).toEqual([]);
+  });
+
+  test('where nothing in the checkout names the default branch, and the event does', async () => {
+    const before = await brokenEarlier();
+    const dir = await clone();
+    await git(dir, 'remote', 'set-head', 'origin', '--delete');
+    await git(dir, 'update-ref', '-d', 'refs/remotes/origin/main');
+    await git(dir, 'branch', '-qm', 'main', 'here');
+    const outcome = await contractDiffOutcome(dir, exec, broken, await eventOf(before, 'main'));
+    expect([outcome.findings, outcome.warnings]).toEqual([[], [SEEN]]);
+    expect(outcome.output).toEndWith(WHOLE);
+    // A branch beside it may have broken more in a push before this one: compared, and told.
+    const branch = await contractDiffOutcome(dir, exec, broken, await eventOf(before, 'feature'));
+    expect(branch.warnings).toEqual([SEEN]);
+    expect(branch.findings.map((one) => one.cause)).toEqual([
+      expect.stringMatching(
+        new RegExp(`^not judged as a whole: origin/main is not in this checkout, so ${ALONE}`),
+      ),
+    ]);
+  });
+});
+
 describe('contract-diff · a manifest at the base of a push that cannot be read', () => {
   test('is a finding on a green step, with the command that shows the file', async () => {
     const before = await commit(DAMAGED, 'damaged');

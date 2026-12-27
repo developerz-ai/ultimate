@@ -7,7 +7,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { evictCacheFiles, renderThrowable } from '@ultimat3/core';
-import { redactedArgv, redactedOutput, withoutGap } from './verify-stalled-redact';
+import { knowSecretsOf, redactedArgv, redactedOutput, withoutGap } from './verify-stalled-redact';
 
 /** Under the step's root, in the state directory every app and this repository ignore in git. */
 export const STOPPED_OUTPUT_DIR = '.x/verify-stopped';
@@ -52,12 +52,17 @@ interface Kept {
   readonly runs: readonly PrintedRun[];
 }
 
-/** For a caller with raw output of its own (the coverage gate): cut of credentials, then written. */
-export const keepStoppedOutput = (input: Kept): Promise<KeptOutput | undefined> =>
-  writeStoppedOutput({
+/**
+ * For a caller with raw output of its own (the coverage gate): cut of credentials, then written. No
+ * guard started its commands, so what they were started with is known from here on, all of it first.
+ */
+export function keepStoppedOutput(input: Kept): Promise<KeptOutput | undefined> {
+  for (const { command } of input.runs) knowSecretsOf(undefined, command);
+  return writeStoppedOutput({
     ...input,
     runs: input.runs.map((run) => ({ ...run, text: redactedOutput(run.command, run.text) })),
   });
+}
 
 /**
  * Writes it, and removes the oldest of the others. Each `text` is cut of credentials already.

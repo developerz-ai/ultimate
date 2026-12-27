@@ -230,7 +230,7 @@ describe('a step past its deadline', () => {
           summary: 'interrupted first batch',
           run: async (ctx) => {
             await ctx.runner(['bun', 'test', '--parallel=2', ...new Set([genuine, killed])], {
-              cwd: process.cwd(),
+              cwd: ctx.root,
             });
             return { ok: true, findings: [] };
           },
@@ -372,7 +372,8 @@ describe('a step past its deadline', () => {
       summary: 'two batches',
       run: async (ctx) => {
         const options = { cwd: process.cwd(), env: { [MARK]: mark } };
-        await ctx.runner(['bun', 'test', 'packages/a/src/red.test.ts'], options);
+        // Files are named from the root; the other batch is a real child and needs a real folder.
+        await ctx.runner(['bun', 'test', 'packages/a/src/red.test.ts'], { cwd: ctx.root });
         await ctx.runner(['bun', 'test', 'packages/a/src/hang.test.ts'], options);
         return { ok: true, findings: [] };
       },

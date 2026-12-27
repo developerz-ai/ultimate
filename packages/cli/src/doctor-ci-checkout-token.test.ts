@@ -23,6 +23,8 @@ const GH = `#!/bin/sh
 [ "$*" = 'auth git-credential get' ] && [ -n "$GH_TOKEN" ] || exit 1
 printf 'username=x-access-token\\npassword=%s\\n' "$GH_TOKEN"
 `;
+/** A helper the repository has already. It knows nothing of this remote. */
+const OWN = '!true';
 const WORKFLOW = `on: push
 jobs:
   gate:
@@ -100,6 +102,8 @@ describe.skipIf(process.platform === 'win32')('x doctor · the step that brings 
     const dir = join(tree.path, 'runner');
     await git(tree.path, 'clone', '-q', '--depth=1', `file://${origin}`, dir);
     await git(dir, 'remote', 'set-url', 'origin', `http://localhost:${String(server.port)}/origin`);
+    await git(dir, 'remote', 'set-head', 'origin', '--delete');
+    await git(dir, 'config', 'credential.helper', OWN);
     const gh = join(tree.path, 'bin/gh');
     await Bun.write(gh, GH);
     await chmod(gh, 0o755);
@@ -117,5 +121,12 @@ describe.skipIf(process.platform === 'win32')('x doctor · the step that brings 
     const ran = await paste(env);
     expect([ran.code, ran.ok ? '' : ran.stderr]).toEqual([0, '']);
     expect(await commits()).toBe('2');
+    // The step's word alone: the steps behind it keep the credentials the repository was given.
+    expect((await git(dir, 'config', '--get-all', '--local', 'credential.helper')).trim()).toBe(
+      OWN,
+    );
+    expect((await git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD')).trim()).toBe(
+      'refs/remotes/origin/main',
+    );
   });
 });

@@ -210,11 +210,16 @@ describe.skipIf(process.platform === 'win32')('contract-diff · one commit in CI
   test('a tree with no .git is its own contract', async () => {
     const dir = join(tree.path, 'tarball');
     await writeAppManifest(dir, broken);
-    const { cause } = await told(dir);
-    expect(cause).toContain(
-      `git reads no checkout here, so ${MANIFEST_FILENAME} was read from disk`,
-    );
-    expect(cause).not.toContain('from the commit');
+    const { findings } = await contractDiffOutcome(dir, exec, broken, CI);
+    expect(findings.map((one) => one.cause)).toEqual([
+      `not judged as a whole: git reads no checkout here, so ${MANIFEST_FILENAME} on disk was compared, which describes the code beside it whatever that broke`,
+    ]);
+    // It was: a break of that file is red, and beside it nothing says that nothing was compared.
+    await writeAppManifest(dir, published);
+    const red = await contractDiffOutcome(dir, exec, broken, CI);
+    expect([red.ok, red.findings.length]).toEqual([false, 2]);
+    expect(red.findings.map((one) => one.cause).join('\n')).not.toContain('nothing was compared');
+    await writeAppManifest(dir, broken);
     const laptop = await contractDiffOutcome(dir, exec, broken);
     expect(laptop.findings).toEqual([]);
   });

@@ -5,7 +5,9 @@
 import { availableParallelism, loadavg } from 'node:os';
 import { isUltimateError } from '@ultimat3/core';
 import type { CommandContext } from './command';
-import { ageOf, describeEntry, heavyState, SHORT_LINE } from './heavy';
+import { describeEntry, heavyState, SHORT_LINE } from './heavy';
+import type { MadeAt } from './heavy-age';
+import { ageMsOf, ageText, machineUpMs } from './heavy-age';
 import { coreCap, runnableTasks } from './heavy-cores';
 import type { LedgerEntry, LedgerHold } from './heavy-files';
 import { holderPids, isProcessRunning } from './heavy-holders';
@@ -82,13 +84,16 @@ function reportOf(
   cores: string,
 ): Report {
   const now = Date.now();
+  const up = machineUpMs();
+  /** A number in every release since 33.3, so 0 where nothing says how old it is; the text says `?`. */
+  const ageMs = (entry: LedgerEntry): number => ageMsOf(entry, now, up) ?? 0;
   const usedMb = rows.reduce((sum, { hold }) => sum + hold.mb, 0);
   const entryJson = (entry: LedgerEntry): Record<string, JsonValue> => ({
     pid: entry.pid,
     mb: entry.mb,
     label: entry.label,
     cwd: entry.cwd,
-    ageMs: Math.max(0, now - entry.at),
+    ageMs: ageMs(entry),
   });
   const [oldest] = queue;
   const summary = msg('cli.heavy.status.summary', {
@@ -102,22 +107,22 @@ function reportOf(
     summary:
       oldest === undefined
         ? summary
-        : msg('cli.heavy.status.oldest', { summary, age: ageOf(now - oldest.at) }),
+        : msg('cli.heavy.status.oldest', { summary, age: ageText(ageMsOf(oldest, now, up)) }),
     lines: [
       ...rows.map(({ hold, processes }) =>
         msg('cli.heavy.status.hold', {
-          entry: describeEntry(hold, now),
+          entry: describeEntry(hold, now, up),
           pids: pidsText(hold, processes),
         }),
       ),
       ...queue.map((entry, at) =>
-        msg('cli.heavy.status.queued', { position: at + 1, entry: describeEntry(entry, now) }),
+        msg('cli.heavy.status.queued', { position: at + 1, entry: describeEntry(entry, now, up) }),
       ),
     ],
     data: {
       capacityMb,
       usedMb,
-      oldestWaitMs: oldest === undefined ? null : Math.max(0, now - oldest.at),
+      oldestWaitMs: oldest === undefined ? null : ageMs(oldest),
       holds: rows.map(({ hold, processes }) => ({
         ...entryJson(hold),
         wrapperAlive: processes.wrapperAlive,
@@ -128,18 +133,19 @@ function reportOf(
   };
 }
 
+/** By the clock nobody sets, where both were made with it. */
+const isOlder = (one: MadeAt, other: MadeAt): boolean =>
+  one.up !== undefined && other.up !== undefined ? one.up < other.up : one.at < other.at;
+
 /**
  * Both queues as one, the older head first. Each is in the order its runs will start in, which their
  * times are not once the wall clock was set back: so they are never sorted, only merged.
  */
-export function inOneQueue<T extends { readonly at: number }>(
-  one: readonly T[],
-  other: readonly T[],
-): readonly T[] {
+export function inOneQueue<T extends MadeAt>(one: readonly T[], other: readonly T[]): readonly T[] {
   const all: T[] = [];
   let next = 0;
   for (const entry of one) {
-    for (let head = other[next]; head !== undefined && head.at < entry.at; head = other[next]) {
+    for (let head = other[next]; head !== undefined && isOlder(head, entry); head = other[next]) {
       all.push(head);
       next += 1;
     }
