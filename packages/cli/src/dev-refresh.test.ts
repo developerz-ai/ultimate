@@ -274,6 +274,21 @@ describe('connections', () => {
     }
   });
 
+  test('a tab that stopped reading has the newest verdict waiting, whatever number it missed', async () => {
+    const of = started();
+    const tab = await open(of);
+    for (let save = 0; save < 50; save += 1) {
+      of.touch(PAGE);
+      of.take();
+      of.land(PAGE, []);
+    }
+    const newest = generationIn(of.tag());
+    expect((await pageOf(tab)).generation).not.toBe(newest);
+    expect(await pageOf(tab)).toEqual({ generation: newest, ready: true });
+    of.touch(PAGE);
+    expect(await pageOf(tab)).toEqual({ generation: newest, ready: false });
+  });
+
   test('a tab that left is counted no more', async () => {
     const of = started();
     const tab = await open(of);

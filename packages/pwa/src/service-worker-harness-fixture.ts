@@ -225,6 +225,8 @@ export function swHarness() {
   };
 
   const caches = new Map<string, StubCache>();
+  /** What each listing of the caches waits for before it answers with the names there are by then. */
+  let listing: () => Promise<void> = async () => {};
   const cacheStorage = {
     async open(name: string): Promise<StubCache> {
       const existing = caches.get(name);
@@ -234,6 +236,7 @@ export function swHarness() {
       return created;
     },
     async keys(): Promise<string[]> {
+      await listing();
       return [...caches.keys()];
     },
     async delete(name: string): Promise<boolean> {
@@ -278,6 +281,9 @@ export function swHarness() {
     },
     goOnline: (): void => {
       offline = false;
+    },
+    listAfter: (wait: () => Promise<void>): void => {
+      listing = wait;
     },
     advance: (ms: number): void => {
       now += ms;

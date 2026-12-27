@@ -111,7 +111,9 @@ const BROWSER = /\.evaluate\w*$/;
 const REAL_CLOCK = /(?:^|\.)(?:realClock|restoreDeterminism)$/;
 /** A call that moves the test's clock, or puts another there: what a limit is on is not in the text. */
 const MOVES_CLOCK =
-  /(?<![\w$])(?:(?:advanceClock|advanceTimersByTime|clock\s*\??\.\s*(?:advance|set)|installDeterminism|setFrozenClock|setSystemTime|useFakeTimers|withFrozenClock)\s*\(|advanceClock\s+as\b|spyOn\(Date\b|Date\.now\s*=(?!=))/;
+  /(?<![\w$])(?:(?:advanceClock|advanceTimersByTime|clock\s*\??\.\s*(?:advance|set)|installDeterminism|setFrozenClock|setSystemTime|useFakeTimers|withFrozenClock)\s*(?:\?\.\s*)?\(|spyOn\(Date\b|Date\.now\s*=(?!=))/;
+/** Another name a file gives it: `import { advanceClock as tick }`. */
+const RENAMED = /\badvanceClock\s+as\s+([\w$]+)/;
 /** The callee alone, between `using _real =` and its `(`: the block it stands in ends it. */
 const CALLEE = /^[\w$.\s]*$/;
 /** What declares a name for its block alone; any other `=` writes the one that is there. */
@@ -165,6 +167,7 @@ export function frozenElapsed(source: string): readonly FrozenElapsed[] {
   if (!READS_CLOCK.test(source)) return [];
   const code = codeOf(source);
   if (MOVES_CLOCK.test(code)) return [];
+  const renamed = RENAMED.exec(code)?.[1];
   const found: FrozenElapsed[] = [];
   const held = new Map<string, Held>();
   const frames: { readonly frame: Frame; readonly own: boolean; readonly block: boolean }[] = [];
@@ -191,6 +194,7 @@ export function frozenElapsed(source: string): readonly FrozenElapsed[] {
       const top = frames.at(-1)?.frame;
       if ('([{'.includes(text)) {
         const called = text === '(' && beside ? word.name : '';
+        if (called === renamed) return [];
         if (REAL_CLOCK.test(called)) {
           const scope = binding.using ? blocks.at(-1) : undefined;
           if (scope === undefined || !CALLEE.test(code.slice(binding.from, at))) return [];

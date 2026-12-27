@@ -5,6 +5,7 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { rm } from 'node:fs/promises'; // why: Bun has no recursive remove, only a per-file delete.
 import { resetLifecycle, UltimateError } from '@ultimat3/core';
+import { settled } from './dev-turns-fixture';
 import { startRoles } from './role-start';
 import { fixtureRuntime, resetDevRolesState } from './role-start-fixture';
 import * as sync from './role-sync';
@@ -71,13 +72,14 @@ test('a host is told of the web listener before a later role starts', async () =
   }
 });
 
-test('a host that throws when it is told leaves no sync node behind', async () => {
+test('a host that throws when it is told is answered once the sync node has stopped', async () => {
   const prepare = sync.prepareSync;
-  let stopped = 0;
+  const [stopping, released] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   const watched = spyOn(sync, 'prepareSync').mockImplementation(async (options) => {
     const node = await prepare(options);
     const stop = async (): Promise<void> => {
-      stopped += 1;
+      stopping.resolve();
+      await released.promise;
       await node.stop();
     };
     return { ...node, stop };
@@ -100,9 +102,19 @@ test('a host that throws when it is told leaves no sync node behind', async () =
         });
       },
     });
-    await expect(refused).rejects.toBeUltimateError('X_CLI_UNEXPECTED');
-    expect(stopped).toBe(1);
+    let answered = false;
+    const answer = refused.catch((error: unknown) => {
+      answered = true;
+      return error;
+    });
+    // Whichever comes first: with no cleanup registered, nothing is ever stopped.
+    await Promise.race([stopping.promise, answer]);
+    await settled();
+    expect(answered).toBe(false);
+    released.resolve();
+    expect(await answer).toBeUltimateError('X_CLI_UNEXPECTED');
   } finally {
+    released.resolve();
     watched.mockRestore();
   }
 });

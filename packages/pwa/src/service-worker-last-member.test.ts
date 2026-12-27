@@ -141,6 +141,31 @@ describe("personalPages: 'last-member', on a device two members share", () => {
     expect(await offline('/feed')).toBe('the feed of ana, again');
   });
 
+  // Two listings: of the caches of members, and of every pages cache. Either may answer late, and then
+  // with what the next member has opened meanwhile.
+  test.each([0, 1, 2])(
+    'signed out, the next member’s page is kept, listing %i late',
+    async (late) => {
+      const { sw, answer, offline } = await sharedDevice();
+      let list: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        list = resolve;
+      });
+      let asked = 0;
+      sw.listAfter(async () => {
+        asked += 1;
+        if (asked === late + 1) await held;
+      });
+      const left = sw.message({ type: 'clear-pages' });
+      await answer('/feed', () => pageOf('ben', 'the feed of ben'));
+      list();
+      await left;
+      await turns();
+      expect(asked).toBe(3);
+      expect(await offline('/feed')).toBe('the feed of ben');
+    },
+  );
+
   test('signed out and in again, the same member gets no page asked for before it', async () => {
     const { sw, answer, askLate, offline } = await sharedDevice();
     const { late, arrive } = await askLate('/news');

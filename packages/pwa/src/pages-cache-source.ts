@@ -173,7 +173,7 @@ function pagesCache(){const asked=++asks;return{
       // request does: a private document is usually a stream, and one may never end. The offline read
       // waits for those in KEEPING.
       if(theirs){
-        const own=theirs.then((n)=>n&&caches.open(n));
+        const after=clearing,own=theirs.then((n)=>n&&after.then(()=>caches.open(n)));
         const copy=putPage(own,req,r,asked).catch(()=>{}).then(()=>KEEPING.delete(copy));KEEPING.add(copy);
         return Promise.all([own,copy])
       }

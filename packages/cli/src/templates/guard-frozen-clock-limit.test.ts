@@ -146,7 +146,8 @@ describe('unit · frozen-clock-limit · what is right', () => {
       "clock?.advance('3d');",
       "clock\n  .advance('3d');",
       "ctx.clock ?. set ('2026-01-02T00:00:00Z');",
-      "import { advanceClock as tick } from '@ultimat3/testing';",
+      "clock.advance?.('3d');",
+      'import { advanceClock as tick } from "@ultimat3/testing"; tick(10);',
       'jest.useFakeTimers();',
       'jest.advanceTimersByTime(10);',
       'setSystemTime(LATER);',
@@ -161,6 +162,7 @@ describe('unit · frozen-clock-limit · what is right', () => {
     // An import is no call, and a name that only opens as one moves nothing either.
     for (const other of [
       "import { advanceClock } from '@ultimat3/testing';",
+      "import { advanceClock as tick } from '@ultimat3/testing';",
       'await pager.advancePage();',
       'advance(10);',
       'cursor.advance(10);',
