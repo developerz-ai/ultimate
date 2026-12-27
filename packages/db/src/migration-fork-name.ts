@@ -28,9 +28,9 @@ function objectName(name1: string, name2: string, label: string): string {
 }
 
 /** `t_keys_idx`, else `t_keys_idx1`, `t_keys_idx2`, … the first free one, as `ChooseRelationName`. */
-export function freeName(taken: ReadonlySet<string>, table: string, keys: string): string {
+export function freeName(isTaken: (name: string) => boolean, table: string, keys: string): string {
   for (let pass = 0; ; pass += 1) {
     const name = objectName(table, keys, pass === 0 ? 'idx' : `idx${pass}`);
-    if (!taken.has(name)) return name;
+    if (!isTaken(name)) return name;
   }
 }

@@ -9,7 +9,7 @@ import type { EntityDescriptionLike } from './entity-shape';
 import { foreignKeyTarget } from './foreign-key';
 import { foreignKeysOf, type Plan } from './foreign-key-plan';
 import { indexShape } from './index-ddl';
-import { notedRename, takenNames } from './index-name-moved';
+import { declaredRules, notedRename, relationsOf, takenNames } from './index-name-moved';
 import { findTable, type SchemaDescription, type TableDescription } from './introspect';
 import { declaredIndexes } from './invariant-ddl';
 import { type Fate, renamedColumns } from './rename-answer';
@@ -25,10 +25,10 @@ function sameThing<T extends { readonly name: string }, D extends { readonly nam
   recorded: readonly T[],
   declared: readonly D[],
   shape: (item: T | D) => string,
-  taken: ReadonlySet<string>,
+  taken: (name: string) => boolean,
 ): ReadonlyMap<string, string> {
   const wanted = new Set(declared.map((item) => item.name));
-  const free = declared.filter((item) => !taken.has(item.name));
+  const free = declared.filter((item) => !taken(item.name));
   const names = new Map<string, string>();
   for (const item of recorded) {
     if (wanted.has(item.name)) continue;
@@ -47,9 +47,11 @@ const renamed = <T extends { readonly name: string }>(
 function moveNames(
   entity: EntityDescriptionLike,
   live: TableDescription,
-  taken: ReadonlySet<string>,
+  relations: Set<string>,
   plan: Plan,
 ): TableDescription {
+  const taken = takenNames(relations, live);
+  const rules = declaredRules(entity);
   const table = identifier(entity.table).text;
   const push = (names: ReadonlyMap<string, string>, opening: (name: string) => string): void => {
     for (const [from, to] of names) {
@@ -63,8 +65,9 @@ function moveNames(
     live.indexes.filter((index) => !index.primary),
     declaredIndexes(entity),
     indexShape,
-    taken,
+    (name) => taken(name) || rules.has(name),
   );
+  for (const name of indexes.values()) relations.add(name);
   const expressionOf = (each: { readonly expression: string }): string => each.expression;
   const checks = sameThing(live.checks ?? [], declaredChecks(entity), expressionOf, taken);
   const keys = sameThing(live.foreignKeys, foreignKeysOf(entity), foreignKeyTarget, taken);
@@ -106,10 +109,11 @@ export function renameColumns(
   }
   if (columns.length === 0) return { ...plan, current, fates };
   const touched = new Set(columns.map(({ entity }) => entity.table));
+  const relations = new Set(relationsOf(current));
   for (const entity of withSameTenantIndexes(entities, current)) {
     const live = touched.has(entity.table) ? findTable(current, entity.table) : undefined;
     if (live === undefined) continue;
-    const named = moveNames(entity, live, takenNames(current, live), plan);
+    const named = moveNames(entity, live, relations, plan);
     current = {
       ...current,
       tables: current.tables.map((table) => (table === live ? named : table)),

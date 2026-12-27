@@ -85,6 +85,27 @@ const LIFE: readonly (readonly EntityDescriptionLike[])[] = [
   [entity('owners'), entity('posts')],
 ];
 
+/** What a rename says of itself: the column, with all that is named after it, then an index's name. */
+const slugged = (name: string, taken: boolean): readonly EntityDescriptionLike[] => [
+  entity('owners', taken ? { columns: [ID, NOTE], indexes: [index('shared_idx', ['note'])] } : {}),
+  entity('posts', {
+    columns: [
+      ID,
+      column(name, { unique: true, check: `${name} <> ''` }),
+      column('owner_id', { kind: 'uuid', references: 'owners.id' }),
+    ],
+    indexes: taken ? [index('posts_owner_idx', ['owner_id'])] : [index('shared_idx', ['owner_id'])],
+  }),
+];
+const RENAMED: readonly (readonly [string, readonly EntityDescriptionLike[]])[] = [
+  ['add slug', slugged('slug', false)],
+  ['rename slug to handle', slugged('handle', false)],
+  ['take the name', slugged('handle', true)],
+  ['rename handle to slug', slugged('slug', false)],
+  ['drop slug', [entity('owners'), entity('posts')]],
+  ['add slug again', slugged('slug', false)],
+];
+
 const asStep = (generated: GeneratedMigration, order: number): Migration => ({
   id: `${String(order).padStart(4, '0')}_${generated.name}`,
   name: generated.name,
@@ -96,11 +117,12 @@ const asStep = (generated: GeneratedMigration, order: number): Migration => ({
 test('a chain the generator wrote in a straight line is never a fork, at any point', () => {
   const chain: Migration[] = [];
   let current: SchemaDescription = { tables: [] };
-  LIFE.forEach((entities, at) => {
+  const life = LIFE.map((entities, at) => [`step ${String(at)}`, entities] as const);
+  [...life, ...RENAMED].forEach(([name, entities], at) => {
     const generated = generateMigration({
       entities,
       current,
-      name: `step ${String(at)}`,
+      name,
       allowDestructive: true,
       rollingUnsafe: true,
     });

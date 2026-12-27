@@ -35,6 +35,7 @@ export { introspectCatalog } from './introspect-catalog';
 export type {
   ForkCollision,
   ForkLoss,
+  ForkNameKind,
   ForkObjectKind,
   ForkStale,
   ForkStaleIndex,

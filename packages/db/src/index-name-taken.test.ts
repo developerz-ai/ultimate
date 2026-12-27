@@ -2,9 +2,10 @@
 // has a name something new takes is put aside first. The embedded engine has the last word.
 
 import { expect, test } from 'bun:test';
+import type { EntityDescriptionLike } from './entity-shape';
 import { generateMigration, snapshotOf } from './generate';
 import { pgliteClient } from './pglite';
-import { indexed } from './rolling-fixture';
+import { indexed, textColumn, uuidColumn } from './rolling-fixture';
 import { raw } from './sql';
 import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
@@ -123,6 +124,32 @@ test('unit · db · an index is renamed onto no name that a foreign key of its t
   expect(up).toContain('drop constraint "headline_key"');
   expect(up).not.toContain('alter index');
   expect(followUp?.up).toContain('"headline_key" on "posts"');
+});
+
+// The old UNIQUE would have the CHECK's name when `add constraint` asks for it: `42710`.
+test('unit · db · an index is renamed onto no name that a new CHECK of its table takes', () => {
+  const unique = { unique: true } as const;
+  const checked = (column: string): EntityDescriptionLike => ({
+    ...indexed('posts', [column], `posts_${column}_check`, unique),
+    columns: [
+      uuidColumn('id', { primaryKey: true }),
+      textColumn(column, { check: `${column} <> ''` }),
+    ],
+  });
+  const moved = generateMigration({
+    entities: [checked('a'), indexed('notes', ['b'], 'shared_key', unique)],
+    current: snapshotOf([indexed('posts', ['a'], 'shared_key', unique), indexed('notes', ['b'])]),
+    name: 'move',
+  });
+  expect(moved.up).toContain('alter index "shared_key" rename to "shared_key_was";');
+  const renamed = generateMigration({
+    entities: [checked('headline')],
+    current: snapshotOf([indexed('posts', ['title'], 'title_key', unique)]),
+    name: 'rename title to headline',
+    rollingUnsafe: true,
+  });
+  expect(renamed.up).toContain('add constraint "posts_headline_check" check');
+  expect(renamed.up).not.toContain('alter index');
 });
 
 test('unit · db · two indexes that are one to their table get one new name and one put aside', () => {

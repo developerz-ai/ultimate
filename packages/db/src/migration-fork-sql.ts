@@ -4,10 +4,17 @@
 
 import { REBUILDABLE_DROP_CLAUSES } from './destructive';
 import { alteredTable } from './rolling';
-import { isWord, itemsOf, nameOf, qualifiedNameAt, tokensOf } from './sql-tokens';
+import { blockBody, isWord, itemsOf, nameOf, qualifiedNameAt, tokensOf } from './sql-tokens';
 import { statementsOf } from './statement-split';
 
 export type ForkEvent =
+  /** What the statement after it cannot run without: its table, or that table's column or constraint. */
+  | {
+      readonly op: 'needs';
+      readonly kind: 'table' | 'column' | 'constraint';
+      readonly table: string;
+      readonly name: string;
+    }
   | { readonly op: 'create-table'; readonly table: string; readonly guarded: boolean }
   | { readonly op: 'drop-table'; readonly table: string }
   | { readonly op: 'rename-table'; readonly table: string; readonly to: string }
@@ -25,6 +32,8 @@ export type ForkEvent =
       readonly to: string;
     }
   | { readonly op: 'drop-constraint'; readonly table: string; readonly name: string }
+  /** With no name, Postgres gives it one: the sidecar says which. */
+  | { readonly op: 'add-constraint'; readonly table: string; readonly name: string | undefined }
   | {
       readonly op: 'rename-constraint';
       readonly table: string;
@@ -47,7 +56,9 @@ export type ForkEvent =
       readonly name: string;
       readonly schema: string | undefined;
       readonly to: string;
+      readonly guarded: boolean;
     }
+  | { readonly op: 'create-view'; readonly name: string }
   | { readonly op: 'drop-view'; readonly name: string };
 
 /** `add <this>` opens a table constraint, never a column. */
@@ -81,25 +92,55 @@ function namesFrom(tokens: readonly string[], start: number): readonly string[] 
   }
 }
 
+/** Each `constraint <name>` of an `add`, a column's own included, or the one it adds without a name. */
+function addedConstraints(table: string, part: readonly string[]): readonly ForkEvent[] {
+  const named = part.flatMap((token, at): readonly ForkEvent[] => {
+    const name = isWord(token, 'constraint') ? part[at + 1] : undefined;
+    return name === undefined ? [] : [{ op: 'add-constraint', table, name: nameOf(name) }];
+  });
+  return named.length > 0 ? named : [{ op: 'add-constraint', table, name: undefined }];
+}
+
 function alterEvents(table: string, part: readonly string[]): readonly ForkEvent[] {
   const [verb, second] = part;
   if (second === undefined) return [];
   if (isWord(verb, 'add')) {
-    if (ADD_CONSTRAINT_WORDS.includes(second.toLowerCase()) && !second.startsWith('"')) return [];
+    const rules = addedConstraints(table, part);
+    if (ADD_CONSTRAINT_WORDS.includes(second.toLowerCase())) return rules;
     const { at, guarded } = pastGuard(part, isWord(second, 'column') ? 2 : 1);
     const column = part[at];
     return column === undefined
       ? []
-      : [{ op: 'add-column', table, column: nameOf(column), guarded }];
+      : [
+          { op: 'add-column', table, column: nameOf(column), guarded },
+          ...rules.filter((rule) => rule.op === 'add-constraint' && rule.name !== undefined),
+        ];
+  }
+  const needs = (kind: 'column' | 'constraint', name: string): ForkEvent => ({
+    op: 'needs',
+    kind,
+    table,
+    name,
+  });
+  if (isWord(verb, 'alter')) {
+    const column = isWord(second, 'column') ? part[2] : second;
+    return column === undefined || isWord(second, 'constraint')
+      ? []
+      : [needs('column', nameOf(column))];
   }
   if (isWord(verb, 'drop')) {
-    if (isWord(second, 'constraint')) {
-      const name = part[pastGuard(part, 2).at];
-      return name === undefined ? [] : [{ op: 'drop-constraint', table, name: nameOf(name) }];
-    }
-    if (REBUILDABLE_DROP_CLAUSES.includes(second.toLowerCase())) return [];
-    const column = part[pastGuard(part, isWord(second, 'column') ? 2 : 1).at];
-    return column === undefined ? [] : [{ op: 'drop-column', table, column: nameOf(column) }];
+    const constraint = isWord(second, 'constraint');
+    if (!constraint && REBUILDABLE_DROP_CLAUSES.includes(second.toLowerCase())) return [];
+    const { at, guarded } = pastGuard(part, constraint || isWord(second, 'column') ? 2 : 1);
+    const token = part[at];
+    if (token === undefined) return [];
+    const name = nameOf(token);
+    return [
+      ...(guarded ? [] : [needs(constraint ? 'constraint' : 'column', name)]),
+      constraint
+        ? { op: 'drop-constraint', table, name }
+        : { op: 'drop-column', table, column: name },
+    ];
   }
   if (!isWord(verb, 'rename')) return [];
   if (isWord(second, 'to')) {
@@ -112,13 +153,24 @@ function alterEvents(table: string, part: readonly string[]): readonly ForkEvent
   if (old === undefined || next === undefined) return [];
   const [name, to] = [nameOf(old), nameOf(next)];
   return isWord(second, 'constraint')
-    ? [{ op: 'rename-constraint', table, name, to }]
-    : [{ op: 'rename-column', table, column: name, to }];
+    ? [needs('constraint', name), { op: 'rename-constraint', table, name, to }]
+    : [needs('column', name), { op: 'rename-column', table, column: name, to }];
 }
+
+const needsTable = (table: string): ForkEvent => ({
+  op: 'needs',
+  kind: 'table',
+  table,
+  name: table,
+});
 
 function dropEvents(tokens: readonly string[]): readonly ForkEvent[] {
   if (isWord(tokens[1], 'table')) {
-    return namesFrom(tokens, pastGuard(tokens, 2).at).map((table) => ({ op: 'drop-table', table }));
+    const { at, guarded } = pastGuard(tokens, 2);
+    return namesFrom(tokens, at).flatMap((table) => [
+      ...(guarded ? [] : [needsTable(table)]),
+      { op: 'drop-table', table },
+    ]);
   }
   if (isWord(tokens[1], 'index')) {
     const events: ForkEvent[] = [];
@@ -188,14 +240,26 @@ function createIndexEvents(tokens: readonly string[]): readonly ForkEvent[] {
   );
   if (isWord(tokens[at], 'on')) {
     const generated = generatedIndex(tokens, at + 1);
-    return generated === undefined ? [] : [generated];
+    return generated?.op !== 'create-index' ? [] : [needsTable(generated.table), generated];
   }
   const named = qualifiedNameAt(tokens, at);
   if (named === undefined || !isWord(tokens[named.next], 'on')) return [];
   const table = indexedTableAt(tokens, named.next + 1);
   return table === undefined
     ? []
-    : [{ op: 'create-index', name: named.name, table: table.name, schema: table.schema }];
+    : [
+        needsTable(table.name),
+        { op: 'create-index', name: named.name, table: table.name, schema: table.schema },
+      ];
+}
+
+/** `create [or replace] [materialized] view [if not exists] <name>`. */
+function createViewEvents(tokens: readonly string[]): readonly ForkEvent[] {
+  const at = isWord(tokens[1], 'or') ? 3 : 1;
+  const viewAt = isWord(tokens[at], 'materialized') ? at + 1 : at;
+  if (!isWord(tokens[viewAt], 'view')) return [];
+  const named = qualifiedNameAt(tokens, pastGuard(tokens, viewAt + 1).at);
+  return named === undefined ? [] : [{ op: 'create-view', name: named.name }];
 }
 
 function statementEvents(tokens: readonly string[]): readonly ForkEvent[] {
@@ -204,26 +268,52 @@ function statementEvents(tokens: readonly string[]): readonly ForkEvent[] {
     const index = createIndexEvents(tokens);
     if (index.length > 0) return index;
     const tableAt = isWord(tokens[1], 'unlogged') ? 2 : 1;
-    if (!isWord(tokens[tableAt], 'table')) return [];
+    if (!isWord(tokens[tableAt], 'table')) return createViewEvents(tokens);
     const { at, guarded } = pastGuard(tokens, tableAt + 1);
     const named = qualifiedNameAt(tokens, at);
     return named === undefined ? [] : [{ op: 'create-table', table: named.name, guarded }];
   }
   if (isWord(tokens[0], 'alter') && isWord(tokens[1], 'index')) {
-    const named = qualifiedNameAt(tokens, pastGuard(tokens, 2).at);
+    const { at, guarded } = pastGuard(tokens, 2);
+    const named = qualifiedNameAt(tokens, at);
     const to = tokens[named === undefined ? 0 : named.next + 2];
     return named !== undefined &&
       isWord(tokens[named.next], 'rename') &&
       isWord(tokens[named.next + 1], 'to') &&
       to !== undefined
-      ? [{ op: 'rename-index', name: named.name, schema: named.schema, to: nameOf(to) }]
+      ? [{ op: 'rename-index', name: named.name, schema: named.schema, to: nameOf(to), guarded }]
       : [];
   }
   const altered = alteredTable(tokens);
   if (altered === undefined) return [];
-  return itemsOf(tokens.slice(altered.next)).flatMap((part) => alterEvents(altered.table, part));
+  return [
+    ...(isWord(tokens[2], 'if') ? [] : [needsTable(altered.table)]),
+    ...itemsOf(tokens.slice(altered.next)).flatMap((part) => alterEvents(altered.table, part)),
+  ];
+}
+
+/**
+ * What a `do` block makes: a name that was gone may be there again. As guarded, because it asks first.
+ * What it takes away is not read, since whether that ran is the database's to say, nor is what it
+ * makes of a string (`execute`).
+ */
+function blockEvents(body: string): readonly ForkEvent[] {
+  return statementsOf(body).flatMap((statement) => {
+    const tokens = tokensOf(statement);
+    for (const [at, token] of tokens.entries()) {
+      if (!isWord(token, 'alter') && !isWord(token, 'create')) continue;
+      const made = statementEvents(tokens.slice(at)).filter(({ op }) =>
+        /^(?:add|create)-/.test(op),
+      );
+      if (made.length > 0) return made.map((event) => ({ ...event, guarded: true }));
+    }
+    return [];
+  });
 }
 
 /** Every event of `up`, in apply order: a drop and a re-create in one file cancel by position. */
 export const forkEventsOf = (up: string): readonly ForkEvent[] =>
-  statementsOf(up).flatMap((statement) => statementEvents(tokensOf(statement)));
+  statementsOf(up).flatMap((statement) => {
+    const body = blockBody(statement);
+    return body === undefined ? statementEvents(tokensOf(statement)) : blockEvents(body);
+  });

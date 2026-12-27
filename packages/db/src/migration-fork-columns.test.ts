@@ -228,7 +228,7 @@ describe('migrationFork: a column only one branch moved', () => {
     const hung = (name: string): Partial<TableDescription> => ({
       indexes: [
         index('posts_carry_idx', { include: [name] }),
-        index('posts_key_idx', { columns: [name] }),
+        index('posts_key_idx', { columns: [name], unique: true }),
         index('posts_lower_idx', { columns: [], expression: `lower(${name})` }),
         index('posts_some_idx', { where: `${name} is not null` }),
       ],
@@ -243,7 +243,7 @@ describe('migrationFork: a column only one branch moved', () => {
       step(
         '2_left',
         `create index "posts_carry_idx" on "posts" (id) include (title);
-         create index "posts_key_idx" on "posts" (title);
+         create unique index "posts_key_idx" on "posts" (title);
          create index "posts_lower_idx" on "posts" (lower(title));
          create index "posts_some_idx" on "posts" (id) where title is not null;
          alter table "posts" add constraint "posts_kept_check" check (title <> 'title');

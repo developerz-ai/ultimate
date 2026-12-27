@@ -4,7 +4,7 @@
 
 import { declaredChecks } from './check-ddl';
 import type { EntityDescriptionLike } from './entity-shape';
-import type { Plan } from './foreign-key-plan';
+import { foreignKeysOf, type Plan } from './foreign-key-plan';
 import { viewDescriptionOf } from './generate-view';
 import { indexShape, mayBeConstraintBacked } from './index-ddl';
 import type { IndexDescription, SchemaDescription, TableDescription } from './introspect';
@@ -38,7 +38,7 @@ export const isNotedRename = (statement: string): boolean =>
   statement.slice(0, -pastComments(statement).length).trimEnd().endsWith(RENAME_NOTE);
 
 /** Every name of the schema's one namespace: tables, views and the indexes of both. */
-const relationsOf = ({ tables, views = [] }: SchemaDescription): readonly string[] => [
+export const relationsOf = ({ tables, views = [] }: SchemaDescription): readonly string[] => [
   ...tables.flatMap(({ name, indexes }) => [name, ...indexes.map((index) => index.name)]),
   ...views.flatMap(({ name, create }) => [name, ...create.flatMap(createdIndex)]),
 ];
@@ -47,15 +47,22 @@ const constraintsOf = ({ checks = [], foreignKeys }: TableDescription): readonly
   [...checks, ...foreignKeys].map(({ name }) => name);
 
 /**
- * What no index and no constraint of `table` can be renamed to while `schema` is as it is: the index
- * of a UNIQUE constraint is one of the namespace and one of its table's constraints. The renames run
- * ahead of every drop, so a name that a table gives up in the same migration is still among them. What
- * was to have it is then built under it instead, after the drops.
+ * Whether no index and no constraint of `table` can be renamed to a name: the index of a UNIQUE
+ * constraint is one of the namespace, `relations`, and one of its table's constraints. The renames run
+ * ahead of every drop, so a name that a table gives up in the same migration is still taken. What was
+ * to have it is then built under it instead, after the drops.
  */
-export const takenNames = (
-  schema: SchemaDescription,
+export function takenNames(
+  relations: ReadonlySet<string>,
   table: TableDescription,
-): ReadonlySet<string> => new Set([...relationsOf(schema), ...constraintsOf(table)]);
+): (name: string) => boolean {
+  const own = new Set(constraintsOf(table));
+  return (name) => relations.has(name) || own.has(name);
+}
+
+/** What `entity` calls its CHECKs and keys: `add constraint` asks for each after every rename ran. */
+export const declaredRules = (entity: EntityDescriptionLike): ReadonlySet<string> =>
+  new Set([...declaredChecks(entity), ...foreignKeysOf(entity)].map(({ name }) => name));
 
 /** `name` marked as the one before, within Postgres' 63 bytes, and nobody else's. */
 function aside(name: string, taken: Set<string>): string {
@@ -99,15 +106,10 @@ export function freeMovedNames(
   ]);
   const declared = [...names.values()].flatMap((held) => [...held.keys()]);
   const constraints = current.tables.flatMap(constraintsOf);
-  const taken = new Set([...relationsOf(current), ...declared, ...others, ...constraints]);
-  const given = new Set<string>();
+  const relations = new Set(relationsOf(current));
+  const taken = new Set([...relations, ...declared, ...others, ...constraints]);
   const plan: Plan = { up: [], down: [] };
-  const stay = new Map(
-    entities.map((entity) => [
-      entity.table,
-      new Set(declaredChecks(entity).map(({ name }) => name)),
-    ]),
-  );
+  const rules = new Map(entities.map((entity) => [entity.table, declaredRules(entity)]));
   const checksOf = (table: TableDescription): Pick<TableDescription, 'checks'> => {
     const own = names.get(table.name);
     const unnamed = table.indexes.some(
@@ -115,7 +117,7 @@ export function freeMovedNames(
     );
     if (table.checks === undefined || own === undefined || !unnamed) return {};
     const checks = table.checks.map((check) => {
-      if (!own.has(check.name) || stay.get(table.name)?.has(check.name) === true) return check;
+      if (!own.has(check.name) || rules.get(table.name)?.has(check.name) === true) return check;
       const name = aside(check.name, taken);
       const rename = (from: string, to: string): string =>
         notedRename(
@@ -133,12 +135,13 @@ export function freeMovedNames(
       others.has(index.name) ||
       [...names].some(([other, held]) => other !== table.name && held.has(index.name));
     if (index.primary || own?.has(index.name) === true || !elsewhere) return index;
-    const held = takenNames(current, table);
+    const isTaken = takenNames(relations, table);
     const same = [...(own ?? [])].find(
-      ([each, shape]) => !held.has(each) && !given.has(each) && shape === indexShape(index),
+      ([each, shape]) =>
+        !isTaken(each) && rules.get(table.name)?.has(each) !== true && shape === indexShape(index),
     );
     const name = same?.[0] ?? aside(index.name, taken);
-    given.add(name);
+    relations.add(name);
     const [was, is] = [identifier(index.name).text, identifier(name).text];
     // A constraint over it takes the name with it.
     plan.up.push(notedRename(`alter index ${was} rename to ${is};`));

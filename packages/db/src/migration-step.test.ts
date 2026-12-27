@@ -9,6 +9,7 @@ import { type DbClient, setDbClient } from './client';
 import { DbError } from './errors';
 import { type RecordingClient, recordingClient } from './fake';
 import { type Migration, migrate, rollback } from './migrate';
+import { applyMigrationStep } from './migration-step';
 import { giveViewGrantsSql, keepViewGrantsSql } from './view-grants';
 
 const outside: Migration = {
@@ -103,7 +104,7 @@ describe('unit · a `-- transaction: false` migration', () => {
 
 describe('unit · the rebuild of a view in such a step', () => {
   const names = ['totals'];
-  const rebuild = (between = ''): Migration => ({
+  const rebuild = (between = '', after = ''): Migration => ({
     id: '20261227120000_totals',
     name: 'totals',
     up: [
@@ -114,6 +115,7 @@ describe('unit · the rebuild of a view in such a step', () => {
       between,
       'create view "totals" as select 1 as one;',
       giveViewGrantsSql(names),
+      after,
       'alter table "runs" add column "b" text;',
     ].join('\n'),
     down: '',
@@ -136,6 +138,30 @@ describe('unit · the rebuild of a view in such a step', () => {
     ).toEqual(['BEGIN', 'GRANTS', 'DROP', 'CREATE', 'GRANTS', 'COMMIT']);
     // The two around it are transactions of their own, as before.
     expect(begins()).toHaveLength(3);
+  });
+
+  // Its unique index is built over the new rows: refused there, the old view was gone already.
+  test('has the indexes of the view in it, and no other statement after the rights', async () => {
+    const view = 'create materialized view "totals" as select 1 as one with no data;';
+    for (const [after, count] of [
+      [
+        'create unique index "totals_one_key" on "totals" ("one");\ncreate index on only totals (one);',
+        2,
+      ],
+      [
+        'create index "runs_a_idx" on "runs" ("a");\ncreate index "totals_one" on "totals" ("one");',
+        0,
+      ],
+      ['create index concurrently "totals_one" on "totals" ("one");', 0],
+    ] as const) {
+      client.reset();
+      await migrate({ migrations: [rebuild(view, after)], appVersion: 'test', client });
+      const at = sent().lastIndexOf('grants') + 1;
+      const next = sent()
+        .slice(at)
+        .findIndex((text) => /^commit/i.test(text));
+      expect([after, next]).toEqual([after, count]);
+    }
   });
 
   test('names the statement of it that the server refuses, at its line', async () => {
@@ -171,6 +197,20 @@ describe('unit · the rebuild of a view in such a step', () => {
         `packages/db/migrations/${id}.sql`,
       );
       expect(client.texts.some((text) => text.includes('"runs"'))).toBe(false);
+      expect((refused as { fix: string }).fix).toContain('x db migrate');
+      // On the way back it is the other half of the file, and the other command.
+      const { up } = outside;
+      const script = rebuild(between).up;
+      const back = await applyMigrationStep(client, {
+        id,
+        up,
+        script,
+        lockTimeoutMs: 0,
+        record: async () => {},
+      }).catch((error: unknown) => error);
+      expect((back as { fix: string }).fix).toContain('under -- down');
+      expect((back as { fix: string }).fix).toContain('x db rollback');
+      expect((back as { fix: string }).fix).not.toContain('x db migrate');
     }
   });
 });

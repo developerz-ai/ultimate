@@ -31,14 +31,30 @@ describe.skipIf(!hasPostgres)('live · postgres · a revoke beside a view that i
       `grant select on rebuilt to ${serving}, ${tool}`,
     );
     let revoked: Promise<unknown> | undefined;
+    const waiting = async (): Promise<boolean> =>
+      (
+        await database.server.one<{ n: number }>(
+          raw(`select count(*)::int as n from pg_locks l join pg_stat_activity a using (pid)
+            where not l.granted and a.datname = '${database.name}' and a.query like 'revoke select%'`),
+        )
+      )?.n === 1;
     const between: DbClient = {
       query: (fragment) => migrator.query(fragment),
       one: (fragment) => migrator.one(fragment),
       execute: async (query) => {
-        // The other session is quick: its revoke is sent the moment the view is about to go.
+        // The other session is quick: its revoke is there before the view goes.
         if (query.text.startsWith('drop view')) {
-          revoked = run(other, `revoke select on rebuilt from ${tool}`).catch((error) => error);
-          await Promise.race([revoked, Bun.sleep(300)]); // real-clock: Postgres queues the lock
+          let settled = false;
+          revoked = run(other, `revoke select on rebuilt from ${tool}`)
+            .catch((error) => error)
+            .finally(() => {
+              settled = true;
+            });
+          const limit = performance.now() + 4000;
+          while (!settled && !(await waiting())) {
+            if (performance.now() > limit) return expect.unreachable('the revoke never came');
+            await Bun.sleep(10); // real-clock: Postgres queues the lock, in another process
+          }
         }
         return migrator.execute(query);
       },
@@ -56,14 +72,18 @@ describe.skipIf(!hasPostgres)('live · postgres · a revoke beside a view that i
       lockTimeoutMs: 0,
       record: async () => {},
     });
-    const held = await other.one<{ had: boolean; has: boolean }>(
-      raw(
-        `select has_table_privilege('${serving}', 'rebuilt', 'select') as had, has_table_privilege('${tool}', 'rebuilt', 'select') as has`,
-      ),
-    );
-    // Either it was committed and holds, or it waited for the migration and says that it failed.
-    const failed = (await revoked) instanceof UltimateError;
-    expect({ ...held, failed }).toEqual({ had: true, has: failed, failed });
+    const may = (): Promise<unknown> =>
+      other.one(
+        raw(
+          `select has_table_privilege('${serving}', 'rebuilt', 'select') as serving, has_table_privilege('${tool}', 'rebuilt', 'select') as tool`,
+        ),
+      );
+    // It waited for the migration, and says that it failed: nobody is told that a right is gone.
+    expect(await revoked).toBeInstanceOf(UltimateError);
+    expect(await may()).toEqual({ serving: true, tool: true });
+    // Made again, on the view that is there, it holds.
+    await run(other, `revoke select on rebuilt from ${tool}`);
+    expect(await may()).toEqual({ serving: true, tool: false });
     await run(migrator, 'drop view rebuilt');
   });
 

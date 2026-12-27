@@ -4,7 +4,7 @@
 
 import type { TableDescription } from './introspect';
 import { foldIdentifier, IDENTIFIER_CHAR, noiseAt, RESERVED_WORDS } from './sql-scan';
-import { pastComments } from './sql-tokens';
+import { opensEscapes, pastComments, unescapedName } from './sql-tokens';
 
 /** After these a name is a type's or a collation's, whether or not its schema stands between. */
 const NAMES_A_TYPE = /(?:::|\bas|\bcollate)$/i;
@@ -79,11 +79,18 @@ export function respelled(expression: string, from: string, to: string): string 
   while (at < expression.length) {
     const noise = noiseAt(expression, at);
     if (noise !== null) {
-      const span = expression.slice(at, noise.end);
-      const named = noise.kind === 'identifier' && span === `"${from}"` && isColumn(noise.end);
-      out += named ? `"${to}"` : span;
+      const isName = noise.kind === 'identifier';
+      const escaped = isName && opensEscapes(out);
+      const quoted = expression.slice(at, noise.end);
+      const { name: span, end } = escaped
+        ? unescapedName(expression, quoted, noise.end)
+        : { name: quoted, end: noise.end };
+      if (escaped) code = code.slice(0, -2);
+      if (isName && span === `"${from}"` && isColumn(end)) {
+        out = `${escaped ? out.slice(0, -2) : out}"${to}"`;
+      } else out += expression.slice(at, end);
       code += noise.kind.endsWith('comment') ? ' ' : span;
-      at = noise.end;
+      at = end;
       continue;
     }
     SEVERAL_WORDS.lastIndex = at;
@@ -132,6 +139,9 @@ export function withColumnRenamed(
         : {}),
     }));
   return tables.map((each) => {
+    if (each.name !== table && !each.foreignKeys.some((key) => key.referencedTable === table)) {
+      return each;
+    }
     const foreignKeys = keysOf(each);
     if (each.name !== table) return { ...each, foreignKeys };
     return {

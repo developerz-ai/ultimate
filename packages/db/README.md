@@ -467,7 +467,8 @@ or renamed or a table dropped, and each view that names one of those is dropped 
 again last. The others stay. What was granted on a rebuilt one by hand, on the view or on a column of
 it, is on the new one, and nothing else is (`view-grants.ts`): the migration reads it off the catalog
 before the first drop and gives it right after its create, in `down` too. That is one transaction in
-every file, a `-- transaction: false` one included: the runner sends the rebuild whole, and refuses a
+every file, a `-- transaction: false` one included: the runner sends the rebuild whole, the indexes of
+the view with it, and refuses a
 concurrent index statement inside it before anything is sent. Rights read in another transaction may
 have been taken back since, so they are named in an error and not given. A grant on a column the new
 view does not have ends the migration, which names it, and a `grant` from another session waits for

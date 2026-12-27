@@ -6,20 +6,15 @@
 // sidecar is wrong. Taking it at its word made `drift` ask for a second `create table`.
 
 import type { SchemaDescription, TableDescription } from './introspect';
-import {
-  apply,
-  byName,
-  type Fold,
-  indexDroppedBy,
-  key,
-  overlay,
-  partsOf,
-  predicateOf,
-} from './migration-fork-fold';
+import { apply } from './migration-fork-fold';
+import { byName, overlay, partsOf, predicateOf } from './migration-fork-overlay';
 import { forkEventsOf } from './migration-fork-sql';
+import { type Fold, indexDroppedBy, key } from './migration-fork-state';
 import type { Migration } from './migration-ledger';
 
 export type ForkObjectKind = 'table' | 'column' | 'index' | 'foreign key' | 'check' | 'view';
+/** A constraint too, by its name alone: `drop constraint` does not say which it is. */
+export type ForkNameKind = ForkObjectKind | 'constraint';
 
 /** Built by the chain, missing from the newest sidecar. */
 export interface ForkLoss {
@@ -31,7 +26,10 @@ export interface ForkLoss {
 
 /** Dropped by the chain, still in the newest sidecar. */
 export interface ForkStale {
+  /** Where the name lives: among the schema's tables, or within one of them. */
   readonly kind: 'table' | 'column';
+  /** What has it, where that is a view or a constraint. */
+  readonly is?: ForkNameKind | undefined;
   readonly table: string;
   readonly name: string;
   readonly droppedBy: string;
@@ -51,13 +49,21 @@ export interface ForkUnresolvedIndex {
   readonly by: string;
 }
 
-/** Created twice with no guard: `again` fails on any database that ran `first`. */
+/**
+ * One name created twice with no guard, or renamed to where the other has it: `again` fails on any
+ * database that ran `first`.
+ */
 export interface ForkCollision {
+  /** Where the name lives: among the schema's tables, views and indexes, or within one table. */
   readonly kind: 'table' | 'column';
+  /** What has it, where that is neither a table nor a column. */
+  readonly is?: ForkNameKind | undefined;
   readonly table: string;
   readonly name: string;
   readonly first: string;
   readonly again: string;
+  /** The other way round: what `again` needs is what `first` dropped, or renamed. */
+  readonly missing?: true | undefined;
 }
 
 export interface MigrationFork {
@@ -123,7 +129,8 @@ function redefinedChecks(
   });
 }
 
-function staleFrom(fold: Fold, newest: SchemaDescription): readonly ForkStale[] {
+/** The dropping migration's own sidecar may record its constraint: a later step makes it again. */
+function staleFrom(fold: Fold, newest: SchemaDescription, newestId: string): readonly ForkStale[] {
   const stale: ForkStale[] = [];
   for (const table of newest.tables) {
     const droppedTable = fold.gone.get(key('table', table.name, table.name));
@@ -137,6 +144,16 @@ function staleFrom(fold: Fold, newest: SchemaDescription): readonly ForkStale[] 
       if (droppedBy === undefined) continue;
       stale.push({ kind: 'column', table: table.name, name: column.name, droppedBy });
     }
+    for (const { name } of [...(table.checks ?? []), ...table.foreignKeys]) {
+      const droppedBy = fold.gone.get(key('constraint', table.name, name));
+      if (droppedBy === undefined || droppedBy === newestId) continue;
+      stale.push({ kind: 'column', is: 'constraint', table: table.name, name, droppedBy });
+    }
+  }
+  for (const { name } of newest.views ?? []) {
+    const droppedBy = fold.gone.get(key('view', name, name));
+    if (droppedBy === undefined || droppedBy === newestId) continue;
+    stale.push({ kind: 'table', is: 'view', table: name, name, droppedBy });
   }
   return stale;
 }
@@ -177,7 +194,7 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
     built: new Map(),
     recordedBy: new Map(),
     gone: new Map(),
-    redefined: new Set(),
+    became: new Map(),
     redefinedBy: new Map(),
     collisions: [],
     unresolved: [],
@@ -189,6 +206,7 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
       fold.viewSchemas.clear();
       fold.built.clear();
       fold.gone.clear();
+      fold.became.clear();
       fold.recordedBy.clear();
       fold.redefinedBy.clear();
       continue;
@@ -198,7 +216,7 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
     overlay(fold, snapshot, migration.id);
   }
   const lost = lostFrom(fold, newest.snapshot, newest.id);
-  const stale = staleFrom(fold, newest.snapshot);
+  const stale = staleFrom(fold, newest.snapshot, newest.id);
   const staleIndexes = staleIndexesFrom(fold, newest.snapshot, newest.id);
   const clean = lost.length === 0 && stale.length === 0 && staleIndexes.length === 0;
   if (clean && fold.collisions.length === 0) return undefined;

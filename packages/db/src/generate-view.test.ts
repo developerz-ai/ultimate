@@ -270,6 +270,38 @@ describe('embedded · pglite · x db gen emits views', () => {
     PGLITE_BOOT_MS,
   );
 
+  test(
+    'an index that the new rows refuse leaves the view as it was, in a file outside a transaction too',
+    async () => {
+      const first = step([likes(), TOTALS]);
+      await apply(first.up);
+      const row = (id: number) =>
+        `insert into gv_likes values ('00000000-0000-7000-8000-00000000000${id}', '00000000-0000-7000-8000-000000000009', 2)`;
+      await each(`${row(1)}; ${row(2)}; refresh materialized view gv_totals`);
+      const held = await read('gv_totals');
+      expect(held.map(({ total }) => total)).toEqual([4]);
+      // A row for each like, and the index allows one for each post.
+      const twice = view(
+        'gv_totals',
+        'select post_id, rank as total from gv_likes',
+        true,
+        TOTALS.indexes,
+      );
+      const second = step([likes(), twice], first.snapshot);
+      const outside = applyMigrationStep(client, {
+        id: '20261227120000_views',
+        up: '-- transaction: false',
+        script: second.up,
+        lockTimeoutMs: 0,
+        record: async () => {},
+      });
+      await expect(outside).rejects.toMatchObject({ meta: { sqlState: '23505' } });
+      expect(await read('gv_totals')).toEqual(held);
+      await apply(first.down);
+    },
+    PGLITE_BOOT_MS,
+  );
+
   test('a view that names its table in escapes is rebuilt with it, like any other', () => {
     for (const spelled of ['U&"gv_l\\0069kes"', `u&"gv!+00005flikes" /* so */ uescape '!'`]) {
       const escaped = view('gv_escaped', `select * from ${spelled}`);

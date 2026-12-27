@@ -8,7 +8,7 @@ import { dollarTagAt, foldIdentifier, noiseAt } from './sql-scan';
  * The name `U&"p\006Fsts"` spells, quoted as `"posts"` is, with the `UESCAPE '!'` that may stand
  * after it: `span` is the quoted part, which ends at `end` of `statement`.
  */
-function unescapedName(
+export function unescapedName(
   statement: string,
   span: string,
   end: number,
@@ -27,6 +27,10 @@ function unescapedName(
   });
   return { name, end: own === undefined ? end : statement.trimEnd().length - literal.length + 3 };
 }
+
+/** Whether `before` ends in the `U&` that makes the quoted name after it one in escapes. */
+export const opensEscapes = (before: string): boolean =>
+  /(?:^|[^\w$\u0080-\uffff])u&$/i.test(before.slice(-3));
 
 /**
  * Words, quoted identifiers and punctuation, with comments, literals and dollar bodies gone, and a
@@ -47,7 +51,7 @@ export function tokensOf(statement: string): readonly string[] {
     const span = statement.slice(index, noise.end);
     index = noise.end;
     if (noise.kind !== 'identifier') text += noise.kind.endsWith('comment') ? ' ' : " '' ";
-    else if (!/(?:^|[^\w$\u0080-\uffff])u&$/i.test(text.slice(-3))) text += span;
+    else if (!opensEscapes(text)) text += span;
     else {
       const read = unescapedName(statement, span, noise.end);
       text = `${text.slice(0, -2)}${read.name}`;
@@ -107,15 +111,21 @@ export function pastComments(statement: string): string {
   return statement.slice(at).trimEnd();
 }
 
+/** What stands between the dollar quotes of a `do` block, or `undefined` for any other statement. */
+export function blockBody(statement: string): string | undefined {
+  const code = pastComments(statement);
+  if (!/^do[\s$]/i.test(code)) return undefined;
+  const block = pastComments(code.slice(2)).replace(/^language\s+\w+\s*/i, '');
+  const tag = dollarTagAt(block, 0);
+  if (tag === null) return undefined;
+  const end = block.indexOf(tag, tag.length);
+  return block.slice(tag.length, end === -1 ? block.length : end);
+}
+
 /**
  * The label a `do` block opens with, which is how the framework's own are known in a migration's
  * text. By what the statement is and never by a search in it: the same characters in a literal, in a
  * comment or further down in somebody's own block are data.
  */
-export function blockLabel(statement: string): string | undefined {
-  const code = pastComments(statement);
-  if (!/^do[\s$]/i.test(code)) return undefined;
-  const block = pastComments(code.slice(2));
-  const tag = dollarTagAt(block, 0);
-  return tag === null ? undefined : /^\s*<<"([^"]+)">>/.exec(block.slice(tag.length))?.[1];
-}
+export const blockLabel = (statement: string): string | undefined =>
+  /^\s*<<"([^"]+)">>/.exec(blockBody(statement) ?? '')?.[1];

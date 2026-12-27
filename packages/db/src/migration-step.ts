@@ -27,7 +27,7 @@ import { servingRoleOwns } from './row-security-role';
 import { announceCommitted, announceSchemaChange } from './schema-changed';
 import { closeSchemaFirst } from './schema-closed';
 import { raw, sql } from './sql';
-import { blockLabel } from './sql-tokens';
+import { blockLabel, isWord, qualifiedNameAt, tokensOf } from './sql-tokens';
 import { SQLSTATE, sqlState } from './sqlstate';
 import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
@@ -181,10 +181,24 @@ function isAutocommitOnly(statement: string): boolean {
   return AUTOCOMMIT_ONLY.test(bare) || BARE_CLUSTER.test(bare);
 }
 
+/** The materialized view a statement makes, or the relation a plain index build is over. */
+function relationOf(statement: string, what: 'view' | 'index'): string | undefined {
+  const tokens = tokensOf(statement);
+  if (!isWord(tokens[0], 'create')) return undefined;
+  if (what === 'view') {
+    return isWord(tokens[1], 'materialized') ? qualifiedNameAt(tokens, 3)?.name : undefined;
+  }
+  if (!isWord(tokens[isWord(tokens[1], 'unique') ? 2 : 1], 'index')) return undefined;
+  if (isConcurrentIndexStatement(statement)) return undefined;
+  const on = tokens.findIndex((token) => isWord(token, 'on')) + 1;
+  return qualifiedNameAt(tokens, isWord(tokens[on], 'only') ? on + 1 : on)?.name;
+}
+
 /**
  * The script as what is sent at a time: a statement each, but the rebuild of a view whole, from the
- * block that reads what was granted on it to the last that gives it again. Committed apart, a right
- * that somebody took away between the two would be given back (`view-grants.ts`).
+ * block that reads what was granted on it to the last that gives it again, and the indexes it has.
+ * Committed apart, a right that somebody took away between the two would be given back
+ * (`view-grants.ts`), and a unique index that the new rows refuse would leave the view without one.
  */
 function unitsOf(step: MigrationStep): readonly (readonly PlacedStatement[])[] {
   const placed = [...placedStatements(step.script)];
@@ -192,15 +206,21 @@ function unitsOf(step: MigrationStep): readonly (readonly PlacedStatement[])[] {
     blockLabel(statement) === VIEW_GRANTS;
   const [first, last] = [placed.findIndex(ofGrants), placed.findLastIndex(ofGrants)];
   if (first === last) return placed.map((each) => [each]);
-  const rebuild = placed.slice(first, last + 1);
+  const views = placed.slice(first, last).map(({ statement }) => relationOf(statement, 'view'));
+  let end = last + 1;
+  while (views.includes(relationOf(placed[end]?.statement ?? '', 'index') ?? '')) end += 1;
+  const rebuild = placed.slice(first, end);
   const refused = rebuild.find(
     ({ statement }) => isConcurrentIndexStatement(statement) || isAutocommitOnly(statement),
   );
-  if (refused !== undefined) throw migrationConcurrentInRebuild(step.id, refused.statement);
+  if (refused !== undefined) {
+    const isUp = step.script === step.up;
+    throw migrationConcurrentInRebuild(step.id, refused.statement, isUp ? 'up' : 'down');
+  }
   return [
     ...placed.slice(0, first).map((each) => [each]),
     rebuild,
-    ...placed.slice(last + 1).map((each) => [each]),
+    ...placed.slice(end).map((each) => [each]),
   ];
 }
 

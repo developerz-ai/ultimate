@@ -49,6 +49,19 @@ describe('unit · an expression over a renamed column', () => {
     );
   });
 
+  test('a name in Unicode escapes is the column it spells', () => {
+    const cases = [
+      ['U&"t\\0069tle" <> \'\'', '"headline" <> \'\''],
+      [
+        `length(u&"!0074itle" /* so */ uescape '!') > 0 and title > U&"b\\006fdy"`,
+        'length("headline") > 0 and headline > U&"b\\006fdy"',
+      ],
+      // Of another it says what it says without the escapes.
+      ['at::U&"t\\0069tle" = U&"t\\0069tle"(at)', 'at::U&"t\\0069tle" = U&"t\\0069tle"(at)'],
+    ] as const;
+    for (const [before, after] of cases) expect(respelled(before, 'title', 'headline')).toBe(after);
+  });
+
   test('a part of a date is not the column of its name', () => {
     const cases = [
       ['extract(year from at) = year', 'extract(year from at) = month'],
