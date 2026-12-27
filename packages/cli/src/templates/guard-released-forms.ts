@@ -397,7 +397,7 @@ export const RELEASED_GUARD_TEST_FORMS: Readonly<Record<string, readonly string[
   'raw-fetch': ['2lips924uo00f'],
   'raw-frame-loop': ['1feko87is1n1i'],
   'raw-interval': ['1z55givy4sst0'],
-  'raw-length': ['1hpgz9jowk5qu'],
+  'raw-length': ['1hpgz9jowk5qu', '36owkd52sr6b0'],
   'raw-motion': ['2kg7ezhf8u7a9', '6420344uhv97', 'g6cs0de9jmr7', 'xes72msaf3a3'],
   'raw-motion-script': ['2bmyfrg3hwi7r'],
   'raw-shadow': ['3kg8ft6y3ia0y'],

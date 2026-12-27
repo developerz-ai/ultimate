@@ -3,8 +3,9 @@
 // what the script renders already, a write that should not have been changes nothing and says nothing.
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-// why: Bun does not say where a link leads, nor when a folder last changed, and sets no such time.
-import { realpath, stat, utimes } from 'node:fs/promises';
+// why: Bun has no directory-existence check or directory metadata APIs.
+import { existsSync } from 'node:fs';
+import { readdir, realpath, stat, utimes } from 'node:fs/promises';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
 import { SCRATCH as GUARD_SCRATCH } from './guard-refresh-archive';
@@ -81,6 +82,51 @@ describe('live process · nothing is written by a run that asked for two things,
       expect(await changed()).not.toBe(before);
     },
   );
+
+  test('guard-refresh-forms writes only its table and only on bare --write', async () => {
+    const { tree, run } = await treeOf('scripts/lib/guard-refresh-forms.ts');
+    const own = await realpath(tree.path);
+    expect(await realpath(join(tree.path, 'packages/cli/node_modules'))).toStartWith(own);
+    const path = join(tree.path, GUARD_FORMS);
+    expect(await realpath(path)).toStartWith(own);
+    const kitPath = join(tree.path, KIT_FORMS);
+    expect(await realpath(kitPath)).toStartWith(own);
+    const kit = Bun.file(kitPath);
+    const kitBefore = await kit.text();
+    const stale = `${await Bun.file(path).text()}// deliberately stale\n`;
+    await Bun.write(path, stale);
+
+    const scratch = join(tree.path, GUARD_SCRATCH);
+    expect(existsSync(scratch)).toBe(false);
+    for (const [argv, message] of [
+      [['--check', '--write'], 'two different runs'],
+      [['--write=true'], 'boolean flag'],
+    ] as const) {
+      const refused = await run(...argv);
+      expect(refused.code, refused.out).toBe(1);
+      expect(refused.out).toContain(message);
+      expect(existsSync(scratch)).toBe(false);
+      expect(await Bun.file(path).text()).toBe(stale);
+    }
+
+    const sentinel = join(scratch, 'kept.txt');
+    await Bun.write(sentinel, 'mine');
+    for (const argv of [[], ['--check']]) {
+      const checked = await run(...argv);
+      expect(checked.code, checked.out).toBe(1);
+      expect(checked.out).toContain('is stale');
+      expect(await Bun.file(path).text()).toBe(stale);
+      expect(await readdir(scratch)).toEqual(['kept.txt']);
+      expect(await Bun.file(sentinel).text()).toBe('mine');
+      expect(await kit.text()).toBe(kitBefore);
+    }
+    const written = await run('--write');
+    expect(written.code, written.out).toBe(0);
+    expect(await Bun.file(path).text()).not.toContain('// deliberately stale');
+    expect(await readdir(scratch)).toEqual(['kept.txt']);
+    expect(await Bun.file(sentinel).text()).toBe('mine');
+    expect(await kit.text()).toBe(kitBefore);
+  });
 
   test('what a script writes in packages/ is the root it runs over, never the checkout', async () => {
     const { tree } = await treeOf('scripts/lib/kit-refresh-forms.ts');
