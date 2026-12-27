@@ -123,6 +123,40 @@ test('ci-gate-jobs · a job without a gate costs its steps, not each of them abo
   expect(reads(200)).toBe(reads(2));
 });
 
+describe('ci-gate-jobs · a fetch of tags alone', () => {
+  test.each([
+    ['a tag by its ref', 'git fetch origin refs/tags/v1', true],
+    ['or by the word', 'git fetch origin tag v1', true],
+    ['every tag, one commit deep', "git fetch --depth=1 origin '+refs/tags/*:refs/tags/*'", true],
+    ['two of them', 'git fetch -q --no-tags origin refs/tags/v1 refs/tags/v2', true],
+    // It asks for the branches the checkout is set up with as well.
+    ['but not --tags, which names none', 'git fetch --tags origin', false],
+    ['nor one that deepens', 'git fetch --unshallow origin refs/tags/v1', false],
+    ['nor one with a branch beside it', 'git fetch origin refs/tags/v1 main', false],
+    ['nor one before a fetch', 'git fetch origin tag v1; git fetch origin main', false],
+  ])('brings no base: %s', (_what, fetch, lacks) => {
+    expect(named({}, `${fetch}\nbunx x verify`)).toBe(lacks);
+  });
+
+  // Each nearly is one, 40,000 characters long: a millisecond or two, and seconds for a rule that
+  // tries every way to split them.
+  test.each([
+    ['options', '', '-q ', 'origin x'],
+    ['blanks', '', ' ', '!'],
+    ['tags', 'origin ', 'tag v1 ', 'main'],
+    ['one ref', 'origin ', 'refs/tags/', ' main'],
+    ['fetches', '', 'origin tag fetch ', 'x'],
+  ])('a long line of %s is read in one go', (_what, start, unit, end) => {
+    const line = `git fetch ${start}${unit.repeat(40_000 / unit.length)}${end}`;
+    const took = Array.from({ length: 3 }, () => {
+      const began = Bun.nanoseconds();
+      expect(named({}, `${line}\nbunx x verify`)).toBe(false);
+      return (Bun.nanoseconds() - began) / 1e6;
+    });
+    expect(Math.min(...took)).toBeLessThan(200);
+  });
+});
+
 describe('ci-gate-jobs · the checkout a gate is judged by', () => {
   const sources = { scripts: {}, app: '.', action: () => undefined };
   const jobOf = (...steps: readonly Record<string, unknown>[]) =>

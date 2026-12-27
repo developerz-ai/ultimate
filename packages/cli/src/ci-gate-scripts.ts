@@ -26,12 +26,20 @@ interface ScriptRead extends CommandsRead {
   readonly last?: { readonly args: string; readonly before: Ran };
 }
 
+/**
+ * A fetch of tags by their names and of nothing else: it brings no base and no more history. One
+ * that names no ref brings the branches as well, and what a depth reaches is left in doubt.
+ */
+const TAGS_ALONE =
+  /\sfetch(?:\s+(?:--depth=1|-[fnpqtv]+|--(?:force|no-tags|prune|quiet|tags)))*\s+[\w.-]+(?:\s+(?:tag\s+\S+|["']?\+?refs\/tags\/\S+))+\s*$/;
+
 const NOTHING: Ran = { git: false, fetches: false, moves: false };
 const seen = (commands: string): Ran => ({
   git: /\bgit\b/.test(commands),
   fetches:
     /(?:^|\s)(?:fetch|pull)(?=\s|$)|\bupdate-ref\s/.test(commands) &&
-    !/\s--dry-run\b/.test(commands),
+    !/\s--dry-run\b/.test(commands) &&
+    !TAGS_ALONE.test(commands),
   moves: /(?:^|[\s;&|(])cd\s(?!\s*(["']?)\.\/?\1\s*$)|\s-C\s|--git-dir\b|\bGIT_DIR=/.test(commands),
 });
 const both = (one: Ran, other: Ran): Ran => ({
