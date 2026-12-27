@@ -1,7 +1,7 @@
 // The one key component an answer kept for an actor is filed under: who they are, what they were
 // granted, and the facts the app resolved for them. A fact no key can name means nothing is shared.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Actor, ActorFactMap } from './actor';
 import { anonymousActor, userActor, withFacts, withheldFacts } from './actor';
 import {
@@ -229,8 +229,26 @@ describe('a fact no key can name', () => {
     expect(String(warned[0]?.['cause'])).toContain(String(MAX_RENDERED_FACTS));
     // The names are in it as well, and a line about one does not print it whole.
     expect(keyOf({ ['n'.repeat(MAX_RENDERED_FACTS)]: true })).toBeUndefined();
+    expect(warned).toHaveLength(4);
+    expect(JSON.stringify(warned[3]).length).toBeLessThan(1_500);
     expect(keyOf({ ['n'.repeat(MAX_RENDERED_FACTS / 2)]: true })).toBeString();
-    expect(JSON.stringify(warned.at(-1)).length).toBeLessThan(1_500);
+  });
+
+  test('two facts whose names begin alike are two, however little of a name a line prints', () => {
+    const name = (end: string) => `${'n'.repeat(100)}${end}`;
+    for (const end of ['a', 'b', 'a']) keyOf({ [name(end)]: () => true });
+    expect(warned).toHaveLength(2);
+  });
+
+  test('a text over the bound is refused by its length, on every lookup, and never written out', () => {
+    const long = 'n'.repeat(MAX_RENDERED_FACTS + 1);
+    const written = spyOn(JSON, 'stringify');
+    const keys = [{ [long]: true }, { row: { [long]: true } }, { note: long }].map(keyOf);
+    const texts = written.mock.calls.map(([value]) => value as unknown);
+    written.mockRestore();
+    expect(keys).toEqual([undefined, undefined, undefined]);
+    // Not `toContain`: a failure would print a megabyte.
+    expect(texts.includes(long)).toBe(false);
   });
 
   /** `leaf` wrapped `levels` times. */

@@ -186,42 +186,133 @@ export function sharedAuthority(actor: Actor, scope: QueryCacheScope): string | 
   }
 }
 
-/** Carries an answer past every store: whoever it was read for was another by the end of it. */
+/**
+ * Asked later, `true` is a proof that `actorAuthority` still answers for this actor what it answers now,
+ * where it names them at all; `false` says nothing, and the caller asks for the key. A key over 1,000 ids
+ * is some fifty times the work of comparing them.
+ *
+ * It vouches for frozen facts that hold primitives and `Set`s of primitives, and compares each `Set` item
+ * by item: one of the same size may hold another friend. For anything else it never says `true`.
+ */
+export const unmovedSince = (actor: Actor): (() => boolean) => {
+  const sets: { readonly set: ReadonlySet<unknown>; readonly items: readonly unknown[] }[] = [];
+  // Each field of the actor, then each fact: a value, never a getter, that nobody can put another for.
+  const fixed = (held: object, isFixed: (value: unknown) => boolean): boolean =>
+    Object.isFrozen(held) &&
+    Object.values(Object.getOwnPropertyDescriptors(held)).every(
+      (own) => 'value' in own && isFixed(own.value),
+    );
+  const known = fixed(actor.facts ?? {}, (value) => {
+    if (isPrimitive(value)) return true;
+    if (!isPlainSet(value) || !Object.isExtensible(value)) return false;
+    const items = [...value];
+    sets.push({ set: value, items });
+    return items.every(isPrimitive);
+  });
+  if (!known || !fixed(actor, Object.isFrozen)) return () => false;
+  return () =>
+    sets.every(({ set, items }) => {
+      if (set.size !== items.length || !isPlainSet(set) || !Object.isExtensible(set)) return false;
+      let at = 0;
+      for (const item of set) if (!Object.is(item, items[at++])) return false;
+      return true;
+    });
+};
+
+const isPrimitive = (value: unknown): boolean =>
+  value === null || (typeof value !== 'object' && typeof value !== 'function');
+
+/** A `Set` as `renderObject` takes one: of no subclass, with nothing of its own beside its items. */
+const isPlainSet = (value: unknown): value is ReadonlySet<unknown> =>
+  value instanceof Set &&
+  Object.getPrototypeOf(value) === Set.prototype &&
+  Reflect.ownKeys(value).length === 0;
+
+/** Whose key one read is filed under, and whether it was theirs wherever the read looked at them. */
+export interface Asker {
+  readonly authority: string;
+  /**
+   * Called in the synchronous step that reads the facts next, so nobody moves them in between. One look
+   * that finds another key is enough: changed back by the end, the facts were still read.
+   */
+  readonly look: () => void;
+  readonly moved: () => boolean;
+}
+
+/** Made in the synchronous step that asked the rule and built the source; none where there is no key. */
+export function askerOf(ctx: Ctx, scope: QueryCacheScope): Asker | undefined {
+  const { actor } = ctx;
+  const authority = sharedAuthority(actor, scope);
+  if (authority === undefined) return undefined;
+  // The other scopes name an org or nobody, which is no work to write again.
+  const unmoved = scope === 'actor' ? unmovedSince(actor) : () => false;
+  const same = (who: Actor): boolean =>
+    (who === actor && unmoved()) || sharedAuthority(who, scope) === authority;
+  let moved = false;
+  return {
+    authority,
+    look: () => {
+      // The rule is asked with the actor admitted; `from()` may find another one in the context.
+      moved ||= !same(actor) || (ctx.actor !== actor && !same(ctx.actor));
+    },
+    moved: () => moved,
+  };
+}
+
+/** Carries an answer past every store: whoever it was read for was another at some look. */
 class MovedAnswer extends InternalError {
   constructor(
     readonly rows: readonly object[],
     readonly readBy: object,
   ) {
     super({
-      cause: 'the actor was another when this read ended, so its answer is served and not kept',
-      fix: 'readHeld(held, run, through)   // the stores are asked through it: it answers with the rows',
+      cause: 'the actor was another while this was read, so its answer is served and not kept',
+      fix: 'readHeld(admitted)   // the stores are asked through it: it answers with the rows',
     });
   }
 }
 
+type Run = () => Promise<readonly object[]>;
+
+/** The stores, asked for one read: `run` where none of them has it. */
+export type Through = (run: Run) => Promise<readonly object[]>;
+
+/** One read, admitted and built, and the stores to ask for it: none where nothing may keep it. */
+export interface HeldRead {
+  readonly run: Run;
+  readonly kept?: { readonly asker: Asker; readonly through: Through };
+}
+
+/** How many reads made for somebody who moved one caller waits for, before it reads for itself. */
+export const MAX_MOVED_FLIGHTS = 3;
+
 /**
- * One read `through` the stores, kept only under an identity that `held` for the whole of it. Facts are
+ * One read through the stores, kept only under an identity that held wherever it was looked at. Facts are
  * the app's own objects: a `Set` that gained a friend while the rows were on their way let the friend's
  * rows in, and the key it was filed under is of who the actor was before.
  *
- * The caller has its rows all the same. Whoever waited for them under that key is another, perhaps in
- * another request, and reads again. A change taken back before the read ends is not seen.
+ * The caller has its rows all the same. Whoever waited for them under that key may be another by now, or
+ * in another request: it is `admitted` again, rule, scope, `sql` and key, and asks the stores under the
+ * key it has now, so that all who waited with one key are one read.
+ *
+ * What no look sees: a fact that `from()` reads after an `await` of its own, changed and changed back.
  */
-export async function readHeld(
-  held: () => boolean,
-  run: () => Promise<readonly object[]>,
-  through: (run: () => Promise<readonly object[]>) => Promise<readonly object[]>,
-): Promise<readonly object[]> {
-  const call = {};
-  try {
-    return await through(async () => {
-      const rows = await run();
-      if (!held()) throw new MovedAnswer(rows, call);
-      return keepable(rows);
-    });
-  } catch (error) {
-    if (!(error instanceof MovedAnswer)) throw error;
-    return error.readBy === call ? error.rows : await run();
+export async function readHeld(admitted: () => HeldRead): Promise<readonly object[]> {
+  for (let flights = 0; ; flights += 1) {
+    const { run, kept } = admitted();
+    if (kept === undefined || flights === MAX_MOVED_FLIGHTS) return await run();
+    const call = {};
+    try {
+      return await kept.through(async () => {
+        const rows = await run();
+        kept.asker.look();
+        if (kept.asker.moved()) throw new MovedAnswer(rows, call);
+        return keepable(rows);
+      });
+    } catch (error) {
+      if (!(error instanceof MovedAnswer)) throw error;
+      if (error.readBy === call) return error.rows;
+    }
   }
 }
 

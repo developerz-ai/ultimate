@@ -266,14 +266,14 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
   before its first await; a rejection is evicted. `requestMemo(ctx)` is `@ultimat3/cache`'s
   `memoFlights`: one store, 8 MiB per ctx, never a second here.
 - **Every read is memoized; only a `cache:` read goes through the tier** (`readThrough`). One key
-  function, `cacheKeyFor`, over the PARSED input `admitAndBuild` returns — never `raw`, or a
+  function, `cacheKeyFor`, over the PARSED input `buildSource` returns — never `raw`, or a
   stripped `?junk=N` is an entry and a read per N (`read-cache-key.test.ts`). Outside, a key
   hashes `parsedQueryInput(query, raw)`.
 - **A cache key carries the read's AUTHORITY** (`readAuthority`; `cacheKeyFor`'s fourth argument is
   required). `scope` defaults to `'actor'`; `'tenant'` with no `orgId` narrows to the actor.
   **`'actor'` is core's `actorAuthority`**: grant set and facts. `undefined` (`sharedAuthority`) skips
-  tier and memo. Taken before and after the read: moved, nothing is kept (`readHeld`). Rows a
-  rule was asked about: `asked:`. `cache-facts.test.ts`.
+  tier and memo. Looked at again before each reader of facts (`askerOf`): moved, none is
+  kept (`read-held.test.ts`). Rows a rule was asked about: `asked:`.
 - **`cache.ttlMs` is judged at `query()`** (`X_QUERY_CACHE_TTL_INVALID`). A `cache:` read always
   expires: `def.cache.ttlMs ?? DEFAULT_READ_CACHE_TTL_MS` (60 s); an unset TTL is OMITTED so the tier
   defaults.
