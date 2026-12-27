@@ -88,6 +88,29 @@ describe('unit · ci.yml · what a merge reads', () => {
     expect(await says('exit 1')).toContain('packages ended failure');
   });
 
+  // The required check itself: a part re-run that died before its upload left it the old green document.
+  test('verify is green only where every gate part is, before it says that the tree was tested', async () => {
+    const steps = stepsOf('verify');
+    const merge = steps.findIndex((step) => text(step.run).includes('verify.ts merge'));
+    const red = steps[merge + 1];
+    expect(red?.if).toBe(expr("!cancelled() && needs.gate.result != 'success'"));
+    expect(red?.env?.['RESULT']).toBe(expr('needs.gate.result'));
+    expect(jobOf(ci, 'verify').needs).toContain('gate');
+    // Those after it run on success alone, the record of the tree among them.
+    const after = steps.slice(merge + 2);
+    expect(after.some((step) => text(step.with?.['name']).includes('tree'))).toBe(true);
+    for (const step of after) expect(text(step.if)).not.toMatch(/always|cancelled|failure/);
+    await using tree = tempTree('red-part-');
+    const child = tree.spawn(['bash', '-e', '-c', text(red?.run)], {
+      cwd: tree.path,
+      env: { RESULT: 'failure', GITHUB_RUN_ID: '4711' },
+    });
+    const out = await new Response(child.stdout).text();
+    expect(await child.exited).toBe(1);
+    expect(out).toContain('gate ended failure');
+    expect(out).toContain('fix: gh run rerun 4711 --failed');
+  });
+
   // A failed shard can be re-run for 30 days, alone: the others' receipts and parts had expired after
   // one, and the merge named every unit of theirs.
   test('what is merged is kept for as long as one job of the run can be re-run', () => {

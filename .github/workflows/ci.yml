@@ -799,6 +799,15 @@ jobs:
             "{shown} of {total} finding(s) shown. Every finding and each red step's output: this job's log, and this run's verify-part-* artifacts." \
             >> "$GITHUB_STEP_SUMMARY" || echo "the step summary could not be rendered; the verdict is the log above"
           exit "$status"
+      # The newest result of each part: one that is re-run and dies before its upload leaves the document
+      # of the attempt before it, and the merge above read that. Before the tree below is recorded.
+      - name: every gate part is green
+        if: ${{ !cancelled() && needs.gate.result != 'success' }}
+        env:
+          RESULT: ${{ needs.gate.result }}
+        run: |
+          echo "::error title=A gate part is not green::gate ended $RESULT, whatever the merge above says: it may have read an attempt before it. fix: gh run rerun $GITHUB_RUN_ID --failed   # once the red gate job's own log says why"
+          exit 1
       # The tree this run tested, as the name of an artifact, for the push that merges it: `x ci
       # tested` skips that push's run when it pushes this very tree. Past a green verdict alone; the
       # rest of the run is judged there too, by its conclusion. Every job of the run, a re-run's
