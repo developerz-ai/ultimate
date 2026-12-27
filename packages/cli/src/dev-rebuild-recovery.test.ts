@@ -15,7 +15,9 @@ import { startDev } from './cmd-dev';
 import { DEV_FIXTURE_FILES, resetRegistries } from './cmd-dev-fixture';
 import { processRoot } from './process-root-fixture';
 
-const ROOT = processRoot(join(import.meta.dir, '..', '.dev-recovery-fixture'));
+const PROCESS_ROOT = processRoot(join(import.meta.dir, '..', '.dev-recovery-fixture'));
+/** New for each run of this file: Bun keeps a page by its path, and a repeat got the last run's. */
+const ROOT = join(PROCESS_ROOT, crypto.randomUUID());
 const PAGE = 'apps/web/app/fresh/page.tsx';
 /** The fixture's own page, under a new path: a route the boot never mounted. */
 const GOOD = DEV_FIXTURE_FILES['apps/web/app/hello/page.tsx'] ?? '';
@@ -29,7 +31,6 @@ type Outcome =
 let settle: (outcome: Outcome) => void = () => undefined;
 
 beforeAll(async () => {
-  await rm(ROOT, { recursive: true, force: true });
   for (const [path, contents] of Object.entries(DEV_FIXTURE_FILES)) {
     await Bun.write(join(ROOT, path), contents);
   }
@@ -49,7 +50,7 @@ beforeAll(async () => {
 afterAll(async () => {
   try {
     await server?.stop();
-    await rm(ROOT, { recursive: true, force: true });
+    await rm(PROCESS_ROOT, { recursive: true, force: true });
   } finally {
     resetRegistries();
     resetLifecycle();
