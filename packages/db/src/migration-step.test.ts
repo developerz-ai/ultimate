@@ -103,17 +103,19 @@ describe('unit · a `-- transaction: false` migration', () => {
 });
 
 describe('unit · the rebuild of a view in such a step', () => {
-  const names = ['totals'];
-  const rebuild = (between = '', after = ''): Migration => ({
+  const rebuild = (
+    made = 'create view "totals" as select 1 as one;',
+    after = '',
+    names: readonly string[] = ['totals'],
+  ): Migration => ({
     id: '20261227120000_totals',
     name: 'totals',
     up: [
       '-- transaction: false',
       'alter table "runs" add column "a" text;',
       keepViewGrantsSql(names),
-      'drop view if exists "totals";',
-      between,
-      'create view "totals" as select 1 as one;',
+      `drop view if exists "${names[0]}";`,
+      made,
       giveViewGrantsSql(names),
       after,
       'alter table "runs" add column "b" text;',
@@ -174,7 +176,8 @@ describe('unit · the rebuild of a view in such a step', () => {
       client.reset();
       const view = `create materialized view ${made} as select 1 as one with no data;`;
       const index = `create unique index "totals_one_key" on ${over} ("one");`;
-      await migrate({ migrations: [rebuild(view, index)], appVersion: 'test', client });
+      const name = made === '"if"' ? 'if' : 'totals';
+      await migrate({ migrations: [rebuild(view, index, [name])], appVersion: 'test', client });
       const at = sent().lastIndexOf('grants') + 1;
       const next = sent().slice(at, at + 2);
       expect([made, ...next.map((text) => text.toLowerCase())]).toEqual([
@@ -182,6 +185,25 @@ describe('unit · the rebuild of a view in such a step', () => {
         'create unique index',
         'commit',
       ]);
+    }
+  });
+
+  // A unique index that another schema's view refuses took the rebuild of this one back with it.
+  test('has no index of a view of the name in another schema, however each is written', async () => {
+    for (const [made, over, isIn] of [
+      ['public.totals', 'app.totals', false],
+      ['totals', 'app.totals', false],
+      ['totals', 'public.totals', true],
+      ['app.totals', 'totals', false],
+      ['"public"."totals"', 'totals', true],
+    ] as const) {
+      client.reset();
+      client.on('current_schema', { rows: [{ home: 'public' }] });
+      const view = `create materialized view ${made} as select 1 as one with no data;`;
+      const index = `create unique index "totals_one_key" on ${over} ("one");`;
+      await migrate({ migrations: [rebuild(view, index)], appVersion: 'test', client });
+      const next = sent()[sent().lastIndexOf('grants') + 1]?.toLowerCase();
+      expect([made, over, next]).toEqual([made, over, isIn ? 'create unique index' : 'commit']);
     }
   });
 

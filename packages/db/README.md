@@ -469,8 +469,9 @@ it, is on the new one, and nothing else is (`view-grants.ts`): the migration rea
 before the first drop and gives it right after its create, in `down` too. That is one transaction in
 every file, a `-- transaction: false` one included: the runner sends the rebuild whole, and with it the plain
 `create index` statements over the view that follow the last grants block directly, as `x db gen`
-writes them. The first other statement ends it, and an index of the view after that one is built in a
-transaction of its own. A concurrent index statement inside the rebuild is refused before anything is
+writes them. The first other statement ends it. A plain index of the view after that one is built in a
+transaction of its own; a `create index concurrently` after the block runs in none, as Postgres asks.
+A concurrent index statement inside the rebuild is refused before anything is
 sent. Rights read in another transaction may
 have been taken back since, so they are named in an error and not given. A grant on a column the new
 view does not have ends the migration, which names it, and a `grant` from another session waits for

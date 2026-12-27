@@ -2,7 +2,7 @@
 // type or an argument list off it. Built on `sql-scan.ts`, which says where a comment, a literal, a
 // quoted name and a dollar-quoted body end; what a rail makes of the words is its own.
 
-import { dollarTagAt, foldIdentifier, noiseAt } from './sql-scan';
+import { dollarTagAt, foldIdentifier, type NoiseKind, noiseAt, RESERVED_WORDS } from './sql-scan';
 
 /**
  * The name `U&"p\006Fsts"` spells, quoted as `"posts"` is, with the `UESCAPE '!'` that may stand
@@ -36,9 +36,9 @@ export const opensEscapes = (before: string): boolean =>
  * Words, quoted identifiers and punctuation, with comments, literals and dollar bodies gone, and a
  * name in Unicode escapes as the name it is. Why
  * not `stripSqlNoise`, which `destructive.ts` reads: it blanks a quoted identifier too, and these
- * readers have to say WHICH name.
+ * readers have to say WHICH name. A literal is two `'` among them, and what it said goes to `literals`.
  */
-export function tokensOf(statement: string): readonly string[] {
+export function tokensOf(statement: string, literals: string[] = []): readonly string[] {
   let text = '';
   let index = 0;
   while (index < statement.length) {
@@ -50,8 +50,11 @@ export function tokensOf(statement: string): readonly string[] {
     }
     const span = statement.slice(index, noise.end);
     index = noise.end;
-    if (noise.kind !== 'identifier') text += noise.kind.endsWith('comment') ? ' ' : " '' ";
-    else if (!opensEscapes(text)) text += span;
+    if (noise.kind.endsWith('comment')) text += ' ';
+    else if (noise.kind !== 'identifier') {
+      text += " '' ";
+      literals.push(span);
+    } else if (!opensEscapes(text)) text += span;
     else {
       const read = unescapedName(statement, span, noise.end);
       text = `${text.slice(0, -2)}${read.name}`;
@@ -67,6 +70,51 @@ export const isWord = (lexeme: string | undefined, word: string): boolean =>
 /** What Postgres folds a token to: a quoted one keeps its case, a bare one lowers. */
 export const nameOf = (token: string): string =>
   token.startsWith('"') ? token.slice(1, -1).replaceAll('""', '"') : foldIdentifier(token);
+
+/** What Postgres reads as it is written, without quotes. */
+const PLAIN_NAME = /^[a-z_\u0080-\uffff][\da-z_$\u0080-\uffff]*$/;
+export const quotedName = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+/** `name` as SQL has it: bare `Kind` would be `kind`, `a b` two words, and `null` no name. */
+export const spelledName = (name: string): string =>
+  PLAIN_NAME.test(name) && !RESERVED_WORDS.has(name) ? name : quotedName(name);
+
+/**
+ * `text` as each spelling of it is: its tokens, with no comment and one space between them, a name
+ * without the quotes it does not need. A literal is data, and stays as it is.
+ */
+export function spelledAlike(text: string): string {
+  const literals: string[] = [];
+  let isOpen = false;
+  const tokens = tokensOf(text, literals).flatMap((token) => {
+    if (token.startsWith('"')) return [spelledName(nameOf(token))];
+    if (token !== "'") return [foldIdentifier(token)];
+    isOpen = !isOpen;
+    return isOpen ? [literals.shift() ?? ''] : [];
+  });
+  return tokens.join(' ');
+}
+
+/** `statement` at its own length, its code alone: a comment is spaces, and a quoted name one word. */
+function codeOf(statement: string): string {
+  let code = '';
+  while (code.length < statement.length) {
+    const noise = noiseAt(statement, code.length);
+    const length = (noise?.end ?? code.length + 1) - code.length;
+    code += noise === null ? statement[code.length] : blankOf(noise.kind).repeat(length);
+  }
+  return code;
+}
+const blankOf = (kind: NoiseKind): string => (kind === 'identifier' ? '_' : ' ');
+
+/** `statement` with the relation after `word` under the name `to`, in the schema it is in. */
+export function withRelation(statement: string, word: 'view' | 'index' | 'on', to: string): string {
+  const name = String.raw`(?:u&)?[\w$\u0080-\uffff]+`;
+  const before = String.raw`\b${word}\s+(?:concurrently\s+)?(?:(?:only|if\s+not\s+exists)\s+)?`;
+  const relation = new RegExp(String.raw`${before}(?:${name}\s*\.\s*)*(${name})`, 'di');
+  const [start, end] = relation.exec(codeOf(statement))?.indices?.[1] ?? [];
+  if (start === undefined || end === undefined) return statement;
+  return `${statement.slice(0, start)}${quotedName(to)}${statement.slice(end)}`;
+}
 
 /** `[schema.]name` from `at`: the last part folded, the one before it, and where the rest starts. */
 export function qualifiedNameAt(

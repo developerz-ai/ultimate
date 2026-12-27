@@ -3,7 +3,15 @@
 // and dollar bodies never read as DDL and no second tokenizer exists.
 
 import { REBUILDABLE_DROP_CLAUSES } from './destructive';
-import { blockBody, isWord, itemsOf, nameOf, qualifiedNameAt, tokensOf } from './sql-tokens';
+import {
+  blockBody,
+  isWord,
+  itemsOf,
+  nameOf,
+  qualifiedNameAt,
+  spelledAlike,
+  tokensOf,
+} from './sql-tokens';
 import { statementsOf } from './statement-split';
 
 /** A relation as a statement writes it: with no schema, the search path says which. */
@@ -34,7 +42,11 @@ export type Change =
   | { readonly op: 'rename-constraint'; readonly name: string; readonly to: string };
 
 /** One statement, whole: with a guard that finds nothing to do, none of it is done. */
-export type ForkEvent = { readonly at: Name; readonly guarded: boolean } & (
+export type ForkEvent = {
+  readonly at: Name;
+  readonly guarded: boolean;
+  readonly cascades?: boolean;
+} & (
   | { readonly op: 'create-table' }
   | { readonly op: 'alter-table'; readonly changes: readonly Change[] }
   | {
@@ -49,6 +61,8 @@ export type ForkEvent = { readonly at: Name; readonly guarded: boolean } & (
   | { readonly op: 'drop' | 'rename'; readonly kind: RelationKind; readonly to?: string }
   /** A block that takes away or runs text: what is there after it is the database's to say. */
   | { readonly op: 'unread' }
+  /** What a bare name is of from there on is not known: past this migration too, where not guarded. */
+  | { readonly op: 'path' }
 );
 
 export type RelationKind = 'table' | 'index' | 'view';
@@ -148,14 +162,18 @@ function kindAt(
   return isWord(tokens[viewAt], 'view') ? { kind: 'view', next: viewAt + 1 } : undefined;
 }
 
+const isCascade = (tokens: readonly string[]): boolean =>
+  tokens.some((token) => isWord(token, 'cascade'));
+
 function dropEvents(tokens: readonly string[]): readonly ForkEvent[] {
+  const cascades = isCascade(tokens);
   const { kind, next } = kindAt(tokens, 1) ?? {};
   if (kind === undefined || next === undefined) return [];
   const { at, guarded } = pastGuard(tokens, isWord(tokens[next], 'concurrently') ? next + 1 : next);
   // `a, "b", public.c`: each of them a list.
   return itemsOf(tokens.slice(at)).flatMap((part): readonly ForkEvent[] => {
     const named = qualifiedNameAt(part, 0);
-    return named === undefined ? [] : [{ op: 'drop', kind, at: named, guarded }];
+    return named === undefined ? [] : [{ op: 'drop', kind, at: named, guarded, cascades }];
   });
 }
 
@@ -171,8 +189,11 @@ function createIndexEvents(tokens: readonly string[], from: number): readonly Fo
   const table = qualifiedNameAt(tokens, isWord(tokens[on + 1], 'only') ? on + 2 : on + 1);
   if (!isWord(tokens[on], 'on') || table === undefined) return [];
   const using = isWord(tokens[table.next], 'using') ? table.next + 2 : table.next;
-  const keys = groupAt(tokens, using).map(keyPart).join('_');
-  if (named === undefined && keys === '') return [];
+  const parts = groupAt(tokens, using);
+  if (named === undefined && parts.length === 0) return [];
+  const after = using + parts.flat().length + parts.length + 1;
+  const included = isWord(tokens[after], 'include') ? groupAt(tokens, after + 1) : [];
+  const keys = [...parts, ...included].map(keyPart).join('_');
   const unique = isWord(tokens[1], 'unique');
   return [{ op: 'create-index', at: table, guarded, name: named?.name, unique, keys }];
 }
@@ -205,7 +226,7 @@ function alterEvents(tokens: readonly string[]): readonly ForkEvent[] {
   // Postgres drops before it adds, whatever the text says first.
   const isAdded = ({ op }: Change): number => (op.startsWith('add-') ? 1 : 0);
   changes.sort((a, b) => isAdded(a) - isAdded(b));
-  return [{ op: 'alter-table', at: named, guarded, changes }];
+  return [{ op: 'alter-table', at: named, guarded, cascades: isCascade(tokens), changes }];
 }
 
 function statementEvents(tokens: readonly string[]): readonly ForkEvent[] {
@@ -213,6 +234,20 @@ function statementEvents(tokens: readonly string[]): readonly ForkEvent[] {
   if (isWord(tokens[0], 'create')) return createEvents(tokens);
   return isWord(tokens[0], 'alter') ? alterEvents(tokens) : [];
 }
+
+const SETS_PATH =
+  /(?:^|; |begin |then |else )set (?:(local) |session )?(?:search_path\b|schema ')|\bset_config \( 'search_path' ,(?:[^)]*, (true) \))?/;
+
+/** A path that is set, and not by a block that asks for it and puts it back. */
+function pathEvents(statement: string, body: string | undefined): readonly ForkEvent[] {
+  const said = spelledAlike(body ?? statement);
+  const set = SETS_PATH.exec(said);
+  const isBack = /\bcurrent_setting \( 'search_path'/.test(said);
+  const guarded = (set?.[1] ?? set?.[2]) !== undefined;
+  return set === null || isBack ? [] : [{ ...NOWHERE, op: 'path', guarded }];
+}
+
+const NOWHERE = { at: { schema: undefined, name: '' }, guarded: true } as const;
 
 /** What a statement of a block makes, as guarded, because the block asks first. */
 function madeBy(event: ForkEvent): readonly ForkEvent[] {
@@ -242,13 +277,13 @@ function blockEvents(body: string): readonly ForkEvent[] {
     return [];
   });
   const isUnread = /\b(?:drop|rename|execute)\b/i.test(body);
-  const unread = { op: 'unread', at: { schema: undefined, name: '' }, guarded: true } as const;
-  return isUnread ? [unread, ...made] : made;
+  return isUnread ? [{ ...NOWHERE, op: 'unread' }, ...made] : made;
 }
 
 /** Every event of `up`, in apply order: a drop and a re-create in one file cancel by position. */
 export const forkEventsOf = (up: string): readonly ForkEvent[] =>
   statementsOf(up).flatMap((statement) => {
     const body = blockBody(statement);
-    return body === undefined ? statementEvents(tokensOf(statement)) : blockEvents(body);
+    const events = body === undefined ? statementEvents(tokensOf(statement)) : blockEvents(body);
+    return [...pathEvents(statement, body), ...events];
   });

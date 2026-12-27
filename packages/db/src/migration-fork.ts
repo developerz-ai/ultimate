@@ -12,12 +12,11 @@
 import type { SchemaDescription } from './introspect';
 import { apply, dropColumn } from './migration-fork-fold';
 import { describedView, indexesOf } from './migration-fork-index';
-import { byName, overlay } from './migration-fork-overlay';
+import { byName, overlay, shapeOf } from './migration-fork-overlay';
 import { forkEventsOf } from './migration-fork-sql';
 import {
   type Applied,
   type Fold,
-  isAt,
   key,
   type Named,
   type PartKind,
@@ -95,22 +94,6 @@ export interface MigrationFork {
   readonly collisions: readonly ForkCollision[];
 }
 
-/**
- * What of a thing says it is another than it was: not its place, nor a key that only one version of the
- * CLI writes, nor how Postgres spells an expression.
- */
-function shapeOf(item: Named): string {
-  const says = [
-    ...['dataType', 'nullable', 'columns', 'unique', 'where', 'expression', 'create'],
-    ...['referencedTable', 'referencedColumns', 'onDelete'],
-  ];
-  return JSON.stringify(
-    says.map((each) => (item as Partial<Record<string, unknown>>)[each] ?? null),
-  )
-    .replace(/\\"|[()\s]/g, '')
-    .toLowerCase();
-}
-
 const kindOf = (of: Relation): 'table' | 'view' => ('create' in of ? 'view' : 'table');
 
 /** Everything that hangs on a table or a view, by its kind and its key in the fold. */
@@ -136,14 +119,14 @@ const isKeyNamed = (of: Relation): boolean =>
 function lostFrom(fold: Fold, last: Applied): readonly ForkLoss[] {
   const lost: ForkLoss[] = [];
   const compare = (part: Omit<ForkLoss, 'recordedBy'>, at: string, held: Named, stated?: Named) => {
-    // Its own statement found another's under the name, and made none.
-    const by = last.skipped.has(at) || stated === undefined ? fold.recordedBy : fold.settled;
-    const recordedBy = by.get(at) ?? '';
+    const recordedBy = (stated === undefined ? fold.recordedBy : fold.settled).get(at) ?? '';
     const isBehind = recordedBy !== '' && recordedBy !== last.id;
-    const isSame = stated !== undefined && shapeOf(held) === shapeOf(stated);
-    if (stated === undefined || (isBehind && !isSame)) lost.push({ ...part, recordedBy });
+    if (stated === undefined || (isBehind && shapeOf(held) !== shapeOf(stated))) {
+      lost.push({ ...part, recordedBy });
+    }
   };
-  const stated = relationsOf(last.snapshot);
+  const pathIn = (of: Relation): string => key(kindOf(of), of);
+  const stated = new Map(relationsOf(last.snapshot).map((each) => [pathIn(each), each]));
   const held = [
     ...[...fold.tables.values()].sort(byName),
     ...[...fold.views.values()].sort(byName),
@@ -151,7 +134,7 @@ function lostFrom(fold: Fold, last: Applied): readonly ForkLoss[] {
   for (const of of held) {
     const { name } = of;
     const kind = kindOf(of);
-    const own = stated.find((each) => isAt(each, of) && kindOf(each) === kind);
+    const own = stated.get(pathIn(of));
     const isAnew = kind === 'view' && own !== undefined;
     if (own === undefined || isAnew) compare({ kind, table: name, name }, key(kind, of), of, own);
     if (own === undefined) continue;
@@ -177,7 +160,7 @@ function lostFrom(fold: Fold, last: Applied): readonly ForkLoss[] {
 function staleFrom(fold: Fold, last: Applied) {
   const stale: ForkStale[] = [];
   const staleIndexes: ForkStaleIndex[] = [];
-  const { id, snapshot, skipped, isUnread } = last;
+  const { id, snapshot } = last;
   for (const stated of relationsOf(snapshot)) {
     const kind = kindOf(stated);
     const own = key(kind, stated);
@@ -190,14 +173,12 @@ function staleFrom(fold: Fold, last: Applied) {
       stale.push({ kind: 'table', ...is, table, name: table, droppedBy });
       continue;
     }
-    // Its own `create table if not exists` found that one there: what only it has was never made.
-    const first = skipped.has(own) && !isUnread ? fold.recordedBy.get(own) : undefined;
     const isHeld = new Set(partsIn(held).map((part) => part.at));
     let left: Relation = stated;
     for (const { kind: of, name, at } of partsIn(stated)) {
       const gone = fold.gone.get(at);
       const isOwn = gone === id && of !== 'column';
-      const droppedBy = isHeld.has(at) || isOwn ? undefined : (gone ?? first);
+      const droppedBy = isHeld.has(at) || isOwn ? undefined : gone;
       // What hung on a column went with it, and is not told a second time.
       if (droppedBy === undefined || !partsIn(left).some((part) => part.at === at)) continue;
       if (of === 'index') staleIndexes.push({ table, name, droppedBy });
@@ -223,10 +204,17 @@ const emptyFold = (schemas: ReadonlySet<string>): Fold => ({
   names: new Map(),
   schemas,
   recordedBy: new Map(),
+  indexedOn: new Map(),
   gone: new Map(),
   settled: new Map(),
   collisions: [],
   unresolved: [],
+});
+
+/** Nothing but its own sidecar says what is there after a migration that is not read. */
+const ended = ({ schemas, collisions, unresolved }: Fold): Fold => ({
+  ...emptyFold(schemas),
+  ...{ collisions, unresolved },
 });
 
 /**
@@ -248,10 +236,14 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
   const schemas = new Set(said.map(({ schema }) => schema));
   let fold = emptyFold(schemas);
   let last: Applied | undefined;
+  let isElsewhere = false;
   for (const { id, up: sql, snapshot } of ordered) {
+    const events = forkEventsOf(sql);
+    // What a session was told of the path is so for the next migration of the run too.
+    const isLasting = events.some(({ op, guarded }) => op === 'path' && !guarded);
     if (snapshot === undefined) {
-      const { collisions, unresolved } = fold;
-      fold = { ...emptyFold(schemas), collisions, unresolved };
+      fold = ended(fold);
+      isElsewhere ||= isLasting;
       continue;
     }
     const up: Applied = {
@@ -260,7 +252,14 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
       indexes: indexesOf(snapshot),
     };
     last = up;
-    for (const event of forkEventsOf(sql)) apply(fold, up, event);
+    const wasElsewhere = isElsewhere;
+    for (const event of events) {
+      isElsewhere ||= event.op === 'path';
+      // A bare name is of whichever schema the path says: its own sidecar is believed, and no other.
+      if (isElsewhere && event.op !== 'path' && event.at.schema === undefined) fold = ended(fold);
+      else apply(fold, up, event);
+    }
+    isElsewhere = wasElsewhere || isLasting;
     overlay(fold, up);
   }
   if (last === undefined) return undefined;

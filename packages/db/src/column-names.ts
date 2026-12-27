@@ -4,10 +4,8 @@
 
 import type { TableDescription } from './introspect';
 import { foldIdentifier, IDENTIFIER_CHAR, noiseAt, RESERVED_WORDS } from './sql-scan';
-import { opensEscapes, pastComments, unescapedName } from './sql-tokens';
+import { opensEscapes, pastComments, quotedName, spelledName, unescapedName } from './sql-tokens';
 
-/** What Postgres reads as it is written, without quotes. */
-const PLAIN_NAME = /^[a-z_\u0080-\uffff][\da-z_$\u0080-\uffff]*$/;
 /** After these a name is a type's or a collation's, whether or not its schema stands between. */
 const NAMES_A_TYPE = /(?:::|\bas|\bcollate)$/i;
 /** After this it is a field of what the parentheses hold: `(address).city`. */
@@ -74,9 +72,7 @@ export function respelled(expression: string, from: string, to: string): string 
   let code = '';
   const isColumn = (end: number): boolean =>
     !namesAnother(code) && !IS_ANOTHER.test(pastComments(expression.slice(end)));
-  // Bare, Postgres would read `Kind` as `kind`, and `a b` as two words.
-  const isPlain = !RESERVED_WORDS.has(to) && PLAIN_NAME.test(to);
-  const bare = isPlain ? to : `"${to}"`;
+  const [bare, quotedFrom, quotedTo] = [spelledName(to), quotedName(from), quotedName(to)];
   // A comment may stand between two words of one type.
   const spaced = commentsAsSpaces(expression);
   let at = 0;
@@ -90,8 +86,8 @@ export function respelled(expression: string, from: string, to: string): string 
         ? unescapedName(expression, quoted, noise.end)
         : { name: quoted, end: noise.end };
       if (escaped) code = code.slice(0, -2);
-      if (isName && span === `"${from}"` && isColumn(end)) {
-        out = `${escaped ? out.slice(0, -2) : out}"${to}"`;
+      if (isName && span === quotedFrom && isColumn(end)) {
+        out = `${escaped ? out.slice(0, -2) : out}${quotedTo}`;
       } else out += expression.slice(at, end);
       code += noise.kind.endsWith('comment') ? ' ' : span;
       at = end;

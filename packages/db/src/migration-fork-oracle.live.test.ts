@@ -4,26 +4,29 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { migrationFork } from './migration-fork';
-import { chainOf, compared, printed } from './migration-fork-chain-fixture';
+import { chainOf, compared, isRenaming, printed } from './migration-fork-chain-fixture';
 import {
   ANEW_UNDER_ITS_NAME,
   DROPPED,
+  EACH_ITS_OWN,
   LINEAR,
   linearChain,
   REMADE,
+  UNDER_A_PATH,
 } from './migration-fork-chains-fixture';
+import { schema, step, table } from './migration-fork-fixture';
 import { type Oracle, openOracle } from './migration-fork-oracle-fixture';
 import { statementsOf } from './statement-split';
 
-const url = Bun.env['TEST_DATABASE_URL'];
+const url = Bun.env['TEST_DATABASE_URL'] ?? '';
 /** As many as run in some seconds. More by hand: `FORK_SEEDS=4000`, from `FORK_SEED=1000`. */
 const COUNT = Number(Bun.env['FORK_SEEDS'] ?? 80);
 const FIRST = Number(Bun.env['FORK_SEED'] ?? 1);
 
-describe.skipIf(url === undefined)('migrationFork, by what Postgres says of the chain', () => {
+describe.skipIf(url === '')('migrationFork, by what Postgres says of the chain', () => {
   let oracle: Oracle;
   beforeAll(async () => {
-    oracle = await openOracle(url ?? '');
+    oracle = await openOracle(url);
   });
   afterAll(async () => {
     await oracle.close();
@@ -46,7 +49,8 @@ describe.skipIf(url === undefined)('migrationFork, by what Postgres says of the 
         expect([of, fork?.collisions ?? []]).toEqual([of, []]);
         const newest = migrations.at(-1) ?? expect.unreachable('a chain has a migration');
         const snapshot = fork?.merged ?? newest.snapshot ?? { tables: [] };
-        expect([of, compared(snapshot)]).toEqual([of, compared(result)]);
+        const isRenamed = isRenaming(migrations);
+        expect([of, compared(snapshot, isRenamed)]).toEqual([of, compared(result, isRenamed)]);
         if (fork === undefined) continue;
         seen.merged += 1;
         const repaired = [...migrations.slice(0, -1), { ...newest, snapshot }];
@@ -59,19 +63,52 @@ describe.skipIf(url === undefined)('migrationFork, by what Postgres says of the 
     60_000 + COUNT * 500,
   );
 
+  test('two branches that rename one column: the second is named where it stops', async () => {
+    const renamed = (to: string) => `alter table posts rename column title to ${to};`;
+    const [base, left, right] = [
+      step(
+        '1_a',
+        'create table posts (id text, title text);',
+        schema(table('posts', ['id', 'title'])),
+      ),
+      step('2_left', renamed('headline'), schema(table('posts', ['headline', 'id']))),
+      step('3_right', renamed('subject'), schema(table('posts', ['id', 'subject']))),
+    ];
+    if (base === undefined || left === undefined || right === undefined)
+      return expect.unreachable('there are three');
+    await oracle.within(async () => {
+      expect(await oracle.run(base.up)).toBeUndefined();
+      expect(await oracle.run(left.up)).toBeUndefined();
+      expect(await oracle.run(right.up)).toStartWith('42703');
+    });
+    expect(migrationFork([base, left, right])?.collisions).toEqual([
+      {
+        ...{ kind: 'column', table: 'posts', name: 'title', missing: true },
+        ...{ first: '2_left', again: '3_right' },
+      },
+    ]);
+  });
+
   test.each([
     ...LINEAR.map((row) => [row[0], linearChain(row)] as const),
     ['a name that is dropped and made again', REMADE] as const,
+    ['a search path of its own', UNDER_A_PATH] as const,
+    ['a column of two tables of one name', EACH_ITS_OWN] as const,
     ['what one branch dropped', DROPPED] as const,
     ['what one branch wrote anew', ANEW_UNDER_ITS_NAME] as const,
-  ])('a chain written by hand for the tests runs: %s', async (_, chain) => {
-    await oracle.within(async () => {
-      for (const { id, up } of chain) {
-        for (const statement of statementsOf(up)) {
-          const refusal = await oracle.run(statement);
-          expect([id, statement, refusal]).toEqual([id, statement, undefined]);
+  ])(
+    'a chain written by hand for the tests runs, and leaves what it says: %s',
+    async (_, chain) => {
+      await oracle.within(async () => {
+        for (const [at, { id, up, snapshot = { tables: [] } }] of chain.entries()) {
+          for (const statement of statementsOf(up)) {
+            const refusal = await oracle.run(statement);
+            expect([id, statement, refusal]).toEqual([id, statement, undefined]);
+          }
+          const merged = migrationFork(chain.slice(0, at + 1))?.merged ?? snapshot;
+          expect([id, compared(merged)]).toEqual([id, compared(await oracle.sidecar())]);
         }
-      }
-    });
-  });
+      });
+    },
+  );
 });

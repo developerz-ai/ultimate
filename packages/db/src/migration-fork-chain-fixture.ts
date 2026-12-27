@@ -6,7 +6,7 @@ import { step } from './migration-fork-fixture';
 import type { Oracle } from './migration-fork-oracle-fixture';
 import { type Random, randomOf, statementFor } from './migration-fork-seeds-fixture';
 import type { Migration } from './migration-ledger';
-import { nameOf, qualifiedNameAt, tokensOf } from './sql-tokens';
+import { nameOf, qualifiedNameAt, spelledAlike, tokensOf } from './sql-tokens';
 
 /** Where a replay stops, and what Postgres says there. */
 export interface Stop {
@@ -105,9 +105,6 @@ async function firstStop(
 const sorted = <T>(items: readonly T[], by: (item: T) => string): readonly T[] =>
   [...items].sort((a, b) => (by(a) < by(b) ? -1 : by(a) > by(b) ? 1 : 0));
 
-/** Quotes, casts, case and parentheses are how it is spelled. */
-const plain = (sql: string): string => sql.replace(/::text|["()\s]/g, '').toLowerCase();
-
 const tableIn = (table: TableDescription) => ({
   name: `${table.schema}.${table.name}`,
   columns: sorted(table.columns, (each) => each.name).map(({ name, dataType, nullable }) =>
@@ -118,32 +115,43 @@ const tableIn = (table: TableDescription) => ({
     [name, `(${columns})`, unique ? 'unique' : '', primary ? 'primary' : ''].join(' ').trim(),
   ),
   checks: sorted(table.checks ?? [], (each) => each.name).map(
-    ({ name, expression }) => `${name} ${plain(expression)}`,
+    ({ name, expression }) => `${name} ${spelledAlike(expression)}`,
+  ),
+  foreignKeys: sorted(table.foreignKeys, (each) => each.name).map(
+    ({ name, columns, referencedTable, referencedColumns, onDelete }) =>
+      `${name} (${columns}) ${referencedTable} (${referencedColumns}) ${onDelete ?? ''}`.trim(),
   ),
 });
 
-/** A name after `create …` or `on`, with the schema a bare one is in. */
-const nameAfter = (statement: string, word: string): string => {
-  const tokens = tokensOf(statement);
-  const at = qualifiedNameAt(tokens, tokens.findIndex((each) => each.toLowerCase() === word) + 1);
-  return `${at?.schema ?? 'public'}.${at?.name}`;
+/** What a view is, with the schema a bare name is in, and what it reads: apart, since that may not count. */
+const viewIn = (create: string) => {
+  const at = qualifiedNameAt(tokensOf(create.replace(/^.*?\bview\b/is, '')), 0);
+  return {
+    name: `${at?.schema ?? 'public'}.${at?.name}`,
+    body: spelledAlike(create.replace(/^.*?\bas\b/is, '')),
+  };
 };
 
 /**
  * A snapshot as the two sides of the comparison have it: in one order, and without how a thing is
- * spelled. Of a view, its name and its indexes: its body is the author's text on one side only.
+ * spelled. What a view reads counts where nothing was renamed: Postgres rewrites its text then, and the
+ * detector believes the newest sidecar for it.
  */
-export const compared = (described: SchemaDescription) => ({
+export const compared = (described: SchemaDescription, isRenamed = false) => ({
   tables: sorted(described.tables.map(tableIn), (each) => each.name),
   views: sorted(
     (described.views ?? []).map(({ create: [create = '', ...indexes], materialized }) => ({
-      name: nameAfter(create, 'view'),
+      ...viewIn(create),
+      ...(isRenamed ? { body: '' } : {}),
       materialized: materialized === true,
-      indexes: indexes.map((each) => nameAfter(each, 'index').replace(/^\w+\./, '')).sort(),
+      indexes: indexes.map(spelledAlike).sort(),
     })),
     (each) => each.name,
   ),
 });
+
+export const isRenaming = (migrations: readonly Migration[]): boolean =>
+  migrations.some(({ up }) => /\brename\b/i.test(up));
 
 /** The chain as one can paste it. */
 export const printed = (migrations: readonly Migration[]): string =>

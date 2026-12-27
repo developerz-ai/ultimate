@@ -20,7 +20,9 @@ import {
   type Fold,
   forget,
   holderAt,
+  homeOf,
   isAt,
+  isStated,
   key,
   madeAt,
   make,
@@ -41,6 +43,7 @@ import {
   takeRelation,
 } from './migration-fork-state';
 import { indexDependsOn } from './retype-dependents';
+import { nameOf, tokensOf } from './sql-tokens';
 
 const without = <T extends Named>(items: readonly T[], name: string): readonly T[] =>
   items.filter((item) => item.name !== name);
@@ -134,6 +137,7 @@ function renameTable(fold: Fold, up: Applied, at: Place, to: Place): void {
     }),
   );
   for (const owner of pointed) putTable(fold, owner);
+  unsettleViews(fold);
   moveKey(fold, up, key('table', at), key('table', to));
   const now = fold.tables.get(pathOf(at));
   moveNames(fold, at, to);
@@ -155,6 +159,11 @@ function renameTable(fold: Fold, up: Applied, at: Place, to: Place): void {
 /** It is no more as it was recorded, though no statement made it anew. */
 function follow(fold: Fold, at: string): void {
   if (!fold.settled.has(at)) fold.settled.set(at, '');
+}
+
+/** A view's text follows what it reads, and the sidecar says how: which one is behind is not known. */
+function unsettleViews(fold: Fold): void {
+  for (const view of fold.views.values()) fold.settled.delete(key('view', view));
 }
 
 const hasColumn = (table: TableDescription | undefined, name: string): boolean =>
@@ -186,6 +195,7 @@ function renameColumn(fold: Fold, up: Applied, at: Place, name: string, to: stri
     return;
   }
   moveKey(fold, up, partKey('column', at, name), own);
+  unsettleViews(fold);
   if (held === undefined) return;
   const read = [held, ...ownersOf(fold, at).filter((owner) => !isAt(owner, at))];
   // Another table of the name, in another schema, is another table.
@@ -328,47 +338,71 @@ function changeTable(fold: Fold, up: Applied, at: Place, change: Change): void {
   }
 }
 
-/** The relation a statement is of, or that it is missing: one that asks first does nothing then. */
-function changeRelation(
-  fold: Fold,
-  up: Applied,
-  event: Extract<ForkEvent, { op: 'alter-table' | 'drop' | 'rename' }>,
-): void {
+/** With `cascade`, each view that reads it goes: one that names it, and that its own sidecar has no more. */
+function dropReaders(fold: Fold, up: Applied, name: string): void {
+  for (const view of fold.views.values()) {
+    const isReader = tokensOf(view.create).map(nameOf).includes(name);
+    if (!isReader || isStated(up.snapshot, view)) continue;
+    dropView(fold, up, view);
+    dropReaders(fold, up, view.name);
+  }
+}
+
+type OfRelation = Extract<ForkEvent, { op: 'alter-table' | 'drop' | 'rename' }>;
+
+/** The relation that a statement is of: which one is there comes first, and its guard after that. */
+function findRelation(fold: Fold, up: Applied, event: OfRelation): void {
   const kind = event.op === 'alter-table' ? 'table' : event.kind;
+  const to = event.op === 'rename' ? event.to : undefined;
   const takes = event.op !== 'alter-table';
-  const at = placeOf(fold, up, event.at, { asks: event.guarded, takes });
+  const said = { asks: event.guarded, takes, ...(to === undefined ? {} : { to }) };
+  const at = placeOf(fold, up, event.at, said);
   if (at === undefined) {
     if (kind === 'index') fold.unresolved.push({ name: event.at.name, by: up.id });
     return;
   }
+  const { isUnread } = up;
+  // Whether it found the one in another schema is the search path's to say.
+  const isBare = event.at.schema === undefined;
+  up.isUnread ||= event.guarded && isBare && at.schema !== homeOf(fold);
+  changeRelation(fold, up, event, at);
+  up.isUnread = isUnread;
+}
+
+/** What it does to that, or that it is missing: one that asks first does nothing then. */
+function changeRelation(fold: Fold, up: Applied, event: OfRelation, at: Place): void {
+  const kind = event.op === 'alter-table' ? 'table' : event.kind;
+  const to = event.op === 'rename' ? event.to : undefined;
   const holder = holderAt(fold, at);
   const { name } = at;
   if (holder === undefined) {
-    const to = event.op === 'rename' ? event.to : undefined;
-    const on = up.snapshot.tables.find((table) => table.indexes.some((index) => index.name === to));
-    const isSaid = !event.guarded && (kind === 'table' || event.op === 'rename');
-    const table = kind === 'index' ? (on?.name ?? '') : name;
+    const isSaid = !event.guarded && (kind !== 'view' || event.op === 'rename');
+    const table = kind === 'index' ? (fold.indexedOn.get(key(kind, at)) ?? '') : name;
     if (isSaid) missing(fold, up, { kind, table, name }, key(kind, at));
     for (const each of RELATIONS) {
       if (to !== undefined) staysGone(fold, key(each, at), key(each, { ...at, name: to }));
     }
   } else if (event.op === 'alter-table') {
     if (holder.kind !== kind) return;
-    for (const change of event.changes) changeTable(fold, up, at, change);
+    for (const change of event.changes) {
+      changeTable(fold, up, at, change);
+      if (event.cascades && change.op === 'drop-column') dropReaders(fold, up, change.column);
+    }
   } else if (event.op === 'drop') {
     if (holder.kind !== kind) return;
     if (kind === 'table') dropTable(fold, up, at);
     else (kind === 'index' ? dropIndex : dropView)(fold, up, at);
+    if (event.cascades) dropReaders(fold, up, name);
   } else if (kind !== 'view' || holder.kind === kind) {
     // `alter table` and `alter index` rename a relation of any kind.
-    const to = { schema: at.schema, name: event.to ?? name };
-    const by = holderAt(fold, to);
+    const next = { schema: at.schema, name: to ?? name };
+    const by = holderAt(fold, next);
     for (const each of RELATIONS) {
-      if (up.skipped.has(key(each, at))) up.skipped.add(key(each, to));
+      if (up.skipped.has(key(each, at))) up.skipped.add(key(each, next));
     }
-    if (by !== undefined) relationTaken(fold, up, by, to);
-    else if (holder.kind === 'table') renameTable(fold, up, at, to);
-    else (holder.kind === 'index' ? renameIndex : renameView)(fold, up, at, to);
+    if (by !== undefined) relationTaken(fold, up, by, next);
+    else if (holder.kind === 'table') renameTable(fold, up, at, next);
+    else (holder.kind === 'index' ? renameIndex : renameView)(fold, up, at, next);
   }
 }
 
@@ -378,5 +412,5 @@ export function apply(fold: Fold, up: Applied, event: ForkEvent): void {
   else if (event.op === 'create-index') createIndex(fold, up, event);
   else if (event.op === 'create-view') createView(fold, up, event);
   else if (event.op === 'unread') up.isUnread = true;
-  else changeRelation(fold, up, event);
+  else if (event.op !== 'path') findRelation(fold, up, event);
 }

@@ -181,19 +181,21 @@ function isAutocommitOnly(statement: string): boolean {
   return AUTOCOMMIT_ONLY.test(bare) || BARE_CLUSTER.test(bare);
 }
 
+type Relation = Exclude<ReturnType<typeof qualifiedNameAt>, undefined>;
+
 /** The materialized view a statement makes, or the relation a plain index build is over. */
-function relationOf(statement: string, what: 'view' | 'index'): string | undefined {
+function relationOf(statement: string, what: 'view' | 'index'): Relation | undefined {
   const tokens = tokensOf(statement);
   if (!isWord(tokens[0], 'create')) return undefined;
   if (what === 'view') {
     const guarded = isWord(tokens[3], 'if') && isWord(tokens[4], 'not');
     const at = guarded ? 6 : 3;
-    return isWord(tokens[1], 'materialized') ? qualifiedNameAt(tokens, at)?.name : undefined;
+    return isWord(tokens[1], 'materialized') ? qualifiedNameAt(tokens, at) : undefined;
   }
   if (!isWord(tokens[isWord(tokens[1], 'unique') ? 2 : 1], 'index')) return undefined;
   if (isConcurrentIndexStatement(statement)) return undefined;
   const on = tokens.findIndex((token) => isWord(token, 'on')) + 1;
-  return qualifiedNameAt(tokens, isWord(tokens[on], 'only') ? on + 1 : on)?.name;
+  return qualifiedNameAt(tokens, isWord(tokens[on], 'only') ? on + 1 : on);
 }
 
 /**
@@ -202,15 +204,32 @@ function relationOf(statement: string, what: 'view' | 'index'): string | undefin
  * Committed apart, a right that somebody took away between the two would be given back
  * (`view-grants.ts`), and a unique index that the new rows refuse would leave the view without one.
  */
-function unitsOf(step: MigrationStep): readonly (readonly PlacedStatement[])[] {
+async function unitsOf(
+  session: DbClient,
+  step: MigrationStep,
+): Promise<readonly (readonly PlacedStatement[])[]> {
   const placed = [...placedStatements(step.script)];
   const ofGrants = ({ statement }: PlacedStatement): boolean =>
     blockLabel(statement) === VIEW_GRANTS;
   const [first, last] = [placed.findIndex(ofGrants), placed.findLastIndex(ofGrants)];
   if (first === last) return placed.map((each) => [each]);
   const views = placed.slice(first, last).map(({ statement }) => relationOf(statement, 'view'));
-  let end = last + 1;
-  while (views.includes(relationOf(placed[end]?.statement ?? '', 'index') ?? '')) end += 1;
+  const built = placed.slice(last + 1).map(({ statement }) => relationOf(statement, 'index'));
+  // Two schemas may each have one of the name. A bare one is made in the first schema of the path, and
+  // found there: asked only where the two may be written differently.
+  const isAsked = [...views, ...built].some((each) => each?.schema !== undefined);
+  const path = isAsked
+    ? await session.one<{ home: string | null }>(sql`select current_schema() as home`)
+    : null;
+  const isRebuilt = (over: Relation | undefined): boolean =>
+    views.some(
+      (view) =>
+        view?.name === over?.name &&
+        (view?.schema ?? path?.home) === (over?.schema ?? path?.home) &&
+        over !== undefined,
+    );
+  const after = built.findIndex((over) => !isRebuilt(over));
+  const end = after === -1 ? placed.length : last + 1 + after;
   const rebuild = placed.slice(first, end);
   const refused = rebuild.find(
     ({ statement }) => isConcurrentIndexStatement(statement) || isAutocommitOnly(statement),
@@ -227,7 +246,7 @@ function unitsOf(step: MigrationStep): readonly (readonly PlacedStatement[])[] {
 }
 
 async function applyOutsideTransaction(session: DbClient, step: MigrationStep): Promise<void> {
-  const units = unitsOf(step);
+  const units = await unitsOf(session, step);
   await refuseDependentViews(session, step.script);
   for (const unit of units) {
     // The one that is sent, which is the one a refusal names.

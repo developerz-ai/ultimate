@@ -45,7 +45,7 @@ const TABLES = `
     coalesce((select json_agg(a.attname order by k.ord) from pg_index i
       cross join lateral unnest(i.indkey::smallint[]) with ordinality as k(attnum, ord)
       join pg_attribute a on a.attrelid = c.oid and a.attnum = k.attnum
-      where i.indrelid = c.oid and i.indisprimary), '[]') as "primaryKey",
+      where i.indrelid = c.oid and i.indisprimary and k.ord <= i.indnkeyatts), '[]') as "primaryKey",
     coalesce((select json_agg(json_build_object('name', k.conname, 'columns',
         (select json_agg(a.attname order by u.ord)
           from unnest(k.conkey) with ordinality as u(attnum, ord)
@@ -54,7 +54,8 @@ const TABLES = `
         (select json_agg(a.attname order by u.ord)
           from unnest(k.confkey) with ordinality as u(attnum, ord)
           join pg_attribute a on a.attrelid = k.confrelid and a.attnum = u.attnum),
-        'onDelete', null) order by k.conname)
+        'onDelete', case k.confdeltype when 'c' then 'cascade' when 'n' then 'set null'
+          when 'r' then 'restrict' when 'd' then 'set default' end) order by k.conname)
       from pg_constraint k where k.conrelid = c.oid and k.contype = 'f'), '[]') as "foreignKeys",
     coalesce((select json_agg(json_build_object('name', k.conname, 'expression',
         regexp_replace(pg_get_constraintdef(k.oid), '^CHECK \\((.*)\\)$', '\\1')) order by k.conname)
@@ -126,19 +127,29 @@ const refusalOf = (error: unknown): string => {
 export async function openOracle(url: string): Promise<Oracle> {
   const name = probeDatabaseName('x_fork_oracle');
   const admin = postgresClient({ url, role: 'migrate', profile: { max: 1 } });
-  await sweepProbeDatabases(
-    dbExecutor(() => admin),
-    name,
-  );
-  await admin.execute(raw(`create database ${name}`));
   const parsed = new URL(url);
   parsed.pathname = `/${name}`;
   const client = postgresClient({ url: parsed.toString(), role: 'migrate', profile: { max: 1 } });
   const says = async (statement: string): Promise<void> => {
     await client.execute(raw(statement));
   };
-  await says('create schema app');
-  await says('set client_min_messages = error');
+  const close = async (): Promise<void> => {
+    await client.close();
+    await admin.execute(raw(`drop database if exists ${name} with (force)`));
+    await admin.close();
+  };
+  try {
+    await sweepProbeDatabases(
+      dbExecutor(() => admin),
+      name,
+    );
+    await admin.execute(raw(`create database ${name}`));
+    await says('create schema app');
+    await says('set client_min_messages = error');
+  } catch (error) {
+    await close();
+    throw error;
+  }
   let depth = 0;
   return {
     run: async (statement) => {
@@ -165,10 +176,6 @@ export async function openOracle(url: string): Promise<Oracle> {
     },
     sidecar: () => sidecarOf(client),
     standing: () => client.query<Standing>(raw(RELATIONS)),
-    close: async () => {
-      await client.close();
-      await admin.execute(raw(`drop database if exists ${name} with (force)`));
-      await admin.close();
-    },
+    close,
   };
 }

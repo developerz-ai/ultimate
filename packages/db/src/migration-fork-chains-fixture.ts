@@ -5,14 +5,24 @@ import type { IndexDescription, SchemaDescription, TableDescription } from './in
 import { check, index, key, schema, step, table } from './migration-fork-fixture';
 import type { Migration } from './migration-ledger';
 
+/** As the catalog spells it: what the chain leaves is compared with that. */
+const ruled = (name: string, expression = '(id IS NOT NULL)') => check(name, expression);
 const posts = (rule: string | undefined, ...columns: readonly string[]): SchemaDescription =>
-  schema(table('posts', ['id', ...columns], rule === undefined ? {} : { checks: [check(rule)] }));
+  schema(table('posts', ['id', ...columns], rule === undefined ? {} : { checks: [ruled(rule)] }));
+/** With `columns` as its primary key: they are `not null`, and an index is behind it. */
+const keyed = (of: TableDescription, ...columns: readonly string[]): TableDescription => ({
+  ...of,
+  primaryKey: columns,
+  columns: of.columns.map((each) => ({ ...each, nullable: !columns.includes(each.name) })),
+  indexes: [...of.indexes, index(`${of.name}_pkey`, { columns, unique: true, primary: true })],
+});
 const DROP = 'alter table "posts" drop constraint "c";';
 const ADD = 'alter table "posts" add constraint "c" check (id is not null);';
 const again = (add: string): string => `do $$ begin
     if not exists (select from pg_constraint where conname = 'c') then ${add} end if;
   end $$;`;
 const RULED = 'create table "posts" (id text constraint "c" check (id is not null));';
+const KEYED_POSTS = schema(...posts('c').tables.map((each) => keyed(each, 'id')));
 const KEYED = `${RULED} alter table "posts" add primary key (id);`;
 const ANEW =
   'alter table "posts" drop constraint "posts_pkey"; alter table "posts" add primary key (id);';
@@ -58,7 +68,15 @@ export const LINEAR: readonly (readonly [
         end $$;`,
         posts('c', 'x'),
       ],
-      ['alter table "posts" alter column "x" set not null;', posts('c', 'x')],
+      [
+        'alter table "posts" alter column "x" set not null;',
+        schema(
+          ...posts('c', 'x').tables.map((each) => ({
+            ...each,
+            columns: each.columns.map((one) => ({ ...one, nullable: one.name !== 'x' })),
+          })),
+        ),
+      ],
     ],
   ],
   [
@@ -79,8 +97,8 @@ export const LINEAR: readonly (readonly [
     'a primary key that is made anew each time',
     KEYED,
     [
-      [ANEW, posts('c')],
-      [ANEW, posts('c')],
+      [ANEW, KEYED_POSTS],
+      [ANEW, KEYED_POSTS],
     ],
   ],
 ];
@@ -88,7 +106,7 @@ export const LINEAR: readonly (readonly [
 /** A row of `LINEAR` as migrations, with a table and a drop of its rule after it. */
 export function linearChain([, up, steps]: (typeof LINEAR)[number]): readonly Migration[] {
   const chain = [
-    step('1_a', up, posts('c')),
+    step('1_a', up, up === KEYED ? KEYED_POSTS : posts('c')),
     ...steps.map(([sql, state], at) => step(`${at + 2}_b`, sql, state)),
   ];
   const tables = chain.at(-1)?.snapshot?.tables ?? [];
@@ -139,7 +157,10 @@ export const REMADE: readonly Migration[] = [
   step(
     '8_h',
     'alter table "posts" add constraint "posts_slug_key" unique (slug), add column "n" text constraint "n_set" check (n <> $$$$);',
-    schema({ ...slugged([slugKey], 'n', 'slug'), checks: [check('n_set')] }),
+    schema({
+      ...slugged([slugKey], 'n', 'slug'),
+      checks: [ruled('n_set', `(n <> ''::text)`)],
+    }),
   ),
   step(
     '9_i',
@@ -149,7 +170,66 @@ export const REMADE: readonly Migration[] = [
   step(
     '9_j',
     'alter table "posts" drop column "n"; alter table "posts" add column "n" text constraint "n_set" check (true);',
-    schema({ ...slugged([slugKey], 'n', 'slug'), checks: [check('n_set')] }),
+    schema({ ...slugged([slugKey], 'n', 'slug'), checks: [ruled('n_set', 'true')] }),
+  ),
+];
+
+/** `posts` in `app` after each step, beside the one in `public` that nothing is done to. */
+const beside = (more: SchemaDescription['views'], ...tables: readonly TableDescription[]) => ({
+  ...schema(...tables, table('posts', ['id', 'slug'])),
+  views: [
+    { name: 'k', create: ['create view public.k as select id from posts;'] },
+    ...(more ?? []),
+  ],
+});
+const inApp = (name: string, columns: readonly string[], ...indexes: readonly string[]) =>
+  table(name, columns, { schema: 'app', indexes: indexes.map((each) => index(each)) });
+const readerOf = (name: string) => [
+  { name: 'v', create: [`create view public.v as select id from app.${name};`] },
+  { name: 'w', create: ['create view public.w as select id from v;'] },
+];
+const under = (sql: string): string =>
+  `set /* ours */ local search_path = app, public; ${sql} set local search_path to default;`;
+const TWO_POSTS = step(
+  '1_a',
+  `create table posts (id text, slug text); create table app.posts (id text, slug text);
+   create index i on app.posts (id); create view public.k as select id from posts;
+   create view public.v as select id from app.posts; create view public.w as select id from v;`,
+  beside(readerOf('posts'), inApp('posts', ['id', 'slug'], 'i')),
+);
+
+/** One branch whose bare names are of another schema, by a search path that it sets. */
+export const UNDER_A_PATH: readonly Migration[] = [
+  TWO_POSTS,
+  step(
+    '2_b',
+    under('alter table posts drop column slug; drop index i;'),
+    beside(readerOf('posts'), inApp('posts', ['id'])),
+  ),
+  step(
+    '3_c',
+    under('alter table posts add column slug text; create index i on posts (id);'),
+    beside(readerOf('posts'), inApp('posts', ['id', 'slug'], 'i')),
+  ),
+  step(
+    '4_d',
+    under('alter table posts rename to articles;'),
+    beside(readerOf('articles'), inApp('articles', ['id', 'slug'], 'i')),
+  ),
+  step('5_e', 'drop table app.articles cascade;', beside([])),
+];
+
+/** Two branches that each add a column of one name, to two tables of one name. */
+export const EACH_ITS_OWN: readonly Migration[] = [
+  TWO_POSTS,
+  step('2_left', 'alter table public.posts add column n text;', {
+    ...beside(readerOf('posts')),
+    tables: [inApp('posts', ['id', 'slug'], 'i'), table('posts', ['id', 'n', 'slug'])],
+  }),
+  step(
+    '3_right',
+    'alter table app.posts add column n text;',
+    beside(readerOf('posts'), inApp('posts', ['id', 'n', 'slug'], 'i')),
   ),
 ];
 
@@ -163,13 +243,13 @@ const besideOf = (state: SchemaDescription): Migration =>
   });
 
 const held = table('notes', ['id'], {
-  checks: [check('c')],
+  checks: [ruled('c')],
   foreignKeys: [key('posts')],
   indexes: [index('u', unique)],
 });
 const heldState = {
   ...schema(held, target),
-  views: [{ name: 'v', create: ['create view "v" as select 1;'] }],
+  views: [{ name: 'v', create: ['create view "v" as select 1 as one;'] }],
 };
 
 /** A constraint, a key and a view that one branch dropped, and the sidecar of one that did not see it. */
@@ -177,7 +257,7 @@ export const DROPPED: readonly Migration[] = [
   step(
     '1_a',
     `${TARGET} create table "notes" (id text constraint "c" check (id is not null) constraint "u" unique
-       constraint "notes_id_fkey" references "posts" (id)); create view "v" as select 1;`,
+       constraint "notes_id_fkey" references "posts" (id)); create view "v" as select 1 as one;`,
     heldState,
   ),
   step(
@@ -191,11 +271,13 @@ export const DROPPED: readonly Migration[] = [
 
 /** `notes` before one branch wrote its key, its index and its rule anew, and after. */
 export const notesOf = (anew: boolean): TableDescription =>
-  table('notes', ['id', 'org'], {
-    primaryKey: anew ? ['id', 'org'] : ['id'],
-    foreignKeys: [key('posts', 'k', anew ? 'cascade' : null)],
-    indexes: [index('i', anew ? { columns: ['org'] } : {})],
-  });
+  keyed(
+    table('notes', ['id', 'org'], {
+      foreignKeys: [key('posts', 'k', anew ? 'cascade' : null)],
+      indexes: [index('i', anew ? { columns: ['org'] } : {})],
+    }),
+    ...(anew ? ['id', 'org'] : ['id']),
+  );
 export const viewOf = (anew: boolean) => ({
   name: 'v',
   create: [`create view "v" as select ${anew ? 'org' : 'id'} from notes;`],

@@ -82,6 +82,8 @@ export interface Fold {
   readonly schemas: ReadonlySet<string>;
   /** The first sidecar to record each thing. */
   readonly recordedBy: Map<string, string>;
+  /** The table each index is on, or was: no statement but its build says that. */
+  readonly indexedOn: Map<string, string>;
   /** What an `up` took away or renamed and no later one made again, by the migration that did. */
   readonly gone: Map<string, string>;
   /**
@@ -253,7 +255,7 @@ export function constraintAt(
 }
 
 /** Where a bare name is made: `public`, which the default search path reads first. */
-function homeOf({ schemas }: Fold): string {
+export function homeOf({ schemas }: Fold): string {
   const [only = 'public'] = schemas;
   return schemas.size > 1 ? 'public' : only;
 }
@@ -283,14 +285,14 @@ export function madeAt(
  * The relation `name` means. One with its schema is that one, unless no sidecar speaks of that schema:
  * they name another, and what they hold under the name is meant. A bare one is the home schema's, else
  * the only one there is; of several, the one its own sidecar has no more; else it is not known:
- * `undefined`. One that is nowhere is where it was taken from. A statement that asks first may have
- * found nothing, and one that takes away what its own sidecar still has took another: not that one.
+ * `undefined`. One that is nowhere is where it was taken from. One that only another schema has is that,
+ * unless its own sidecar says nothing was taken away there, or renamed `to` its new name.
  */
 export function placeOf(
   fold: Fold,
   up: Applied,
   { schema, name }: Name,
-  { asks = false, takes = false } = {},
+  { asks = false, takes = false, to }: { asks?: boolean; takes?: boolean; to?: string } = {},
 ): Place | undefined {
   if (schema !== undefined && fold.schemas.has(schema)) return { schema, name };
   const home = homeOf(fold);
@@ -301,15 +303,17 @@ export function placeOf(
     const isGone = (at: Place) => RELATIONS.some((kind) => fold.gone.has(key(kind, at)));
     return all.find(isGone) ?? first;
   }
-  const isKept = isStated(up.snapshot, first);
-  const isElse = first.schema !== home && (asks || (takes && isKept));
-  if (schema === undefined ? isElse : asks && isKept) return { schema: schema ?? home, name };
-  if (there.length === 1 || first.schema === home) return first;
+  if (first.schema === home && !asks) return first;
   const lost = there.filter((at) => !isStated(up.snapshot, at));
+  const isMoved = to === undefined || isStated(up.snapshot, { ...first, name: to });
+  const isKept = !lost.includes(first) || !isMoved;
+  if (schema !== undefined && asks && isKept) return { schema, name };
+  if (first.schema === home) return first;
+  if (there.length === 1) return takes && isKept ? { schema: home, name } : first;
   return lost.length === 1 ? lost[0] : undefined;
 }
 
 export const RELATIONS: readonly RelationKind[] = ['table', 'index', 'view'];
 
-const isStated = (snapshot: SchemaDescription, at: Place): boolean =>
+export const isStated = (snapshot: SchemaDescription, at: Place): boolean =>
   relationsOf(snapshot).some((each) => namesOf(each).includes(pathOf(at)));

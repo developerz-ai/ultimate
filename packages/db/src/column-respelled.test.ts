@@ -97,6 +97,9 @@ describe('unit · an expression over a renamed column', () => {
       // And in lower case it would be another column, or two words.
       ['flag > 0', 'flag', 'isFlag', '"isFlag" > 0'],
       ['flag > 0', 'flag', 'is flag', '"is flag" > 0'],
+      // A quote of a name is two in it, whichever way it goes.
+      ['flag > 0 and "flag" < 9', 'flag', 'a"b', '"a""b" > 0 and "a""b" < 9'],
+      ['"a""b" > 0', 'a"b', 'flag', '"flag" > 0'],
     ] as const;
     for (const [before, from, to, after] of cases) expect(respelled(before, from, to)).toBe(after);
   });

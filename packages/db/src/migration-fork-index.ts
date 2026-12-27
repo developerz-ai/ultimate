@@ -28,20 +28,9 @@ import {
   relationTaken,
   takeRelation,
 } from './migration-fork-state';
+import { withRelation } from './sql-tokens';
 
 type Of<Op extends ForkEvent['op']> = Extract<ForkEvent, { op: Op }>;
-
-const NAME = String.raw`(?:"(?:[^"]|"")+"|[\w$\u0080-\uffff]+)`;
-
-/** `statement` with the relation after `word` under its new name, in the schema it is in. */
-const respelled = (statement: string, word: 'view' | 'index' | 'on', to: string): string => {
-  const guard = String.raw`(?:concurrently\s+)?(?:if\s+not\s+exists\s+)?`;
-  const named = String.raw`(\b${word}\s+${guard}(?:${NAME}\s*\.\s*)?)${NAME}`;
-  return statement.replace(
-    new RegExp(named, 'i'),
-    (_, before: string) => `${before}"${to.replaceAll('"', '""')}"`,
-  );
-};
 
 export const describedView = (view: HeldView): ViewDescription => ({
   name: view.name,
@@ -110,7 +99,9 @@ export function createIndex(fold: Fold, up: Applied, event: Of<'create-index'>):
 export const called = <T extends { readonly name: string }>(index: T, name: string): T => ({
   ...index,
   name,
-  ...('statement' in index ? { statement: respelled(String(index.statement), 'index', name) } : {}),
+  ...('statement' in index
+    ? { statement: withRelation(String(index.statement), 'index', name) }
+    : {}),
 });
 
 /** The table or the view at `owner` with its indexes as `change` leaves them. */
@@ -168,10 +159,10 @@ export function renameView(fold: Fold, up: Applied, at: Place, to: Place): void 
   const held = fold.views.get(pathOf(at));
   moveNames(fold, at, to);
   if (held !== undefined) {
-    const create = respelled(held.create, 'view', to.name);
+    const create = withRelation(held.create, 'view', to.name);
     const indexes = held.indexes.map(({ name, statement }) => ({
       name,
-      statement: respelled(statement, 'on', to.name),
+      statement: withRelation(statement, 'on', to.name),
     }));
     putView(fold, { ...held, name: to.name, create, indexes });
   }
