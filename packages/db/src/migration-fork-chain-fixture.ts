@@ -144,7 +144,7 @@ export const compared = (described: SchemaDescription, isRenamed = false) => ({
       ...viewIn(create),
       ...(isRenamed ? { body: '' } : {}),
       materialized: materialized === true,
-      indexes: indexes.map(spelledAlike).sort(),
+      indexes: indexes.map((each) => spelledAlike(each)).sort(),
     })),
     (each) => each.name,
   ),

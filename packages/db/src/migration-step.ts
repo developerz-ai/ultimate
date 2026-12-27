@@ -26,8 +26,8 @@ import { partitionsElsewhere, partitionsOpenIn } from './partition-refused';
 import { servingRoleOwns } from './row-security-role';
 import { announceCommitted, announceSchemaChange } from './schema-changed';
 import { closeSchemaFirst } from './schema-closed';
-import { raw, sql } from './sql';
-import { blockLabel, isWord, qualifiedNameAt, tokensOf } from './sql-tokens';
+import { raw, type SqlFragment, sql } from './sql';
+import { blockLabel, isWord, qualifiedNameAt, quotedName, tokensOf } from './sql-tokens';
 import { SQLSTATE, sqlState } from './sqlstate';
 import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
@@ -183,6 +183,12 @@ function isAutocommitOnly(statement: string): boolean {
 
 type Relation = Exclude<ReturnType<typeof qualifiedNameAt>, undefined>;
 
+const schemaIn = async (session: DbClient, asked: SqlFragment): Promise<string | undefined> =>
+  (await session.one<{ at: string | null }>(asked))?.at ?? undefined;
+const foundBy = ({ name }: Relation): SqlFragment =>
+  sql`select n.nspname as at from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where c.oid = to_regclass(${quotedName(name)})`;
+
 /** The materialized view a statement makes, or the relation a plain index build is over. */
 function relationOf(statement: string, what: 'view' | 'index'): Relation | undefined {
   const tokens = tokensOf(statement);
@@ -215,21 +221,21 @@ async function unitsOf(
   if (first === last) return placed.map((each) => [each]);
   const views = placed.slice(first, last).map(({ statement }) => relationOf(statement, 'view'));
   const built = placed.slice(last + 1).map(({ statement }) => relationOf(statement, 'index'));
-  // Two schemas may each have one of the name. A bare one is made in the first schema of the path, and
-  // found there: asked only where the two may be written differently.
+  // Two schemas may each have one of the name: asked where they may be written differently. A bare one
+  // is made in the first schema of the path, and found there or else where the path has it.
   const isAsked = [...views, ...built].some((each) => each?.schema !== undefined);
-  const path = isAsked
-    ? await session.one<{ home: string | null }>(sql`select current_schema() as home`)
-    : null;
-  const isRebuilt = (over: Relation | undefined): boolean =>
-    views.some(
-      (view) =>
-        view?.name === over?.name &&
-        (view?.schema ?? path?.home) === (over?.schema ?? path?.home) &&
-        over !== undefined,
-    );
-  const after = built.findIndex((over) => !isRebuilt(over));
-  const end = after === -1 ? placed.length : last + 1 + after;
+  const home = isAsked ? await schemaIn(session, sql`select current_schema() as at`) : undefined;
+  const placeOf = ({ schema, name }: Relation, bare = home): string =>
+    JSON.stringify([schema ?? bare, name]);
+  const rebuilt = new Set(views.flatMap((view) => (view === undefined ? [] : [placeOf(view)])));
+  const isRebuilt = async (over: Relation): Promise<boolean> =>
+    rebuilt.has(placeOf(over)) ||
+    (isAsked && rebuilt.has(placeOf(over, await schemaIn(session, foundBy(over)))));
+  let end = last + 1;
+  for (const over of built) {
+    if (over === undefined || !(await isRebuilt(over))) break;
+    end += 1;
+  }
   const rebuild = placed.slice(first, end);
   const refused = rebuild.find(
     ({ statement }) => isConcurrentIndexStatement(statement) || isAutocommitOnly(statement),

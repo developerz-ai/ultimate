@@ -190,15 +190,20 @@ describe('unit · the rebuild of a view in such a step', () => {
 
   // A unique index that another schema's view refuses took the rebuild of this one back with it.
   test('has no index of a view of the name in another schema, however each is written', async () => {
-    for (const [made, over, isIn] of [
+    for (const [made, over, isIn, found] of [
       ['public.totals', 'app.totals', false],
       ['totals', 'app.totals', false],
       ['totals', 'public.totals', true],
       ['app.totals', 'totals', false],
+      ['app.totals', 'totals', false, 'public'],
+      // `public, app` on the path, and none of the name in the first.
+      ['app.totals', 'totals', true, 'app'],
       ['"public"."totals"', 'totals', true],
+      ['public.totals', 'totals', true, 'app'],
     ] as const) {
       client.reset();
-      client.on('current_schema', { rows: [{ home: 'public' }] });
+      client.on('current_schema', { rows: [{ at: 'public' }] });
+      client.on('relnamespace', { rows: found === undefined ? [] : [{ at: found }] });
       const view = `create materialized view ${made} as select 1 as one with no data;`;
       const index = `create unique index "totals_one_key" on ${over} ("one");`;
       await migrate({ migrations: [rebuild(view, index)], appVersion: 'test', client });

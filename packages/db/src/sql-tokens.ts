@@ -61,7 +61,11 @@ export function tokensOf(statement: string, literals: string[] = []): readonly s
       index = read.end;
     }
   }
-  return text.match(/"(?:[^"]|"")*"|[A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*|\S/g) ?? [];
+  return (
+    text.match(
+      /"(?:[^"]|"")*"|[A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\S/g,
+    ) ?? []
+  );
 }
 
 export const isWord = (lexeme: string | undefined, word: string): boolean =>
@@ -80,21 +84,21 @@ export const spelledName = (name: string): string =>
 
 /**
  * `text` as each spelling of it is: its tokens, with no comment and one space between them, a name
- * without the quotes it does not need. A literal is data, and stays as it is.
+ * without the quotes it does not need. A literal is data, and stays as `said` has it: as it is.
  */
-export function spelledAlike(text: string): string {
+export function spelledAlike(text: string, said = (literal: string): string => literal): string {
   const literals: string[] = [];
   let isOpen = false;
   const tokens = tokensOf(text, literals).flatMap((token) => {
     if (token.startsWith('"')) return [spelledName(nameOf(token))];
     if (token !== "'") return [foldIdentifier(token)];
     isOpen = !isOpen;
-    return isOpen ? [literals.shift() ?? ''] : [];
+    return isOpen ? [said(literals.shift() ?? '')] : [];
   });
   return tokens.join(' ');
 }
 
-/** `statement` at its own length, its code alone: a comment is spaces, and a quoted name one word. */
+/** `statement` at its own length: a comment is spaces, a quoted name one word, a literal its quotes. */
 function codeOf(statement: string): string {
   let code = '';
   while (code.length < statement.length) {
@@ -104,11 +108,12 @@ function codeOf(statement: string): string {
   }
   return code;
 }
-const blankOf = (kind: NoiseKind): string => (kind === 'identifier' ? '_' : ' ');
+const blankOf = (kind: NoiseKind): string =>
+  kind === 'identifier' ? '_' : kind.endsWith('comment') ? ' ' : "'";
 
 /** `statement` with the relation after `word` under the name `to`, in the schema it is in. */
 export function withRelation(statement: string, word: 'view' | 'index' | 'on', to: string): string {
-  const name = String.raw`(?:u&)?[\w$\u0080-\uffff]+`;
+  const name = String.raw`(?:u&_+(?:\s+uescape\s+'+)?|[\w$\u0080-\uffff]+)`;
   const before = String.raw`\b${word}\s+(?:concurrently\s+)?(?:(?:only|if\s+not\s+exists)\s+)?`;
   const relation = new RegExp(String.raw`${before}(?:${name}\s*\.\s*)*(${name})`, 'di');
   const [start, end] = relation.exec(codeOf(statement))?.indices?.[1] ?? [];

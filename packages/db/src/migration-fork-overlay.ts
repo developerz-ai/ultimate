@@ -9,6 +9,7 @@ import {
   type Applied,
   type Fold,
   type HeldView,
+  has,
   holderAt,
   isAt,
   isOld,
@@ -28,12 +29,9 @@ import { spelledAlike } from './sql-tokens';
 export const byName = <T extends Named>(a: T, b: T): number =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 
-const has = (items: readonly Named[], name: string): boolean =>
-  items.some((item) => item.name === name);
-
 const SAYS = [
   ...['dataType', 'nullable', 'columns', 'unique', 'where', 'expression', 'create', 'statement'],
-  ...['referencedTable', 'referencedColumns', 'onDelete'],
+  ...['include', 'referencedTable', 'referencedColumns', 'onDelete'],
 ];
 const SQL = new Set(['where', 'expression', 'create', 'statement']);
 

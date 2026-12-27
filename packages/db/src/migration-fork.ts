@@ -10,7 +10,7 @@
 // what a block may have done, the newest sidecar is believed (`migration-fork-oracle.live.test.ts`).
 
 import type { SchemaDescription } from './introspect';
-import { apply, dropColumn } from './migration-fork-fold';
+import { apply, doubt, dropColumn } from './migration-fork-fold';
 import { describedView, indexesOf } from './migration-fork-index';
 import { byName, overlay, shapeOf } from './migration-fork-overlay';
 import { forkEventsOf } from './migration-fork-sql';
@@ -18,6 +18,7 @@ import {
   type Applied,
   type Fold,
   key,
+  kindOf,
   type Named,
   type PartKind,
   partKey,
@@ -93,8 +94,6 @@ export interface MigrationFork {
   readonly unresolvedIndexes?: readonly ForkUnresolvedIndex[];
   readonly collisions: readonly ForkCollision[];
 }
-
-const kindOf = (of: Relation): 'table' | 'view' => ('create' in of ? 'view' : 'table');
 
 /** Everything that hangs on a table or a view, by its kind and its key in the fold. */
 function partsIn(of: Relation) {
@@ -211,12 +210,6 @@ const emptyFold = (schemas: ReadonlySet<string>): Fold => ({
   unresolved: [],
 });
 
-/** Nothing but its own sidecar says what is there after a migration that is not read. */
-const ended = ({ schemas, collisions, unresolved }: Fold): Fold => ({
-  ...emptyFold(schemas),
-  ...{ collisions, unresolved },
-});
-
 /**
  * The fork in `migrations`, or `undefined` for a chain that agrees with itself.
  *
@@ -236,14 +229,15 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
   const schemas = new Set(said.map(({ schema }) => schema));
   let fold = emptyFold(schemas);
   let last: Applied | undefined;
-  let isElsewhere = false;
+  // What a session was told of the path is so for the next migration of the run too.
+  let isSet = false;
   for (const { id, up: sql, snapshot } of ordered) {
     const events = forkEventsOf(sql);
-    // What a session was told of the path is so for the next migration of the run too.
-    const isLasting = events.some(({ op, guarded }) => op === 'path' && !guarded);
+    let isElsewhere = isSet;
+    isSet ||= events.some(({ op, guarded }) => op === 'path' && !guarded);
     if (snapshot === undefined) {
-      fold = ended(fold);
-      isElsewhere ||= isLasting;
+      const { collisions, unresolved } = fold;
+      fold = { ...emptyFold(schemas), collisions, unresolved };
       continue;
     }
     const up: Applied = {
@@ -252,14 +246,11 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
       indexes: indexesOf(snapshot),
     };
     last = up;
-    const wasElsewhere = isElsewhere;
     for (const event of events) {
       isElsewhere ||= event.op === 'path';
-      // A bare name is of whichever schema the path says: its own sidecar is believed, and no other.
-      if (isElsewhere && event.op !== 'path' && event.at.schema === undefined) fold = ended(fold);
+      if (isElsewhere && event.at.schema === undefined) doubt(fold, up, event);
       else apply(fold, up, event);
     }
-    isElsewhere = wasElsewhere || isLasting;
     overlay(fold, up);
   }
   if (last === undefined) return undefined;

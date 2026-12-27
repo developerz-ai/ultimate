@@ -233,6 +233,32 @@ export const EACH_ITS_OWN: readonly Migration[] = [
   ),
 ];
 
+/** A view that one branch makes anew, and a table it does not read, which the other one renames. */
+const readsPosts = (column: string, notes: string): SchemaDescription => ({
+  ...schema(table(notes), table('posts', ['id', 'slug'])),
+  views: [{ name: 'v', create: [`create view v as select ${column} as id from posts;`] }],
+});
+export const VIEW_BESIDE_A_RENAME: readonly Migration[] = [
+  step(
+    '1_a',
+    `create table posts (id text, slug text); create table notes (id text);
+     create view v as select id from posts;`,
+    {
+      ...readsPosts('id', 'notes'),
+      views: [{ name: 'v', create: ['create view v as select id from posts;'] }],
+    },
+  ),
+  step(
+    '2_left',
+    'drop view v; create view v as select slug as id from posts;',
+    readsPosts('slug', 'notes'),
+  ),
+  step('3_right', 'alter table notes rename to remarks;', {
+    ...readsPosts('id', 'remarks'),
+    views: [{ name: 'v', create: ['create view v as select id from posts;'] }],
+  }),
+];
+
 /** What a foreign key is onto. */
 const target = table('posts', ['id'], { indexes: [index('posts_id_key', unique)] });
 const TARGET = 'create table "posts" (id text unique);';

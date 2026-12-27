@@ -13,6 +13,7 @@ import {
   linearChain,
   REMADE,
   UNDER_A_PATH,
+  VIEW_BESIDE_A_RENAME,
 } from './migration-fork-chains-fixture';
 import { schema, step, table } from './migration-fork-fixture';
 import { type Oracle, openOracle } from './migration-fork-oracle-fixture';
@@ -94,6 +95,7 @@ describe.skipIf(url === '')('migrationFork, by what Postgres says of the chain',
     ['a name that is dropped and made again', REMADE] as const,
     ['a search path of its own', UNDER_A_PATH] as const,
     ['a column of two tables of one name', EACH_ITS_OWN] as const,
+    ['a view beside a rename', VIEW_BESIDE_A_RENAME] as const,
     ['what one branch dropped', DROPPED] as const,
     ['what one branch wrote anew', ANEW_UNDER_ITS_NAME] as const,
   ])(
@@ -105,8 +107,12 @@ describe.skipIf(url === '')('migrationFork, by what Postgres says of the chain',
             const refusal = await oracle.run(statement);
             expect([id, statement, refusal]).toEqual([id, statement, undefined]);
           }
-          const merged = migrationFork(chain.slice(0, at + 1))?.merged ?? snapshot;
-          expect([id, compared(merged)]).toEqual([id, compared(await oracle.sidecar())]);
+          const fork = migrationFork(chain.slice(0, at + 1));
+          expect([id, fork?.collisions ?? []]).toEqual([id, []]);
+          expect([id, compared(fork?.merged ?? snapshot)]).toEqual([
+            id,
+            compared(await oracle.sidecar()),
+          ]);
         }
       });
     },

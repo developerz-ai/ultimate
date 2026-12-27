@@ -22,6 +22,8 @@ export interface Holder {
 }
 
 export type Named = { readonly name: string };
+export const has = (items: readonly Named[] | undefined, name: string): boolean =>
+  items?.some((item) => item.name === name) === true;
 
 export interface HeldView extends Place {
   readonly materialized: boolean;
@@ -52,6 +54,7 @@ export const viewsOf = (snapshot: SchemaDescription): readonly HeldView[] =>
   (snapshot.views ?? []).map((view) => heldView(view, snapshot));
 
 export type Relation = TableDescription | HeldView;
+export const kindOf = (of: Relation): 'table' | 'view' => ('create' in of ? 'view' : 'table');
 export const relationsOf = (snapshot: SchemaDescription): readonly Relation[] => [
   ...snapshot.tables,
   ...viewsOf(snapshot),
@@ -247,11 +250,10 @@ export function constraintAt(
   name: string,
 ): 'check' | 'foreign key' | 'index' | undefined {
   if (table === undefined) return undefined;
-  const has = (items: readonly Named[] = []): boolean => items.some((item) => item.name === name);
-  if (has(table.checks)) return 'check';
-  if (has(table.foreignKeys)) return 'foreign key';
+  if (has(table.checks, name)) return 'check';
+  if (has(table.foreignKeys, name)) return 'foreign key';
   const backs = table.indexes.filter((index) => index.primary || mayBeConstraintBacked(index));
-  return has(backs) ? 'index' : undefined;
+  return has(backs, name) ? 'index' : undefined;
 }
 
 /** Where a bare name is made: `public`, which the default search path reads first. */
@@ -292,7 +294,7 @@ export function placeOf(
   fold: Fold,
   up: Applied,
   { schema, name }: Name,
-  { asks = false, takes = false, to }: { asks?: boolean; takes?: boolean; to?: string } = {},
+  { asks = false, takes = false, to = '' } = {},
 ): Place | undefined {
   if (schema !== undefined && fold.schemas.has(schema)) return { schema, name };
   const home = homeOf(fold);
@@ -305,7 +307,7 @@ export function placeOf(
   }
   if (first.schema === home && !asks) return first;
   const lost = there.filter((at) => !isStated(up.snapshot, at));
-  const isMoved = to === undefined || isStated(up.snapshot, { ...first, name: to });
+  const isMoved = to === '' || isStated(up.snapshot, { ...first, name: to });
   const isKept = !lost.includes(first) || !isMoved;
   if (schema !== undefined && asks && isKept) return { schema, name };
   if (first.schema === home) return first;

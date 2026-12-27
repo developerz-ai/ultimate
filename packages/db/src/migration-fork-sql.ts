@@ -34,7 +34,8 @@ export type Change =
       readonly guarded: boolean;
       readonly rules: readonly Rule[];
     }
-  | { readonly op: 'alter-column'; readonly column: string }
+  /** After `cascade`: what reads that column, or constraint, went with it. */
+  | { readonly op: 'alter-column' | 'drop-readers'; readonly column: string }
   | { readonly op: 'drop-column'; readonly column: string; readonly guarded: boolean }
   | { readonly op: 'rename-column'; readonly column: string; readonly to: string }
   | { readonly op: 'add-constraint'; readonly rule: Rule; readonly guarded: boolean }
@@ -42,11 +43,7 @@ export type Change =
   | { readonly op: 'rename-constraint'; readonly name: string; readonly to: string };
 
 /** One statement, whole: with a guard that finds nothing to do, none of it is done. */
-export type ForkEvent = {
-  readonly at: Name;
-  readonly guarded: boolean;
-  readonly cascades?: boolean;
-} & (
+export type ForkEvent = { readonly at: Name; readonly guarded: boolean } & (
   | { readonly op: 'create-table' }
   | { readonly op: 'alter-table'; readonly changes: readonly Change[] }
   | {
@@ -58,11 +55,13 @@ export type ForkEvent = {
       readonly keys: string;
     }
   | { readonly op: 'create-view'; readonly replaces: boolean }
-  | { readonly op: 'drop' | 'rename'; readonly kind: RelationKind; readonly to?: string }
+  | { readonly op: 'drop'; readonly kind: RelationKind }
+  | { readonly op: 'rename'; readonly kind: RelationKind; readonly to: string }
   /** A block that takes away or runs text: what is there after it is the database's to say. */
   | { readonly op: 'unread' }
   /** What a bare name is of from there on is not known: past this migration too, where not guarded. */
   | { readonly op: 'path' }
+  | { readonly op: 'drop-readers' }
 );
 
 export type RelationKind = 'table' | 'index' | 'view';
@@ -123,9 +122,11 @@ function droppedBy(part: readonly string[], second: string): readonly Change[] {
   const { at, guarded } = pastGuard(part, isConstraint || isWord(second, 'column') ? 2 : 1);
   if (part[at] === undefined) return [];
   const name = nameOf(part[at]);
+  const cascades = part.some((each) => isWord(each, 'cascade'));
+  const readers = cascades ? [{ op: 'drop-readers', column: name } as const] : [];
   return isConstraint
-    ? [{ op: 'drop-constraint', name, guarded }]
-    : [{ op: 'drop-column', column: name, guarded }];
+    ? [{ op: 'drop-constraint', name, guarded }, ...readers]
+    : [{ op: 'drop-column', column: name, guarded }, ...readers];
 }
 
 function changesOf(part: readonly string[]): readonly Change[] {
@@ -162,18 +163,16 @@ function kindAt(
   return isWord(tokens[viewAt], 'view') ? { kind: 'view', next: viewAt + 1 } : undefined;
 }
 
-const isCascade = (tokens: readonly string[]): boolean =>
-  tokens.some((token) => isWord(token, 'cascade'));
-
 function dropEvents(tokens: readonly string[]): readonly ForkEvent[] {
-  const cascades = isCascade(tokens);
   const { kind, next } = kindAt(tokens, 1) ?? {};
   if (kind === undefined || next === undefined) return [];
   const { at, guarded } = pastGuard(tokens, isWord(tokens[next], 'concurrently') ? next + 1 : next);
+  const cascades = tokens.some((token) => isWord(token, 'cascade'));
+  const ops = cascades ? (['drop', 'drop-readers'] as const) : (['drop'] as const);
   // `a, "b", public.c`: each of them a list.
   return itemsOf(tokens.slice(at)).flatMap((part): readonly ForkEvent[] => {
     const named = qualifiedNameAt(part, 0);
-    return named === undefined ? [] : [{ op: 'drop', kind, at: named, guarded, cascades }];
+    return named === undefined ? [] : ops.map((op) => ({ op, kind, at: named, guarded }));
   });
 }
 
@@ -226,7 +225,7 @@ function alterEvents(tokens: readonly string[]): readonly ForkEvent[] {
   // Postgres drops before it adds, whatever the text says first.
   const isAdded = ({ op }: Change): number => (op.startsWith('add-') ? 1 : 0);
   changes.sort((a, b) => isAdded(a) - isAdded(b));
-  return [{ op: 'alter-table', at: named, guarded, cascades: isCascade(tokens), changes }];
+  return [{ op: 'alter-table', at: named, guarded, changes }];
 }
 
 function statementEvents(tokens: readonly string[]): readonly ForkEvent[] {
@@ -238,16 +237,16 @@ function statementEvents(tokens: readonly string[]): readonly ForkEvent[] {
 const SETS_PATH =
   /(?:^|; |begin |then |else )set (?:(local) |session )?(?:search_path\b|schema ')|\bset_config \( 'search_path' ,(?:[^)]*, (true) \))?/;
 
-/** A path that is set, and not by a block that asks for it and puts it back. */
+/** A path that is set: by no literal but that name, nor by a block that asks for it and puts it back. */
 function pathEvents(statement: string, body: string | undefined): readonly ForkEvent[] {
-  const said = spelledAlike(body ?? statement);
+  const said = spelledAlike(body ?? statement, (each) => (each === "'search_path'" ? each : "''"));
   const set = SETS_PATH.exec(said);
   const isBack = /\bcurrent_setting \( 'search_path'/.test(said);
   const guarded = (set?.[1] ?? set?.[2]) !== undefined;
   return set === null || isBack ? [] : [{ ...NOWHERE, op: 'path', guarded }];
 }
 
-const NOWHERE = { at: { schema: undefined, name: '' }, guarded: true } as const;
+const NOWHERE = { at: { schema: '', name: '' }, guarded: true } as const;
 
 /** What a statement of a block makes, as guarded, because the block asks first. */
 function madeBy(event: ForkEvent): readonly ForkEvent[] {
