@@ -12,13 +12,13 @@
 //   docker run -d --name x-nats -p 4222:4222 nats:2.11-alpine -js
 //   TEST_NATS_URL=nats://localhost:4222 bun test packages/cli/src/runtime-bus.live.test.ts
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'; // why: Bun has no mkdtemp and no recursive remove.
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
-import { invalidateTags, tag } from '@ultimat3/cache';
+import { invalidateTags, isolateTiers, resetTiers, tag } from '@ultimat3/cache';
 import type { HealthReport } from '@ultimat3/core';
 import { isUltimateError, logger, resetLifecycle } from '@ultimat3/core';
 import { allow } from '@ultimat3/policy';
@@ -118,6 +118,13 @@ let root: string | undefined;
 let relay: Relay | undefined;
 let syncSide: TransportSelection | undefined;
 let restoreLogger: (() => void) | undefined;
+let restoreTiers: () => void = () => undefined;
+
+// A bust asks every tier of the process: one that an earlier file left, its server gone, fails too.
+beforeEach(() => {
+  restoreTiers = isolateTiers();
+  resetTiers();
+});
 
 afterEach(async () => {
   restoreLogger?.();
@@ -134,6 +141,7 @@ afterEach(async () => {
   root = undefined;
   clearChannels();
   resetLifecycle();
+  restoreTiers();
 }, TIMEOUT_MS);
 
 const codeOf = (value: unknown): string =>

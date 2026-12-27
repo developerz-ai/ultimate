@@ -28,6 +28,18 @@ const HEAD =
 const named = (name: string): boolean =>
   isRedactedKey(name.replace(/^[-.]+/, '')) || isRedactedKey(name.slice(name.lastIndexOf('.') + 1));
 
+/** The flag `curl` and others take a name and its password behind: `-u me:secret`, a proxy's `-U`. */
+const USER_FLAG = /^(?:-[A-Za-z]*[uU]|--(?:proxy-)?user)$/;
+/** `me:`, a password behind it; not `1000:999` or `node:node` (whose group), nor `date -u +%H:%M`. */
+const USER_NAME =
+  /(?:\\*["'`])?(?!\+|(?:\d+:\d+|([^\s:"'`]+):\1)(?![^\s"'`]))[^\s:"'`]*:(?!\/\/)(?=[^\s"'`])/y;
+/** Where in `text` the password begins that `flag`, in front of `from`, has there. */
+function passwordAt(flag: string, text: string, from = 0): number | undefined {
+  if (!USER_FLAG.test(flag)) return undefined;
+  USER_NAME.lastIndex = from;
+  return USER_NAME.test(text) ? USER_NAME.lastIndex : undefined;
+}
+
 /** A quoted text that every language ends at the same quote: no other one in it, and no backslash. */
 const PLAIN = /"[^"'`\\]*"|'[^"'`\\]*'|`[^"'`\\]*`/g;
 
@@ -91,11 +103,14 @@ function namedIn(text: string): Found {
   const spans: Span[] = [];
   let to = 0;
   for (const match of text.matchAll(HEAD)) {
-    const from = match.index + match[0].length;
-    if (from < to || !named(match[1] ?? match[2] ?? match[3] ?? '')) continue;
-    to = lineEnd(text, from);
+    const start = match.index + match[0].length;
+    if (start < to) continue;
+    const name = match[1] ?? match[2] ?? match[3] ?? '';
+    const from = named(name) ? start : passwordAt(name, text, start);
+    if (from === undefined) continue;
+    to = lineEnd(text, start);
     spans.push({ from, to });
-    const value = text.slice(from, to);
+    const value = text.slice(start, to);
     const separator = match[1] === undefined ? '' : match[0].slice(match[1].length);
     if (staysOpen(value) || goesOn(separator, value, text.slice(to + 1)))
       return { spans, open: to };
@@ -382,6 +397,8 @@ function hidesNext(before: string): boolean {
  */
 function hiddenFrom(arg: string, before = ''): number | undefined {
   if (hidesNext(before)) return 0;
+  const password = passwordAt(before, arg);
+  if (password !== undefined) return password;
   let from = 0;
   for (;;) {
     const [assigned, name] = ARG_ASSIGNED.exec(arg.slice(from)) ?? [];

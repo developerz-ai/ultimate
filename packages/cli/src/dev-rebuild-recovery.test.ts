@@ -1,7 +1,7 @@
 // `x dev` after a broken save is fixed: a new page saved with a syntax error is a load finding, and
 // the save that fixes it logged "reloaded" while the route answered 404 until a manual restart —
 // the route table is mounted once, at boot. A generation this process cannot mount is a restart.
-// The boot is the real one (`startDev`), the save a file on disk, the watcher's tick the trigger.
+// So is a page whose file was deleted. The boot is the real one (`startDev`), the save a file on disk.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun has no recursive remove nor a bare mkdir, only a per-file write and delete.
@@ -58,12 +58,16 @@ afterAll(async () => {
 
 /** Writes the page and resolves with what the watcher's rebuild made of it. */
 const save = async (contents: string): Promise<Outcome> => {
-  const landed = new Promise<Outcome>((resolve) => {
-    settle = resolve;
-  });
+  const landed = next();
   await Bun.write(join(ROOT, PAGE), contents);
   return landed;
 };
+
+/** What the next rebuild makes of what changed. */
+const next = (): Promise<Outcome> =>
+  new Promise<Outcome>((resolve) => {
+    settle = resolve;
+  });
 
 describe('unit · x dev after a load failure', () => {
   // One test, because the fix is only a fix after the break: saved first, the good page registers
@@ -91,6 +95,22 @@ describe('unit · x dev after a load failure', () => {
       expect(pins.map((pin) => relative(ROOT, pin.changed))).toEqual([PAGE]);
       expect(fixed.kind === 'restart' ? fixed.line : '').toBe(
         `restarting: ${PAGE} changed what x dev mounts (route /fresh (ssr, app) added) — the route table is built once, at boot`,
+      );
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  // A rescan registers what it finds and takes nothing back, so the page of a deleted file was
+  // "reloaded", and answered 200 until the next start.
+  test(
+    'a page that was mounted and is deleted is a restart that names its route',
+    async () => {
+      const gone = 'apps/web/app/hello/page.tsx';
+      const landed = next();
+      await rm(join(ROOT, gone));
+      const outcome = await landed;
+      expect(outcome.kind === 'restart' ? outcome.line : outcome.kind).toContain(
+        'route /hello (ssr, app) removed',
       );
     },
     BOOT_TIMEOUT_MS,

@@ -2,7 +2,8 @@
 // `seed.live.test.ts` runs the same replay against a real server; this file pins the rules a driver
 // stub can decide — the write verbs, the refusals, the metrics and the tier table.
 
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { logger } from '@ultimat3/core';
 import { boolean, integer, money, text, timestamp, uuid } from './columns';
 import type { Driver } from './database';
 import { memoryDriver } from './database';
@@ -58,6 +59,16 @@ const notes = entity('seed_test_notes', {
     body: text({ max: 80 }),
     deletedAt: timestamp().nullable(),
   },
+});
+
+const tags = entity('seed_test_tags', {
+  columns: {
+    id: uuid().primaryKey(),
+    region: text({ max: 10 }).nullable(),
+    body: text({ max: 80 }),
+    deletedAt: timestamp().nullable(),
+  },
+  indexes: [{ on: ['region'], unique: true }],
 });
 
 const ORG = '00000000-0000-7000-8000-0000000000b1';
@@ -235,6 +246,25 @@ describe('defineSeed() · upsert on a natural key', () => {
     expect(stored.rows).toHaveLength(1);
     expect(stored.rows[0]?.body).toBe('first');
     expect(stored.rows[0]?.deletedAt).toBeInstanceOf(Date);
+  });
+
+  test('a deleted row beside a live one with the same NULL in the key is no second row', async () => {
+    const [gone, live] = ['a', 'b'].map((last) => `00000000-0000-7000-8000-0000000000b${last}`);
+    const seed = defineSeed('seed_test_tag', async ({ upsert }) => {
+      await upsert(tags, { by: ['region'] }, { region: null, body: 'new' });
+    });
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      await driver.repo(tags).insert(tags.$parse({ id: gone, region: null, body: 'old' }));
+      await driver.repo(tags).insert(tags.$parse({ id: live, region: null, body: 'old' }));
+      await seed.run({ driver });
+      expect(warn).toHaveBeenCalledTimes(1);
+      await driver.repo(tags).delete(live ?? '');
+      await seed.run({ driver });
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   test('an update never resets createdAt — a replay must not move when the row arrived', async () => {

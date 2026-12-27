@@ -208,17 +208,36 @@ describe('a tool that fails once', () => {
     }
   });
 
-  test('a catalog cut short by the caller who hung up is nobody’s failure', async () => {
-    const gone = new AbortController();
-    const catalog = async () => {
+  test.each(['tools/list', 'tools/call'])(
+    'a catalog cut short by the caller who hung up is nobody’s failure, nor is its answer to %s raised',
+    async (method) => {
+      const gone = new AbortController();
+      const left = new DOMException('The connection was closed.', 'AbortError');
+      const catalog = async () => {
+        gone.abort();
+        return raising(left)();
+      };
+      const { server } = defineAppMcp({ include: 'exposed', catalog });
+      const answer = await runWithContext(ctxOf({ requestId: 'req-1', signal: gone.signal }), () =>
+        ask(server, { ...callOf('any'), method }),
+      );
+      expect(operations()).toEqual([]);
+      // What a route raises is the hang-up, which HTTP reports to nobody, never a 5xx made of it.
+      expect(toolErrorOf(answer)).toBe(gone.signal.reason);
+    },
+  );
+
+  test('nor is a tool cut short that way, whoever the errors are written for', async () => {
+    for (const errorAudience of ['caller', 'developer'] as const) {
+      const gone = new AbortController();
       gone.abort();
-      return raising(new DOMException('The connection was closed.', 'AbortError'))();
-    };
-    const { server } = defineAppMcp({ include: 'exposed', catalog });
-    await runWithContext(ctxOf({ requestId: 'req-1', signal: gone.signal }), () =>
-      ask(server, { ...callOf('any'), method: 'tools/list' }),
-    );
-    expect(operations()).toEqual([]);
+      const cut = new DOMException('read of /srv/secret was cut', 'AbortError');
+      const answer = await runWithContext(ctxOf({ requestId: 'req-1', signal: gone.signal }), () =>
+        ask(serving(cut, { errorAudience })),
+      );
+      expect(operations()).toEqual([]);
+      expect(toolErrorOf(answer)).toBe(gone.signal.reason);
+    }
   });
 
   test('declared by an app, whose handler throws under its own policy', async () => {

@@ -10,6 +10,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SitemapLastmod } from '@ultimat3/core';
 import { isJsonObject, logger } from '@ultimat3/core';
+import { quoteArg } from './shell-quote';
 
 /**
  * Where `x build --record-lastmod` leaves each route file's git date for an image that has no history
@@ -98,8 +99,19 @@ function gitSource(root: string): DateOf {
   if (history !== 'whole' && record === undefined) {
     logger.warn('seo.sitemap.undated', UNDATED[history]);
   }
-  const dateOf: DateOf = (file) =>
-    (history === 'whole' ? gitDate(file, root) : undefined) ?? recordedDate(file, root, record);
+  let told = false;
+  const dateOf: DateOf = (file) => {
+    const said = history === 'whole' ? git(gitDateArgs(file), root) : '';
+    const date = isoOf(said ?? '') ?? recordedDate(file, root, record);
+    if (said === undefined && date === undefined && !told) {
+      told = true;
+      logger.warn('seo.sitemap.undated', {
+        cause: `git log failed for ${file}, so it gets no <lastmod>, nor does any other page it fails for`,
+        fix: `${gitDateArgs(file).map(quoteArg).join(' ')}   # says why`,
+      });
+    }
+    return date;
+  };
   sources.set(root, dateOf);
   return dateOf;
 }
@@ -134,9 +146,6 @@ export const gitDateArgs = (file: string, commit = 'HEAD'): readonly string[] =>
   '--',
   file,
 ];
-
-const gitDate = (file: string, root: string): string | undefined =>
-  isoOf(git(gitDateArgs(file), root) ?? '');
 
 /** What ties a recorded date to the bytes it was read for. */
 export const revisionOf = (source: string | Uint8Array): string =>

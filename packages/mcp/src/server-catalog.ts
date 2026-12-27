@@ -11,7 +11,7 @@ import type { ErrorAudience } from '@ultimat3/core';
 import { fixFor, isJsonObject, logger, spellFix, stringField } from '@ultimat3/core';
 import type { McpCatalogNameSource } from './catalog-errors';
 import { McpCatalogToolDuplicateError, McpCatalogUnresolvedError } from './catalog-errors';
-import { callerLeft, reportServerFault } from './failure-report';
+import { hangUpOf, reportServerFault } from './failure-report';
 import { asFrameworkError, forAudience } from './framework-error';
 import type { McpSplitOptions } from './meta-split-options';
 import type { McpResourceGroups, McpSurfaceOption } from './meta-surface';
@@ -20,6 +20,7 @@ import type { AnyMcpTool, McpCaller } from './registry';
 import { ToolRegistry } from './registry';
 import type { McpTenant } from './tenant';
 import { assertArgFree, LIST_TENANTS } from './tenant';
+import { raising } from './tool-thrown';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
 import { errorResponse, INTERNAL_ERROR } from './wire';
 
@@ -119,7 +120,8 @@ export function catalogRefusal(
   caller: McpCaller,
 ): JsonRpcResponse {
   // The resolver's own throw is asked: the wrapper's code would hide that the caller hung up.
-  if (!callerLeft(error.sourceError)) {
+  const left = hangUpOf(error.sourceError);
+  if (left === undefined) {
     reportServerFault({ error }, { method: 'tools/list', caller, code: error.code, subject: {} });
   }
   // Always framework-shaped — these are our own classes; the fallback only satisfies the type.
@@ -133,12 +135,13 @@ export function catalogRefusal(
     audience,
   );
   const fix = spellFix(fixFor(shown, audience));
-  return errorResponse(id, INTERNAL_ERROR, `tool catalog unavailable — ${fix}`, {
+  const answer = errorResponse(id, INTERNAL_ERROR, `tool catalog unavailable — ${fix}`, {
     code: shown.code,
     cause: shown.cause,
     fix,
     ...(shown.docs === undefined ? {} : { docs: shown.docs }),
   });
+  return left === undefined ? answer : raising(answer, left);
 }
 
 export interface CatalogBoot {

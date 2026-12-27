@@ -54,7 +54,10 @@ function shownRun(ctx: CommandContext) {
   const line = mainLineCommand(shown(flags), shown(passthrough));
   const whole = line === mainLineCommand(flags, passthrough);
   const label = flagString(ctx.args, 'label');
+  const [cwd = ''] = redactedWords([ctx.cwd]);
   return {
+    /** To read alone: the command runs in `ctx.cwd`. */
+    cwd,
     label: (label === undefined ? shown(passthrough).slice(0, 3) : shown([label])).join(' '),
     /** The command as the caller typed it, less `--short`: what its refusal tells them to run. */
     again: whole
@@ -107,12 +110,12 @@ async function runKnown(ctx: CommandContext, limitMs: number): Promise<CommandRe
     example: 'x heavy run --max-wait 300 -- bun test',
   });
   const short = flagBool(ctx.args, 'short');
-  const { label, again } = shownRun(ctx);
+  const { again, cwd, label } = shownRun(ctx);
   const queued = performance.now();
   let startedAt = queued;
   const request = {
     label,
-    cwd: ctx.cwd,
+    cwd,
     env: ctx.env,
     unitMb: mb ?? DEFAULT_RUN_MB,
     ...(maxWait === undefined ? {} : { maxWaitMs: maxWait * 1000 }),

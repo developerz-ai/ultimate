@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import { HeavyWaitExpiredError } from './heavy-errors';
 import { lockPath, prepareLedger } from './heavy-files';
 import { flockBinding } from './heavy-flock';
+import { isStopped } from './heavy-holders';
 import { readLedger, reserve, unitsThatFit } from './heavy-ledger';
 
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
@@ -374,6 +375,45 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
     next.child.kill('SIGKILL');
     await paused.until('held');
   }, 40_000);
+
+  // Ctrl-Z at the head of the queue: it asks for nothing, and everybody behind it waited for that.
+  test.skipIf(process.platform !== 'linux')(
+    'a waiter that is suspended is passed, and first again once it goes on',
+    async () => {
+      const dir = scratch();
+      const lock = await tryLock();
+      const holder = reserver({ dir, capacityMb: 10, mb: 10, label: 'holder' });
+      await holder.until('held');
+      // As it says that it waits: no lock is held there.
+      const before = `console.log = (word) => { require('node:fs').writeSync(1, word + '\\n');
+        if (word === 'waiting') process.kill(process.pid, 'SIGSTOP'); };`;
+      const head = reserver({ dir, capacityMb: 10, mb: 10, label: 'head', before });
+      await head.until('waiting');
+      const next = reserver({ dir, capacityMb: 10, mb: 10, label: 'next' });
+      await next.until('waiting');
+      const heads: unknown[] = [];
+      const taken = (_: unknown, first: { readonly label: string } | undefined) => {
+        heads.push(first?.label);
+        return { usedMb: 0, holds: [] };
+      };
+      const run = { dir, capacityMb: 10, unitMb: 1, units: 1, cwd: '/w', tryLock: lock };
+      const short = { again: 'x heavy run -- true', taken, unreadableMb: 10 };
+      (await reserve({ ...run, label: 'check', short })).release();
+      // Nor does the short line stand back for it.
+      expect([...new Set(heads)]).toEqual(['next']);
+      holder.child.kill('SIGKILL');
+      await next.until('held');
+      const last = reserver({ dir, capacityMb: 10, mb: 10, label: 'last' });
+      await last.until('waiting');
+      head.child.kill('SIGCONT');
+      // real-clock: it goes on when the kernel lets it, and reads the queue again then
+      while (isStopped(head.child.pid)) await Bun.sleep(5);
+      next.child.kill('SIGKILL');
+      await head.until('held');
+      expect(readLedger(dir, lock).queue.map((one) => one.label)).toEqual(['last']);
+    },
+    30_000,
+  );
 
   // Two lines share one gate, so a run may find it taken by the other's check: that is no answer.
   test('one attempt is an attempt, also when another check has the gate', async () => {

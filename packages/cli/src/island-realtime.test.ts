@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
 // why: Bun exposes no path API — nothing native joins a path.
 import { join } from 'node:path';
+import { isolateEntityRegistry } from '@ultimat3/testing/registry-isolation';
 import type { IslandBundle } from './island-bundle';
 import { buildIslands } from './island-bundle';
 import { islandRealtimePlugin, reachesRealtime, realtimeKind } from './island-realtime';
@@ -68,12 +69,17 @@ async function serve(bundle: IslandBundle, out: string): Promise<void> {
 const write = (path: string, source: string): Promise<number> =>
   Bun.write(join(ROOT, path), source);
 
+/** Whether this app persists records is read off the registry, which an earlier file may have filled. */
+let restoreEntities: () => void = () => undefined;
+
 beforeEach(async () => {
+  restoreEntities = isolateEntityRegistry();
   await rm(ROOT, { recursive: true, force: true });
   await write('package.json', JSON.stringify({ name: 'island-realtime-fixture' }));
 });
 
 afterEach(async () => {
+  restoreEntities();
   await rm(ROOT, { recursive: true, force: true });
   Reflect.deleteProperty(globalThis, 'document');
   Reflect.deleteProperty(globalThis, 'window');

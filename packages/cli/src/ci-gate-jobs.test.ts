@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { tempTree } from '@ultimat3/testing';
 import { shallowGateJobs } from './ci-gate-jobs';
 import { commandReader } from './ci-gate-scripts';
+import { expression } from './doctor-ci-checkout-fixture';
 import { exec } from './exec';
 
 type Scripts = Readonly<Record<string, string>>;
@@ -120,6 +121,36 @@ test('ci-gate-jobs · a job without a gate costs its steps, not each of them abo
     return count;
   };
   expect(reads(200)).toBe(reads(2));
+});
+
+describe('ci-gate-jobs · the checkout a gate is judged by', () => {
+  const sources = { scripts: {}, app: '.', action: () => undefined };
+  const jobOf = (...steps: readonly Record<string, unknown>[]) =>
+    shallowGateJobs({ on: 'push', jobs: { gate: { steps } } }, sources);
+  const checkout = (input: Record<string, unknown> = {}) => ({
+    uses: 'actions/checkout@v5',
+    with: input,
+  });
+  const whole = checkout({ 'fetch-depth': 0 });
+  const gate = { run: 'bunx x verify' };
+
+  test('is its own: a second gate over one commit is named, though the first had all', () => {
+    expect(jobOf(whole, gate, checkout(), gate)).toHaveLength(1);
+    // One warning for the job, however many of its gates lack the base.
+    expect(jobOf(checkout(), gate, checkout(), gate)).toHaveLength(1);
+    expect(jobOf(whole, gate, gate)).toEqual([]);
+    expect(jobOf(whole, gate, checkout(), { run: 'git fetch origin main' }, gate)).toEqual([]);
+  });
+
+  test('holds this repository, also where a workflow names it', () => {
+    const named = (repository: string) => jobOf(checkout({ repository }), gate);
+    for (const own of ['github.repository', ' GITHUB.repository ']) {
+      expect(named(expression(own)), own).toHaveLength(1);
+    }
+    for (const other of ['acme/tools', `${expression('github.repository_owner')}/tools`]) {
+      expect(named(other), other).toEqual([]);
+    }
+  });
 });
 
 describe('ci-gate-jobs · what a script is handed', () => {

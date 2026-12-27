@@ -134,6 +134,20 @@ describe('unit · x i18n check', () => {
     }
   });
 
+  // English has two plural forms and Romanian three: its own `_few` is one no `en` catalog holds.
+  test('an app’s own words for a framework plural are not listed as never used', async () => {
+    const appRoot = await seedApp();
+    const words = { pagination: { result_few: '{count} rânduri', gone_few: 'Nimic' } };
+    await Bun.write(
+      join(appRoot, 'packages/i18n/catalogs/es.json'),
+      JSON.stringify({ ...COMPLETE_ES, ...words }),
+    );
+    const result = await i18nCommand.run(contextFor(appRoot, ['check']));
+    const lines = result.lines?.join('\n') ?? '';
+    expect(lines).toContain('pagination.gone_few');
+    expect(lines).not.toContain('pagination.result_few');
+  });
+
   test('a complete catalog that no module registered fails, where both guards were green', async () => {
     const appRoot = await seedApp({ linked: false });
     await Bun.write(

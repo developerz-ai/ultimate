@@ -33,6 +33,7 @@ import {
   unique,
 } from './heavy-files';
 import type { TryLock } from './heavy-flock';
+import { isStopped } from './heavy-holders';
 import type { CpuReading } from './heavy-pressure';
 import { cpuAdmission } from './heavy-pressure';
 
@@ -166,6 +167,12 @@ export function unitsThatFit(input: {
 }
 
 /**
+ * Whether a waiter is there to take its place. A suspended one (Ctrl-Z) keeps it and is passed: at the
+ * head it would hold up everybody. Two that both take themselves for the head still ask one by one.
+ */
+const asks = (one: Live): boolean => !isStopped(one.entry.pid);
+
+/**
  * Join the queue and return once admitted. First come, first served: only the head may admit, so a
  * big request is never starved by small ones slipping past it. The gate is held for one check at a
  * time and never across a wait, so a head that dies leaves nothing behind.
@@ -190,7 +197,9 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
   const taken = (sweep: boolean): Taken =>
     takenIn(
       liveEntries(join(dir, 'holds'), tryLock, sweep, unreadableMb).map((one: Live) => one.entry),
-      line === 'main' ? undefined : liveEntries(join(dir, QUEUES.main), tryLock, false)[0]?.entry,
+      line === 'main'
+        ? undefined
+        : liveEntries(join(dir, QUEUES.main), tryLock, false).find(asks)?.entry,
     );
   const ticket = await joinQueue(
     dir,
@@ -217,8 +226,9 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
       /** The other line's check has the gate, for as long as it reads a directory. */
       let gateBusy = false;
       const queue = liveEntries(join(dir, QUEUES[line]), tryLock, true);
-      const position = queue.findIndex((one) => one.name === ticket.name);
-      if (position === -1) throw new HeavyLedgerUnavailableError(`${dir} was removed mid-wait`);
+      const place = queue.findIndex((one) => one.name === ticket.name);
+      if (place === -1) throw new HeavyLedgerUnavailableError(`${dir} was removed mid-wait`);
+      const position = queue.slice(0, place).filter(asks).length;
       let now = taken(position === 0);
       if (position === 0) {
         const gate = tryLockPath(join(dir, 'gate'), input.label, tryLock);

@@ -23,11 +23,12 @@ const byTopic = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const RATIONALE = /^\s*(why|should|when should)\b/i;
 
 /**
- * A question that is a command line, `x g sign-in` or `bunx x g route offline`, up to its first flag.
+ * A question that is a command line, `x g sign-in` or `bunx x g route offline`, up to its first flag or
+ * the first argument that is a path.
  * Its words are too few to rank by (`x` and `g` are one letter), so it is looked for as it is
  * written: the page that says to run it.
  */
-const COMMAND = /^\s*(?:bunx\s+)?x((?:\s+[a-z][a-z0-9:-]*)+)(?:(\s+-)|\s*$)/;
+const COMMAND = /^\s*(?:bunx\s+)?x((?:\s+[a-z][a-z0-9:-]*)+)(?:(\s+-)|\s+\S*\/|\s*$)/;
 const COMMAND_BONUS = 6;
 /** What of a command names it, `x g route offline`: past that stand the names an app gives a thing. */
 const COMMAND_WORDS = 3;
@@ -40,8 +41,8 @@ function commandWords(query: string): readonly string[] {
   const [, said, flag] = COMMAND.exec(joinSignIn(query)) ?? [];
   const words = said?.trim().split(/\s+/) ?? [];
   const stop = words.findIndex((word) => STOPWORDS.has(word));
-  if (stop === -1) return words.slice(0, COMMAND_WORDS);
-  return flag === undefined ? [] : words.slice(0, Math.min(stop, COMMAND_WORDS));
+  const command = stop < 0 ? words : flag ? words.slice(0, stop) : [];
+  return command.slice(0, COMMAND_WORDS);
 }
 
 /** One way a page may say the command, and what saying it is worth. */

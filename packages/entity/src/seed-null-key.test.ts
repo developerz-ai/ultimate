@@ -2,8 +2,8 @@
 // changed value was one more row per run, on every boot. Both drivers, because both read the key as
 // `is null` and both judge the conflict as `NULLS DISTINCT`.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { generateMasterKey } from '@ultimat3/core';
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { generateMasterKey, logger } from '@ultimat3/core';
 import { generateMigration, pgliteClient, raw, setDbClient, statementsOf } from '@ultimat3/db';
 import { type JsonValue, t } from '@ultimat3/schema';
 import { integer, text, timestamp, uuid } from './columns';
@@ -17,6 +17,7 @@ import { defineSeed, type SeedWrite } from './seed';
 import { MAX_KEY_READS } from './seed-null-key';
 
 const PGLITE_BOOT_MS = 30_000;
+const TWO_ROWS = 'entity.seed.two_rows';
 
 /** `region: null` is the plan for every region: the row a nullable natural key exists for. */
 const plans = entity('seed_null_plans', {
@@ -174,12 +175,31 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (name, open) =>
     expect(after?.updatedAt.getTime()).toBeGreaterThan(CREATED.getTime());
   });
 
-  test('of two rows left with one key, the one with the lowest id is kept up to date', async () => {
+  test('of two rows left with one key, the one with the lowest id is kept up to date, and both are named', async () => {
     const ids = ['c', 'a', 'b'].map((last) => `00000000-0000-7000-8000-00000000000${last}`);
     for (const id of ids) await db.plans.insert({ id, region: null, code: 'pro', price: 1 });
-    for (const price of [2, 3]) expect(await seeded(null, price)).toBe('updated');
-    expect(await seeded(null, 3)).toBe('skipped');
-    expect((await stored()).map((row) => [row.id.slice(-1), row.price])).toEqual([
+    await db.plans.insert({ region: null, code: 'free', price: 0 });
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      for (const price of [2, 3]) expect(await seeded(null, price)).toBe('updated');
+      expect(await seeded(null, 3)).toBe('skipped');
+      // Once a run, however often a run reads the key.
+      expect(warn.mock.calls.map(([event]) => event)).toEqual(Array(3).fill(TWO_ROWS));
+      const [, said] = warn.mock.calls[0] ?? [];
+      const [, kept = '', other = ''] = ids;
+      expect(said).toMatchObject({ table: 'seed_null_plans', kept, other });
+      // The line it prints removes the row that is not kept, and ends the warning with it.
+      const { fix } = said as unknown as { readonly fix: string };
+      const line = fix.replace('db.seed_null_plans', 'plans').split('   //')[0];
+      const run = new Function('plans', `return ${line}`) as (on: unknown) => Promise<number>;
+      expect(await run(db.plans)).toBe(1);
+      expect((await stored()).map((row) => row.id)).not.toContain(other);
+      await db.plans.insert({ id: other, region: null, code: 'pro', price: 1 });
+    } finally {
+      warn.mockRestore();
+    }
+    const pros = (await stored()).filter((row) => row.code === 'pro');
+    expect(pros.map((row) => [row.id.slice(-1), row.price])).toEqual([
       ['a', 3],
       ['b', 1],
       ['c', 1],

@@ -67,7 +67,7 @@ everything. `api/` routes get no cache rule at all.
 |---|---|
 | `precache` | fetched at install, keyed by content hash |
 | `runtime` | cached on first visit under the render-mode strategy |
-| `network-only` | never served from a cache |
+| `network-only` | never served from a cache: the worker keeps no copy, and asks past the browser's own |
 
 A `static` page is kept under its path: `/pricing/` and `/pricing?utm_source=mail` are answered
 offline by the copy of `/pricing`, and no click id is a copy of its own. Any other page may read its

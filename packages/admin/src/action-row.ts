@@ -2,10 +2,10 @@
 // decides on it. The detail page's button, each row of a batch and the MCP tool all call this, so
 // "which row did the rule see" has one answer and a row outside `rows(actor)` is no row at all.
 
-import { type InvokeResult, invokeAdminAction } from './action-gate';
+import { ACTION_FAILED_REASON, type InvokeResult, invokeAdminAction } from './action-gate';
 import type { CrudCtx } from './crud';
 import { findRow } from './list-scope';
-import type { AdminAction } from './registry';
+import type { AdminAction, AdminRow } from './registry';
 import type { AdminResource } from './resource';
 
 export interface RowActionInput {
@@ -22,7 +22,26 @@ export async function invokeRowAction(args: RowActionInput): Promise<InvokeResul
   const { resource, action, id, ctx } = args;
   // Loaded before the guard, the shape `adminDetail` uses: a rule that decides about a row cannot
   // decide without one — and neither can the action's own `when`.
-  const row = await findRow(resource, ctx.actor, id);
+  let row: AdminRow | null;
+  try {
+    row = await findRow(resource, ctx.actor, id);
+  } catch (error) {
+    // The gate's own `failed` entry, for the attempt that never got there: a batch counts the row and
+    // goes on, so nothing else would name it. The caller gets the error unchanged.
+    await ctx.audit.append({
+      requestId: ctx.requestId,
+      actor: ctx.actor,
+      operation: action.name,
+      kind: 'action',
+      entity: action.entity ?? 'admin',
+      entityId: id,
+      permission: action.permission,
+      outcome: 'failed',
+      reason: ACTION_FAILED_REASON,
+      diff: [],
+    });
+    throw error;
+  }
   return invokeAdminAction({
     action,
     input: { ...(args.input ?? {}), id },

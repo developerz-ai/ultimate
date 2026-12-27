@@ -14,7 +14,12 @@ import type { StalePin } from './app-reload-graph';
 import { takeStalePins } from './app-reload-graph';
 import { onLedgerMoved } from './dev-db-settled';
 import { clearIsrForRebuild } from './dev-rebuild-isr';
-import { remountFinding, remountLine, remountReason } from './dev-rebuild-remount';
+import {
+  remountFinding,
+  remountLine,
+  remountReason,
+  withoutGonePages,
+} from './dev-rebuild-remount';
 import { isSchemaFinding, schemaAheadFindings } from './dev-rebuild-schema';
 import type { ReloadTrigger } from './dev-reload';
 import { coalesceReloads } from './dev-reload';
@@ -55,7 +60,10 @@ export interface GenerationBuilders {
 }
 
 const BUILDERS: GenerationBuilders = {
-  manifest: appManifest,
+  manifest: async (root) => {
+    const built = await appManifest(root);
+    return { ...built, manifest: await withoutGonePages(root, built.manifest) };
+  },
   islands: buildIslands,
   schema: schemaAheadFindings,
 };

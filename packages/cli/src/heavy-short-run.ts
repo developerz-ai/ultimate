@@ -92,7 +92,8 @@ export async function runShort(input: ShortRunInput): Promise<ShortRunResult> {
   const lifeMs = limitMs + SETTLE_MS + STOP_GRACE_MS + BACKSTOP_MS;
   const over = new AbortController();
   // Before the command: a wrapper killed in between leaves nothing unwatched.
-  const tellGroup = watchHold(hold, over.signal, lifeMs);
+  // Its two times come after all of the stop below, for a wrapper that is there keeps the limit itself.
+  const tellGroup = watchHold(hold, over.signal, lifeMs + 2 * BACKSTOP_MS, lifeMs + BACKSTOP_MS);
   const seen: SeenHolders = new Map();
   let stopping: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;

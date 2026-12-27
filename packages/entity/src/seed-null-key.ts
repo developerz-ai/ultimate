@@ -3,7 +3,7 @@
 // primary key, and the first is inserted under the lock all seeds share. A memory driver isolates
 // nothing, so there whole runs take turns, dry ones included.
 
-import { asyncContext, isUltimateError } from '@ultimat3/core';
+import { asyncContext, isUltimateError, logger, renderFixLiteral } from '@ultimat3/core';
 import { currentTx, driverError, SQLSTATE } from '@ultimat3/db';
 import { upsertPlan } from './bulk-write';
 import { columnFor } from './column';
@@ -27,6 +27,39 @@ export const holdsNullKey = <Row>(
   by: readonly (keyof Row & string)[],
 ): boolean =>
   by.some((property) => isSqlNull(columnFor(entity.$columns, property)?.$meta, row[property]));
+
+/**
+ * Says, once a run, that two rows hold a key with a NULL: earlier runs left one more each time a value
+ * changed, no index refuses them, and only the one with the lowest id is kept up to date. Both are
+ * named, by their primary keys alone.
+ */
+export const sayTwoRows = <Row>(
+  said: Set<string>,
+  entity: EntityCore<Row>,
+  [kept, other]: readonly [Row, Row],
+): void => {
+  const at = (row: Row, properties: readonly string[]) =>
+    properties.map((property) => [property, (row as Record<string, unknown>)[property]] as const);
+  const [keep, more] = [kept, other].map((row) =>
+    at(row, entity.$primaryKey)
+      .map(([, value]) => String(value))
+      .join('/'),
+  );
+  if (said.has(`${entity.$name} ${more}`)) return;
+  said.add(`${entity.$name} ${more}`);
+  // A chain names its tenant.
+  const { $tenantColumn: tenant } = entity;
+  const address = at(other, [...new Set([...entity.$primaryKey, ...(tenant ? [tenant] : [])])])
+    .map(([property, value]) => `${property}: ${renderFixLiteral(value, '<value>')}`)
+    .join(', ');
+  logger.warn('entity.seed.two_rows', {
+    table: entity.$table,
+    kept: keep,
+    other: more,
+    cause: `two rows of ${entity.$table} hold the key a seed upserts by, which has a NULL in it, so no unique index refuses the second: the seed keeps ${keep} up to date and not ${more}; 34.0.0 refuses such a seed`,
+    fix: `db.${entity.$name}.where({ ${address} }).deleteAll()   // once what points at it points at ${keep}, and the one to keep is that one`,
+  });
+};
 
 /**
  * How often a seed reads the key again after its row went. Each time is another writer's progress;

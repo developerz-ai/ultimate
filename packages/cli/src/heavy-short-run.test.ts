@@ -283,6 +283,31 @@ describe.skipIf(NO_FLOCK)('a short run whose wrapper is killed', () => {
     await gone(run);
   }, 30_000);
 
+  // Ctrl-Z: its timer stands still with it, and one of three places was gone until somebody came back.
+  test('or suspended past the limit: it is ended, and its command with it', async () => {
+    const { dir } = ledger();
+    const hold = join(dir, 'holds', `1-${crypto.randomUUID()}`);
+    const source = `
+      import { watchHold } from ${JSON.stringify(WATCH)};
+      watchHold(${JSON.stringify(hold)}, new AbortController().signal, 60_000, 200);
+      const run = Bun.spawn(['sleep', '60'], {
+        env: { ...Bun.env, ${HEAVY_HOLD_ENV}: ${JSON.stringify(hold)} },
+        stdio: ['ignore', 'ignore', 'ignore'],
+      });
+      require('node:fs').writeSync(1, run.pid + ' .');
+      process.kill(process.pid, 'SIGSTOP');`;
+    const wrapper = Bun.spawn(['bun', '-e', source], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+      timeout: 25_000,
+    });
+    const { value } = await wrapper.stdout.getReader().read();
+    const command = Number.parseInt(new TextDecoder().decode(value), 10);
+    pids.push(command);
+    await wrapper.exited;
+    expect(wrapper.signalCode).toBe('SIGKILL');
+    await gone([command]);
+  }, 20_000);
+
   // SIGKILL runs no handler, and to the whole group it is what a harness does to a command it gives up.
   test.each([
     ['the wrapper', false],

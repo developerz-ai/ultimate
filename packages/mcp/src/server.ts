@@ -8,6 +8,7 @@ import { outcomeForResult } from './audit';
 import type { McpAuditor } from './audit-hook';
 import { LOG_ONLY_AUDITOR, mcpAuditor } from './audit-hook';
 import { McpProtocolError, McpScopeDeniedError, TOOL_UNKNOWN_FIX } from './errors';
+import { callerLeft } from './failure-report';
 import { metaCall } from './meta-call';
 import { META_UNKNOWN_FIX } from './meta-errors';
 import type { MetaResource } from './meta-surface';
@@ -336,7 +337,10 @@ export class McpServer {
     }
     const view = await this.viewFor(who);
     if ('error' in view) {
-      return thrownResponse(id, name, view.error, who, this.voice.errorAudience, this.audit);
+      // A resolver cut short by the caller's hang-up is that, and no fault of the catalog's.
+      const { error } = view;
+      const thrown = callerLeft(error.sourceError) ? error.sourceError : error;
+      return thrownResponse(id, name, thrown, who, this.voice.errorAudience, this.audit);
     }
     const meta = metaServed(view.meta, who);
     if (meta !== undefined) {

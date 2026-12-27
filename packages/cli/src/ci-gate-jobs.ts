@@ -41,22 +41,42 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : ''
 const off = (holder: Fields): boolean =>
   /^\s*(?:false|\$\{\{\s*false\s*\}\})\s*$/.test(String(holder['if']));
 
+const stepsOf = (holder: Fields): readonly Fields[] =>
+  (Array.isArray(holder['steps']) ? holder['steps'] : []).map(fields);
+
+/** The `uses:` of a step that names a folder of the repository, as it is written there. */
+const localUse = (step: Fields): string | undefined => {
+  const uses = text(step['uses']);
+  return uses.startsWith('./') ? uses : undefined;
+};
+
+/** Every local action the jobs of a workflow call. */
+export const localUses = (workflow: unknown): readonly string[] =>
+  Object.values(fields(fields(workflow)['jobs']))
+    .flatMap((job) => stepsOf(fields(job)))
+    .flatMap((step) => localUse(step) ?? []);
+
+/** Whether a checkout is of the repository the workflow is in, which one may name as well. */
+const isOwn = (checkout: Fields): boolean => {
+  const { repository } = fields(checkout['with']);
+  return (
+    repository === undefined || /^\s*\$\{\{\s*github\.repository\s*\}\}\s*$/i.test(text(repository))
+  );
+};
+
 /**
  * The steps of a composite action that run something; none for an action of any other kind. Each
  * starts in the workspace, whatever folder the step before it or the job that calls it names, and
  * keeps its own condition.
  */
-export const actionSteps = (action: unknown): readonly Fields[] => {
-  const { steps } = fields(fields(action)['runs']);
-  return (Array.isArray(steps) ? steps : [])
-    .map(fields)
+export const actionSteps = (action: unknown): readonly Fields[] =>
+  stepsOf(fields(fields(action)['runs']))
     .filter((step) => !off(step))
     .map((step) => ({
       run: step['run'],
       if: step['if'],
       'working-directory': step['working-directory'] ?? '.',
     }));
-};
 
 /** Whether a gate run with these arguments reaches `contract-diff`. */
 function comparesContract(args: string, job: Fields): boolean {
@@ -127,13 +147,12 @@ export function shallowGateJobs(
   return Object.entries(fields(file['jobs'])).flatMap(([name, value]) => {
     const job = fields(value);
     if (off(job)) return [];
-    const steps = (Array.isArray(job['steps']) ? job['steps'] : [])
-      .map(fields)
+    const steps = stepsOf(job)
       .filter((step) => !off(step))
       .flatMap((step) => {
-        const uses = text(step['uses']);
+        const uses = localUse(step);
         // Under the condition of the step that calls it, beside its own.
-        const own = uses.startsWith('./') ? (sources.action(uses) ?? []) : undefined;
+        const own = uses === undefined ? undefined : (sources.action(uses) ?? []);
         return own?.map((one) => ({ ...one, caller: step['if'] })) ?? [step];
       });
     const starts = text(directory(job) ?? directory(file)) || '.';
@@ -151,41 +170,47 @@ export function shallowGateJobs(
           above < index &&
           text(one['uses']).startsWith('actions/checkout@') &&
           !never(one) &&
-          fields(one['with'])['repository'] === undefined &&
+          isOwn(one) &&
           inside(path(one), at(step)) !== undefined,
       );
-    const gate = steps.findIndex((step, index) => {
-      const before = runs[index]?.gate;
+    /** What the gate that `step` starts has nothing to compare with; undefined for any other step. */
+    const judged = (step: Fields, gate: number): ShallowGateJob | undefined => {
+      const before = runs[gate]?.gate;
       // One that left its folder first runs in an app the text does not name.
-      if (before === undefined || before.moves || never(step)) return false;
-      const own = steps[under(step, index)];
-      return own !== undefined && inside(path(own), at(step)) === sources.app;
-    });
-    const from = under(steps[gate] ?? {}, gate);
-    const checkout = steps[from];
-    if (gate === -1 || checkout === undefined) return [];
-    const depth = depthOf(checkout);
-    if (depth === undefined || depth === 0) return [];
-    const lacking = depth === 1 ? 'base' : lacks(file['on'], depth);
-    if (lacking === undefined) return [];
-    const folder = path(checkout);
-    /** Whether a step fetches in that checkout before the gate starts. In doubt it does. */
-    const brings = (step: Fields, ran: Ran | undefined): boolean => {
-      if (ran === undefined || !ran.git || !ran.fetches) return false;
-      const stands = at(step).includes('$') || inside(folder, at(step)) !== undefined;
-      return stands || ran.moves;
+      if (before === undefined || before.moves || never(step)) return undefined;
+      const from = under(step, gate);
+      const checkout = steps[from];
+      if (checkout === undefined) return undefined;
+      const folder = path(checkout);
+      if (inside(folder, at(step)) !== sources.app) return undefined;
+      const depth = depthOf(checkout);
+      if (depth === undefined || depth === 0) return undefined;
+      const lacking = depth === 1 ? 'base' : lacks(file['on'], depth);
+      if (lacking === undefined) return undefined;
+      /** Whether a step fetches in that checkout before the gate starts. In doubt it does. */
+      const brings = (one: Fields, ran: Ran | undefined): boolean => {
+        if (ran === undefined || !ran.git || !ran.fetches) return false;
+        const stands = at(one).includes('$') || inside(folder, at(one)) !== undefined;
+        return stands || ran.moves;
+      };
+      const brought = steps.filter(
+        (one, index) =>
+          index > from &&
+          index <= gate &&
+          brings(one, index === gate ? runs[index]?.gate : runs[index]?.all),
+      );
+      if (brought.some((one) => !never(one))) return undefined;
+      const kept = fields(checkout['with'])['persist-credentials'];
+      const credential = String(kept) === 'false';
+      const named = inside(folder, starts) === '.' ? {} : { folder };
+      const longer = lacking === 'start';
+      return { job: name, depth, longer, ...named, credential, dead: brought.length > 0 };
     };
-    const brought = steps.filter(
-      (step, index) =>
-        index > from &&
-        index <= gate &&
-        brings(step, index === gate ? runs[index]?.gate : runs[index]?.all),
-    );
-    if (brought.some((step) => !never(step))) return [];
-    const kept = fields(checkout['with'])['persist-credentials'];
-    const credential = String(kept) === 'false';
-    const named = inside(folder, starts) === '.' ? {} : { folder };
-    const longer = lacking === 'start';
-    return [{ job: name, depth, longer, ...named, credential, dead: brought.length > 0 }];
+    // Each gate by its own checkout, and the job by the first that lacks something.
+    for (const [index, step] of steps.entries()) {
+      const found = judged(step, index);
+      if (found !== undefined) return [found];
+    }
+    return [];
   });
 }

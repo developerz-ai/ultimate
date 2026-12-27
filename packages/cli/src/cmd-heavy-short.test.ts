@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 // why: a temp ledger per test; Bun ships no mkdtemp.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 // why: the test's scratch root.
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
@@ -137,6 +137,27 @@ describe.skipIf(NO_FLOCK)('x heavy run --short', () => {
     }
   }, 60_000);
 
+  test('nor is it in the folder the run is named with', async () => {
+    const env = ledgerEnv();
+    const cwd = join(env['ULTIMATE_HEAVY_DIR'] as string, 'preview-tok-from-argv');
+    mkdirSync(cwd);
+    const all = 'cat "$ULTIMATE_HEAVY_DIR"/holds/*';
+    const argv = [
+      'heavy',
+      'run',
+      '--',
+      'sh',
+      '-c',
+      `${all} >all`,
+      'sh',
+      '--token',
+      'tok-from-argv',
+    ];
+    expect(await runHeavy({ ...contextOf(argv, env), cwd })).toMatchObject({ exitCode: 0 });
+    // Run in that folder all the same, and named without it.
+    expect(JSON.parse(readFileSync(join(cwd, 'all'), 'utf8')).cwd).toEndWith('/preview-[redacted]');
+  }, 60_000);
+
   test('a word that is no program is named without its credential', async () => {
     const argv = ['heavy', 'run', '--', 'API_KEY=sk-live-1', 'bun', 'test'];
     const { findings } = await runHeavy(contextOf(argv, ledgerEnv()));
@@ -223,6 +244,18 @@ describe.skipIf(NO_FLOCK)('x heavy status', () => {
     expect(one).toMatchObject({ capacityMb: 8192, usedMb: 832, holds, main: null, short: null });
   }, 60_000);
 
+  test('what the main line holds past its share is not shown as free in the short one', async () => {
+    const env = ledgerEnv();
+    // More than the 9,792 MB of its own, as a run too big for that takes it, or an older version's.
+    const { pid } = await holding(env, ['--mb', '11456']);
+    const data = await statusOf(env);
+    process.kill(pid, 'SIGKILL');
+    // One place of the three is left, and that is what the next short run is measured by.
+    expect(data.short).toMatchObject({ capacityMb: 2496, usedMb: 1664, holds: [] });
+    expect(data.main.usedMb).toBe(11_456);
+    expect(data.usedMb).toBe(11_456);
+  }, 60_000);
+
   test('shows both lines, and how long the oldest entry of each has waited', async () => {
     const env = ledgerEnv();
     const [main, short] = await Promise.all([
@@ -280,6 +313,13 @@ describe.skipIf(NO_FLOCK)('x heavy status', () => {
     expect(inOneQueue(at(50, 10, 60), at(20, 55))).toEqual(at(20, 50, 10, 55, 60));
     expect(inOneQueue(at(1), [])).toEqual(at(1));
     expect(inOneQueue([], at(2, 1))).toEqual(at(2, 1));
+    // Which of two heads is older is told by the clock that nobody sets, where both have it.
+    const [before, after] = [
+      { at: 100, up: 1 },
+      { at: 50, up: 2 },
+    ];
+    expect(inOneQueue([before], [after])).toEqual([before, after]);
+    expect(inOneQueue([after], [before])).toEqual([before, after]);
   });
 
   test('with nobody waiting there is no age, and with one line no second one', async () => {

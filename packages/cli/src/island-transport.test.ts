@@ -49,7 +49,8 @@ async function serve(bundle: IslandBundle, out: string): Promise<void> {
 
 /** Mount the island at `file` from the served bundle, with a fetch that records every URL. */
 async function sendFrom(bundle: IslandBundle, file: string): Promise<readonly [unknown, string[]]> {
-  const out = join(ROOT, 'out');
+  // A module is evaluated once per path: at the same one a repeated test got a runtime that had run.
+  const out = join(ROOT, `out-${crypto.randomUUID()}`);
   await serve(bundle, out);
   const asked: string[] = [];
   const fetch = async (input: unknown): Promise<Response> => {

@@ -8,6 +8,7 @@ import type { StepExpiry } from './verify-deadline';
 import { stepTimeoutFinding } from './verify-stalled';
 import { stepStalledFinding } from './verify-stalled-idle';
 import {
+  credentialInText,
   lineAsShown,
   redactedArgv,
   redactedPart,
@@ -283,6 +284,8 @@ describe('unit · redactedText', () => {
       '\\',
       '--token ',
       '--token -',
+      '-u ',
+      '-u a:',
       'token=-"',
       'token:"\\',
       'token:[\n  ',
@@ -297,6 +300,7 @@ describe('unit · redactedText', () => {
     for (const piece of pieces) {
       expect(redactedText(piece.repeat(1_000_000 / piece.length), {})).not.toBe('');
     }
+    expect(redactedText(`-u ${'\\'.repeat(1_000_000)}`, {})).toStartWith('-u ');
   });
 
   test('an argv is cut per argument: a value of several words is hidden whole', () => {
@@ -337,6 +341,31 @@ describe('unit · redactedText', () => {
     expect(redactedArgv(['bun', 'test', 'bearer.test.ts', './a.test.ts'])).toBe(
       'bun test bearer.test.ts ./a.test.ts',
     );
+  });
+
+  test('the password behind the name that `-u` gives is cut, as an argument and in a line', () => {
+    for (const flag of ['-u', '--user', '-sSfu', '-U', '--proxy-user'])
+      expect(redactedArgv(['curl', flag, 'me:hunter two', 'https://x.test'])).toBe(
+        `curl ${flag} me:[redacted] https://x.test`,
+      );
+    // Where one ends in a line only a shell knows.
+    for (const [line, shown] of [
+      ['+ curl -u me:hunter2 https://x.test\nok', '+ curl -u me:[redacted]\nok'],
+      ["curl --user 'me:hunter two' https://x.test\nok", "curl --user 'me:[redacted]\nok"],
+      ['["curl","-u","me:hunter2"]\nok', '["curl","-u","me:[redacted]\nok'],
+    ] as const)
+      expect(redactedText(line, {})).toBe(shown);
+    // Who and which group, a name alone, a date's format: none of them is a credential.
+    for (const words of [
+      ['docker', 'run', '-u', '1000:999', 'node'],
+      ['docker', 'run', '--user', 'www-data:www-data', 'node'],
+      ['curl', '-u', 'me', 'https://x.test'],
+      ['date', '-u', '+%H:%M'],
+    ]) {
+      expect(redactedWords(words)).toEqual(words);
+      expect(credentialInText(['sh', '-c', words.join(' ')])).toBe(false);
+    }
+    expect(credentialInText(['sh', '-c', 'curl -u me:hunter2 https://x.test'])).toBe(true);
   });
 
   test('a command line with no argument boundaries is shown as its program alone', () => {

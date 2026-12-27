@@ -83,9 +83,14 @@ export interface AdminBatchChunk {
  * handler that calls an action as the operator. A rule that reads none decides as it did inline.
  *
  * A row whose audit entry could not be written ends the chunk, and the job, there: what ran with no
- * record is that one row, and the ones after it were never started.
+ * record is that one row, and the ones after it were never started. The job, retried, goes on from that
+ * row, for each one before it is a step that is over (`once`). A log whose `atomic` holds the write and
+ * its entry together has undone that row; under any other its handler runs a second time.
  */
-export async function runBatchChunk(chunk: AdminBatchChunk): Promise<readonly BatchRow[]> {
+export async function runBatchChunk(
+  chunk: AdminBatchChunk,
+  once: RowOnce = (_name, run) => run(),
+): Promise<readonly BatchRow[]> {
   const app = adminMountAt(chunk.basePath);
   if (app === undefined) {
     throw new AdminMountMissingError({
@@ -112,15 +117,32 @@ export async function runBatchChunk(chunk: AdminBatchChunk): Promise<readonly Ba
   // entity's tenant guard reads — exactly as `mcp.ts` installs an agent for its call.
   const rows = await named.run(chunk.requestId, async () => {
     const ran: BatchRow[] = [];
-    for (const id of chunk.ids) {
-      ran.push(...(await runBatchRows({ resource, action, ctx, ids: [id], input })));
-      const lost = audit.lost();
-      if (lost !== undefined) throw entryLost(chunk, id, lost.error);
+    for (const [at, id] of chunk.ids.entries()) {
+      // By place: the ids of a chunk are its input, which no retry changes.
+      const row = await once(`row:${String(at)}`, async () => {
+        const answer = await runBatchRows({
+          resource,
+          action,
+          ctx,
+          ids: [id],
+          input,
+        });
+        const lost = audit.lost();
+        if (lost !== undefined) throw entryLost(chunk, id, lost.error);
+        return answer;
+      });
+      ran.push(...row);
     }
     return ran;
   });
   return named.settle(rows, chunk);
 }
+
+/** `run`, unless an attempt before this one saw it through: then what that one answered. */
+export type RowOnce = (
+  name: string,
+  run: () => Promise<readonly BatchRow[]>,
+) => Promise<readonly BatchRow[]>;
 
 /** Logged when a chunk stops because its log could not take an entry: which row's, and why. */
 export const ADMIN_BATCH_ENTRY_LOST = 'admin.batch.entry_lost';
@@ -140,7 +162,8 @@ const entryLost = (chunk: AdminBatchChunk, row: string, error: unknown): unknown
 /**
  * The job, declared on first use and once per process. `tenant: 'none'` because the TENANT is
  * the operator's and the body installs it (`runBatchChunk`); a chunk is one attempt — a handler
- * that half-ran is not one to re-run, and every row it reached is already on the audit log.
+ * that half-ran is not one to re-run, and every row it reached is already on the audit log. An operator
+ * may retry it all the same, so each row is a step: one that is over is not run again.
  */
 export function adminBatchJob(): AnyJobHandle {
   const seated = getJob(ADMIN_BATCH_JOB);
@@ -153,7 +176,7 @@ export function adminBatchJob(): AnyJobHandle {
     retry: { attempts: 1, backoff: 'fixed' },
     // A chunk's input is the server's own, written by `batchEnqueue` below: parsed, never trusted
     // past what it names — the rows are decided again, one by one, on the worker.
-    run: ({ input }) => runBatchChunk(input),
+    run: ({ input, step }) => runBatchChunk(input, (name, row) => step.run(name, row)),
   }) as AnyJobHandle;
 }
 

@@ -39,6 +39,8 @@ x heavy run --short -- bunx tsc -p packages/api --noEmit   # under 60 seconds: n
 
 **A waiter needs nothing from you: leave it running, it starts by itself.** It prints one line on stderr saying its position, who holds the memory and that, and again only when that changes, so `--json` output stays one document. Killing a waiter loses its place, so a harness with a short command timeout should run the command in the background. To bound the wait, `x heavy run --max-wait <seconds>` stops with `X_HEAVY_WAIT_EXPIRED` and exit 75, without starting the command; `0` is one attempt.
 
+A run suspended with Ctrl-Z while it waits is passed by the others, and is first again once it goes on (`As of 2026-12`, on Linux). A suspended `--short` run is ended 83 seconds after its start. A suspended run of the main line keeps its reservation, because its memory is still in use: continue it or end it.
+
 `x heavy status` names each reservation's processes. After `kill -9` of a wrapper it reads `wrapper pid N exited, command pid M`: M is what still holds the memory, and `--json` carries the same as `wrapperAlive` and `childPids`.
 
 `x heavy run` passes the exit code through and forwards stop signals. A process started inside a reservation inherits it (`ULTIMATE_HEAVY_HOLD`) and never queues behind its own parent. Time spent queued does not count against an `x verify` step's deadline.
