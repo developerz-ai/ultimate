@@ -445,6 +445,38 @@ describe('unit · supervise — drain', () => {
     expect(child.signals).toEqual(['SIGUSR2', 'SIGKILL']);
   });
 
+  // The third poll was on the wire as the retire arrived. Its answer drained the child on the short
+  // bound and killed it, under jobs a retire lets finish: each came back leased, to run twice.
+  test.each([
+    ['SIGUSR2', 3_600_000],
+    ['SIGTERM', 1_000],
+  ] as const)(
+    'a health answer that lands after a %s restarts nothing: the child keeps the bound of its stop',
+    async (signal, heldMs) => {
+      const asked: ((ok: boolean) => void)[] = [];
+      const h = harness({
+        count: 1,
+        role: 'worker',
+        healthy: () => new Promise((resolve) => asked.push(resolve)),
+      });
+      const [child] = h.children;
+      if (child === undefined) return expect.unreachable('one child');
+      h.ready(child);
+      for (let polls = 1; polls <= HEALTH_FAILURES; polls += 1) {
+        await h.advance(HEALTH_POLL_MS);
+        expect(asked).toHaveLength(polls);
+        if (polls < HEALTH_FAILURES) asked[polls - 1]?.(false);
+      }
+      h.signal(signal);
+      asked.at(-1)?.(false);
+      child.say({ type: 'x-proc', event: 'draining', budgetMs: 1_000 });
+      await h.advance(heldMs);
+      expect([child.signals, child.sent]).toEqual([[signal], []]);
+      child.exit(0);
+      expect(await h.supervisor.done).toBe(0);
+    },
+  );
+
   test('SIGUSR2 on a web container is not forwarded: Bun would end a child that has no handler', () => {
     const h = harness({ count: 1, role: 'web' });
     h.signal('SIGUSR2');

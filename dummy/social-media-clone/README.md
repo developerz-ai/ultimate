@@ -3,9 +3,11 @@
 Built with [Ultimate](https://github.com/developerz-ai/ultimate). Bun-only, Postgres, SolidJS.
 
 **This is Ultimate's live demo**, running at
-[social-media.ultimate.demo.developerz.ai](https://social-media.ultimate.demo.developerz.ai) and
-deployed from `main` on every green push (`.github/workflows/deploy-social-demo.yml`). Fabricated
-data, every row decided by a policy. This directory is its whole source.
+[social-media.ultimate.demo.developerz.ai](https://social-media.ultimate.demo.developerz.ai), its
+image published from `main` after a green CI run that changed what the image ships
+(`.github/workflows/deploy-social-demo.yml`). Fabricated data, every row decided by a policy.
+`likes` and `comments` are read and seeded, and have no write path. This directory is its whole
+source.
 
 ## 🚀 Start
 

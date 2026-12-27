@@ -32,7 +32,7 @@ export const config = defineRoute({
   render:     'isr',                  // static | isr | ssr | stream
   revalidate: { tags: [tag.post] },
   prerender:  () => listPostSlugs(),
-  offline:    'precache',             // precache | runtime | network-only
+  offline:    'runtime',              // runtime | precache (every visitor fetches it) | network-only
   hydrate:    'visible',              // idle | visible | interaction | never
   budget:     { js: '40kb' },
   load:       ({ params }) => loadPost(params['slug'] ?? ''),
@@ -556,11 +556,9 @@ export async function feedPublications(siteUrl: string) {
 All three object keys are required. Each value may be a path resolved against `siteUrl` or an
 absolute URL. A string `feedUrl` remains supported and supplies the same self address to all
 three formats, unchanged. The object supplies the corresponding format's self address instead.
-The existing optional `feedUrls: { rss, atom, json }` accepts a partial object: a supplied
-`feedUrls[format]` overrides that format's address, falling back to the corresponding `feedUrl`
-object member or the legacy string when omitted. Addresses describe publication; they do not
+Addresses describe publication; they do not
 create endpoints. In this recipe the same three site-relative paths name the self addresses,
-runtime routes and static files. If you change or override an address, publish there too.
+runtime routes and static files. If you change an address, publish there too.
 
 ### Runtime GET routes
 
@@ -769,7 +767,7 @@ in both.
 | | |
 |---|---|
 | a page that exists and answers 404 | not this page at all — `withStatus(404, data)` in the loader renders the route's own component with the status ([above](#a-route-that-answers-a-status)); the error page is for a **throw** |
-| override, one per status | `apps/web/site/errors/<status>.html` — served byte for byte, exact status match only; read per request under `x dev` (drop a file into the running server), once per status in a container |
+| override, one per status | `apps/web/site/errors/<status>.html` — exact status match only. A container serves it byte for byte, read once per status. `x dev` reads it per request (drop a file into the running server) and, for a browser on this machine, adds the script that [refreshes an open tab](CLI-Reference-Project#x-dev) |
 | static export | `404.html` is written by `x build --target static`, the app's file if present |
 | copy | the `errors.*` keys of the i18n catalog — an app translates or overrides by declaring them |
 | footer | links to the Ultimate repository and developerz.ai; an override replaces the whole page |

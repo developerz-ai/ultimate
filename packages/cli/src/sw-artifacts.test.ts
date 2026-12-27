@@ -14,7 +14,6 @@ import type { RenderedDocument, ServiceWorkerArtifacts } from './sw-artifacts';
 import {
   SERVICE_WORKER_PATH,
   SW_REGISTER_PATH,
-  SW_UPDATE_INTERVAL_MS,
   serviceWorkerArtifacts,
   serviceWorkerHead,
 } from './sw-artifacts';
@@ -226,47 +225,96 @@ describe('the precache manifest', () => {
     expect(urls).toContain('/fonts/fallback.woff2');
   });
 
-  test('names every surface stylesheet beside every island chunk', () => {
+  // Every sheet and script the build has, until 2026-12-25: a visitor who read one public page fetched
+  // the signed-in part's and the staff's too.
+  test('leaves a surface no precached page is on, and every script no document names, for later', () => {
     const styles = styleBundleOf([
       { surface: 'site', css: '.hero{color:red}' },
       { surface: 'app', css: '.feed{color:blue}' },
+      { surface: 'shared', css: '.chip{color:green}' },
     ]);
-    const built = serviceWorkerArtifacts({
-      pwa: pwa(),
-      buildId: BUILD_ID,
-      routes: ROUTES,
-      islands: islandBundle([]),
-      styles,
-    });
-    if (built === undefined) expect.unreachable('an app with a fallback got no service worker');
-
-    for (const chunk of styles.chunks) {
-      expect(built.source).toContain(chunk.url);
-    }
-  });
-
-  // An offline reload that cannot load the page boot restores no persisted record, so the like a
-  // visitor took offline reads the old count — the framework scripts ride the manifest too.
-  test('names the page boot and the sync worker, keyed by their byte-addressed URL', () => {
     const scripts = [
-      { url: '/_x/page-boot/1a2b3c4d.js', bytes: 35_000 },
-      { url: '/_x/sync-worker/5e6f7a8b.js', bytes: 24_000 },
+      { url: '/_x/assets/page-boot/1a2b3c4d.js', bytes: 35_000 },
+      { url: '/_x/assets/sync-worker/5e6f7a8b.js', bytes: 24_000 },
     ];
     const built = serviceWorkerArtifacts({
       pwa: pwa(),
       buildId: BUILD_ID,
       routes: ROUTES,
       islands: islandBundle([]),
-      styles: styleBundleOf([]),
+      styles,
       scripts,
     });
     if (built === undefined) expect.unreachable('an app with a fallback got no service worker');
-    for (const script of scripts) {
-      const entry = built.precache.entries.find((candidate) => candidate.url === script.url);
-      expect(entry?.revision).toBe(script.url);
-      expect(built.source).toContain(script.url);
+
+    const assets = built.precache.entries.filter((entry) => entry.reason === 'asset');
+    const site = styles.hrefFor('site') ?? '';
+    expect(assets.map((entry) => [entry.url, entry.revision])).toEqual([[site, site]]);
+    // Left out is not lost: each is under a prefix the worker keeps at the first request, or a page
+    // opened before opens offline without its style.
+    const kept = [...built.source.matchAll(/"p":"(\^[^"]+)"[^}]*"a":1/g)].map(([, p]) => p ?? '');
+    for (const url of [styles.hrefFor('app') ?? '', ...scripts.map((script) => script.url)]) {
+      expect(kept.filter((pattern) => new RegExp(pattern).test(url))).toHaveLength(1);
     }
   });
+});
+
+// The server answers the page's address by a pattern, not by its text: a catch-all owns the bare prefix.
+test.each([
+  ['/docs', '/docs/*path'],
+  ['/help/offline', '/help/:page'],
+])(
+  'an offline document at %s, which %s serves, has its stylesheet and its other languages',
+  (fallback, path) => {
+    const styles = styleBundleOf([
+      { surface: 'site', css: '.a{}' },
+      { surface: 'app', css: '.b{}' },
+    ]);
+    const built = serviceWorkerArtifacts({
+      pwa: pwa({
+        locales: { routed: ['es', 'en'], fallback: 'es' },
+        offline: { ...pwa().offline, fallback },
+      }),
+      buildId: BUILD_ID,
+      routes: [
+        routeDescriptor({
+          path,
+          surface: 'site',
+          mode: 'static',
+          offline: 'runtime',
+          dynamic: true,
+        }),
+        routeDescriptor({ path: '/feed', surface: 'app', mode: 'ssr', offline: 'runtime' }),
+      ],
+      islands: islandBundle([]),
+      styles,
+    });
+    expect(built?.precache.entries.map((entry) => entry.url).sort()).toEqual(
+      [`/en${fallback}`, fallback, styles.hrefFor('site') ?? ''].sort(),
+    );
+  },
+);
+
+// What the container hands over, which knows no document yet: the head its documents will name.
+test('the client router is fetched ahead for a precached page of a surface that uses it', () => {
+  const router = { url: '/_x/assets/navigation/9a8b7c6d.js', bytes: 9_000 };
+  const listed = (...surfaces: string[]) =>
+    serviceWorkerArtifacts({
+      pwa: pwa(),
+      buildId: BUILD_ID,
+      routes: ROUTES,
+      islands: islandBundle([]),
+      styles: styleBundleOf([]),
+      scripts: [router],
+      navigation: {
+        surfaces: new Set(surfaces),
+        scriptUrl: router.url,
+        buildId: BUILD_ID,
+        app: 'fixture',
+      },
+    })?.precache.entries.some((entry) => entry.url === router.url);
+  expect(listed('site')).toBe(true);
+  expect(listed('app')).toBe(false);
 });
 
 // `precache.ts`' own header: "the revision is the content hash, never the build id, or every
@@ -366,108 +414,5 @@ describe('a route revision is its document, not the deploy', () => {
         }),
       ),
     ).toBeUndefined();
-  });
-});
-
-/**
- * The register script, EXECUTED against a stub `navigator` / `document` / clock. A browser checks
- * for a new `sw.js` on a navigation, so a tab left open for days found the new worker only on the
- * click the old one had already answered. The script asks again when a hidden tab comes back —
- * throttled, and never with a reload or a `skip-waiting` (the worker skips waiting itself).
- */
-describe('the register script, executed', () => {
-  function run() {
-    let now = 1_000_000;
-    let visibility: 'visible' | 'hidden' = 'visible';
-    let updates = 0;
-    let reloads = 0;
-    const posted: unknown[] = [];
-    const onLoad: (() => void)[] = [];
-    const onVisibility: (() => void)[] = [];
-    const registration = {
-      update: async (): Promise<void> => {
-        updates += 1;
-      },
-      waiting: { postMessage: (data: unknown): void => void posted.push(data) },
-    };
-    const navigatorStub = {
-      serviceWorker: {
-        register: async (path: string, options: { scope: string }) => {
-          expect([path, options.scope]).toEqual([SERVICE_WORKER_PATH, '/']);
-          return registration;
-        },
-      },
-    };
-    const documentStub = {
-      get visibilityState() {
-        return visibility;
-      },
-      addEventListener: (type: string, fn: () => void): void => {
-        if (type === 'visibilitychange') onVisibility.push(fn);
-      },
-    };
-    const script = new Function(
-      'navigator',
-      'addEventListener',
-      'document',
-      'Date',
-      'location',
-      build().register,
-    ) as (...args: unknown[]) => void;
-    script(
-      navigatorStub,
-      (type: string, fn: () => void) => (type === 'load' ? onLoad.push(fn) : undefined),
-      documentStub,
-      { now: () => now },
-      {
-        reload: (): void => {
-          reloads += 1;
-        },
-      },
-    );
-    return {
-      load: async (): Promise<void> => {
-        for (const fn of onLoad) fn();
-        await Bun.sleep(0);
-      },
-      show: async (elapsedMs: number): Promise<void> => {
-        now += elapsedMs;
-        visibility = 'hidden';
-        for (const fn of onVisibility) fn();
-        visibility = 'visible';
-        for (const fn of onVisibility) fn();
-        await Bun.sleep(0);
-      },
-      updates: (): number => updates,
-      reloads: (): number => reloads,
-      posted,
-    };
-  }
-
-  test('a tab that comes back after the interval asks the browser for a new worker', async () => {
-    const page = run();
-    await page.load();
-    expect(page.updates()).toBe(0);
-
-    await page.show(SW_UPDATE_INTERVAL_MS);
-    expect(page.updates()).toBe(1);
-  });
-
-  test('a tab refocused inside the interval does not re-download the worker', async () => {
-    const page = run();
-    await page.load();
-    await page.show(SW_UPDATE_INTERVAL_MS - 1);
-    expect(page.updates()).toBe(0);
-    await page.show(1);
-    await page.show(1_000);
-    expect(page.updates()).toBe(1);
-  });
-
-  test('it never reloads the page and never posts skip-waiting — the worker skips on its own', async () => {
-    const page = run();
-    await page.load();
-    await page.show(SW_UPDATE_INTERVAL_MS);
-    expect(page.reloads()).toBe(0);
-    expect(page.posted).toEqual([]);
   });
 });

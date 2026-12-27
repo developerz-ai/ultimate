@@ -160,6 +160,8 @@ What still ships broken: [Known gaps](Known-Gaps).
 bunx x dev
 ```
 
+Open the URL it prints. From then on a save shows in the open tab by itself ([which saves, and when it waits](CLI-Reference-Project#x-dev)).
+
 `--once` boots, reports and exits — the shape to paste into a smoke test:
 
 ```bash
@@ -288,7 +290,7 @@ A read that should not hold up the page goes in a `<Hole>` on a `stream` page ([
 | what is wrong with my environment | `bunx x doctor --json` |
 | what does this error code mean | `bunx x errors explain X_FORBIDDEN` |
 | what does this app contain | `bunx x manifest --json` |
-| what commands exist | `bunx x help` — planned ones are marked `(planned)` and throw `X_NOT_IMPLEMENTED` |
+| what commands exist | `bunx x help` |
 
 ## Next
 

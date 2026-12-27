@@ -120,12 +120,12 @@ describe('a channel published in three formats', () => {
   };
 
   test('each document names its own address, a path or a whole URL', () => {
-    const feedUrls = {
+    const feedUrl = {
       rss: '/blog/rss.xml',
       atom: '/blog/atom.xml',
       json: 'https://feeds.ultimate.dev/blog.json',
     };
-    expect(selves({ ...CHANNEL, feedUrls })).toEqual({
+    expect(selves({ ...CHANNEL, feedUrl })).toEqual({
       rss: 'https://ultimate.dev/blog/rss.xml',
       atom: 'https://ultimate.dev/blog/atom.xml',
       json: 'https://feeds.ultimate.dev/blog.json',
@@ -134,7 +134,7 @@ describe('a channel published in three formats', () => {
 
   test('none of the three is named in a document that is not it', () => {
     const feed = buildFeed(
-      { ...CHANNEL, feedUrls: { rss: '/r.xml', atom: '/a.xml', json: '/j.json' } },
+      { ...CHANNEL, feedUrl: { rss: '/r.xml', atom: '/a.xml', json: '/j.json' } },
       ITEMS,
     );
     const named = (text: string): readonly string[] =>
@@ -146,38 +146,12 @@ describe('a channel published in three formats', () => {
     ]);
   });
 
-  test('`feedUrl` is the address of every document that is given none of its own', () => {
+  test('one string is the address of all three documents', () => {
     const one = 'https://ultimate.dev/blog/feed.xml';
     expect(selves(CHANNEL)).toEqual({ rss: one, atom: one, json: one });
-    const json = 'https://ultimate.dev/blog/feed.json';
-    expect(selves({ ...CHANNEL, feedUrls: { json: '/blog/feed.json' } })).toEqual({
-      rss: one,
-      atom: one,
-      json,
-    });
     // `satisfies` checks the input contract without widening this string fixture to the union.
     const read: string = CHANNEL.feedUrl;
     expect(read).toBe('/blog/feed.xml');
-  });
-
-  test('partial feedUrls override object addresses and leave other formats on their own fallback', () => {
-    const feedUrl = { rss: '/r.xml', atom: '/a.xml', json: '/j.json' };
-    expect(selves({ ...CHANNEL, feedUrl, feedUrls: { atom: '/override.xml' } })).toEqual({
-      rss: 'https://ultimate.dev/r.xml',
-      atom: 'https://ultimate.dev/override.xml',
-      json: 'https://ultimate.dev/j.json',
-    });
-    expect(
-      selves({
-        ...CHANNEL,
-        feedUrl,
-        feedUrls: { rss: '/override-r.xml', json: 'https://feeds.ultimate.dev/override.json' },
-      }),
-    ).toEqual({
-      rss: 'https://ultimate.dev/override-r.xml',
-      atom: 'https://ultimate.dev/a.xml',
-      json: 'https://feeds.ultimate.dev/override.json',
-    });
   });
 });
 

@@ -1,126 +1,32 @@
-// `x build --target docker` with `seo.sitemap.lastmod: 'git'`, end to end but for the daemon: a real
-// repository, the real command, and a `docker build` that does what `COPY . .` does. The dates in
-// the image are git's, the next build moves none of them, and the source tree is left as it was.
+// `x build` with `seo.sitemap.lastmod: 'git'`, end to end but for the daemon: the dates in the image
+// are git's, moved by no build and given to no page that changed under it.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-// why: Bun has no recursive copy and creates no directory by itself.
-import { cp, mkdir } from 'node:fs/promises';
+import { describe, expect, spyOn, test } from 'bun:test';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { clearRoutes } from '@ultimat3/render';
-import type { TempTree } from '@ultimat3/testing';
-import { tempTree } from '@ultimat3/testing';
-import { REQUIRED_BUN } from './app-root';
-import { buildCommand } from './cmd-build';
-import type { CommandContext } from './command';
-import type { Runner } from './exec';
+import { loadApp } from './app-load';
 import { exec } from './exec';
-import { linkOnce } from './link-fixture';
-import { parseArgs } from './parse';
-import { SPECS } from './registry';
-import { workspaceRoot } from './scaffold-typecheck-fixture';
-import { LASTMOD_RECORD, lastmodOf, resetLastmodCache } from './sitemap-lastmod';
+import { IMAGE_RECORD } from './sitemap-lastmod';
+import { gitAt, writeLastmodRecord } from './sitemap-lastmod-build';
+import {
+  app,
+  build,
+  commit,
+  copied,
+  datesIn,
+  FIRST,
+  git,
+  HOME,
+  installed,
+  PRICES,
+  page,
+  root,
+  SECOND,
+  tree,
+  useDatedApp,
+} from './sitemap-lastmod-build-fixture';
 
-const HOME = 'apps/web/site/page.tsx';
-const PRICES = 'apps/web/site/prices/page.tsx';
-const FIRST = '2026-01-02T03:04:05.000Z';
-const SECOND = '2026-03-04T05:06:07.000Z';
-
-const page = (title: string): string => `import { defineRoute } from '@ultimat3/render';
-export const config = defineRoute({
-  render: 'ssr', hydrate: 'never', offline: 'network-only',
-  meta: () => ({ title: '${title}', description: 'a page' }),
-});
-export const Page = () => '${title}';
-`;
-
-let tree: TempTree;
-let root = '';
-beforeEach(() => {
-  clearRoutes();
-  resetLastmodCache();
-  tree = tempTree('lastmod-build-');
-  root = join(tree.path, 'app');
-});
-afterEach(async () => {
-  clearRoutes();
-  resetLastmodCache();
-  await tree.dispose();
-});
-
-const git = async (cwd: string, date: string, ...args: readonly string[]): Promise<string> => {
-  const env = { ...tree.gitEnv, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date };
-  const done = await exec(['git', ...args], { cwd, env });
-  if (!done.ok) expect.unreachable(`git ${args.join(' ')}: ${done.stderr}`);
-  return done.stdout;
-};
-
-const commit = async (date: string, file: string, text: string): Promise<void> => {
-  await Bun.write(join(root, file), text);
-  await git(root, date, 'add', '-A');
-  await git(root, date, '-c', 'commit.gpgsign=false', 'commit', '-qm', file);
-};
-
-/** The two packages the fixture imports, where an install would have put them. */
-const installed = async (dir: string): Promise<void> => {
-  await mkdir(join(dir, 'node_modules/@ultimat3'), { recursive: true });
-  for (const name of ['core', 'render']) {
-    linkOnce(join(workspaceRoot(), 'packages', name), join(dir, 'node_modules/@ultimat3', name));
-  }
-};
-
-/** An app of two pages, `/` committed first and `/prices` later. */
-const app = async (lastmod: string): Promise<void> => {
-  await Bun.write(
-    join(root, 'app.config.ts'),
-    `import { defineConfig } from '@ultimat3/core';
-export const config = defineConfig({ name: 'dated', seo: { sitemap: { lastmod: '${lastmod}' } } });
-`,
-  );
-  await Bun.write(join(root, 'package.json'), '{"name":"dated","version":"1.0.0"}\n');
-  await Bun.write(join(root, 'docker/Dockerfile'), 'FROM scratch\n');
-  await Bun.write(join(root, '.gitignore'), 'node_modules\n');
-  await installed(root);
-  await git(root, FIRST, 'init', '-q');
-  await commit(FIRST, HOME, page('Home'));
-  await commit(SECOND, PRICES, page('Prices'));
-};
-
-/** `x build`, whose `docker build` copies the context as the Dockerfile's `COPY . .` does. */
-const build = async (
-  image: string,
-  from = root,
-  daemon: 'up' | 'down' = 'up',
-  target = 'docker',
-) => {
-  const asked: string[] = [];
-  const runner: Runner = async (argv, options) => {
-    asked.push(argv.join(' '));
-    if (argv[0] !== 'docker') return exec(argv, { ...options, env: tree.gitEnv });
-    const done = { command: argv, stdout: '', stderr: '', durationMs: 1 };
-    if (daemon === 'down') return { ...done, code: 1, ok: false };
-    await cp(from, image, {
-      recursive: true,
-      filter: (path) => !/[/\\](node_modules|\.git)$/.test(path),
-    });
-    return { ...done, code: 0, ok: true };
-  };
-  const context: CommandContext = {
-    args: parseArgs(['build', '--target', target, '--no-preflight'], SPECS),
-    cwd: from,
-    runner,
-    env: {},
-    bunVersion: REQUIRED_BUN,
-  };
-  const result = await buildCommand.run(context);
-  return { result, asked, warnings: (result.data as { warnings?: string[] }).warnings };
-};
-
-/** The dates the image's web role writes: a process of its own, so nothing is remembered. */
-const datesIn = (image: string) => {
-  resetLastmodCache();
-  return [lastmodOf(HOME, 'git', image), lastmodOf(PRICES, 'git', image)];
-};
+useDatedApp();
 
 describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
   test('the image dates each page by its commit, and the next build moves none of them', async () => {
@@ -135,10 +41,76 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
     expect(await git(root, FIRST, 'status', '--porcelain')).toBe('');
   });
 
+  test('a page committed while it is being dated has no date, never the one before', async () => {
+    await app('git');
+    await loadApp(root);
+    const asked = gitAt(root, (argv, options) => exec(argv, { ...options, env: tree.gitEnv }));
+    await writeLastmodRecord(root, IMAGE_RECORD, async (argv) => {
+      const said = await asked(argv);
+      if (argv.includes(HOME)) await commit(SECOND, HOME, page('Home, again'));
+      return said;
+    });
+    const image = join(tree.path, 'image');
+    await copied(root, image);
+    expect(datesIn(image)).toEqual([undefined, SECOND]);
+  });
+
+  // The image is given the edited bytes, and no commit is the date of those.
+  test('a page edited and not committed has no date, staged or not', async () => {
+    await app('git');
+    for (const stage of [false, true]) {
+      await Bun.write(join(root, HOME), page('Home, unfinished'));
+      if (stage) await git(root, SECOND, 'add', '-A');
+      const image = join(tree.path, `image-${String(stage)}`);
+      expect((await build(image)).result.ok).toBe(true);
+      expect(datesIn(image)).toEqual([undefined, SECOND]);
+    }
+  });
+
+  // Whatever is saved while git is asked, the bytes that were read are what the commit has to hold.
+  test('a page unfinished when it was read has no date, though it was whole when git was asked', async () => {
+    await app('git');
+    await loadApp(root);
+    const asked = gitAt(root, (argv, options) => exec(argv, { ...options, env: tree.gitEnv }));
+    await Bun.write(join(root, HOME), page('Home, unfinished'));
+    const real = Bun.file;
+    const read = spyOn(Bun, 'file').mockImplementation(((path: string) => {
+      const file = real(path);
+      if (path !== join(root, HOME)) return file;
+      // As its commit has it from the end of this read on, for git and for a second read.
+      const bytes = async () => {
+        const held = await real(path).bytes();
+        await Bun.write(path, page('Home'));
+        return held;
+      };
+      return Object.assign(file, { bytes });
+    }) as typeof Bun.file);
+    try {
+      expect(await writeLastmodRecord(root, IMAGE_RECORD, asked)).toEqual({
+        pages: [{ file: PRICES, lastmod: SECOND }],
+        undated: [HOME],
+      });
+    } finally {
+      read.mockRestore();
+    }
+    expect(await Bun.file(join(root, HOME)).text()).toBe(page('Home'));
+  });
+
+  test('a checkout that writes CRLF dates its pages as any other', async () => {
+    await app('git');
+    await git(root, FIRST, 'config', 'core.autocrlf', 'true');
+    await Bun.file(join(root, HOME)).delete();
+    await git(root, FIRST, 'checkout', '-q', '--', HOME);
+    expect(await Bun.file(join(root, HOME)).text()).toContain('\r\n');
+    const image = join(tree.path, 'image');
+    expect((await build(image)).result.ok).toBe(true);
+    expect(datesIn(image)).toEqual([FIRST, SECOND]);
+  });
+
   test('a failed build leaves no record behind', async () => {
     await app('git');
     expect((await build(join(tree.path, 'image'), root, 'down')).result.ok).toBe(false);
-    expect(await Bun.file(join(root, LASTMOD_RECORD)).exists()).toBe(false);
+    expect(await Bun.file(join(root, IMAGE_RECORD)).exists()).toBe(false);
   });
 
   test('a shallow clone records nothing and says so once', async () => {
@@ -147,14 +119,26 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
     await git(tree.path, FIRST, 'clone', '-q', '--depth', '1', `file://${root}`, clone);
     await installed(clone);
     // What a build killed in this clone would have left: it is not this one's to hand on.
-    await Bun.write(join(clone, LASTMOD_RECORD), '{}');
+    await Bun.write(join(clone, IMAGE_RECORD), '{}');
     const image = join(tree.path, 'image');
     const { result, warnings } = await build(image, clone);
     expect(result.ok).toBe(true);
     expect(warnings).toEqual([expect.stringMatching(/shallow.* — fix: git fetch --unshallow$/)]);
     expect(result.lines?.filter((line) => line.includes('shallow'))).toHaveLength(1);
-    expect(await Bun.file(join(image, LASTMOD_RECORD)).exists()).toBe(false);
+    expect(await Bun.file(join(image, IMAGE_RECORD)).exists()).toBe(false);
     expect(datesIn(image)).toEqual([undefined, undefined]);
+  });
+
+  // A record without the page would read as a page nobody committed.
+  test('a page git does not answer for leaves the image no dates, and the build names it', async () => {
+    await app('git');
+    const image = join(tree.path, 'image');
+    const { result, warnings } = await build(image, root, 'up', 'docker', PRICES);
+    expect(result.ok).toBe(true);
+    expect(warnings).toEqual([
+      expect.stringMatching(new RegExp(`failed for ${PRICES},.* — fix: git .*log .*-- ${PRICES} `)),
+    ]);
+    expect(await Bun.file(join(image, IMAGE_RECORD)).exists()).toBe(false);
   });
 
   test('a static export from a shallow clone says so too: it reads git itself', async () => {
@@ -181,6 +165,6 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
     const { result, asked, warnings } = await build(image);
     expect([result.ok, warnings]).toEqual([true, undefined]);
     expect(asked.filter((line) => line.startsWith('git'))).toEqual([]);
-    expect(await Bun.file(join(image, LASTMOD_RECORD)).exists()).toBe(false);
+    expect(await Bun.file(join(image, IMAGE_RECORD)).exists()).toBe(false);
   });
 });
