@@ -194,7 +194,7 @@ export function suiteFailure(
   const said = lines.filter((line) =>
     /^(?!\((?:pass|fail)\)).*(?:^error:|^::error\b|\btimed out\b)/.test(line),
   );
-  const failed = [...new Set([...red.map(redactedText), ...said])].slice(0, 12);
+  const failed = [...new Set([...red.map((line) => redactedText(line)), ...said])].slice(0, 12);
   // A test's name does not say its file, and a hook that ran out of time has only `(unnamed)`: with
   // hundreds of files in one run, nobody finds that one again.
   const files = [...new Set(failedTests(whole).map(({ file }) => file))].slice(0, 5);
