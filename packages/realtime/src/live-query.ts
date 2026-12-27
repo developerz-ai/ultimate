@@ -100,7 +100,7 @@ export class LiveQueryRegistry {
       read: (table) => this.#entries.readersOf(table).size > 0,
       pass: (change) => this.#pass(change),
       late: (tables) => {
-        for (const table of tables) {
+        for (const table of tables ?? [undefined]) {
           for (const entry of this.#entries.readersOf(table)) entry.stale = true;
         }
       },
@@ -152,8 +152,8 @@ export class LiveQueryRegistry {
    */
   invalidate(entity?: string): number {
     let marked = 0;
-    const entries = entity === undefined ? this.#entries.values() : this.#entries.readersOf(entity);
-    for (const entry of entries) {
+    if (entity === undefined) this.#door.missed();
+    for (const entry of this.#entries.readersOf(entity)) {
       entry.stale = true;
       for (const subscription of entry.subscribers.values()) {
         subscription.socket.markDesynced(subscription.sid);

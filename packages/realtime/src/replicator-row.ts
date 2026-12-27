@@ -3,7 +3,7 @@
 // form JSON can carry and the sync node reads it back through the ENTITY's own columns.
 
 import { entityForTable } from '@ultimat3/entity';
-import type { LiveRow } from './json';
+import { type LiveRow, setColumn } from './json';
 
 const CHUNK = 0x8000;
 
@@ -58,7 +58,7 @@ export function reviveBusRow(table: string, row: LiveRow | null): LiveRow | null
   if (entity === undefined) return row;
   const out: Record<string, unknown> = {};
   for (const [property, value] of Object.entries(row as Record<string, unknown>)) {
-    out[property] = value;
+    setColumn(out, property, value);
     if (value === null || !Object.hasOwn(entity.$columns, property)) continue;
     const column = entity.$columns[property];
     if (column === undefined || column.$meta.sealed !== undefined) continue;

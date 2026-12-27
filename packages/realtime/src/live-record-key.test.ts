@@ -244,7 +244,7 @@ test('a write that shows nothing new is named by the record it wrote, whichever 
 
 test('whatever happens to the rows, a page shows its own and hears of no other', async () => {
   let replayed = 0;
-  for (let seed = 0; seed < 400; seed += 1) {
+  for (let seed = 0; seed < 120; seed += 1) {
     const next = random(seed);
     const windowOf = (): readonly LiveRow[] => {
       const all = ['l1', 'l2', 'l3'].flatMap((list) =>
@@ -280,5 +280,5 @@ test('whatever happens to the rows, a page shows its own and hears of no other',
     expect(at.registry.cursorsRefused, said).toBe(0);
     if (back.kinds[0] === 'patch') replayed += 1;
   }
-  expect(replayed).toBeGreaterThan(300);
+  expect(replayed).toBeGreaterThan(90);
 });

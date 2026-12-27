@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { type FrozenClock, frozenClock, userActor } from '@ultimat3/core';
 import { RingChangeBuffer } from './change-buffer';
 import { type ChangeEvent, formatLsn } from './changefeed';
+import { COMMIT_HOLD_MS } from './commit-door';
 import type { LiveRow } from './json';
 import type { LiveQueryDefinition } from './live-contract';
 import { LiveQueryRegistry } from './live-query';
@@ -293,4 +294,36 @@ test('a change that went on before its commit was seen has its window read once 
   await time.pass(1_000);
   expect(page.level()).toBe(true);
   expect(page.frames.at(-1)?.type).toBe('patch');
+});
+
+test('a commit that a node missed the change of, and that no read showed yet, is read for once more', async () => {
+  const { registry, time } = node('orders');
+  const page = await open(registry, 'orders');
+  // Without a database to ask there is none that a read does not hold.
+  registry.invalidate();
+  await time.pass(100);
+  const first = reads;
+  await time.pass(10_000);
+  expect(reads).toBe(first);
+  const definition = registry.definition('orders');
+  if (definition === undefined) return expect.unreachable('orders is registered');
+  const every = Object.assign(() => true, { over: () => true });
+  registry.register({ ...definition, commits: () => async () => every });
+  // Told while the bus was away, and held by its standby when the window is read for that.
+  written('b');
+  const committed = table;
+  table = table.slice(0, 1);
+  registry.invalidate();
+  await time.pass(COMMIT_HOLD_MS / 2);
+  registry.invalidate();
+  await registry.repairMarked();
+  table = committed;
+  expect(page.level()).toBe(false);
+  const read = reads;
+  await time.pass(COMMIT_HOLD_MS + 100);
+  expect(page.level()).toBe(true);
+  expect(page.frames.at(-1)?.type).toBe('patch');
+  await time.pass(10_000);
+  // Once for both gaps, and never again.
+  expect(reads).toBe(read + 1);
 });

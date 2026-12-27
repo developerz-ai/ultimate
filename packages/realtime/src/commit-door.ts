@@ -39,8 +39,8 @@ export interface CommitDoorDeps {
   /** Whether a window reads `table` now. */
   readonly read: (table: string) => boolean;
   readonly pass: (change: ChangeEvent) => Promise<number>;
-  /** Commits on these tables are seen now, and their changes went on before they were. */
-  readonly late: (tables: ReadonlySet<string>) => void;
+  /** Commits on these tables, or on any (`null`), are seen now; their changes went on before, or never came. */
+  readonly late: (tables: ReadonlySet<string> | null) => void;
   readonly failures: DependencyFailures;
   readonly schedule: Scheduler;
   /** Milliseconds that only grow. */
@@ -89,9 +89,20 @@ export class CommitDoor {
   #open = false;
   #urgent = false;
   #wake: (() => void) | undefined;
+  #cancelAgain = (): void => undefined;
 
   constructor(deps: CommitDoorDeps) {
     this.#deps = deps;
+  }
+
+  /**
+   * This node missed changes. The commit of one may be held still, so that what is read now lacks it, and
+   * nothing will tell of it: so all is read once more when that is over, `COMMIT_HOLD_MS` after the last.
+   */
+  missed(): void {
+    if (this.#deps.reader() === undefined) return;
+    this.#cancelAgain();
+    this.#cancelAgain = this.#deps.schedule(() => this.#deps.late(null), COMMIT_HOLD_MS);
   }
 
   /** The frames `change` became, once it went through. */

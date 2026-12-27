@@ -151,6 +151,15 @@ describe('what several changes come to', () => {
     expect((await sent('bob', [])).map((patch) => patch.row)).toEqual(rows);
   });
 
+  test('tells of a column named __proto__ as of any other', () => {
+    const at = (value: number): LiveRow =>
+      JSON.parse(`{"id":"a","likes":1,"__proto__":{"k":${String(value)}}}`) as LiveRow;
+    const retained = diffWindows([at(1)], [at(2)], { lsn: formatLsn(1), rowKey: null });
+    const net = netPatches(retained, [at(2)], null);
+    expect(JSON.stringify(net[0]?.row)).toBe('{"id":"a","__proto__":{"k":2}}');
+    expect(JSON.stringify(applyPatches([at(1)], net))).toBe(JSON.stringify([at(2)]));
+  });
+
   test('replaces a row that has a column no more, whatever that is named', () => {
     const first = { id: 'a', likes: 0 };
     const [was, last] = [{ ...first, constructor: 'McLaren' } as never, { id: 'a', likes: 1 }];

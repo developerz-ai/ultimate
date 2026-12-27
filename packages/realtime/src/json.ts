@@ -70,6 +70,18 @@ export function isRow(value: unknown): value is LiveRow {
 export const hasColumn = (row: Readonly<Record<string, unknown>>, name: string): boolean =>
   Object.hasOwn(row, name) && row[name] !== undefined;
 
+/** Sets a column of `row`, whatever its name: `row['__proto__'] = value` sets none, but the prototype. */
+export function setColumn(row: Record<string, unknown>, name: string, value: unknown): void {
+  if (name !== '__proto__') row[name] = value;
+  else
+    Object.defineProperty(row, name, {
+      value,
+      configurable: true,
+      enumerable: true,
+      writable: true,
+    });
+}
+
 /** Shallow diff used to keep update patches minimal — the pipeline never ships unchanged columns. */
 export function changedColumns(before: JsonObject | null, after: JsonObject): JsonObject {
   if (before === null) return after;
@@ -77,7 +89,7 @@ export function changedColumns(before: JsonObject | null, after: JsonObject): Js
   for (const key of Object.keys(after)) {
     const next = after[key];
     if (next === undefined) continue;
-    if (!sameJson(before[key], next)) out[key] = next;
+    if (!(Object.hasOwn(before, key) && sameJson(before[key], next))) setColumn(out, key, next);
   }
   return out;
 }

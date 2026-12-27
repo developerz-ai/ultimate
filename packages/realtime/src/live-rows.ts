@@ -149,7 +149,7 @@ export class RowWindows {
     if (whole) for (const name in now) now[name] = undefined;
     if (row) {
       this.#store.merge(type, id, row);
-      this.#shown.set(key, by.set(at, Object.assign(now, row)));
+      this.#shown.set(key, by.set(at, { ...now, ...row }));
     } else {
       this.#store.release(type, id);
       by.delete(at);

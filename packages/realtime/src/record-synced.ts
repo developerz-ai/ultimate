@@ -4,7 +4,7 @@
 // store decides who hears about it.
 
 import type { Row } from '@ultimat3/core/page';
-import { sameJson } from './json';
+import { sameJson, setColumn } from './json';
 import type { RecordKey } from './record-key';
 
 export class SyncedLayer {
@@ -83,9 +83,9 @@ export class SyncedLayer {
     let changed = current === undefined;
     for (const [column, value] of Object.entries(columns)) {
       if (value === undefined) continue;
-      if (current !== undefined && sameJson(current[column], value)) continue;
+      if (current && Object.hasOwn(current, column) && sameJson(current[column], value)) continue;
       changed = true;
-      next[column] = value;
+      setColumn(next, column, value);
     }
     if (!changed && current !== undefined) return { row: current, changed: false };
     const row = Object.freeze(next);

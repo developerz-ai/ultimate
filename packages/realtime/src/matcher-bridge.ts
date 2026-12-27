@@ -13,6 +13,7 @@ import {
   type JsonObject,
   type LiveRow,
   type RowPatch,
+  setColumn,
 } from './json';
 import { recordIn, recordOf, type WindowDiffOptions } from './window-diff';
 
@@ -209,7 +210,7 @@ export const projectionOf = (rows: readonly LiveRow[]): Projection =>
 export function narrowRow(row: JsonObject, projection: ReadonlySet<string>): JsonObject {
   const out: JsonObject = {};
   for (const key of Object.keys(row)) {
-    if (key === 'id' || projection.has(key)) out[key] = row[key] as JsonObject[string];
+    if (key === 'id' || projection.has(key)) setColumn(out, key, row[key]);
   }
   return out;
 }

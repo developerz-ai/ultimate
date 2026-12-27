@@ -46,6 +46,21 @@ describe('RowWindows', () => {
     expect(pinned.seen).toHaveLength(2);
   });
 
+  test('shows a column named __proto__, its next value, and that it is gone', () => {
+    const windows = new RowWindows(new RecordStore());
+    const feed = registration('liveFeed');
+    windows.open(feed);
+    const named = (value: number): Row => JSON.parse(`{"__proto__":{"k":${String(value)}}}`) as Row;
+    const shown = (): string => JSON.stringify(windows.rows(feed));
+    windows.snapshot(feed, 'posts', [{ id: 'p1' }]);
+    windows.patch(feed, [{ op: 'update', id: 'p1', row: named(1) as never, lsn: 'a' }]);
+    expect(shown()).toBe('[{"id":"p1","__proto__":{"k":1}}]');
+    windows.patch(feed, [{ op: 'update', id: 'p1', row: named(2) as never, lsn: 'b' }]);
+    expect(shown()).toBe('[{"id":"p1","__proto__":{"k":2}}]');
+    windows.snapshot(feed, 'posts', [{ id: 'p1' }]);
+    expect(shown()).toBe('[{"id":"p1"}]');
+  });
+
   test('a window is not told about a row it does not hold', () => {
     const map = new RecordStore();
     const windows = new RowWindows(map);

@@ -149,8 +149,9 @@ export class LiveEntries {
     }
   }
 
-  /** The windows that read `table` — `invalidate(entity)`'s set, and a change's first. */
-  readersOf(table: string): ReadonlySet<QueryEntry> {
+  /** The windows that read `table`, or all of them — `invalidate(entity)`'s set, and a change's first. */
+  readersOf(table: string | undefined): ReadonlySet<QueryEntry> {
+    if (table === undefined) return new Set(this.#byQid.values());
     return this.#byTable.get(table) ?? EMPTY;
   }
 

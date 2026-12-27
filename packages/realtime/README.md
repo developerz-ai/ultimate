@@ -965,7 +965,9 @@ made it — a key already queued collapses as always, and nothing queued is ever
   sessions see it, long before behind a synchronous standby. `deliver()` holds a change until
   `LiveQueryDefinition.commits` says a read begun now would hold its `txid`, in order, for at most
   `COMMIT_HOLD_MS` (1 s); past it the change goes on and its table's windows are read once more when the
-  commit is seen. A node has two such questions out at most. `lastLsn` moves only as a change goes through. A `txid` of `''` is a write that is over.
+  commit is seen. A change the node missed asks nothing: as it starts and after a gap in the bus it
+  reads its windows once more, 1 s later. A commit held for longer at that moment comes with the next
+  change to its window. A node has two such questions out at most. `lastLsn` moves only as a change goes through. A `txid` of `''` is a write that is over.
 - **What no change will bring is owed** (`live-retry.ts`): a stale window, a rule that could not be
   asked, a mark set as a page was seated. Paid after ~0.1 s, then backing off to about a second for as
   long as it fails. The sweep is the net under it, not the repair.

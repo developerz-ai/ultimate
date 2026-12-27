@@ -11,7 +11,7 @@ import { ChannelHub } from './channel';
 import { InProcessTransport } from './fanout';
 import { LiveQueryRegistry } from './live-query';
 import { CHANGE_SUBJECT_PREFIX } from './replicator';
-import { SocketRegistry } from './socket';
+import { SocketRegistry, SyncSocket } from './socket';
 import { type SyncNode, syncNode } from './sync-node';
 import { turns } from './turns-fixture';
 
@@ -133,4 +133,52 @@ describe('the change bus subscription', () => {
     await node.stop();
     expect(registry.delivered).toEqual([]);
   });
+});
+
+// What was published before this node was on the bus is told to nobody here, and the commit of it may be
+// held still when the first pages are read for.
+test('a window opened as the node starts is read once more a moment later', async () => {
+  let timers: (() => void)[] = [];
+  const pass = async (): Promise<void> => {
+    const due = timers;
+    timers = [];
+    for (const run of due) run();
+    await turns(3);
+  };
+  const registry = new LiveQueryRegistry({
+    source: new RingChangeBuffer(),
+    schedule: (run) => {
+      timers.push(run);
+      return () => {
+        timers = timers.filter((held) => held !== run);
+      };
+    },
+  });
+  let reads = 0;
+  registry.register({
+    name: 'feed',
+    entities: ['posts'],
+    snapshot: async () => {
+      reads += 1;
+      return { rows: [], lsn: '' };
+    },
+    visible: () => true,
+    matcher: () => ({ entities: ['posts'], match: () => ({ patches: [], refill: false }) }),
+    commits: () => async () => Object.assign(() => true, { over: () => true }),
+  });
+  const { node } = harness(registry);
+  await node.start();
+  const ws = { send: () => 1, close: () => undefined, getBufferedAmount: () => 0 };
+  const none = { subscribe: () => undefined, unsubscribe: () => undefined };
+  const ids = { clientBuildId: BUILD_ID, serverBuildId: BUILD_ID, actor: null };
+  const socket = new SyncSocket({ ws: { ...ws, ...none }, ...ids });
+  await registry.subscribe({ socket, name: 'feed', input: {} });
+  expect(reads).toBe(1);
+  await pass();
+  await pass();
+  expect(reads).toBe(2);
+  await pass();
+  await pass();
+  expect(reads).toBe(2);
+  await node.stop();
 });

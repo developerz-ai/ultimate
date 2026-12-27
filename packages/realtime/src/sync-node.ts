@@ -256,6 +256,8 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
       return;
     }
     changes = subscription;
+    // What was told before now was missed: its commit may be held for a moment more (`commit-door.ts`).
+    options.registry.invalidate();
     reconnects = options.transport.onReconnect(reconnectHandler(bus));
     // One pass per heartbeat window: a member is swept only once it has actually missed its
     // window, and the interval never holds the process open — shutdown is the drain's job.

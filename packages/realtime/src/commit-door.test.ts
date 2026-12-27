@@ -51,7 +51,7 @@ function world(options: { reader?: boolean; read?: (table: string) => boolean } 
       passed.push(txid);
       return 1;
     },
-    late: (tables) => late.push([...tables].sort()),
+    late: (tables) => late.push(tables === null ? ['every table'] : [...tables].sort()),
     failures: { failed: () => said.push('failed'), passed: () => said.push('passed') },
     schedule: (run, ms) => {
       const timer = { at: now + ms, run };
@@ -154,6 +154,19 @@ describe('a change at the door', () => {
     await step(0);
     expect(passed).toHaveLength(41);
   });
+});
+
+test('a door told of missed changes says once, after the last of them, that all may be read again', async () => {
+  const at = world();
+  at.door.missed();
+  await at.step(COMMIT_HOLD_MS - 1);
+  at.door.missed();
+  await at.step(COMMIT_HOLD_MS - 1);
+  expect(at.late).toEqual([]);
+  await at.step(1);
+  expect(at.late).toEqual([['every table']]);
+  await at.step(COMMIT_HOLD_MS * 10);
+  expect({ late: at.late.length, armed: at.armed() }).toEqual({ late: 1, armed: 0 });
 });
 
 describe('a commit that is not seen in time', () => {
