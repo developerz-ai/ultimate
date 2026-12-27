@@ -53,10 +53,10 @@ export const config = defineRoute({
   offline: 'runtime',
   hydrate: 'idle',
   // What each earlier raise bought is in this file's `git log`.
-  // measured: 309,171 B (2026-12-26; x build --target static). why: the shared page boot
-  // compares every held channel position across tabs and heartbeats before reporting live.
-  // Raised from 299kb to 302kb.
-  budget: { js: '302kb' },
+  // measured: 309,383 B (x build --target static). why: the shared page boot reads the roster's
+  // comparison verdict so a dropped gap notice cannot make a stale channel join report live.
+  // Raised from 302kb to 303kb.
+  budget: { js: '303kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.
   load: async ({ url }) => ({
     connections: await runConnections({ orgId: useActor().orgId }),
