@@ -331,6 +331,12 @@ unitTest('a comment, a quoted name and a class name are not lengths', () => {
   expect(rawLengths(sheet('.gap-12px { padding: 0; }'))).toEqual([]);
 });
 
+unitTest('the fix rewrites the raw px without touching rem() in the same declaration', () => {
+  expect(fixes('.a { padding: tokens.rem(20px) 12px; }')).toEqual([
+    'padding: tokens.rem(20px) tokens.space(3) — at apps/web/site/page.module.scss:1, then: x verify --only boundaries',
+  ]);
+});
+
 unitTest('a comment above a declaration is not part of the statement the finding quotes', () => {
   const findings = rawLengths(sheet('.a {\\n  // why this is wide\\n  padding: 12px;\\n}\\n'));
   expect(findings[0]?.cause).toContain('writes \`padding: 12px\`');
