@@ -3,8 +3,9 @@
 // `ci-workflow-shape.test.ts` at its ceiling; the receipts themselves: `lib/coverage-receipts.test.ts`.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { chmod } from 'node:fs/promises'; // why: Bun has no chmod.
 import { join } from 'node:path'; // why: Bun exposes no path-join primitive.
-import { tempTree } from '@ultimat3/testing';
+import { type TempTree, tempTree } from '@ultimat3/testing';
 import { expr, jobOf, readWorkflow, type Step, text } from './lib/ci-workflow-read';
 import { PARTS_DIR } from './lib/coverage-parts';
 import { writeReceipt } from './lib/coverage-receipt-write';
@@ -21,6 +22,18 @@ const uploads = (name: string, artifact: string): readonly Step[] =>
       text(step.with?.['name']).startsWith(artifact),
   );
 
+/** A program of the tree's own, first on the `PATH` that `stubbed` hands out. */
+const stub = async (tree: TempTree, name: string, body: string): Promise<void> => {
+  const path = join(tree.path, 'bin', name);
+  await Bun.write(path, `#!/bin/sh\n${body}\n`);
+  await chmod(path, 0o755);
+};
+const stubbed = (tree: TempTree) => ({
+  ...Bun.env,
+  PATH: `${join(tree.path, 'bin')}:${Bun.env['PATH'] ?? ''}`,
+  RUNNER_TEMP: tree.path,
+});
+
 describe('unit · ci.yml · what a merge reads', () => {
   // Skipped on `changes`' answer, it left the parts of a shard that had answered otherwise unjudged.
   test('packages (merge) runs whenever the shards did, and asks nobody but them', () => {
@@ -35,6 +48,44 @@ describe('unit · ci.yml · what a merge reads', () => {
     expect(kept?.if).toBe(expr('!cancelled()'));
     expect(kept?.with?.['path']).toBe(`${PARTS_DIR}/`);
     expect(kept?.with?.['if-no-files-found']).toBe('error');
+  });
+
+  // What was uploaded says what was measured. That every shard ended is GitHub's to say: one that is
+  // re-run and dies leaves the receipt and the parts of the attempt before, and they fold.
+  test('green only where every shard is, after the fold and whatever it said', async () => {
+    const merge = jobOf(ci, 'packages-merge');
+    const steps = stepsOf('packages-merge');
+    const fold = steps.findIndex((step) => text(step.run).includes('coverage-gate.ts --merge'));
+    const [red, ...more] = steps.filter((step) => text(step.if).includes('needs.packages.result'));
+    expect(more).toEqual([]);
+    expect(steps.indexOf(red ?? {})).toBe(fold + 1);
+    expect(red?.if).toBe(expr("!cancelled() && needs.packages.result != 'success'"));
+    expect(red?.env?.['RESULT']).toBe(expr('needs.packages.result'));
+    // Whose jobs it asks for, on the red path alone.
+    expect(merge.permissions).toEqual({ contents: 'read', actions: 'read' });
+    await using tree = tempTree('red-shard-');
+    const says = async (gh: string) => {
+      await stub(tree, 'gh', gh);
+      const child = tree.spawn(['bash', '-e', '-c', text(red?.run)], {
+        cwd: tree.path,
+        env: {
+          ...stubbed(tree),
+          RESULT: 'failure',
+          GITHUB_REPOSITORY: 'o/r',
+          GITHUB_RUN_ID: '4711',
+        },
+      });
+      const out = await new Response(child.stdout).text();
+      expect(await child.exited).toBe(1);
+      return out;
+    };
+    const named = await says(
+      `case "$*" in *runs/4711/jobs*) printf 'packages (3/8): failure\npackages (5/8): cancelled\n' ;; esac`,
+    );
+    expect(named).toContain('packages (3/8): failure, packages (5/8): cancelled');
+    expect(named).toContain('fix: gh run rerun 4711 --failed');
+    // GitHub does not answer: red all the same, without the name.
+    expect(await says('exit 1')).toContain('packages ended failure');
   });
 
   // A failed shard can be re-run for 30 days, alone: the others' receipts and parts had expired after
@@ -53,24 +104,40 @@ describe('unit · ci.yml · what a merge reads', () => {
     }
   });
 
-  test('the line that says how to measure the weights anew can be pasted', async () => {
+  test('the line that says how to measure the weights anew is run as it is printed', async () => {
     const age = stepsOf('packages-merge').find((step) => text(step.run).includes('measuredAt'));
     await using tree = tempTree('weights-line-');
     const weights = join(tree.path, 'scripts/lib/ci/test-weights.json');
     await Bun.write(weights, JSON.stringify({ measuredAt: '2020-01-01T00:00:00Z' }));
-    const sh = async (script: string, flag: string) => {
-      const child = tree.spawn(['bash', flag, '-c', script], { cwd: tree.path, stdout: 'pipe' });
+    // Three green runs, the second of which reused a pull request's and has no parts.
+    await stub(
+      tree,
+      'gh',
+      `case "$2 $3" in
+        list*) printf '11\n12\n13\n' ;;
+        'download 12') echo 'no artifact matches any of the names or patterns provided' >&2; exit 1 ;;
+        download*)
+          case "$*" in *"-p verify-part-unit-* -p test-timings-* "*) ;; *) exit 2 ;; esac
+          for dir; do :; done
+          mkdir -p "$dir/verify-part-unit-1" ;;
+      esac`,
+    );
+    await stub(tree, 'bun', 'echo "$@" >> "$RUNNER_TEMP/wrote"');
+    const sh = async (script: string, ...flags: readonly string[]) => {
+      const child = tree.spawn(['bash', ...flags, '-c', script], {
+        cwd: tree.path,
+        env: stubbed(tree),
+      });
       const out = await new Response(child.stdout).text();
       return { code: await child.exited, out };
     };
     const { code, out } = await sh(text(age?.run), '-e');
     expect(code).toBe(1);
     const fix = /^::error .* fix: (.*)$/m.exec(out)?.[1] ?? '';
-    expect(fix).toContain('gh run download "$run" -R developerz-ai/ultimate -p');
-    expect(fix).toContain('bun run scripts/test-weights.ts .x/ci-run/*');
-    // No word to fill in (`<run-id>` opens a file), and all of it is shell or behind a `#`.
-    expect(fix).not.toMatch(/<[a-z]/);
-    expect((await sh(fix, '-n')).code).toBe(0);
+    expect((await sh(fix)).code).toBe(0);
+    expect((await Bun.file(join(tree.path, 'wrote')).text()).trim()).toBe(
+      'run scripts/test-weights.ts .x/ci-run/11 .x/ci-run/13',
+    );
   });
 });
 

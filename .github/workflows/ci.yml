@@ -129,8 +129,9 @@ jobs:
       pull-requests: read
     outputs:
       tested: ${{ steps.tested.outputs.tested }}
-      # The scaffolds the reused run left out, as a matrix. Empty: none, or no run is reused.
-      scaffold: ${{ steps.scaffold.outputs.rows }}
+      # The scaffolds the reused run left out, as a matrix, or `all` when it passed every one. Empty is
+      # no answer: no run is reused, or the step that asks died, and every scaffold runs.
+      scaffold: ${{ steps.scaffold.outputs.verdict }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -182,8 +183,8 @@ jobs:
             --jq '.jobs[] | select(.conclusion == "success") | .name' > "$passed" || rm -f "$passed"
           bun run scripts/ci-scaffold-rows.ts "$passed" --json > "$RUNNER_TEMP/scaffold.json"
           jq -r '.summary' "$RUNNER_TEMP/scaffold.json"
-          rows="$(jq -c '.data.matrix // empty' "$RUNNER_TEMP/scaffold.json")"
-          echo "rows=$rows" >> "$GITHUB_OUTPUT"
+          verdict="$(jq -er '.data.verdict' "$RUNNER_TEMP/scaffold.json")"
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
 
   # Can this diff reach the heavy jobs at all? A pull request or push that moves only prose —
   # `wiki/`, `docs/` markdown and a plan's `status.yml`, root markdown (`scripts/ci-changes.ts`,
@@ -948,7 +949,7 @@ jobs:
   scaffold-smoke:
     name: scaffold-smoke (${{ matrix.app }})
     needs: [tested, changes]
-    if: ${{ !cancelled() && (needs.tested.outputs.tested != 'true' || needs.tested.outputs.scaffold != '') && needs.changes.outputs.heavy != 'false' }}
+    if: ${{ !cancelled() && needs.tested.outputs.scaffold != 'all' && needs.changes.outputs.heavy != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -1714,7 +1715,7 @@ jobs:
       # This shard's receipt, the units it ran or none for prose, and the parts it measured, for
       # `packages (merge)`. Uploaded red too: a part whose suite failed wrote nothing, and the merge names
       # it missing rather than folding the rest. Named by the shard's index and the run attempt, so a
-      # re-run's sits beside the first, and the merge reads the newest alone (`newestAttempts`).
+      # re-run's sits beside the first, and the merge reads the newest alone (`newestDocuments`).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -1750,6 +1751,10 @@ jobs:
   # not read the diff and ran: red, with the units nobody ran. Until 2026-12-27 it was skipped on the
   # answer `changes` had found for itself, and what that one shard had measured was judged by nobody.
   #
+  # What was uploaded says what was measured, never that every shard ended: one that is re-run and dies
+  # leaves the receipt of the attempt before. GitHub knows that, in the result of `packages`, so this job
+  # is green only beside a green one. It folds first, for what there is to say.
+  #
   # What the fold can and cannot know: Bun's lcov has per-line hits and only COUNTS of functions
   # (`FNF`/`FNH`, no `FN:` names). Lines union exactly (`cli` 61805 whole, 61809 folded, of 63978).
   # A file's functions are the best part's count — a LOWER bound, never over the truth — so a cut
@@ -1760,6 +1765,10 @@ jobs:
     if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # `actions: read` is this run's job list, read for the name of a red shard and only then.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1771,6 +1780,18 @@ jobs:
           path: ${{ runner.temp }}/coverage-parts
       - name: fold every cut unit's parts and judge it against the bar
         run: bun run scripts/coverage-gate.ts --merge "$RUNNER_TEMP/coverage-parts"
+      # The newest result of each shard, whichever of them were re-run (above this job).
+      - name: every packages shard is green
+        if: ${{ !cancelled() && needs.packages.result != 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.packages.result }}
+        run: |
+          red="$(timeout 60 gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select((.name | test("^packages \\([0-9]")) and .conclusion != "success") | "\(.name): \(.conclusion)"')" || red=''
+          red="${red//$'\n'/, }"
+          echo "::error title=A packages shard is not green::packages ended $RESULT: ${red:-GitHub did not say which shard}. What the fold above read may be of an attempt before it. fix: gh run rerun $GITHUB_RUN_ID --failed   # once the shard's own log says why"
+          exit 1
       # The deal above and the gate's stand on measured weights, and those age without a word: a file
       # five weeks old gave `packages (4/8)` twice its share (docs/history/ci-split.md, 2026-12-25).
       # The weekly run on main alone: red, it opens the `ci-nightly` issue, and no pull request turns

@@ -5,7 +5,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { chmod } from 'node:fs/promises'; // why: Bun has no chmod.
 import { join } from 'node:path'; // why: Bun exposes no path-join primitive.
 import { tempTree } from '@ultimat3/testing';
-import { outstandingScaffolds } from './ci-scaffold-rows';
+import { outstandingScaffolds, scaffoldVerdict } from './ci-scaffold-rows';
 import { SCAFFOLD_ROWS, SCAFFOLD_SAMPLE } from './lib/ci/scaffold-matrix';
 import { expr, jobOf, readWorkflow, text } from './lib/ci-workflow-read';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
@@ -40,42 +40,48 @@ describe('unit · ci-scaffold-rows · the rows a reused run has not passed', () 
   });
 });
 
-describe('unit · ci.yml · scaffold-smoke on a push that reuses a run', () => {
-  const runs = (own: Readonly<Record<string, string>>) => {
-    const outputs = Object.entries(own).map(([name, value]) => [`needs.${name}`, value]);
-    return evaluateIf(text(smoke.if), {
-      'github.event_name': 'push',
-      ...Object.fromEntries(outputs),
-    });
-  };
+/** What the job does with the outputs it needs: the rows it runs, or undefined where it is skipped. */
+const ranBy = (own: Readonly<Record<string, string>>): readonly string[] | undefined => {
+  const context = Object.fromEntries(
+    Object.entries(own).map(([name, value]) => [`needs.${name}`, value]),
+  );
+  const run = evaluateIf(text(smoke.if), { 'github.event_name': 'push', ...context });
+  expect(run, 'extend scripts/lib/workflow-if.ts to read it').toBeDefined();
+  if (run !== true) return undefined;
+  const [, one = '', other = ''] =
+    /^\$\{\{ fromJSON\(([\w.]+) \|\| ([\w.]+)\) \}\}$/.exec(text(smoke.strategy?.matrix)) ?? [];
+  const matrix = JSON.parse(context[one] || context[other] || '') as { include: { app: string }[] };
+  return matrix.include.map((row) => row.app);
+};
+/** What `changes` hands every push of code. */
+const CHANGES = {
+  'changes.outputs.heavy': 'true',
+  'changes.outputs.scaffold': JSON.stringify({ include: SCAFFOLD_ROWS }),
+};
 
-  test('runs where rows are left out, and is skipped where none is, or the diff is prose', () => {
-    const answered = { 'tested.outputs.tested': 'true' };
-    const left = { ...answered, 'tested.outputs.scaffold': '{"include":[]}' };
-    expect(runs(answered)).toBe(false);
-    expect(runs(left)).toBe(true);
-    expect(runs({ ...left, 'changes.outputs.heavy': 'false' })).toBe(false);
-    expect(runs({ 'tested.outputs.tested': 'false' })).toBe(true);
-    expect(runs({})).toBe(true);
-    expect(runs({ 'changes.outputs.heavy': 'false' })).toBe(false);
+describe('unit · ci.yml · scaffold-smoke on a push', () => {
+  test('that reuses no run, or whose question gave no answer, runs every row', () => {
+    expect(ranBy(CHANGES)).toEqual(every);
+    expect(ranBy({ ...CHANGES, 'tested.outputs.tested': 'false' })).toEqual(every);
+    // The step died, or was never reached: a run is reused, and nobody said what it left out.
+    expect(ranBy({ ...CHANGES, 'tested.outputs.tested': 'true' })).toEqual(every);
+    expect(ranBy({ ...CHANGES, 'changes.outputs.heavy': 'false' })).toBeUndefined();
   });
 
-  test('the left-out rows are its matrix where there are some, and the diff`s where not', () => {
-    const matrix: unknown = smoke.strategy?.matrix;
-    expect(matrix).toBe(
-      expr('fromJSON(needs.tested.outputs.scaffold || needs.changes.outputs.scaffold)'),
-    );
+  test('the answer is an output of `tested`, and a word where nothing is left', () => {
     const outputs: unknown = (tested as Readonly<Record<string, unknown>>)['outputs'];
     expect(outputs).toEqual({
       tested: expr('steps.tested.outputs.tested'),
-      scaffold: expr('steps.scaffold.outputs.rows'),
+      scaffold: expr('steps.scaffold.outputs.verdict'),
     });
+    expect(scaffoldVerdict([])).toBe('all');
+    expect(scaffoldVerdict(SCAFFOLD_ROWS)).toBe(JSON.stringify({ include: SCAFFOLD_ROWS }));
   });
 });
 
 describe.skipIf(process.platform === 'win32')('live process · the step that asks', () => {
   /** The step over a stand-in for `gh` that prints `names`, or fails. */
-  const answered = async (names: readonly string[] | undefined): Promise<readonly string[]> => {
+  const answered = async (names: readonly string[] | undefined): Promise<string> => {
     await using tree = tempTree('scaffold-rows-');
     const gh = join(tree.path, 'bin/gh');
     // Half a list is no list: what it does name is not taken for all that passed.
@@ -101,15 +107,20 @@ describe.skipIf(process.platform === 'win32')('live process · the step that ask
     expect(await Bun.file(join(tree.path, 'asked')).text()).toContain(
       'repos/o/r/actions/runs/77/jobs?per_page=100',
     );
-    const rows = (await Bun.file(output).text()).trim().replace(/^rows=/, '');
-    if (rows === '') return [];
-    return (JSON.parse(rows) as { include: { app: string }[] }).include.map((row) => row.app);
+    return /^verdict=(.+)\n$/.exec(await Bun.file(output).text())?.[1] ?? '';
   };
 
-  test('hands over what is left, nothing when nothing is, and every row when GitHub is silent', async () => {
-    expect(await answered(passed(SCAFFOLD_SAMPLE))).toEqual(rest);
-    expect(await answered(passed(every))).toEqual([]);
-    expect(await answered(undefined)).toEqual(every);
+  // Through the job's own `if` and matrix: what the step writes is what the rows are read from.
+  test('what it answers is what the job runs: the rest, nothing, or every row where GitHub is silent', async () => {
+    const ran = async (names: readonly string[] | undefined) =>
+      ranBy({
+        ...CHANGES,
+        'tested.outputs.tested': 'true',
+        'tested.outputs.scaffold': await answered(names),
+      });
+    expect(await ran(passed(SCAFFOLD_SAMPLE))).toEqual(rest);
+    expect(await ran(passed(every))).toBeUndefined();
+    expect(await ran(undefined)).toEqual(every);
   });
 
   test('asked only of a run that is reused, by its number, for what succeeded', () => {

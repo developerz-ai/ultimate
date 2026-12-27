@@ -102,7 +102,7 @@ is the comment above it in `ci.yml`; `awk '/^jobs:/{j=1;next} j && /^  [a-z-]+:$
 |---|---|
 | `gate` | the gate in parts: `x verify --only <steps>` per runner, `unit` sharded. Never a verdict, and never a lint/typecheck job beside it |
 | `verify` | the verdict: `x verify merge` over the parts, red for a step no part ran |
-| `scaffold-smoke` | a scaffolded app gates twice per row (the second gate catches broken generators): every row on a push, a dispatch and the nightly run; on a pull request away from the scaffold code, `demoapp`, `bareapp` and `saasapp` (2026-11-27, below), and the other eight on the push that merges it (2026-12-27, below) |
+| `scaffold-smoke` | a scaffolded app gates twice per row (the second gate catches broken generators): every row on a dispatch, the weekly run (Mondays) and a push that reuses no run; on a pull request away from the scaffold code, `demoapp`, `bareapp` and `saasapp` (2026-11-27, below); on a push that reuses that pull request's run, the rows it left out (2026-12-27, below); none on a push of prose alone |
 | `windows` | native Windows in pwsh: lint, typecheck, a path-heavy unit subset, scaffold smoke |
 | `fault-drills` | `x drill` on the reference app: three faults, real Postgres |
 
@@ -632,9 +632,10 @@ From the review of #2064. Seconds are run 52065642347's, a push to main that ran
 
 | Change | Why | Costs or saves |
 |---|---|---|
-| a push that reuses a run asks GitHub for that run's jobs and runs the scaffolds it left out (`scripts/ci-scaffold-rows.ts`; no list is every row) | a green run of three rows was taken for all eleven, so a shape-only regression waited for the weekly run | a pull request: 0. Such a push: eight rows, 1,049 runner-s, ~3 min of wall where a reused push took 26 s |
+| a push that reuses a run asks GitHub for that run's jobs and runs the scaffolds it left out (`scripts/ci-scaffold-rows.ts`). It says which, or `all`; no answer, for any reason, is every row | a green run of three rows was taken for all eleven, so a shape-only regression waited for the weekly run | a pull request: 0. Such a push: eight rows, 1,049 runner-s, ~3 min of wall where a reused push took 26 s |
 | every `packages` shard leaves a receipt, one with prose alone says so, and `packages (merge)` always runs over them. Green without a fold only when all of them say prose | it was skipped on the answer `changes` had found for itself. A shard that could not read the diff ran, and its parts of a cut unit were judged by nobody | a code diff: 0. A prose diff: 22 runner-s, beside a gate of minutes |
-| of a shard that ran again, the newest attempt's files alone (`scripts/lib/coverage-attempts.ts`) | receipts were one union, so a unit the new attempt no longer ran still counted | 0 |
+| `packages (merge)` is green only where the result of `packages` is `success`, and names the shard that is not | a receipt says what was measured. That its shard ended it cannot say: one that is re-run and dies leaves the receipt of the attempt before | 0 when green; ~1 s when red |
+| exactly one receipt of each shard of one split, and of a shard that ran again the newest attempt's files alone (`scripts/lib/coverage-receipts.ts`, `coverage-attempts.ts`) | receipts were one union: a unit the new attempt no longer ran still counted, and `1/2` beside `1/1` were two of two | 0 |
 | `coverage-part-*` and `verify-part-*` are kept 31 days, from 1 and 7 | one job can be re-run for 30 days, and its merge needs what the other jobs uploaded | ~370 KB a run, ~1 GB at 90 runs a day; a public repository is not billed for it |
 | a shard installs after the question, with Bun alone before it; the setup composite is told that Bun is there (`bun: present`) | eight shards installed everything to learn that a README has no coverage | a prose diff: ~6 s on each of eight runners. A code diff: 0, Bun is asked for once as before |
 | any run but a pull request's first attempt is in a concurrency group of its own, by run id, in all five workflows | a group holds one running and one pending run, and a newer one takes the pending one's place. Keyed by SHA, a schedule and a dispatch behind the push of one commit lost one of them | 0; two runs of one commit are now side by side |
@@ -644,8 +645,9 @@ Nothing relied on two runs of one commit excluding each other: `test-timings` ar
 attempt, the deploys are grouped by the event that started `ci`, `release-tag.yml` cuts in a group of its
 own, and `release.yml` reads the push's run.
 
-A receipt is written before anything is installed, so `scripts/lib/coverage-receipt-write.ts` imports
-nothing of the workspace: there `@ultimat3/schema` is not found.
+A shard with prose alone writes its receipt before anything is installed (one with code installs
+first), so `scripts/lib/coverage-receipt-write.ts` imports nothing of the workspace: there
+`@ultimat3/schema` is not found.
 
 ## One release line, 2026-12-24
 

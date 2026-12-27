@@ -142,6 +142,19 @@ describe('runTutorials', () => {
     expect(told(`\`\`\`text\n✓ up at ${URL}\n\`\`\``, 0, `✓ up at ${URL}`)).toBeUndefined();
   });
 
+  // The finding quotes the command itself, beside what `divergence` says of the run.
+  test('a command that carries a credential is told without it', async () => {
+    const command = 'DATABASE_URL=postgres://app:hunter2-x@db/app bunx x db status';
+    const page = { path: 'wiki/T.md', text: `\`\`\`bash\n${command}\n\`\`\`\n` };
+    const shell = scripted({ [command]: { code: 1, output: '✗ no answer' } });
+    const { findings } = await runTutorials([page], shell.execute, '/s');
+    expect(shell.asked).toEqual([`/s$ ${command}`]);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.cause).toStartWith('wiki/T.md:1 runs `DATABASE_URL=[redacted]');
+    expect(findings[0]?.cause).toContain('and it exited 1');
+    expect(JSON.stringify(findings)).not.toContain('hunter2');
+  });
+
   test('an answer the page shows whole is held whole, its … spans aside', () => {
     const page = '```bash\ncurl a\n```\n```json\n{"id":"…","title":"Hello"}\n```';
     const step = tutorialSteps('wiki/T.md', page)[0];

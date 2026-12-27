@@ -37,7 +37,18 @@ describe('unit · coverage receipts', () => {
     expect(unreportedFindings(UNITS, read)[0]?.cause).toContain('receipt: core.');
   });
 
-  test('a diff of prose is one that every shard says is: all of them, and none twice', async () => {
+  // It stopped between the two: what it had run by then is on no receipt, and the old one is not its.
+  test('a retry that left parts and no receipt has none, whatever the attempt before it said', async () => {
+    const dir = trees.make('receipts-');
+    await writeReceipt(join(dir, 'coverage-part-0-attempt-1'), '1/2', ['cli#1/2', 'cli#2/2']);
+    await writeReceipt(join(dir, 'coverage-part-1-attempt-1'), '2/2', ['core', 'db', 'money']);
+    await Bun.write(join(dir, 'coverage-part-1-attempt-2/cli.2-of-2.json'), '{}');
+    const read = await readReceipts(dir);
+    expect([...read.ran].sort()).toEqual(['cli#1/2', 'cli#2/2']);
+    expect(read.gaps).toEqual(['none of shard 2/2']);
+  });
+
+  test('a diff of prose is one that every shard says is', async () => {
     const dir = trees.make('receipts-');
     const say = (at: number, attempt = 1, ran: readonly string[] = []) =>
       writeReceipt(
@@ -54,22 +65,49 @@ describe('unit · coverage receipts', () => {
     expect(await readReceipts(dir)).toMatchObject({ skipped: ['1/3', '2/3'], prose: false });
     await say(3, 2);
     const all = await readReceipts(dir);
-    expect(all).toMatchObject({ skipped: ['1/3', '2/3', '3/3'], prose: true });
+    expect(all).toMatchObject({ skipped: ['1/3', '2/3', '3/3'], prose: true, gaps: [] });
     expect(all.ran.size).toBe(0);
   });
 
-  test('a shard that says prose beside one that ran excuses no unit, and is counted', async () => {
+  // `1/2` and `1/1` were two receipts of two shards, and green over a shard that left none.
+  test.each([
+    ['one is missing', ['1/3', '3/3'], ['none of shard 2/3']],
+    ['two totals', ['1/2', '1/1'], ['of splits into 1 and into 2']],
+    ['two of one shard', ['1/2', '1/2', '2/2'], ['2 of shard 1/2']],
+    ['one that the split has not', ['1/1', '2/1'], ['of shard 2/1, which is none']],
+    ['none at all', [], ['none of any shard']],
+  ])('there is exactly one receipt of each shard of one split: %s', async (_what, left, gaps) => {
+    const dir = trees.make('receipts-');
+    for (const [at, shard] of left.entries())
+      await writeReceipt(join(dir, `coverage-part-${String(at)}-attempt-1`), shard, [], 'prose');
+    const read = await readReceipts(dir);
+    expect(read).toMatchObject({ gaps, prose: false });
+    // Said also where every unit is on one: what is there does not add up to a run.
+    const [finding] = unreportedFindings([], read);
+    expect(finding?.code).toBe('X_COVERAGE_UNMEASURED');
+    expect(finding?.cause).toContain(gaps[0] ?? '');
+  });
+
+  // Every job of it is green but the merge, so the failed ones alone fold the same receipts again.
+  test('a shard that says prose beside one that ran excuses no unit: every job runs again', async () => {
     const dir = trees.make('receipts-');
     await writeReceipt(dir, '1/2', ['cli#1/2', 'core']);
     await writeReceipt(dir, '2/2', [], 'prose');
-    const [finding] = unreportedFindings(UNITS, await readReceipts(dir));
+    const read = await readReceipts(dir);
+    const [finding] = unreportedFindings(UNITS, read, '4711');
     expect(finding?.cause).toContain('db, money');
     expect(finding?.cause).toContain('1 of 2 shards say the diff is prose');
+    expect(finding?.fix).toMatch(/^gh run rerun 4711 {3}# all jobs/);
+    // On this machine there is no run to name, and nothing to fill in.
+    const [here] = unreportedFindings(UNITS, read, undefined);
+    expect(here?.fix).toStartWith('gh run list ');
+    expect(here?.fix).not.toMatch(/<[a-z]/);
   });
 
   test('a unit on no receipt is unmeasured, and named with the command that measures it', async () => {
     const dir = trees.make('receipts-');
     await writeReceipt(dir, '1/2', ['cli#1/2', 'cli#2/2', 'core']);
+    await writeReceipt(dir, '2/2', []);
     const [finding, ...more] = unreportedFindings(UNITS, await readReceipts(dir));
     expect(more).toEqual([]);
     expect(finding?.code).toBe('X_COVERAGE_UNMEASURED');
@@ -80,12 +118,13 @@ describe('unit · coverage receipts', () => {
   // The fold names a part that is missing (`foldParts`): said twice, one gap reads as two.
   test('a part of a cut unit is the fold`s to name', () => {
     const ran = new Set(['core', 'db', 'money']);
-    expect(unreportedFindings(UNITS, { ran, skipped: [], shards: 2, prose: false })).toEqual([]);
+    const read = { ran, skipped: [], shards: 2, gaps: [], prose: false };
+    expect(unreportedFindings(UNITS, read)).toEqual([]);
   });
 
   test('no receipt at all is every whole unit, never none', async () => {
     const nowhere = await readReceipts(join(trees.make('receipts-'), 'nothing-here'));
-    expect(nowhere).toEqual({ ran: new Set(), skipped: [], shards: 0, prose: false });
+    expect(nowhere).toMatchObject({ ran: new Set(), skipped: [], shards: 0, prose: false });
     expect(unreportedFindings(UNITS, nowhere)[0]?.cause).toContain('core, db, money');
   });
 
@@ -94,6 +133,8 @@ describe('unit · coverage receipts', () => {
     await Bun.write(join(dir, 'shard-1-of-2.json'), '{"ran":"core"}');
     await Bun.write(join(dir, 'shard-2-of-2.json'), 'not json');
     await Bun.write(join(dir, 'cli.1-of-2.json'), '{"ran":["core"]}');
-    expect([...(await readReceipts(dir)).ran]).toEqual([]);
+    const read = await readReceipts(dir);
+    expect([...read.ran]).toEqual([]);
+    expect(read.gaps).toEqual(['none of any shard']);
   });
 });

@@ -11,8 +11,8 @@ const SHARD = /^(\d+)\/(\d+)$/;
 export type Skipped = 'prose';
 
 /**
- * Written red or green: a unit whose suite failed RAN, and its shard says what was wrong with it. A
- * shard that never came this far leaves none, and every unit of it is then on nobody's.
+ * What was measured and no more; whose it is, is in the file's name. Written red or green: a unit whose
+ * suite failed RAN, and its shard says what was wrong with it. That a shard ended is GitHub's to say.
  */
 export const writeReceipt = (
   dir: string,
@@ -21,6 +21,6 @@ export const writeReceipt = (
   skipped?: Skipped,
 ): Promise<number> => {
   const [, index = '', total = ''] = SHARD.exec(shard.trim()) ?? [];
-  const receipt = { shard, ran, ...(skipped === undefined ? {} : { skipped }) };
+  const receipt = { ran, ...(skipped === undefined ? {} : { skipped }) };
   return Bun.write(join(dir, `shard-${index}-of-${total}.json`), JSON.stringify(receipt));
 };

@@ -190,13 +190,18 @@ describe('the ratchet', () => {
     const pin = { lines: 86, funcs: 91, why: 'far under it' };
     const raised = (lines: number, funcs: number) =>
       judge(reading(lines, funcs), pin).findings.map(
-        ({ fix }) => /to lines: (\d+), funcs: (\d+)/.exec(fix)?.slice(1).map(Number) ?? 'deleted',
+        ({ fix }) => /to lines: (\d+), funcs: (\d+)/.exec(fix)?.slice(1).map(Number) ?? fix,
       );
     expect(raised(94.9, 94.9)).toEqual([[94, 94]]);
     expect(raised(97.2, 94.9)).toEqual([[97, 94]]);
     // Held by the pin it has, and about to be clear of it.
     expect([raised(95.4, 95.4), raised(97.2, 95), raised(95, 97.2)]).toEqual([[], [], []]);
-    expect(raised(95.5, 95.5)).toEqual(['deleted']);
+    // Clear of it, it is no pin to raise: the entry is found by its name, and goes.
+    expect(raised(95.5, 95.5)).toEqual([
+      expect.stringMatching(
+        /^grep -nE "\^ {2}'\?demo'\?:" \S+ {3}# delete that entry from COVERAGE_PINS/,
+      ),
+    ]);
   });
 
   test('a package over the target with no pin is silent', () => {

@@ -14,6 +14,10 @@ import { report } from './lib/log';
 export const outstandingScaffolds = (passed: readonly string[]): readonly ScaffoldRow[] =>
   SCAFFOLD_ROWS.filter((row) => !passed.includes(`scaffold-smoke (${row.app})`));
 
+/** What `tested` hands on: a matrix as `changes` writes one, or `all`. Said, since silence is a doubt. */
+export const scaffoldVerdict = (rows: readonly ScaffoldRow[]): string =>
+  rows.length === 0 ? 'all' : JSON.stringify({ include: rows });
+
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const file = Bun.file(args.positionals[0] ?? '');
@@ -28,8 +32,7 @@ if (import.meta.main) {
         rows.length === 0
           ? 'the reused run passed every scaffold'
           : `${String(rows.length)} of ${String(SCAFFOLD_ROWS.length)} scaffolds passed in no job of the reused run: ${left}`,
-      // `strategy.matrix`, as `changes` hands it; none is no job at all.
-      data: rows.length === 0 ? {} : { matrix: { include: rows } },
+      data: { verdict: scaffoldVerdict(rows) },
     },
     args.json,
   );
