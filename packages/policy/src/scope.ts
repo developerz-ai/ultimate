@@ -7,7 +7,7 @@ import type { Permission } from './permissions';
 import type { Policy, PolicyKind } from './policy';
 import { markPreInput, preInputRun } from './pre-input-brand';
 import type { Actor } from './roles';
-import { scopedCall, scopedFix } from './scope-fix';
+import { markWrapped, scopedCall, scopedFix } from './scope-fix';
 
 /**
  * The comparisons a scope may hand down — the entity chain's `andWhere` operators that compare a
@@ -124,6 +124,7 @@ export const scoped = <I = unknown, R = unknown>(
     scope: scope as PolicyScope,
   };
   whole.add(carrying);
+  markWrapped(carrying, policy);
   // The before-input gate answers for the scoped policy exactly as for the one it wraps.
   return markPreInput(carrying, (args, recorder, depth) =>
     preInputRun(policy, args, recorder, depth),
@@ -140,7 +141,10 @@ const frozen = (node: ScopeNode): ScopeNode => {
       where: Object.freeze(node.where.map(frozen)),
     });
   }
-  return Object.freeze({ ...node });
+  // The list may be a fact of the actor, which changes while the read is on its way.
+  return Object.freeze(
+    Array.isArray(node.value) ? { ...node, value: Object.freeze([...node.value]) } : { ...node },
+  );
 };
 
 /**

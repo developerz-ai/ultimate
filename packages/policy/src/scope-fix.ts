@@ -4,15 +4,34 @@
 import { renderFixLiteral } from '@ultimat3/core';
 import type { Permission } from './permissions';
 import type { PolicyKind } from './policy';
+import { isBuilt } from './pre-input-brand';
 import type { PolicyScope } from './scope';
 
 /** Permission clauses with no predicate: whoever holds the permission is admitted to every row. */
 const grants = new WeakSet<object>();
 
-/** Called by `policy.ts` for a `can(permission)` that asks nothing else. Never on the barrel. */
-export const markGrant = (policy: object): void => {
-  grants.add(policy);
+/** Rules with a function of an app's in them that is handed the row. */
+const rowReaders = new WeakSet<object>();
+
+/** Called by `policy.ts` for each permission clause, with what its predicate reads. Never on the barrel. */
+export const markClause = (policy: object, reads: 'input' | 'actor' | undefined): void => {
+  if (reads === undefined) grants.add(policy);
+  if (reads === 'input') rowReaders.add(policy);
 };
+
+/** Called by `scoped()`: what it carries is handed what the rule it wraps is. Never on the barrel. */
+export const markWrapped = (carrying: object, policy: Clause): void => {
+  if (!decidesWithoutRow(policy)) rowReaders.add(carrying);
+};
+
+/**
+ * Whether no clause of this rule is ever handed a row, so that what it decided without one it decides about
+ * each. Known by how it was built, never by watching it run: `allow()`, `deny()`, `can(permission)`,
+ * `canActor()`, whose predicate is given the actor alone, and `and`, `or`, `not` over those. An app's own
+ * function may look at the row in a way nobody hears, so a rule that holds one is always `false`.
+ */
+export const decidesWithoutRow = (policy: Clause): boolean =>
+  isBuilt(policy) && !rowReaders.has(policy) && policy.children.every(decidesWithoutRow);
 
 /** Clauses that admit everybody to every row: `allow()` alone. */
 const open = new WeakSet<object>();

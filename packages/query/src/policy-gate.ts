@@ -75,8 +75,8 @@ function sayUnselected(policy: QueryPolicy, { query, input, actor, row, ctx }: Q
 
 /**
  * `guardQuery` for a read about to be built: the same decision, made with no row, and whether the
- * rule READ that missing row. `false` is a proof, not a guess: a policy is pure, so what it decided
- * without the row it decides about every row, and no row has to be asked about.
+ * rule was HEARD to read that missing row. For a warning alone: a function may look at the property in a
+ * way nobody hears, so whether its rows are asked about is `asksPerRow`'s to say.
  */
 export function guardQueryReadsRow(
   policy: QueryPolicy,

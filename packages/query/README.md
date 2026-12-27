@@ -376,9 +376,11 @@ every projection because `@ultimat3/entity` answers it as a server-only (non-enu
 `As of 2026-12`. A `live: true` query's rule is asked about each row over HTTP, MCP, on the server and by
 `.page()`, as it is per delivered row on the socket: a row it refuses is dropped (`row-rule.test.ts`).
 
-- Only a rule that READS `row` (`EvaluateArgs.onRowRead`): one that decided without it decides the same
-  about every row, so nothing is asked again and the read keeps its declared `cache.scope`. One that
-  reads it is cached per actor, as a scoped read is.
+- Unless the framework built all of the rule and hands no part of it a row (`@ultimat3/policy`'s
+  `decidesWithoutRow`: `can(permission)`, `canActor()`, `allow()`, `deny()`, and `and`/`or`/`not` of those):
+  it decides the same about every row, is asked once, and the read keeps its declared `cache.scope`. A
+  function of the app is never watched to find out whether it reads `row`. Rows a rule was asked about are
+  cached per actor, as a scoped read's are.
 - A page is cut from the whole read, its `.limit()` rows, after the rule: full while admitted rows are
   left, a cursor that names a served row and counts served rows, and never more than is left of the
   `.limit()`. One whole read per page, whose rule is asked about the rows of the page and the next one.
@@ -425,8 +427,9 @@ narrowed source returns; a row it refuses is dropped (`read-scope.test.ts`).
 - An `or`/`and`/`via` node is added with `Builder.whereNode(node)` and handed to a function
   provider on `RowWindow.nodes`, in `@ultimat3/entity`'s shape: `chain.andWhereNode(node)` puts the
   whole scope in one statement. `from()` re-applies a node only when no `via` is under it; a provider
-  that never looks into `nodes` while one is has its read refused. Its length, an item or a loop is a
-  look, a copy of the window is none; that what was looked into was applied is not checked.
+  that never looks into `nodes` while one is has its read refused. An item is a look, so a loop,
+  `structuredClone(window)` and JSON are; the length and a spread of the window are none. That what was
+  looked into was applied is not checked: a provider may ask a client of its own.
 - Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`): a tree on a LIVE read (the matcher patches a flat shape),
   and a `via` over `from()` given a list of rows (no statement to run the hop in) or a function that
   never looked into `window.nodes`.
@@ -701,7 +704,7 @@ declares who may be served one entry:
 
 | `scope` | Key holds | Use it when |
 |---|---|---|
-| `actor` (default) | the actor's kind, id, org, GRANT SET (roles, scopes, permissions, `onBehalfOf`, order-free), sign-in session, saved language and zone, and FACTS (`@ultimat3/core`'s `actorAuthority`, `As of 2026-12`) — one id under two grant sets or two sets of facts is two entries. An actor with a fact no key can name skips the tiers and the request memo. An answer is kept only where all of this is still what the key says each time the read looks: before `from()`'s function, before the rule is asked about rows, at the end | anything. Declaring nothing gets this, and this is always correct |
+| `actor` (default) | the actor's kind, id, org, GRANT SET (roles, scopes, permissions, `onBehalfOf`, order-free), sign-in session, saved language and zone, and FACTS (`@ultimat3/core`'s `actorAuthority`, `As of 2026-12`) — one id under two grant sets or two sets of facts is two entries. An actor with a fact no key can name skips the tiers and the request memo. An answer is kept only where all of this is still what the key says each time the read looks: before `from()`'s function, before the rule is asked about rows, at the end. Each caller's own is looked at last, whoever read: another by then, it asks again (`readHeld`) | anything. Declaring nothing gets this, and this is always correct |
 | `tenant` | the actor's org — the actor itself when there is none | every member of one org sees the same rows |
 | `global` | nothing | the rows are the same for everyone, signed-in or not |
 

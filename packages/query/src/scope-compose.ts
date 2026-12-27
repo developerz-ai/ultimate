@@ -2,7 +2,7 @@
 // composed in BEFORE the page is cut, so hidden rows never shorten a page; and the JS rule, the
 // authority, is asked about every row a scoped or a `live: true` source returns (`RuleChecked`,
 // `ruleCheckOf`, `page-window.ts`). A tree (`or`/`via`) is read by `scope-tree.ts`.
-import { policyScope } from '@ultimat3/policy';
+import { decidesWithoutRow, policyScope } from '@ultimat3/policy';
 import type { KindOf } from './column-kinds';
 import { compoundIn, kindsOf } from './column-kinds';
 import { QueryScopeUncomposableError } from './errors';
@@ -20,15 +20,20 @@ import { assertCarries, Builder } from './source';
 export interface RowRule {
   /** Declared `live: true`: the subscription asks it per row, so every other surface does too. */
   readonly live: boolean;
-  /** The rule read `row` when it admitted this caller with none (`guardQueryReadsRow`). */
-  readonly readsRow: boolean;
   /** Called right before the rule is asked about the rows of a read that may be kept (`Asker.look`). */
   readonly asking: (() => void) | undefined;
 }
 
 /**
+ * Whether the rule is asked about each row of a read: of a scoped one, and of a live one unless the
+ * framework built all of the rule and hands no part of it a row. Never decided by watching it run.
+ */
+export const asksPerRow = (policy: QueryPolicy, live: boolean): boolean =>
+  policy.scope !== undefined || (live && !decidesWithoutRow(policy));
+
+/**
  * `source` narrowed by the policy's scope for `subject.actor`. With no scope it is `source` itself,
- * under the rule when the read is live and its rule decides about rows. A condition becomes an
+ * under the rule when the read is live and its rule may decide about rows. A condition becomes an
  * ordinary `.compare()` filter, so it reaches the SQL text, the live matcher's shape and a
  * provider's `RowWindow.filters` exactly as a `.where()` would; an `or` group or a `via` hop
  * becomes a node (`whereNode`), handed to a provider on `RowWindow.nodes`.
@@ -46,7 +51,7 @@ export function composeScope(
   const scope = policyScope(policy, subject.actor, subject.query);
   const checked = (unchecked: SqlSource<object>): SqlSource<object> =>
     new RuleChecked(unchecked, policy, subject, surface, rule.live, rule.asking);
-  if (scope === undefined) return rule.live && rule.readsRow ? checked(source) : source;
+  if (scope === undefined) return asksPerRow(policy, rule.live) ? checked(source) : source;
   const nodes = scope.flatMap(conjuncts);
   // Every row of the read is in scope, so nothing is asked of the source: one an app wrote will do.
   if (nodes.length === 0) return checked(source);

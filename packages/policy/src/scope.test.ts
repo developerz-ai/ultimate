@@ -4,10 +4,11 @@
 
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { resetInstrumentation, subscribe } from '@ultimat3/core';
+import { definePolicy } from './define';
 import { evaluate } from './evaluate';
 import { clearPermissions, definePermissions } from './permissions';
 import type { Policy } from './policy';
-import { allow, and, can, not, or, policyPermissions } from './policy';
+import { ALLOWED, allow, and, can, canActor, deny, not, or, policyPermissions } from './policy';
 import { admitsAnonymous } from './policy-anonymous';
 import { decideBeforeInput } from './pre-input';
 import { clearRoles, defineRoles } from './roles';
@@ -19,7 +20,7 @@ import {
   type ScopeNode,
   scoped,
 } from './scope';
-import { scopedFix } from './scope-fix';
+import { decidesWithoutRow, scopedFix } from './scope-fix';
 import { testActor } from './test-kit';
 
 interface Post {
@@ -322,4 +323,50 @@ describe('a scope under or() or not()', () => {
     evaluate(composed, { actor: member(), input: {} });
     expect(warned).toEqual([]);
   });
+});
+
+describe('decidesWithoutRow', () => {
+  const [plain, reads] = [can('post:read'), can('post:read', () => true)];
+  test.each<[string, Policy, boolean]>([
+    ['a permission alone', plain, true],
+    ['a permission and a function of the app', reads, false],
+    [
+      'the same by definePolicy()',
+      definePolicy('post:read', { deny: 'x', check: () => true }),
+      false,
+    ],
+    ['definePolicy() with no check', definePolicy('post:read', { deny: 'x' }), true],
+    [
+      'canActor(), whose function is handed the actor alone',
+      canActor('post:read', () => true),
+      true,
+    ],
+    ['allow() and deny()', or(allow(), deny('no')), true],
+    ['not() over a permission', not(plain), true],
+    ['and() with one function in it', and(plain, not(or(plain, reads))), false],
+    ['scoped() over a permission', scoped(plain, () => []), true],
+    [
+      'or() over a scoped function',
+      or(
+        plain,
+        scoped(reads, () => []),
+      ),
+      false,
+    ],
+    ['a copy with a run of its own', { ...plain, run: () => ALLOWED }, false],
+    ['one whose run was replaced', Object.assign(can('post:read'), { run: () => ALLOWED }), false],
+  ])('%s', (_what, policy, answer) => {
+    expect(decidesWithoutRow(policy)).toBe(answer);
+  });
+});
+
+test('a list in a scope is the one it was when the scope was asked for', () => {
+  const friends = ['ann'];
+  const rule = scoped(can('post:read'), () => [
+    { or: [{ column: 'authorId', op: 'in', value: friends }] },
+    { column: 'authorId', op: 'in', value: friends },
+  ]);
+  const asked = policyScope(rule, member());
+  friends.push('bob');
+  expect(JSON.stringify(asked)).not.toContain('bob');
 });

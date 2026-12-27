@@ -62,7 +62,7 @@ The decision is surface-blind. The surface selects only how a denial is *rendere
 
 | The query | The rule sees `row` | Rows it refuses |
 |---|---|---|
-| `live: true` | on every surface | dropped |
+| `live: true` | on every surface, unless no function of yours in it is handed the row: `can(permission)`, `canActor()`, and `and`/`or`/`not` of those are asked once | dropped |
 | any, with a `scoped()` policy | on every surface | dropped |
 | neither | never: `sql` alone decides which rows are served | served |
 

@@ -193,6 +193,7 @@ describe('a scoped policy composed into the read', () => {
       ['taken out', ({ nodes }) => nodes],
       ['handed on', (window) => kept.push(window.nodes)],
       ['compared with nothing', (window) => window.nodes === undefined],
+      ['counted', (window) => window.nodes?.length],
     ])('is not applied by a function that had the nodes %s', async (_how, look) => {
       const rows = read((window) => {
         look(window);
@@ -206,7 +207,6 @@ describe('a scoped policy composed into the read', () => {
       ['an iterator', (nodes) => [...nodes].length],
       ['the first', ([first]) => Number(first !== undefined)],
       ['an index', (nodes) => Number(nodes[0] !== undefined)],
-      ['how many', (nodes) => nodes.length],
     ])('is taken for applied by one that looked at %s', async (_how, look) => {
       const rows = await read(({ nodes = [] }) => (look(nodes) === 1 ? ALL.slice(0, 2) : ALL));
       expect(rows).toHaveLength(2);

@@ -93,7 +93,7 @@ export type {
   ScopeVia,
 } from './scope';
 export { policyScope, scoped } from './scope';
-export { scopedFix } from './scope-fix';
+export { decidesWithoutRow, scopedFix } from './scope-fix';
 export type {
   DenialStatus,
   HttpDenial,

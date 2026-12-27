@@ -11,7 +11,7 @@ import {
   userActor,
 } from '@ultimat3/core';
 import type { Policy } from '@ultimat3/policy';
-import { can, scoped } from '@ultimat3/policy';
+import { can, canActor, scoped } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { RULE_REFILL_WINDOWS } from './page-window';
 import type { Page } from './pagination';
@@ -268,12 +268,21 @@ describe('the cache of a live read', () => {
     expect(ids(await runQuery(target, {}, { ctx: ctxFor('me') }))).toEqual(MINE);
   });
 
-  test('stays shared as declared while the rule never reads a row', async () => {
-    const inOrg = can<unknown, Draft>('post:read', ({ actor }) => actor?.orgId === 'org-a');
+  test('stays shared as declared where no function of the app is handed a row', async () => {
+    const inOrg = canActor<unknown, Draft>('post:read', ({ actor }) => actor.orgId === 'org-a');
     const target = drafts({ policy: inOrg, shared: 'tenant' });
     await runQuery(target, {}, { ctx: ctxFor('me') });
     expect((await runQuery(target, {}, { ctx: ctxFor('other') })).length).toBe(LIMIT);
     expect(reads).toBe(1);
+  });
+
+  test('is the actor’s under a function that says it reads none: nobody watches it', async () => {
+    const inOrg = can<unknown, Draft>('post:read', ({ actor }) => actor?.orgId === 'org-a');
+    const target = drafts({ policy: inOrg, shared: 'tenant' });
+    for (const id of ['me', 'other', 'me']) {
+      expect((await runQuery(target, {}, { ctx: ctxFor(id) })).length).toBe(LIMIT);
+    }
+    expect(reads).toBe(2);
   });
 
   test('a reader whose rule never got to the row does not answer for one whose rule did', async () => {
