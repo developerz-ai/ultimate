@@ -8,7 +8,14 @@
 import type { CacheTag, MemoFlights } from '@ultimat3/cache';
 import { memoFlights, tagKeys } from '@ultimat3/cache';
 import type { Actor, Ctx } from '@ultimat3/core';
-import { assertNever, fingerprint, parentContext, tryUseContext } from '@ultimat3/core';
+import {
+  actorAuthority,
+  assertNever,
+  fingerprint,
+  InternalError,
+  parentContext,
+  tryUseContext,
+} from '@ultimat3/core';
 import { transactionLive, transactionRevision, withPrimaryReads } from '@ultimat3/db';
 import { memoryJournal } from '@ultimat3/entity';
 import {
@@ -19,7 +26,10 @@ import {
   mayFill,
   memoryTxOpen,
 } from '@ultimat3/entity/internal/memory-tx';
+import { heldSince, unmovedSince } from './actor-moved';
 import { fill } from './cache-fill';
+import { QueryScopeUncomposableError } from './errors';
+import { keepable, readUnkept } from './row-tally';
 
 /**
  * A `cache:` block with no `ttlMs`. Tag invalidation is the primary eviction, so this is the
@@ -145,8 +155,22 @@ const orgless = (orgId: string | null | undefined): boolean =>
  *
  * JSON, never a joined string: an actor id is app data and may carry the separator, and a value
  * that can spell a boundary can spell someone else's.
+ *
+ * Where nothing can say what this actor's rows depend on, an authority nothing else has, the next call
+ * included: an entry under it is never found again.
  */
 export function readAuthority(actor: Actor, scope: QueryCacheScope): string {
+  return sharedAuthority(actor, scope) ?? crypto.randomUUID();
+}
+
+/**
+ * `readAuthority`, or `undefined` when no key can say what this actor's rows depend on
+ * (`actorAuthority`: a fact that cannot be rendered): no tier keeps such a read, nor does the request.
+ *
+ * `actor` is the actor AND its grant set AND its facts, because `sql(input, ctx)` may read all of
+ * them: one id is not one grant set, nor one set of facts, for the length of a `ttlMs`.
+ */
+export function sharedAuthority(actor: Actor, scope: QueryCacheScope): string | undefined {
   switch (scope) {
     case 'global':
       return '*';
@@ -164,24 +188,137 @@ export function readAuthority(actor: Actor, scope: QueryCacheScope): string {
   }
 }
 
-/**
- * The actor AND its grant set. One id is not one grant set — a role revoked inside a `ttlMs`, or a
- * shared dev identity holding two role sets — and `sql(input, ctx)` may read `ctx.actor.roles`, so
- * keying on the id alone served the narrower grant the wider grant's rows. Sorted copies: a set,
- * so two orderings of one grant are one entry.
- */
-const actorAuthority = (actor: Actor): string =>
-  JSON.stringify([
-    actor.kind,
-    actor.id,
-    actor.orgId ?? null,
-    grantSet(actor.roles),
-    grantSet(actor.scopes),
-    grantSet(actor.permissions),
-    actor.onBehalfOf === undefined ? null : [actor.onBehalfOf.actorKind, actor.onBehalfOf.actorId],
-  ]);
+/** Whose key one read is filed under, and whether it was theirs wherever the read looked at them. */
+export interface Asker {
+  /** None where a fact has no key: such a read is kept nowhere, and looked at all the same. */
+  readonly authority: string | undefined;
+  /**
+   * Called in the synchronous step that reads the facts next, so nobody moves them in between. One look
+   * that finds another key is enough: changed back by the end, the facts were still read.
+   */
+  readonly look: () => void;
+  readonly moved: () => boolean;
+}
 
-const grantSet = (values: readonly string[]): readonly string[] => [...new Set(values)].sort();
+/**
+ * Made before the rule is asked and the source is built, and asked again after it: a scope that changes
+ * the facts it has just read is no answer for either set. By the key where there is one, since equal facts
+ * in another object are the same facts; else by what the facts hold.
+ */
+export function askerOf(ctx: Ctx, scope: QueryCacheScope): Asker {
+  const { actor } = ctx;
+  const authority = sharedAuthority(actor, scope);
+  // The other scopes name an org or nobody, which is no work to write again.
+  const unmoved =
+    authority === undefined
+      ? heldSince(actor)
+      : scope === 'actor'
+        ? unmovedSince(actor)
+        : () => false;
+  const same = (): boolean =>
+    unmoved() || (authority !== undefined && sharedAuthority(actor, scope) === authority);
+  let moved = false;
+  return {
+    authority,
+    look: () => {
+      moved ||= !same();
+    },
+    moved: () => moved,
+  };
+}
+
+/**
+ * `make`, and again where the actor's facts moved as it was made: a scope that takes a friend away may
+ * have listed them first. Refused after `MAX_MOVED`: it may have listed one more it took away.
+ */
+export function settled<T>(ctx: Ctx, name: string, make: () => T): T {
+  for (let passed = 0; ; passed += 1) {
+    const asker = askerOf(ctx, 'actor');
+    const made = make();
+    asker.look();
+    if (!asker.moved()) return made;
+    if (passed === MAX_MOVED) throw new QueryScopeUncomposableError(name, 'unsettled');
+  }
+}
+
+/** Carries an answer past every store: whoever it was read for was another at some look. */
+class MovedAnswer extends InternalError {
+  constructor() {
+    super({
+      cause: 'the actor was another while this was read, so its answer is not kept',
+      fix: 'readHeld(ctx, admitted)   // the stores are asked through it: it reads again',
+    });
+  }
+}
+
+type Run = () => Promise<readonly object[]>;
+
+/** The stores, asked for one read: `run` where none of them has it. */
+export type Through = (run: Run) => Promise<readonly object[]>;
+
+/**
+ * One read, admitted and built. `kept` is who asked, looked at however it is read, and `through` the stores
+ * to ask for it: none where nothing may keep it. No `kept`: rows that are nobody's, a stub's for example.
+ */
+export interface HeldRead {
+  readonly run: Run;
+  readonly kept?: { readonly asker: Asker; readonly through?: Through };
+  /** The actor was another by the time it was built, so it is built again, never run. */
+  readonly moved?: true;
+}
+
+/** How many answers for somebody who moved one caller passes by, before it reads for itself. */
+export const MAX_MOVED = 3;
+
+/**
+ * One read through the stores, kept only under an identity that held wherever it was looked at. Facts are
+ * the app's own objects: a `Set` that gained a friend while the rows were on their way let the friend's
+ * rows in, and the key it was filed under is of who the actor was before.
+ *
+ * Whatever answered, the memo, a tier, another's read or this one's own, the caller looks at its OWN facts
+ * last: whoever waited may have lost the friend that whoever read still has. Moved, it is `admitted` again,
+ * rule, scope, `sql` and key, and asks the stores under the key it has now, so that all who waited with one
+ * key are one read. After `MAX_MOVED` it reads alone, and that is kept nowhere. Moved then too, it is
+ * refused: what the rule, the scope or `from()` listed last may be what it took away.
+ *
+ * What no look sees: a fact that `from()` reads after an `await` of its own, changed and changed back.
+ */
+export async function readHeld(
+  ctx: Ctx,
+  name: string,
+  admitted: () => HeldRead,
+): Promise<readonly object[]> {
+  for (let passed = 0; ; passed += 1) {
+    const last = passed === MAX_MOVED;
+    const { run, kept, moved = false } = admitted();
+    if (moved && !last) continue;
+    if (moved) break;
+    if (kept === undefined) return await readAlone(ctx, run);
+    const { asker } = kept;
+    const through = last ? undefined : kept.through;
+    const read = async (): Promise<readonly object[]> => {
+      const rows = await run();
+      asker.look();
+      if (asker.moved()) throw new MovedAnswer();
+      return keepable(rows);
+    };
+    try {
+      const rows = await readUnkept(() =>
+        through === undefined ? readAlone(ctx, read) : through(read),
+      );
+      asker.look();
+      if (!asker.moved()) return rows;
+    } catch (error) {
+      if (!(error instanceof MovedAnswer)) throw error;
+    }
+    if (last) break;
+  }
+  throw new QueryScopeUncomposableError(name, 'unsettled');
+}
+
+/** A read no store is asked for. It is one the request made all the same: see `noteReadIn`. */
+const readAlone = (ctx: Ctx, run: Run): Promise<readonly object[]> =>
+  placeOf(ctx, '').inside ? run() : current(ctx, run);
 
 /**
  * Deterministic: same query + same input + same tags + same authority => same key.

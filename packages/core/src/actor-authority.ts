@@ -91,7 +91,7 @@ export const actorAuthority = (actor: Actor): string | undefined => {
 
 /** One fact under its name, both paid for; `undefined` too where looking at it throws, as a proxy may. */
 const renderFact = (facts: object, name: string, walk: Walk): string | undefined => {
-  const key = paid(walk, canonicalJson(name));
+  const key = quoted(walk, name);
   if (key === undefined) return undefined;
   try {
     const own = Object.getOwnPropertyDescriptor(facts, name);
@@ -118,6 +118,7 @@ interface Walk {
  */
 const render = (value: unknown, walk: Walk): string | undefined => {
   if (typeof value === 'function' || typeof value === 'symbol') return undefined;
+  if (typeof value === 'string') return quoted(walk, value);
   if (typeof value !== 'object' || value === null) {
     return paid(walk, value === undefined ? 'undefined' : canonicalJson(value));
   }
@@ -153,6 +154,10 @@ const pay = (walk: Walk, characters: number): boolean => {
 const paid = (walk: Walk, text: string): string | undefined =>
   pay(walk, text.length + 1) ? text : undefined;
 
+/** A name or a string, `paid` for. Quoted it is no shorter, so one over the bound is not written out. */
+const quoted = (walk: Walk, text: string): string | undefined =>
+  text.length > walk.left ? undefined : paid(walk, canonicalJson(text));
+
 const renderObject = (value: object, walk: Walk): string | undefined => {
   const kind: unknown = Object.getPrototypeOf(value);
   if (kind === Array.prototype) return renderArray(value as readonly unknown[], walk);
@@ -167,7 +172,7 @@ const renderObject = (value: object, walk: Walk): string | undefined => {
   const members: string[] = [];
   // Own names, enumerable or not: a sealed column of a row is own and hidden, and a rule may read it.
   for (const [name, own] of Object.entries(Object.getOwnPropertyDescriptors(value))) {
-    const key = paid(walk, canonicalJson(name));
+    const key = quoted(walk, name);
     const text = key === undefined ? undefined : renderOwn(own, walk);
     if (text === undefined) return undefined;
     members.push(`${key}:${text}`);
@@ -216,9 +221,9 @@ const MAX_SHOWN = 80;
 
 /** Once per fact per process, by NAME: a fact is app data, and no log line carries one. */
 const warn = (named: string, why = UNRENDERED, called = named): void => {
+  if (warned.has(named)) return;
+  warned.add(named);
   const [fact, name] = [named.slice(0, MAX_SHOWN), called.slice(0, MAX_SHOWN)];
-  if (warned.has(fact)) return;
-  warned.add(fact);
   logger.warn(ACTOR_FACT_UNRENDERED, {
     fact,
     cause: `the actor fact "${fact}" ${why}, which no cache key can name, so no answer is cached for an actor that has it`,

@@ -15,8 +15,9 @@ import {
 } from '@ultimat3/cache';
 import { ctxOf, userActor } from '@ultimat3/core';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
-import { allow } from '@ultimat3/policy';
+import { allow, can } from '@ultimat3/policy';
 import { checkOf, makeSchema, pass, t } from '@ultimat3/schema';
+import { cacheKeyFor, readAuthority } from './cache';
 import { toQueryRoute } from './http';
 import { toLiveQuery } from './live';
 import { parsedQueryInput } from './parsed-input';
@@ -39,6 +40,35 @@ afterAll(() => {
   restore?.();
   restore = undefined;
   restoreTags();
+});
+
+test('a read whose rule is asked about its rows is not answered by an entry from before it was', async () => {
+  interface Draft {
+    readonly id: string;
+    readonly ownerId: string;
+  }
+  const rows: readonly Draft[] = [
+    { id: 'd1', ownerId: 'me' },
+    { id: 'd2', ownerId: 'other' },
+  ];
+  const drafts = query({
+    input: t.object({}),
+    policy: can<unknown, Draft>('post:read', ({ actor, row }) => !row || row.ownerId === actor?.id),
+    live: true,
+    cache: { tags: [tag('post')], ttlMs: 60_000 },
+    sql: () => from<Draft>('drafts', rows).orderBy('id').limit(10),
+  }).named('drafts');
+  const actor = userActor({ id: 'me', permissions: ['post:read'] });
+  // What 33.3 filed under the actor: every row its `sql` returned.
+  const old = cacheKeyFor('drafts', {}, [tag('post')], readAuthority(actor, 'actor'));
+  const tier = lruTier();
+  resetTiers();
+  registerTier(tier);
+  await tier.set(old, rows, { tags: [tag('post')], ttlMs: 60_000 });
+  const ids = async () =>
+    (await runQuery(drafts, {}, { ctx: ctxOf({ actor }) })).map((row) => (row as Draft).id);
+  expect(await ids()).toEqual(['d1']);
+  expect(await ids()).toEqual(['d1']);
 });
 
 function counted(name: string) {

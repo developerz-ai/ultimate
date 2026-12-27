@@ -279,8 +279,8 @@ describe('a URL is minted for the input it re-parses to', () => {
   });
 
   test('the re-parsed input is judged by the policy too: one it denies mints no URL', async () => {
-    // Admits a list holding `null`, denies one that does not — and inside a list a `null` is
-    // written as the text "null". Sealing that input would grant what the policy refused.
+    // Admits a list holding `null`, denies one that does not. No URL can carry that `null`, so the
+    // mint is refused before a token is sealed over an input the policy never admitted.
     let handled = false;
     const target = query({
       input: t.object({ runId: t.uuid, notes: t.array(t.string.nullable()) }),
@@ -295,9 +295,32 @@ describe('a URL is minted for the input it re-parses to', () => {
       },
     }).named('runNullInList');
     const ctx = { ctx: ctxOf({ actor: viewer() }) };
-    expect(await codeOf(() => target.url({ runId: RUN, notes: [null] }, ctx))).toBe('X_FORBIDDEN');
+    expect(await codeOf(() => target.url({ runId: RUN, notes: [null] }, ctx))).toBe(
+      'X_QUERY_INPUT_UNENCODABLE',
+    );
     expect(await codeOf(() => target.url({ runId: RUN, notes: ['a'] }, ctx))).toBe('X_FORBIDDEN');
     expect(handled).toBe(false);
+  });
+
+  test('so is one that every value of can be written, and that reads back as another', async () => {
+    const judged: unknown[] = [];
+    const target = query({
+      input: t.object({ runId: t.uuid, track: t.union(t.string, t.array(t.string)) }),
+      policy: can<{ track: string | readonly string[] }>('recording:read', ({ input }) => {
+        judged.push(input.track);
+        return Array.isArray(input.track);
+      }),
+      download: {
+        async handle() {
+          return { body: BYTES, contentType: 'video/mp4', filename: 'run.mp4' };
+        },
+      },
+    }).named('runTracks');
+    const ctx = { ctx: ctxOf({ actor: viewer() }) };
+    // A list of one is the text of its item in a URL.
+    expect(await codeOf(() => target.url({ runId: RUN, track: ['a'] }, ctx))).toBe('X_FORBIDDEN');
+    expect(judged).toEqual([['a'], 'a']);
+    expect((await target.url({ runId: RUN, track: ['a', 'b'] }, ctx)).url).toContain('track=b');
   });
 
   test('the URL still binds its input: a member added to it is refused', async () => {
