@@ -33,7 +33,7 @@ const source =
 // child element or in a tag whose attributes hold a \`>\`. Only what reads as words: never a class
 // name, a key, an id, a unit or a code sample.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -171,10 +171,11 @@ const SPLIT_CATALOG =
 export function untranslatedStrings(
   files: readonly SourceFile[],
   catalog = FLAT_CATALOG,
+  memo?: GuardSources['memoBlank'],
 ): readonly Reported[] {
   const findings: Reported[] = [];
   for (const file of files) {
-    const text = blank(file.source);
+    const text = memo?.(blank, file.source, 'x:two-pass-comments:v1') ?? blank(file.source);
     /** Where a refused string stands: its element, or an attribute's opening quote. */
     const refused = new Set<number>();
     for (const match of text.matchAll(ELEMENT)) {
@@ -249,7 +250,7 @@ export const guard: Guard = {
     }
     // A split app's \`en/\` holds the barrel \`x i18n split\` writes; a flat app has no such file.
     const split = await Bun.file(\`\${root}/packages/i18n/catalogs/en/index.ts\`).exists();
-    return untranslatedStrings(files, split ? SPLIT_CATALOG : FLAT_CATALOG);
+    return untranslatedStrings(files, split ? SPLIT_CATALOG : FLAT_CATALOG, sources.memoBlank);
   },
 };
 `;

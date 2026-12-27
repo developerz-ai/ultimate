@@ -60,6 +60,16 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
     removes: [{ path: 'packages/entity/src/json-operand.ts', symbol: 'spelledBy' }],
   },
   {
+    ids: 'seed null key',
+    title: 'a seed whose key holds a `null` and matches two rows is refused',
+    change:
+      '33.x keeps the row with the lowest id up to date and logs `entity.seed.two_rows` with both; remove the other row before you upgrade',
+    sources: [
+      { path: 'packages/entity/src/seed-null-key.ts', anchor: '34.0.0 refuses such a seed' },
+    ],
+    removes: [{ path: 'packages/entity/src/seed-null-key.ts', symbol: 'sayTwoRows' }],
+  },
+  {
     ids: 'json() unset key',
     title: 'a key that is `undefined` in a filter on a `json()` column is refused',
     change:

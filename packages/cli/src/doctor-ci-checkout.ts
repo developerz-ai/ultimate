@@ -10,7 +10,7 @@ import { errorDocsUrl, singleLine } from '@ultimat3/core';
 import { MANIFEST_FILENAME } from '@ultimat3/manifest';
 import { t } from '@ultimat3/schema';
 import type { Fields, ShallowGateJob } from './ci-gate-jobs';
-import { actionSteps, shallowGateJobs } from './ci-gate-jobs';
+import { actionSteps, localUses, shallowGateJobs } from './ci-gate-jobs';
 import type { Finding } from './output';
 import { posixRelative } from './posix-path';
 import { quoteArg } from './shell-quote';
@@ -63,13 +63,23 @@ const parsed = (text: string): unknown => {
   }
 };
 
-/** The steps of each local action the repository holds, by the `uses:` that names it. */
-async function localActions(repository: string): Promise<ReadonlyMap<string, readonly Fields[]>> {
+/**
+ * The steps of each local action the workflows call, by the `uses:` that names it: any folder of the
+ * repository may hold one. Of its two spellings the runner takes `action.yml` first.
+ */
+async function localActions(
+  repository: string,
+  workflows: readonly unknown[],
+): Promise<ReadonlyMap<string, readonly Fields[]>> {
   const actions = new Map<string, readonly Fields[]>();
-  const glob = new Bun.Glob('.github/**/action.{yml,yaml}');
-  for (const path of glob.scanSync({ cwd: repository, dot: true })) {
-    const action = parsed(await read(join(repository, path)));
-    actions.set(`./${dirname(path).replaceAll('\\', '/')}`, actionSteps(action));
+  for (const uses of new Set(workflows.flatMap(localUses))) {
+    const folder = join(repository, uses);
+    // Out of the repository, which a folder that only begins with two dots is not.
+    if (/^\.\.(?:\/|$)/.test(posixRelative(repository, folder))) continue;
+    const file = ['action.yml', 'action.yaml']
+      .map((name) => join(folder, name))
+      .find((path) => existsSync(path));
+    if (file !== undefined) actions.set(uses, actionSteps(parsed(await read(file))));
   }
   return actions;
 }
@@ -102,27 +112,29 @@ export async function ciCheckoutWarnings(root: string): Promise<readonly Finding
   // The step runs only where the manifest is committed.
   if (!existsSync(join(root, MANIFEST_FILENAME))) return [];
   const repository = repositoryOf(root);
-  const workflows = [
+  const paths = [
     ...new Bun.Glob('.github/workflows/*.{yml,yaml}').scanSync({ cwd: repository, dot: true }),
   ].sort();
-  if (workflows.length === 0) return [];
+  if (paths.length === 0) return [];
   const manifest = PACKAGE.safeParse(parseJson(await read(join(root, 'package.json'))));
   const { scripts = {} } =
     manifest.issues === undefined
       ? (manifest.value as { readonly scripts?: Readonly<Record<string, string>> })
       : {};
-  const actions = await localActions(repository);
+  const workflows = await Promise.all(
+    paths.map(async (path) => ({ path, file: parsed(await read(join(repository, path))) })),
+  );
+  const actions = await localActions(
+    repository,
+    workflows.map(({ file }) => file),
+  );
   const sources = {
     scripts,
     app: posixRelative(repository, root) || '.',
-    action: (uses: string) => actions.get(uses.replace(/\/$/, '')),
+    action: (uses: string) => actions.get(uses),
   };
-  const found = await Promise.all(
-    workflows.map(async (path) => {
-      const shown = posixRelative(root, join(repository, path));
-      const jobs = shallowGateJobs(parsed(await read(join(repository, path))), sources);
-      return jobs.map((job) => warning(shown, job));
-    }),
-  );
-  return found.flat();
+  return workflows.flatMap(({ path, file }) => {
+    const shown = posixRelative(root, join(repository, path));
+    return shallowGateJobs(file, sources).map((job) => warning(shown, job));
+  });
 }

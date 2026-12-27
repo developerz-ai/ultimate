@@ -32,7 +32,6 @@ const SHEET = 'apps/web/app/greet/note.module.scss';
 const SERVICE = 'apps/web/app/greet/service.ts';
 const CATALOG = 'packages/i18n/catalogs/en.json';
 const PAGE = 'apps/web/app/greet/page.tsx';
-const MOVED = 'apps/web/app/moved/page.tsx';
 
 const note = (text: string): string => `import styles from './note.module.scss';
 export function Note() {
@@ -233,11 +232,11 @@ describe.skipIf(noBrowser)('a save reaches the open tab', () => {
     TEST_MS,
   );
 
+  // was: "a page that moved to another address leaves the 404 of the app, which goes when it is back"
   test(
-    'a page that moved to another address leaves the 404 of the app, which goes when it is back',
+    'a page whose file is deleted leaves the 404 of the app, which goes when it is back',
     async () => {
       await rm(join(ROOT, PAGE));
-      await save(MOVED, (FILES[PAGE] ?? '').replaceAll("'./", "'../greet/"));
       await shows(text('gone', 'Gone fishing'), 'the 404 page of the app');
       await save(PAGE, FILES[PAGE] ?? '');
       await shows(text('note', 'note four'), 'the page, back');

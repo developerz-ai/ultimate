@@ -41,22 +41,42 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : ''
 const off = (holder: Fields): boolean =>
   /^\s*(?:false|\$\{\{\s*false\s*\}\})\s*$/.test(String(holder['if']));
 
+const stepsOf = (holder: Fields): readonly Fields[] =>
+  (Array.isArray(holder['steps']) ? holder['steps'] : []).map(fields);
+
+/** The `uses:` of a step that names a folder of the repository, as it is written there. */
+const localUse = (step: Fields): string | undefined => {
+  const uses = text(step['uses']);
+  return uses.startsWith('./') ? uses : undefined;
+};
+
+/** Every local action the jobs of a workflow call. */
+export const localUses = (workflow: unknown): readonly string[] =>
+  Object.values(fields(fields(workflow)['jobs']))
+    .flatMap((job) => stepsOf(fields(job)))
+    .flatMap((step) => localUse(step) ?? []);
+
+/** Whether a checkout is of the repository the workflow is in, which one may name as well. */
+const isOwn = (checkout: Fields): boolean => {
+  const { repository } = fields(checkout['with']);
+  return (
+    repository === undefined || /^\s*\$\{\{\s*github\.repository\s*\}\}\s*$/i.test(text(repository))
+  );
+};
+
 /**
  * The steps of a composite action that run something; none for an action of any other kind. Each
  * starts in the workspace, whatever folder the step before it or the job that calls it names, and
  * keeps its own condition.
  */
-export const actionSteps = (action: unknown): readonly Fields[] => {
-  const { steps } = fields(fields(action)['runs']);
-  return (Array.isArray(steps) ? steps : [])
-    .map(fields)
+export const actionSteps = (action: unknown): readonly Fields[] =>
+  stepsOf(fields(fields(action)['runs']))
     .filter((step) => !off(step))
     .map((step) => ({
       run: step['run'],
       if: step['if'],
       'working-directory': step['working-directory'] ?? '.',
     }));
-};
 
 /** Whether a gate run with these arguments reaches `contract-diff`. */
 function comparesContract(args: string, job: Fields): boolean {
@@ -118,6 +138,15 @@ const lacks = (on: unknown, depth: number): 'base' | 'start' | undefined => {
   return several && depth < REACH ? 'start' : undefined;
 };
 
+/** A checkout of a job, of any repository, and what the steps so far have fetched into it. */
+interface Held {
+  readonly checkout: Fields;
+  readonly folder: string;
+  fetched: boolean;
+  /** A step fetches there that never runs. */
+  dead: boolean;
+}
+
 /** Every job of `workflow`, a parsed file, whose `contract-diff` has nothing to compare with. */
 export function shallowGateJobs(
   workflow: unknown,
@@ -127,65 +156,62 @@ export function shallowGateJobs(
   return Object.entries(fields(file['jobs'])).flatMap(([name, value]) => {
     const job = fields(value);
     if (off(job)) return [];
-    const steps = (Array.isArray(job['steps']) ? job['steps'] : [])
-      .map(fields)
+    const steps = stepsOf(job)
       .filter((step) => !off(step))
       .flatMap((step) => {
-        const uses = text(step['uses']);
+        const uses = localUse(step);
         // Under the condition of the step that calls it, beside its own.
-        const own = uses.startsWith('./') ? (sources.action(uses) ?? []) : undefined;
+        const own = uses === undefined ? undefined : (sources.action(uses) ?? []);
         return own?.map((one) => ({ ...one, caller: step['if'] })) ?? [step];
       });
     const starts = text(directory(job) ?? directory(file)) || '.';
     const at = (step: Fields): string => text(step['working-directory']) || starts;
     const read = commandReader(sources.scripts, (args) => comparesContract(args, job));
-    const runs = steps.map((step) => read(text(step['run'])));
-    const path = (checkout: Fields): string => text(fields(checkout['with'])['path']) || '.';
     const never = (step: Fields): boolean =>
       fields(job['strategy'])['matrix'] === undefined &&
       [step['if'], step['caller']].some((guard) => needsMatrix(text(guard)));
-    /** The checkout a step stands in: the last one above it that runs, of this repository, that holds it. */
-    const under = (step: Fields, index: number): number =>
-      steps.findLastIndex(
-        (one, above) =>
-          above < index &&
-          text(one['uses']).startsWith('actions/checkout@') &&
-          !never(one) &&
-          fields(one['with'])['repository'] === undefined &&
-          inside(path(one), at(step)) !== undefined,
-      );
-    const gate = steps.findIndex((step, index) => {
-      const before = runs[index]?.gate;
-      // One that left its folder first runs in an app the text does not name.
-      if (before === undefined || before.moves || never(step)) return false;
-      const own = steps[under(step, index)];
-      return own !== undefined && inside(path(own), at(step)) === sources.app;
-    });
-    const from = under(steps[gate] ?? {}, gate);
-    const checkout = steps[from];
-    if (gate === -1 || checkout === undefined) return [];
-    const depth = depthOf(checkout);
-    if (depth === undefined || depth === 0) return [];
-    const lacking = depth === 1 ? 'base' : lacks(file['on'], depth);
-    if (lacking === undefined) return [];
-    const folder = path(checkout);
-    /** Whether a step fetches in that checkout before the gate starts. In doubt it does. */
-    const brings = (step: Fields, ran: Ran | undefined): boolean => {
-      if (ran === undefined || !ran.git || !ran.fetches) return false;
-      const stands = at(step).includes('$') || inside(folder, at(step)) !== undefined;
-      return stands || ran.moves;
+    // One pass, each step after those above it: what a checkout was given is asked of it, and not
+    // of every step again for each gate.
+    const held: Held[] = [];
+    /** Notes a fetch in the checkout it stands in, or in all where the text does not say which. */
+    const note = (step: Fields, ran: Ran, stands: Held | undefined): void => {
+      if (!ran.git || !ran.fetches) return;
+      const any = ran.moves || at(step).includes('$');
+      for (const one of any ? held : [stands]) {
+        if (one !== undefined) one[never(step) ? 'dead' : 'fetched'] = true;
+      }
     };
-    const brought = steps.filter(
-      (step, index) =>
-        index > from &&
-        index <= gate &&
-        brings(step, index === gate ? runs[index]?.gate : runs[index]?.all),
-    );
-    if (brought.some((step) => !never(step))) return [];
-    const kept = fields(checkout['with'])['persist-credentials'];
-    const credential = String(kept) === 'false';
-    const named = inside(folder, starts) === '.' ? {} : { folder };
-    const longer = lacking === 'start';
-    return [{ job: name, depth, longer, ...named, credential, dead: brought.length > 0 }];
+    /** What a gate that stands in this checkout has nothing to compare with, if anything. */
+    const judged = ({ checkout, folder, fetched, dead }: Held): ShallowGateJob | undefined => {
+      const depth = fetched || !isOwn(checkout) ? undefined : depthOf(checkout);
+      if (depth === undefined || depth === 0) return undefined;
+      const lacking = depth === 1 ? 'base' : lacks(file['on'], depth);
+      if (lacking === undefined) return undefined;
+      const credential = String(fields(checkout['with'])['persist-credentials']) === 'false';
+      const named = inside(folder, starts) === '.' ? {} : { folder };
+      return { job: name, depth, longer: lacking === 'start', ...named, credential, dead };
+    };
+    for (const step of steps) {
+      if (text(step['uses']).startsWith('actions/checkout@') && !never(step)) {
+        const folder = text(fields(step['with'])['path']) || '.';
+        // In place of the one there: a fetch into all of them asks each once.
+        const same = held.findIndex((one) => inside(one.folder, folder) === '.');
+        if (same >= 0) held.splice(same, 1);
+        held.push({ checkout: step, folder, fetched: false, dead: false });
+      }
+      const { all, gate } = read(text(step['run']));
+      if (gate === undefined && !all.fetches) continue;
+      // The last one above it that holds its folder: a later one lies over what was there.
+      const stands = held.findLast((one) => inside(one.folder, at(step)) !== undefined);
+      // A gate that left its folder first runs in an app the text does not name.
+      if (gate !== undefined && !gate.moves && !never(step) && stands !== undefined) {
+        note(step, gate, stands);
+        const found = inside(stands.folder, at(step)) === sources.app ? judged(stands) : undefined;
+        // Each gate by its own checkout, and the job by the first that lacks something.
+        if (found !== undefined) return [found];
+      }
+      note(step, all, stands);
+    }
+    return [];
   });
 }

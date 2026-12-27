@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ctxOf, userActor } from '@ultimat3/core';
+import { DbError } from '@ultimat3/db';
 import { clearRegistry, entity, timestamp, uuid } from '@ultimat3/entity';
 import type { ClaimedJob } from './driver';
 import { memoryJobDriver } from './driver-memory';
@@ -11,6 +12,8 @@ import type { AnyJobHandle } from './job';
 import { getJob, resetJobs } from './job';
 import type { PartitionsInput } from './partitions';
 import { DEFAULT_PARTITIONS_CRON, partitionedEntities, partitions } from './partitions';
+import { DEFAULT_RETRY } from './retry';
+import { nextRetryForError } from './retry-classification';
 import { getTask, resetTasks } from './task';
 
 afterEach(() => {
@@ -66,6 +69,18 @@ describe('partitions()', () => {
       partitionBy: { column: 'at', interval: 'month', ahead: 1, retain: { after: '20d' } },
     });
     expect(partitionedEntities().map((described) => described.table)).toEqual(['pt_events']);
+  });
+
+  test('two runs that meet are retried: every code the other one can cause leaves the attempts', () => {
+    for (const code of [
+      'X_DB_SCHEMA_STALE',
+      'X_DB_STATEMENT_FAILED',
+      'X_DB_LOCK_TIMEOUT',
+      'X_DB_SERIALIZATION_FAILURE',
+    ] as const) {
+      const met = new DbError({ code, cause: 'the other run', fix: 'x jobs --json' });
+      expect([code, nextRetryForError(DEFAULT_RETRY, 1, met).retry]).toEqual([code, true]);
+    }
   });
 
   test('a `from` that is no instant fails the run naming it, before any table is read', async () => {

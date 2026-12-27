@@ -50,6 +50,15 @@ describe('a statement the server refuses is told at the migration that holds it'
     }
   });
 
+  test('what the server says to do about it is told as well', async () => {
+    const error = await refusal(
+      '20270101000002_hinted',
+      `do $$ begin raise exception 'not now' using hint = 'run this first'; end $$;`,
+    );
+    expect(error.cause).toContain('not now');
+    expect(error.cause).toEndWith('— hint: run this first');
+  });
+
   test('a statement the file holds twice is told at the line that failed', async () => {
     const pair = 'create table twice (id int);\ndrop table twice;\n';
     for (const [at, head] of ['', '-- transaction: false\n'].entries()) {

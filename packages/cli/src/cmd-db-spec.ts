@@ -30,7 +30,7 @@ export const dbSpec: CommandSpec = {
   name: 'db',
   summary: 'gen, migrate, rollback, reset, seed, branch, backfill, diagnostics, recount, status',
   usage:
-    'x db gen "add publish_at" [--merge-fork] | migrate | rollback [--steps n] | reset | seed [<name>] [--tier reference|dev] [--dry-run] | seed --generate [--rows n] [--seed n] [--dry-run] | branch list | branch create <name> | branch delete <name> | backfill [<name>|--all] [--write] [--force] | backfill --pending | backfill --list [--name n] [--status s] [--limit n] | diagnostics [--limit n] | recount <entity>.<column> [--write] | status',
+    'x db gen "add publish_at" [--merge-fork] | gen "rename title to headline" --rolling-unsafe | migrate | rollback [--steps n] | reset | seed [<name>] [--tier reference|dev] [--dry-run] | seed --generate [--rows n] [--seed n] [--dry-run] | branch list | branch create <name> | branch delete <name> | backfill [<name>|--all] [--write] [--force] | backfill --pending | backfill --list [--name n] [--status s] [--limit n] | diagnostics [--limit n] | recount <entity>.<column> [--write] | status',
   requiresApp: true,
   subcommands: DB_SUBCOMMANDS,
   // Declared from the constant `runBranchCommand` validates against, never a second literal: it
@@ -143,12 +143,13 @@ export const dbSpec: CommandSpec = {
       summary: 'gen: repair a forked chain in the newest snapshot; no SQL changes, nothing deleted',
       subcommands: ['gen'],
     },
-    // Declared because `X_MIGRATION_ROLLING_UNSAFE`'s own fix line names it.
+    // Declared because `X_MIGRATION_ROLLING_UNSAFE`'s own fix line names it. Not `--rename a:b`:
+    // which column became which is said once, in the migration's name (`rename-answer.ts`).
     {
       name: 'rolling-unsafe',
       type: 'boolean',
       summary:
-        'let x db gen drop a column never retired, for an app that stops before it starts: one instance, or strategy: Recreate',
+        'let x db gen "rename title to headline" rename a column, or drop one never retired, for an app that stops before it starts: one instance, or strategy: Recreate',
     },
   ],
 };

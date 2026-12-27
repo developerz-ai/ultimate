@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { tempTree } from '@ultimat3/testing';
 import { shallowGateJobs } from './ci-gate-jobs';
 import { commandReader } from './ci-gate-scripts';
+import { expression } from './doctor-ci-checkout-fixture';
 import { exec } from './exec';
 
 type Scripts = Readonly<Record<string, string>>;
@@ -120,6 +121,108 @@ test('ci-gate-jobs · a job without a gate costs its steps, not each of them abo
     return count;
   };
   expect(reads(200)).toBe(reads(2));
+});
+
+describe('ci-gate-jobs · a fetch of tags alone', () => {
+  test.each([
+    ['a tag by its ref', 'git fetch origin refs/tags/v1', true],
+    ['or by the word', 'git fetch origin tag v1', true],
+    ['every tag, one commit deep', "git fetch --depth=1 origin '+refs/tags/*:refs/tags/*'", true],
+    ['two of them', 'git fetch -q --no-tags origin refs/tags/v1 refs/tags/v2', true],
+    // It asks for the branches the checkout is set up with as well.
+    ['but not --tags, which names none', 'git fetch --tags origin', false],
+    ['nor one that deepens', 'git fetch --unshallow origin refs/tags/v1', false],
+    ['nor one with a branch beside it', 'git fetch origin refs/tags/v1 main', false],
+    ['nor one before a fetch', 'git fetch origin tag v1; git fetch origin main', false],
+  ])('brings no base: %s', (_what, fetch, lacks) => {
+    expect(named({}, `${fetch}\nbunx x verify`)).toBe(lacks);
+  });
+
+  // Each nearly is one, 40,000 characters long: a millisecond or two, and seconds for a rule that
+  // tries every way to split them.
+  test.each([
+    ['options', '', '-q ', 'origin x'],
+    ['blanks', '', ' ', '!'],
+    ['tags', 'origin ', 'tag v1 ', 'main'],
+    ['one ref', 'origin ', 'refs/tags/', ' main'],
+    ['fetches', '', 'origin tag fetch ', 'x'],
+  ])('a long line of %s is read in one go', (_what, start, unit, end) => {
+    const line = `git fetch ${start}${unit.repeat(40_000 / unit.length)}${end}`;
+    const took = Array.from({ length: 3 }, () => {
+      const began = Bun.nanoseconds();
+      expect(named({}, `${line}\nbunx x verify`)).toBe(false);
+      return (Bun.nanoseconds() - began) / 1e6;
+    });
+    expect(Math.min(...took)).toBeLessThan(200);
+  });
+});
+
+describe('ci-gate-jobs · the checkout a gate is judged by', () => {
+  const sources = { scripts: {}, app: '.', action: () => undefined };
+  const jobOf = (...steps: readonly Record<string, unknown>[]) =>
+    shallowGateJobs({ on: 'push', jobs: { gate: { steps } } }, sources);
+  const checkout = (input: Record<string, unknown> = {}) => ({
+    uses: 'actions/checkout@v5',
+    with: input,
+  });
+  const whole = checkout({ 'fetch-depth': 0 });
+  const gate = { run: 'bunx x verify' };
+
+  test('is its own: a second gate over one commit is named, though the first had all', () => {
+    expect(jobOf(whole, gate, checkout(), gate)).toHaveLength(1);
+    // One warning for the job, however many of its gates lack the base.
+    expect(jobOf(checkout(), gate, checkout(), gate)).toHaveLength(1);
+    expect(jobOf(whole, gate, gate)).toEqual([]);
+    expect(jobOf(whole, gate, checkout(), { run: 'git fetch origin main' }, gate)).toEqual([]);
+  });
+
+  test('holds this repository, also where a workflow names it', () => {
+    const named = (repository: string) => jobOf(checkout({ repository }), gate);
+    for (const own of ['github.repository', ' GITHUB.repository ']) {
+      expect(named(expression(own)), own).toHaveLength(1);
+    }
+    for (const other of ['acme/tools', `${expression('github.repository_owner')}/tools`]) {
+      expect(named(other), other).toEqual([]);
+    }
+  });
+
+  test('gets no base from a fetch in a checkout below it, whosever that is', () => {
+    const fetch = (folder: string, run = 'git fetch origin main') => ({
+      run,
+      'working-directory': folder,
+    });
+    for (const repository of ['acme/tools', expression('github.repository')]) {
+      const tools = checkout({ repository, path: 'tools' });
+      expect(jobOf(checkout(), tools, fetch('tools'), gate), repository).toHaveLength(1);
+      expect(jobOf(checkout(), tools, fetch('tools/bin'), gate), repository).toHaveLength(1);
+      // A folder of its own is in it, before there is another checkout there and beside one.
+      expect(jobOf(checkout(), fetch('tools'), tools, gate), repository).toEqual([]);
+      expect(jobOf(checkout(), tools, fetch('apps'), gate), repository).toEqual([]);
+      // Where the text does not say the folder, it may be this one.
+      const [any, up] = [expression('inputs.at'), 'cd .. && git fetch origin main'];
+      expect(jobOf(checkout(), tools, fetch(any), gate), repository).toEqual([]);
+      expect(jobOf(checkout(), tools, fetch('tools', up), gate), repository).toEqual([]);
+    }
+    // And a gate in the checkout of another repository runs none of this one's apps.
+    const other = checkout({ repository: 'acme/tools' });
+    expect(jobOf(checkout(), other, gate)).toEqual([]);
+  });
+
+  test('is asked once what was fetched into it, however many gates run there', () => {
+    const reads = (gates: number): number => {
+      let count = 0;
+      const fetch = {
+        run: 'git fetch origin main',
+        get 'working-directory'() {
+          count += 1;
+          return '.';
+        },
+      };
+      expect(jobOf(checkout(), fetch, ...Array.from({ length: gates }, () => gate))).toEqual([]);
+      return count;
+    };
+    expect(reads(200)).toBe(reads(2));
+  });
 });
 
 describe('ci-gate-jobs · what a script is handed', () => {

@@ -169,7 +169,7 @@ jobs:
       # A pull request away from the scaffold code runs three rows of eleven, and its green run was a
       # push's evidence for all of them. What ran and passed is GitHub's own list of that run's jobs, a
       # re-run's included, so no job records it and none is slower for it. No list is every row, and a
-      # push of prose alone still runs none (`scaffold-smoke`'s `if`).
+      # push that `changes` read as prose alone still runs none (`scaffold-smoke`'s `if`).
       - name: the scaffolds that run left out
         id: scaffold
         if: steps.tested.outputs.tested == 'true'

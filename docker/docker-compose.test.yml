@@ -109,10 +109,16 @@ services:
     # asserts a search leaves the pinned session reading its default ('off'), so hold the old
     # default here rather than let the image's new one leak through. This is a server argument, not
     # an initdb one: the setting needs the extension loaded, which happens after initdb.
+    #
+    # The WAL its standby may still need, 256 MB of RAM once that much was written: every
+    # `DROP DATABASE` checkpoints, and one that stood still for a while found its place recycled and
+    # never streamed again. Here and not in initdb's list, which `postgres-tls` shares and has no standby.
     command:
       - postgres
       - -c
       - hnsw.iterative_scan=off
+      - -c
+      - wal_keep_size=256MB
     ports: ['127.0.0.1:15432:5432']
 
   # A PHYSICAL standby of `postgres`, streaming, for the suites that pause its replay
@@ -121,6 +127,10 @@ services:
   # standby signal and `primary_conninfo`, so the copied postgresql.conf — no fsync, nothing logged
   # below FATAL — is the primary's own. No replication slot: a slot pins WAL on a tmpfs for a
   # standby that may be gone. The cluster is a subdirectory, which `pg_basebackup` creates 0700.
+  #
+  # Healthy is STREAMING, not answering: cut off from its primary it answers all the same, with rows
+  # that get older, and a suite waits for one that never comes. It does not come back by itself:
+  #   docker compose -f docker/docker-compose.test.yml up -d --wait --force-recreate postgres-standby
   postgres-standby:
     <<: *silent
     image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
@@ -141,7 +151,11 @@ services:
     tmpfs: [/var/lib/postgresql/data]
     ports: ['127.0.0.1:15434:5432']
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ultimate -h 127.0.0.1 -p 5432']
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -U ultimate -h 127.0.0.1 -p 5432 &&
+          psql -U ultimate -h 127.0.0.1 -d postgres -tAc 'select status from pg_stat_wal_receiver' | grep -qx streaming
       start_period: 60s
       start_interval: 1s
       interval: 30s

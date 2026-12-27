@@ -34,6 +34,36 @@ const installed = async (buildId = 'build-1') => {
 const preloaded = (body: string, headers: Record<string, string> = {}) =>
   Promise.resolve(new Response(body, { status: 200, headers }));
 
+// A page the server lets a cache answer late (`stale-while-revalidate`, on every `isr` page) is in the
+// browser's own cache as well, which a plain fetch reads, without a network too.
+test('a network-only page is asked of the server, past the browser’s own cache, and no other', async () => {
+  const sw = worker();
+  const modes: Record<string, string> = {};
+  sw.answerWith((request) => {
+    modes[new URL(request.url).pathname] = request.cache;
+    return undefined;
+  });
+  for (const path of ['/live', '/news']) await sw.respondNavigate(path);
+  expect(modes).toMatchObject({ '/live': 'no-cache', '/news': 'default' });
+});
+
+test('a network-only page with a preload is asked for once, and past that cache when the preload fails', async () => {
+  const sw = await installed();
+  const modes: string[] = [];
+  sw.answerWith((request) => {
+    modes.push(request.cache);
+    return undefined;
+  });
+  expect(await (await sw.respondNavigate('/live', preloaded('preloaded'))).text()).toBe(
+    'preloaded',
+  );
+  expect(modes).toEqual([]);
+  const failed = Promise.reject(new TypeError('no network'));
+  failed.catch(() => undefined);
+  await sw.respondNavigate('/live', failed);
+  expect(modes).toEqual(['no-cache']);
+});
+
 describe('navigation preload', () => {
   test('activation enables it', async () => {
     const sw = worker();

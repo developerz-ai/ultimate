@@ -112,7 +112,7 @@ export type JobIndex = (file: number, names: readonly string[]) => boolean;
  * A name is a job when its own value mentions one: the call of a factory, a handle's type, another
  * job. What a value only holds — a callback's body, an option — is that key's, not the value's.
  */
-function jobIndex(files: readonly SourceFile[]): JobIndex {
+function jobIndex(files: readonly SourceFile[], memo?: GuardSources['memoBlank']): JobIndex {
   /** Origin → the names made of it. A file's own name is \`<file>:<name>\`; a bare one is the app's. */
   const made = new Map<string, string[]>([[JOB, []]]);
   const declared = new Set<string>();
@@ -131,7 +131,7 @@ function jobIndex(files: readonly SourceFile[]): JobIndex {
       }
     }
     const spaces = new Set([...file.source.matchAll(FACTORY_SPACE)].map((match) => match[1]));
-    const text = blankScript(file.source, true);
+    const text = blankScriptCode(file.source, memo);
     const closers = closersOf(text);
     const follows = (index: number, what: RegExp): string => {
       what.lastIndex = index;

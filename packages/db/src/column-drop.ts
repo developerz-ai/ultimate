@@ -11,14 +11,17 @@ import { asDeclared, createIndex } from './index-ddl';
 import type { ColumnDescription, TableDescription } from './introspect';
 import { migrationIrreversible } from './migration-errors';
 import { migrationNameArg } from './primary-key';
-import { contractsMarkerFor } from './retired';
+import { type Fate, renameInstead } from './rename-answer';
+import { contractsMarkerFor, standsInTheWay } from './retired';
 import { indexDependsOn } from './retype-dependents';
 import { columnDropNotRetired, columnRebuildNotRetired } from './rolling-errors';
 import { identifier } from './sql';
 
-/** The three `GenerateOptions` fields a drop reads: the migration's name and the two flags. */
+/** What a drop reads of `GenerateOptions`: the migration's name, what it answered, the two flags. */
 export interface DropConsent {
   readonly name: string;
+  /** Every column the name renames or drops (`renamedColumns`), for the lines that print it again. */
+  readonly fates?: readonly Fate[] | undefined;
   readonly allowDestructive?: boolean | undefined;
   readonly rollingUnsafe?: boolean | undefined;
 }
@@ -32,6 +35,7 @@ export interface DropConsent {
 function admitted(
   entity: EntityDescriptionLike,
   column: ColumnDescription,
+  live: TableDescription,
   consent: DropConsent,
   rebuilt: boolean,
 ): boolean {
@@ -39,20 +43,33 @@ function admitted(
   const name = migrationNameArg(consent.name);
   // A column's name is a sidecar's to choose, so it reaches a `fix:` through the shell screen.
   const shown = renderFixShellArg(column.name, '<column>');
+  // The flag already given stays in the line: without it the next run is refused for the release.
+  const again =
+    consent.rollingUnsafe === true
+      ? `x db gen ${name} --allow-destructive --rolling-unsafe`
+      : `x db gen ${name} --allow-destructive`;
+  const instead = unretired && !rebuilt ? renameInstead(entity, live, column, consent) : '';
   if (unretired && consent.rollingUnsafe !== true) {
     throw rebuilt
       ? columnRebuildNotRetired(entity.name, entity.table, column.name, consent.name)
-      : columnDropNotRetired(entity.name, entity.table, column.name, name);
+      : columnDropNotRetired(
+          entity.name,
+          entity.table,
+          column,
+          consent.name,
+          standsInTheWay(column, live),
+          instead,
+        );
   }
   if (consent.allowDestructive !== true) {
     throw rebuilt
       ? migrationIrreversible(
           `making "${entity.table}"."${column.name}" a generated column drops it and adds it back computed, which discards every value stored in it and cannot be undone`,
-          `x db gen ${name} --allow-destructive   # or keep "${shown}" plain and declare the generated column under a new name`,
+          `${again}   # or keep "${shown}" plain and declare the generated column under a new name`,
         )
       : migrationIrreversible(
           `dropping "${entity.table}"."${column.name}" discards its rows and cannot be undone`,
-          `x db gen ${name} --allow-destructive   # or put "${shown}" back in columns and keep it`,
+          `${instead}${again}   # or put "${shown}" back in columns and keep it`,
         );
   }
   return unretired;
@@ -76,7 +93,7 @@ export function admitRebuilds(
   for (const column of entity.columns) {
     const held = recorded.get(column.column);
     if (held === undefined || !becomesGenerated(column, held)) continue;
-    if (admitted(entity, held, consent, true)) unretired = true;
+    if (admitted(entity, held, live, consent, true)) unretired = true;
   }
   return unretired;
 }
@@ -136,7 +153,7 @@ export function dropColumns(
   if (leaving.length === 0) return false;
   let unretired = false;
   for (const column of leaving) {
-    if (admitted(entity, column, consent, false)) unretired = true;
+    if (admitted(entity, column, live, consent, false)) unretired = true;
   }
   restoreDependents(live, new Set(leaving.map((column) => column.name)), plan, plans);
   for (const column of leaving) {

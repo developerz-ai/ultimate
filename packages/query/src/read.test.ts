@@ -14,7 +14,7 @@ import {
   resetTiers,
   tag,
 } from '@ultimat3/cache';
-import { ctxOf, userActor } from '@ultimat3/core';
+import { ctxOf, runWithContext, userActor } from '@ultimat3/core';
 import { allow, can } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { cacheKeyFor, DEFAULT_READ_CACHE_TTL_MS, readAuthority } from './cache';
@@ -318,12 +318,17 @@ describe("buildSource's live surface: total() when the source implements it", ()
       'liveTotalFeed',
     );
 
-    const live = await sourceFor(target, { orgId: ORG }, { ctx: allowedCtx, surface: 'live' });
-    expect(live).toBe(totalSource);
+    // Told by what it answers: a source comes back bound to the context it was built in.
+    const built = (surface: 'live' | 'server') =>
+      runWithContext(allowedCtx, () => sourceFor(target, { orgId: ORG }, { surface }));
+    const live = await built('live');
+    expect(await live.execute()).toEqual([{ tag: 'total' }]);
+    expect(live.toSQL()).toEqual(totalSource.toSQL());
     expect(totalCalls).toBe(1);
 
-    const server = await sourceFor(target, { orgId: ORG }, { ctx: allowedCtx, surface: 'server' });
-    expect(server).toBe(plainSource);
+    const server = await built('server');
+    expect(await server.execute()).toEqual([{ tag: 'plain' }]);
+    expect(server.toSQL()).toEqual(plainSource.toSQL());
     expect(totalCalls).toBe(1); // unchanged — a non-live surface never calls total(), even present
   });
 
@@ -337,8 +342,12 @@ describe("buildSource's live surface: total() when the source implements it", ()
       'liveNoTotalFeed',
     );
 
-    const live = await sourceFor(target, { orgId: ORG }, { ctx: allowedCtx, surface: 'live' });
-    expect(live).toBe(noTotalSource);
+    const live = await runWithContext(allowedCtx, () =>
+      sourceFor(target, { orgId: ORG }, { surface: 'live' }),
+    );
+    expect(await live.execute()).toEqual([{ tag: 'no-total' }]);
+    expect(live.toSQL()).toEqual(noTotalSource.toSQL());
+    expect(live.total).toBeUndefined();
   });
 });
 

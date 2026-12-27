@@ -37,7 +37,7 @@ The reference is split by family; every command heading keeps its anchor on the 
 
 ## Command index
 
-`As of 2026-10`. **shipped** = implemented in `packages/cli`; **planned** = specified, not yet built — calling it exits with `X_NOT_IMPLEMENTED` and a `fix:` line pointing at the closest shipped command.
+`As of 2026-12`. **shipped** = implemented in `packages/cli`, and every row is. A name that is not a command exits with `X_CLI_UNKNOWN_COMMAND`, whose cause lists the ones there are.
 
 | Command | Does | Status |
 |---|---|---|

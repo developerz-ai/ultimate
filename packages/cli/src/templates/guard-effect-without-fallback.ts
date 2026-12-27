@@ -20,7 +20,7 @@ const source =
 // the app draws is
 // \`<EffectCanvas draw={…} fallback={…} />\`. An error.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -39,10 +39,13 @@ const SIGNATURES: readonly (readonly [RegExp, string])[] = [
 
 ${TS_BLANK_SOURCE}
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function effectsWithoutFallback(files: readonly SourceFile[]): readonly Finding[] {
+export function effectsWithoutFallback(
+  files: readonly SourceFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const text = blankScript(file.source);
+    const text = blankScriptComments(file.source, memo);
     for (const [pattern, name] of SIGNATURES) {
       for (const match of text.matchAll(pattern)) {
         const at = \`\${file.path}:\${text.slice(0, match.index).split('\\n').length}\`;
@@ -66,6 +69,7 @@ export const guard: Guard = {
       code
         .filter((file) => !/\\.(?:test|spec)\\.tsx$/.test(file.path))
         .map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
     );
   },
 };

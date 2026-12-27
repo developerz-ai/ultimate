@@ -41,12 +41,13 @@ export function excludedImports(
   resolve: Resolve,
   devOnly: ReadonlySet<string> = new Set(),
   ignore: IgnoreName = SCAFFOLDED_IGNORE,
+  memo?: GuardSources['memoBlank'],
 ): readonly Finding[] {
   const known = new Set(files.map((file) => file.path));
   const findings: Finding[] = [];
   for (const file of files) {
     if (!loadedInImage(file.path, ignored)) continue;
-    const text = blank(file.source);
+    const text = blank(file.source, memo);
     for (const { spec, index } of valueImports(text)) {
       // \`fixture-in-image\` reports these, by this same resolution; one mistake, one finding.
       if (devOnly.has(packageOf(spec)) || TEST_FILE.test(spec)) continue;
@@ -72,7 +73,7 @@ export const guard: Guard = {
     const image = await imageOf(sources);
     if (image === undefined) return [];
     const { files, ignored, devOnly, ignore } = image;
-    return excludedImports(files, ignored, resolverOf(image), devOnly, ignore);
+    return excludedImports(files, ignored, resolverOf(image), devOnly, ignore, sources.memoBlank);
   },
 };
 `;

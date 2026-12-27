@@ -24,7 +24,7 @@ const source =
 // of that same selector in the same sheet sets one. Read: \`{apps,packages}/**/*.scss\`.
 // REPORT ONLY (\`severity: 'warning'\`): listed, never red.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -140,8 +140,11 @@ function quoteEnd(text: string, from: number, quote: string): number {
  * to the selector outside them. A \`@mixin\`/\`@function\` body is skipped: its \`&\` is whoever
  * includes it, which a text scan cannot know.
  */
-function rulesOf(scss: string): { readonly rules: Rule[]; readonly wide: Wide[] } {
-  const text = blank(scss);
+function rulesOf(
+  scss: string,
+  memo?: GuardSources['memoBlank'],
+): { readonly rules: Rule[]; readonly wide: Wide[] } {
+  const text = memo?.(blank, scss) ?? blank(scss);
   const rules: Rule[] = [];
   const wide: Wide[] = [];
   // Each open block: the selectors it stands for (\`undefined\` for a skipped body), the at-rules
@@ -234,10 +237,13 @@ const baseOf = (selector: string): string =>
   selector.replaceAll(NOT, '').replaceAll(STATE_GLOBAL, '').replaceAll(/\\s+/g, ' ').trim();
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function unstatedStateColours(files: readonly StyleFile[]): readonly Finding[] {
+export function unstatedStateColours(
+  files: readonly StyleFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const { rules, wide } = rulesOf(file.scss);
+    const { rules, wide } = rulesOf(file.scss, memo);
     for (const rule of wide) {
       const at = \`\${file.path}:\${rule.line}\`;
       findings.push({
@@ -287,7 +293,10 @@ export const guard: Guard = {
   severity: 'warning',
   async check(_root, sources) {
     const sheets = await sources.files('{apps,packages}/**/*.scss');
-    return unstatedStateColours(sheets.map((file) => ({ path: file.path, scss: file.text })));
+    return unstatedStateColours(
+      sheets.map((file) => ({ path: file.path, scss: file.text })),
+      sources.memoBlank,
+    );
   },
 };
 `;

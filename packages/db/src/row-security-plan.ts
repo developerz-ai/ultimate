@@ -11,6 +11,7 @@ import {
   enableRowSecuritySql,
   ROW_SECURITY_POLICY,
   renewRowSecuritySql,
+  SCHEMA_LOCKDOWN_SQL,
   tenantRule,
 } from './row-security';
 import type { WrittenTenantPolicy } from './row-security-written';
@@ -32,6 +33,8 @@ export interface RowSecurityPlanInput {
   readonly recorded: ReadonlySet<string>;
   /** What the migrations wrote as each table's policy; a table absent here is left as it is. */
   readonly written: ReadonlyMap<string, WrittenTenantPolicy>;
+  /** The migrations hold this release's lockdown of the schema already. */
+  readonly locked?: boolean | undefined;
   /** The migrator role the app role's grants are issued from, or none (grants left to the operator). */
   readonly appRole?: string | undefined;
 }
@@ -64,6 +67,22 @@ export function rowSecurityPlan(plan: Plan, input: RowSecurityPlanInput): void {
     }
   }
 }
+
+/**
+ * The lockdown of the schema, once, ahead of every statement whose names are looked up there. Only
+ * an app whose tables carry a policy: without one the migrator's rights are nobody's way around it.
+ * No reversal: rolling back a release is no reason to let every role create there again.
+ */
+export const schemaLockdown = (input: RowSecurityPlanInput): readonly string[] =>
+  input.enabled && input.tenantTables.length > 0 && !input.locked ? [SCHEMA_LOCKDOWN_SQL] : [];
+
+/** The tables this migration gives their policy: the wanted ones no snapshot records with one. */
+export const newlyGuarded = (input: RowSecurityPlanInput): ReadonlySet<string> =>
+  new Set(
+    (input.enabled ? input.tenantTables : []).flatMap(({ table }) =>
+      input.recorded.has(table) ? [] : [table],
+    ),
+  );
 
 /** The tables whose policy a release wrote for another column, or for the same one's older type. */
 export const movedPolicies = (input: RowSecurityPlanInput): readonly TenantTable[] =>

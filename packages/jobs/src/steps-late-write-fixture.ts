@@ -215,17 +215,19 @@ export function stepsLateWrites(label: string, harness: EndingsHarness): void {
 
   // The wait is on the record, and is only asked for once more: its poll and its wake are the run's from
   // the moment it is stored. An event published before the hand-back found the row running.
-  // Answered by that look, or failed by it, it has no more to do with when the run wakes.
-  for (const [look, does] of [
-    ['stalls', 'stalls still wakes the run'],
-    ['answers', 'answers it leaves the wake to the sleep'],
-    ['fails', 'fails it does too, the body having caught that'],
+  // Answered by that look once the sleep has parked the body, it makes the run due for the answer. Failed
+  // by it, it has no more to do with when the run wakes.
+  for (const [look, does, wakesIn] of [
+    ['stalls', 'stalls still wakes the run', WAKING_EVENT_POLL_MS],
+    ['answers', 'answers it beside a sleep wakes the run at once', 0],
+    ['fails', 'fails it leaves the wake to the sleep, the body having caught that', 30 * 24 * HOUR],
   ] as const) {
     const stalls = look === 'stalls';
     test(`${label}: a wait whose second look ${does}`, async () => {
       const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
       const woken: string[] = [];
       let finds = 0;
+      const parked = gate();
       const busNow = await harness.now(await harness.driver());
       const bus: EventLookup = {
         now: () => Promise.resolve(busNow),
@@ -234,6 +236,7 @@ export function stepsLateWrites(label: string, harness: EndingsHarness): void {
         find: async () => {
           finds += 1;
           if (finds === 2 && stalls) return never();
+          if (finds === 2) await parked.opened;
           if (finds === 2 && look === 'fails') throw new CarrierDown();
           return finds === 1 ? undefined : { id: 'e', payload: {}, publishedAt: busNow + 1 };
         },
@@ -254,12 +257,13 @@ export function stepsLateWrites(label: string, harness: EndingsHarness): void {
       const first = await run.attempt();
       await until(async () => (await run.step('pause')) !== undefined && finds === 2);
       await run.over(first);
+      parked.open();
       const { outcome, resumeAt } = await run.endsWithin(first, LEASE_MS + 5_000);
       const said = warn.mock.calls.filter(([line]) => line === 'jobs.step.abandoned');
       warn.mockRestore();
       const left = (resumeAt ?? Number.NaN) - (await harness.now(run.driver));
       expect([outcome, woken, said]).toEqual(['suspended', stalls ? [PAID] : [], []]);
-      expect(Math.abs(left - (stalls ? WAKING_EVENT_POLL_MS : 30 * 24 * HOUR))).toBeLessThan(5_000);
+      expect(Math.abs(left - wakesIn)).toBeLessThan(5_000);
     });
   }
 }

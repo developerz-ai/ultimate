@@ -22,7 +22,7 @@ const source = (): string => `// focus-visible: the focus ring is replaced, neve
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
 // step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -133,10 +133,13 @@ function selectorBefore(text: string, start: number): string {
 }
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function unreplacedFocusRings(files: readonly StyleFile[]): readonly Finding[] {
+export function unreplacedFocusRings(
+  files: readonly StyleFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const scss = blankComments(file.scss);
+    const scss = memo?.(blankComments, file.scss, 'x:two-pass-comments:v1') ?? blankComments(file.scss);
     for (const match of scss.matchAll(DECLARATION)) {
       const property = (match[1] ?? '').toLowerCase();
       const value = (match[2] ?? '').trim();
@@ -166,7 +169,10 @@ export const guard: Guard = {
   async check(_root, sources) {
     // The run's ONE read of the stylesheets: every guard asking for this glob shares the walk.
     const sheets = await sources.files('{apps,packages}/**/*.scss');
-    return unreplacedFocusRings(sheets.map((file) => ({ path: file.path, scss: file.text })));
+    return unreplacedFocusRings(
+      sheets.map((file) => ({ path: file.path, scss: file.text })),
+      sources.memoBlank,
+    );
   },
 };
 `;

@@ -35,13 +35,16 @@ const board = (
     renderItem: (item: string) => item,
     label: 'Posts',
     onMove: () => undefined,
-    selection: {
-      name: 'ids',
-      form: 'bulk',
-      label: (item: string) => `Select ${item}`,
-      value: NO_SELECTION,
-      ...selection,
-    },
+    // The caller's own getters stay getters: an `onChange` may come and go.
+    selection: Object.defineProperties(
+      {
+        name: 'ids',
+        form: 'bulk',
+        label: (item: string) => `Select ${item}`,
+        value: NO_SELECTION,
+      },
+      Object.getOwnPropertyDescriptors(selection),
+    ),
   });
 
 const boxFor = (nodes: readonly RenderNode[], key: string): RenderNode => {
@@ -246,8 +249,49 @@ describe('Board selection with a callback', () => {
     expect(seen).toEqual([]);
   });
 
-  test('without a callback no long press is bound', () => {
-    const nodes = board({});
+  // was: "without a callback no long press is bound"
+  test('a callback that comes after the card is built hears it; with none the press is the browser’s', () => {
+    jest.useFakeTimers();
+    const seen: RowSelection[] = [];
+    let onChange: ((next: RowSelection) => void) | undefined;
+    const nodes = board({
+      get onChange() {
+        return onChange;
+      },
+    });
+    const listeners = new Map<string, (event: unknown) => void>();
+    attachRef(bodyOf(nodes, 'p1'), {
+      addEventListener: (type: string, fn: (event: unknown) => void) => listeners.set(type, fn),
+    });
+    /** Held, then lifted: whether the menu and the click of it were taken from the browser. */
+    const hold = (): boolean[] => {
+      listeners.get('pointerdown')?.({ pointerType: 'touch', clientX: 5, clientY: 5 });
+      jest.advanceTimersByTime(1_000);
+      return ['contextmenu', 'click'].map((type) => {
+        let taken = false;
+        const preventDefault = (): void => {
+          taken = true;
+        };
+        listeners.get(type)?.({ detail: 1, preventDefault, stopPropagation: () => {} });
+        return taken;
+      });
+    };
+    const none = [false, false];
+    expect([hold(), seen.length]).toEqual([none, 0]);
+    onChange = (next) => seen.push(next);
+    expect([hold(), seen]).toEqual([[true, true], [{ kind: 'keys', keys: ['p1'] }]]);
+    onChange = undefined;
+    expect([hold(), seen.length]).toEqual([none, 1]);
+  });
+
+  test('a board with no selection binds no long press', () => {
+    const nodes = renderNodes(Board, {
+      groups: COLUMNS,
+      itemKey: (item: string) => item,
+      renderItem: (item: string) => item,
+      label: 'Posts',
+      onMove: () => undefined,
+    });
     let bound = 0;
     attachRef(bodyOf(nodes, 'p1'), {
       addEventListener: () => {

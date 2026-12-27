@@ -62,12 +62,13 @@ export function testImportsInImage(
   devOnly: ReadonlySet<string>,
   resolve: Resolve = resolverOf({ packages: [], paths: {} }),
   ignore: IgnoreName = SCAFFOLDED_IGNORE,
+  memo?: GuardSources['memoBlank'],
 ): readonly Finding[] {
   const image = { devOnly, ignored, resolve, known: new Set(files.map((file) => file.path)) };
   const findings: Finding[] = [];
   for (const file of files) {
     if (!loadedInImage(file.path, ignored)) continue;
-    const text = blank(file.source);
+    const text = blank(file.source, memo);
     for (const { spec, index } of valueImports(text)) {
       if (!isTestOnly(spec, file.path, image)) continue;
       const at = \`\${file.path}:\${lineOf(text, index)}\`;
@@ -93,7 +94,7 @@ export const guard: Guard = {
     const image = await imageOf(sources);
     if (image === undefined) return [];
     const { files, ignored, devOnly, ignore } = image;
-    return testImportsInImage(files, ignored, devOnly, resolverOf(image), ignore);
+    return testImportsInImage(files, ignored, devOnly, resolverOf(image), ignore, sources.memoBlank);
   },
 };
 `;

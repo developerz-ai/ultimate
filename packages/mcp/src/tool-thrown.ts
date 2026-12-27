@@ -7,6 +7,7 @@ import { toProblem } from '@ultimat3/http';
 import type { McpOutcome } from './audit';
 import { outcomeForCode } from './audit';
 import type { McpAuditor } from './audit-hook';
+import { hangUpOf, type Thrown } from './failure-report';
 import { asFrameworkError, renderFrameworkError } from './framework-error';
 import type { AnyMcpTool, McpCaller } from './registry';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
@@ -17,6 +18,12 @@ const toolErrors = new WeakMap<object, unknown>();
 /** Local-only extraction: serialized answers deliberately carry no thrown-value provenance. */
 export function toolErrorOf(answer: unknown): unknown {
   return typeof answer === 'object' && answer !== null ? toolErrors.get(answer) : undefined;
+}
+
+/** `answer`, with what a route in this process raises for it. */
+export function raising(answer: JsonRpcResponse, { error }: Thrown): JsonRpcResponse {
+  toolErrors.set(answer, error);
+  return answer;
 }
 
 /** Stamping changes the envelope, never the in-process diagnostic it belongs to. */
@@ -36,6 +43,8 @@ function associated(
   meta?: Readonly<Record<string, unknown>>,
 ): JsonRpcResponse {
   if (typeof error !== 'object' || error === null) return answer;
+  const left = hangUpOf(error);
+  if (left !== undefined) return raising(answer, left);
   if (audience === 'developer') {
     toolErrors.set(answer, error);
     return answer;

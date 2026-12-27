@@ -41,7 +41,7 @@ export interface AdminActionButton {
  * The reason on a `failed` action entry. A key the view renders — never a sentence carried out of
  * a caught value, which is how a database message or an attacker's string reaches an audit log.
  */
-const ACTION_FAILED_REASON = 'admin.error.action-failed';
+export const ACTION_FAILED_REASON = 'admin.error.action-failed';
 
 /** The reason an action refused by its own `when()` is answered and audited with. */
 export const ACTION_NOT_APPLICABLE_REASON = 'admin.error.action-not-applicable';

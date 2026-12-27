@@ -331,6 +331,16 @@ describe('unit · searchDocs · a question that is a command line', () => {
     expect(better('x g route offline', form, says)).toBe(says);
   });
 
+  test('a path is an argument, and the command ends before it', () => {
+    const says = 'run x g route <path>, then open it';
+    for (const path of ['/offline', 'casos/[id]/notificar']) {
+      expect(better(`x g route ${path}`, `a route of ours, ${path}`, says)).toBe(says);
+    }
+    // One in a sentence makes no command of it: these words owe half of themselves.
+    const dev = page('wiki.A', 'x dev opens a port');
+    expect(searchDocs([dev], 'x dev does not find my page at /offline')).toEqual([]);
+  });
+
   test('its words end where they end, and wrap where the prose wraps', () => {
     const says = 'then run x db\n  seed: it is safe to repeat';
     for (const other of [

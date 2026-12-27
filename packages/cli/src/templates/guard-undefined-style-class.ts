@@ -20,7 +20,7 @@ const source =
 // only known when the component runs. A sheet that does not compile, or is not there, is a finding
 // at its import: no read off it can be checked, and a rule that read nothing never passes.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -78,10 +78,11 @@ const nearest = (name: string, declared: readonly string[]): string | undefined 
 export async function undefinedStyleClasses(
   files: readonly MarkupFile[],
   classesOf: CompiledClasses,
+  memo?: GuardSources['memoBlank'],
 ): Promise<readonly Finding[]> {
   const findings: Finding[] = [];
   for (const file of files) {
-    const tsx = blankComments(file.tsx);
+    const tsx = memo?.(blankComments, file.tsx) ?? blankComments(file.tsx);
     for (const imported of tsx.matchAll(SHEET_IMPORT)) {
       const binding = imported[1] ?? '';
       const sheet = resolve(file.path, imported[2] ?? '');
@@ -139,6 +140,7 @@ export const guard: Guard = {
         const error = await sources.compileError?.(sheet);
         return error === undefined ? undefined : { error };
       },
+      sources.memoBlank,
     );
   },
 };

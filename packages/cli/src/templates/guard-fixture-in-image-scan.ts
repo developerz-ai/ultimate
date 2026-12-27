@@ -25,7 +25,7 @@ export interface ScriptFile {
   readonly source: string;
 }
 
-const blank = (text: string): string => blankScript(text);
+const blank = blankScriptComments;
 
 const lineOf = (text: string, index: number): number => text.slice(0, index).split('\\n').length;
 

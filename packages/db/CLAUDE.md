@@ -114,7 +114,8 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
 - **`-- transaction: false` runs a migration outside a transaction** (`concurrent-index.ts`); a
   concurrent statement in a transactional one is `X_MIGRATION_CONCURRENT_IN_TRANSACTION`. Full rule: `docs/history/db.md`.
 - **`migrate-lock-retry.ts` sends again on `X_DB_LOCK_TIMEOUT`**.
-- **`rolling.ts` decides WHAT a previous release trips over** (a closed list); `rolling-errors.ts` holds every `X_MIGRATION_ROLLING_UNSAFE`. Full rule: `docs/history/db.md`.
+- **`rolling.ts`: WHAT a previous release trips over**, a closed list (`docs/history/db.md`).
+- **Read a name off SQL with `sql-tokens.ts`**, never a regex: `"a""b"`.
 - **The advisory lock is held by one pinned session, and `migrate()`/`rollback()` run every statement
   on it.** `lock: false` reserves nothing and takes no lock; no shipped path passes it
   (`migrate-pin.test.ts`). `migrate.live.test.ts` pins concurrent and failed-midway runs.
@@ -133,7 +134,6 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
 - **`generate.ts` reads an index, never re-derives one** — `IndexDescriptionLike` carries columns,
   unique, `where`, `order`, `using`, and (`index-key-ddl.ts`) `expression`, `orders`, `include`,
   `operatorClass`; each absent hashes as before. No column is `X_INVARIANT`.
-- **An index's ACCESS METHOD is carried end to end**.
 - **`index-plan.ts` walks both directions**; a removal and a `concurrently: true` build on a live table go to the non-transactional step (`concurrent-plan.ts`). Full rule: `docs/history/db.md`.
 - **An entity's INVARIANTS reach the DDL** (`invariant-ddl.ts`): `check` a named constraint, `unique` a unique index, `assert` nothing. Full rule: `docs/history/db.md`.
 - **A COLUMN's CHECK is a named constraint too** (`check-ddl.ts`): one list (`declaredChecks` =
@@ -144,33 +144,32 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
   carrying only `hasDefault` is reported on `GeneratedMigration.unrendered` and a `-- UNRENDERED`
   comment block — never a refusal, never on an empty diff.
 - **`literal()` DOES receive caller input** (`column-default.ts`); `E'…'` only with a backslash, so
-  every migration on disk stays byte-identical (`generate-default.live.test.ts`, `sql.test.ts`).
+  every migration on disk stays byte-identical.
   `readonly-role.ts` and `branch.ts` are safe only by their ordering after `identifier()`.
 - **A retype spans its default** (`retypeOverDefault`): `42804` otherwise.
 - **A retype moves its dependents aside** (`retype-dependents.ts`, `retype-keys.ts`): the ordinary diff puts them back, never twice. Full rule: `docs/history/db.md`.
 - **A generated column** (`generated-column.ts`): plain → generated rebuilds (`rebuilt`), consented
-  as a drop (`column-drop.ts`); rest: `docs/history/db.md` (2026-10-31). `generate-generated-{column,rebuild}.live.test.ts`.
+  as a drop (`column-drop.ts`); rest: `docs/history/db.md` (2026-10-31).
 - **`REPLICA IDENTITY FULL` is a PARAMETER** (`GenerateOptions.replicaIdentityFull`, from the CLI's
   `db-generate.ts`; `replica-identity.ts`): recorded `true` or absent, as a union; last in `up`; an
   undeclared name skipped; `down` reverts it unless this migration created the table.
 - **`appendOnly: true` is a trigger** (`generate-append-only.ts`, `ultimate_append_only`); drift is
   `X_APPEND_ONLY_TRIGGER_MISSING` (`drift-append-only.ts`).
 - **A foreign key is `alter table … add constraint`** after every table statement (`foreign-key-plan.ts`); a table drop's bucket runs first, children-first (`drop-order.ts`). Full rule: `docs/history/db.md`.
-- **`same-tenant.ts`**: `sameTenant` is `foreignKeysOf`'s composite; `withSameTenantIndexes` opens `generateMigration` and `snapshotOf`, idempotent; `set null (a)` is one spelling. `foreign-key-plan.test.ts`. Why: `docs/history/db.md` (2026-11-02).
+- **`same-tenant.ts`**: `sameTenant` is `foreignKeysOf`'s composite; `withSameTenantIndexes` opens `generateMigration` and `snapshotOf`, idempotent; `set null (a)` is one spelling. Why: `docs/history/db.md` (2026-11-02).
 - **The deferred step holds keys too** (`concurrent-plan.ts`, phases in `stepStatements`; `down` reversed).
 - **Lifecycle triggers are one list per table** (`generate-triggers.ts`: `declaredTriggers`,
   `triggerPlan`, `recordTriggers`): `history` → `ultimate_history` + `ultimate_history_guard`
   (`generate-history.ts`), each `countedIn` → `ultimate_count_<crc32>` on the CHILD
   (`generate-counter.ts`). Triggers, not the repository: only a trigger sees `updateAll`, a cascade
   and raw SQL. A history image stores `HistoryDescriptionLike.text` (`int8`/`numeric`) as digits and
-  `.instants` (`timestamptz`) as UTC ISO ms, as memory does (`generate-history-values.live.test.ts`).
+  `.instants` (`timestamptz`) as UTC ISO ms, as memory does.
   Recorded on the snapshot; a NEW counter is recounted in the same migration. Drift:
   `drift-triggers.ts` (`X_LIFECYCLE_TRIGGER_MISSING`; `retain` on a partitioned table is
   `X_ENTITY_RETAIN_INVALID`).
-- **Views**: `generate-view.ts`.
 - **The tenant policy** (`row-security.ts`) reads each setting in a subquery, once per statement. An older text is renewed by the next `x db gen` (`renewPolicies`), never in the transaction. Changing it: `RELEASED` and `row-security-escape-fixture.ts`.
-- **`partitionBy`** (`generate-partition.ts`): one plpgsql `ultimate_partitions` named/bounded for migration and `partitionMaintenance` alike; `X_MIGRATION_PARTITION_CHANGE`. README.
-- **`retired.ts`: a retired column**.
+- **`partitionBy`** (`partition-function.ts`): one function for migration and job. It runs as its owner: believe no argument of another role. New attack: `partition-security-fixture.ts`. README.
+- **`retired.ts`: a retired column. A renamed one is asked, never guessed** (`rename-answer.ts`): the migration's NAME answers, no flag. `column-rename.ts` moves the recorded schema first; every other arm diffs under the new name. A new object on a column: a case in `column-rename-fixture.ts`.
 - **`entity-shape.ts` holds the `*Like` interfaces** (every later field optional).
 - **`snapshot-json.ts` writes a fixed point of Biome** (an array collapses when it fits at `<= 100`
   with its trailing comma); `snapshot-json.test.ts` runs `biome format`.

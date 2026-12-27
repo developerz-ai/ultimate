@@ -2,7 +2,6 @@
 
 ### Fixed
 
-- `@ultimat3/cli`: `contract-diff` visibly warns in CI when its only baseline is the tested commit: nothing was compared, though the step stays green. The warning names the workflow repair before verification. For a PR merge checkout, set `actions/checkout` to `fetch-depth: 2`, then run `git update-ref "refs/remotes/origin/$GITHUB_BASE_REF" HEAD^1`; depth alone does not name the base. For push builds, set `fetch-depth: 0` or run `git fetch --deepen=1` to make the previous commit available before verification. Other checkouts must fetch a distinct base, as the warning directs (#1977).
 - `@ultimat3/cli`: a test helper under `packages/db/src` is no longer part of the schema. The `drift` step asked for `x db gen` when one was added or edited, and the re-recorded hash then collided with every open branch that brought a migration. Left out are `*.fixture.ts`, `*-fixture.ts` and a folder called `testing/`, as `*.test.ts` was before. A seed or SQL kept as text there still counts. Nothing to do on the upgrade: a hash recorded before stays valid. The first edit of such a helper may ask for `x db gen` once more, unless a migration was generated since (#1949).
 
 ### Added

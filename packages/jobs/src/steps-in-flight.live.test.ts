@@ -13,6 +13,7 @@ import { stepsLateWrites } from './steps-late-write-fixture';
 import { stepsLeftBehind } from './steps-left-behind-fixture';
 import { stepsThatLose } from './steps-losers-fixture';
 import { stepsInOrder } from './steps-order-fixture';
+import { stepsWokenFor } from './steps-woken-for-fixture';
 
 const url = Bun.env['TEST_REDIS_URL'] ?? '';
 const clock = frozenClock('2026-12-23T00:00:00.000Z');
@@ -53,6 +54,7 @@ describe.skipIf(url === '')(
     stepsLeftBehind('redis', harness, { operator: false });
     stepsHeldAround('redis', harness);
     stepsInOrder('redis', harness);
+    stepsWokenFor('redis', harness);
     stepsThatLose('redis', harness);
     stepsCutShort('redis', harness);
   },

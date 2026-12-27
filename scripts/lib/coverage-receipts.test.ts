@@ -131,7 +131,8 @@ describe('unit · coverage receipts', () => {
     await writeReceipt(dir, '1/2', ['cli#1/2', 'cli#2/2', 'core']);
     const [finding] = unreportedFindings(UNITS, await readReceipts(dir), '4711');
     expect(finding?.cause).toContain('none of shard 2/2');
-    expect(finding?.fix).toStartWith('gh run rerun 4711 ');
+    // Without `--failed`, which would run only the merge again.
+    expect(finding?.fix.split('#')[0]?.trim()).toBe('gh run rerun 4711');
   });
 
   test('a unit on no receipt is unmeasured, and named with the command that measures it', async () => {

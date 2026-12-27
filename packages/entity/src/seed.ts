@@ -18,6 +18,7 @@ import {
   MAX_KEY_READS,
   type SeedTurn,
   type SeedTurns,
+  sayTwoRows,
   seedBody,
   seedTurns,
   updateByNullKey,
@@ -318,6 +319,7 @@ export const defineSeed = (
         // transaction itself and ignores it.
         const undo: RepoOptions = tx === undefined ? {} : { tx };
         const turns = given ?? seedTurns();
+        const said = new Set<string>();
         /**
          * One read of the key and, in a turn (`seedTurns`), the write it asks for. `undefined` when
          * the row went in between, and with no turn when there is something to write: what is read
@@ -343,13 +345,18 @@ export const defineSeed = (
           // was absent, the write landed on it with `deleted_at` spared, and every replay said
           // `'inserted'` for a row nobody can see. A soft delete is a decision a seed replayed on
           // every boot does not undo — skipped, as `insert`'s do-nothing conflict skips it.
-          const found = await repo.findMany({
-            where,
-            limit: 1,
-            includeDeleted: true,
-          });
-          const stored = found.rows[0];
-          if (stored !== undefined && entity.$softDelete && isStamped(stored)) return 'skipped';
+          // Two of them, where a NULL in the key lets no index refuse the second.
+          const nullKey = holdsNullKey(entity, row, key.by);
+          const limit = nullKey ? 2 : 1;
+          const { rows } = await repo.findMany({ where, limit, includeDeleted: true });
+          const [stored, other] = rows;
+          const isGone = (each: Row) => entity.$softDelete && isStamped(each);
+          if (stored !== undefined && isGone(stored)) return 'skipped';
+          if (stored !== undefined && other !== undefined) {
+            // A deleted one behind the first may stand before a second that is live.
+            const next = isGone(other) ? (await repo.findMany({ where, limit })).rows[1] : other;
+            if (next !== undefined) sayTwoRows(said, entity, [stored, next]);
+          }
           const preserve: readonly string[] = key.preserve ?? [CREATED_AT_COLUMN];
           // Only what the CALLER named, and never a key the table generates: `$parse` fills a
           // fresh uuid and a `defaultNow()` into `row`, which no stored row can equal — so a
@@ -367,7 +374,6 @@ export const defineSeed = (
             return 'skipped';
           }
           if (turn === undefined) return undefined;
-          const nullKey = holdsNullKey(entity, row, key.by);
           if (stored === undefined && nullKey) assertSeesCommitted(entity.$name, turn);
           if (stored === undefined && entity.$appendOnly) {
             // An appendOnly table refuses `do update` outright, even with nothing to update; a

@@ -57,8 +57,11 @@ export interface StepOrder {
   judged<T>(name: string, verdict: () => Promise<T>): Promise<T>;
   /** How many answers the body has been given: taken as it asks for a step, handed to `answer`. */
   given(): number;
-  /** Until the answer of `name` may go to the body: after each step completed before it. */
-  answer(name: string, askedAt: number): Promise<void>;
+  /**
+   * Until the answer of `name` may go to the body: after each step completed before it. `true` for one
+   * this attempt has put on the record, `false` for a replay's.
+   */
+  answer(name: string, askedAt: number): Promise<boolean>;
   /**
    * For whatever ends a body, a failure or a park: until the body has the answer of every step completed
    * before it, one whose record is on its way included. At once, it would beat an answer the run had, or
@@ -287,10 +290,11 @@ export function stepOrder(
     given: () => given,
     async answer(name, askedAt) {
       const entry = byName.get(name);
-      if (entry === undefined) return;
+      if (entry === undefined) return false;
       const doubted = (): boolean => doubt !== undefined && entry.index > doubt.index;
       if (!doubted()) await turn(entry, askedAt);
       if (doubted()) throw doubt?.why;
+      return !entry.replayed;
     },
     settled(end) {
       const endsAt = ambientClock().monotonic() + LANDS_WITHIN_MS;

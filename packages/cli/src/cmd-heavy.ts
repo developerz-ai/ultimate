@@ -41,7 +41,7 @@ const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
 /**
  * The run as the ledger's files, the wait lines and a finding name it: a command line may hold a
  * credential, and each of them is read by others, so none is ever given it as it was typed. What the
- * command is given as one is cut from the label as well, however short it is.
+ * command is given as one is cut from the label and the folder as well, however short it is.
  */
 function shownRun(ctx: CommandContext) {
   const { json, passthrough } = ctx.args;
@@ -54,7 +54,10 @@ function shownRun(ctx: CommandContext) {
   const line = mainLineCommand(shown(flags), shown(passthrough));
   const whole = line === mainLineCommand(flags, passthrough);
   const label = flagString(ctx.args, 'label');
+  const [cwd = ''] = shown([ctx.cwd]);
   return {
+    /** To read alone: the command runs in `ctx.cwd`. */
+    cwd,
     label: (label === undefined ? shown(passthrough).slice(0, 3) : shown([label])).join(' '),
     /** The command as the caller typed it, less `--short`: what its refusal tells them to run. */
     again: whole
@@ -107,12 +110,12 @@ async function runKnown(ctx: CommandContext, limitMs: number): Promise<CommandRe
     example: 'x heavy run --max-wait 300 -- bun test',
   });
   const short = flagBool(ctx.args, 'short');
-  const { label, again } = shownRun(ctx);
+  const { again, cwd, label } = shownRun(ctx);
   const queued = performance.now();
   let startedAt = queued;
   const request = {
     label,
-    cwd: ctx.cwd,
+    cwd,
     env: ctx.env,
     unitMb: mb ?? DEFAULT_RUN_MB,
     ...(maxWait === undefined ? {} : { maxWaitMs: maxWait * 1000 }),

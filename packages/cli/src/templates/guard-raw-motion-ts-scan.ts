@@ -45,6 +45,15 @@ export const blankScript = (text: string, strings = false): string => {
   parts.push(text.slice(kept));
   return parts.join('');
 };
+
+const blankScriptStrings = (text: string): string => blankScript(text, true);
+
+/** Each mode has its own key because separate emitted modules embed this same scanner. */
+export const blankScriptComments = (text: string, memo?: GuardSources['memoBlank']): string =>
+  memo?.(blankScript, text, 'x:ts-comments:v1') ?? blankScript(text);
+
+export const blankScriptCode = (text: string, memo?: GuardSources['memoBlank']): string =>
+  memo?.(blankScriptStrings, text, 'x:ts-code:v1') ?? blankScriptStrings(text);
 `;
 
 export const TS_ANIMATE_SCAN_SOURCE = `${TS_BLANK_SOURCE}
@@ -57,9 +66,6 @@ export interface ScriptFile {
 /** A script an author did not write for the app: a test, a story, a declaration. */
 export const isAppScript = (path: string): boolean =>
   /\\.(?:ts|tsx)$/.test(path) && !/\\.(?:test|spec|d)\\.tsx?$/.test(path);
-
-/** Comments blanked, strings kept: a curve is written in one. */
-export const blankScriptComments = (text: string): string => blankScript(text);
 
 export const scriptLineOf = (text: string, index: number): number =>
   text.slice(0, index).split('\\n').length;

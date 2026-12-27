@@ -24,7 +24,7 @@ const source =
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
 // step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -111,10 +111,13 @@ function templateRanges(text: string): readonly (readonly [number, number])[] {
 }
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function unsizedImages(files: readonly SourceFile[]): readonly Finding[] {
+export function unsizedImages(
+  files: readonly SourceFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const text = blank(file.source);
+    const text = memo?.(blank, file.source, 'x:two-pass-comments:v1') ?? blank(file.source);
     const inert = templateRanges(text);
     for (const tag of openingTags(text)) {
       if (!IMAGES.has(tag.name)) continue;
@@ -160,7 +163,7 @@ export const guard: Guard = {
         files.push({ path: file.path, source: file.text });
       }
     }
-    return unsizedImages(files);
+    return unsizedImages(files, sources.memoBlank);
   },
 };
 `;

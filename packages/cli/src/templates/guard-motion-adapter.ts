@@ -19,7 +19,7 @@ const source =
 // Read: an import, re-export, \`import()\` or \`require()\` of an engine's package or one of its
 // subpaths, in a script outside tests. An error; a \`guards/shipped.json\` row can lower it.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -61,10 +61,13 @@ const packageOf = (specifier: string): string =>
 
 ${TS_BLANK_SOURCE}
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function motionAdapter(files: readonly ScriptFile[]): readonly Finding[] {
+export function motionAdapter(
+  files: readonly ScriptFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const text = blankScript(file.source);
+    const text = blankScriptComments(file.source, memo);
     for (const match of text.matchAll(SPECIFIER)) {
       const engine = packageOf(match[2] ?? '');
       if (!Object.hasOwn(ENGINES, engine)) continue;
@@ -89,6 +92,7 @@ export const guard: Guard = {
       code
         .filter((file) => !/\\.(?:test|spec|d)\\.tsx?$/.test(file.path))
         .map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
     );
   },
 };

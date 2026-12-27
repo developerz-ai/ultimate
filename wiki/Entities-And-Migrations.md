@@ -27,7 +27,7 @@ One inferred chain, no hand-typed link:
 entity('posts', { columns })  →  typeof posts.$row + invariants  →  action input/output  →  typed client + MCP tool  →  component props
 ```
 
-Rename a column and the entity type changes, the action's output stops matching, and the component prop errors — all at typecheck, before a test runs.
+Rename a column and the entity type changes, the action's output stops matching, and the component prop errors — all at typecheck, before a test runs. The values stay: [Renaming a column](Migrations-And-Backfills#renaming-a-column).
 
 ## Shape
 
@@ -160,8 +160,9 @@ is only a string.
 The value is read once per call, before the first statement. A key that is `undefined` is left out and
 logged (`entity.json.unset_key`), and the call answers for what is left. An `updateAll` or `deleteAll`
 by `contains` or `neq` is `X_WRITE_UNFILTERED` where an object lost every key it had, at whatever
-depth: `{ account: { id: undefined } }` would reach every row whose `account` is an object. An empty
-object you wrote yourself is meant, and answered.
+depth. `{ account: { id: undefined } }` is `{ account: {} }` then: `contains` would reach every row
+whose `account` is an object, and `neq` every row but those that hold exactly that. An empty object
+you wrote yourself is meant, and answered.
 
 ### Which invariants reach the database
 
@@ -1288,7 +1289,7 @@ well as data for one.
 |---|---|
 | Tier | `reference` ships to production through this same command; `dev` is fixture data and is the default. `x db seed` runs `reference` alone under `ULTIMATE_ENV=production` — naming `--tier dev` (or `ULTIMATE_SEED_TIER=dev`) is both the selection and the consent → [CLI reference](CLI-Reference-Data#x-db) |
 | Transaction | one per seed, never one around the run: a seed that throws must not roll back the seeds that already landed. Two seeds at once on one database take turns, `As of 2026-12`: each holds one lock from its first write to its commit, so neither waits for a row of the other while the other waits for it. An `upsert` of a row that is already as asked takes no lock. In a transaction of your own, seed first, then write: one that wrote before it seeds can wait for a seed that waits for its row, and Postgres ends one of the two after `deadlock_timeout`, `X_DB_SERIALIZATION_FAILURE`, with nothing written twice; `withTransaction(fn, { retry: 3 })` runs it again. On the memory driver whole runs take turns, dry ones included, since nothing there keeps one from reading another's half; a seed that runs another goes on in its own turn. In a Postgres transaction the first row of a key with a `null` needs READ COMMITTED; at a stricter level it is `X_INVARIANT_VIOLATED` |
-| A `null` in `by` | in a NOT NULL `json()` column it is the JSON `null`, a value like any other. Elsewhere it is SQL NULL: the row for every region (`region: null`) is found and updated like any other, by its primary key: `on conflict` never matches a `null`. Where two rows hold the key, the one with the lowest id is kept up to date. Two containers that insert the FIRST such row at once leave one; only a hand-written driver without `lockKey` can still leave two |
+| A `null` in `by` | in a NOT NULL `json()` column it is the JSON `null`, a value like any other. Elsewhere it is SQL NULL: the row for every region (`region: null`) is found and updated like any other, by its primary key: `on conflict` never matches a `null`. Where two live rows hold the key, the one with the lowest id is kept up to date, and `entity.seed.two_rows` names both in the log, with the call that removes the other; 34.0.0 refuses such a seed. A soft-deleted row is no second one, and where it has the lowest id the seed leaves every row of that key as it is, without a warning. Two containers that insert the FIRST such row at once leave one; only a hand-written driver without `lockKey` can still leave two |
 | `createdAt` | an `upsert` that lands on a stored row does **not** overwrite it. A replay must not move when a row first arrived; `preserve: [...]` names other columns to spare |
 | Tenancy | `upsert` on a tenant-scoped entity needs the tenant column inside `by`, else `X_TENANCY_UNSCOPED` — the same rule `upsertAll` carries. `insert` has no such requirement: `do nothing` writes nothing to a row it does not own |
 | Generated key | `insert` refuses a row that leaves a `uuid().primaryKey()` unnamed. `$parse` would fill it with a fresh uuid, the conflict target would match nothing, and run five would leave five copies — the one duplication nothing else can see |
@@ -1719,7 +1720,7 @@ of 2026-11:
 | Pre-deploy | `ROLE=migrate` container | run-once hook, same image; waits on the session-pinned migration lock while another version's migration is in flight, then applies. The wait is bounded at 60s (`As of 2026-08`) — past that it exits non-zero with `X_MIGRATE_CONCURRENT` instead of hanging the rollout |
 | Test template | automatic | migrate + seed once into `ultimate_test_template`, then clone per worker |
 
-Prod ordering is fixed: `ROLE=migrate` completes, then `web` / `sync` / `worker` / `scheduler` roll. A generated migration is forward-compatible with the previous release, so a rolling restart never serves a request against a schema it cannot read: a column drop takes two releases through `retired: ['<c>']` (refused otherwise, `X_MIGRATION_ROLLING_UNSAFE`), and a key or CHECK on a live table is added without stopping writes → [Migrations And Backfills](Migrations-And-Backfills). See [Deployment](Deployment).
+Prod ordering is fixed: `ROLE=migrate` completes, then `web` / `sync` / `worker` / `scheduler` roll. A migration generated without `--rolling-unsafe` is forward-compatible with the previous release, so a rolling restart never serves a request against a schema it cannot read: a column drop takes two releases through `retired: ['<c>']` (refused otherwise, `X_MIGRATION_ROLLING_UNSAFE`), a rename is `.column('<old name>')` and no migration ([Renaming a column](Migrations-And-Backfills#renaming-a-column)), and a key or CHECK on a live table is added without stopping writes → [Migrations And Backfills](Migrations-And-Backfills). See [Deployment](Deployment).
 
 ## Custom drivers
 
@@ -1825,6 +1826,8 @@ answer both.
 |---|---|
 | Every migration has a `down` | `x db gen` writes both halves of one file, split by a lone `-- down` line |
 | A generated column drop | takes two releases. Not retired first: `X_MIGRATION_ROLLING_UNSAFE`, whose fix prints the path. Retired: `X_MIGRATION_IRREVERSIBLE` — its `down` cannot restore the rows — until `x db gen "<name>" --allow-destructive` |
+| A renamed column | `As of 2026-12`: never guessed. `x db gen "rename title to headline" --rolling-unsafe` writes one `rename column`, and its `down` brings the old name back with every value. Without that name `x db gen` asks: [Renaming a column](Migrations-And-Backfills#renaming-a-column) |
+| A renamed entity, or another `table:` | one table gone and one new, refused with `X_MIGRATION_IRREVERSIBLE`. `table: '<old name>'` on the entity keeps every row, and is what the `fix:` opens with. `--allow-destructive` drops the old table with its rows, unless the migration's name asks to rename it, finished or not: that is refused under the flag too: [Renaming an entity or its table](Migrations-And-Backfills#renaming-an-entity-or-its-table) |
 | A changed primary key | `As of 2026-10-02`: `alter table … drop constraint if exists "<table>_pkey"` ahead of the table's column statements and `add constraint "<table>_pkey" primary key (…)` after them, reversed in `down`. Until then it wrote **no statement** and `x db gen` re-recorded the hash sidecar as if nothing had changed. A key another table's foreign key is written against refuses with `X_MIGRATION_IRREVERSIBLE` naming those constraints: drop the keys in one migration, change the key in the next,  restore them in a third. A key over a column the same migration adds with no default refuses the same way — every existing row would hold `NULL` there: add the column, backfill it, then key it. A nullable column leaving the key gets `drop not null`, in `up` and in `down`, because Postgres keeps a key column `NOT NULL` after the key is gone |
 | A destructive `up` | must carry `-- destructive: true` as a line in the file. `x db gen` writes it for you; an unmarked one fails `x verify`'s `drift` step with `X_MIGRATION_DESTRUCTIVE` |
 | What counts as destructive | `drop table`, `drop column`, `truncate`, `alter column … type` — a closed list. `drop constraint`, `drop default`, `drop not null` and `drop index` do not: the database rebuilds those. A truncate is a statement that **starts with** `TRUNCATE`. `create trigger … before truncate` and `grant`/`revoke … truncate` only name the operation to guard or permit it, and are not truncates (`As of 2026-09-24`, #522) |

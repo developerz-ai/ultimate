@@ -20,9 +20,9 @@ The mechanisms are of three shapes, and knowing which one you hit tells you wher
 | a **guard**, shipped or in your app's `guards/` | `x verify`'s `boundaries` step | `focus-visible` |
 | a **test** in the framework | `x verify`'s `unit` step | `packages/ui/src/tokens/contrast.test.ts` |
 
-Shipped guards run from the installed framework, never from a copy: every name in
-`SHIPPED_GUARD_NAMES` (`packages/cli/src/templates/scaffold-guards.ts`) runs on `boundaries`, so a
-fixed guard reaches the app on its next install. `As of 2026-11`.
+`boundaries` runs enabled shipped guards from the installed framework, so a fixed guard reaches the
+app on its next install. A vendored copy in `guards/` runs instead until you migrate it.
+`As of 2026-12`.
 
 | You want | Do |
 |---|---|
@@ -32,6 +32,18 @@ fixed guard reaches the app on its next install. `As of 2026-11`.
 | a rule of your own | `x g guard <name>`: `guards/<name>.ts` and its test, discovered, never registered |
 | off vendored copies (an app whose `guards/` holds them) | `x upgrade` — the `vendored-guards` codemod deletes each identical copy; a severity edit becomes a row; any other edit is kept as `guards/app-<name>.ts`, the shipped one `"off"`, with the reason and the diff |
 | off a fork that only excluded paths | `x upgrade` — the `guard-fork-converge` codemod (32.1.0) turns a `guards/app-<shipped>.ts` that differs from the shipped rule only by path or specifier exclusions into `allow` rows, deletes the fork, drops its `"off"` row and moves its `guardBaseline` count back to the shipped name. Each row's `why` reads `excluded in guards/app-<name>.ts before allow rows existed (carried by x upgrade): restate the reason` — replace it. A fork that changes the rule itself is the app's own guard: reported, kept |
+
+**App guard performance tip (33.4.0).** Shipped guards share blanked source automatically. In
+app-written guards, opt in to the bounded memo for the current `boundaries` run with
+`sources.memoBlank?.(blankComments, text) ?? blankComments(text)`. The fallback runs the same helper
+when an older runner or a test fixture provides no memo. To compile, the line needs the types of
+`@ultimat3/cli` 33.4.0: before that `GuardSources` has no `memoBlank`.
+
+Share one pure unary helper per blanking mode at module scope. The memo keys by function identity
+and exact input text, so a fresh closure misses and separate functions keep comments-only results
+apart from comments-and-strings results. Use a namespaced, versioned third argument only when
+separate modules carry transforms that produce byte-identical output for every input. Change the
+key when the transform changes. Evicted text can be blanked again. Do not retain a process-wide cache.
 
 **An exception to a shipped guard is an `allow` row, never a fork** (`As of 2026-12`). A fork stops
 receiving the shipped guard's fixes; a row keeps the rule and states where it does not apply.

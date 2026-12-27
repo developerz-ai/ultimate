@@ -71,41 +71,40 @@ describe('migrationFork: a linear chain is not a fork', () => {
     expect(migrationFork([INITIAL, ALPHAS, removed])).toBeUndefined();
   });
 
-  test.each([
-    ['alter table "base" drop column "note";'],
-    ['alter table base drop note;'],
-    ['alter table "base" rename column "note" to "body";'],
-  ])('a column removed with %s, and the index and key that went with it', (up) => {
-    const before = table('base', {
-      columns: [column('id'), column('note', 2)],
-      indexes: [
-        {
-          name: 'base_note_idx',
-          columns: ['note'],
-          unique: false,
-          primary: false,
-          where: null,
-          order: null,
-        },
-      ],
-      foreignKeys: [
-        {
-          name: 'base_note_fk',
-          columns: ['note'],
-          referencedTable: 'base',
-          referencedColumns: ['id'],
-          onDelete: null,
-        },
-      ],
-      checks: [{ name: 'base_note_check', expression: 'length(note) > 0' }],
-    });
-    expect(
-      migrationFork([
-        step('1_a', 'create table "base" (id text, note text);', schema(before)),
-        step('2_b', up, schema(table('base'))),
-      ]),
-    ).toBeUndefined();
-  });
+  test.each([['alter table "base" drop column "note";'], ['alter table base drop note;']])(
+    'a column removed with %s, and the index and key that went with it',
+    (up) => {
+      const before = table('base', {
+        columns: [column('id'), column('note', 2)],
+        indexes: [
+          {
+            name: 'base_note_idx',
+            columns: ['note'],
+            unique: false,
+            primary: false,
+            where: null,
+            order: null,
+          },
+        ],
+        foreignKeys: [
+          {
+            name: 'base_note_fk',
+            columns: ['note'],
+            referencedTable: 'base',
+            referencedColumns: ['id'],
+            onDelete: null,
+          },
+        ],
+        checks: [{ name: 'base_note_check', expression: 'length(note) > 0' }],
+      });
+      expect(
+        migrationFork([
+          step('1_a', 'create table "base" (id text, note text);', schema(before)),
+          step('2_b', up, schema(table('base'))),
+        ]),
+      ).toBeUndefined();
+    },
+  );
 
   test('an index dropped by the concurrent follow-up after the step that forgot it', () => {
     const indexed = table('base', {

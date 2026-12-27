@@ -1,7 +1,7 @@
 // The one encoder `sendOn` runs over a statement's values before `Bun.SQL` sees them.
 
 import { describe, expect, test } from 'bun:test';
-import { encodeBoundParameters } from './bound-parameters';
+import { encodeBoundParameters, refuseUnsendable } from './bound-parameters';
 
 describe('unit · encodeBoundParameters', () => {
   test('a statement with nothing to encode is handed through by identity', () => {
@@ -35,4 +35,15 @@ describe('unit · encodeBoundParameters', () => {
     expect(thrown?.code).toBe('X_INVARIANT');
     expect(thrown?.cause).toContain('parameter $2');
   });
+
+  // Two lists that each fit are counted together here alone. The driver's own refusal has no
+  // SQLSTATE, so it was read as a database nobody could reach.
+  test.each([['the pool', encodeBoundParameters] as const, ['PGlite', refuseUnsendable] as const])(
+    'more values than one statement takes are refused with a code: %s',
+    (_, send) => {
+      const most = Array.from({ length: 65_535 }, (_, at) => at);
+      send(most);
+      expect(() => send([...most, 1])).toThrow(expect.objectContaining({ code: 'X_INVARIANT' }));
+    },
+  );
 });

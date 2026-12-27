@@ -163,9 +163,12 @@ function framed(bracket: string, name: string, outer: Frame | undefined): Frame 
  * Every upper limit on a frozen difference, and every error message that states one, in file order.
  * None where the file moves the clock, or takes the real one for more than a block.
  */
-export function frozenElapsed(source: string): readonly FrozenElapsed[] {
+export function frozenElapsed(
+  source: string,
+  memo?: (blank: (text: string) => string, text: string) => string,
+): readonly FrozenElapsed[] {
   if (!READS_CLOCK.test(source)) return [];
-  const code = codeOf(source);
+  const code = memo?.(codeOf, source) ?? codeOf(source);
   if (MOVES_CLOCK.test(code)) return [];
   const found: FrozenElapsed[] = [];
   const renamed = RENAMED.exec(code)?.[1];

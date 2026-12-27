@@ -46,6 +46,16 @@ describe('failedRuns', () => {
     }
   });
 
+  test('a `(fail)` that a test logs is none, and one behind text with no newline is', () => {
+    const { result, ...run } = red('\na.test.ts:\ndangling(fail) two [5000.00ms]', ['bun', 'test']);
+    const stdout = '\nz.test.ts:\n(fail) nested [1.00ms]\n';
+    expect(failedRuns([{ ...run, result: { ...result, stdout } }])).toMatchObject({
+      count: 1,
+      lines: ['dangling(fail) two [5000.00ms]'],
+      files: ['a.test.ts'],
+    });
+  });
+
   test("another program's `(fail)` is kept as output and never counted", () => {
     expect(failedRuns([red('a.test.ts:\n(fail) check', ['bunx', 'biome', 'check'])])).toEqual({
       count: 0,

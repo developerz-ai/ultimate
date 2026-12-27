@@ -77,3 +77,22 @@ function hitsOf(text: string, value: string): readonly Span[] {
 /** Each of the values in `known`, none of them empty, wherever it stands: inside of itself as well. */
 export const knownIn = (text: string, known: readonly string[]): readonly Span[] =>
   known.flatMap((value) => hitsOf(text, value));
+
+/** `text`, as long as it is, with blanks for `spans`: apart from each other, and in their order. */
+export function blanked(text: string, spans: readonly Span[]): string {
+  let out = '';
+  for (const { from, to } of spans)
+    out += text.slice(out.length, from) + text.slice(from, to).replace(/[^\n]/g, ' ');
+  return out + text.slice(out.length);
+}
+
+export const lineEnd = (text: string, from: number): number => {
+  const end = text.indexOf('\n', from);
+  return end < 0 ? text.length : end;
+};
+
+/** Where `end`, a pattern that is global, is next found. */
+export const firstOf = (end: RegExp, text: string, from: number): number => {
+  end.lastIndex = from;
+  return end.exec(text)?.index ?? text.length;
+};

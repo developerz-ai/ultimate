@@ -19,7 +19,7 @@ const source =
 // property is read too: \`--ease: cubic-bezier(…)\` is a second scale that every \`var(--ease)\` then
 // moves at. The scale's own properties come from \`@ultimat3/ui\`, which this never scans.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -120,10 +120,13 @@ const durationFor = (ms: number): string => {
 };
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function rawMotion(files: readonly StyleFile[]): readonly Finding[] {
+export function rawMotion(
+  files: readonly StyleFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const scss = blankComments(file.scss);
+    const scss = memo?.(blankComments, file.scss, 'x:two-pass-comments:v1') ?? blankComments(file.scss);
     const ns = namespaceOf(file.scss);
     for (const match of scss.matchAll(DECLARATION)) {
       const property = match[1] ?? '';
@@ -212,7 +215,10 @@ export const guard: Guard = {
   summary: 'a duration and an easing curve come off the motion scale, never a literal',
   async check(_root, sources) {
     const sheets = await sources.files('{apps,packages}/**/*.scss');
-    return rawMotion(sheets.map((file) => ({ path: file.path, scss: file.text })));
+    return rawMotion(
+      sheets.map((file) => ({ path: file.path, scss: file.text })),
+      sources.memoBlank,
+    );
   },
 };
 `;
