@@ -556,11 +556,9 @@ export async function feedPublications(siteUrl: string) {
 All three object keys are required. Each value may be a path resolved against `siteUrl` or an
 absolute URL. A string `feedUrl` remains supported and supplies the same self address to all
 three formats, unchanged. The object supplies the corresponding format's self address instead.
-The existing optional `feedUrls: { rss, atom, json }` accepts a partial object: a supplied
-`feedUrls[format]` overrides that format's address, falling back to the corresponding `feedUrl`
-object member or the legacy string when omitted. Addresses describe publication; they do not
+Addresses describe publication; they do not
 create endpoints. In this recipe the same three site-relative paths name the self addresses,
-runtime routes and static files. If you change or override an address, publish there too.
+runtime routes and static files. If you change an address, publish there too.
 
 ### Runtime GET routes
 
