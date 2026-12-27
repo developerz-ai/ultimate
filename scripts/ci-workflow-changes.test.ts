@@ -41,9 +41,10 @@ describe('unit · ci.yml · a prose-only diff skips the heavy jobs, never the ve
   // list here would be a second copy of them (`scaffold-matrix.test.ts` holds it to NEW_SHAPES).
   // Where a push reuses a run, the rows that run left out come first (`ci-scaffold-rows.test.ts`).
   test('scaffold-smoke`s matrix is the one changes hands it', () => {
-    const matrix: unknown = job('scaffold-smoke').strategy?.matrix;
-    expect(matrix).toBe(
-      expr('fromJSON(needs.tested.outputs.scaffold || needs.changes.outputs.scaffold)'),
+    // What follows them is every row, written out: `ci-scaffold-rows.test.ts`.
+    const matrix = text(job('scaffold-smoke').strategy?.matrix);
+    expect(matrix).toStartWith(
+      '${{ fromJSON(needs.tested.outputs.scaffold || needs.changes.outputs.scaffold || ',
     );
   });
 

@@ -48,9 +48,13 @@ const ranBy = (own: Readonly<Record<string, string>>): readonly string[] | undef
   const run = evaluateIf(text(smoke.if), { 'github.event_name': 'push', ...context });
   expect(run, 'extend scripts/lib/workflow-if.ts to read it').toBeDefined();
   if (run !== true) return undefined;
-  const [, one = '', other = ''] =
-    /^\$\{\{ fromJSON\(([\w.]+) \|\| ([\w.]+)\) \}\}$/.exec(text(smoke.strategy?.matrix)) ?? [];
-  const matrix = JSON.parse(context[one] || context[other] || '') as { include: { app: string }[] };
+  const [, one = '', other = '', written = ''] =
+    /^\$\{\{ fromJSON\(([\w.]+) \|\| ([\w.]+) \|\| '([^']+)'\) \}\}$/.exec(
+      text(smoke.strategy?.matrix),
+    ) ?? [];
+  const matrix = JSON.parse(context[one] || context[other] || written) as {
+    include: { app: string }[];
+  };
   return matrix.include.map((row) => row.app);
 };
 /** What `changes` hands every push of code. */
@@ -66,6 +70,13 @@ describe('unit · ci.yml · scaffold-smoke on a push', () => {
     // The step died, or was never reached: a run is reused, and nobody said what it left out.
     expect(ranBy({ ...CHANGES, 'tested.outputs.tested': 'true' })).toEqual(every);
     expect(ranBy({ ...CHANGES, 'changes.outputs.heavy': 'false' })).toBeUndefined();
+  });
+
+  test('where neither job answered, runs the rows the workflow has written out: all of them', () => {
+    expect(ranBy({ 'tested.outputs.tested': 'true' })).toEqual(every);
+    expect(text(smoke.strategy?.matrix)).toContain(
+      `'${JSON.stringify({ include: SCAFFOLD_ROWS })}'`,
+    );
   });
 
   test('the answer is an output of `tested`, and a word where nothing is left', () => {

@@ -199,7 +199,7 @@ describe('the ratchet', () => {
     // Clear of it, it is no pin to raise: the entry is found by its name, and goes.
     expect(raised(95.5, 95.5)).toEqual([
       expect.stringMatching(
-        /^grep -nE "\^ {2}'\?demo'\?:" \S+ {3}# delete that entry from COVERAGE_PINS/,
+        /^grep -nE "\^ {2}'\?demo'\?:" scripts\/lib\/coverage-pins\.ts {3}# delete that entry from COVERAGE_PINS/,
       ),
     ]);
   });

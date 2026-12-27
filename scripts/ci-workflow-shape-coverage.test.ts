@@ -79,9 +79,19 @@ describe('unit · ci.yml · what a merge reads', () => {
       expect(await child.exited).toBe(1);
       return out;
     };
+    // The jobs as GitHub lists them, through the step's own filter: green shards and other red jobs too.
+    const jobs = [
+      ['packages (1/8)', 'success'],
+      ['packages (3/8)', 'failure'],
+      ['packages (5/8)', 'cancelled'],
+      ['packages (merge)', null],
+      ['windows', 'failure'],
+    ].map(([name, conclusion]) => ({ name, conclusion }));
+    await Bun.write(join(tree.path, 'jobs.json'), JSON.stringify({ jobs }));
     const named = await says(
-      `case "$*" in *runs/4711/jobs*) printf 'packages (3/8): failure\npackages (5/8): cancelled\n' ;; esac`,
+      `case "$*" in *runs/4711/jobs*) while [ "$1" != --jq ]; do shift; done; jq -r "$2" jobs.json ;; esac`,
     );
+    expect(named).not.toMatch(/1\/8|merge|windows/);
     expect(named).toContain('packages (3/8): failure, packages (5/8): cancelled');
     expect(named).toContain('fix: gh run rerun 4711 --failed');
     // GitHub does not answer: red all the same, without the name.

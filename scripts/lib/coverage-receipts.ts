@@ -44,12 +44,11 @@ async function receiptAt(dir: string, path: string): Promise<Receipt | undefined
     Record<string, unknown>
   >;
   if (!Array.isArray(ran)) return undefined;
-  return {
-    index: Number(index),
-    total: Number(total),
-    prose: skipped === 'prose',
-    ran: ran.filter((name): name is string => typeof name === 'string'),
-  };
+  const names = ran.filter((name): name is string => typeof name === 'string');
+  const prose = skipped === 'prose';
+  // It measured nothing and names what it measured: neither can be believed.
+  if (prose && ran.length > 0) return undefined;
+  return { index: Number(index), total: Number(total), prose, ran: names };
 }
 
 /** Exactly one receipt of each shard of one split, or what is not so. */
@@ -58,18 +57,31 @@ function gapsOf(receipts: readonly Receipt[]): readonly string[] {
   const [total] = totals;
   if (total === undefined) return ['none of any shard'];
   if (totals.length > 1) return [`of splits into ${totals.join(' and into ')}`];
-  const count = (at: number): number => receipts.filter(({ index }) => index === at).length;
-  const strangers = receipts.filter(({ index }) => index < 1 || index > total);
-  return [
-    ...Array.from({ length: total }, (_, at) => at + 1).flatMap((at) =>
-      count(at) === 1
-        ? []
-        : [
-            `${count(at) === 0 ? 'none' : String(count(at))} of shard ${String(at)}/${String(total)}`,
-          ],
-    ),
-    ...strangers.map(({ index }) => `of shard ${String(index)}/${String(total)}, which is none`),
-  ];
+  const of = ` of shard `;
+  const gaps: string[] = [];
+  const strangers: string[] = [];
+  const counts = new Map<number, number>();
+  for (const { index } of receipts) counts.set(index, (counts.get(index) ?? 0) + 1);
+  // From one that is there to the next, and never shard by shard: the total is what a file name says.
+  let next = 1;
+  const missing = (before: number): void => {
+    const last = before - 1;
+    if (last >= next)
+      gaps.push(
+        `none${of}${last === next ? '' : `${String(next)}/${String(total)} to `}${String(last)}/${String(total)}`,
+      );
+  };
+  for (const [at, count] of [...counts].sort(([a], [b]) => a - b)) {
+    if (at < 1 || at > total) {
+      strangers.push(`${of.trimStart()}${String(at)}/${String(total)}, which is none`);
+      continue;
+    }
+    missing(at);
+    if (count > 1) gaps.push(`${String(count)}${of}${String(at)}/${String(total)}`);
+    next = at + 1;
+  }
+  missing(total + 1);
+  return [...gaps, ...strangers];
 }
 
 /** Every receipt under `dir`, at any depth: one artifact directory per shard, its newest attempt's. */
@@ -129,7 +141,8 @@ export function unreportedFindings(
     {
       code: 'X_COVERAGE_UNMEASURED',
       cause: says.join('. '),
-      fix: apart || missing.length === 0 ? again : alone,
+      // A shard's receipt that is missing is written by no command on this machine.
+      fix: apart || gaps.length > 0 ? again : alone,
     },
   ];
 }

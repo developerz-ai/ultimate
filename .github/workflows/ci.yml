@@ -130,7 +130,7 @@ jobs:
     outputs:
       tested: ${{ steps.tested.outputs.tested }}
       # The scaffolds the reused run left out, as a matrix, or `all` when it passed every one. Empty is
-      # no answer: no run is reused, or the step that asks died, and every scaffold runs.
+      # no answer: no run is reused, or the step that asks died, and every scaffold of a diff of code runs.
       scaffold: ${{ steps.scaffold.outputs.verdict }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -965,7 +965,9 @@ jobs:
       fail-fast: false
       # `{ include: [{ app, flags }, …] }`. The monorepo row (`multiapp`, plan 101 slice 22, M1) is
       # web + admin + a third app, domain + ui + a third package, gated by the same two passes.
-      matrix: ${{ fromJSON(needs.tested.outputs.scaffold || needs.changes.outputs.scaffold) }}
+      # The last is `SCAFFOLD_ROWS` written out, for a run in which neither job answered: an empty
+      # string is no matrix. Held to the list by `scripts/ci-scaffold-rows.test.ts`.
+      matrix: ${{ fromJSON(needs.tested.outputs.scaffold || needs.changes.outputs.scaffold || '{"include":[{"app":"demoapp","flags":""},{"app":"bareapp","flags":"--no-example"},{"app":"apiapp","flags":"--shape api"},{"app":"blogapp","flags":"--shape blog"},{"app":"dashboardapp","flags":"--shape dashboard"},{"app":"saasapp","flags":"--shape saas"},{"app":"agentapp","flags":"--shape agent"},{"app":"realtimeapp","flags":"--shape realtime"},{"app":"contentapp","flags":"--shape content"},{"app":"offlineapp","flags":"--shape offline"},{"app":"multiapp","flags":""}]}') }}
     env:
       APP: ${{ matrix.app }}
       # Every scaffold's floor holds `e2e` (templates/scaffold-verify-floor.ts): ubuntu-latest ships

@@ -72,6 +72,8 @@ describe('unit · coverage receipts', () => {
   // `1/2` and `1/1` were two receipts of two shards, and green over a shard that left none.
   test.each([
     ['one is missing', ['1/3', '3/3'], ['none of shard 2/3']],
+    ['three in a row are missing', ['1/5', '5/5'], ['none of shard 2/5 to 4/5']],
+    ['the last are missing', ['1/3'], ['none of shard 2/3 to 3/3']],
     ['two totals', ['1/2', '1/1'], ['of splits into 1 and into 2']],
     ['two of one shard', ['1/2', '1/2', '2/2'], ['2 of shard 1/2']],
     ['one that the split has not', ['1/1', '2/1'], ['of shard 2/1, which is none']],
@@ -102,6 +104,34 @@ describe('unit · coverage receipts', () => {
     const [here] = unreportedFindings(UNITS, read, null);
     expect(here?.fix).toStartWith('gh run list ');
     expect(here?.fix).not.toMatch(/<[a-z]/);
+  });
+
+  // The total is read off a file's name: one entry for each shard it claims was a billion of them.
+  test('a split that no run has is told without counting it out', async () => {
+    const dir = trees.make('receipts-');
+    await Bun.write(
+      join(dir, 'coverage-part-0-attempt-1/shard-1-of-4294967296.json'),
+      '{"ran":[]}',
+    );
+    const read = await readReceipts(dir);
+    expect(read.gaps).toEqual(['none of shard 2/4294967296 to 4294967296/4294967296']);
+    expect(unreportedFindings([], read)[0]?.code).toBe('X_COVERAGE_UNMEASURED');
+  });
+
+  test('a receipt that says prose and names what it measured is none', async () => {
+    const dir = trees.make('receipts-');
+    const path = join(dir, 'coverage-part-0-attempt-1/shard-1-of-1.json');
+    await Bun.write(path, '{"ran":["core"],"skipped":"prose"}');
+    expect(await readReceipts(dir)).toMatchObject({ prose: false, gaps: ['none of any shard'] });
+  });
+
+  // The one unit named could be measured here, and the merge would find the same receipts again.
+  test('where a shard left no receipt, all jobs run again', async () => {
+    const dir = trees.make('receipts-');
+    await writeReceipt(dir, '1/2', ['cli#1/2', 'cli#2/2', 'core']);
+    const [finding] = unreportedFindings(UNITS, await readReceipts(dir), '4711');
+    expect(finding?.cause).toContain('none of shard 2/2');
+    expect(finding?.fix).toStartWith('gh run rerun 4711 ');
   });
 
   test('a unit on no receipt is unmeasured, and named with the command that measures it', async () => {
