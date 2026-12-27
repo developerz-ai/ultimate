@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { COVERAGE_BAR } from '../packages/cli/src/coverage-floor';
-import { judge, suiteFailure, unitFailure } from './coverage-gate';
-import { COVERAGE_PINS, COVERAGE_TARGET, PIN_SLACK } from './lib/coverage-pins';
+import { judge, noReport, suiteFailure, unitFailure } from './coverage-gate';
+import { COVERAGE_PINS, COVERAGE_TARGET, PIN_SLACK, TARGET_CLEARED } from './lib/coverage-pins';
 import {
   readingOf,
   scopeLcov,
@@ -171,6 +171,39 @@ describe('the ratchet', () => {
     expect(judge(reading(80.5, 80.5), pin).findings).toEqual([]);
   });
 
+  // The number of a cut unit moves with how its files are dealt. At the target itself it was red with
+  // the pin in one run and red without it in the next.
+  test('a pinned package at the target keeps its pin until it is clear of it', () => {
+    const pin = { lines: 95, funcs: 94.3, why: 'a lower bound' };
+    for (const funcs of [COVERAGE_TARGET - 0.1, COVERAGE_TARGET, COVERAGE_TARGET + 0.01])
+      expect(judge(reading(96.86, funcs), pin).findings, String(funcs)).toEqual([]);
+    // Written out, and each metric alone short of it: read off the constant, any margin passed.
+    const codes = (lines: number, funcs: number) =>
+      judge(reading(lines, funcs), pin).findings.map(({ code }) => code);
+    expect(codes(95.5, 95.5)).toEqual(['X_COVERAGE_PIN_STALE']);
+    expect([codes(95.49, 95.5), codes(95.5, 95.49)]).toEqual([[], []]);
+    expect(TARGET_CLEARED).toBe(95.5);
+  });
+
+  // It said to raise the pin to 95/95, and a pin at the target is refused by the test of the table.
+  test('the pin a stale one is raised to is a pin: under the target, in one metric at least', () => {
+    const pin = { lines: 86, funcs: 91, why: 'far under it' };
+    const raised = (lines: number, funcs: number) =>
+      judge(reading(lines, funcs), pin).findings.map(
+        ({ fix }) => /to lines: (\d+), funcs: (\d+)/.exec(fix)?.slice(1).map(Number) ?? fix,
+      );
+    expect(raised(94.9, 94.9)).toEqual([[94, 94]]);
+    expect(raised(97.2, 94.9)).toEqual([[97, 94]]);
+    // Held by the pin it has, and about to be clear of it.
+    expect([raised(95.4, 95.4), raised(97.2, 95), raised(95, 97.2)]).toEqual([[], [], []]);
+    // Clear of it, it is no pin to raise: the entry is found by its name, and goes.
+    expect(raised(95.5, 95.5)).toEqual([
+      expect.stringMatching(
+        /^grep -nE "\^ {2}'\?demo'\?:" scripts\/lib\/coverage-pins\.ts {3}# delete that entry from COVERAGE_PINS/,
+      ),
+    ]);
+  });
+
   test('a package over the target with no pin is silent', () => {
     expect(judge(reading(99, 99), undefined).findings).toEqual([]);
   });
@@ -222,6 +255,52 @@ describe('a suite that fails alone', () => {
   });
 
   // The defect: the exit code was never read, so a red suite with an lcov on disk passed.
+  // The finding stands in a public CI log, and GitHub masks only the secrets it was told of.
+  test('no finding repeats a credential the suite printed', () => {
+    const secret = 'sk-live-4f9a81c2';
+    const words = [
+      unitFailure('core', { code: null, output: `(pass) logs API_KEY=${secret}`, timedOut: true }),
+      unitFailure('core', { code: 1, output: `{"apiKey":"${secret}"}`, timedOut: false }),
+      unitFailure('core', {
+        code: 1,
+        output: `error: x\n+ "password": "${secret}"\n(fail) a [1.00ms]`,
+        timedOut: false,
+      }),
+      noReport('core', { output: `connect postgres://app:${secret}@db/app` }),
+    ];
+    for (const finding of words) {
+      expect(finding?.cause).toContain('[redacted]');
+      expect(JSON.stringify(finding)).not.toContain(secret);
+    }
+  });
+
+  test('a file whose name holds a secret value reported all the same', () => {
+    process.env['ZZ_SECRET_TOKEN'] = 'tok-in-a-name';
+    try {
+      const output = 'src/tok-in-a-name.test.ts:\n(pass) a [1.00ms]';
+      const files = ['src/tok-in-a-name.test.ts'];
+      const ran = { code: null, output, timedOut: true };
+      expect(unitFailure('core', ran, 1_000, files)?.cause).toEndWith('never reported: (none)');
+    } finally {
+      delete process.env['ZZ_SECRET_TOKEN'];
+    }
+  });
+
+  // It timed out before its header, so its path is the finding's own word and none of the output's.
+  test('a file that never reported is named without the secret value in its name', () => {
+    process.env['ZZ_SECRET_TOKEN'] = 'tok-in-a-name';
+    try {
+      const files = ['src/tok-in-a-name.test.ts', 'src/plain.test.ts'];
+      const ran = { code: null, output: '(pass) a [1.00ms]', timedOut: true };
+      const cause = unitFailure('core', ran, 1_000, files)?.cause ?? '';
+      expect(cause).not.toContain('tok-in-a-name');
+      expect(cause).toContain('[redacted]');
+      expect(cause).toContain('src/plain.test.ts');
+    } finally {
+      delete process.env['ZZ_SECRET_TOKEN'];
+    }
+  });
+
   test('a non-zero exit is X_TEST_FAILED, naming the failing tests', () => {
     const stderr = [
       'error: expect(received).toBe(expected)',

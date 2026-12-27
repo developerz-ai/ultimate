@@ -32,7 +32,7 @@ const seen = (commands: string): Ran => ({
   fetches:
     /(?:^|\s)(?:fetch|pull)(?=\s|$)|\bupdate-ref\s/.test(commands) &&
     !/\s--dry-run\b/.test(commands),
-  moves: /(?:^|[\s;&|(])cd\s(?!\s*\.\/?\s*$)|\s-C\s|--git-dir\b|\bGIT_DIR=/.test(commands),
+  moves: /(?:^|[\s;&|(])cd\s(?!\s*(["']?)\.\/?\1\s*$)|\s-C\s|--git-dir\b|\bGIT_DIR=/.test(commands),
 });
 const both = (one: Ran, other: Ran): Ran => ({
   git: one.git || other.git,

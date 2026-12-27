@@ -3,9 +3,22 @@
 // Bun-floor site to confirm, a codemod's skip — because the bar is zero hand edits.
 
 import { describe, expect, test } from 'bun:test';
+// why: Bun exposes no path-join primitive.
+import { join } from 'node:path';
+import { ciCheckoutWarnings } from '../packages/cli/src/doctor-ci-checkout';
+import { CI_WORKFLOW_PATH, githubFiles } from '../packages/cli/src/templates/github/ci.yml';
+import { CONTRACT_BASE_STEP } from '../packages/cli/src/templates/github/ci-scope';
+import { names } from '../packages/cli/src/templates/naming';
+import { tempTree } from '../packages/testing/src/temp-tree';
+import { TEMPLATE_CODEMOD_ROWS } from './template-codemods-rows';
 import type { FixtureRun } from './upgrade-fixtures-findings';
 import { fixtureFindings, fixtureLines, reproduceFixture } from './upgrade-fixtures-findings';
-import { commandDocument, readCodemods, readHop } from './upgrade-fixtures-verdict';
+import {
+  ADVICE_NOT_OWED,
+  commandDocument,
+  readCodemods,
+  readHop,
+} from './upgrade-fixtures-verdict';
 
 const GREEN = {
   ok: true,
@@ -17,6 +30,7 @@ const GREEN = {
     bun: { manual: [] },
     guards: { differs: [], missing: [] },
     doctorWarnings: [],
+    advice: [],
     verify: { ok: true, summary: '20 of 21 steps passed', failed: [], findings: [] },
   },
 };
@@ -125,6 +139,57 @@ describe('a hop', () => {
     const findings = fixtureFindings(fixture(owed));
     expect(findings.map((one) => one.code)).toEqual(['X_UPGRADE_FIXTURE_HAND_STEP']);
     expect(findings[0]?.cause).toContain('4 item(s)');
+  });
+
+  // The row in `ADVICE_NOT_OWED` is held to the warning itself, raised here over the workflow `x new`
+  // wrote before the step existed: one that changes its code or its place is a hand step again.
+  test('the advice an unedited workflow raises is told and not owed', async () => {
+    const tree = tempTree('x-fixture-advice-');
+    try {
+      const older = String(
+        githubFiles(names('fxapp')).find((file) => file.path === CI_WORKFLOW_PATH)?.contents,
+      ).replace(CONTRACT_BASE_STEP, '');
+      await Bun.write(join(tree.path, CI_WORKFLOW_PATH), older);
+      await Bun.write(join(tree.path, 'x.manifest.json'), '{}');
+      await Bun.write(join(tree.path, 'package.json'), '{"scripts":{"verify":"x verify"}}');
+      const advice = await ciCheckoutWarnings(tree.path);
+      expect(advice).toHaveLength(1);
+      const run = fixture(withData({ advice }));
+      expect(run.hop?.handSteps).toEqual([]);
+      expect(fixtureFindings(run)).toEqual([]);
+      expect(fixtureLines(run).filter((line) => line.includes('advice'))).toEqual([
+        expect.stringContaining(CI_WORKFLOW_PATH),
+      ]);
+    } finally {
+      await tree.dispose();
+    }
+  });
+
+  test.each([
+    ['another file', { code: 'X_MANIFEST_BREAKING', at: 'docker/Dockerfile' }],
+    ['another code', { code: 'X_ENV_NAME_RESERVED', at: '.github/workflows/ci.yml' }],
+    ['no file at all', { code: 'X_MANIFEST_BREAKING' }],
+  ])('advice nobody wrote a reason for is a hand step: %s', (_name, one) => {
+    const owed = withData({ advice: [{ ...one, cause: 'c', fix: 'f' }] });
+    expect(fixtureFindings(fixture(owed)).map((finding) => finding.code)).toEqual([
+      'X_UPGRADE_FIXTURE_HAND_STEP',
+    ]);
+  });
+
+  test('what x upgrade calls a doctor warning is owed, whatever the advice table says', () => {
+    const at = '.github/workflows/ci.yml';
+    const warned = withData({
+      doctorWarnings: [{ code: 'X_MANIFEST_BREAKING', cause: 'c', fix: 'f', at }],
+    });
+    expect(fixtureFindings(fixture(warned))).toHaveLength(1);
+  });
+
+  test('each reason in the table is one the template rows give for the same file', () => {
+    expect(ADVICE_NOT_OWED.length).toBeGreaterThan(0);
+    for (const { path } of ADVICE_NOT_OWED) {
+      const reasons = TEMPLATE_CODEMOD_ROWS.filter((row) => row.template === path && 'none' in row);
+      expect(reasons).not.toEqual([]);
+    }
   });
 
   test('a refusal names its code; no document at all says so with the output tail', () => {

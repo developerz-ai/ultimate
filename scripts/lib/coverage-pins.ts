@@ -41,6 +41,13 @@ export const COVERAGE_TARGET = COVERAGE_BAR;
 export const PIN_SLACK = 1.5;
 
 /**
+ * What a pinned unit has to read before the pin has to go: clear of the target. A cut unit's functions
+ * are a lower bound that moves with how its files were dealt: at the target itself it read 95.01 in one
+ * run and 94.88 in another, red with the pin and red without it.
+ */
+export const TARGET_CLEARED = COVERAGE_TARGET + 0.5;
+
+/**
  * **Every number below is measured with NO live services.** `bun test packages/<pkg>` with no
  * `TEST_DATABASE_URL`, no Redis and no NATS skips every `*.live.test.ts`, so the pg halves of
  * `db` and `jobs`, the smtp half of `mail` and the nats half of `realtime` measure as unreached.
@@ -90,7 +97,7 @@ export const COVERAGE_PINS: Readonly<Record<string, CoveragePin>> = {
       'also loads (db-diagnostics.ts 4, verify-checks.ts 3, verify-skip-reason.ts 3, …). Lines ' +
       'stay at the bar; functions are held at 94.5, 0.38 under the fold (one run cleared 95% by ' +
       '0.23). ' +
-      'Deleted when the fold clears 95% (X_COVERAGE_PIN_STALE says so): a unit test beside each ' +
+      'Deleted when the fold clears 95.5% (X_COVERAGE_PIN_STALE says so): a unit test beside each ' +
       'of those functions, or a Bun that writes FN: records. ' +
       'Functions 94.5 -> 94.3 on next, 2026-12-07: main merged into the major-32 lane reads ' +
       '96.15% / 94.31% (`coverage-gate.ts --package cli`), each lane alone at or over 94.5 — ' +

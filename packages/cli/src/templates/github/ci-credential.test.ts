@@ -86,6 +86,8 @@ describe.skipIf(process.platform === 'win32')(
         `http://localhost:${String(server.port)}/origin`,
       );
       await git(dir, 'config', 'credential.helper', STALE_HELPER);
+      // The clone has written it: only the step may be what the ref is there by.
+      await git(dir, 'update-ref', '-d', 'refs/remotes/origin/main');
       const sha = (await git(dir, 'rev-parse', 'HEAD')).trim();
       const env = {
         ...(await ghEnv(tree.path)),
@@ -102,8 +104,9 @@ describe.skipIf(process.platform === 'win32')(
       expect([ran.code, ran.ok ? '' : ran.stderr]).toEqual([0, '']);
       expect((await git(dir, 'rev-list', '--count', 'HEAD')).trim()).toBe('2');
       // The branch it was asked for, and not the one that happens to be pushed.
+      // The prose run compares with a commit the job before it named, and asks for no branch.
       const [ref, at] = base === 'release' ? ['origin/release', released] : ['origin/main', tip];
-      expect((await git(dir, 'rev-parse', ref)).trim()).toBe(at);
+      if (mark === 'authed()') expect((await git(dir, 'rev-parse', ref)).trim()).toBe(at);
       expect((await git(dir, 'config', '--get-all', '--local', 'credential.helper')).trim()).toBe(
         STALE_HELPER,
       );

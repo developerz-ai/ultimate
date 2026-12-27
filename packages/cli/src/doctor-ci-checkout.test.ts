@@ -155,6 +155,13 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
     expect(await asked(workflow([STEPS[0] ?? '', ...dead, '- run: bunx x verify']))).toHaveLength(
       1,
     );
+    // Nor is a checkout that never runs the one it stands in.
+    const whole = '- { uses: actions/checkout@v4, if: matrix.fetch, with: { fetch-depth: 0 } }';
+    const both = [STEPS[0] ?? '', whole, '- run: bunx x verify'];
+    expect(await asked(workflow(both))).toHaveLength(1);
+    // An operator inside of a text is none.
+    const quoted = `- { if: "contains('a && matrix.fetch && b', 'a')", run: bunx x verify }`;
+    expect(await asked(workflow([STEPS[0] ?? '', quoted]))).toHaveLength(1);
   });
 
   test('a condition is dead only where every way through it needs a matrix value', async () => {
@@ -431,8 +438,12 @@ describe('x doctor · a workflow with nothing to say about', () => {
     expect(await asked(workflow(calls))).toEqual([]);
     expect(await ciCheckoutWarnings(join(tree.path, 'apps/shop'))).toEqual([]);
     // Where it stays in its folder it says one.
-    for (const run of ['cd . && bunx x verify', 'cd ./ && bunx x verify']) {
-      await act(`{ run: ${run}, shell: bash }`);
+    for (const run of [
+      'cd . && bunx x verify',
+      "cd './' && bunx x verify",
+      'cd "." && bunx x verify',
+    ]) {
+      await act(`{ run: ${JSON.stringify(run)}, shell: bash }`);
       expect(await asked(workflow(calls)), run).toHaveLength(1);
     }
     // Each step starts anew: the folder of one is not where the next one stands.
