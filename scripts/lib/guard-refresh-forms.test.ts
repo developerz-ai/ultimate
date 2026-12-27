@@ -2,23 +2,36 @@
 // re-hash differently against today's workspace links, but untouched app copies keep their bytes.
 
 import { describe, expect, mock, test } from 'bun:test';
-// why: Bun exposes no directory listing or path-join primitive.
-import { readdir } from 'node:fs/promises';
+// why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import type { GuardSources } from '../../packages/cli/src/guard-sources';
+import { guardSources } from '../../packages/cli/src/guard-sources';
 import type { Guard } from '../../packages/cli/src/guards';
 import { guardFormHash } from '../../packages/cli/src/guards-vendored';
+import {
+  RELEASED_GUARD_FORMS,
+  RELEASED_GUARD_TEST_FORMS,
+} from '../../packages/cli/src/templates/guard-released-forms';
 import {
   shippedGuardSource,
   shippedGuardTest,
 } from '../../packages/cli/src/templates/scaffold-guards';
 import { tempTree } from '../../packages/testing/src/temp-tree';
 import { ENTRY, SCRATCH } from './guard-refresh-archive';
-import { FORMS_FILE, releasedForms, renderForms, withRecorded } from './guard-refresh-forms';
+import { FORMS_FILE, renderForms, withRecorded } from './guard-refresh-forms';
 import { REPO_SCAN_TIMEOUT_MS } from './run';
 import { scriptTree } from './script-tree-fixture';
 
 type FormsModule = typeof import('../../packages/cli/src/templates/guard-released-forms');
+
+test('the committed table records the emitted raw-length rule and test', () => {
+  const source = shippedGuardSource('raw-length');
+  const companion = shippedGuardTest('raw-length');
+  if (source === undefined || companion === undefined)
+    return expect.unreachable('raw-length rule or test is not shipped');
+  expect(RELEASED_GUARD_FORMS['raw-length']).toContainEqual([guardFormHash(source), 'error']);
+  expect(RELEASED_GUARD_TEST_FORMS['raw-length']).toContain(guardFormHash(companion));
+});
 
 test(
   'refresh records both emitted files and retains history',
@@ -62,8 +75,14 @@ test(
       files: async (glob) => (glob.endsWith('.scss') ? [sheet] : []),
       compiled: async () => undefined,
     };
-    const memoBlank = mock<NonNullable<GuardSources['memoBlank']>>((blank, text) => blank(text));
+    const memo = guardSources(owned.path).memoBlank;
+    if (memo === undefined) return expect.unreachable('guardSources has no memoizer');
+    const comments = mock((blank: (text: string) => string, text: string) => blank(text));
+    const memoBlank = mock<NonNullable<GuardSources['memoBlank']>>((blank, text, key) =>
+      memo(key === undefined ? blank : (input) => comments(blank, input), text, key),
+    );
     const findings = await guard.check(owned.path, { ...sources, memoBlank });
+    expect(comments).toHaveBeenCalledTimes(1);
     expect(memoBlank).toHaveBeenCalledTimes(2);
     expect(memoBlank).toHaveBeenNthCalledWith(
       1,
@@ -73,6 +92,9 @@ test(
     );
     const commentless = sheet.text.replace(comment, ' '.repeat(comment.length));
     expect(memoBlank).toHaveBeenNthCalledWith(2, expect.any(Function), commentless);
+    expect(await guard.check(owned.path, { ...sources, memoBlank })).toEqual(findings);
+    expect(memoBlank).toHaveBeenCalledTimes(4);
+    expect(comments).toHaveBeenCalledTimes(1);
     expect(findings).toEqual(await guard.check(owned.path, sources));
     expect(findings).toEqual([
       expect.objectContaining({
@@ -90,9 +112,6 @@ test(
   async () => {
     await using tree = tempTree('guard-forms-');
     const slot = `guard-forms:${tree.path}`;
-    const entered = Promise.withResolvers<string>();
-    const release = Promise.withResolvers<void>();
-    const deadline = Promise.withResolvers<false>();
     const rule = 'export const guard = {};';
     const entry = join(tree.path, ENTRY);
     const fixture = `export const scaffoldGuardFiles = () => [
@@ -115,6 +134,20 @@ test(
     }
     await Bun.write(entry, 'export const scaffoldGuardFiles = () => [];\n');
 
+    // The parent owns the process and its deadline: a stuck refresh cannot stall teardown.
+    const child = tree.spawn(
+      [
+        process.execPath,
+        '-e',
+        `
+    import { expect } from 'bun:test';
+    import { readdir } from 'node:fs/promises';
+    import { join } from 'node:path';
+    import { releasedForms } from ${JSON.stringify(import.meta.resolve('./guard-refresh-forms'))};
+    const root = ${JSON.stringify(tree.path)};
+    const slot = ${JSON.stringify(slot)};
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     let imports = 0;
     Reflect.set(globalThis, slot, async (path: string) => {
       imports += 1;
@@ -122,34 +155,38 @@ test(
       entered.resolve(path);
       await release.promise;
     });
-    // real-clock: a deadline for refreshes that spawn Git processes; a passing test never waits it out.
-    const timer = setTimeout(() => deadline.resolve(false), 10_000);
-    const first = releasedForms(tree.path);
-    let second: typeof first | undefined;
+    const first = releasedForms(root);
     try {
       const path = await Promise.race([
         entered.promise,
         first.then(() => undefined),
-        deadline.promise,
       ]);
-      if (!path) return expect.unreachable('first refresh did not pause in its archive');
-      second = releasedForms(tree.path);
+      if (!path) expect.unreachable('first refresh did not pause in its archive');
+      const second = releasedForms(root);
       const expected = {
-        forms: { 'raw-length': new Map([[guardFormHash(rule), 'error' as const]]) },
-        tests: { 'raw-length': new Set([guardFormHash('test bytes')]) },
+        forms: { 'raw-length': new Map([[${JSON.stringify(guardFormHash(rule))}, 'error']]) },
+        tests: { 'raw-length': new Set([${JSON.stringify(guardFormHash('test bytes'))}]) },
       };
-      expect(await Promise.race([second, deadline.promise])).toEqual(expected);
+      expect(await second).toEqual(expected);
       expect(await Bun.file(path).exists()).toBe(true);
       release.resolve();
-      expect(await Promise.race([first, deadline.promise])).toEqual(expected);
+      expect(await first).toEqual(expected);
       expect(imports).toBe(2);
-      expect(await readdir(join(tree.path, SCRATCH))).toEqual([]);
+      expect(await readdir(join(root, ${JSON.stringify(SCRATCH)}))).toEqual([]);
     } finally {
-      clearTimeout(timer);
       release.resolve();
-      await Promise.allSettled(second === undefined ? [first] : [first, second]);
       Reflect.deleteProperty(globalThis, slot);
     }
+    `,
+      ],
+      { env: tree.gitEnv, timeout: 10_000 },
+    );
+    const [out, err, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect(code, out + err).toBe(0);
   },
   REPO_SCAN_TIMEOUT_MS,
 );
