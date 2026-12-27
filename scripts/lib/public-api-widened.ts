@@ -22,6 +22,10 @@ export const WIDENED: Readonly<Record<string, Widened>> = Object.freeze({
     code: 'bad16acd',
     why: "why: every ColumnExpr is expr.ts's own, handed to a check; the app calls atLeast(), which takes another column beside the number or bigint it took, as eq() always did",
   },
+  '@ultimat3/entity#ReadBuilder.andWhere': {
+    code: '72a89317',
+    why: "why: the two overloads of 33.3 stand word for word, last, so a column type read off andWhere() is what it was (type-pins-money-path.ts); one more, first, takes 'price.currency' and 'price.minor', which ran already and did not compile",
+  },
   '@ultimat3/seo#FeedChannel.feedUrl': {
     code: 'f54b4211',
     why: 'why: the app supplies this input: a complete set of per-format addresses is accepted beside the shared address, and every previous string still assigns',

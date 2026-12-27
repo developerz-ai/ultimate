@@ -38,6 +38,12 @@ export interface SecretComparePin {
  * every row in `data.counts`; no number below is a claim the command cannot check.
  */
 export const SECRET_COMPARE_PINS: Readonly<Record<string, SecretComparePin>> = {
+  'packages/realtime/src/client-channels.ts: entry.state === nextState': {
+    // why: channel membership status is public, not an OAuth state or credential.
+    count: 1,
+    reason:
+      'Compares public ChannelState lifecycle literals to avoid duplicate membership notifications.',
+  },
   'scripts/pr-ready-verdict.ts: pr.state === ?': {
     // why: plan 101 sweep 1 review — the verdict names a PR that is not OPEN.
     count: 1,

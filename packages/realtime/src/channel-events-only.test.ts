@@ -2,18 +2,334 @@
 // never runs. `channelRef('feed', { params })` declares it; a gap on it restarts the cursor with no
 // read; a server half that adds `records` to a ref with no read is refused where it is written.
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, spyOn, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
 import { clearRegistry, entity, uuid } from '@ultimat3/entity';
+import { RingChangeBuffer } from './change-buffer';
+import { ChannelHub } from './channel';
 import { channel } from './channel-decl';
+import {
+  captureChannelPosition,
+  installChannelTransport,
+  publishChannelEvent,
+} from './channel-publish';
 import { catchUpReadOf, channelRef } from './channel-ref';
 import { clearChannels } from './channel-registry';
+import type { ChannelEventsFrame } from './channel-wire';
 import { ChannelBook } from './client-channels';
+import { TransportUnavailableError } from './errors';
+import { InProcessTransport } from './fanout';
+import { LiveQueryRegistry } from './live-query';
 import { OPEN_POLICY } from './policy-fake-fixture';
 import { RecordStore } from './record-store';
-import { PROTOCOL_VERSION } from './sync-protocol';
+import { SocketRegistry, SyncSocket, type WsLike } from './socket';
+import type { AttachedPort } from './socket-port';
+import { PortRouter } from './socket-routes';
+import { frameRouter } from './sync-frames';
+import { decode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
 
 const rows = entity('events_only_rows', { columns: { id: uuid().primaryKey(), orgId: uuid() } });
+
+test('a refused position comparison retries the missed publish through the client beat', async () => {
+  const feed = channel(channelRef('retry-position', { params: [] }), {
+    policy: OPEN_POLICY,
+    events: true,
+  });
+  const transport = new InProcessTransport();
+  const uninstall = installChannelTransport(transport);
+  const sockets = new SocketRegistry();
+  const hub = new ChannelHub({ transport, sockets, channels: [feed] });
+  const sent: Array<Extract<Frame, { type: 'subscribe' }>> = [];
+  const port: AttachedPort = {
+    id: 1,
+    open: true,
+    asked: true,
+    unanswered: false,
+    lastSeen: 0,
+    pinged: false,
+    topics: new Set(),
+    lives: new Map(),
+    port: { postMessage: () => undefined, onmessage: null },
+  };
+  const router = new PortRouter({
+    send: (frame) => {
+      if (frame.type === 'subscribe') sent.push(frame);
+    },
+    post: (_port, message) => {
+      if (message.t !== 'frame') return;
+      const frame = decode(message.data);
+      if (frame.type === 'replay-gap') book.gap(frame);
+      if (frame.type === 'events') book.event(frame);
+    },
+    port: () => port,
+    ports: () => [port],
+  });
+  let gaps = 0;
+  const book = new ChannelBook({
+    store: new RecordStore(),
+    connected: () => true,
+    send: (frame) => router.subscribe(port, frame),
+    catchUp: async () => undefined,
+    report: () => undefined,
+  });
+  const socket = new SyncSocket({
+    ws: {
+      send: (data) => {
+        const frame = decode(data);
+        if (frame.type === 'replay-gap') router.route(frame, data);
+        return data.length;
+      },
+      close: () => undefined,
+      subscribe: () => undefined,
+      unsubscribe: () => undefined,
+      getBufferedAmount: () => 0,
+    },
+    clientBuildId: 'b',
+    serverBuildId: 'b',
+    actor: null,
+  });
+  sockets.add(socket);
+  const join = async () => {
+    const target = sent.at(-1)?.target;
+    if (target?.kind !== 'channel') expect.unreachable('no channel add');
+    await hub.subscribeChannel(socket, target);
+    const roster: ChannelEventsFrame = {
+      type: 'events',
+      v: PROTOCOL_VERSION,
+      channel: feed.topic({}),
+      event: { presence: 'sync', members: [], total: 0 },
+    };
+    router.route(roster, JSON.stringify(roster));
+  };
+  try {
+    const position = await captureChannelPosition(feed, {});
+    const held = book.hold(
+      feed,
+      {},
+      {
+        position,
+        onGap: () => {
+          gaps += 1;
+        },
+      },
+    );
+    await publishChannelEvent(feed, {}, { changed: true });
+    const failure = new TransportUnavailableError({
+      transport: transport.name,
+      reason: 'comparison unavailable',
+    });
+    const spy = spyOn(transport.shared, 'entries').mockRejectedValueOnce(failure);
+    try {
+      await expect(join()).rejects.toBe(failure);
+      book.refused(sent.at(-1)?.sid ?? '', failure);
+    } finally {
+      void spy.mockRestore();
+    }
+    // The worker's timer wins the race against the tab's retry timer.
+    router.announce();
+    await join();
+    expect(gaps).toBe(1);
+    expect(held.state()).toBe('catching-up');
+    const route = frameRouter({
+      hub,
+      registry: new LiveQueryRegistry({ source: new RingChangeBuffer() }),
+      buildId: 'b',
+    });
+    const add = sent.at(-1) ?? expect.unreachable('no comparison add');
+    await route(socket, add);
+    await route(socket, { ...add, op: 'drop' });
+    expect(socket.topics.has(feed.topic({}))).toBe(true);
+    await route(socket, {
+      ...add,
+      op: 'drop',
+      sid: 'channel:retry-position',
+      target: { kind: 'channel', channel: feed.name, params: {} },
+    });
+    expect(socket.topics.size).toBe(0);
+    held.release();
+  } finally {
+    uninstall();
+    await hub.close();
+    await transport.close();
+  }
+});
+
+test('page captures detect subscriber-free changes, last-member drops, and bridge-opening changes', async () => {
+  const feed = channel(channelRef('page-position', { params: ['orgId'] }), {
+    policy: OPEN_POLICY,
+    events: true,
+  });
+  const params = { orgId: 'o1' };
+  const transport = new InProcessTransport();
+  const release = installChannelTransport(transport);
+  const sockets = new SocketRegistry();
+  const hub = new ChannelHub({ transport, sockets, channels: [feed] });
+  const frames: Frame[] = [];
+  const ws: WsLike = {
+    send: (data) => {
+      frames.push(decode(data));
+      return data.length;
+    },
+    close: () => undefined,
+    subscribe: () => undefined,
+    unsubscribe: () => undefined,
+    getBufferedAmount: () => 0,
+  };
+  const socket = new SyncSocket({ ws, clientBuildId: 'b', serverBuildId: 'b', actor: null });
+  sockets.add(socket);
+  const join = (eventPosition: string) =>
+    hub.subscribeChannel(socket, { kind: 'channel', channel: feed.name, params, eventPosition });
+  const gaps = () => frames.filter((frame) => frame.type === 'replay-gap');
+  try {
+    const initial = await captureChannelPosition(feed, params);
+    await join(initial);
+    expect(gaps()).toEqual([]);
+    hub.unsubscribe(socket, feed.topic(params));
+    await transport.shared.drop(`channel-position:${feed.topic(params)}`, 'position');
+    await join(initial);
+    expect(gaps()).toHaveLength(1);
+    hub.unsubscribe(socket, feed.topic(params));
+    for (let round = 0; round < 2; round += 1) {
+      const position = await captureChannelPosition(feed, params);
+      await publishChannelEvent(feed, params, { changed: round });
+      frames.length = 0;
+      await join(position);
+      expect(gaps()).toHaveLength(1);
+      expect(gaps()[0]).toHaveProperty('eventPosition');
+      hub.unsubscribe(socket, feed.topic(params));
+    }
+    const position = await captureChannelPosition(feed, params);
+    const entered = Promise.withResolvers<void>();
+    const proceed = Promise.withResolvers<void>();
+    const subscribe = transport.subscribe.bind(transport);
+    const spy = spyOn(transport, 'subscribe').mockImplementation(async (...args) => {
+      entered.resolve();
+      await proceed.promise;
+      return subscribe(...args);
+    });
+    try {
+      frames.length = 0;
+      const joining = join(position);
+      await entered.promise;
+      await publishChannelEvent(feed, params, { changed: 'during-open' });
+      proceed.resolve();
+      await joining;
+      expect(gaps()).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  } finally {
+    release();
+    await hub.close();
+    await transport.close();
+  }
+});
+
+test('failed shared comparisons reject and release the bridge', async () => {
+  const feed = channel(channelRef('failed-position', { params: [] }), {
+    policy: OPEN_POLICY,
+    events: true,
+  });
+  const transport = new InProcessTransport();
+  const failure = new TypeError('shared unavailable');
+  const spy = spyOn(transport.shared, 'entries').mockRejectedValue(failure);
+  const sockets = new SocketRegistry();
+  const hub = new ChannelHub({ transport, sockets, channels: [feed] });
+  const socket = new SyncSocket({
+    ws: {
+      send: (data) => data.length,
+      close: () => undefined,
+      subscribe: () => undefined,
+      unsubscribe: () => undefined,
+      getBufferedAmount: () => 0,
+    },
+    clientBuildId: 'b',
+    serverBuildId: 'b',
+    actor: null,
+  });
+  sockets.add(socket);
+  try {
+    await expect(
+      hub.subscribeChannel(socket, {
+        kind: 'channel',
+        channel: feed.name,
+        params: {},
+        eventPosition: 'before',
+      }),
+    ).rejects.toBe(failure);
+    expect(socket.topics.size).toBe(0);
+    expect(hub.topicCount).toBe(0);
+    spy.mockRestore();
+    await hub.subscribeChannel(socket, { kind: 'channel', channel: feed.name, params: {} });
+    const again = spyOn(transport.shared, 'entries').mockRejectedValue(failure);
+    try {
+      await expect(
+        hub.subscribeChannel(socket, {
+          kind: 'channel',
+          channel: feed.name,
+          params: {},
+          eventPosition: 'old-tab',
+        }),
+      ).rejects.toBe(failure);
+      expect(socket.topics.size).toBe(1);
+      expect(hub.topicCount).toBe(1);
+    } finally {
+      again.mockRestore();
+    }
+  } finally {
+    spy.mockRestore();
+    await hub.close();
+    await transport.close();
+  }
+});
+
+test('denied joins never read or leak the shared position', async () => {
+  const denied = channel(channelRef('denied-position', { params: [] }), {
+    events: true,
+    policy: {
+      ...OPEN_POLICY,
+      run: () => ({ allowed: false, reason: 'denied', code: 'X_FORBIDDEN' }),
+    },
+  });
+  const transport = new InProcessTransport();
+  const spy = spyOn(transport.shared, 'entries');
+  const sockets = new SocketRegistry();
+  const hub = new ChannelHub({ transport, sockets, channels: [denied] });
+  const frames: string[] = [];
+  const socket = new SyncSocket({
+    ws: {
+      send: (data) => {
+        frames.push(data);
+        return data.length;
+      },
+      close: () => undefined,
+      subscribe: () => undefined,
+      unsubscribe: () => undefined,
+      getBufferedAmount: () => 0,
+    },
+    clientBuildId: 'b',
+    serverBuildId: 'b',
+    actor: null,
+  });
+  sockets.add(socket);
+  try {
+    await expect(
+      hub.subscribeChannel(socket, {
+        kind: 'channel',
+        channel: denied.name,
+        params: {},
+        eventPosition: 'private',
+      }),
+    ).rejects.toMatchObject({ code: 'X_TOPIC_FORBIDDEN' });
+    expect(spy).not.toHaveBeenCalled();
+    expect(frames).toEqual([]);
+    expect(hub.topicCount).toBe(0);
+  } finally {
+    spy.mockRestore();
+    await hub.close();
+    await transport.close();
+  }
+});
 
 afterAll(() => {
   clearChannels();
@@ -21,6 +337,16 @@ afterAll(() => {
 });
 
 describe('an events-only channel ref', () => {
+  test('mixed record channels cannot capture an event-only position', async () => {
+    const mixed = channel(channelRef('mixed-position', { params: [], catchUp: { name: 'rows' } }), {
+      policy: OPEN_POLICY,
+      records: [rows],
+      events: true,
+    });
+    await expect(captureChannelPosition(mixed, {})).rejects.toMatchObject({
+      code: 'X_CHANNEL_DECLARATION_INVALID',
+    });
+  });
   test('declares with params alone, and answers no catch-up name', () => {
     const feed = channelRef('typing-feed', { params: ['orgId'] });
     expect(feed.catchUp).toBe('');

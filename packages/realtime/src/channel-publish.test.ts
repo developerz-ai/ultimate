@@ -6,7 +6,7 @@ import { installChannelTransport, publishChannelEvent } from './channel-publish'
 import { clearChannels } from './channel-registry';
 import { InProcessTransport } from './fanout';
 import { SocketRegistry, SyncSocket, type WsLike } from './socket';
-import { decode, type Frame } from './sync-protocol';
+import { decode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
 
 class FakeWs implements WsLike {
   readonly frames: Frame[] = [];
@@ -87,9 +87,9 @@ describe('publishChannelEvent', () => {
 
   test('the frame is the one a hub publishes, on the same subject', async () => {
     const bus = new InProcessTransport();
-    const seen: string[] = [];
+    const seen: { subject: string; frame: Frame }[] = [];
     await bus.subscribe('x.channel.>', (payload, subject) => {
-      seen.push(`${subject} ${payload}`);
+      seen.push({ subject, frame: decode(payload) });
     });
     install(bus);
 
@@ -101,8 +101,20 @@ describe('publishChannelEvent', () => {
     );
 
     expect(seen).toHaveLength(2);
-    expect(seen[0]).toBe(seen[1]);
-    expect(seen[0]).toStartWith('x.channel.feed.o1 ');
+    const positions = seen.map(({ subject, frame }) => {
+      expect(subject).toBe('x.channel.feed.o1');
+      expect(frame).toMatchObject({
+        type: 'events',
+        v: PROTOCOL_VERSION,
+        channel: 'feed.o1',
+        event: { n: 1 },
+      });
+      if (frame.type !== 'events') return expect.unreachable('not an events frame');
+      expect(frame.eventPosition).toBeString();
+      expect(frame.eventPosition).not.toBe('');
+      return frame.eventPosition;
+    });
+    expect(positions[0]).not.toBe(positions[1]);
   });
 
   test('with nothing installed it reaches nobody and does not throw — a unit test, a one-off script', async () => {

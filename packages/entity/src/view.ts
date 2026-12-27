@@ -14,7 +14,7 @@ import {
 import { PLAIN_DATE_PATTERN } from '@ultimat3/time';
 import { viewKeyUnknown } from './entity-error';
 import { invariantViolated } from './errors';
-import { holdsJsonNull } from './json-null';
+import { isSqlNull } from './json-null';
 import { parseCell } from './storable-text';
 import type { AnyColumn, ColumnMap } from './types';
 import { columnIssue, missingIssue } from './view-issue';
@@ -160,7 +160,7 @@ export const viewFor = <Row, K extends keyof Row & string>(
     const issues: StandardIssue[] = [];
     for (const [key, column] of picked) {
       const given = input[key];
-      if (given === undefined || (given === null && !holdsJsonNull(column.$meta))) {
+      if (isSqlNull(column.$meta, given)) {
         // No default is filled in: a view projects a row that already exists, so an absent
         // required column is missing data, never a value the projection may invent.
         if (column.$meta.notNull) issues.push(missingIssue(key));

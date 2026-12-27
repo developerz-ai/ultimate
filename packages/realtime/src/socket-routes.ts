@@ -28,7 +28,12 @@ export class PortRouter {
    */
   readonly #topics = new Map<
     string,
-    { readonly ports: Set<number>; readonly add: SubscribeFrame; epoch: string | null }
+    {
+      readonly ports: Set<number>;
+      add: SubscribeFrame;
+      epoch: string | null;
+      positions: Map<number, Set<string>>;
+    }
   >();
 
   constructor(deps: RouterDeps) {
@@ -78,22 +83,49 @@ export class PortRouter {
       case 'records':
       case 'replay-gap': {
         const held = this.#topics.get(`${CHANNEL_SID_PREFIX}${frame.channel}`);
+        if (frame.type === 'replay-gap' && frame.eventPosition !== undefined) {
+          for (const [id, positions] of held?.positions ?? []) {
+            if (!positions.has(frame.eventPosition)) continue;
+            const attached = this.#deps.port(id);
+            if (attached !== undefined) this.#frame(attached, data);
+          }
+          return;
+        }
         if (held !== undefined) held.epoch = frame.epoch;
         this.#toTopic(`${CHANNEL_SID_PREFIX}${frame.channel}`, data);
         return;
       }
       case 'events':
+        if (frame.comparisonSid !== undefined) {
+          if (frame.comparisonSid.includes('|')) this.#toLive(frame.comparisonSid, () => frame);
+          else this.#toTopic(frame.comparisonSid, data);
+          return;
+        }
         this.#toTopic(`${CHANNEL_SID_PREFIX}${frame.channel}`, data);
         return;
     }
   }
 
   /**
-   * Re-announcing each channel IS the node's presence heartbeat — with no `since`, so it replays
-   * nothing.
+   * Presence never resumes records. Each held page read still needs its own comparison: a
+   * transient refusal may have left it unchecked, even if another tab already has a roster.
    */
   announce(): void {
-    for (const { add } of this.#topics.values()) this.#deps.send(withoutSince(add));
+    for (const [topic, { add, positions }] of this.#topics) {
+      if (positions.size === 0) this.#deps.send(withoutSince(add));
+      for (const [id, tokens] of positions) {
+        for (const eventPosition of tokens) {
+          if (add.target.kind !== 'channel') continue;
+          const heartbeat = withoutSince(add);
+          if (heartbeat.target.kind !== 'channel') continue;
+          this.#deps.send({
+            ...heartbeat,
+            sid: `${id}|${topic}`,
+            target: { ...heartbeat.target, eventPosition, membershipSid: topic },
+          });
+        }
+      }
+    }
   }
 
   /** The socket is gone: every membership goes with it; each tab resubscribes from its cursors. */
@@ -107,30 +139,68 @@ export class PortRouter {
 
   /** One membership per topic across every port; the first `add` joins, the last leave drops. */
   #channel(attached: AttachedPort, frame: SubscribeFrame): void {
+    if (frame.target.kind !== 'channel') return;
     const topic = frame.sid;
     const held = this.#topics.get(topic);
+    const position = frame.target.kind === 'channel' ? frame.target.eventPosition : undefined;
     if (frame.op !== 'add') {
+      if (position !== undefined) {
+        // A page read was released, not the port's topic membership. Never forward this drop.
+        const positions = held?.positions.get(attached.id);
+        positions?.delete(position);
+        if (positions?.size === 0) held?.positions.delete(attached.id);
+        return;
+      }
       attached.topics.delete(topic);
       this.#leave(attached.id, topic, frame);
       return;
     }
     attached.topics.add(topic);
     if (held === undefined) {
-      this.#topics.set(topic, { ports: new Set([attached.id]), add: frame, epoch: null });
-      this.#deps.send(frame);
+      const add =
+        frame.target.kind === 'channel' && frame.target.eventPosition !== undefined
+          ? {
+              ...frame,
+              sid: `${attached.id}|${frame.sid}`,
+              target: { ...frame.target, membershipSid: topic },
+            }
+          : frame;
+      const positions = new Map<number, Set<string>>();
+      if (frame.target.kind === 'channel' && frame.target.eventPosition !== undefined)
+        positions.set(attached.id, new Set([frame.target.eventPosition]));
+      this.#topics.set(topic, { ports: new Set([attached.id]), add, epoch: null, positions });
+      this.#deps.send(add);
       return;
     }
-    if (held.ports.has(attached.id)) return;
+    if (held.ports.has(attached.id) && position === undefined) return;
     held.ports.add(attached.id);
-    // Forwarded as a BEAT (no `since`): to the node it is the seat it already holds, repeated, and
-    // what a seated socket is answered with is the room's roster — the only frame an events-only
-    // channel ever gets, so unforwarded this tab read `joining` until the next beat, and with no
-    // presence on the node, until the first app event.
-    this.#deps.send(withoutSince(held.add));
+    if (position !== undefined) {
+      const positions = held.positions.get(attached.id) ?? new Set<string>();
+      positions.add(position);
+      held.positions.set(attached.id, positions);
+    }
+    // Repeat the seat without a records cursor, but validate this port's own page position on
+    // the node: another tab's earlier add cannot describe what this page read.
+    const add =
+      position === undefined
+        ? withoutSince(frame)
+        : {
+            ...frame,
+            sid: `${attached.id}|${frame.sid}`,
+            target: {
+              kind: 'channel' as const,
+              channel: frame.target.channel,
+              params: frame.target.params,
+              eventPosition: position,
+              membershipSid: topic,
+            },
+          };
+    held.add = add;
+    this.#deps.send(add);
     // A beat is never answered with the `replay-gap` a fresh seat gets, so the engine says it.
     // With no epoch yet, the node's own answer to the first add is on its way and reaches this
     // port too.
-    if (held.epoch === null) return;
+    if (held.epoch === null || position !== undefined) return;
     const gap: Frame = {
       type: 'replay-gap',
       v: PROTOCOL_VERSION,
@@ -144,9 +214,10 @@ export class PortRouter {
     const held = this.#topics.get(topic);
     if (held === undefined) return;
     held.ports.delete(id);
+    held.positions.delete(id);
     if (held.ports.size > 0) return;
     this.#topics.delete(topic);
-    this.#deps.send(drop);
+    this.#deps.send({ ...withoutSince(drop), sid: topic });
   }
 
   #toLive(engineSid: string, rewrite: (localSid: string) => Frame): void {
@@ -167,9 +238,15 @@ export class PortRouter {
   }
 }
 
-/** A channel's `add` without its resume point — the beat repeats a membership, it resumes nothing. */
-function withoutSince(add: SubscribeFrame): SubscribeFrame {
+/** Beats resume nothing; a joining port still needs its own application position checked. */
+function withoutSince(add: SubscribeFrame, keepPosition = false): SubscribeFrame {
   if (add.target.kind !== 'channel') return add;
-  const { since: _since, ...target } = add.target;
-  return { ...add, target };
+  const { since: _since, eventPosition, ...target } = add.target;
+  return {
+    ...add,
+    target: {
+      ...target,
+      ...(keepPosition && eventPosition !== undefined ? { eventPosition } : {}),
+    },
+  };
 }
