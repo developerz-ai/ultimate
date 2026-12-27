@@ -41,7 +41,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | `@ultimat3/ai` | [Error-Codes-ai](Error-Codes-ai) | 36 |
 | `@ultimat3/auth` | [Error-Codes-auth](Error-Codes-auth) | 34 |
 | `@ultimat3/cache` | [Error-Codes-cache](Error-Codes-cache) | 9 |
-| `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 258 |
+| `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 259 |
 | `@ultimat3/core` | [Error-Codes-core](Error-Codes-core) | 78 |
 | `@ultimat3/db` | [Error-Codes-db](Error-Codes-db) | 44 |
 | `@ultimat3/effects` | [Error-Codes-effects](Error-Codes-effects) | 1 |
@@ -604,6 +604,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_HEAVY_COMMAND_NOT_FOUND | [cli](Error-Codes-cli) |
 | X_HEAVY_LEDGER_UNAVAILABLE | [cli](Error-Codes-cli) |
 | X_HEAVY_MEMORY_INVALID | [cli](Error-Codes-cli) |
+| X_HEAVY_NOT_SHORT | [cli](Error-Codes-cli) |
 | X_HEAVY_WAIT_EXPIRED | [cli](Error-Codes-cli) |
 | X_HELPER_COPY | [scripts](Error-Codes-scripts) |
 | X_HIVE_EMPTY | [ai](Error-Codes-ai) |

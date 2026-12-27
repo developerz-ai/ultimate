@@ -215,6 +215,7 @@ if (import.meta.main) {
   try {
     const args = parseScriptArgs(argv, {
       names: ['app', 'keep'],
+      values: ['app'],
       refuse: (unknown) =>
         badFlag(`unknown flag(s): ${unknown.map((name) => `--${name}`).join(', ')}`),
     });

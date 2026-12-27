@@ -5,12 +5,20 @@
 // why: the host-separator path to the pins file; Bun ships no path API.
 import { join } from 'node:path';
 import { quoteArg, VERIFY_STEP_NAMES } from '@ultimat3/cli';
+import type { KnownFlags } from './lib/args';
 import type { GatedApp } from './lib/gated-apps';
 import { GATED_APPS, PINS_FILE } from './lib/gated-apps';
 import type { ScriptResult } from './lib/log';
 import { parseUnpin, pinnedSteps, removePins } from './lib/unpin';
 
 const SCRIPT = 'reference-app-gate';
+
+/** What the gate takes. */
+export const APP_GATE_KNOWN = {
+  names: ['app', 'jobs', 'unpin'],
+  values: ['app', 'jobs', 'unpin'],
+  modes: { '--unpin': { takes: [], writes: true } },
+} satisfies KnownFlags;
 
 /** A refused flag, in the gate's own result shape — `--unpin`'s and `--app`'s alike. */
 export const badFlag = (cause: string, fix: string): ScriptResult => ({

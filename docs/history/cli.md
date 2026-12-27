@@ -1688,7 +1688,7 @@ Verbatim from [`packages/cli/CLAUDE.md`](../../packages/cli/CLAUDE.md), which ke
 
 | | |
 |---|---|
-| `verify-step-deadline.ts` / `verify-deadline.ts` / `verify-failed-runs.ts` / `verify-stalled.ts` / `verify-progress.ts` | a step past its deadline is `X_VERIFY_STEP_TIMEOUT`: its children carry `ULTIMATE_VERIFY_STEP` and are killed by that tag. A step that made no progress names the test file `bun test` had not finished (`at`, `meta.inFlight[].stuck`) and its `fix:` runs that file, as `./<path>`; a step that outgrew its deadline (runs still finishing) names none — `at` and `stuck` are empty, the files the stop cut are `meta.inFlight[].interrupted`, and its `fix:` runs the step wider or raises `stepTimeoutMs` above the declared number (`meta.declaredMs`; `deadlineMs` is it paced, `capped` past the longest timer). When the run itself ends sooner (`meta.within`: `VerifyContext.withinMs`, the root gate's `--within`) a larger number would change nothing, and the `fix:` splits the step over more `--shard` parts instead. Tests a `bun test` run failed before the stop are `X_TEST_FAILED` beside it; the step's output is one 4,000-character tail, at least half of it the red runs' when the stopped ones printed too. Any render streams step lines + a heartbeat to stderr. A `fix:` names `ctx.command` — `bun run verify` at the framework root |
+| `verify-step-deadline.ts` / `verify-deadline.ts` / `verify-failed-runs.ts` / `verify-stalled.ts` / `verify-progress.ts` | a step past its deadline is `X_VERIFY_STEP_TIMEOUT`: its children carry `ULTIMATE_VERIFY_STEP` and are killed by that tag. It never sets `at`, which is the `X_TEST_FAILED` finding's. A step that made no progress names the test files `bun test` had not finished, as leads: a serial run's in `meta.inFlight[].stuck`, a `--parallel` one's in `meta.inFlight[].interrupted`, whether or not a batch had finished. Its `fix:` runs that file alone, as `./<path>`, when every other one had finished without a failure; else each file without a verdict, or the step past ten of them, where the list of files may lack some, and where a run had failed and named no file (`stoppedFix`, 2026-12-26); a step that outgrew its deadline (runs still finishing) names none in its cause — `stuck` is empty, every file the stop cut is in `meta.inFlight[].interrupted`, and its `fix:` runs the step wider or raises `stepTimeoutMs` above the declared number (`meta.declaredMs`; `deadlineMs` is it paced, `capped` past the longest timer). When the run itself ends sooner (`meta.within`: `VerifyContext.withinMs`, the root gate's `--within`) a larger number would change nothing, and the `fix:` splits the step over more `--shard` parts instead. Tests a `bun test` run failed before the stop are `X_TEST_FAILED` beside it; the step's output is one 4,000-character tail, at least half of it the red runs' when the stopped ones printed too. Any render streams step lines + a heartbeat to stderr. A `fix:` names `ctx.command` — `bun run verify` at the framework root |
 
 ### Gate steps (`x verify`)
 
@@ -1820,3 +1820,19 @@ The two new rows in full, as wave 4b wrote them:
 |---|---|
 | stdout / stderr | `write-line.ts`'s `writeLine` / `writeErrorLine` — synchronous fd writes, never `process.stdout.write` (truncates at the pipe buffer before `process.exit`). A `CommandResult` with `stream: 'stderr'` goes to fd 2 (`x mcp serve --transport stdio`) |
 | Missing input | `MissingPositionalError` (its `example` is a real invocation); a bare subcommand is refused unless the spec DECLARES `defaultSubcommand` (`MissingSubcommandError`); `--help` short-circuits both |
+
+## The machine ledger's short line is a share of its own (#1948, 2026-12-25)
+
+**Why a share of its own, and not "small runs may pass".** Passing needs a rule for when the head has
+waited too long, and any such rule is a delay of the head. A share the main line never had cannot
+delay it.
+
+**Why its reservations lie in `holds/`, each marked, and its queue apart (`queue-short/`).** An older
+version on the same machine counts every file in `holds/`, so it waits for a short run as for any other
+and the two never give out the same memory. Under a folder of their own it did not see them. The price:
+an older run that asks for more than the main line's share can wait behind short runs for as long as
+they keep coming. The other way round, an older version may fill the whole capacity, so a short run also
+counts what the main line holds past its share (`takenInShort`, `packages/cli/src/heavy-short.ts`).
+
+**Not done.** A memory cap on a short run: `--mb` is a claim, as everywhere in the ledger. Runs that
+go to the short line by themselves: `worker-peaks/` holds memory, no times.

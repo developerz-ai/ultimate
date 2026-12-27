@@ -12,7 +12,7 @@ import {
   systemClock,
   withSpan,
 } from '../../packages/core/src/index';
-import { parseScriptArgs } from '../lib/args';
+import { flagString, parseScriptArgs } from '../lib/args';
 import { boxFacts } from './http-hello';
 
 /** The ceiling the plan sets: one span may cost an emitter at most this, unsampled. */
@@ -90,7 +90,7 @@ if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const results = benchSpans();
   const data = { box: boxFacts(Bun.env), targetNs: UNSAMPLED_SPAN_TARGET_NS, results };
-  const out = args.flags.get('out');
+  const out = flagString(args, 'out');
   if (typeof out === 'string') await Bun.write(out, `${JSON.stringify(data, null, 2)}\n`);
   if (args.json) console.log(JSON.stringify(data, null, 2));
   else for (const r of results) console.log(`${r.case}: ${r.nsPerSpan} ns per span`);

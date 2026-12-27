@@ -24,7 +24,7 @@
 import { stripComments } from '../packages/core/src/source-mask';
 import { parseScriptArgs } from './lib/args';
 import { corpus } from './lib/corpus';
-import type { Finding } from './lib/log';
+import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
 import { repoRoot } from './lib/run';
 import { lineOf } from './lib/source-scan';
@@ -148,19 +148,21 @@ export async function urlPathnameSites(root: string): Promise<{
 export const urlPathnameFindings = async (root: string): Promise<readonly Finding[]> =>
   (await urlPathnameSites(root)).sites.map(urlPathnameFindingFor);
 
+/** The bare command's answer, for a caller in one process with the others (`preflight-ratchets.ts`). */
+export async function check(root: string): Promise<ScriptResult> {
+  const findings = await urlPathnameFindings(root);
+  return {
+    ok: findings.length === 0,
+    script: SCRIPT,
+    summary:
+      findings.length === 0
+        ? 'no module URL is read as a filesystem path through .pathname'
+        : `${String(findings.length)} module URL(s) read as a filesystem path through .pathname`,
+    findings,
+  };
+}
+
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  const findings = await urlPathnameFindings(repoRoot());
-  report(
-    {
-      ok: findings.length === 0,
-      script: SCRIPT,
-      summary:
-        findings.length === 0
-          ? 'no module URL is read as a filesystem path through .pathname'
-          : `${String(findings.length)} module URL(s) read as a filesystem path through .pathname`,
-      findings,
-    },
-    args.json,
-  );
+  report(await check(repoRoot()), args.json);
 }

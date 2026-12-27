@@ -221,6 +221,7 @@ export async function publicApiFindings(
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: ['write', 'strict'],
+    values: [],
     refuse: (unknown, flags) =>
       report(
         {

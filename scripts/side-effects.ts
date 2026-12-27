@@ -36,6 +36,7 @@ import { renderFixShellArg } from '../packages/core/src/error-render';
 import { flagBool, flagList, parseScriptArgs, type ScriptArgs } from './lib/args';
 import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
+import { RATCHET_FLAGS } from './lib/ratchet';
 import { repoRoot } from './lib/run';
 import type { PackageFacts } from './lib/side-effects-scan';
 import { readPackageFacts, SIDE_EFFECTS_ANCHORS } from './lib/side-effects-scan';
@@ -432,6 +433,6 @@ export async function sideEffectsResult(args: ScriptArgs, root: string): Promise
 }
 
 if (import.meta.main) {
-  const args = parseScriptArgs(Bun.argv.slice(2));
+  const args = parseScriptArgs(Bun.argv.slice(2), RATCHET_FLAGS);
   report(await sideEffectsResult(args, repoRoot()), args.json);
 }

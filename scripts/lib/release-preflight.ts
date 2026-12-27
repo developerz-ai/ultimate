@@ -66,7 +66,7 @@ export const ONLY_LATEST_MAJOR = 'only the latest major is released; land the fi
 /**
  * Every bump on a `release/*` branch is refused: a release is cut from main and nowhere else.
  * `release/31.1.0`, a bump branch, was read as an older major's line and tagged on the PR head, off
- * main's history (#1054), and a branch so named can never be deleted (the `release/*` ruleset).
+ * main's history (#1054).
  * `undefined` or `''` is a detached HEAD (CI's checkout), which names no branch to refuse.
  */
 export function branchNameFindings(

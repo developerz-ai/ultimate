@@ -9,7 +9,8 @@ import { renderFixShellArg } from '../../packages/core/src/error-render';
 import { escapeHtml } from '../../packages/core/src/html-escape';
 import { h } from '../../packages/render/src/jsx';
 import { renderToHtml } from '../../packages/render/src/render-html';
-import { parseScriptArgs } from '../lib/args';
+import type { KnownFlags } from '../lib/args';
+import { flagBool, flagString, parseScriptArgs } from '../lib/args';
 import { DEFAULT_RUN_TIMEOUT_MS } from '../lib/run';
 import { ScriptError } from '../lib/script-error';
 import { boxFacts } from './http-hello';
@@ -205,12 +206,19 @@ export const heapInFreshProcess = (rows: number): number => inFreshProcess(HEAP_
 
 export const liveInFreshProcess = (rows: number): number => inFreshProcess(LIVE_FLAG, rows);
 
+/** What the bench takes. */
+export const RENDER_BENCH_KNOWN = {
+  names: ['rows', 'out', HEAP_FLAG, LIVE_FLAG],
+  values: ['rows', 'out'],
+  modes: { [`--${HEAP_FLAG}`]: { takes: ['rows'] }, [`--${LIVE_FLAG}`]: { takes: ['rows'] } },
+} satisfies KnownFlags;
+
 if (import.meta.main) {
-  const args = parseScriptArgs(Bun.argv.slice(2));
-  const asked = args.flags.get('rows');
+  const args = parseScriptArgs(Bun.argv.slice(2), RENDER_BENCH_KNOWN);
+  const asked = flagString(args, 'rows');
   const counts = typeof asked === 'string' ? [Number(asked)] : [10_000, 50_000];
-  if (args.flags.get(HEAP_FLAG) === true) console.log(await heapGrowth(counts[0] ?? 0));
-  else if (args.flags.get(LIVE_FLAG) === true) console.log(await liveAtEnd(counts[0] ?? 0));
+  if (flagBool(args, HEAP_FLAG)) console.log(await heapGrowth(counts[0] ?? 0));
+  else if (flagBool(args, LIVE_FLAG)) console.log(await liveAtEnd(counts[0] ?? 0));
   else {
     const results = [];
     for (const rows of counts) {
@@ -221,7 +229,7 @@ if (import.meta.main) {
       });
     }
     const data = { box: boxFacts(Bun.env), results };
-    const out = args.flags.get('out');
+    const out = flagString(args, 'out');
     if (typeof out === 'string') await Bun.write(out, `${JSON.stringify(data, null, 2)}\n`);
     if (args.json) console.log(JSON.stringify(data, null, 2));
     else
