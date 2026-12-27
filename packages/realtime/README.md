@@ -912,7 +912,7 @@ made it — a key already queued collapses as always, and nothing queued is ever
   leader's lease carries its roster, so a takeover announces a dead leader's members. The sweep goes by
   what the shared store holds, a seat on its way in or out included; `roster()` leaves those of its own
   node out. A sweep on another node that reads in the moment a member is taken out and put back can say
-  that they left after they came: each page is sent the whole roster with its next beat.
+  that they left after they came: each page is sent the roster anew, capped as above, with its next beat.
 - **No presence frame outgrows `FRAME_LIMITS.members` (4,096)**, the most a client reads before it
   refuses the frame whole: `maxMembers` is clamped to it (`total` still names the room), and a
   sweep that finds more expired members than that announces them in several `leave` frames.

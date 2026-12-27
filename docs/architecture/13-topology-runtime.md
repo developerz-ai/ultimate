@@ -265,7 +265,7 @@ the advisory lock had, and the one a plain `insert … on conflict do nothing` w
 | `replicator` | none | — | **1 per database**: a second one stands by, so there is nothing to scale out |
 | `migrate` | none | — | run-once |
 
-Scaling `sync` on CPU is the common mistake: connections accumulate long before CPU moves, so the fleet undersizes until a fanout burst arrives and everything sheds at once.
+Scaling `sync` on CPU is the common mistake: connections accumulate long before CPU moves, so the fleet undersizes until a fanout burst arrives and everything sheds at once. Every node reads the live windows open on it for itself: a window that screens on two nodes show is read twice for one change, and one that only one screen shows costs the same wherever it is ([connection arithmetic](../ops/04-datastores.md#connection-arithmetic)).
 
 ## Build-ID propagation and version skew
 
