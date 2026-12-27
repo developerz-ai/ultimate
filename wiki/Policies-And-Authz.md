@@ -42,7 +42,7 @@ export const noAgents = canActor('org:read', ({ actor }) =>
 
 ## `canInput(permission, predicate)`
 
-`can()` whose predicate reads `{ actor, input, ctx }` and is handed no `row`, a type error to read: "the org in the URL is mine". Decided after the input parse, with `can()`'s denial. On a `live: true` query it is asked once, where a `can()` predicate is asked about each row, and a page reads the rows it serves and not the whole `.limit()`. `As of 2026-12`
+`can()` whose predicate reads `{ actor, input, ctx }` and is handed no `row`, a type error to read: "the org in the URL is mine". Decided after the input parse, with `can()`'s denial. On a `live: true` query a `can()` predicate is asked about each row, for it may look at it. A rule of `canInput()`, `canActor()` and `can(permission)` alone is asked for the read, and a page reads the rows it serves and not the whole `.limit()`. Under `scoped()`, or with one `can()` predicate beside it, every row is asked about. `As of 2026-12`
 
 ```ts
 import { canInput } from '@ultimat3/policy';

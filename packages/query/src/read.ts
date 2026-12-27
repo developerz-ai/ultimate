@@ -28,13 +28,13 @@ import type { Through } from './cache';
 import { askerOf, cacheKeyFor, readFresh, readHeld, readOnce, settled } from './cache';
 import { readThroughLeased } from './cache-lease';
 import { judgedRead, judgedSql } from './declared-errors';
-import { QueryForeignError, QueryUnregisteredError } from './errors';
+import { QueryForeignError, QueryScopeUncomposableError, QueryUnregisteredError } from './errors';
 import { assertLiveBounded } from './live-bounds';
 import { guardQueryBeforeInput, guardQueryReadsRow } from './policy-gate';
 import { warnRowRuleUnasked } from './policy-warnings';
 import type { AnyQuery, AnyQueryDef, Query, QueryOptions, SourceOptions } from './query';
 import { spendReadLimit } from './rate-limit-gate';
-import { answerInside, asActor, boundTo, inside, ownContext } from './read-context';
+import { answerInside, asActor, boundTo, inside, insideChild, ownContext } from './read-context';
 import type { RowsOverride } from './rows-override';
 import { rowsOverrideOf, setRowsOverride } from './rows-override';
 import { asksPerRow, composeScope } from './scope-compose';
@@ -292,7 +292,9 @@ async function readRowsIn(
     // Canned rows, or no key can name this actor's facts.
     if (asker === undefined || key === undefined) return { run };
     // The rule or the scope changed them itself: what was built is of neither set.
-    if (asker.moved()) return { run, moved: true };
+    if (asker.moved()) {
+      return { run, moved: () => new QueryScopeUncomposableError(name, 'unsettled') };
+    }
     const through: Through = (read) => {
       // `fresh`: no cache may answer this one, the memo included. It still *publishes* into the memo:
       // it is the newest answer the request has, so the next plain read of the key joins it rather
@@ -319,7 +321,8 @@ async function buildSource(
 ): Promise<{ readonly source: SqlSource<object>; readonly input: unknown }> {
   const input = await admitInput(target, raw, ctx, options, trace);
   const canned = rowsOverrideOf(defOf(target));
-  return { source: settled(ctx, () => built(target, input, ctx, options, { canned })), input };
+  const build = () => built(target, input, ctx, options, { canned });
+  return { source: settled(ctx, queryName(target), build), input };
 }
 
 /** What one build goes by: the canned rows there were then, and who hears that the rule is asked. */
@@ -390,14 +393,13 @@ export function admittedCall<T>(
 ): Promise<T> {
   return asActor(options, async (ctx) => {
     const audit = auditFor(target, ctx, options);
-    const admitted = async (trace: ReadTrace | null): Promise<unknown> => {
-      const input = await admitInput(target, raw, ctx, options, trace);
-      decide(target, input, ctx, options);
-      return input;
-    };
+    // A file is made or minted once, so nothing is asked again here: all of it runs in a child.
     const call = async (trace: ReadTrace | null): Promise<T> => {
-      const input = await admitted(trace);
-      return inside(ctx, () => use(input, ctx));
+      const input = await admitInput(target, raw, ctx, options, trace);
+      return insideChild(ctx, () => {
+        decide(target, input, ctx, options);
+        return use(input, ctx);
+      });
     };
     return audit === null ? call(null) : audited(audit, () => call(audit.trace));
   });

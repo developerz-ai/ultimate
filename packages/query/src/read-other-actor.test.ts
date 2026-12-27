@@ -8,7 +8,7 @@ import type { ScopeCondition } from '@ultimat3/policy';
 import { can, canActor, canInput, scoped } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { query } from './query';
-import { runQuery, sourceFor } from './read';
+import { admittedCall, runQuery, sourceFor } from './read';
 import { registerQuery, resetQueries } from './registry';
 import type { RowWindow } from './source';
 import { from } from './source';
@@ -151,6 +151,78 @@ describe.each(SURFACES)('%s whose request is given another actor', (_what, read)
   });
 });
 
+describe.each(SURFACES)(
+  '%s whose scope takes somebody away each time it is asked',
+  (_what, read) => {
+    test('is refused, for the last one it listed is one it took away', async () => {
+      let asked = 0;
+      const target = registerQuery(
+        'fewer',
+        query({
+          input: t.object({}),
+          policy: scoped(
+            can<unknown, Post>('post:read'),
+            (actor): readonly ScopeCondition<Post>[] => {
+              const value = [...friendsOf(actor)];
+              friendsOf(actor).delete(value.at(-1) ?? '');
+              return [{ column: 'authorId', op: 'in', value }];
+            },
+          ),
+          sql: () =>
+            from<Post>('posts', () => {
+              asked += 1;
+              return POSTS;
+            }).orderBy('id'),
+        }),
+      ) as ReturnType<typeof posts>;
+      const friends = ['ann', 'bob', 'c', 'd', 'e'];
+      const ctx = ctxOf({ actor: person('me', friends) });
+      await expect(read(target, ctx)).rejects.toMatchObject({
+        code: 'X_QUERY_SCOPE_UNCOMPOSABLE',
+        cause: expect.stringContaining('every time it was asked'),
+      });
+      expect(asked).toBe(0);
+      // One that has nobody left to take away is answered: that list is the actor's.
+      const few = ctxOf({ actor: person('me', ['ann', 'bob', 'c']) });
+      expect(idsOf(await read(target, few))).toEqual([]);
+    });
+  },
+);
+
+test('a download is decided and made for the actor it admitted, to its end', async () => {
+  const { ctx, become } = request('ann');
+  const seen: string[] = [];
+  const target = registerQuery(
+    'file',
+    query({
+      input: {
+        '~standard': {
+          version: 1,
+          vendor: 'test',
+          validate: async (value: unknown) => {
+            await Promise.resolve();
+            become('bob');
+            return { value: value as object };
+          },
+        },
+      },
+      policy: can<unknown, Post>('post:read', () => {
+        seen.push(`rule ${useContext().actor.id}`);
+        return true;
+      }),
+      sql: () => from<Post>('posts', POSTS),
+    }),
+  );
+  const made = await admittedCall(target, {}, { ctx }, async (_input, held) => {
+    seen.push(`made ${useContext().actor.id}`);
+    become('eve');
+    await Promise.resolve();
+    return `${held.actor.id} ${useContext().actor.id}`;
+  });
+  expect(made).toBe('ann ann');
+  expect(seen).toEqual(['rule ann', 'made ann']);
+});
+
 describe('a rule that is handed no row', () => {
   const many = Array.from({ length: 50 }, (_, at) => ({
     id: `r${String(at + 10)}`,
@@ -174,36 +246,35 @@ describe('a rule that is handed no row', () => {
           return input.org === 'o1';
         }),
     ],
-  ])(
-    '%s is asked once by a live read, and a page seeks the rows it serves',
-    async (_name, rule) => {
-      let asked = 0;
-      const windows: (number | null)[] = [];
-      const target = registerQuery(
-        'live',
-        query({
-          input: t.object({ org: t.string }),
-          live: true,
-          policy: rule(() => {
-            asked += 1;
-          }),
-          sql: () =>
-            from<Post>('posts', ({ limit }: RowWindow) => {
-              windows.push(limit);
-              return many;
-            })
-              .orderBy('id')
-              .limit(40),
+  ])('%s is asked once by a live read, and a page seeks the rows it serves', async (name, rule) => {
+    let asked = 0;
+    const windows: (number | null)[] = [];
+    const target = registerQuery(
+      'live',
+      query({
+        input: t.object({ org: t.string }),
+        live: true,
+        policy: rule(() => {
+          asked += 1;
         }),
-      );
-      const ctx = ctxOf({ actor: person('ann') });
-      expect(await runQuery(target, { org: 'o1' }, { ctx })).toHaveLength(40);
-      const forAll = asked;
-      windows.length = 0;
-      asked = 0;
-      expect((await target.page({ org: 'o1' }, { first: 1, ctx })).rows).toHaveLength(1);
-      expect(windows).toEqual([2]);
-      expect([forAll, asked].every((times) => times <= 2)).toBe(true);
-    },
-  );
+        sql: () =>
+          from<Post>('posts', ({ limit }: RowWindow) => {
+            windows.push(limit);
+            return many;
+          })
+            .orderBy('id')
+            .limit(40),
+      }),
+    );
+    const ctx = ctxOf({ actor: person('ann') });
+    expect(await runQuery(target, { org: 'o1' }, { ctx })).toHaveLength(40);
+    const forAll = asked;
+    windows.length = 0;
+    asked = 0;
+    expect((await target.page({ org: 'o1' }, { first: 1, ctx })).rows).toHaveLength(1);
+    expect(windows).toEqual([2]);
+    // `canActor()` is asked before the input is parsed, and with the rest of the rule after it.
+    const once = name === 'canActor' ? 2 : 1;
+    expect([forAll, asked]).toEqual([once, once]);
+  });
 });

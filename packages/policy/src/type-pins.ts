@@ -26,7 +26,7 @@ export type _ActorPredicateTakesActorArgs = Assert<
   Equals<Parameters<ActorPredicate>, [args: ActorPolicyArgs]>
 >;
 
-/** An input predicate is given no `row`: a live read asks it once, for every row. */
+/** An input predicate is given no `row`: no row can change its answer. */
 export type _InputArgsReadNoRow = Assert<
   Equals<keyof InputPolicyArgs<unknown>, 'actor' | 'input' | 'ctx'>
 >;
