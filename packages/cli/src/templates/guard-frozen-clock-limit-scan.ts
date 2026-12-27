@@ -190,16 +190,22 @@ export function frozenElapsed(
   };
   let binding = { name: '', from: -1, using: false };
   /**
-   * What the names a function takes were outside of it, `depth` brackets in: until its `{` opens, which
-   * puts them back, or the expression behind its `arrow` ends.
+   * The functions that are open, innermost last, each `depth` brackets in, with what the names it takes
+   * were outside of it: until its `{` opens, which puts them back, or the expression behind its `arrow`
+   * ends.
    */
-  let taken:
-    | { readonly depth: number; readonly were: Map<string, Held | undefined>; arrow?: true }
-    | undefined;
+  const taken: { readonly depth: number; were: Map<string, Held | undefined>; arrow?: true }[] = [];
   const putBack = (were: ReadonlyMap<string, Held | undefined> = new Map()): void => {
     for (const [name, was] of were) {
       if (was === undefined) held.delete(name);
       else held.set(name, was);
+    }
+  };
+  /** One that is over where `depth` says so, and each around it that ends at the same place. */
+  const endTaken = (over: (one: (typeof taken)[number]) => boolean): void => {
+    for (let one = taken.at(-1); one !== undefined && over(one); one = taken.at(-1)) {
+      putBack(one.were);
+      taken.pop();
     }
   };
   /** The event before this one: a parameter stands behind a bracket or a comma, and nothing else. */
@@ -212,16 +218,16 @@ export function frozenElapsed(
     const first = /^[({,]$/.test(last.text) && code.slice(last.end, at).trim() === '';
     last = { text, end };
     if (text === '=>') {
-      if (taken?.depth === frames.length) taken.arrow = true;
+      const open = taken.at(-1);
+      if (open?.depth === frames.length) open.arrow = true;
       continue;
     }
-    const over = text === ';' || (text === ',' && taken?.arrow === true);
-    if (over && taken?.depth === frames.length) {
-      putBack(taken.were);
-      taken = undefined;
+    if (text === ';') {
+      endTaken((one) => one.depth === frames.length);
+      continue;
     }
-    if (text === ';') continue;
     if (text === ',') {
+      endTaken((one) => one.depth === frames.length && one.arrow === true);
       const open = frames.at(-1);
       if (open?.own === true && open.frame.expects !== undefined) open.frame.expects.past = true;
       if (open?.frame.browser === true) open.frame.live = frames.at(-2)?.frame.live ?? false;
@@ -238,9 +244,8 @@ export function frozenElapsed(
           scope.live = true;
         }
         const frame = framed(text, called, top);
-        if (text === '{' && taken !== undefined && frames.length <= taken.depth) {
-          for (const [bound, was] of taken.were) frame.outside.set(bound, was);
-          taken = undefined;
+        if (text === '{' && frames.length <= (taken.at(-1)?.depth ?? -1)) {
+          for (const [bound, was] of taken.pop()?.were ?? []) frame.outside.set(bound, was);
         }
         frames.push({ frame, own: called === 'expect', block: text === '{' });
         if (text === '{') blocks.push(frame);
@@ -248,10 +253,7 @@ export function frozenElapsed(
       }
       const closed = frames.pop();
       // The function was an expression, and what it stood in is over.
-      if (taken !== undefined && frames.length < taken.depth) {
-        putBack(taken.were);
-        taken = undefined;
-      }
+      endTaken((one) => frames.length < one.depth);
       if (closed?.block === true) putBack(blocks.pop()?.outside);
       else if (closed?.own === true) {
         const value = top?.expects?.held;
@@ -274,9 +276,12 @@ export function frozenElapsed(
       // `({ started }: { started: number })` says it one bracket further in; an interface is no call.
       const inner = frames.at(-1)?.block === true ? 2 : 1;
       if (frames.at(-inner)?.block === false && sticky(PARAMETER, code, end)) {
-        // One function inside of another: what both take is hidden until the outer one ends.
-        taken ??= { depth: frames.length - inner, were: new Map() };
-        taken.were.set(name, held.get(name));
+        const depth = frames.length - inner;
+        const open = taken.at(-1);
+        const own =
+          open?.depth === depth && open.arrow !== true ? open : { depth, were: new Map() };
+        if (own !== open) taken.push(own);
+        own.were.set(name, held.get(name));
         held.delete(name);
         continue;
       }

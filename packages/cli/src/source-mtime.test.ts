@@ -118,13 +118,14 @@ describe('unit · newestSourceMtime', () => {
       'node_modules/pkg/index.js',
       'dist/index.js',
       '.x/a.json',
+      'coverage/lcov.info',
       'tsconfig.tsbuildinfo',
     ];
     for (const path of [catalog, ...left]) await Bun.write(join(beside, path), '{}\n');
     mkdirSync(join(root, 'node_modules', '@ultimat3'), { recursive: true });
     symlinkSync(beside, join(root, 'node_modules', '@ultimat3', 'ui'), 'dir');
     for (const path of [catalog, 'catalogs']) at(beside, path, 1000);
-    for (const path of [...left, 'dist', '.x', '.']) at(beside, path, 9000);
+    for (const path of [...left, 'dist', '.x', 'coverage', '.']) at(beside, path, 9000);
     expect(await newestSourceMtime(root)).toBe(1_000_000);
     at(beside, catalog, 5000);
     expect(await newestSourceMtime(root)).toBe(5_000_000);

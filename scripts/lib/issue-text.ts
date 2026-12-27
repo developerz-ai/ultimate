@@ -16,18 +16,24 @@ export const issueTail = (output: string, lines: number): string =>
   redactedText(output).split('\n').slice(-lines).join('\n');
 
 /**
+ * A title or a file: source, and a name to search for. One title in five hundred here reads like a
+ * secret (`id-token: write …`), so it loses a URL's password, and is cut as output is where it holds a
+ * value this process knows as one.
+ */
+const issueName = (name: string): string =>
+  holdsKnownSecret(name) ? redactedText(name) : redactUrlPassword(name);
+
+/**
  * The failing tests `output` names. They are read out of it as it was printed, for a line that hides
- * the rest would hide who failed. A title is source and a name to search for, and one in five hundred
- * here reads like a secret (`id-token: write …`): it loses a URL's password, and is cut as output is
- * where it holds a value this process knows as one.
+ * the rest would hide who failed.
  */
 export function issueFailures(output: string): readonly FailedTest[] {
   const failed = failedTests(output);
   if (failed.length === 0) return failed;
   const asShown = lineAsShown(output, redactedText(output));
   return failed.map((one) => ({
-    ...one,
-    test: holdsKnownSecret(one.test) ? redactedText(one.test) : redactUrlPassword(one.test),
+    file: issueName(one.file),
+    test: issueName(one.test),
     excerpt: one.excerpt.split('\n').map(asShown).join('\n'),
   }));
 }

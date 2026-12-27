@@ -79,10 +79,10 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['2gdgxit0f2f0t', 'warning'],
     ['2iltzfyqx18d7', 'warning'],
     ['2kg7vb2r3sbxu', 'warning'],
+    ['2rj8zhz3xxd2m', 'warning'],
     ['2wpfb2d769d55', 'warning'],
     ['3do1pebjjtrip', 'warning'],
     ['3hlkrki374cu4', 'warning'],
-    ['o4qvs9rzev3z', 'warning'],
     ['x38xxb30kouk', 'warning'],
   ],
   'image-dimensions': [

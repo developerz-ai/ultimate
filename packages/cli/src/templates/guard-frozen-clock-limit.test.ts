@@ -235,11 +235,29 @@ describe('unit · frozen-clock-limit · what is right', () => {
     ])
       expect(found(`${own}\nif (${within}) run();`), own).toEqual(LIMIT);
     expect(found(`pick((started: number) => ${within}, ${within});`)).toEqual(LIMIT);
-    // A function in it that takes another name does not end it; one with no body at all ends too.
+    // One function inside of another: each name is its own until its own function ends.
     const two = 'const started = Date.now();\nconst at = Date.now();\n';
     const both = `const old = (started: number) => ids.some((at: number) => at) && ${within};`;
     expect(found(both, two)).toEqual([]);
     expect(found(`${both}\nif (${within}) run();`, two)).toEqual(LIMIT);
+    const late = 'Date.now() - at < 5';
+    for (const some of [
+      `ids.some((at: number) => ${late})`,
+      `ids.some((at: number) => { return ${late}; })`,
+      `ids.some((at: number) => ${late}, 1)`,
+      `((at: number) => ${late})(1)`,
+    ]) {
+      const inner = `const old = (started: number) => ${some} && ${within} && ${late};`;
+      expect(found(inner, two), some).toEqual(['limit Date.now() - at']);
+    }
+    // One that answers another: both are over at the same place.
+    const curried = `const old = (started: number) => (at: number) => ${within} && ${late};`;
+    expect(found(curried, two)).toEqual([]);
+    expect(found(`${curried}\nif (${within} && ${late}) run();`, two)).toEqual([
+      ...LIMIT,
+      'limit Date.now() - at',
+    ]);
+    // With no body at all it ends too.
     const typed = `declare function isRecent(started: number): boolean;\nif (${within}) run();`;
     expect(found(typed)).toEqual(LIMIT);
     // The middle of a choice, or a default, is what is there already.

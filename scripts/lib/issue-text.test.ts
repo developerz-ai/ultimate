@@ -51,7 +51,7 @@ describe('unit · what an issue is told of a run', () => {
     });
   });
 
-  test('a title is a name to search for, and loses what is known to be a secret', () => {
+  test('a title and a file are names to search for, and lose what is known to be a secret', () => {
     const before = process.env['ISSUE_TEXT_TOKEN'];
     process.env['ISSUE_TEXT_TOKEN'] = SECRET;
     try {
@@ -59,6 +59,13 @@ describe('unit · what an issue is told of a run', () => {
       expect(issueFailures(output).map((one) => one.test)).toEqual([
         'a > sends [redacted]',
         'a > id-token: write',
+      ]);
+      const files = [`src/${SECRET}.test.ts`, 'src/id-token.test.ts', `${URL_WITH_ONE}.test.ts`];
+      const named = files.map((file) => `${file}:\n(fail) a > one [2ms]`).join('\n');
+      expect(issueFailures(named).map((one) => one.file)).toEqual([
+        'src/[redacted].test.ts',
+        'src/id-token.test.ts',
+        'postgres://app:[redacted]@db.test/a.test.ts',
       ]);
     } finally {
       if (before === undefined) delete process.env['ISSUE_TEXT_TOKEN'];

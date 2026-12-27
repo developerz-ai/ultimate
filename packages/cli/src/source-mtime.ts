@@ -83,7 +83,10 @@ export async function newestSourceMtime(root: string): Promise<number | undefine
         const path = join(dir, entry.name);
         if (!entry.isDirectory()) {
           if (!isSkippedFile(entry.name)) files.push(path);
-        } else if (!isSkippedDir(entry.name)) dirs.push(path);
+        } else if (!isSkippedDir(entry.name) && !(linked.has(dir) && entry.name === 'coverage')) {
+          // `coverage` at a package's root alone: below it, and in an app, that may be a page.
+          dirs.push(path);
+        }
       }
     }
     await mapBounded(files, consider, { width });
