@@ -126,7 +126,7 @@ test(
       ['init', '-q'],
       ['add', '.'],
       ['commit', '-qm', 'fixture'],
-      ['tag', 'v1.0.0'],
+      ['tag', '--no-sign', 'v1.0.0'],
     ];
     for (const args of commands) {
       const result = await tree.git(args);
