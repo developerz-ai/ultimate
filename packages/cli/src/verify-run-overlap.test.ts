@@ -13,6 +13,7 @@ import { defaultWorkers, sharedWorkers } from './test-workers';
 import { runVerify as runWithBudget } from './verify-run';
 import type { VerifyContext, VerifyStep } from './verify-step';
 import { VERIFY_STEP_NAMES } from './verify-step';
+import { suiteKey, suitePlan } from './worker-peaks';
 
 // A roomy manual cgroup so the overlap ceiling, not the kernel limit, decides what runs together.
 const GiB = 1024 ** 3;
@@ -139,6 +140,37 @@ describe('unit · the static steps overlap the serial suites', () => {
     expect(result.ok).toBe(true);
     expect(result.steps?.map((step) => step.name)).toEqual([...VERIFY_STEP_NAMES]);
   });
+
+  for (const suite of ['job', 'eval'] as const) {
+    test(`an overlapping ${suite} receives the allowance that bounds its worker width`, async () => {
+      const log: string[] = [];
+      let received: VerifyContext['env'];
+      const steps = recordingSteps(log, [{ step: 'e2e', started: suite }]).map((step) => ({
+        ...step,
+        run: async (ctx: VerifyContext) => {
+          if (step.name === suite) received = ctx.env;
+          return step.run(ctx);
+        },
+      }));
+      const result = await runVerify(steps, {
+        root: '/nonexistent',
+        runner,
+        env: { ULTIMATE_HEAVY_MEMORY: '0' },
+        isolate: true,
+        only: ['live', suite, 'e2e'],
+      });
+      expect(result.ok).toBe(true);
+      expect(at(log, `start ${suite}`)).toBeLessThan(at(log, 'end e2e'));
+      expect(received?.['ULTIMATE_LANE_BYTES']).toBe(String(3.5 * GiB));
+      // Plan outside the scheduler's async lane: only the received environment can narrow it.
+      const plan = await suitePlan(received ?? {}, suiteKey('/nonexistent', suite, true), {
+        cpu: { cpus: 16, source: 'machine' },
+        memory: { bytes: 32 * GiB, source: 'cgroup' },
+        coreCap: undefined,
+      });
+      expect(plan.workers).toBe(2);
+    });
+  }
 
   // #537 narrowed a suite inside the window to one worker per core; since 22.7 the default is at
   // most that everywhere, so no step's context is rewritten — each plans its own budgeted width.

@@ -315,11 +315,12 @@ sizes one admitted lane. Its pool widths are ceilings, not four simultaneous res
 including the tracked app's whole build and verify tree. The startup report gives available bytes,
 lane ceilings and a worker plan for each selected parallel suite before the first step runs.
 
-**An overlap also has to fit the effective memory limit at its estimated peak**, `As of 2026-12-23`.
+**An overlap also has to fit its mode's peak ceiling**, `As of 2026-12`.
 The lane bookings divide the run's spendable budget. Separately, the sum of the parent, the serial
-suite and the admitted steps must fit the lower of cgroup `memory.high` and `memory.max`, or host RAM
-without a finite cgroup cap. A step that does not fit runs in its turn. Passing this admission check
-does not prove that a run fits the fleet reservation ceiling, which includes headroom.
+suite and the admitted steps must fit the lower of 12 GiB and the effective memory limit in shared
+mode. CI uses the effective memory limit alone: the lower of cgroup `memory.high` and `memory.max`,
+or host RAM without a finite cgroup cap. A step that does not fit runs in its turn. Passing this
+admission check does not prove that a run fits the fleet reservation ceiling, which includes headroom.
 
 | Peak (`packages/cli/src/heavy-weights.ts`) | MiB | What |
 |---|---|---|

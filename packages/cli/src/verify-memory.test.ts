@@ -150,6 +150,16 @@ describe('overlapped steps never add up past the memory limit', () => {
     });
   }
 
+  test('a roomy CI cgroup admits manifest beside e2e where the same manual run defers it', async () => {
+    const selected = ['live', 'e2e', 'manifest'] as const;
+    const env = { ULTIMATE_TEST_MEMORY_BUDGET: '15g' };
+    const shared = reading(20, 'cgroup', env);
+    const ci = reading(20, 'cgroup', { ...env, GITLAB_CI: 'true' });
+    expect(shared.budget.availableBytes).toBe(ci.budget.availableBytes);
+    expect(await planned(shared, '/nonexistent', selected)).toEqual(['live', 'e2e']);
+    expect(await planned(ci, '/nonexistent', selected)).toEqual(['live', 'e2e', 'manifest']);
+  });
+
   test('a roomy manual cgroup still leaves headroom in the overlap plan and its preview', async () => {
     const root = await mkdtemp(join(tmpdir(), 'x-overlap-headroom-'));
     const input = reading(20_426 / 1024, 'cgroup');
