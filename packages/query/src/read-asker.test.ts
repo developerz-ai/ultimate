@@ -268,7 +268,8 @@ describe('a scope or a rule that changes the actor it is asked about', () => {
     );
     const ask = async () =>
       idsOf(await runQuery(target, {}, { ctx: ctxOf({ actor: person('me', new Set(['ann'])) }) }));
-    await ask();
+    // Each time it was somebody else by the end: refused, not answered for who is a friend no more.
+    await expect(ask()).rejects.toMatchObject({ code: 'X_QUERY_SCOPE_UNCOMPOSABLE' });
     lets = false;
     expect(await ask()).toEqual(['p1']);
   });

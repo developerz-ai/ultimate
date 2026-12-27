@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ActorFactMap } from '@ultimat3/core';
 import { userActor, withFacts, withheldFacts } from '@ultimat3/core';
-import { heldSince } from './actor-moved';
+import { heldSince, MAX_FOLLOWED } from './actor-moved';
 
 const actorOf = (facts: object) => userActor({ id: 'me', facts: facts as unknown as ActorFactMap });
 
@@ -99,6 +99,42 @@ const CASES: readonly Case[] = [
     },
   ],
   [
+    'a set on a date',
+    () => {
+      const friends = new Set(['a']);
+      return [{ at: Object.assign(new Date(0), { friends }) }, () => friends.clear()];
+    },
+  ],
+  [
+    'a name that is not listed any more',
+    () => {
+      const friends = { a: true, b: true };
+      return [{ friends }, () => Object.defineProperty(friends, 'b', { enumerable: false })];
+    },
+  ],
+  [
+    'an item that is not listed any more',
+    () => {
+      const ids = ['a', 'b'];
+      return [{ ids }, () => Object.defineProperty(ids, 1, { enumerable: false })];
+    },
+  ],
+  [
+    'a hole that moved',
+    () => {
+      const ids: string[] = new Array(2);
+      ids[0] = 'a';
+      return [{ ids }, () => ids.copyWithin(1, 0) && delete ids[0]];
+    },
+  ],
+  [
+    'a name put on a list',
+    () => {
+      const ids = ['a'];
+      return [{ ids }, () => Object.assign(ids, { more: true })];
+    },
+  ],
+  [
     'a set in a map in a list',
     () => {
       const inner = new Set(['a']);
@@ -133,12 +169,23 @@ describe('what an actor held', () => {
     // Revoked, it throws at whatever is asked of it.
     const { proxy: closed, revoke } = Proxy.revocable({}, {});
     revoke();
-    const withheld = withheldFacts(['secret'], () => expect.unreachable('a fact was read'));
+    let asked = 0;
+    const withheld = withheldFacts(['secret'], () => {
+      asked += 1;
+      return expect.unreachable('a fact was read');
+    });
     const actor = withFacts(actorOf({ loop, closed }), withheld);
     const same = heldSince(actor);
     expect(same()).toBe(true);
     loop.ids.push(2);
     expect(same()).toBe(false);
+    expect(asked).toBe(0);
+  });
+
+  test('is no longer said to be the same past what is followed', () => {
+    const most = heldSince(actorOf({ ids: new Array(MAX_FOLLOWED - 100) }));
+    expect(most()).toBe(true);
+    expect(heldSince(actorOf({ ids: new Array(MAX_FOLLOWED) }))()).toBe(false);
   });
 
   test('is listed at any depth', () => {
