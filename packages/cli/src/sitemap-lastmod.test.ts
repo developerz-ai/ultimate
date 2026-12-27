@@ -80,7 +80,10 @@ describe("lastmodOf — 'git' with no date to give", () => {
     expect(lines).toEqual([
       [
         'seo.sitemap.undated',
-        { cause: expect.stringContaining('no git work tree'), fix: expect.any(String) },
+        {
+          cause: expect.stringContaining('no git work tree'),
+          fix: 'x build --sitemap-lastmod-only   # from a full checkout before the external build; use Path context (context: .)',
+        },
       ],
     ]);
   });

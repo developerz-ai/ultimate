@@ -317,13 +317,15 @@ export function buildResult(input: {
 }
 
 /** The flags only some targets read. */
-const TARGET_SCOPED_FLAGS = ['tag', 'out', 'platform', 'preflight', 'capture'] as const;
+const TARGET_SCOPED_FLAGS = [
+  'tag', 'out', 'platform', 'preflight', 'capture', 'sitemap-lastmod-only',
+] as const;
 
 type TargetScopedFlag = (typeof TARGET_SCOPED_FLAGS)[number];
 
 /** The optional flags each target READS. One table, so a flag cannot be read by one and ignored. */
 const TARGET_FLAGS: ReadonlyMap<BuildTarget, readonly TargetScopedFlag[]> = new Map([
-  ['docker', ['tag', 'preflight']],
+  ['docker', ['tag', 'preflight', 'sitemap-lastmod-only']],
   ['binary', ['out', 'platform', 'preflight']],
   ['static', ['out', 'preflight', 'capture']],
   // The boot reads ONE place, and the image holds no devDependencies to run a gate with.
@@ -337,6 +339,7 @@ const UNREAD_BECAUSE: Readonly<Record<TargetScopedFlag, string>> = {
   platform: 'only the binary target compiles an executable for a platform',
   preflight: 'the prebuilt target runs no gate: `x verify` ran before `docker build` was called',
   capture: 'only the static target photographs social cards',
+  'sitemap-lastmod-only': 'only the docker target prepares git dates for an external image builder',
 };
 
 /**
@@ -402,11 +405,14 @@ export const buildCommand: CliCommand = {
   async run(ctx: CommandContext): Promise<CommandResult> {
     const root = requireAppRoot('build', ctx.cwd).dir;
     const target = readTarget(flagString(ctx.args, 'target'));
+    refuseUnreadFlags(ctx.args, target);
+    if (ctx.args.flags.get('sitemap-lastmod-only') === true) {
+      return (await import('./sitemap-lastmod-build')).prepareSitemapLastmod(root, ctx);
+    }
     // Before the gate, not after: an entry the app does not have cannot be produced by a green
     // typecheck, and eight seconds of `tsc` ahead of "that file does not exist" is eight seconds
     // an agent spends on the wrong question.
     requireEntry(root, target);
-    refuseUnreadFlags(ctx.args, target);
     const platform = readPlatform(flagString(ctx.args, 'platform'));
     if (target === 'prebuilt') return buildPrebuilt(root);
 

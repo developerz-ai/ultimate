@@ -7,7 +7,12 @@ import { join } from 'node:path';
 import type { SitemapLastmod } from '@ultimat3/core';
 import { renderThrowable } from '@ultimat3/core';
 import { routeEntries } from '@ultimat3/render';
+import { loadApp } from './app-load';
+import type { CommandContext } from './command';
+import { BadFlagError } from './errors';
 import type { Runner } from './exec';
+import { msg } from './messages';
+import type { CommandResult } from './output';
 import { loadSiteSettings } from './site-config';
 import {
   gitDateArgs,
@@ -20,6 +25,8 @@ import {
 } from './sitemap-lastmod';
 
 export interface BuildLastmod {
+  /** Present only when this call wrote the record. */
+  readonly artifact?: string;
   /** One line when no page can be dated from this checkout. */
   readonly warnings: readonly string[];
   /** Removes the record. Call it however the build ended. */
@@ -85,5 +92,47 @@ export async function lastmodForBuild(
     for (const [file, entry] of found.flat()) dated.push([file, entry]);
   }
   await Bun.write(path, `${JSON.stringify(Object.fromEntries(dated), null, 2)}\n`);
-  return { warnings: [], release };
+  return { warnings: [], release, artifact: path };
+}
+
+/** External builders consume the working tree later, so this command deliberately keeps its record. */
+export async function prepareSitemapLastmod(
+  root: string,
+  ctx: CommandContext,
+): Promise<CommandResult> {
+  for (const flag of ['tag', 'out', 'platform', 'preflight', 'capture']) {
+    if (!ctx.args.flags.has(flag)) continue;
+    throw new BadFlagError({
+      flag,
+      command: 'build',
+      reason: '--sitemap-lastmod-only prepares dates and runs no builder or preflight',
+      fix: 'x build --sitemap-lastmod-only',
+    });
+  }
+  // A failed load must not leave an older, apparently complete route record for a later COPY.
+  const path = join(root, LASTMOD_RECORD);
+  if (await Bun.file(path).exists()) await Bun.file(path).delete();
+  const loaded = await loadApp(root);
+  const record = loaded.findings.length === 0
+    ? await lastmodForBuild(root, true, ctx.runner)
+    : { warnings: [], artifact: undefined };
+  const { artifact, warnings } = record;
+  return {
+    ok: loaded.findings.length === 0,
+    command: 'build',
+    summary: msg(artifact === undefined ? 'cli.build.lastmodNone' : 'cli.build.lastmodPrepared', {
+      path: artifact ?? '',
+    }),
+    findings: loaded.findings,
+    data: {
+      target: 'docker',
+      sitemapLastmodOnly: true,
+      ...(artifact === undefined ? {} : { artifact }),
+      ...(warnings.length === 0 ? {} : { warnings }),
+    },
+    lines: [
+      ...(artifact === undefined ? [] : [msg('cli.file.added', { path: artifact })]),
+      ...warnings.map((warning) => `! ${warning}`),
+    ],
+  };
 }

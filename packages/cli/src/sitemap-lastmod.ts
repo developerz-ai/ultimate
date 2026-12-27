@@ -74,7 +74,7 @@ export const UNDATED: Readonly<
   none: {
     cause:
       "seo.sitemap.lastmod is 'git' and there is no git work tree here, nor a date the build recorded, so no page gets a <lastmod>",
-    fix: 'x build --target docker   # from a full clone; docker build on its own records no date',
+    fix: 'x build --sitemap-lastmod-only   # from a full checkout before the external build; use Path context (context: .)',
   },
 };
 

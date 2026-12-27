@@ -5,7 +5,7 @@ Part of the [CLI reference](CLI-Reference): `x build`, `x deploy`, production ro
 ## x build
 
 ```bash
-x build --target docker|binary|static|prebuilt [--tag name] [--out path] [--platform bun-target] [--no-preflight] [--no-capture] [--json]
+x build --target docker|binary|static|prebuilt [--tag name] [--out path] [--platform bun-target] [--no-preflight] [--no-capture] [--sitemap-lastmod-only] [--json]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -16,12 +16,15 @@ x build --target docker|binary|static|prebuilt [--tag name] [--out path] [--plat
 | `--platform` | string | the host | binary target only: `bun-linux-x64`, `bun-linux-arm64`, `bun-windows-x64` or `bun-darwin-arm64`, passed to Bun as `--target` (the list is `BINARY_PLATFORMS` in `packages/cli/src/cmd-build.ts`). A Windows executable — `--platform bun-windows-x64`, or no `--platform` on a Windows host — is written as `<out>.exe`, and `data.artifact` names that file; `data.platform` echoes the flag. Any other value is `X_CLI_BAD_FLAG` before the gate runs, `fix: x build --target binary --platform bun-linux-x64`. For local runs and CI cross-compiles: a Windows host deploys the Linux image under Docker Desktop ([Deployment](Deployment)). `As of 2026-10-05` |
 | `--no-preflight` | boolean | off | skip the six static gate steps the build runs first (typecheck, lint, boundaries, filesize, package-shape, errors) — only when `x verify` has run them, as its `budgets` step does when it builds. Not on `prebuilt`. `As of 22.7` |
 | `--no-capture` | boolean | off | `static` only: stamp every `og.capture` card's `og:image` tags and photograph none, so no browser is needed (`X_SEO_CARD_BROWSER_MISSING` otherwise). `x verify`'s own build and `scripts/reference-app-gate.ts` pass it, and only they do — a deployable build takes the pictures. Reaches the app's `prerender.ts` as `ULTIMATE_BUILD_CAPTURE=off`. `As of 2026-11` |
+| `--sitemap-lastmod-only` | boolean | off | Prepare per-page git dates for an external image builder and stop. Docker target only (the default); no builder, preflight or standard entry file required. Explicit `false` preserves the ordinary build. `As of 2026-12` |
 
-A flag the chosen target never reads — `--tag` on `binary`/`static`, `--out` on `docker`, `--platform` on anything but `binary`, any of them on `prebuilt` — is `X_CLI_BAD_FLAG` before the gate runs, with `fix: x build --target <target>`.
+A flag the chosen target never reads, such as `--tag` on `binary`/`static`, `--out` on `docker`, `--platform` on anything but `binary`, or any of them on `prebuilt`, is `X_CLI_BAD_FLAG` before the gate runs, with `fix: x build --target <target>`.
+
+With `--sitemap-lastmod-only` enabled, a non-docker target or an explicit `--tag`, `--out`, `--platform`, `--preflight`/`--no-preflight` or `--capture`/`--no-capture` is `X_CLI_BAD_FLAG` before subprocess execution. These flags control work preparation never runs.
 
 **`--out` for `static` is emptied before every build**, so it must be provably the build's: absent, empty, the default `.x/static`, or a directory holding the `.x-export` marker every static build writes. The app root, an ancestor of it, or any other non-empty directory (`apps`, `.x`, `.x/pgdata`, a home directory) is `X_BUILD_OUT_UNSAFE` and nothing is removed. A module that will not import fails the static build with `X_BUILD_FAILED` (`fix: x verify --only manifest --json`) before the export is touched — its page would otherwise vanish from the artifact under a green build.
 
-### Every target has one entry file
+### Ordinary builds have one entry file
 
 `BUILD_ENTRY` is the whole mapping. The entry is checked **before** the verify gate runs and before the builder is spawned, because `bun build`'s own "module not found" names no owner.
 
@@ -35,7 +38,31 @@ All three are written by `x new`. A missing one is `X_BUILD_ENTRY_MISSING`, whos
 
 Runs the static verify steps first (`typecheck`, `lint`, `boundaries`, `filesize`, `package-shape`, `errors`); if any fail, exits non-zero without building. The build ID every target shares is a hash of the facts in the app's manifest, computed from the code at each build; `x manifest --json` prints it as `data.buildId`. Errors: `X_BUILD_ENTRY_MISSING`, `X_BUILD_FAILED`, `X_BUILD_OUT_UNSAFE`, `X_CLI_BAD_FLAG`; an unknown `--target` is `X_CLI_UNKNOWN_COMMAND` with `build --target docker` as the suggestion.
 
-With `seo.sitemap.lastmod: 'git'`, `--target docker` writes each page's git date to `apps/web/.sitemap-lastmod.json` for the image to copy, and removes the file when the build ends. `data.warnings` says when a clone is shallow or holds no history (`As of 2026-12`).
+With `seo.sitemap.lastmod: 'git'`, an ordinary `--target docker` build writes each page's git date to `apps/web/.sitemap-lastmod.json` for the image to copy, and removes the temporary file on success or failure. `data.warnings` says when a clone is shallow or holds no history (`As of 2026-12`).
+
+### Prepare git dates for an external image builder
+
+Run `x build --sitemap-lastmod-only --json` from the app root in a full checkout, with dependencies installed and `seo.sitemap.lastmod: 'git'`. It loads the app's route table and leaves the revision-bound `apps/web/.sitemap-lastmod.json` in the working tree. Output reports `data.target: 'docker'`, `data.sitemapLastmodOnly: true` and `data.artifact` naming that record when written, not an image. Warnings appear in `data.warnings` when present; no record means no `artifact`. No Docker binary, `docker/Dockerfile`, standard build entry or preflight is required. App-load findings are reported rather than silently dating a partial route table.
+
+The caller owns this persistent record: keep it until the external builder captures the context, then remove it. Prepare again after changing pages. The image must copy the record alongside the source pages, and custom `.dockerignore` or Dockerfile-specific ignore files must allow it. Do not run an ordinary `x build --target docker` between preparation and context capture: that build owns and removes its temporary record. A shallow checkout removes stale dates, writes no record and succeeds with the same `git fetch --unshallow` warning as an ordinary build. No history likewise warns and records no dates. Missing usable dates mean no `<lastmod>`, never image mtimes.
+
+For `docker/build-push-action`, use an explicit **Path context**. Its default Git context reads the repository revision and ignores files generated by preceding steps, including this record. After setting up Bun, a checkout-based job can use:
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+    with:
+      fetch-depth: 0
+  - run: bun install --frozen-lockfile
+  - run: bun run x -- build --sitemap-lastmod-only
+  - uses: docker/setup-buildx-action@v3
+  - uses: docker/build-push-action@v6
+    with:
+      context: .
+      file: docker/Dockerfile
+```
+
+Use your app's Dockerfile path in `file`. Keep the record through context capture; only then clean up with `rm -f apps/web/.sitemap-lastmod.json`. Without the record or full history, the web role logs `seo.sitemap.undated` once per root and omits dates.
 
 ### `--target static` names every route it emitted, and every one it did not
 

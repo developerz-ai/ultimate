@@ -51,6 +51,10 @@ test.each([
   ['prebuilt', 'tag', ['--tag', 'app:1']],
   ['prebuilt', 'out', ['--out', 'dist']],
   ['prebuilt', 'preflight', ['--no-preflight']],
+  ['binary', 'sitemap-lastmod-only', ['--sitemap-lastmod-only']],
+  ['static', 'sitemap-lastmod-only', ['--sitemap-lastmod-only']],
+  ['prebuilt', 'sitemap-lastmod-only', ['--sitemap-lastmod-only']],
+  ['static', 'sitemap-lastmod-only', ['--no-sitemap-lastmod-only']],
 ])('--target %s refuses --%s before anything is spawned', async (target, flag, extra) => {
   const { thrown, ran } = await refusal(['build', '--target', target, ...extra]);
   expect(thrown).toBeUltimateError('X_CLI_BAD_FLAG');
@@ -62,4 +66,26 @@ test.each([
 test('a flag the target reads is not refused', async () => {
   const { thrown } = await refusal(['build', '--target', 'docker', '--tag', 'app:1']);
   expect(thrown).toBeUndefined();
+}, 60_000);
+
+test.each([
+  ['--tag', 'app:1'],
+  ['--out', 'dist'],
+  ['--platform', 'bun-linux-x64'],
+  ['--preflight'],
+  ['--no-preflight'],
+  ['--capture'],
+  ['--no-capture'],
+])('preparation refuses explicit %s before subprocesses', async (...flags) => {
+  const { thrown, ran } = await refusal(['build', '--sitemap-lastmod-only', ...flags]);
+  expect(thrown).toBeUltimateError('X_CLI_BAD_FLAG');
+  expect(ran).toEqual([]);
+});
+
+test('explicit false keeps the ordinary docker build', async () => {
+  const { thrown, ran } = await refusal([
+    'build', '--no-sitemap-lastmod-only', '--no-preflight', '--tag', 'app:1',
+  ]);
+  expect(thrown).toBeUndefined();
+  expect(ran.some((argv) => argv[0] === 'docker' && argv.includes('app:1'))).toBe(true);
 }, 60_000);
