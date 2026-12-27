@@ -160,6 +160,68 @@ test('emitted TS guards share a mask per text and mode, only within a run', asyn
   );
 });
 
+test('every emitted transform under a shared key produces identical bytes', async () => {
+  const corpus = [
+    '',
+    'plain code; // comment\nnext();',
+    '/* block\ncomment */ code(); /* unterminated',
+    `const a = 'single \\' quote'; const b = "double \\" quote";`,
+    `const t = \`template\n\${value} // text\`; // tail\n`,
+    'const url = "https://example.test/a"; url: https://example.test; x//tail\n',
+    '// line\r\n/* block\r\n */ "quoted";\r\nnext();',
+    '"/* quoted */"; \'// quoted\'; `escaped \\` quote`; 🎉',
+  ];
+  const files: Record<string, string> = {};
+  for (const name of SHIPPED_GUARD_NAMES) {
+    const source = shippedGuardSource(name) ?? expect.unreachable(`missing guard ${name}`);
+    // Export the actual callbacks passed at every keyed call site, including private blankers.
+    const calls = [...source.matchAll(/memo\?\.\((\w+), [^,\n]+, '(x:[^']+)'\)/g)];
+    expect(calls.length, name).toBe([...source.matchAll(/'x:[^']+'/g)].length);
+    if (calls.length > 0)
+      files[`${name}.ts`] = `${source}\nexport const masks = [${calls
+        .map((call) => `{ key: '${call[2]}', blank: ${call[1]} }`)
+        .join(',')}];\n`;
+  }
+  await withApp(files, async (root) => {
+    const answers = new Map<string, string[]>();
+    const copies = new Map<string, number>();
+    for (const path of Object.keys(files)) {
+      const emitted: { masks: { key: string; blank: (text: string) => string }[] } = await import(
+        join(root, path)
+      );
+      for (const { key, blank } of emitted.masks) {
+        const actual = corpus.map(blank);
+        expect(actual, `${path}: ${key}`).toEqual(answers.get(key) ?? actual);
+        answers.set(key, actual);
+        copies.set(key, (copies.get(key) ?? 0) + 1);
+      }
+    }
+    for (const key of [
+      'two-pass-comments',
+      'two-pass-code',
+      'repo-indexed-code',
+      'ts-comments',
+      'ts-code',
+    ])
+      expect(copies.get(`x:${key}:v1`), key).toBeGreaterThan(1);
+  });
+});
+
+test.each([false, true])('distinct mask keys are capped, shared key: %s', (keyed) => {
+  const memo = guardSources('.').memoBlank;
+  if (memo === undefined) return expect.unreachable('the runner has no text memo');
+  const calls = Array.from({ length: 65 }, () => 0);
+  const blanks = calls.map((_, index) => (text: string) => {
+    calls[index] = (calls[index] ?? 0) + 1;
+    return `${index}:${text}`;
+  });
+  for (let pass = 0; pass < 2; pass += 1)
+    for (const [index, blank] of blanks.entries())
+      expect(memo(blank, 'text', keyed ? `app:${index}` : undefined)).toBe(`${index}:text`);
+  expect(calls.slice(0, 64)).toEqual(Array(64).fill(1));
+  expect(calls[64]).toBe(2);
+});
+
 test('unkeyed masks never alias a different function over identical text', () => {
   const memo = guardSources('.').memoBlank;
   if (memo === undefined) return expect.unreachable('the runner has no text memo');

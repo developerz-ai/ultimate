@@ -58,6 +58,9 @@ const RESOLVER_SLOT = Symbol.for('ultimate.render.assetResolver');
 /** Path segments that are never the app's own source. */
 const NOT_SOURCE = /(?:^|\/)(?:node_modules|dist|\.x|\.git)\//;
 
+// Bound retained transform identities too: app guards may supply a fresh closure per file.
+const MASK_KEY_CAP = 64;
+
 /**
  * `seed` is text the gate step ALREADY read — the `boundaries` step reads every surface file for
  * its own import rules before any guard runs, and a guard that walks `apps/**` would read each of
@@ -140,6 +143,7 @@ export function guardSources(
       const key = sharedKey ?? blank;
       let mask = masks.get(key);
       if (mask === undefined) {
+        if (masks.size >= MASK_KEY_CAP) return blank(text);
         mask = memoText(blank);
         masks.set(key, mask);
       }
