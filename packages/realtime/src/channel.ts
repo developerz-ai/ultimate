@@ -13,7 +13,7 @@ import {
   renderThrowable,
 } from '@ultimat3/core';
 import type { ChangeEvent } from './changefeed';
-import { authorizeChannel, sameAuthority } from './channel-authz';
+import { authorizeChannel, channelParams, sameAuthority } from './channel-authz';
 import { TopicBridges } from './channel-bridge';
 import type { Channel, Topic } from './channel-decl';
 import { DenialLatch } from './channel-latch';
@@ -29,6 +29,7 @@ import type { JsonObject } from './json';
 import type { SocketRegistry, SyncSocket } from './socket';
 import { decode } from './sync-protocol';
 
+export { MAX_CHANNEL_PARAM_LENGTH } from './channel-authz';
 export { type Topic, topic } from './channel-decl';
 
 export interface ChannelHubOptions {
@@ -53,9 +54,6 @@ export interface ChannelHubOptions {
   /** `records` frames kept per topic for a `since` resume. See `DEFAULT_CHANNEL_RING`. */
   readonly ringSize?: number;
 }
-
-/** The longest value one channel param may carry — a uuid is 36. */
-export const MAX_CHANNEL_PARAM_LENGTH = 128;
 
 /** `#settle`'s "nobody has decided this seat yet": distinct from `null`, which is an actor. */
 const UNDECIDED = Symbol('undecided');
@@ -94,6 +92,11 @@ export class ChannelHub {
   /** The last question asked about each seat, whose answer alone decides (`#decide`). */
   readonly #asked = new WeakMap<SyncSocket, Map<Topic, symbol>>();
   readonly #pages = new SeatPages();
+  /**
+   * Told as a seat of a channel with a roster is held, let in again or refused, at once: a room shows
+   * who is let in (`showSeat`). The node sets it (`sync-actor-change.ts`).
+   */
+  seatMoved: (socket: SyncSocket, name: Topic) => void = () => undefined;
 
   constructor(options: ChannelHubOptions) {
     this.#transport = options.transport;
@@ -141,20 +144,7 @@ export class ChannelHub {
         reason: 'no channel() is declared with this name on this node',
       });
     }
-    const params: Record<string, string> = {};
-    for (const param of declared.params) {
-      const value = Object.hasOwn(target.params, param) ? (target.params[param] ?? '') : '';
-      // A topic is retained (the bridge table, the latch, the client's sid), and `topic()` checks
-      // a segment's alphabet, never its size — so a param is the client's to grow only this far.
-      if (value.length > MAX_CHANNEL_PARAM_LENGTH) {
-        throw new TopicForbiddenError({
-          topic: target.channel,
-          actorId: socket.actorId,
-          reason: `param "${param}" is ${value.length} characters; the limit is ${MAX_CHANNEL_PARAM_LENGTH}`,
-        });
-      }
-      params[param] = value;
-    }
+    const params = channelParams(declared, target, socket.actorId);
     const name = declared.topic(params);
     if (this.#latched.has(socket, name)) {
       throw new TopicForbiddenError({
@@ -168,7 +158,7 @@ export class ChannelHub {
     // A suspended seat asked for again (the client's beat) is the next pass, never a second seat.
     if (this.#suspended.get(socket)?.has(name) === true) {
       await this.#settle(socket, name, seat, UNDECIDED);
-      await this.#compare(socket, name, seat, target, { fresh: false, onComparison });
+      await this.#compare(socket, name, seat, target, { onComparison });
       return name;
     }
     // Asked before the join seats it: a repeated `add` (the presence beat) is not a fresh seat.
@@ -193,7 +183,7 @@ export class ChannelHub {
     // Suspended is a seat nothing is delivered on, the resume included: a pass brings it.
     if (socket.topics.has(name)) this.#logs.resume(socket, name, target.since, fresh);
     await this.#settle(socket, name, seat, actor);
-    await this.#compare(socket, name, seat, target, { fresh, onComparison });
+    await this.#compare(socket, name, seat, target, { fresh, seated: !fresh, onComparison });
     return name;
   }
 
@@ -206,20 +196,27 @@ export class ChannelHub {
     name: Topic,
     seat: ChannelTopic,
     { eventPosition }: ChannelSubscribeTarget,
-    asked: { readonly fresh: boolean; readonly onComparison: OnComparison | undefined },
+    asked: {
+      /** Nobody held the seat before this ask: it goes when the ask fails. */
+      readonly fresh?: boolean;
+      /** It was held already, so the policy was not asked now. */
+      readonly seated?: boolean;
+      readonly onComparison: OnComparison | undefined;
+    },
   ): Promise<void> {
     if (eventPosition === undefined || seat.channel.records.length > 0) return;
     if (!socket.topics.has(name)) return;
     this.#pages.add(socket, name, eventPosition);
+    // A verdict of this very ask is good for its answer, one from some time ago is not.
+    const decidedFor = asked.seated === true ? UNDECIDED : socket.actor;
     let verdict: Verdict;
     try {
       ({ verdict } = await comparePosition(this.#transport, name, eventPosition));
     } catch (error) {
-      if (asked.fresh) this.unsubscribe(socket, name);
+      if (asked.fresh === true) this.unsubscribe(socket, name);
       throw error;
     }
-    // Asked again whoever is on the socket: a seat it had already was let in some time ago.
-    await this.#settle(socket, name, seat, UNDECIDED);
+    await this.#settle(socket, name, seat, decidedFor);
     if (socket.topics.has(name)) {
       // On its own line: it tells the page, also where nobody asked for the verdict.
       const answer = this.#pages.answer(socket, name, eventPosition, verdict);
@@ -395,6 +392,7 @@ export class ChannelHub {
     // Read first: a gap goes with the seat.
     this.#hold(socket, name, socket.gaps.has(name) ? undefined : this.#logs.position(name));
     this.#sockets.leaveTopic(socket, name);
+    if (this.#logs.target(name)?.channel.events === true) this.seatMoved(socket, name);
   }
 
   /** `since`: where the page of a suspended seat stands. */
@@ -461,6 +459,7 @@ export class ChannelHub {
       if (denied && overtaken()) return 'overtaken';
       if (denied) {
         this.unsubscribe(socket, name);
+        if (target.channel.events) this.seatMoved(socket, name);
         return 'denied';
       }
       this.#guardFailures += 1;
@@ -484,6 +483,7 @@ export class ChannelHub {
       // An event is not: a page one went past reads again.
       else if (since?.seq !== this.#logs.position(name)?.seq) this.#pages.tell(socket, name);
       else this.#pages.repair(socket, name);
+      if (target.channel.events) this.seatMoved(socket, name);
     }
     return 'allowed';
   }

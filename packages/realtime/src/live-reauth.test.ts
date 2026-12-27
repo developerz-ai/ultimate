@@ -13,6 +13,7 @@ import { liveQueryDefinition } from './live-definition';
 import { LiveQueryRegistry } from './live-query';
 import { SyncSocket, type WsLike } from './socket';
 import { decode, type Frame } from './sync-protocol';
+import { timeoutScheduler } from './thundering-herd';
 import { turns } from './turns-fixture';
 
 /** Refuses the list to whoever may not list, and any one row to nobody. */
@@ -52,7 +53,21 @@ async function world() {
           .limit(50),
     }),
   );
-  const registry: LiveQueryRegistry = new LiveQueryRegistry({ source: new RingChangeBuffer() });
+  const waiting = new Set<() => void>();
+  const registry: LiveQueryRegistry = new LiveQueryRegistry({
+    source: new RingChangeBuffer(),
+    schedule: (run, ms) => {
+      const cancel = timeoutScheduler(() => {
+        waiting.delete(run);
+        run();
+      }, ms);
+      waiting.add(run);
+      return () => {
+        waiting.delete(run);
+        cancel();
+      };
+    },
+  });
   const ctx = ctxOf({ role: 'sync', buildId: 'b' });
   const definition = liveQueryDefinition(target, { ctx, lsn: () => registry.lastLsn });
   registry.register({
@@ -105,6 +120,8 @@ async function world() {
     registry,
     socket,
     frames,
+    /** What the registry has scheduled and has not run yet. */
+    waiting,
     /** The oldest question the store was asked, answered; or the newest. */
     answer: async (which: 'oldest' | 'newest' = 'oldest'): Promise<void> => {
       await turns(1);
@@ -345,9 +362,12 @@ test.each(['a patch', 'the window whole'])(
     await turns(1);
     at.registry.unsubscribe(at.socket.id, 'one');
     await at.registry.subscribe({ socket: at.socket, name: 'notes', input: {}, sid: 'one' });
+    const before = at.waiting.size;
     judged(new TypeError('no connection'));
     await delivering;
     expect(at.socket.desynced.has('one')).toBe(false);
+    // Nor is a repair scheduled of the window it left.
+    expect(at.waiting.size).toBe(before);
     await turns(2);
     expect(at.frames).toEqual([]);
   },

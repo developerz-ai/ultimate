@@ -110,7 +110,15 @@ export class PresenceRegistry {
     return Math.max(1_000, Math.floor(this.#ttlMs / 3));
   }
 
-  async join(name: Topic, input: PresenceInput): Promise<PresenceRoster> {
+  /**
+   * `seated` is asked between the write and the word of it: where it answers no, the write is taken back,
+   * nobody is told, and the roster answered is empty.
+   */
+  async join(
+    name: Topic,
+    input: PresenceInput,
+    seated: () => boolean = () => true,
+  ): Promise<PresenceRoster> {
     const member: PresenceMember = {
       id: input.id,
       actorId: input.actorId,
@@ -118,6 +126,10 @@ export class PresenceRegistry {
       updatedAt: input.updatedAt ?? this.#clock.now().getTime(),
     };
     await this.#write(name, member);
+    if (!seated()) {
+      await this.#transport.shared.drop(this.#key(name), member.id);
+      return { members: [], total: 0 };
+    }
     this.#track(name).add(member.id);
     await this.#emit(name, 'join', [member]);
     return await this.roster(name);
@@ -359,25 +371,59 @@ export class PresenceRegistry {
   }
 }
 
+/** What a room was told of a seat, and what is under way to make that right. */
+interface ShownSeat {
+  said: boolean;
+  step: Promise<PresenceRoster | undefined> | undefined;
+}
+const shown = new WeakMap<SyncSocket, Map<Topic, ShownSeat>>();
+
 /**
- * The room made to show what the seat is: whoever holds it while they are let in, else nobody. Looked
- * at again after each write, for the seat may have changed under it, and another's write may have come
- * between: the last one to finish leaves the room right. Answers the roster to one who is in.
+ * The room made to show what the seat is: whoever holds it while they are let in, else nobody. One step
+ * at a time per seat, and whoever asks meanwhile waits for the one under way, which looks at the seat
+ * between its write and its word, and again after both. So one whose seat went as they were written is
+ * never announced, and nobody is said to leave whom the room was not told of. The roster, to one who is in.
  */
 export async function showSeat(
   presence: PresenceRegistry,
   socket: SyncSocket,
   name: Topic,
 ): Promise<PresenceRoster | undefined> {
+  const seats = shown.get(socket) ?? new Map<Topic, ShownSeat>();
+  const seat = seats.get(name) ?? { said: false, step: undefined };
   const inside = (): string | null | undefined =>
     !socket.closed && socket.topics.has(name) ? socket.actorId : undefined;
-  for (;;) {
-    const actorId = inside();
-    let roster: PresenceRoster | undefined;
-    if (actorId === undefined) await presence.leave(name, socket.id);
-    else roster = await presence.join(name, { id: socket.id, actorId });
-    if (inside() === actorId) return roster;
-  }
+  // Nothing to do or to undo. Asked here, because a step has to wait for something at least once.
+  if (seat.step === undefined && !seat.said && inside() === undefined) return undefined;
+  shown.set(socket, seats.set(name, seat));
+  const step = async (): Promise<PresenceRoster | undefined> => {
+    try {
+      for (;;) {
+        const actorId = inside();
+        let roster: PresenceRoster | undefined;
+        if (actorId !== undefined) {
+          roster = await presence.join(name, { id: socket.id, actorId }, () => {
+            const still = inside() === actorId;
+            seat.said ||= still;
+            return still;
+          });
+        } else if (seat.said) {
+          await presence.leave(name, socket.id);
+          seat.said = false;
+        }
+        if (inside() === actorId) return roster;
+      }
+    } catch (error) {
+      // What the bus has of it nobody knows: the next leave takes it out, whoever was told.
+      seat.said = true;
+      throw error;
+    } finally {
+      seat.step = undefined;
+      if (!seat.said) seats.delete(name);
+    }
+  };
+  seat.step ??= step();
+  return await seat.step;
 }
 
 /**

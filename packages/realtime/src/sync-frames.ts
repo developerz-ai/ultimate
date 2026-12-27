@@ -170,7 +170,7 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
             channelSids.delete(socket, name);
             const events = options.hub.channelOf(name)?.channel.events === true;
             options.hub.unsubscribe(socket, name);
-            if (presence && events) await presence.leave(name, socket.id);
+            if (presence && events) await showSeat(presence, socket, name);
             return;
           }
           // A seat this sid already names may be DENIED by this ask (a suspended seat re-decided):
@@ -186,7 +186,7 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
           } catch (error) {
             if (held !== undefined && !options.hub.topicsOf(socket).includes(held)) {
               channelSids.delete(socket, held);
-              if (presence && room) await presence.leave(held, socket.id);
+              if (presence && room) await showSeat(presence, socket, held);
             }
             throw error;
           }

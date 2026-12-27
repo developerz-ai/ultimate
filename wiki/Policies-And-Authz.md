@@ -258,8 +258,8 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or undefined fo
   returns `from()` gets each condition as a filter and each `or`/`and`/`via` node on
   `RowWindow.nodes`, which a repository provider hands to `.andWhereNode(node)` —
   [Queries: a scoped policy narrows the read](Queries-And-Live-Queries#a-scoped-policy-narrows-the-read).
-  A live window is shared, so each subscriber's conditions are asked of each of its rows, at the first
-  snapshot and on every change. Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`), not served without it: another
+  A live window is shared, so each subscriber's conditions are asked of each of its rows at the first
+  snapshot, and of the rows a change moved. Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`), not served without it: another
   `SqlSource`, an `or` group or a `via` hop on a live read (an `and` group is its conditions, and is served), a condition on a whole money or
   an array on a live read (a row is judged in memory, where none of the two compares as the database
   does it), and a `via` over `from()` given a list of rows, or a function that returns its rows and never looks into

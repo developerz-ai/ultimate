@@ -65,6 +65,7 @@ export async function sendMoved(
   let index: WindowIndex | null = null;
   // The patch list as text, once per change for every subscriber the gate let see all of it.
   let shared: string | null = null;
+  const sets: MadeSets = new Map();
   for (const subscription of entry.subscribers.values()) {
     if (guessed) {
       // The window lost its tail: guessing is how a sync engine silently diverges. Checked BEFORE
@@ -107,7 +108,7 @@ export async function sendMoved(
     if (gone(deps, entry, subscription, who)) continue;
     if (allowed.length === 0) continue;
     const moved = advance(subscription.cursor, allowed, lsn, at);
-    if (!holdAfter(held, allowed, moved)) {
+    if (!holdAfter(entry, held, allowed, moved, sets)) {
       subscription.socket.markDesynced(subscription.sid);
       if (await resnapshot(deps, entry, subscription, named)) sent += 1;
       continue;
@@ -156,7 +157,7 @@ export function snapshotFrame(
   const keyOf = entry.rowKey;
   const keys = rows.map((row) => (keyOf === null ? row.id : keyOf(row)));
   const shown = new Set(keys);
-  if (shown.size > cursor.ids.length) heldSets.set(cursor.ids, shown);
+  if (shown.size > cursor.ids.length) heldSets.set(cursor.ids, sharedSet(entry, shown));
   const writes = new Set<string>();
   for (const { write, key } of named) if (shown.has(key)) writes.add(write);
   const base = { type: 'snapshot', v: PROTOCOL_VERSION, sid, rows, cursor } as const;
@@ -226,25 +227,69 @@ export async function resnapshotAll(
  */
 const heldSets = new WeakMap<readonly string[], ReadonlySet<string>>();
 
+/** The set of the pages that hold all of a window: most hold it, and one set does for them. */
+const wholeSets = new WeakMap<QueryEntry, ReadonlySet<string>>();
+
+function holdsAll(set: ReadonlySet<string>, records: ReadonlySet<string>): boolean {
+  for (const record of records) if (!set.has(record)) return false;
+  return true;
+}
+
+/** `held`, or the window's own set where that says the same. */
+function sharedSet(entry: QueryEntry, held: ReadonlySet<string>): ReadonlySet<string> {
+  const whole = wholeSets.get(entry);
+  if (whole?.size === held.size && holdsAll(whole, held)) return whole;
+  if (held.size === entry.rows.length) wholeSets.set(entry, held);
+  return held;
+}
+
+/** The sets made for one change, by the set there was and what came and went. */
+type MadeSets = Map<ReadonlySet<string>, Map<string, ReadonlySet<string>>>;
+
+/** What is held after `patches`: `held` itself unless a row came or went, and then one set for all. */
+function heldAfter(
+  entry: QueryEntry,
+  held: ReadonlySet<string>,
+  patches: readonly RowPatch[],
+  made: MadeSets,
+): ReadonlySet<string> {
+  const came = new Set<string>();
+  const went = new Set<string>();
+  for (const patch of patches) {
+    const record = recordIn(patch);
+    if (patch.op === 'delete' && !came.delete(record) && held.has(record)) went.add(record);
+    if (patch.op === 'insert' && !went.delete(record) && !held.has(record)) came.add(record);
+  }
+  if (came.size + went.size === 0) return held;
+  const crossed = JSON.stringify([[...came], [...went]]);
+  const from = made.get(held) ?? new Map<string, ReadonlySet<string>>();
+  made.set(held, from);
+  const known = from.get(crossed);
+  if (known !== undefined) return known;
+  const next = new Set(held);
+  for (const record of went) next.delete(record);
+  for (const record of came) next.add(record);
+  const after = sharedSet(entry, next);
+  from.set(crossed, after);
+  return after;
+}
+
 /**
  * Notes what a page that held `held` holds after `patches`, where `next` does not name all of it.
  * `false` where `next` would then have room to spare: a cursor that is not full is taken to name all
  * its page holds (`live-query.ts`), and this one's page is sent the window for a new one.
  */
 function holdAfter(
+  entry: QueryEntry,
   held: ReadonlySet<string>,
   patches: readonly RowPatch[],
   { ids }: LiveCursor,
+  made: MadeSets,
 ): boolean {
   if (held.size + patches.length <= CURSOR_ID_LIMIT) return true;
-  const after = new Set(held);
-  for (const patch of patches) {
-    if (patch.op === 'delete') after.delete(recordIn(patch));
-    else if (patch.op === 'insert') after.add(recordIn(patch));
-  }
-  if (after.size === ids.length) return true;
+  const after = heldAfter(entry, held, patches, made);
   heldSets.set(ids, after);
-  return ids.length >= CURSOR_ID_LIMIT;
+  return ids.length >= CURSOR_ID_LIMIT || after.size === ids.length;
 }
 
 function heldBy(cursor: LiveCursor): ReadonlySet<string> {

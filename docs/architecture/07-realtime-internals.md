@@ -306,11 +306,11 @@ server:
   2. authorize(actor, input), then resolve the shape
   3. cursor === null              → snapshot frame
      cursor inside the window     → patch frame, re-filtered per subscriber   (zero DB work; the window whole for a page of 512 rows or more)
-     cursor of another node       → snapshot frame, out of the window this node holds (zero DB work, but for the three cases below)
+     cursor of another node       → snapshot frame, out of the window this node holds (zero DB work, but for the cases below)
      cursor outside / over budget → snapshot frame at the current lsn       (one bounded query)
 ```
 
-A page that moves to another `sync` node is sent the window whole. That node reads the window only if nobody there has it open, if the page has seen changes that window has not, or if it stands where the page did and holds a row the page left without: a deleted row does not come back (`reaches` and `revives`,
+A page that moves to another `sync` node is sent the window whole. That node reads the window only if nobody there has it open, if the page has seen changes that window has not, if its cursor cannot say which (the node it comes from had heard of none yet), or if it stands where the page did and holds a row the page left without: a deleted row does not come back (`reaches` and `revives`,
 `window-version.ts`).
 
 `target.qid` is the query **name** client → server; the node derives the real qid from

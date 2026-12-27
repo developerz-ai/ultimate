@@ -18,6 +18,7 @@ import { evictInChunks } from './drain-evictions';
 import { dependencyFailures } from './failure-report';
 import type { TransportSubscription } from './fanout';
 import { frameRefusals } from './live-refusal';
+import { showSeat } from './presence';
 import { PrincipalSockets } from './principal-sockets';
 import { CHANGE_SUBJECT_ALL } from './replicator';
 import { SeqGapDetector } from './replicator-envelope';
@@ -146,7 +147,7 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
       // Only a channel declared `events: true` has a roster: a leave on any other was a KV read,
       // a KV write and a presence event on a channel that never carried one.
       for (const name of rooms) {
-        const leave = presence.leave(name, socket.id);
+        const leave = showSeat(presence, socket, name);
         // Detached as well as returned: `detach` attaches the reporting catch, so a caller that
         // awaits this later is awaiting a promise whose rejection is already handled.
         outage.detach(leave, 'presence.leave', name);

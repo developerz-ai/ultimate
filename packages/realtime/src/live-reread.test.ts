@@ -339,6 +339,20 @@ describe('a page that holds more rows than its cursor names', () => {
     expect(page.read().kinds).toEqual(['snapshot', 'patch']);
   });
 
+  test('comes back to the window whole, also where one patch would do', async () => {
+    const registry = node(true, 'rank');
+    table = many(CURSOR_ID_LIMIT);
+    await open(registry);
+    const [top = ranked(0), ...rest] = table;
+    await become(registry, [{ ...top, likes: 1 }, ...rest]);
+    const away = await open(registry);
+    registry.unsubscribeSocket(away.socket.id);
+    await become(registry, [{ ...top, likes: 2 }, ...rest]);
+    const back = await open(registry, 'r', away.subscription.cursor);
+    expect(back.frame).toMatchObject({ type: 'snapshot', rows: table });
+    expect(registry.cursorsRefused).toBe(0);
+  });
+
   test.each([-2, 2])(
     'shows what the query answers, also after it was away (from %p)',
     async (by) => {

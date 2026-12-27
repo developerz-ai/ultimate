@@ -49,19 +49,18 @@ export async function comparePosition(
 
 /** Pages remembered for one seat, the newest: a position is client data, and released pages stay. */
 export const MAX_SEAT_PAGES = 16;
+/** With the notices those before them are still owed, each of which was one of them. */
+const MAX_KEPT = 2 * MAX_SEAT_PAGES;
 
 type Positions = WeakMap<SyncSocket, Map<Topic, Set<string>>>;
 
-function remember(of: Positions, socket: SyncSocket, name: Topic, eventPosition: string): void {
+/** `eventPosition` as the newest of its seat's, which are answered. */
+function put(of: Positions, socket: SyncSocket, name: Topic, eventPosition: string): Set<string> {
   const seats = of.get(socket) ?? new Map<Topic, Set<string>>();
   const pages = seats.get(name) ?? new Set<string>();
   of.set(socket, seats.set(name, pages));
   pages.delete(eventPosition);
-  pages.add(eventPosition);
-  for (const oldest of pages) {
-    if (pages.size <= MAX_SEAT_PAGES) break;
-    pages.delete(oldest);
-  }
+  return pages.add(eventPosition);
 }
 
 /**
@@ -73,9 +72,18 @@ export class SeatPages {
   /** Pages whose "read again" the socket has not taken yet. */
   readonly #owed: Positions = new WeakMap();
 
-  /** Before the comparison, so a seat held during it is answered for as well. */
+  /**
+   * Before the comparison, so a seat held during it is answered for as well. The bound is on the pages: a
+   * notice that is owed is never pushed out, and a page there is no room for beside them is told to read
+   * again by its own answer.
+   */
   add(socket: SyncSocket, name: Topic, eventPosition: string): void {
-    remember(this.#read, socket, name, eventPosition);
+    const pages = put(this.#read, socket, name, eventPosition);
+    const owed = this.#owed.get(socket)?.get(name)?.size ?? 0;
+    for (const oldest of pages) {
+      if (pages.size <= Math.min(MAX_SEAT_PAGES, MAX_KEPT - owed)) break;
+      pages.delete(oldest);
+    }
   }
 
   /**
@@ -103,7 +111,7 @@ export class SeatPages {
     const pages = this.#read.get(socket)?.get(name);
     for (const eventPosition of only === undefined ? [...(pages ?? [])] : [only]) {
       pages?.delete(eventPosition);
-      remember(this.#owed, socket, name, eventPosition);
+      put(this.#owed, socket, name, eventPosition);
     }
     this.repair(socket, name);
   }

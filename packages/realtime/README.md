@@ -746,8 +746,9 @@ made it — a key already queued collapses as always, and nothing queued is ever
   *different* `sync` node has no ring there and takes the snapshot path. It is not a placement bug:
   a patch is query-scoped, and the replicator is entity-scoped — it holds no compiled shape, no
   matcher and no window, so it cannot produce one. That node reads the window only if nobody there has it
-  open, if the page has seen changes that window has not, or if it stands where the page did and holds a
-  row the page left without: a deleted row does not come back. Such a read is **shared**, one per (query,
+  open, if the page has seen changes that window has not, if its cursor cannot say which (the node it
+  comes from had heard of none yet), or if it stands where the page did and holds a row the page left
+  without: a deleted row does not come back. Such a read is **shared**, one per (query,
   node) and not one per client. A cross-node delta needs an *entity*-keyed window each
   node fills from the change stream it already subscribes to, which is a `ResumeSource` shape change.
 - **A ring is complete from its floor, and never from the start of time** (24.0.0). A
@@ -979,7 +980,8 @@ made it — a key already queued collapses as always, and nothing queued is ever
   comes with the next change to its window, whenever that is. A node has two such questions out at most. `lastLsn` moves only as a change goes through. A `txid` of `''` is a write that is over.
 - **What no change will bring is owed** (`live-retry.ts`): a stale window, a row rule that could not be
   asked on a delivery, a mark set as a page was seated. Paid after ~0.1 s, then backing off to about a second
-  for as long as it fails. The sweep is the net under it, not the repair. Whether a new actor may have the
+  for as long as it fails, or to 2 ms for each window owed on the node where that is more
+  (`CEILING_MS_PER_WINDOW`: 20 s for 10,000). The sweep is the net under it, not the repair. Whether a new actor may have the
   subscription is another question: it is asked once more at every pass of `reauthenticateIntervalMs`
   (30 s), and nothing is sent until it is answered.
 - **A patch is authorized against the whole row or it is not authorized.** An update patch carries
@@ -993,9 +995,9 @@ made it — a key already queued collapses as always, and nothing queued is ever
   on a query whose `visible` rule had never let them see one. A subscriber that holds the row is
   told it is gone; one that does not gets nothing, counted as `rowsDenied`. The node keeps the names of
   all the rows a page was sent, also past the 512 its cursor has room for (`As of 2026-12`). A page
-  that holds 512 rows or more of one live query is sent the window whole when it reconnects, and when one
-  of the first 512 leaves it, instead of the changes alone: a cursor names 512 rows at most
-  (`CURSOR_ID_LIMIT`).
+  that holds 512 rows or more of one live query is sent the window whole when it reconnects, instead of the
+  changes alone: a cursor names 512 rows at most (`CURSOR_ID_LIMIT`). So is one that holds more than 512,
+  when one of the first 512 leaves and none comes in its place.
 - **`holds` is the node's word, not the client's: a live cursor is signed** (`As of 2026-11`,
   #1280). `holds` is read off `cursor.ids`, and on a resume the cursor is client data — a forged id
   was handed that row's `delete`, which says the row exists and when it went. Every cursor the node

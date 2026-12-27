@@ -22,6 +22,8 @@ import { turns } from './turns-fixture';
 
 type Verdict = 'yes' | 'no' | 'failed';
 let says: Verdict = 'yes';
+/** How often the policy was asked. */
+let asked = 0;
 
 const feed = channel('page-hold', {
   params: [],
@@ -35,6 +37,7 @@ const feed = channel('page-hold', {
       says === 'no' ? { allowed: false, code: 'X_FORBIDDEN', reason: 'no' } : { allowed: true },
   },
   row: async () => {
+    asked += 1;
     if (says === 'failed') void JSON.parse('{');
     return {};
   },
@@ -43,6 +46,7 @@ const NAME = feed.topic({});
 
 beforeEach(() => {
   says = 'yes';
+  asked = 0;
 });
 afterAll(() => clearChannels());
 
@@ -221,6 +225,59 @@ describe('a notice that finds the socket full', () => {
     expect([page.state(), node.reads]).toEqual(['catching-up', ['page']]);
   });
 
+  test('is not pushed out by the next ones: every page that missed an event is told', async () => {
+    await using node = await world();
+    const missed = async (name: string): Promise<void> => {
+      says = 'yes';
+      const target = { kind: 'channel', channel: feed.name, params: {} } as const;
+      const eventPosition = await captureChannelPosition(feed, {});
+      positions.set(eventPosition, name);
+      await node.hub.subscribeChannel(node.socket, { ...target, eventPosition });
+      node.fill();
+      says = 'failed';
+      await node.hub.onActorChange(node.socket, member('bob'));
+      await node.publish();
+      says = 'yes';
+      await node.hub.onActorChange(node.socket, member('bob'));
+    };
+    const positions = new Map<string, string>();
+    const names = Array.from({ length: MAX_SEAT_PAGES + 4 }, (_, page) => `page-${page}`);
+    for (const name of names) await missed(name);
+    node.heard.length = 0;
+    node.drain();
+    const told = node.heard.map((frame) =>
+      frame.type === 'replay-gap' ? positions.get(frame.eventPosition ?? '') : frame.type,
+    );
+    expect(told).toEqual(names);
+  });
+
+  test('is one of so many: a page there is no room for reads again by its own answer', async () => {
+    await using node = await world();
+    const answers: string[] = [];
+    using compared = spyOn(node.transport.shared, 'entries');
+    let page = 0;
+    for (const pages of [MAX_SEAT_PAGES, MAX_SEAT_PAGES, 3]) {
+      for (const last = page + pages; page < last; page += 1) {
+        const eventPosition = `page-${page}`;
+        const target = { kind: 'channel', channel: feed.name, params: {}, eventPosition } as const;
+        const current = [{ member: 'position', value: eventPosition, expiresAt: 1 }];
+        compared.mockResolvedValueOnce(current);
+        await node.hub.subscribeChannel(node.socket, target, (answer) => answers.push(answer));
+      }
+      node.fill();
+      says = 'failed';
+      await node.hub.onActorChange(node.socket, member('bob'));
+      await node.publish();
+      says = 'yes';
+      await node.hub.onActorChange(node.socket, member('bob'));
+    }
+    node.heard.length = 0;
+    node.drain();
+    expect(node.heard).toHaveLength(2 * MAX_SEAT_PAGES);
+    expect(answers.lastIndexOf('unchanged')).toBe(2 * MAX_SEAT_PAGES - 1);
+    expect(answers.slice(2 * MAX_SEAT_PAGES)).toEqual(['changed', 'changed', 'changed']);
+  });
+
   test('waits for the yes where the seat is held again before it drains', async () => {
     await using node = await world();
     await node.hold();
@@ -243,6 +300,15 @@ describe('a notice that finds the socket full', () => {
 });
 
 describe('a page that asks again on a seat it has', () => {
+  test('is asked about each time, and once as it comes', async () => {
+    await using node = await world();
+    await node.hold();
+    await node.flush();
+    expect([asked, node.verdicts()]).toEqual([1, ['unchanged']]);
+    await node.repeat();
+    expect([asked, node.verdicts()]).toEqual([2, ['unchanged', 'unchanged']]);
+  });
+
   test('is refused where the policy no longer lets it in, and hears nothing more', async () => {
     await using node = await world();
     await node.hold();

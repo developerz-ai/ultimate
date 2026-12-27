@@ -6,8 +6,37 @@ import { type Actor, actorAuthority, type Ctx, runWithContext } from '@ultimat3/
 import { guardQuery, QueryDeniedError } from '@ultimat3/query';
 import type { Channel } from './channel-decl';
 import { assertChannelTenant, warnTenantUnchecked } from './channel-tenant';
+import type { ChannelSubscribeTarget } from './channel-wire';
 import { isTenancyDenial, TopicForbiddenError } from './errors';
 import { subscriberContext } from './policy-gate';
+
+/** The longest value one channel param may carry — a uuid is 36. */
+export const MAX_CHANNEL_PARAM_LENGTH = 128;
+
+/**
+ * The declared params of a subscribe, and nothing else it sent. A topic is retained (the bridge table,
+ * the latch, the client's sid), and `topic()` checks a segment's alphabet, never its size — so a param
+ * is the client's to grow only this far.
+ */
+export function channelParams(
+  declared: Channel,
+  { channel, params: sent }: ChannelSubscribeTarget,
+  actorId: string | null,
+): Record<string, string> {
+  const params: Record<string, string> = {};
+  for (const param of declared.params) {
+    const value = Object.hasOwn(sent, param) ? (sent[param] ?? '') : '';
+    if (value.length > MAX_CHANNEL_PARAM_LENGTH) {
+      throw new TopicForbiddenError({
+        topic: channel,
+        actorId,
+        reason: `param "${param}" is ${value.length} characters; the limit is ${MAX_CHANNEL_PARAM_LENGTH}`,
+      });
+    }
+    params[param] = value;
+  }
+  return params;
+}
 
 /**
  * A denial is `X_TOPIC_FORBIDDEN`. A loader or a rule that RAISED is not a denial and leaves as it
