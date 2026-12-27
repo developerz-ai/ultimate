@@ -18,6 +18,24 @@ const ASK_AGAIN: ReconnectBackoff = { base: 2, max: 500, factor: 2, jitter: 'non
  */
 export const COMMIT_HOLD_MS = 1_000;
 
+/**
+ * When all is read again after changes were missed, from the last of them on. No answer says that the
+ * commits behind them are seen: `pg_current_snapshot()` leaves out a transaction that runs and is numbered
+ * above every one that is over. So it is a second, and then as long as a standby may be silent before the
+ * primary gives it up (`wal_sender_timeout`, 60 s). One held for longer is shown with the next change.
+ */
+export const MISSED_READS_MS: readonly number[] = [COMMIT_HOLD_MS, 10_000, 65_000];
+
+/**
+ * What the door keeps of changes that wait, in characters as JSON with `CHANGE_COST` for each. The table of
+ * one that comes when that is full is read instead: when the first of those that wait goes on, and when the
+ * commit is seen.
+ */
+export const MAX_HELD = 32 * 1024 * 1024;
+
+/** What a change costs beside its rows. */
+const CHANGE_COST = 1_000;
+
 /** A question unanswered for this long is asked anew: its connection may be gone. */
 const ASK_DEADLINE_MS = 5_000;
 
@@ -49,6 +67,7 @@ export interface CommitDoorDeps {
 
 interface Waiting {
   readonly change: ChangeEvent;
+  readonly size: number;
   readonly until: number;
   readonly settle: (passed: Promise<number>) => void;
 }
@@ -73,6 +92,11 @@ export class CommitDoor {
   readonly #deps: CommitDoorDeps;
   /** In the order they came: a change goes through only after every one before it. */
   #waiting: Waiting[] = [];
+  /** What those take, and the tables of the changes that found no room beside them. */
+  #held = 0;
+  readonly #spilled = new Set<string>();
+  /** The first of them, once an answer did not show it: nobody behind it goes on before it does. */
+  #refused: Waiting | undefined;
   /** Transactions that were not seen in time, and the tables they wrote. */
   readonly #late = new Map<string, Set<string>>();
   /** The late transactions past that many, as one. */
@@ -97,12 +121,19 @@ export class CommitDoor {
 
   /**
    * This node missed changes. The commit of one may be held still, so that what is read now lacks it, and
-   * nothing will tell of it: so all is read once more when that is over, `COMMIT_HOLD_MS` after the last.
+   * nothing will tell of it: so all is read again a few times, further and further apart.
    */
   missed(): void {
     if (this.#deps.reader() === undefined) return;
     this.#cancelAgain();
-    this.#cancelAgain = this.#deps.schedule(() => this.#deps.late(null), COMMIT_HOLD_MS);
+    const again = ([ms, ...more]: readonly number[], since = 0): void => {
+      if (ms === undefined) return;
+      this.#cancelAgain = this.#deps.schedule(() => {
+        this.#deps.late(null);
+        again(more, ms);
+      }, ms - since);
+    };
+    again(MISSED_READS_MS);
   }
 
   /** The frames `change` became, once it went through. */
@@ -113,11 +144,19 @@ export class CommitDoor {
         return this.#deps.pass(change);
       }
     }
+    const size = CHANGE_COST + JSON.stringify([change.before, change.after]).length;
+    // One alone is kept, whatever it takes: it came over the bus, which has a bound of its own.
+    if (this.#waiting.length > 0 && this.#held + size > MAX_HELD) {
+      this.#spilled.add(change.table);
+      if (change.txid !== '') this.#noteLate(change);
+      return Promise.resolve(0);
+    }
     return new Promise((settle) => {
-      this.#waiting.push({ change, until: this.#deps.now() + COMMIT_HOLD_MS, settle });
+      this.#held += size;
+      this.#waiting.push({ change, size, until: this.#deps.now() + COMMIT_HOLD_MS, settle });
       if (this.#deps.read(change.table)) {
         this.#urgent = true;
-        this.#wake?.();
+        if (this.#refused === undefined) this.#wake?.();
       }
       if (!this.#open) void this.#untilSeen();
     });
@@ -131,8 +170,10 @@ export class CommitDoor {
       // One that came meanwhile is asked about at once: only those asked before have been refused.
       if (wait > 0 && (await this.#pause(wait))) tries = 0;
       this.#urgent = false;
+      const [first] = this.#waiting;
       await this.#ask();
       tries = this.#letThrough() ? 0 : tries + 1;
+      this.#refused = first === this.#waiting[0] ? first : undefined;
     }
     this.#open = false;
   }
@@ -211,11 +252,16 @@ export class CommitDoor {
     );
     const through = held < 0 ? this.#waiting : this.#waiting.slice(0, held);
     this.#waiting = held < 0 ? [] : this.#waiting.slice(held);
-    for (const { change, settle } of through) {
+    for (const { change, size, settle } of through) {
+      this.#held -= size;
       if (change.txid !== '' && !this.#seen(change.txid)) this.#noteLate(change);
       settle(this.#deps.pass(change));
     }
     const tables = new Set<string>();
+    if (through.length > 0) {
+      for (const table of this.#spilled) tables.add(table);
+      this.#spilled.clear();
+    }
     for (const [txid, wrote] of this.#late) {
       if (!this.#seen(txid)) continue;
       this.#late.delete(txid);

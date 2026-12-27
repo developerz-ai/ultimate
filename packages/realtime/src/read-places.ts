@@ -34,6 +34,12 @@ export const LOST_READ_MS = 60_000;
 const SLOW_READ_MS = 1_000;
 
 interface QueryPlaces {
+  /** Reads that wait because of a change, in the order they came. One needs a place of the node's too. */
+  readonly told: Set<Turn>;
+  /** Reads that a subscriber waits for. */
+  readonly asked: Set<Turn>;
+  /** Whether the last let in from a line was one a subscriber waits for: the next is of the other. */
+  askedLast: boolean;
   /** Reads that hold a place of the query's. */
   out: number;
   /** Reads out that hold no place any more. */
@@ -44,7 +50,6 @@ interface QueryPlaces {
 
 /** A read that has no place yet. No bound on them: a window has one, and its deadline takes it out. */
 interface Turn {
-  readonly mine: QueryPlaces;
   /** A subscriber waits for it, so it needs no place of the node's. */
   asked: boolean;
   readonly begin: () => void;
@@ -98,10 +103,11 @@ export class ReadPlaces {
   /** By definition, which is one object per query and node. */
   readonly #queries = new WeakMap<object, QueryPlaces>();
   readonly #schedule: Scheduler;
-  /** In the order they came. */
-  readonly #line = new Set<Turn>();
-  /** Those of the line that a subscriber waits for. */
-  #asked = 0;
+  /**
+   * The queries with room for a read of theirs that waits for the node, each served in its turn. No other
+   * is looked at as a place comes free: a line of ten thousand would be walked for each of its reads.
+   */
+  readonly #ready = new Set<QueryPlaces>();
   /** Places of the node's that are taken. */
   #busy = 0;
 
@@ -111,9 +117,10 @@ export class ReadPlaces {
 
   /**
    * `read` in a place of its query's, and in one of the node's unless a subscriber asked: that one is
-   * charged for its read, and waits for nobody else's change. It may ask later, by `hurried`, for one
-   * in the line. A read that waits holds no place of either. `signal` leaves the line, and gives a read
-   * up that runs: it keeps its place then until it is over, but for `GIVEN_UP_WIDTH` of them, or a minute.
+   * charged for its read, waits for no other query's change, and for one of its own at most before each.
+   * It may ask later, by `hurried`, for one in the line. A read that waits holds no place of either.
+   * `signal` leaves the line, and gives a read up that runs: it keeps its place then until it is over, but
+   * for `GIVEN_UP_WIDTH` of them, or a minute.
    */
   async run<T>(
     query: object,
@@ -128,12 +135,13 @@ export class ReadPlaces {
     const reading = (async () => await read())();
     void overOrGivenUp(mine, reading, signal, this.#schedule).then(() => {
       mine.out -= 1;
-      this.#next();
+      this.#letIn(mine);
     });
     if (!asked) {
       void this.#answeredOrSlow(reading).then(() => {
         this.#busy -= 1;
-        this.#next();
+        const [next] = this.#ready;
+        if (next !== undefined) this.#letIn(next);
       });
     }
     return await reading;
@@ -150,12 +158,13 @@ export class ReadPlaces {
       const hurry = (): void => {
         if (turn.asked) return;
         turn.asked = true;
-        this.#asked += 1;
-        this.#next();
+        mine.told.delete(turn);
+        mine.asked.add(turn);
+        this.#letIn(mine);
       };
       const left = (): void => {
-        this.#line.delete(turn);
-        if (turn.asked) this.#asked -= 1;
+        (turn.asked ? mine.asked : mine.told).delete(turn);
+        if (mine.told.size === 0) this.#ready.delete(mine);
         signal.removeEventListener('abort', giveUp);
         hurried?.removeEventListener('abort', hurry);
       };
@@ -167,32 +176,50 @@ export class ReadPlaces {
         left();
         resolve(turn);
       };
-      const turn: Turn = { mine, asked, begin };
+      const turn: Turn = { asked, begin };
       if (signal.aborted) return refuse(signal.reason);
       signal.addEventListener('abort', giveUp);
       hurried?.addEventListener('abort', hurry);
-      this.#line.add(turn);
-      if (asked) this.#asked += 1;
-      this.#next();
+      (asked ? mine.asked : mine.told).add(turn);
+      this.#letIn(mine);
     });
   }
 
-  /** Whoever may begin now does, the first that came first. Each takes its places as it is let in. */
-  #next(): void {
-    for (const turn of this.#line) {
-      const full = this.#busy >= REREAD_WIDTH;
-      if (full && this.#asked === 0) return;
-      if (turn.mine.out >= QUERY_READ_WIDTH || (full && !turn.asked)) continue;
-      turn.mine.out += 1;
-      if (!turn.asked) this.#busy += 1;
-      turn.begin();
+  /** Whoever of this query may begin now does. Each takes its places as it is let in. */
+  #letIn(mine: QueryPlaces): void {
+    let served = false;
+    for (let next = this.#first(mine); next !== undefined; next = this.#first(mine)) {
+      mine.out += 1;
+      if (!next.asked) this.#busy += 1;
+      served ||= !next.asked;
+      mine.askedLast = next.asked;
+      next.begin();
     }
+    const waits = mine.told.size > 0 && mine.out < QUERY_READ_WIDTH;
+    // To the back once it had a place, and only then: one that more reads come for keeps its turn.
+    if (served || !waits) this.#ready.delete(mine);
+    if (waits) this.#ready.add(mine);
+  }
+
+  /** The two lines in turns, where both have one that may begin: neither holds the other up. */
+  #first({ told, asked, askedLast, out }: QueryPlaces): Turn | undefined {
+    if (out >= QUERY_READ_WIDTH) return undefined;
+    const [page] = asked;
+    const [change] = this.#busy < REREAD_WIDTH ? told : [];
+    return askedLast ? (change ?? page) : (page ?? change);
   }
 
   #placesOf(query: object): QueryPlaces {
     const held = this.#queries.get(query);
     if (held !== undefined) return held;
-    const mine: QueryPlaces = { out: 0, givenUp: 0, kept: new Set() };
+    const mine: QueryPlaces = {
+      told: new Set(),
+      asked: new Set(),
+      askedLast: false,
+      out: 0,
+      givenUp: 0,
+      kept: new Set(),
+    };
     this.#queries.set(query, mine);
     return mine;
   }

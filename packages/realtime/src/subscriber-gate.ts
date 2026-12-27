@@ -233,11 +233,9 @@ export class SubscriberGate {
     // so every subscriber learned the id and the instant of every OTHER tenant's row as it was
     // deleted, on a query whose `visible` rule had never let them see one of them.
     //
-    // `holds` comes from `subscription.cursor.ids`, truncated at `CURSOR_ID_LIMIT` — so on a window
-    // wider than 512 rows a legitimate delete past position 512 is dropped and that row stays on
-    // screen until the subscriber re-snapshots. That is the trade the denied-update branch below
-    // already makes, and it is the right way round: a stale row is a bug, a row id leaked to
-    // another tenant is a breach.
+    // `holds` is of everything the page was sent, also what its cursor has no room to name
+    // (`live-send.ts`). A caller that knows no more than a cut cursor drops a delete past it: the right
+    // way round, as a stale row is a bug and a row id leaked to another tenant is a breach.
     if (patch.op === 'delete' || patch.row === null) {
       if (holds) return patch;
       // Counted, or a withheld delete is invisible in exactly the way `onRowDenied` exists to
@@ -308,7 +306,8 @@ export class SubscriberGate {
     tally: RowTally,
   ): Promise<boolean> {
     try {
-      // `tally` is `talliedRowGate`'s to write; a definition of an app's own never sees it.
+      // `tally` is `talliedRowGate`'s to write, and no part of what `visible` is declared to take: a
+      // definition of an app's own finds the counts of this pass there, and nothing of a row.
       const asked = { actor: who.actor, row, input: target.input, tally };
       return await target.definition.visible(asked);
     } catch (error) {
@@ -354,8 +353,7 @@ const actorIdOf = (who: Subscriber): string | null => (who.actor === null ? null
  * The patch as this subscriber must read it. `index` was a position in the SHARED, pre-policy
  * window, and forwarded unchanged it placed the row out of order for anyone who sees fewer rows —
  * and its size told them how many rows they may not see sit ahead of it. Re-based on the rows ahead
- * of it that this subscriber holds; dropped from a delete, which the client applies by id. Bounded
- * by `CURSOR_ID_LIMIT` like `holds` is: a held row past it is not counted.
+ * of it that this subscriber holds; dropped from a delete, which the client applies by id.
  */
 function rebase(patch: RowPatch, holding: Holding, { position, records }: WindowIndex): RowPatch {
   if (patch.index === undefined) return patch;

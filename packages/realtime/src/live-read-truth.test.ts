@@ -15,6 +15,8 @@ import { liveQueryDefinition } from './live-definition';
 import { LiveQueryRegistry } from './live-query';
 import { SyncSocket, type WsLike } from './socket';
 import { decode, type Frame } from './sync-protocol';
+import type { Scheduler } from './thundering-herd';
+import { turns } from './turns-fixture';
 
 interface Note extends LiveRow {
   readonly rank: number;
@@ -143,9 +145,14 @@ class Page {
 }
 
 /** `positioned`: whether the node says where its reads sit in the change stream, as `x` boots it. */
-const nodeOf = (view: View, options: { positioned?: boolean; limit?: number } = {}) => {
+const nodeOf = (
+  view: View,
+  options: { positioned?: boolean; limit?: number; schedule?: Scheduler } = {},
+) => {
   const target = declare(view, options.limit);
-  const registry = new LiveQueryRegistry({ source: new RingChangeBuffer() });
+  const { schedule } = options;
+  const source = new RingChangeBuffer();
+  const registry = new LiveQueryRegistry({ source, ...(schedule ? { schedule } : {}) });
   registry.register(
     liveQueryDefinition(target, {
       ctx: ctxOf({ role: 'sync', buildId: 'b' }),
@@ -187,24 +194,17 @@ const patchesOf = (frames: readonly Frame[]) =>
 const snapshotsOf = (frames: readonly Frame[]) => frames.filter((f) => f.type === 'snapshot');
 const digest = (letter: string): string => letter.repeat(WRITE_DIGEST_LENGTH);
 
-/** Every column of every row in `frames` that the read they were made of did not return. */
+/** Every row in `frames` whose columns no one row that a read returned holds, all of them. */
 const unread = (frames: readonly Frame[]): readonly string[] => {
   const rows = frames.flatMap((frame): readonly JsonObject[] =>
     frame.type === 'snapshot'
       ? frame.rows
       : patchesOf([frame]).flatMap((patch) => (patch.row === null ? [] : [patch.row])),
   );
-  return rows.flatMap((row) =>
-    Object.entries(row)
-      .filter(
-        ([column, value]) =>
-          !returned.some(
-            (read) =>
-              read['id'] === row['id'] && JSON.stringify(read[column]) === JSON.stringify(value),
-          ),
-      )
-      .map(([column]) => `${String(row['id'])}.${column}`),
-  );
+  const text = JSON.stringify;
+  const isOf = (row: JsonObject) => (read: Readonly<Record<string, unknown>>) =>
+    Object.entries(row).every(([column, value]) => text(read[column]) === text(value));
+  return rows.filter((row) => !returned.some(isOf(row))).map((row) => text(row));
 };
 
 beforeEach(() => {
@@ -404,8 +404,13 @@ describe('a read that is ahead of the change that asked for it', () => {
     expect(registry.staleChanges).toBe(2);
   });
 
-  test('a read that fails marks the window, and the next one repairs it', async () => {
-    const { registry, http } = nodeOf(VIEWS['a mask'] ?? expect.unreachable());
+  test('a read that fails marks the window, and it is read again though nobody asks', async () => {
+    const timers = new Set<() => void>();
+    const schedule: Scheduler = (run) => {
+      timers.add(run);
+      return () => void timers.delete(run);
+    };
+    const { registry, http } = nodeOf(VIEWS['a mask'] ?? expect.unreachable(), { schedule });
     const page = new Page(registry, 'alice');
     await page.open();
     turnstile = Promise.reject(new TypeError('no connection'));
@@ -415,7 +420,9 @@ describe('a read that is ahead of the change that asked for it', () => {
     expect(outcomes[0]?.status).toBe('rejected');
     expect(page.take()).toEqual([]);
     turnstile = Promise.resolve();
-    await registry.repairMarked();
+    expect(timers.size).toBe(1);
+    for (const run of [...timers]) run();
+    await turns(3);
     page.take();
     expect(page.rows).toEqual(await http());
   });

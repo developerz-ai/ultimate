@@ -8,7 +8,7 @@ import type { ChangeEvent } from './changefeed';
 import type { ResumeSource } from './cursor';
 import type { RowPatch } from './json';
 import type { LiveSubscription } from './live-contract';
-import { byRow, coveredByRead, landRead, moveByRead } from './live-reread';
+import { byRow, coveredByRead, landRead, moveByRead, readFor } from './live-reread';
 import { markAll, type NamedWrite, resnapshot, resnapshotAll, sendMoved } from './live-send';
 import {
   applyToWindow,
@@ -88,7 +88,10 @@ export async function fanoutChange(
     // there is nothing to patch. Returning before the loop below was the defect: the guard after
     // this refused the change as stale and every desynced subscriber went without the change AND
     // without its snapshot — a run console frozen on its first event after one `updateWhere`.
-    if (change.lsn <= entry.lsn) return { sent: await resnapshotAll(deps, entry, named), stale: 0 };
+    if (change.lsn <= entry.lsn) {
+      readFor(entry, change);
+      return { sent: await resnapshotAll(deps, entry, named), stale: 0 };
+    }
   }
   // The consume-side twin of the replicator's own duplicate guard, which had none. `entry.lsn =
   // change.lsn` was unconditional, so a change the window already holds — a redelivery, or one
@@ -187,7 +190,7 @@ async function truncated(
 ): Promise<FanoutResult> {
   if (!entry.shape.entities.includes(change.table)) return { sent: 0, stale: 0 };
   await readInLane(entry);
-  if (change.lsn > entry.lsn) entry.lsn = change.lsn;
+  readFor(entry, change);
   floorHere(deps.source, entry);
   markAll(entry);
   return { sent: await resnapshotAll(deps, entry), stale: 0 };
@@ -242,7 +245,8 @@ function namedBy(
 /**
  * A patch's record key, from the change's WHOLE row — an update patch carries only the changed
  * columns, and a key needs every primary-key column. Only stamped where it differs from `id`. One
- * about another row, which this change pushed out of a full window, has that row's.
+ * about another row, which this change pushed out of a full window, has that row's. A matcher over a
+ * window that holds two records of one `id` says by `key` or `index` which of them leaves.
  */
 function keyPatches(
   entry: QueryEntry,
@@ -252,9 +256,18 @@ function keyPatches(
   const keyOf = entry.rowKey;
   const whole = change.after ?? change.before;
   if (keyOf === null || whole === null) return patches;
+  const own = keyOf(whole);
+  const leaving = ({ id, index }: RowPatch): string => {
+    const placed = index === undefined ? undefined : entry.rows[index];
+    if (placed?.id === id) return keyOf(placed);
+    const held = entry.rows.filter((row) => row.id === id).map(keyOf);
+    // Nothing says which: the row the change is about, where the window held it.
+    return held.includes(own) ? own : (held[0] ?? (id === whole.id ? own : id));
+  };
   return patches.map((patch) => {
-    const row = patch.id === whole.id ? whole : entry.rows.find(({ id }) => id === patch.id);
-    const key = row === undefined ? patch.id : keyOf(row);
+    if (patch.key !== undefined) return patch;
+    const about = patch.op !== 'delete' && patch.id === whole.id;
+    const key = about ? own : leaving(patch);
     return key === patch.id ? patch : { ...patch, key };
   });
 }

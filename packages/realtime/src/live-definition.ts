@@ -202,9 +202,15 @@ export function liveQueryDefinition(
   };
 
   // The rows of one window are judged in a run, so the last answer is nearly always the next one: a
-  // window is keyed by a hash of its input, and this is asked per subscriber per row.
+  // window is keyed by a hash of its input, and this is asked per subscriber per row. The window itself
+  // is looked up each time: one forgotten meanwhile was compiled again, and it is the new one that is read.
   const parse = lastOne(async (input) => (await parsedOf(queryHash(name, input), input)).value);
-  const window = lastOne(async (input) => (await resolve(input)).gate);
+  const idOf = lastOne(queryId);
+  const window = (input: JsonValue): GateWindow | Promise<GateWindow> => {
+    const id = idOf(input);
+    const seated = typeof id === 'string' ? windows.get(id) : undefined;
+    return seated?.gate ?? resolve(input).then(({ gate }) => gate);
+  };
   const visible = talliedRowGate<object>(target.policy, {
     query: name,
     ctx: options.ctx,

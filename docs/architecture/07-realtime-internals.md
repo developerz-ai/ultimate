@@ -28,8 +28,7 @@ graph TD
   F --> N
   N --> S
   S --> M
-  M -->|"enter / update / full window lost a row"| Q
-  M -->|"leave"| P
+  M -->|"enter / update / leave"| Q
   PG -.->|"the query, up to its limit"| Q
   Q --> P
   S --> H
@@ -123,7 +122,7 @@ For each `ChangeEvent`:
 | 1 | look up the windows that read `table` | miss → one map lookup, done |
 | 2 | evaluate `predicate(before)` and `predicate(after)` | `false→true` = enter, `true→false` = leave, `true→true` = update, `false→false` = ignore |
 | 3 | for a windowed query (`orderBy` + `limit`), compare the row's sort key to the cached **boundary key** | an enter inside the window is an `add` **plus** a `remove` for the row falling off the end; a leave from a full window is a `remove` **plus** a `refill` |
-| 4 | a `remove` alone goes out by the row's id; anything else has the window read (`BridgeResult.reread`) | what differs between the two reads goes out as patches (`window-diff.ts`) |
+| 4 | a declared query has its window read on any of these, a leave included: what the rows that stay say may depend on it (`BridgeResult.reread`) | what differs between the two reads goes out as patches (`window-diff.ts`). Only a matcher given a projection (`matcherFor(live, projection)`) has its patches cut from the change, a `remove` by the row's id |
 
 Constraints that make step 2 cheap enough to be honest about:
 
@@ -183,7 +182,7 @@ The shared window is a read-modify-write across awaits — match, read the windo
 |---|---|
 | No fanout ever takes a second lane | holding all of them at once cannot be a cycle, and entering them all up front is what queues two deliveries onto each query id in call order |
 | Each task chains on a settled shadow, never on its own promise | one fanout that threw rejects its own caller; the changes queued behind it still run |
-| A lane that fails owes its own window, and `allSettled` lets the rest finish | it is read again soon with no change behind it (`live-retry.ts`), and pages are marked if it moved under them; awaiting one entry before entering the next let a throw skip every entry behind it |
+| A lane that fails owes its own window, and `allSettled` lets the rest finish | paid soon with no change behind it (`live-retry.ts`): a stale window is read again, and one that holds its rows but could not keep or send what moved them sends those rows to the pages marked for it, with no read; awaiting one entry before entering the next let a throw skip every entry behind it |
 
 The definition's read shares the same lane and the same rule. It happens **once per entry**: a cold subscriber arriving while another's read is in flight joins it rather than issuing a second one, then runs its own policy pass over the result — the read is shared, the authz is not. It is a share and not a cache; the in-flight promise is cleared as it settles, so a subscriber arriving later reads current rows. And the window it produces is assigned in the lane and only ever forwards: a snapshot that resolved after a newer change had already been fanned out is discarded, because writing it back would hand that subscriber rows the fanout has moved past, at a cursor behind the change that would have corrected them. One that does replace the rows sends the pages that are open what it moved, in the same turn of the lane: it may hold a commit whose change is still to come, so the window has a version of its own, which a frame's `lsn` and a cursor carry beside the position (`window-version.ts`).
 
@@ -306,10 +305,13 @@ server:
   1. reserve the sid and the caps, synchronously
   2. authorize(actor, input), then resolve the shape
   3. cursor === null              → snapshot frame
-     cursor inside the window     → patch frame, re-filtered per subscriber   (zero DB work)
-     cursor of another node       → snapshot frame, out of the window (zero DB work if it is open here and at the cursor's position, else one bounded query)
+     cursor inside the window     → patch frame, re-filtered per subscriber   (zero DB work; the window whole for a page of 512 rows or more)
+     cursor of another node       → snapshot frame, out of the window this node holds (zero DB work, but for the three cases below)
      cursor outside / over budget → snapshot frame at the current lsn       (one bounded query)
 ```
+
+A page that moves to another `sync` node is sent the window whole. That node reads the window only if nobody there has it open, if the page has seen changes that window has not, or if it stands where the page did and holds a row the page left without: a deleted row does not come back (`reaches` and `revives`,
+`window-version.ts`).
 
 `target.qid` is the query **name** client → server; the node derives the real qid from
 `(name, input)`, so a client can never choose its own fanout key. A snapshot carries `keys`, parallel

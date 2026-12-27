@@ -111,11 +111,11 @@ async function world() {
       (which === 'oldest' ? answers.shift() : answers.pop())?.();
       await turns(2);
     },
-    /** Every row waits for its rule until the returned is called. */
-    holdRows: (): (() => void) => {
-      const { promise, resolve } = Promise.withResolvers<void>();
+    /** Every row waits for its rule until the returned is called; with an error, the rule fails. */
+    holdRows: (): ((failed?: TypeError) => void) => {
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
       judging = promise;
-      return resolve;
+      return (failed) => (failed === undefined ? resolve() : reject(failed));
     },
     /** What the store says from now on, whatever the actor carries. */
     mayList: (is: boolean) => {
@@ -334,6 +334,24 @@ test('a refusal is of the subscription it was asked about, not of the next one o
   expect(at.registry.subscription(at.socket.id, 'one')).toBe(subscription);
   expect(at.frames).toEqual([]);
 });
+
+test.each(['a patch', 'the window whole'])(
+  'a rule that fails about %s of a subscription marks nothing of the next one of that name',
+  async (what) => {
+    const at = await world();
+    if (what === 'the window whole') at.socket.markDesynced('one');
+    const judged = at.holdRows();
+    const delivering = at.write('b');
+    await turns(1);
+    at.registry.unsubscribe(at.socket.id, 'one');
+    await at.registry.subscribe({ socket: at.socket, name: 'notes', input: {}, sid: 'one' });
+    judged(new TypeError('no connection'));
+    await delivering;
+    expect(at.socket.desynced.has('one')).toBe(false);
+    await turns(2);
+    expect(at.frames).toEqual([]);
+  },
+);
 
 test.each(['as a patch', 'as the window whole'])(
   'rows judged for a subscription are not sent %s to the next one of that name',

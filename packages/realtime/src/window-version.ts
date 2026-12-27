@@ -11,9 +11,11 @@ import { recordOf } from './window-diff';
 
 /**
  * Who numbers the versions of one node's windows: by the microsecond on a clock that never goes back,
- * so a later one is greater, and no page reads off two of them how much else moved in between, for
- * others or another tenant. Not by the millisecond: a write that moves many windows would outrun it,
- * and count. A node that starts again has another mark, and its numbers are compared with none of these.
+ * so a later one is greater, and two of them tell a page the time between and not a count of what moved.
+ * But for one instant: windows that move in the same microsecond are numbered on from it, whoever's they
+ * are. Not by the millisecond, which a write that moves many windows would outrun. The position before a
+ * version is the database's, and goes on with all that is written. A node that starts again has another
+ * mark, and its numbers are compared with none of these.
  */
 export class WindowVersions {
   /** This registry's own: a version of any other is not one of these. */
@@ -129,8 +131,9 @@ export function reaches(entry: QueryEntry, place: string): boolean {
 /**
  * Whether `rows` hold one that a cursor of another node, at this very position, does not: it was taken
  * from the page there or is new here, and which of the two only a read can say. Rows that are the same
- * by name, as they are when a deploy moves every page, cost none; a value that differs is told with
- * its change.
+ * by name, as they are when a deploy moves every page, cost none: another value or another order is of a
+ * change still on its way here, and told with it. The order of a cursor's own names says nothing: one
+ * that was moved on by patches has them as they came.
  */
 export function revives(
   entry: QueryEntry,
@@ -152,6 +155,9 @@ export function retainedTo(entry: QueryEntry, version = stateOf(entry).version):
 /** What is retained for `entry` begins with the window as it stands: what moved it was not kept. */
 export function floorHere(source: ResumeSource, entry: QueryEntry): void {
   retainedTo(entry);
+  // It stands at no position yet, and a version alone sorts after every one there is: as a floor it
+  // would refuse them all. What is retained next begins with itself.
+  if (entry.lsn === '') source.forget?.(entry.qid);
   // A bare position is refused itself: a cursor at it may be from before the window moved there.
-  source.floorAt?.(entry.qid, placeOf(entry), { exclusive: !stateOf(entry).byRead });
+  else source.floorAt?.(entry.qid, placeOf(entry), { exclusive: !stateOf(entry).byRead });
 }

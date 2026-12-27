@@ -12,7 +12,7 @@ import type { QueryEntry } from './query-window';
 import { type Subscriber, type WindowIndex, windowIndex } from './subscriber-gate';
 import { subscriptionKey } from './subscription-book';
 import { encode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
-import { forReader, movedAlone } from './window-diff';
+import { forReader, movedAlone, recordIn } from './window-diff';
 import { floorHere, placeOf, retainedTo } from './window-version';
 import { FRAME_LIMITS } from './wire-version';
 
@@ -93,22 +93,28 @@ export async function sendMoved(
     index ??= windowIndex(entry.rows, entry.rowKey);
     try {
       allowed = await deps.gate.filterPatches(entry, who, patches, held, index);
-      // A cursor that is full may leave out some of what they hold: then each move is told.
-      if (held.size < CURSOR_ID_LIMIT) allowed = forReader(allowed, stay, held);
+      allowed = forReader(allowed, stay, held);
     } catch {
       // Already counted and reported as a gate failure. Degrade this one subscriber the way a
       // lost window tail degrades them — desynced, re-snapshotted on the next flush — because
       // rejecting here would abandon the fanout to every other subscriber over one actor's
       // broken rule, and delivering the patches anyway would be the leak.
+      if (gone(deps, entry, subscription, who)) continue;
       subscription.socket.markDesynced(subscription.sid);
       deps.owe?.(entry);
       continue;
     }
     if (gone(deps, entry, subscription, who)) continue;
     if (allowed.length === 0) continue;
+    const moved = advance(subscription.cursor, allowed, lsn, at);
+    if (!holdAfter(held, allowed, moved)) {
+      subscription.socket.markDesynced(subscription.sid);
+      if (await resnapshot(deps, entry, subscription, named)) sent += 1;
+      continue;
+    }
     // Signed BEFORE the send, because the frame carries the sig of the cursor it leaves this
     // subscriber on — and seated only once the frame left, as the unsigned cursor always was.
-    const next = signCursor(advance(subscription.cursor, allowed, lsn, at), who);
+    const next = signCursor(moved, who);
     const made = writes(allowed);
     let text: string;
     if (samePatches(allowed, patches)) {
@@ -150,6 +156,7 @@ export function snapshotFrame(
   const keyOf = entry.rowKey;
   const keys = rows.map((row) => (keyOf === null ? row.id : keyOf(row)));
   const shown = new Set(keys);
+  if (shown.size > cursor.ids.length) heldSets.set(cursor.ids, shown);
   const writes = new Set<string>();
   for (const { write, key } of named) if (shown.has(key)) writes.add(write);
   const base = { type: 'snapshot', v: PROTOCOL_VERSION, sid, rows, cursor } as const;
@@ -212,11 +219,33 @@ export async function resnapshotAll(
 }
 
 /**
- * A cursor's ids as a set, built once per ids ARRAY rather than once per subscriber per change.
- * `advance` hands an update's cursor the same array it had (an update moves no id), so the cache
+ * What the page behind a cursor holds: the cursor's ids as a set, or all of it where the cursor had no
+ * room to name them (`CURSOR_ID_LIMIT`). Built once per ids ARRAY rather than once per subscriber per
+ * change. `advance` hands an update's cursor the same array it had (an update moves no id), so it
  * holds across the common change and dies with the array; an insert or delete makes a new one.
  */
 const heldSets = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+/**
+ * Notes what a page that held `held` holds after `patches`, where `next` does not name all of it.
+ * `false` where `next` would then have room to spare: a cursor that is not full is taken to name all
+ * its page holds (`live-query.ts`), and this one's page is sent the window for a new one.
+ */
+function holdAfter(
+  held: ReadonlySet<string>,
+  patches: readonly RowPatch[],
+  { ids }: LiveCursor,
+): boolean {
+  if (held.size + patches.length <= CURSOR_ID_LIMIT) return true;
+  const after = new Set(held);
+  for (const patch of patches) {
+    if (patch.op === 'delete') after.delete(recordIn(patch));
+    else if (patch.op === 'insert') after.add(recordIn(patch));
+  }
+  if (after.size === ids.length) return true;
+  heldSets.set(ids, after);
+  return ids.length >= CURSOR_ID_LIMIT;
+}
 
 function heldBy(cursor: LiveCursor): ReadonlySet<string> {
   const cached = heldSets.get(cursor.ids);
@@ -247,7 +276,7 @@ export async function resnapshot(
   } catch {
     // Counted and reported as a gate failure already. It stays desynced: a subscriber whose rule
     // cannot decide is not one to serve rows to, and it is asked again soon.
-    deps.owe?.(entry);
+    if (!gone(deps, entry, subscription, who)) deps.owe?.(entry);
     return false;
   }
   if (gone(deps, entry, subscription, who)) return false;

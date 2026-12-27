@@ -10,7 +10,7 @@ import type { ChannelEventsFrame } from './channel-wire';
 import { FrameRateLimitError, ProtocolVersionError } from './errors';
 import { FrameLanes, laneKeyOf } from './frame-lanes';
 import type { LiveQueryRegistry } from './live-query';
-import { type PresenceRegistry, presenceFrame } from './presence';
+import { type PresenceRegistry, type PresenceRoster, presenceFrame, showSeat } from './presence';
 import type { SyncSocket } from './socket';
 import { type Frame, PROTOCOL_VERSION } from './sync-protocol';
 
@@ -78,21 +78,18 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
     >,
   ): Promise<void> => {
     if (options.hub.channelOf(name)?.channel.events !== true) return;
-    const roster = !presence
-      ? { members: [], total: 0 }
-      : beat && (await presence.heartbeat(name, socket.id))
-        ? await presence.roster(name)
-        : await presence.join(name, { id: socket.id, actorId: socket.actorId });
-    if (presence) options.busAnswered?.();
-    // Asked after the awaits, because the race IS the awaits: `teardown` ran during the beat, the
-    // beat answered false, and the `join` above wrote a member no close will ever remove — a ghost
-    // on every other client's roster until the TTL. Taken back here, by this write's own author. So
-    // is that of one whose seat was refused meanwhile; one whose seat is held is sent no roster.
-    if (presence && (socket.closed || !options.hub.topicsOf(socket).includes(name))) {
-      await presence.leave(name, socket.id);
-      return;
+    let roster: PresenceRoster | undefined = { members: [], total: 0 };
+    if (presence) {
+      const alive = beat && (await presence.heartbeat(name, socket.id));
+      if (alive) roster = await presence.roster(name);
+      // Asked after the awaits, because the race IS the awaits: a socket that closed, a seat that was
+      // refused or is held for another actor now is nobody in the room, and is sent no roster.
+      if (!alive || socket.closed || !socket.topics.has(name)) {
+        roster = await showSeat(presence, socket, name);
+      }
+      options.busAnswered?.();
     }
-    if (!socket.topics.has(name)) return;
+    if (roster === undefined || !socket.topics.has(name)) return;
     // Read, though nothing here can repair it: the next beat re-sends the set, and the log is the
     // only trace a dropped one leaves anywhere.
     if (

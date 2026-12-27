@@ -248,24 +248,30 @@ describe('an actor who may be another to a policy', () => {
     expect(at.hub.topicsOf(at.socket)).toEqual([]);
   });
 
-  test('is decided on the last of two changes, whichever is answered first', async () => {
-    for (const which of ['oldest', 'newest'] as const) {
+  const both = ['one', 'two'];
+  test.each([
+    ['Bob in, then Cleo in', 'oldest', 'yes', 'yes', [], both],
+    ['Bob in, then Cleo refused', 'oldest', 'yes', 'no', [], []],
+    ['Cleo in, then Bob refused', 'newest', 'yes', 'no', both, both],
+    ['Cleo refused, then Bob in', 'newest', 'no', 'yes', [], []],
+  ] as const)(
+    'is decided on the last of two changes: %s',
+    async (_name, which, one, other, then, end) => {
       const at = await world();
       const first = at.hub.onActorChange(at.socket, member('bob'));
       at.write('one');
       await turns(1);
       const second = at.hub.onActorChange(at.socket, member('cleo'));
       at.write('two');
-      await answer('yes', 'oldest');
-      expect(at.heard()).toEqual([]);
-      await answer(which === 'oldest' ? 'yes' : 'no', which);
+      await turns(1);
+      expect(asked).toHaveLength(2);
+      await answer(one, which);
+      expect(at.heard()).toEqual([...then]);
+      await answer(other);
       await Promise.all([first, second]);
-      expect(at.heard()).toEqual(which === 'oldest' ? ['one', 'two'] : []);
-      asked = [];
-      slow = false;
-      says = 'yes';
-    }
-  });
+      expect(at.heard()).toEqual([...end]);
+    },
+  );
 
   test('is still waited for when their own grant is renewed meanwhile', async () => {
     const at = await world();
@@ -342,6 +348,12 @@ describe('what else hangs on the seat', () => {
       await promise;
       return await join(...who);
     };
+    const told: unknown[] = [];
+    const emit = at.hub.emit.bind(at.hub);
+    at.hub.emit = async (name, event) => {
+      told.push(event);
+      await emit(name, event);
+    };
     const channelSids = new ChannelSids();
     const registry = new LiveQueryRegistry({ source: new RingChangeBuffer() });
     const { hub, sockets } = at;
@@ -350,7 +362,7 @@ describe('what else hangs on the seat', () => {
     const changed = actorChangeHandler(deps);
     const inside = async () =>
       (await presence.roster(room.topic({ roomId: 'r1' }))).members.map((each) => each.actorId);
-    return { ...at, route, changed, read, inside };
+    return { ...at, route, changed, read, inside, presence, transport, told };
   };
 
   test('a roster that was being read is not sent to one nobody has decided on', async () => {
@@ -362,6 +374,7 @@ describe('what else hangs on the seat', () => {
     at.read();
     await entering;
     expect(at.heard()).toEqual(['gap']);
+    expect(await at.inside()).toEqual([]);
     await answer('yes');
     await changing;
     await turns(1);
@@ -379,6 +392,71 @@ describe('what else hangs on the seat', () => {
     await turns(1);
     expect(await at.inside()).toEqual([]);
     expect(at.heard()).toEqual(['gap', 'ack']);
+  });
+
+  test('one who comes while a beat is out is not in the room before the yes', async () => {
+    const at = await lobby();
+    at.read();
+    await at.route(at.socket, add);
+    // Ada's member has expired, and her beat finds that out as Bob signs in.
+    await at.presence.leave(room.topic({ roomId: 'r1' }), 's-1');
+    const { promise, resolve: beaten } = Promise.withResolvers<void>();
+    const heartbeat = at.presence.heartbeat.bind(at.presence);
+    at.presence.heartbeat = async (...who) => {
+      const alive = await heartbeat(...who);
+      await promise;
+      return alive;
+    };
+    const beating = at.route(at.socket, add);
+    await turns(1);
+    slow = true;
+    const changing = at.changed('s-1', member('bob'));
+    await turns(1);
+    at.told.length = 0;
+    beaten();
+    await beating;
+    expect(await at.inside()).toEqual([]);
+    expect(JSON.stringify(at.told)).not.toContain('bob');
+    await answer('yes');
+    await changing;
+    await turns(1);
+    expect(await at.inside()).toEqual(['bob']);
+  });
+
+  test('one the node lets in after a question that failed is in the room at once', async () => {
+    const at = await lobby();
+    at.read();
+    await at.route(at.socket, add);
+    says = 'failed';
+    await at.changed('s-1', member('bob'));
+    await turns(1);
+    expect(await at.inside()).toEqual([]);
+    says = 'yes';
+    await at.changed('s-1', member('bob'));
+    await turns(1);
+    expect(await at.inside()).toEqual(['bob']);
+  });
+
+  test('one let in while the member before them is being taken out is in the room', async () => {
+    const at = await lobby();
+    at.read();
+    await at.route(at.socket, add);
+    const { promise, resolve: dropped } = Promise.withResolvers<void>();
+    const drop = at.transport.shared.drop.bind(at.transport.shared);
+    let late = true;
+    at.transport.shared.drop = async (key, id) => {
+      if (late) await promise;
+      late = false;
+      await drop(key, id);
+    };
+    says = 'failed';
+    await at.changed('s-1', member('bob'));
+    await turns(1);
+    says = 'yes';
+    await at.changed('s-1', member('bob'));
+    dropped();
+    await turns(2);
+    expect(await at.inside()).toEqual(['bob']);
   });
 
   test('the room shows who is there now, and nobody while that is not decided', async () => {

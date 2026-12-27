@@ -110,7 +110,7 @@ Solid signal patch — fine-grained, no re-render of the list
 | WAL decode | `replicator` (1 per DB) | ordered by LSN, at-least-once |
 | fanout | NATS | subject = table + tenant (`x.change.<table>.<org>`, under the app's own prefix); no per-socket state on the bus |
 | matcher | `sync` | a change to a table no open window reads costs one lookup |
-| read | `sync` | one per window that moved, however many sockets show it, eight at once per node; none for a row that leaves a window that is not full (`As of 2026-12`) |
+| read | `sync` | one per window that moved, however many sockets show it, eight begun at a time per node; a row that leaves is such a move too (`As of 2026-12`) |
 | socket | `sync` (stateless, no sticky sessions) | client re-subscribes anywhere; scales on connection count |
 | authz | `policy` on the `query` | evaluated at subscribe **and** re-checked on row delivery — a row that fails the policy is dropped, never sent. True `As of 2026-08`, and newly so: the socket carries a real actor via `syncNode({ authenticate })`, and re-authorization runs on a timer, so a revoked role closes the socket instead of leaving it authorized for its lifetime |
 

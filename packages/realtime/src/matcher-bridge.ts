@@ -269,10 +269,10 @@ export function applyToWindow(
   rowKey: WindowDiffOptions['rowKey'] = null,
 ): LiveRow[] {
   const next = [...rows];
+  const named = (row: LiveRow): string => recordOf(row, rowKey);
   for (const patch of patches) {
     const record = rowKey === null ? patch.id : recordIn(patch);
-    const records = next.map((row) => recordOf(row, rowKey));
-    const index = records.indexOf(record);
+    const index = next.findIndex((row) => named(row) === record);
     if (patch.op === 'delete') {
       if (index >= 0) next.splice(index, 1);
       continue;

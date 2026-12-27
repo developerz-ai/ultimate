@@ -10,7 +10,7 @@ import { type Clock, systemClock, uuidV7 } from '@ultimat3/core';
 import { queryHash } from '@ultimat3/query';
 import type { ChangeEvent } from './changefeed';
 import { CommitDoor } from './commit-door';
-import { type LiveCursor, makeCursor } from './cursor';
+import { CURSOR_ID_LIMIT, type LiveCursor, makeCursor } from './cursor';
 import { CursorTrust, signCursor } from './cursor-sign';
 import { detach, reportDetached } from './detach';
 import { LiveQueryUnknownError } from './errors';
@@ -277,15 +277,14 @@ export class LiveQueryRegistry {
     //
     // Nor is ANY cursor a position in a window known to have missed a change: the ring still
     // answers a delta for it, and that delta is the hole. A stale entry serves cold starts only.
-    //
-    // Nor is a cursor whose `sig` is not its own: its ids are read as rows this subscriber HOLDS,
-    // and a forged one is handed that row's `delete`. Asked last, so only a cursor that would
-    // otherwise resume is counted. One with no sig at all is refused the same: it is client data.
+    // Nor is a cursor whose `sig` is not its own, or is missing: its ids are read as rows this
+    // subscriber HOLDS. Asked last, so only a cursor that would otherwise resume is counted.
+    // A full cursor, before or after, may not name all its page holds: that page is sent the window.
     const back =
       args.cursor?.qid === qid && !entry.stale && this.#trust.admits(args.cursor, who)
         ? args.cursor
         : undefined;
-    if (back !== undefined && isPlaceHere(entry, back.lsn)) {
+    if (back !== undefined && back.ids.length < CURSOR_ID_LIMIT && isPlaceHere(entry, back.lsn)) {
       // Of what is retained, and taken before that is: what moved the window since is seen below.
       let { retained: version } = stateOf(entry);
       const resumed = await resumeOnto(
@@ -310,7 +309,8 @@ export class LiveQueryRegistry {
         back,
         now,
       );
-      if (resumed !== null) return this.#seat(entry, args, resumed, version);
+      const cut = resumed?.frame.type === 'patch' && resumed.cursor.ids.length >= CURSOR_ID_LIMIT;
+      if (resumed !== null && !cut) return this.#seat(entry, args, resumed, version);
     }
 
     // Of another node, or ahead of what is retained: nobody can tell what the page missed, so it is

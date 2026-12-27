@@ -55,7 +55,9 @@ async function world() {
   const sockets = new SocketRegistry();
   const hub = new ChannelHub({ transport, sockets, channels: [feed] });
   const sent: Extract<Frame, { type: 'subscribe' }>[] = [];
+  let last: Frame | undefined;
   const heard: Frame[] = [];
+  let buffered = 0;
   const book = new ChannelBook({
     store: new RecordStore(),
     connected: () => true,
@@ -77,7 +79,7 @@ async function world() {
       close: () => undefined,
       subscribe: () => undefined,
       unsubscribe: () => undefined,
-      getBufferedAmount: () => 0,
+      getBufferedAmount: () => buffered,
     },
     clientBuildId: 'b',
     serverBuildId: 'b',
@@ -91,8 +93,13 @@ async function world() {
   });
   /** What the page asked, answered by the node. */
   const flush = async (): Promise<void> => {
-    for (const frame of sent.splice(0)) await route(socket, frame);
+    for (const frame of sent.splice(0)) {
+      last = frame;
+      await route(socket, frame);
+    }
   };
+  /** The same question once more, as a worker that several tabs share asks it. */
+  const repeat = async (): Promise<void> => route(socket, last ?? expect.unreachable('unasked'));
   const reads: string[] = [];
   const hold = async (page = 'page') => {
     const position = await captureChannelPosition(feed, {});
@@ -107,7 +114,16 @@ async function world() {
     reads,
     hold,
     flush,
+    repeat,
     publish: () => hub.publishEvent(feed, {}, { changed: true }),
+    /** The page's socket takes nothing more, until it has drained. */
+    fill: () => {
+      buffered = Number.MAX_SAFE_INTEGER;
+    },
+    drain: () => {
+      buffered = 0;
+      hub.drained(socket);
+    },
     /** What each roster said of the position its page was read at. */
     verdicts: () =>
       heard.flatMap((frame) =>
@@ -183,6 +199,74 @@ describe('a page that was current as its seat was held', () => {
     says = 'yes';
     await node.hub.onActorChange(node.socket, member('bob'));
     expect(node.reads).toEqual(['old', 'new']);
+  });
+});
+
+describe('a notice that finds the socket full', () => {
+  test('is sent once it drains, and once', async () => {
+    await using node = await world();
+    const page = await node.hold();
+    await node.flush();
+    says = 'failed';
+    await node.hub.onActorChange(node.socket, member('bob'));
+    await node.publish();
+    says = 'yes';
+    node.heard.length = 0;
+    node.fill();
+    await node.hub.onActorChange(node.socket, member('bob'));
+    expect([node.heard, node.reads]).toEqual([[], []]);
+    node.drain();
+    node.drain();
+    expect(node.heard).toHaveLength(1);
+    expect([page.state(), node.reads]).toEqual(['catching-up', ['page']]);
+  });
+
+  test('waits for the yes where the seat is held again before it drains', async () => {
+    await using node = await world();
+    await node.hold();
+    await node.flush();
+    says = 'failed';
+    await node.hub.onActorChange(node.socket, member('bob'));
+    await node.publish();
+    says = 'yes';
+    node.heard.length = 0;
+    node.fill();
+    await node.hub.onActorChange(node.socket, member('bob'));
+    says = 'failed';
+    await node.hub.onActorChange(node.socket, member('cleo'));
+    node.drain();
+    expect(node.heard).toEqual([]);
+    says = 'yes';
+    await node.hub.onActorChange(node.socket, member('cleo'));
+    expect(node.reads).toEqual(['page']);
+  });
+});
+
+describe('a page that asks again on a seat it has', () => {
+  test('is refused where the policy no longer lets it in, and hears nothing more', async () => {
+    await using node = await world();
+    await node.hold();
+    await node.flush();
+    node.heard.length = 0;
+    says = 'no';
+    await expect(node.repeat()).rejects.toMatchObject({ code: 'X_TOPIC_FORBIDDEN' });
+    await node.publish();
+    expect(node.hub.topicsOf(node.socket)).toEqual([]);
+    expect(node.heard).toEqual([]);
+  });
+
+  test('is held where the policy cannot be asked, and is not told it is current', async () => {
+    await using node = await world();
+    await node.hold();
+    await node.flush();
+    node.heard.length = 0;
+    says = 'failed';
+    await node.repeat();
+    await node.publish();
+    expect(node.heard).toEqual([]);
+    says = 'yes';
+    await node.hub.onActorChange(node.socket, member('ada'));
+    expect(node.reads).toEqual(['page']);
   });
 });
 

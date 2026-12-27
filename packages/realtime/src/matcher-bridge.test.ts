@@ -1,8 +1,12 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import { systemClock } from '@ultimat3/core';
 import { clearRegistry, entity, text, uuid } from '@ultimat3/entity';
+import { RingChangeBuffer } from './change-buffer';
 import type { ChangeEvent } from './changefeed';
 import { formatLsn } from './changefeed';
-import type { LiveRow } from './json';
+import type { LiveRow, RowPatch } from './json';
+import type { LiveQueryDefinition } from './live-contract';
+import { fanoutChange } from './live-fanout';
 import {
   applyToWindow,
   bridgeChange,
@@ -16,6 +20,8 @@ import {
   type SubscriptionShape,
   toBridgeResult,
 } from './matcher-bridge';
+import { queryEntry } from './query-window';
+import { SubscriberGate } from './subscriber-gate';
 
 const before: LiveRow = { id: 'p1', orgId: 'o1', title: 'draft', likes: 1, internalNote: 'x' };
 const after: LiveRow = { ...before, likes: 2 };
@@ -274,4 +280,56 @@ describe('a row that moves to another tenant', () => {
   test('is a change like any other to the one it went to', () => {
     expect(bridgeChange(of('o2'), always, moved, [])?.patches).toHaveLength(1);
   });
+});
+
+test('two patches of one id are each about their own record, where a key has more columns', async () => {
+  const rowKey = (row: LiveRow): string => `${String(row['list'])}:${row.id}`;
+  const [out, stays, comes] = [
+    { id: 'p1', list: 'l1' },
+    { id: 'p2', list: 'l1' },
+    { id: 'p1', list: 'l2' },
+  ] as const;
+  const gone = { op: 'delete', id: 'p1', row: null, lsn: '1' } as const;
+  const enters = { op: 'insert', id: 'p1', row: comes, lsn: '1', index: 0 } as const;
+  const told = async (rows: readonly LiveRow[], patches: readonly RowPatch[]) => {
+    const matcher = { entities: ['items'], match: () => ({ patches, refill: false }) };
+    const definition: LiveQueryDefinition = {
+      name: 'items',
+      entities: ['items'],
+      snapshot: async () => expect.unreachable('it is not read'),
+      visible: () => true,
+      matcher: () => matcher,
+      rowKey: () => rowKey,
+    };
+    const entry = queryEntry('items:1', definition, {}, matcher);
+    Object.assign(entry, { rows, generation: 1, applied: 1 });
+    const source = new RingChangeBuffer();
+    source.floorAt('items:1', '0');
+    const facts = { txid: '1', orgId: null, at: 0, write: null, before: null };
+    const change = { ...facts, table: 'items', op: 'insert', after: comes, lsn: '1' } as const;
+    await fanoutChange({ gate: new SubscriberGate({}), source, clock: systemClock }, entry, change);
+    const keys = source.since('items:1', '0')?.map((patch) => [patch.op, patch.key]) ?? [];
+    return { keys, rows: entry.rows };
+  };
+  const pushedOut = [
+    ['delete', 'l1:p1'],
+    ['insert', 'l2:p1'],
+  ];
+  // Nothing but the id is said of the one that leaves, and the window holds one of that id.
+  expect(await told([out, stays], [gone, enters])).toEqual({
+    keys: pushedOut,
+    rows: [comes, stays],
+  });
+  // The row itself moves: it is the one that leaves its place.
+  expect((await told([out, comes], [gone, enters])).keys).toEqual([
+    ['delete', 'l2:p1'],
+    ['insert', 'l2:p1'],
+  ]);
+  // Two of that id are held, and the matcher says which: by its key, or by where it stood.
+  for (const said of [{ key: 'l1:p1' }, { index: 0 }]) {
+    expect(await told([out, comes], [{ ...gone, ...said }, enters])).toEqual({
+      keys: pushedOut,
+      rows: [comes],
+    });
+  }
 });

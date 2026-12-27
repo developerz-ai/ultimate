@@ -206,26 +206,24 @@ export class ChannelHub {
     name: Topic,
     seat: ChannelTopic,
     { eventPosition }: ChannelSubscribeTarget,
-    {
-      fresh,
-      onComparison,
-    }: { readonly fresh: boolean; readonly onComparison: OnComparison | undefined },
+    asked: { readonly fresh: boolean; readonly onComparison: OnComparison | undefined },
   ): Promise<void> {
     if (eventPosition === undefined || seat.channel.records.length > 0) return;
     if (!socket.topics.has(name)) return;
-    const actor = socket.actor;
     this.#pages.add(socket, name, eventPosition);
     let verdict: Verdict;
     try {
       ({ verdict } = await comparePosition(this.#transport, name, eventPosition));
     } catch (error) {
-      if (fresh) this.unsubscribe(socket, name);
+      if (asked.fresh) this.unsubscribe(socket, name);
       throw error;
     }
-    await this.#settle(socket, name, seat, actor);
+    // Asked again whoever is on the socket: a seat it had already was let in some time ago.
+    await this.#settle(socket, name, seat, UNDECIDED);
     if (socket.topics.has(name)) {
+      // On its own line: it tells the page, also where nobody asked for the verdict.
       const answer = this.#pages.answer(socket, name, eventPosition, verdict);
-      onComparison?.(answer);
+      asked.onComparison?.(answer);
       // Held meanwhile: owed, and told with the yes.
     } else if (verdict !== 'unchanged' && this.topicsOf(socket).includes(name))
       this.#hold(socket, name, undefined);
@@ -352,18 +350,15 @@ export class ChannelHub {
         knob: 'maxTopicsPerSocket',
       });
     }
-    // Refused before the guard runs and before a transport subscription is opened: a node that is
-    // out of topics has nothing to decide, and the answer must not depend on who asked.
+    // Before the guard and the transport: a node out of topics has nothing to decide, whoever asks.
     const bridge = this.#bridges.reserve(socket, name);
     this.#claimed.set(socket, claimed + 1);
     try {
       await authorize();
       await this.#bridges.open(name, bridge);
     } catch (error) {
-      // The slot this subscribe took, given back on the one path that will never fill it — and
-      // given back to the bridge this subscribe actually reserved. `close()` clears the table, so
-      // a later subscribe may have put a DIFFERENT bridge under this name in the meantime, and
-      // decrementing that one's refs releases a topic somebody else is holding.
+      // Given back to the bridge this subscribe reserved: `close()` clears the table, and a later
+      // subscribe may have put a DIFFERENT one under this name, which somebody else is holding.
       this.#bridges.release(socket, name, bridge);
       throw error;
     } finally {
@@ -371,16 +366,14 @@ export class ChannelHub {
       if (held <= 1) this.#claimed.delete(socket);
       else this.#claimed.set(socket, held - 1);
     }
-    // A concurrent subscribe for this same socket and topic got there first: it holds the one
-    // membership this socket's close will give back, so the reference taken above has to go now or
-    // it is a bridge nothing will ever release.
+    // A concurrent subscribe for this socket and topic got there first and holds the one membership
+    // its close will give back: the reference taken above goes now, or nothing ever releases it.
     if (this.topicsOf(socket).includes(name)) {
       this.#bridges.release(socket, name, bridge);
       return;
     }
     // Through the registry, never `socket.subscribeTopic` directly: membership and the index the
-    // fanout reads are one fact, and two call sites for one fact is the drift that makes an index
-    // wrong. The registry owns it because it is the only thing that sees a socket die.
+    // fanout reads are one fact, and only the registry sees a socket die.
     if (sameAuthority(asked.actor, socket.actor)) this.#sockets.joinTopic(socket, name);
     else this.#hold(socket, name, asked.since);
     // The socket closed while this subscribe was parked: its teardown has already walked its
@@ -416,10 +409,10 @@ export class ChannelHub {
   }
 
   /**
-   * A socket's session changed (login, logout, role change, token refresh). A denial drops the topic. Anything else is not a decision: a guard is app code, and a store that
-   * timed out is no revoked grant. It is not a pass either: the seat is kept and SUSPENDED, so nothing
-   * is delivered on it until a later pass (the next re-auth, or the client's own beat) decides.
-   * Returns the topics dropped: denials and nothing else.
+   * A socket's session changed (login, logout, role change, token refresh). A denial drops the topic,
+   * and those are returned. Anything else is no decision: a guard is app code, and a store that timed
+   * out is no revoked grant. The seat is kept and SUSPENDED: nothing is delivered on it until a later
+   * pass (the next re-auth, or the client's own beat) decides.
    *
    * An actor whom a policy may tell from the last one hears nothing on any seat until it is decided:
    * all are suspended first. One it may not goes on hearing while each is asked again.
@@ -490,8 +483,14 @@ export class ChannelHub {
       if (target.channel.records.length > 0) this.#logs.resume(socket, name, since, true);
       // An event is not: a page one went past reads again.
       else if (since?.seq !== this.#logs.position(name)?.seq) this.#pages.tell(socket, name);
+      else this.#pages.repair(socket, name);
     }
     return 'allowed';
+  }
+
+  /** The socket takes frames again: what its events-only seats are owed goes out. */
+  drained(socket: SyncSocket): void {
+    for (const name of socket.topics) this.#pages.repair(socket, name as Topic);
   }
 
   async close(): Promise<void> {

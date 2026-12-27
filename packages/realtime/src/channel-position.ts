@@ -1,6 +1,7 @@
 // One finite-lived opaque invalidation position per topic, shared even without live bridges; and the
 // pages a seat was given one by.
 import type { Topic } from './channel-decl';
+import type { ReplayGapFrame } from './channel-wire';
 import type { Transport } from './fanout';
 import type { SyncSocket } from './socket';
 import { PROTOCOL_VERSION } from './sync-protocol';
@@ -49,30 +50,38 @@ export async function comparePosition(
 /** Pages remembered for one seat, the newest: a position is client data, and released pages stay. */
 export const MAX_SEAT_PAGES = 16;
 
+type Positions = WeakMap<SyncSocket, Map<Topic, Set<string>>>;
+
+function remember(of: Positions, socket: SyncSocket, name: Topic, eventPosition: string): void {
+  const seats = of.get(socket) ?? new Map<Topic, Set<string>>();
+  const pages = seats.get(name) ?? new Set<string>();
+  of.set(socket, seats.set(name, pages));
+  pages.delete(eventPosition);
+  pages.add(eventPosition);
+  for (const oldest of pages) {
+    if (pages.size <= MAX_SEAT_PAGES) break;
+    pages.delete(oldest);
+  }
+}
+
 /**
  * The pages an events-only seat answers for, by the position each read its state at. No event is
  * kept, so a page one went past is told to read again.
  */
 export class SeatPages {
-  readonly #read = new WeakMap<SyncSocket, Map<Topic, Set<string>>>();
+  readonly #read: Positions = new WeakMap();
+  /** Pages whose "read again" the socket has not taken yet. */
+  readonly #owed: Positions = new WeakMap();
 
   /** Before the comparison, so a seat held during it is answered for as well. */
   add(socket: SyncSocket, name: Topic, eventPosition: string): void {
-    const seats = this.#read.get(socket) ?? new Map<Topic, Set<string>>();
-    const pages = seats.get(name) ?? new Set<string>();
-    this.#read.set(socket, seats.set(name, pages));
-    pages.delete(eventPosition);
-    pages.add(eventPosition);
-    for (const oldest of pages) {
-      if (pages.size <= MAX_SEAT_PAGES) break;
-      pages.delete(oldest);
-    }
+    remember(this.#read, socket, name, eventPosition);
   }
 
   /**
    * What a page is, once its position was compared: told to read again where that has moved, and
    * `changed` where an event went by as its seat was held, whatever the comparison had read before. The
-   * roster carries it: a notice that found the socket full was dropped, and is no proof.
+   * roster carries it: a notice that found the socket full is still owed, and is no proof.
    */
   answer(socket: SyncSocket, name: Topic, eventPosition: string, verdict: Verdict): Verdict {
     if (this.#read.get(socket)?.get(name)?.has(eventPosition) !== true) return 'changed';
@@ -82,6 +91,7 @@ export class SeatPages {
 
   forget(socket: SyncSocket, name: Topic): void {
     this.#read.get(socket)?.delete(name);
+    this.#owed.get(socket)?.delete(name);
   }
 
   /**
@@ -93,13 +103,24 @@ export class SeatPages {
     const pages = this.#read.get(socket)?.get(name);
     for (const eventPosition of only === undefined ? [...(pages ?? [])] : [only]) {
       pages?.delete(eventPosition);
-      socket.send({
+      remember(this.#owed, socket, name, eventPosition);
+    }
+    this.repair(socket, name);
+  }
+
+  /** What the seat is owed, until the socket refuses one: that and the rest wait for its drain. */
+  repair(socket: SyncSocket, name: Topic): void {
+    const owed = this.#owed.get(socket)?.get(name);
+    for (const eventPosition of owed ?? []) {
+      const gap: ReplayGapFrame = {
         type: 'replay-gap',
         v: PROTOCOL_VERSION,
         channel: name,
         epoch: 'events',
         eventPosition,
-      });
+      };
+      if (!socket.send(gap)) return;
+      owed?.delete(eventPosition);
     }
   }
 }

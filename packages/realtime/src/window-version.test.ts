@@ -1,5 +1,5 @@
 // What the version in a page's `lsn` says: that this window is a later one than that, and nothing of
-// how much else moved on the node, or in the window, meanwhile.
+// how much else moved on the node, or in the window, meanwhile. The position before it is the database's.
 
 import { expect, test } from 'bun:test';
 import { type FrozenClock, frozenClock, userActor } from '@ultimat3/core';
@@ -7,9 +7,10 @@ import { RingChangeBuffer } from './change-buffer';
 import { type ChangeEvent, formatLsn } from './changefeed';
 import type { LiveRow } from './json';
 import { LiveQueryRegistry } from './live-query';
+import { queryEntry } from './query-window';
 import { SyncSocket } from './socket';
 import { decode } from './sync-protocol';
-import { WindowVersions } from './window-version';
+import { adoptWindow, floorHere, placeOf, WindowVersions } from './window-version';
 
 const START = new Date('2026-12-27T08:00:00.000Z');
 
@@ -74,7 +75,7 @@ async function sent(others: number): Promise<readonly string[]> {
   return places.map((place) => place.split('.').at(-1) ?? '');
 }
 
-test('two frames of one reader say nothing of the changes between them', async () => {
+test('the versions of two frames of one reader say nothing of the changes between them', async () => {
   expect(await sent(7)).toEqual([...(await sent(0))]);
 });
 
@@ -88,4 +89,35 @@ test('a later version sorts after an earlier one, also in one instant or on a cl
   at = 9.25;
   numbers.push(versions.next());
   expect(numbers).toEqual([1_005_000, 1_005_001, 1_005_002, 1_009_250]);
+});
+
+test('a window that stands at no position yet floors nothing a later cursor is refused by', () => {
+  const source = new RingChangeBuffer();
+  const matcher = {
+    entities: ['orders'],
+    byRead: true,
+    match: () => ({ patches: [], refill: true }),
+  };
+  const definition = {
+    name: 'orders',
+    entities: ['orders'],
+    snapshot: async () => ({ rows: [], lsn: '' }),
+    visible: () => true,
+    matcher: () => matcher,
+  };
+  const entry = queryEntry('q', definition, null, matcher);
+  adoptWindow(entry, new WindowVersions(), undefined);
+  const patch = (id: string) => ({ op: 'insert' as const, id, row: { id }, lsn: placeOf(entry) });
+  entry.lsn = formatLsn(1);
+  source.append('q', patch('before'));
+  entry.lsn = '';
+  floorHere(source, entry);
+  // What was retained has a hole here, whatever cursor asks.
+  expect(source.since('q', formatLsn(1))).toBeNull();
+  entry.lsn = formatLsn(2);
+  source.append('q', patch('a'));
+  const first = placeOf(entry);
+  entry.lsn = formatLsn(3);
+  source.append('q', patch('b'));
+  expect(source.since('q', first)?.map(({ id }) => id)).toEqual(['b']);
 });

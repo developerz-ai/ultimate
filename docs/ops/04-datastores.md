@@ -66,8 +66,10 @@ frees the slot and its row locks past a handler's hung `await`. Do slow outbound
 one.
 
 **A `sync` node reads on every change that moves a live window** (`As of 2026-12`): the query as declared,
-once per window and node, for all the changes that arrive together, at most 8 at once out of its 10
-connections. Subscribes take the rest. Its load on Postgres follows the write rate of the tables your
+once per window and node, for all the changes that arrive together. It begins 8 such reads at a time, 4 per
+query. That is no share of its 10 connections: a read that takes over a second gives its place among the 8
+back and runs on, so more may be out, and behind enough slow ones a subscribe waits for a connection. Its
+load on Postgres follows the write rate of the tables your
 live queries read, times the nodes that have the window open, and not the number of sockets. The span
 `live.rerun <query>` counts the reads; the index is the one the query's `.where()` and `.orderBy()` ask
 for ([what a change reads](../../wiki/Queries-And-Live-Queries.md#what-a-change-to-a-live-query-reads)).

@@ -23,9 +23,10 @@ import { RingChangeBuffer } from './change-buffer';
 import { formatLsn, type PostgresChangeFeed, postgresChangeFeed } from './changefeed';
 import type { LiveRow } from './json';
 import { liveQueryDefinition } from './live-definition';
-import { LiveQueryRegistry } from './live-query';
+import { LiveQueryRegistry, type LiveQueryRegistryOptions } from './live-query';
 import { SyncSocket, type WsLike } from './socket';
 import { decode } from './sync-protocol';
+import { timeoutScheduler } from './thundering-herd';
 
 const url = Bun.env['TEST_REPLICATION_URL'];
 const ready = url !== undefined && url !== '';
@@ -103,10 +104,12 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
   const delivered: Promise<unknown>[] = [];
 
   /** A node: its own registry over the one query. */
-  const node = (readDeadlineMs?: number): LiveQueryRegistry => {
+  const node = (
+    options: Pick<LiveQueryRegistryOptions, 'readDeadlineMs' | 'schedule'> = {},
+  ): LiveQueryRegistry => {
     const made: LiveQueryRegistry = new LiveQueryRegistry({
       source: new RingChangeBuffer(),
-      ...(readDeadlineMs === undefined ? {} : { readDeadlineMs }),
+      ...options,
     });
     const ctx = ctxOf({ role: 'sync', buildId: 'b' });
     const commits = () => {
@@ -239,18 +242,24 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
       told = alone.deliver({ ...change, txid });
       await held;
     });
-    // The change is at the door, and the database said that no read would hold its commit.
-    await unseen;
-    // Nothing a read may claim yet, and nothing shown.
-    expect(alone.lastLsn).toBe('');
-    expect(page.rows.map((row) => row.id)).not.toContain('r26-9');
-    commit();
-    await written;
-    await told;
-    expect(alone.lastLsn).toBe(formatLsn(1));
-    expect(await behind([page])).toEqual([]);
-    expect(page.rows.map((row) => row.id)).toContain('r26-9');
-    await writer.close();
+    try {
+      // The change is at the door, and the database said that no read would hold its commit.
+      await Promise.race([unseen, written]);
+      // Nothing a read may claim yet, and nothing shown.
+      expect(alone.lastLsn).toBe('');
+      expect(page.rows.map((row) => row.id)).not.toContain('r26-9');
+      commit();
+      await written;
+      await told;
+      expect(alone.lastLsn).toBe(formatLsn(1));
+      expect(await behind([page])).toEqual([]);
+      expect(page.rows.map((row) => row.id)).toContain('r26-9');
+    } finally {
+      // Whatever came of it: the table is dropped after, which waits for this transaction.
+      commit();
+      await written.catch(() => undefined);
+      await writer.close();
+    }
   });
 
   test('a read given up at its deadline is over in the database too', async () => {
@@ -270,15 +279,35 @@ describe.skipIf(!ready)('live · a page and the database it shows', () => {
       await release.promise;
     });
     await locked.promise;
-    try {
-      await expect(new Page(node(200), LOCKED).open()).rejects.toBeUltimateError('X_TIMEOUT');
-      let left = await waiting();
-      for (let poll = 0; poll < 50 && left > 0; poll += 1) {
-        // real-clock: the server ends a cancelled statement on its own time
+    /** Asked until it is `wanted`: the server gets to a statement, and ends one, on its own time. */
+    const untilWaiting = async (wanted: number): Promise<number> => {
+      let count = await waiting();
+      for (let poll = 0; poll < 250 && count !== wanted; poll += 1) {
+        // real-clock: see above
         await Bun.sleep(20);
-        left = await waiting();
+        count = await waiting();
       }
-      expect(left).toBe(0);
+      return count;
+    };
+    const readDeadlineMs = 12_345;
+    let expire = (): void => expect.unreachable('the read has a deadline');
+    try {
+      const patient = node({
+        readDeadlineMs,
+        schedule: (fn, ms) => {
+          if (ms !== readDeadlineMs) return timeoutScheduler(fn, ms);
+          expire = fn;
+          return () => undefined;
+        },
+      });
+      const opening = new Page(patient, LOCKED).open();
+      void opening.catch(() => undefined);
+      // It is in the database, and stands before the lock, before its time is up.
+      expect(await untilWaiting(1)).toBe(1);
+      expire();
+      await expect(opening).rejects.toBeUltimateError('X_TIMEOUT');
+      // The lock is held still: nothing but the cancelled statement ended it.
+      expect(await untilWaiting(0)).toBe(0);
     } finally {
       // Whatever came of it: every other read of the table waits for this, the next file's too.
       release.resolve();

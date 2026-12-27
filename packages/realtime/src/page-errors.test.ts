@@ -1,6 +1,6 @@
 // `TopicForbiddenError` is raised by an island's `topic()` and by the sync node's hub, and the hub
-// decides with `instanceof`: `ChannelHub` latches a refused topic and drops a re-decided seat on
-// that class alone. So it is ONE class whichever module it is named through.
+// asks for it with `instanceof`: `ChannelHub` latches a refused topic on that class alone, and drops a
+// re-decided seat on it or on any policy denial. So it is ONE class whichever module it is named through.
 
 import { describe, expect, test } from 'bun:test';
 import { topic } from './channel-ref';

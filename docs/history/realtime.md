@@ -188,7 +188,8 @@ a current fact: the rules that still hold are in that file, and where the two di
   `onGateFailed`, never through `onRowDenied`: an alert fires on one of them. **Changed 2026-12-25 for
   one case**: a row the DECLARED rule throws on is dropped, the error reported once per query and rule.
   Policies do no I/O, so such a throw is that row's (no author, another currency) and never a dead
-  pool's, and one row had failed the subscribe of everybody the list was for.
+  pool's, and one row had failed the subscribe of everybody the list was for. A rule that throws on more
+  rows than it lets through still fails the snapshot: that is the rule, and not its rows (`RowTally`).
 
 - **One serial lane per query id, and it is the only thing that orders a fanout.** Nothing upstream
   does: `sync` fires `void registry.deliver(change)` straight off the bus subscription, so two

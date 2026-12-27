@@ -98,6 +98,32 @@ describe('what several changes come to', () => {
     ]);
   });
 
+  test('says the id a record has now, where what is retained knows another', () => {
+    const rowKey = (one: LiveRow): string => `k:${String(one['slot'])}`;
+    const [was, is] = [
+      { id: 'old', slot: 1, likes: 0 },
+      { id: 'new', slot: 1, likes: 2 },
+    ];
+    const about = { lsn: formatLsn(1), index: 0, key: 'k:1' } as const;
+    const update: RowPatch = { op: 'update', id: 'old', row: { id: 'old', likes: 1 }, ...about };
+    const whole: RowPatch = { op: 'insert', id: 'old', row: { ...was, likes: 1 }, ...about };
+    for (const retained of [{ ...update, write: 'w1' }, whole]) {
+      const net = netPatches([retained], [is], rowKey);
+      expect(applyPatches([was], net, rowKey)).toEqual([is]);
+      expect(net.map(({ id, key, write }) => ({ id, key, write }))).toEqual([
+        { id: 'new', key: 'k:1', write: retained.write },
+      ]);
+    }
+    // Under a key that was its id, too: it is not any more.
+    const byName = (one: LiveRow): string => (one['slot'] === 1 ? 'old' : one.id);
+    const net = netPatches(
+      [{ op: 'update', id: 'old', row: { id: 'old' }, lsn: '1' }],
+      [is],
+      byName,
+    );
+    expect(net).toEqual([expect.objectContaining({ id: 'new', key: 'old' })]);
+  });
+
   test('goes by the record key, where a row of the same id is another record by now', () => {
     const rowKey = (one: LiveRow): string => `${String(one['org'])}:${one.id}`;
     const windows = [

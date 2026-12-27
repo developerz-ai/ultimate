@@ -30,8 +30,7 @@ export async function moveByRead(
   named: readonly NamedWrite[],
 ): Promise<FanoutResult> {
   const { moved, before } = await readInLane(entry);
-  if (entry.lsn > change.lsn) ahead.set(entry, { from: change.lsn, to: entry.lsn });
-  else entry.lsn = change.lsn;
+  readFor(entry, change);
   // The row the change is about is named even as it was: a change to a column no read returns is
   // still that row's, and another read may have brought its new values already.
   // One that is gone has none: its old image may hold too little of it to say which record it was.
@@ -40,6 +39,15 @@ export async function moveByRead(
   const patches = placed(entry, told ? moved : [...moved, ...nameOf(entry, record)]);
   const said = { patches, at: change.at, writes: byRow(named), named, before };
   return await sendMoved(deps, entry, said);
+}
+
+/**
+ * The window was just read for `change`, and stands where that read says, or where the change does.
+ * What the feed still brings from between the two is held already: `coveredByRead` tells of it.
+ */
+export function readFor(entry: QueryEntry, { lsn }: ChangeEvent): void {
+  if (entry.lsn > lsn) ahead.set(entry, { from: lsn, to: entry.lsn });
+  else entry.lsn = lsn;
 }
 
 /** A record of the window as an `update` of no column; nothing for one it does not hold. */

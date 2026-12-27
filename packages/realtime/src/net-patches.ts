@@ -43,8 +43,11 @@ export function netPatches(
     const lost = [...columns].some((name) => !hasColumn(row, name));
     if (lost || of.some((patch) => patch.op === 'delete')) gone.push(left);
     const whole = lost || of.some((patch) => patch.op !== 'update');
+    // Under the id it has now, which what is retained may not know yet: a record is its key.
+    const { key: _key, ...said } = { ...rest, id: row.id };
+    const named = record === row.id ? said : { ...said, key: record };
     // A matcher that places no row leaves each where it lands, here as in its own frame.
-    const base = of.some((patch) => patch.index !== undefined) ? { ...rest, index } : rest;
+    const base = of.some((patch) => patch.index !== undefined) ? { ...named, index } : named;
     here.push({ index, patches: arrived(of, base, whole ? row : narrowRow(row, columns), whole) });
   }
   here.sort((a, b) => a.index - b.index);

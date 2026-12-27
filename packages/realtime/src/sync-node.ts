@@ -429,6 +429,7 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
         const socket = sockets.get(ws.data.socketId);
         if (!socket) return;
         sockets.gapRepairs.repairAll(socket);
+        options.hub.drained(socket);
         if (socket.desynced.size > 0) detach(options.registry.repair(socket), 'sync.drain_repair');
       },
 

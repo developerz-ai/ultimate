@@ -137,20 +137,31 @@ describe('the change bus subscription', () => {
 
 // What was published before this node was on the bus is told to nobody here, and the commit of it may be
 // held still when the first pages are read for.
-test('a window opened as the node starts is read once more a moment later', async () => {
-  let timers: (() => void)[] = [];
-  const pass = async (): Promise<void> => {
-    const due = timers;
-    timers = [];
-    for (const run of due) run();
+test('a window opened as the node starts is read again a second later, and twice after that', async () => {
+  const clock = frozenClock(0);
+  let timers: { readonly run: () => void; readonly at: number }[] = [];
+  /** `ms` go by, one timer after the other as each is due. */
+  const pass = async (ms: number): Promise<void> => {
+    const end = clock.monotonic() + ms;
+    for (;;) {
+      const [next] = timers.filter(({ at }) => at <= end).sort((a, b) => a.at - b.at);
+      if (next === undefined) break;
+      timers = timers.filter((held) => held !== next);
+      clock.advance(Math.max(0, next.at - clock.monotonic()));
+      next.run();
+      await turns(3);
+    }
+    clock.advance(end - clock.monotonic());
     await turns(3);
   };
   const registry = new LiveQueryRegistry({
     source: new RingChangeBuffer(),
-    schedule: (run) => {
-      timers.push(run);
+    clock,
+    schedule: (run, ms) => {
+      const timer = { run, at: clock.monotonic() + ms };
+      timers.push(timer);
       return () => {
-        timers = timers.filter((held) => held !== run);
+        timers = timers.filter((held) => held !== timer);
       };
     },
   });
@@ -174,11 +185,15 @@ test('a window opened as the node starts is read once more a moment later', asyn
   const socket = new SyncSocket({ ws: { ...ws, ...none }, ...ids });
   await registry.subscribe({ socket, name: 'feed', input: {} });
   expect(reads).toBe(1);
-  await pass();
-  await pass();
-  expect(reads).toBe(2);
-  await pass();
-  await pass();
-  expect(reads).toBe(2);
+  // In numbers, not by the name of the constant: a delay that grew to an hour is a page behind for one.
+  for (const [before, due] of [1_000, 10_000, 65_000].entries()) {
+    await pass(due - 1 - clock.monotonic());
+    expect(reads).toBe(1 + before);
+    // Owed then, and spread over the tenth of a second after it (`live-retry.ts`).
+    await pass(1 + 100);
+    expect(reads).toBe(2 + before);
+  }
+  await pass(600_000);
+  expect(reads).toBe(4);
   await node.stop();
 });

@@ -8,7 +8,8 @@ wins. Older long forms: [`realtime.md`](realtime.md), [`realtime-agent-notes.md`
 ## A denial is a decision
 
 - **A denial is a decision; what is no row's is a failure.** `visibleWithPolicy` asks
-  `queryRowAdmitted`: a row the rule refuses, or throws an error about (`isAboutRow`), is dropped. A scope
+  `queryRowAdmitted`: a row the rule refuses, or throws an error about (`isAboutRow`), is dropped. A rule that
+  threw on more rows than it let through failed itself, and the snapshot fails with it (`RowTally`). A scope
   function that throws rises, as does any other error; `subscriber-gate.ts` and `reauthorize` ask `isPolicyDenial(error)`. A failed snapshot raises out of `subscribe`; a failed delivery desyncs that
   one subscriber; a failed `reauthorize` keeps the subscription, a DENIED one is refused under its sid
   (`refuseSubscription`) — as is one whose org moved, and a failed re-seat. Failures count as

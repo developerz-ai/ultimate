@@ -22,6 +22,8 @@ export interface OwedWindowsDeps {
 
 interface Debt {
   tries: number;
+  /** A payment of it failed, and that was said. */
+  failed: boolean;
   /** A payment is to come: scheduled, or once the one running is over. */
   due: boolean;
   running: boolean;
@@ -42,7 +44,12 @@ export class OwedWindows {
 
   /** Called as often as it is found out: one payment is scheduled a window, whoever asked. */
   readonly owe = (entry: QueryEntry): void => {
-    const debt = this.#owed.get(entry) ?? { tries: 0, due: false, running: false };
+    const debt = this.#owed.get(entry) ?? {
+      tries: 0,
+      failed: false,
+      due: false,
+      running: false,
+    };
     this.#owed.set(entry, debt);
     if (debt.due) return;
     debt.due = true;
@@ -61,9 +68,10 @@ export class OwedWindows {
     debt.tries += 1;
     try {
       await this.#deps.pay(entry);
-      if (debt.tries > 1 && !debt.due) this.#deps.failures.passed();
+      if (debt.failed && !debt.due) this.#deps.failures.passed();
     } catch (error) {
-      if (debt.tries === 1) this.#deps.failures.failed(error, { qid: entry.qid });
+      if (!debt.failed) this.#deps.failures.failed(error, { qid: entry.qid });
+      debt.failed = true;
       debt.due = true;
     }
     debt.running = false;

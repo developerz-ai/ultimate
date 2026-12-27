@@ -10,6 +10,7 @@ import { RingChangeBuffer } from './change-buffer';
 import { type ChangeEvent, type ChangeOp, formatLsn } from './changefeed';
 import type { LiveCursor } from './cursor';
 import type { LiveRow } from './json';
+import type { LiveQueryDefinition } from './live-contract';
 import { liveQueryDefinition } from './live-definition';
 import { LiveQueryRegistry } from './live-query';
 import { SyncSocket, type WsLike } from './socket';
@@ -91,6 +92,16 @@ function node(): LiveQueryRegistry {
   const ctx = ctxOf({ role: 'sync', buildId: 'b' });
   return registry.register(liveQueryDefinition(declared, { ctx, lsn: () => registry.lastLsn }));
 }
+
+/** A node whose query reads or judges as `changed` says. */
+const nodeWith = (
+  changed: (definition: LiveQueryDefinition) => Partial<LiveQueryDefinition>,
+): LiveQueryRegistry => {
+  const registry = node();
+  const definition = registry.definition('orders');
+  if (definition === undefined) return expect.unreachable('orders is registered');
+  return registry.register({ ...definition, ...changed(definition) });
+};
 
 let sockets = 0;
 /** One open page: what it shows, folded from what its socket was sent, in the order it was sent. */
@@ -223,25 +234,21 @@ describe('a page opened after a write and before its change', () => {
 });
 
 test('a page that comes as the last one leaves is on the window the next change reaches', async () => {
-  const registry = node();
-  const definition = registry.definition('orders');
-  if (definition === undefined) return expect.unreachable('orders is registered');
-  let go = (): void => undefined;
+  const held = Promise.withResolvers<void>();
   let read: Promise<void> | undefined;
-  const snapshot: typeof definition.snapshot = async (asked) => {
-    await read;
-    return definition.snapshot(asked);
-  };
-  registry.register({ ...definition, snapshot });
+  const registry = nodeWith((definition) => ({
+    snapshot: async (asked) => {
+      await read;
+      return definition.snapshot(asked);
+    },
+  }));
   const first = await new Page(registry).open();
-  read = new Promise((resolve) => {
-    go = resolve;
-  });
+  read = held.promise;
   const second = new Page(registry);
   const opening = second.open();
   await turns(2);
   registry.unsubscribeSocket(first.socket.id);
-  go();
+  held.resolve();
   await opening;
   await registry.deliver(commit('delete', 'b'));
   expect(second.rows).toEqual(truth());
@@ -261,6 +268,14 @@ describe('a page that comes back', () => {
     };
   };
 
+  /** Two nodes at one position. */
+  const two = async () => {
+    const nodes = [node(), node()] as const;
+    const first = commit('update', 'a', { rank: 1 });
+    await Promise.all(nodes.map((each) => each.deliver(first)));
+    return nodes;
+  };
+
   test('after several changes is sent what they come to, in the order of the query', async () => {
     const registry = node();
     await new Page(registry).open();
@@ -275,9 +290,7 @@ describe('a page that comes back', () => {
   });
 
   test('to another node, which stands where the first did and saw something else', async () => {
-    const [here, there] = [node(), node()];
-    const first = commit('update', 'a', { rank: 1 });
-    await Promise.all([here.deliver(first), there.deliver(first)]);
+    const [here, there] = await two();
     await Promise.all([new Page(there).open(), new Page(here).open()]);
     // Read there and not here: committed, and its change still to come.
     const back = await awayFrom(here);
@@ -295,10 +308,25 @@ describe('a page that comes back', () => {
     expect(page.rows).toEqual(truth());
   });
 
+  // The names are the same and no read is made; the change that tells of the rest is on its way there.
+  test.each([
+    ['value', { owner: 'bob' }],
+    ['order', { rank: 9 }],
+  ])('to another node with the same rows in another %s', async (_, more) => {
+    const [here, there] = await two();
+    await new Page(there).open();
+    const change = commit('update', 'a', more);
+    await new Page(here).open();
+    const back = await awayFrom(here);
+    const reads = made;
+    const page = await back(there);
+    expect(made).toBe(reads);
+    await there.deliver(change);
+    expect(page.rows).toEqual(truth());
+  });
+
   test('to another node that is behind it, and is not taken back to what was there', async () => {
-    const [here, there] = [node(), node()];
-    const first = commit('update', 'a', { rank: 1 });
-    await Promise.all([here.deliver(first), there.deliver(first)]);
+    const [here, there] = await two();
     await new Page(there).open();
     await new Page(here).open();
     // Heard here, and on its way there: the window there still holds the row.
@@ -331,27 +359,20 @@ describe('a page that comes back', () => {
 });
 
 test('an actor who becomes another while its rows are judged is never sent the first one’s', async () => {
-  const registry = node();
-  const definition = registry.definition('orders');
-  if (definition === undefined) return expect.unreachable('orders is registered');
-  let go = (): void => undefined;
-  const held = new Promise<void>((resolve) => {
-    go = resolve;
-  });
-  registry.register({
-    ...definition,
+  const held = Promise.withResolvers<void>();
+  const registry = nodeWith((definition) => ({
     visible: async (asked) => {
       const answer = await definition.visible(asked);
-      if (asked.actor?.id === 'alice') await held;
+      if (asked.actor?.id === 'alice') await held.promise;
       return answer;
     },
-  });
+  }));
   table = [order('a', 1), order('b', 2, { owner: 'bob' })];
   const page = new Page(registry, userActor({ id: 'alice' }));
   const opening = page.open();
   await turns(2);
   page.socket.actor = userActor({ id: 'bob' });
-  go();
+  held.resolve();
   await opening;
   expect(page.types).toEqual(['snapshot']);
   expect(page.rows.map((row) => row.id)).toEqual(['b']);
@@ -361,16 +382,12 @@ describe('a page whose rows were judged while the window moved', () => {
   test('is brought level at once, and never before its own answer', async () => {
     let release = (): void => undefined;
     let held: Promise<void> | undefined;
-    const registry = node();
-    const definition = registry.definition('orders');
-    if (definition === undefined) return expect.unreachable('orders is registered');
-    registry.register({
-      ...definition,
+    const registry = nodeWith(() => ({
       visible: async (asked) => {
         if (asked.actor?.id === 'slow') await held;
         return true;
       },
-    });
+    }));
     await new Page(registry).open();
     await registry.deliver(commit('update', 'a', { rank: 1 }));
 
@@ -390,14 +407,10 @@ describe('a page whose rows were judged while the window moved', () => {
   });
 
   test('though another page is being read for meanwhile', async () => {
-    const registry = node();
-    const definition = registry.definition('orders');
-    if (definition === undefined) return expect.unreachable('orders is registered');
     const held: (() => void)[] = [];
     let judged = false;
     let hold = false;
-    registry.register({
-      ...definition,
+    const registry = nodeWith((definition) => ({
       visible: async (asked) => {
         if (asked.actor?.id === 'slow') while (!judged) await turns(1);
         return true;
@@ -407,7 +420,7 @@ describe('a page whose rows were judged while the window moved', () => {
         if (hold) await new Promise<void>((go) => held.push(go));
         return answer;
       },
-    });
+    }));
     await new Page(registry).open();
     await registry.deliver(commit('update', 'a', { rank: 1 }));
     const slow = new Page(registry, userActor({ id: 'slow' }));
@@ -420,12 +433,13 @@ describe('a page whose rows were judged while the window moved', () => {
     await turns(2);
     judged = true;
     await opening;
-    await turns(3);
-    for (const go of held) go();
-    await third;
     await untilTurn(() => slow.rows.length === truth().length, 'the page is sent what moved');
     expect(slow.rows).toEqual(truth());
     expect(slow.socket.desynced.size).toBe(0);
+    // All of that while the other page's read was out.
+    expect(held).toHaveLength(1);
+    for (const go of held) go();
+    await third;
   });
 
   test('is not sent its window twice for a change that moved nothing in it', async () => {
@@ -445,19 +459,15 @@ describe('a page whose rows were judged while the window moved', () => {
 test.each(['a change', 'a repair'])(
   'an actor who becomes another while %s is judged for it is shown nothing of the first one’s',
   async (what) => {
-    const registry = node();
-    const definition = registry.definition('orders');
-    if (definition === undefined) return expect.unreachable('orders is registered');
     let go = (): void => undefined;
     let held: Promise<void> | undefined;
-    registry.register({
-      ...definition,
+    const registry = nodeWith((definition) => ({
       visible: async (asked) => {
         const answer = await definition.visible(asked);
         await held;
         return answer;
       },
-    });
+    }));
     table = [order('a', 1), order('b', 2, { owner: 'bob' })];
     const page = await new Page(registry, userActor({ id: 'alice' })).open();
     if (what === 'a repair') page.socket.markDesynced('one');

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { type FrozenClock, frozenClock, userActor } from '@ultimat3/core';
 import { RingChangeBuffer } from './change-buffer';
 import { type ChangeEvent, formatLsn } from './changefeed';
-import { COMMIT_HOLD_MS } from './commit-door';
+import { COMMIT_HOLD_MS, MISSED_READS_MS } from './commit-door';
 import type { LiveRow } from './json';
 import type { LiveQueryDefinition } from './live-contract';
 import { LiveQueryRegistry } from './live-query';
@@ -244,7 +244,35 @@ test('a debt found out while it is paid is paid again after, never beside it', a
   settle[1]?.();
   await time.pass(10_000);
   expect([owed.size, settle.length]).toEqual([0, 2]);
-  expect(said).toEqual(['passed']);
+  // Neither failed, so there is nothing that is well again.
+  expect(said).toEqual([]);
+});
+
+test('a failure is told of once, and its end once, whichever payment of a debt it was', async () => {
+  const time = new Time();
+  const said: string[] = [];
+  const settle: { readonly ok: () => void; readonly fail: (error: unknown) => void }[] = [];
+  const owed = new OwedWindows({
+    pay: () => new Promise<void>((ok, fail) => settle.push({ ok, fail })),
+    failures: { failed: () => said.push('failed'), passed: () => said.push('passed') },
+    schedule: time.schedule,
+  });
+  const entry = {} as QueryEntry;
+  owed.owe(entry);
+  await time.pass(1_000);
+  // Paid, and owed again meanwhile: the next is the second payment, and the first that fails.
+  owed.owe(entry);
+  settle[0]?.ok();
+  await time.pass(1_000);
+  settle[1]?.fail(new TypeError('no connection'));
+  await time.pass(1_000);
+  settle[2]?.fail(new TypeError('no connection'));
+  await time.pass(1_000);
+  expect(said).toEqual(['failed']);
+  settle[3]?.ok();
+  await time.pass(10_000);
+  expect(said).toEqual(['failed', 'passed']);
+  expect(owed.size).toBe(0);
 });
 
 test('a page whose rule could not be asked is asked for again soon', async () => {
@@ -296,7 +324,7 @@ test('a change that went on before its commit was seen has its window read once 
   expect(page.frames.at(-1)?.type).toBe('patch');
 });
 
-test('a commit that a node missed the change of, and that no read showed yet, is read for once more', async () => {
+test('a commit that a node missed the change of, and that no read showed yet, is read for again', async () => {
   const { registry, time } = node('orders');
   const page = await open(registry, 'orders');
   // Without a database to ask there is none that a read does not hold.
@@ -323,7 +351,7 @@ test('a commit that a node missed the change of, and that no read showed yet, is
   await time.pass(COMMIT_HOLD_MS + 100);
   expect(page.level()).toBe(true);
   expect(page.frames.at(-1)?.type).toBe('patch');
-  await time.pass(10_000);
-  // Once for both gaps, and never again.
-  expect(reads).toBe(read + 1);
+  // One held for longer than that is read for as well, and then no more.
+  await time.pass(60 * 60_000);
+  expect(reads).toBe(read + MISSED_READS_MS.length);
 });

@@ -5,14 +5,14 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { recordingClient, setDbClient } from '@ultimat3/db';
 import { commitReader, type SeenCommits } from '@ultimat3/query';
 import { type ChangeEvent, formatLsn } from './changefeed';
-import { COMMIT_HOLD_MS, CommitDoor } from './commit-door';
+import { COMMIT_HOLD_MS, CommitDoor, MAX_HELD, MISSED_READS_MS } from './commit-door';
 import { microtasks } from './turns-fixture';
 
-const change = (txid: string, table = 'orders'): ChangeEvent => ({
+const change = (txid: string, table = 'orders', body = ''): ChangeEvent => ({
   table,
   op: 'insert',
   before: null,
-  after: { id: txid },
+  after: { id: txid, body },
   lsn: formatLsn(Number(txid) || 1),
   txid,
   orgId: null,
@@ -141,6 +141,33 @@ describe('a change at the door', () => {
     expect(over.questions()).toBe(0);
   });
 
+  // The question was asked for each: a held commit had the database asked as often as others wrote.
+  test('is asked about less and less while it is held, however many come behind it', async () => {
+    const { door, step, commit, passed, questions } = world();
+    void door.arrive(change('7'));
+    await step(0);
+    for (let txid = 8; txid < 408; txid += 1) {
+      commit(String(txid));
+      void door.arrive(change(String(txid)));
+      await step(1);
+    }
+    expect(questions()).toBeLessThanOrEqual(10);
+    expect(passed).toEqual([]);
+    commit('7');
+    await step(300);
+    expect(passed).toHaveLength(401);
+  });
+
+  test('one that comes when none waits but late ones is asked about at once', async () => {
+    const { door, step, commit, passed } = world();
+    void door.arrive(change('7'));
+    await step(COMMIT_HOLD_MS * 5);
+    commit('8');
+    void door.arrive(change('8'));
+    await step(0);
+    expect(passed).toEqual(['7', '8']);
+  });
+
   test('one no window reads is asked about later, with those that came after it', async () => {
     const { door, step, commit, passed, questions } = world({ read: (at) => at === 'orders' });
     for (let txid = 1; txid <= 40; txid += 1) {
@@ -156,17 +183,100 @@ describe('a change at the door', () => {
   });
 });
 
-test('a door told of missed changes says once, after the last of them, that all may be read again', async () => {
-  const at = world();
-  at.door.missed();
-  await at.step(COMMIT_HOLD_MS - 1);
-  at.door.missed();
-  await at.step(COMMIT_HOLD_MS - 1);
-  expect(at.late).toEqual([]);
-  await at.step(1);
-  expect(at.late).toEqual([['every table']]);
-  await at.step(COMMIT_HOLD_MS * 10);
-  expect({ late: at.late.length, armed: at.armed() }).toEqual({ late: 1, armed: 0 });
+describe('a door told of missed changes', () => {
+  const every = ['every table'];
+
+  test('says once for all of them, after the last, that every window may be read again', async () => {
+    const at = world();
+    at.door.missed();
+    await at.step(COMMIT_HOLD_MS - 1);
+    at.door.missed();
+    await at.step(COMMIT_HOLD_MS - 1);
+    expect(at.late).toEqual([]);
+    await at.step(1);
+    expect(at.late).toEqual([every]);
+  });
+
+  // The standby may be silent for longer than a second, and nothing else will tell of that commit.
+  test('says it again further and further apart, and then no more', async () => {
+    const at = world();
+    at.door.missed();
+    let before = 0;
+    for (const [index, ms] of MISSED_READS_MS.entries()) {
+      await at.step(ms - before - 1);
+      expect(at.late).toHaveLength(index);
+      await at.step(1);
+      expect(at.late).toHaveLength(index + 1);
+      before = ms;
+    }
+    await at.step(60 * 60_000);
+    expect({ late: at.late, armed: at.armed() }).toEqual({
+      late: MISSED_READS_MS.map(() => every),
+      armed: 0,
+    });
+  });
+
+  test('begins anew with the next one missed, also between two of them', async () => {
+    const at = world();
+    at.door.missed();
+    await at.step(COMMIT_HOLD_MS);
+    at.door.missed();
+    await at.step(COMMIT_HOLD_MS);
+    expect(at.late).toHaveLength(2);
+    await at.step(60 * 60_000);
+    expect(at.late).toHaveLength(1 + MISSED_READS_MS.length);
+  });
+});
+
+describe('more at the door than it keeps', () => {
+  const big = 'x'.repeat(MAX_HELD / 8);
+
+  test('is not kept: its table is read when the first goes on, and once more when it is seen', async () => {
+    const { door, step, commit, passed, late, armed } = world();
+    const frames: Promise<number>[] = [];
+    for (let txid = 1; txid <= 20; txid += 1) {
+      frames.push(door.arrive(change(String(txid), txid > 10 ? 'notes' : 'orders', big)));
+    }
+    await step(COMMIT_HOLD_MS);
+    // Those that fit went on in order, and the rest are one read of each table, not a change each.
+    expect(passed).toEqual(passed.map((_, at) => String(at + 1)));
+    expect(passed.length).toBeGreaterThan(4);
+    expect(passed.length).toBeLessThanOrEqual(8);
+    expect(late).toEqual([['notes', 'orders']]);
+    expect(await frames.at(-1)).toBe(0);
+    for (let txid = 1; txid <= 20; txid += 1) commit(String(txid));
+    await step(COMMIT_HOLD_MS);
+    expect(late).toEqual([
+      ['notes', 'orders'],
+      ['notes', 'orders'],
+    ]);
+    expect(armed()).toBe(0);
+  });
+
+  test('is read for while the database does not answer, and the room is given back', async () => {
+    const { door, step, answerWith, passed, late } = world();
+    answerWith(() => new Promise<never>(() => undefined));
+    for (let txid = 1; txid <= 20; txid += 1) void door.arrive(change(String(txid), 'orders', big));
+    await step(COMMIT_HOLD_MS);
+    expect(late).toEqual([['orders']]);
+    const kept = passed.length;
+    void door.arrive(change('21', 'orders', big));
+    await step(COMMIT_HOLD_MS);
+    expect(passed).toHaveLength(kept + 1);
+    expect(late).toHaveLength(1);
+  });
+
+  test('a write that was over before, and many small ones, count as well', async () => {
+    const { door, step, commit, passed, late } = world();
+    void door.arrive(change('1', 'orders', big));
+    for (let at = 0; at < 100_000; at += 1) void door.arrive(change('', 'log'));
+    expect(passed).toEqual([]);
+    commit('1');
+    await step(COMMIT_HOLD_MS);
+    expect(passed.length).toBeGreaterThan(1_000);
+    expect(passed.length).toBeLessThan(50_000);
+    expect(late).toEqual([['log']]);
+  });
 });
 
 describe('a commit that is not seen in time', () => {

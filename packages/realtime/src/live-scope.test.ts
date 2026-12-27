@@ -1,8 +1,8 @@
 // A subscriber's `scoped()` conditions on the shared live window: what each one is served at the first
 // snapshot, on every change and after a re-auth, and which scopes are refused at subscribe.
 
-import { beforeEach, describe, expect, test } from 'bun:test';
-import { type Actor, ctxOf, userActor } from '@ultimat3/core';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { type Actor, ctxOf, logger, userActor } from '@ultimat3/core';
 import { arrayOf, bigint, clearRegistry, entity, money, text, uuid } from '@ultimat3/entity';
 import { from, type QueryPolicy, query, resetQueries, runQuery, t } from '@ultimat3/query';
 import { registerQuery } from '@ultimat3/query/loader';
@@ -50,7 +50,7 @@ const ownRowsOnly: QueryPolicy = {
 
 let reads = 0;
 
-function declareFeed(policy: QueryPolicy): ReturnType<typeof registerQuery> {
+function declareFeed(policy: QueryPolicy, limit = 50): ReturnType<typeof registerQuery> {
   return registerQuery(
     'liveFeed',
     query({
@@ -64,7 +64,7 @@ function declareFeed(policy: QueryPolicy): ReturnType<typeof registerQuery> {
         })
           .where({ orgId })
           .orderBy('id')
-          .limit(50),
+          .limit(limit),
     }),
   );
 }
@@ -152,7 +152,7 @@ describe('which scopes a live window serves', () => {
     await expect(
       registry.subscribe({ socket: member.socket, name: 'liveFeed', input: INPUT }),
     ).rejects.toBeUltimateError('X_QUERY_SCOPE_UNCOMPOSABLE');
-    // Refused before the window was built or read: nothing was served and then withdrawn.
+    // Refused before the window was read: nothing was served and then withdrawn.
     expect(reads).toBe(0);
 
     // The admin's scope is the empty conjunction, which every live window serves.
@@ -376,4 +376,26 @@ describe('a scope of conditions narrows the socket as it narrows HTTP, whatever 
     await registry.repair(alice.socket);
     expect(alice.ws.frames.at(-1)).toMatchObject({ type: 'snapshot', rows: [] });
   });
+});
+
+test('a window compiled again after it was forgotten is asked whether its limit cut it now', async () => {
+  const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
+  try {
+    const target = declareFeed(
+      scopedTo((actor) => [{ column: 'ownerId', op: 'eq', value: actor?.id }]),
+      1,
+    );
+    const definition = liveQueryDefinition(target, { ctx: nodeCtx(), maxWindows: 1 });
+    const actor = userActor({ id: 'bob', orgId: 'o1' });
+    const other: JsonValue = { orgId: 'o2' };
+    await definition.authorize?.({ actor, input: INPUT });
+    await definition.snapshot({ input: other, tenant: 'o1' });
+    const { rows } = await definition.snapshot({ input: INPUT, tenant: 'o1' });
+    expect(rows.map(({ id }) => id)).toEqual(['p1']);
+    for (const row of rows)
+      expect(await definition.visible({ actor, row, input: INPUT })).toBe(false);
+    expect(warn.mock.calls.map(([said]) => said)).toEqual(['query.policy.live_scope_after_cut']);
+  } finally {
+    warn.mockRestore();
+  }
 });

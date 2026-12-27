@@ -12,6 +12,7 @@ import { presenceEvent } from './channel-presence';
 import type { ChannelEventsFrame } from './channel-wire';
 import type { Transport } from './fanout';
 import type { JsonObject } from './json';
+import type { SyncSocket } from './socket';
 import { FRAME_LIMITS, PROTOCOL_VERSION, type PresenceMember } from './sync-protocol';
 
 export const PRESENCE_KEY_PREFIX = 'presence';
@@ -355,6 +356,27 @@ export class PresenceRegistry {
     for (let at = 0; at < members.length; at += FRAME_LIMITS.members) {
       await this.#hub.emit(name, presenceEvent(op, members.slice(at, at + FRAME_LIMITS.members)));
     }
+  }
+}
+
+/**
+ * The room made to show what the seat is: whoever holds it while they are let in, else nobody. Looked
+ * at again after each write, for the seat may have changed under it, and another's write may have come
+ * between: the last one to finish leaves the room right. Answers the roster to one who is in.
+ */
+export async function showSeat(
+  presence: PresenceRegistry,
+  socket: SyncSocket,
+  name: Topic,
+): Promise<PresenceRoster | undefined> {
+  const inside = (): string | null | undefined =>
+    !socket.closed && socket.topics.has(name) ? socket.actorId : undefined;
+  for (;;) {
+    const actorId = inside();
+    let roster: PresenceRoster | undefined;
+    if (actorId === undefined) await presence.leave(name, socket.id);
+    else roster = await presence.join(name, { id: socket.id, actorId });
+    if (inside() === actorId) return roster;
   }
 }
 

@@ -9,8 +9,8 @@ import { detach } from './detach';
 import { TopicForbiddenError } from './errors';
 import type { LiveQueryRegistry } from './live-query';
 import { refuseSubscription } from './live-refusal';
-import type { PresenceRegistry } from './presence';
-import type { SocketRegistry, SyncSocket } from './socket';
+import { type PresenceRegistry, showSeat } from './presence';
+import type { SocketRegistry } from './socket';
 
 export interface ActorChangeDeps {
   readonly sockets: SocketRegistry;
@@ -27,17 +27,11 @@ export function actorChangeHandler(
   deps: ActorChangeDeps,
 ): (socketId: string, actor: Actor, decided?: () => void) => Promise<void> {
   const hasRoster = (name: Topic): boolean => deps.hub.channelOf(name)?.channel.events === true;
-  const show = async (socket: SyncSocket, name: Topic): Promise<void> => {
-    if (!deps.hub.topicsOf(socket).includes(name)) return;
-    if (!socket.topics.has(name)) return await deps.presence?.leave(name, socket.id);
-    await deps.presence?.join(name, { id: socket.id, actorId: socket.actorId });
-    // Gone while that was written, and its leave was before it.
-    if (!deps.hub.topicsOf(socket).includes(name)) await deps.presence?.leave(name, socket.id);
-  };
   return async (socketId, actor, decided) => {
     const socket = deps.sockets.get(socketId);
     if (!socket) return;
     const rooms = new Set(deps.hub.topicsOf(socket).filter(hasRoster));
+    const held = new Set([...rooms].filter((name) => !socket.topics.has(name)));
     const was = socket.actorId;
     // The hub sets `socket.actor` and drops the topics this actor may no longer read; the
     // registry re-decides every live subscription (refusing each one it drops under its sid)
@@ -59,11 +53,16 @@ export function actorChangeHandler(
         );
       }
       if (deps.presence && rooms.has(name))
-        detach(deps.presence.leave(name, socket.id), 'presence.leave', name);
+        detach(showSeat(deps.presence, socket, name), 'presence.leave', name);
     }
-    // A room shows who is there: the new actor once they are let in, and until then nobody.
-    for (const name of socket.actorId === was ? [] : rooms)
-      detach(show(socket, name), 'presence.show', name);
+    // A room shows who is there: the new actor once they are let in, and until then nobody. So does
+    // one whose seat was held before this pass, and is not any more.
+    const { presence } = deps;
+    for (const name of rooms) {
+      if (presence === undefined || !deps.hub.topicsOf(socket).includes(name)) continue;
+      if (socket.actorId === was && !(held.has(name) && socket.topics.has(name))) continue;
+      detach(showSeat(presence, socket, name), 'presence.show', name);
+    }
     await deps.registry.reauthorize(socket, decided);
     const waits = [...socket.queries.keys()].some((sid) => {
       const held = deps.registry.subscription(socketId, sid);

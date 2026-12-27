@@ -5,9 +5,10 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { ctxOf, userActor, WRITE_DIGEST_LENGTH } from '@ultimat3/core';
 import { from, type QueryPolicy, query, resetQueries, t } from '@ultimat3/query';
 import { registerQuery } from '@ultimat3/query/loader';
+import { applyPatches } from './apply-patches';
 import { RingChangeBuffer } from './change-buffer';
 import { type ChangeEvent, formatLsn } from './changefeed';
-import { CURSOR_ID_LIMIT, type LiveCursor } from './cursor';
+import { advance, CURSOR_ID_LIMIT, type LiveCursor } from './cursor';
 import type { LiveRow } from './json';
 import { liveQueryDefinition } from './live-definition';
 import { LiveQueryRegistry } from './live-query';
@@ -50,7 +51,7 @@ class FakeWs implements WsLike {
 }
 
 /** `positioned` false is a node whose reads claim no place in the change stream. */
-function node(positioned = true, by = 'id'): LiveQueryRegistry {
+function node(positioned = true, by = 'id', rowKey?: (row: LiveRow) => string): LiveQueryRegistry {
   resetQueries();
   const target = registerQuery(
     'events',
@@ -73,16 +74,22 @@ function node(positioned = true, by = 'id'): LiveQueryRegistry {
     }),
   );
   const registry = new LiveQueryRegistry({ source: new RingChangeBuffer() });
-  return registry.register(
-    liveQueryDefinition(target, {
-      ctx: ctxOf({ role: 'sync', buildId: 'b' }),
-      ...(positioned ? { lsn: () => registry.lastLsn } : {}),
-    }),
-  );
+  const definition = liveQueryDefinition(target, {
+    ctx: ctxOf({ role: 'sync', buildId: 'b' }),
+    ...(positioned ? { lsn: () => registry.lastLsn } : {}),
+  });
+  if (rowKey === undefined) return registry.register(definition);
+  return registry.register({
+    ...definition,
+    prepare: async (input) => {
+      const prepared = await definition.prepare?.(input);
+      return prepared === undefined ? expect.unreachable('no window') : { ...prepared, rowKey };
+    },
+  });
 }
 
 let sockets = 0;
-async function open(registry: LiveQueryRegistry, room = 'r', cursor?: LiveCursor) {
+async function open(registry: LiveQueryRegistry, room = 'r', cursor?: LiveCursor, sid?: string) {
   sockets += 1;
   const ws = new FakeWs();
   const socket = new SyncSocket({
@@ -97,6 +104,7 @@ async function open(registry: LiveQueryRegistry, room = 'r', cursor?: LiveCursor
     name: 'events',
     input: { room },
     ...(cursor === undefined ? {} : { cursor }),
+    ...(sid === undefined ? {} : { sid }),
   });
   return { ws, socket, frame, subscription };
 }
@@ -256,21 +264,150 @@ test('a row that passes a page’s own in the window is no news to a page that m
   expect(said).toEqual([write]);
 });
 
-test('a page that holds more rows than its cursor names is told of each move', async () => {
-  const registry = node(true, 'rank');
-  const all = Array.from({ length: CURSOR_ID_LIMIT + 2 }, (_, rank) => ({ id: `r${rank}`, rank }));
-  table = [...all];
+describe('a page that holds more rows than its cursor names', () => {
+  const ranked = (rank: number, more: object = {}): LiveRow => ({ id: `r${rank}`, rank, ...more });
+  const many = (count: number): LiveRow[] => Array.from({ length: count }, (_, at) => ranked(at));
+  const byRank = (rows: readonly LiveRow[]): LiveRow[] =>
+    [...rows].sort((a, b) => Number(a['rank']) - Number(b['rank']));
+  /** The table becomes `rows`, told as one change to a row. */
+  const become = async (
+    registry: LiveQueryRegistry,
+    rows: readonly LiveRow[],
+    after: LiveRow = rows[0] ?? { id: 'none' },
+  ): Promise<void> => {
+    const change = inserted('n');
+    table = [...rows];
+    await registry.deliver({ ...change, op: 'update', before: after, after });
+  };
+  /** A page as its browser keeps it: the rows it shows, and the cursor it would come back with. */
+  const browser = async (registry: LiveQueryRegistry, sid: string, held?: LiveCursor) => {
+    const { ws, socket, frame } = await open(registry, 'r', held, sid);
+    const page = { socket, rows: [] as readonly LiveRow[], cursor: held, kinds: [] as string[] };
+    const read = (): typeof page => {
+      for (const each of ws.frames.splice(0)) hear(each);
+      return page;
+    };
+    const hear = (each: Frame): void => {
+      page.kinds.push(each.type);
+      if (each.type === 'snapshot') {
+        page.rows = each.rows;
+        page.cursor = each.cursor;
+      }
+      if (each.type !== 'patch' || page.cursor === undefined) return;
+      page.rows = applyPatches(page.rows, each.patches);
+      const next = advance(page.cursor, each.patches, each.lsn, page.cursor.at);
+      page.cursor = each.sig === undefined ? next : { ...next, sig: each.sig };
+    };
+    const back = (rows: readonly LiveRow[]): void => {
+      page.rows = rows;
+      hear(frame);
+    };
+    if (held === undefined) hear(frame);
+    return { read, back };
+  };
+
+  test('is told of each move, and where to', async () => {
+    const registry = node(true, 'rank');
+    table = many(CURSOR_ID_LIMIT + 2);
+    const page = await browser(registry, 'one');
+    // Two that it does not name rise past the last one that it does.
+    const last = CURSOR_ID_LIMIT - 1;
+    await become(
+      registry,
+      table.map((row) => {
+        const rank = Number(row['rank']);
+        return rank > last ? { ...row, rank: rank / 1_000 + last - 1 } : row;
+      }),
+    );
+    expect(page.read().rows).toEqual(byRank(table));
+  });
+
+  test('is told of the end of one that it does not name, by a patch, and of nobody else’s', async () => {
+    const registry = node(true, 'rank');
+    const hidden = ranked(CURSOR_ID_LIMIT + 0.5, { owner: 'bob' });
+    table = byRank([...many(CURSOR_ID_LIMIT + 2), hidden]);
+    const shown = (): LiveRow[] => table.filter((row) => row['owner'] === undefined);
+    const page = await browser(registry, 'one');
+    await become(registry, table.slice(0, -1));
+    expect(page.read().rows).toEqual(shown());
+    expect(page.read().kinds).toEqual(['snapshot', 'patch']);
+    await become(
+      registry,
+      table.filter((row) => row !== hidden),
+      hidden,
+    );
+    expect(page.read().kinds).toEqual(['snapshot', 'patch']);
+  });
+
+  test.each([-2, 2])(
+    'shows what the query answers, also after it was away (from %p)',
+    async (by) => {
+      const registry = node(true, 'rank');
+      let state = 7;
+      const next = (below: number): number => {
+        state = (state * 1_103_515_245 + 12_345) & 0x7fffffff;
+        return state % below;
+      };
+      table = many(CURSOR_ID_LIMIT + by);
+      let fresh = 10_000;
+      const change = (): readonly LiveRow[] => {
+        const rows = [...table];
+        const at = next(2) === 0 ? next(rows.length) : rows.length - 1 - next(4);
+        const what = next(3);
+        const [row] = what === 0 ? [] : rows.splice(at, 1);
+        fresh += 1;
+        // No two of one rank: the order is the query's alone.
+        const rank = next(600) + fresh / 1_000_000;
+        if (what === 0) rows.push({ id: `n${fresh}`, rank });
+        if (what === 1 && row !== undefined) rows.push({ ...row, rank });
+        return byRank(rows);
+      };
+      const stays = await browser(registry, 'stays');
+      let away = await browser(registry, 'away');
+      for (let step = 0; step < 60; step += 1) {
+        const { socket, rows, cursor } = away.read();
+        if (step % 3 === 0) registry.unsubscribeSocket(socket.id);
+        await become(registry, change());
+        if (step % 3 === 0) {
+          await become(registry, change());
+          away = await browser(registry, 'away', cursor);
+          away.back(rows);
+        }
+        expect(stays.read().rows, `step ${step}`).toEqual(byRank(table));
+        expect(away.read().rows, `step ${step}, away`).toEqual(byRank(table));
+      }
+      expect(registry.cursorsRefused).toBe(0);
+      expect(stays.read().kinds.filter((kind) => kind === 'patch').length).toBeGreaterThan(30);
+    },
+  );
+});
+
+test('a window read again for one change names the writes of those that read held already', async () => {
+  const registry = node();
   const { ws } = await open(registry);
+  const [first, second] = ['a', 'b'].map((digit) => digit.repeat(WRITE_DIGEST_LENGTH));
+  await registry.deliver(inserted('x'));
   ws.frames.length = 0;
-  // Two that it does not name rise past the last one that it does.
-  const change = inserted('n');
-  const last = CURSOR_ID_LIMIT - 1;
-  table = all.map((row) => (row.rank > last ? { ...row, rank: row.rank / 1_000 + last - 1 } : row));
-  const after = table.at(-1) ?? { id: 'none' };
-  await registry.deliver({ ...change, op: 'update', before: after, after });
-  const patches = ws.frames.flatMap((frame) => (frame.type === 'patch' ? frame.patches : []));
-  const told = patches.filter(({ id }) => id === `r${last}`).map(({ op }) => op);
-  expect(told).toEqual(['delete', 'insert']);
+  registry.invalidate();
+  const [one, two] = [inserted('y'), inserted('z')];
+  await Promise.all([
+    registry.deliver({ ...one, write: first ?? '' }),
+    registry.deliver({ ...two, write: second ?? '' }),
+  ]);
+  const named = ws.frames.flatMap((frame) =>
+    frame.type === 'patch' || frame.type === 'snapshot' ? (frame.writes ?? []) : [],
+  );
+  expect(named).toEqual([first ?? '', second ?? '']);
+  expect(registry.staleChanges).toBe(0);
+  // So does one that was read again because all its rows were gone.
+  ws.frames.length = 0;
+  table = [];
+  const gone: ChangeEvent = { ...inserted('n'), op: 'truncate', after: null };
+  table = [];
+  const next = inserted('v');
+  await Promise.all([registry.deliver(gone), registry.deliver({ ...next, write: first ?? '' })]);
+  const told = ws.frames.flatMap((frame) => (frame.type === 'patch' ? (frame.writes ?? []) : []));
+  expect(told).toEqual([first ?? '']);
 });
 
 test('more patches than one frame holds are the window itself', async () => {
@@ -285,4 +422,23 @@ test('more patches than one frame holds are the window itself', async () => {
   expect(socket.desynced.size).toBe(0);
   await registry.deliver(inserted('zz'));
   expect(ws.frames.at(-1)).toMatchObject({ type: 'patch', patches: [{ op: 'insert', id: 'zz' }] });
+});
+
+test('each of two records of one id is told of under its key, with what was read of it', async () => {
+  const registry = node(true, 'rank', (row) => `${String(row['list'])}:${row.id}`);
+  const rows = (first: number, second: number): LiveRow[] => [
+    { id: 'p1', list: 'l1', rank: 0, likes: first },
+    { id: 'p1', list: 'l2', rank: 1, likes: second },
+  ];
+  table = rows(1, 2);
+  const { ws } = await open(registry);
+  ws.frames.length = 0;
+  const change = inserted('n');
+  table = rows(3, 4);
+  await registry.deliver({ ...change, after: table[0] ?? { id: 'none' } });
+  const patches = ws.frames.flatMap((frame) => (frame.type === 'patch' ? frame.patches : []));
+  expect(patches.map(({ op, key, row }) => [op, key, row?.['likes']])).toEqual([
+    ['update', 'l1:p1', 3],
+    ['update', 'l2:p1', 4],
+  ]);
 });

@@ -205,8 +205,10 @@ the captured token. The roster carries the requested token and its `comparisonVe
 same frame, so dropping a separate gap cannot make a stale page look current. `unchanged`
 confirms the token without an extra page read; `changed` or `unknown` calls `onGap` once for
 each holder of that token. This invalidates the page for a refresh, not durable event replay or
-a records `catchUp` read. If the roster is bare or dropped and the comparison is still pending,
-the next heartbeat can ask again. On a shared socket, each comparison roster goes only to the
+a records `catchUp` read. A "read again" that finds the socket full is kept and sent
+once it drains. If the roster is bare or dropped and the comparison is still pending,
+the next heartbeat can ask again. The policy is asked again before every comparison is answered: a denial
+drops the seat. On a shared socket, each comparison roster goes only to the
 requesting tab. A seat whose policy has not answered for the socket's
 actor is not compared; with the yes, a page that was current is told of an event that went by
 meanwhile. Shared-state failures reject rather than claiming a trustworthy resume.
@@ -483,8 +485,10 @@ interval (`reauthenticateIntervalMs`, 30s), calling `refresh` and then `hub.onAc
 and survivors are re-snapshotted under the new authority. No `refresh`, and an expired grant closes
 the socket with `1008`; the client re-dials with a fresh credential. A `refresh` that *raises* keeps
 the socket and retries next pass — a token service timing out is not a revocation. So does an
-`authorize` that *fails*: its live query is sent nothing, and each pass asks again, without
-`refresh`, until it has answered; a host that calls `reauthorize` itself has to call it again. A raised session
+`authorize` that *fails* for another actor of the same org: its live query is sent nothing, and each pass
+asks again, without `refresh`, until it has answered; a host that calls `reauthorize` itself has to call it
+again. One that fails as the actor moves to another org ends the live query, refused under its sid with that
+error: the window it was on is the old org's (`live-tenancy.test.ts`). A raised session
 refusal is the exception: it IS a revocation, and closes the socket with `1008` like `null` does.
 
 **Without `authenticate` this node is single-tenant.** Every actor is `null`, so
@@ -608,7 +612,7 @@ that outlasts the deploy. The design confronts it with exactly two paths and no 
 
 | Path | When | Cost |
 |---|---|---|
-| **delta** | the cursor's gap is inside the retained window and inside the budget | one buffer read, zero DB work |
+| **delta** | the cursor's gap is inside the retained window and inside the budget, and the page holds fewer than 512 rows | one buffer read, zero DB work |
 | **snapshot** | out of window, past `maxLagMs`, or past `reconnectBudget` | one bounded indexed query |
 
 A `LiveCursor` is `qid` + `lsn` + last-seen `ids` + `at`, and nothing else. The ids let a delta be
@@ -741,8 +745,10 @@ made it — a key already queued collapses as always, and nothing queued is ever
 - **The change window is per node, and a `qid` window can only be.** A client that reconnects to a
   *different* `sync` node has no ring there and takes the snapshot path. It is not a placement bug:
   a patch is query-scoped, and the replicator is entity-scoped — it holds no compiled shape, no
-  matcher and no window, so it cannot produce one. What the snapshot path costs is no read where the
-  node has the window open, else one **shared** read per (query, node), not one per client. A cross-node delta needs an *entity*-keyed window each
+  matcher and no window, so it cannot produce one. That node reads the window only if nobody there has it
+  open, if the page has seen changes that window has not, or if it stands where the page did and holds a
+  row the page left without: a deleted row does not come back. Such a read is **shared**, one per (query,
+  node) and not one per client. A cross-node delta needs an *entity*-keyed window each
   node fills from the change stream it already subscribes to, which is a `ResumeSource` shape change.
 - **A ring is complete from its floor, and never from the start of time** (24.0.0). A
   `RingChangeBuffer` ring is born with one: the lsn of its first patch, or the lsn its window was
@@ -911,7 +917,8 @@ made it — a key already queued collapses as always, and nothing queued is ever
   writes is the window every subscriber's gate reads, and patch frames leave in lsn order. Every
   lane is entered before any is awaited, so one slow policy pass never sets the node's pace, and
   across query ids there is no ordering and none is wanted — a qid pins both the query and its
-  input. A lane that fails costs one query id: its window is read again soon (`live-retry.ts`), every
+  input. A lane that fails costs one query id: a window it left stale is read again soon, and one whose rows
+  stand sends them to the pages marked for it, with no read (`live-retry.ts`). Every
   other query id still sees the change, and the failure still reaches the caller.
 - **A cold subscribe reads once per query id.** Subscribers arriving during a read join it and each
   runs its own policy pass over the result. A read that resolves behind a change already fanned out
@@ -947,7 +954,9 @@ made it — a key already queued collapses as always, and nothing queued is ever
   for two of them; one that never ends is counted for a minute (`read-places.ts`). Each node reads its own windows. Everyone gets a snapshot only from a truncate, an oversized change, a stale window, or more patches
   than a frame holds. A projection handed to `matcherFor` is the caller's word that its read returns
   those columns as they are stored, in every row; `query({ live: true })` hands none
-  (`live-read-truth.test.ts`, `live-reread.test.ts`, `window-diff.test.ts`).
+  (`live-read-truth.test.ts`, `live-reread.test.ts`, `window-diff.test.ts`). A matcher of your own over a
+  window that can hold two rows of one `id` gives `key` or `index` on a delete; without either, the row of
+  the change leaves where the window holds it, else the first one of that `id`.
 - **A window has one version, and a page holds it or is behind** (`window-version.ts`, `As of 2026-12`).
   A change position cannot name what a window shows: a read returns what is committed, and the change
   that tells of it may be on its way. So whatever read replaces the rows (a change, a page that opens,
@@ -966,11 +975,13 @@ made it — a key already queued collapses as always, and nothing queued is ever
   `LiveQueryDefinition.commits` says a read begun now would hold its `txid`, in order, for at most
   `COMMIT_HOLD_MS` (1 s); past it the change goes on and its table's windows are read once more when the
   commit is seen. A change the node missed asks nothing: as it starts and after a gap in the bus it
-  reads its windows once more, 1 s later. A commit held for longer at that moment comes with the next
-  change to its window. A node has two such questions out at most. `lastLsn` moves only as a change goes through. A `txid` of `''` is a write that is over.
-- **What no change will bring is owed** (`live-retry.ts`): a stale window, a rule that could not be
-  asked, a mark set as a page was seated. Paid after ~0.1 s, then backing off to about a second for as
-  long as it fails. The sweep is the net under it, not the repair.
+  reads its windows again 1 s, 10 s and 65 s later (`MISSED_READS_MS`). A commit held for longer than that
+  comes with the next change to its window, whenever that is. A node has two such questions out at most. `lastLsn` moves only as a change goes through. A `txid` of `''` is a write that is over.
+- **What no change will bring is owed** (`live-retry.ts`): a stale window, a row rule that could not be
+  asked on a delivery, a mark set as a page was seated. Paid after ~0.1 s, then backing off to about a second
+  for as long as it fails. The sweep is the net under it, not the repair. Whether a new actor may have the
+  subscription is another question: it is asked once more at every pass of `reauthenticateIntervalMs`
+  (30 s), and nothing is sent until it is answered.
 - **A patch is authorized against the whole row or it is not authorized.** An update patch carries
   the changed columns only, so a rule reading a column the change did not touch would read
   `undefined` and answer as if the row had said so. A patch whose row the shared window does not
@@ -980,7 +991,11 @@ made it — a key already queued collapses as always, and nothing queued is ever
   row, so there is nothing to put in front of the rule — and it was forwarded unconditionally, so
   every subscriber learned the id and the instant of every *other* tenant's row as it was deleted,
   on a query whose `visible` rule had never let them see one. A subscriber that holds the row is
-  told it is gone; one that does not gets nothing, counted as `rowsDenied`.
+  told it is gone; one that does not gets nothing, counted as `rowsDenied`. The node keeps the names of
+  all the rows a page was sent, also past the 512 its cursor has room for (`As of 2026-12`). A page
+  that holds 512 rows or more of one live query is sent the window whole when it reconnects, and when one
+  of the first 512 leaves it, instead of the changes alone: a cursor names 512 rows at most
+  (`CURSOR_ID_LIMIT`).
 - **`holds` is the node's word, not the client's: a live cursor is signed** (`As of 2026-11`,
   #1280). `holds` is read off `cursor.ids`, and on a resume the cursor is client data — a forged id
   was handed that row's `delete`, which says the row exists and when it went. Every cursor the node
