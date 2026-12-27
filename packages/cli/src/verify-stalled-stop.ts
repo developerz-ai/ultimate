@@ -4,11 +4,12 @@
 // so does all their output: read raw for how far each file got, shown only cut of credentials.
 
 // why: Bun ships no path-relative primitive.
-import { relative, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import type { TestType } from '@ultimat3/testing';
 import { TEST_TYPES } from '@ultimat3/testing';
 import type { ExecResult, OutputStream, Runner } from './exec';
 import { execOutput } from './exec';
+import { posixRelative } from './posix-path';
 import { normalPath } from './test-verdict';
 import type { InFlightRun, StepGuard } from './verify-deadline';
 import { raceDeadline } from './verify-deadline';
@@ -256,7 +257,7 @@ export async function stopStep(input: {
   const red: RedRun[] = [];
   for (const [index, { command, cwd, result }] of atStop.entries()) {
     const now = result ?? after[index]?.result;
-    const dir = normalPath(relative(resolve(input.selecting.root), resolve(cwd)));
+    const dir = normalPath(posixRelative(resolve(input.selecting.root), resolve(cwd)));
     const at = result === undefined ? waiting.findIndex((run) => run.command === command) : -1;
     const [run] = at < 0 ? [] : waiting.splice(at, 1);
     if (run === undefined) {
