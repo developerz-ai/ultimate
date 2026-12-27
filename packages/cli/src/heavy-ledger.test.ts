@@ -390,7 +390,8 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
       const head = reserver({ dir, capacityMb: 10, mb: 10, label: 'head', before });
       await head.until('waiting');
       // real-clock: it says so before it is stopped, and is one to wait for until the kernel has done it
-      while (!isStopped(head.child.pid)) await Bun.sleep(5);
+      while (!isStopped(head.child.pid) && head.child.exitCode === null) await Bun.sleep(5);
+      expect(isStopped(head.child.pid)).toBe(true);
       const next = reserver({ dir, capacityMb: 10, mb: 10, label: 'next' });
       await next.until('waiting');
       const heads: unknown[] = [];
@@ -409,7 +410,7 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
       await last.until('waiting');
       head.child.kill('SIGCONT');
       // real-clock: it goes on when the kernel lets it, and reads the queue again then
-      while (isStopped(head.child.pid)) await Bun.sleep(5);
+      while (isStopped(head.child.pid) && head.child.exitCode === null) await Bun.sleep(5);
       next.child.kill('SIGKILL');
       await head.until('held');
       expect(readLedger(dir, lock).queue.map((one) => one.label)).toEqual(['last']);

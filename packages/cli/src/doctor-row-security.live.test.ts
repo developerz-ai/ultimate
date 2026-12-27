@@ -403,7 +403,13 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
       await server.execute(raw(`alter role ${boss} superuser`));
       const named = async (query: string): Promise<readonly string[]> =>
         ((await server?.query<{ role: string }>(raw(query))) ?? []).map(({ role }) => role);
-      const forms = { 'set role': 0, x_doctor_revoke: 0, 'with grant option': 0 };
+      // A `set role` to the helper is no `set role` to a grantor, and `reset role` is neither.
+      const forms = [
+        /(?<!re)set role (?!x_doctor_revoke)/,
+        /(?<!re)set role x_doctor_revoke/,
+        /with grant option/,
+      ];
+      const lines: string[] = [];
       for (const { cause, fix: line } of await warned()) {
         const home = /schema "(g\d+)"/.exec(cause)?.[1] ?? expect.unreachable(cause);
         const serves = await named(
@@ -415,9 +421,7 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
         const others = holding.filter((each) => !serves.includes(each));
         const said = await settle(line);
         const kept = await mayCreate(home, others);
-        for (const [form] of Object.entries(forms) as [keyof typeof forms, number][]) {
-          if (line.includes(form)) forms[form] += 1;
-        }
+        lines.push(line);
         expect([home, line, said]).toEqual([
           home,
           line,
@@ -432,8 +436,8 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
         ]).toEqual([home, []]);
       }
       // Each kind of line was among them.
-      for (const [form, times] of Object.entries(forms))
-        expect([form, times > 0]).toEqual([form, true]);
+      for (const form of forms)
+        expect([form, lines.some((line) => form.test(line))]).toEqual([form, true]);
       expect(await warned()).toEqual([]);
       expect(
         await named(`select rolname::text as role from pg_roles where rolname = 'x_doctor_revoke'`),

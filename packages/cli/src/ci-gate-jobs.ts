@@ -172,12 +172,14 @@ export function shallowGateJobs(
       [step['if'], step['caller']].some((guard) => needsMatrix(text(guard)));
     // One pass, each step after those above it: what a checkout was given is asked of it, and not
     // of every step again for each gate.
-    const held: Held[] = [];
+    // By its folder: a checkout takes the place of the one there, and stands behind all others.
+    const held = new Map<string, Held>();
+    let latest: readonly Held[] | undefined;
     /** Notes a fetch in the checkout it stands in, or in all where the text does not say which. */
     const note = (step: Fields, ran: Ran, stands: Held | undefined): void => {
       if (!ran.git || !ran.fetches) return;
       const any = ran.moves || at(step).includes('$');
-      for (const one of any ? held : [stands]) {
+      for (const one of any ? held.values() : [stands]) {
         if (one !== undefined) one[never(step) ? 'dead' : 'fetched'] = true;
       }
     };
@@ -194,15 +196,16 @@ export function shallowGateJobs(
     for (const step of steps) {
       if (text(step['uses']).startsWith('actions/checkout@') && !never(step)) {
         const folder = text(fields(step['with'])['path']) || '.';
-        // In place of the one there: a fetch into all of them asks each once.
-        const same = held.findIndex((one) => inside(one.folder, folder) === '.');
-        if (same >= 0) held.splice(same, 1);
-        held.push({ checkout: step, folder, fetched: false, dead: false });
+        const place = posix.resolve('/', folder);
+        held.delete(place);
+        held.set(place, { checkout: step, folder, fetched: false, dead: false });
+        latest = undefined;
       }
       const { all, gate } = read(text(step['run']));
       if (gate === undefined && !all.fetches) continue;
       // The last one above it that holds its folder: a later one lies over what was there.
-      const stands = held.findLast((one) => inside(one.folder, at(step)) !== undefined);
+      latest ??= [...held.values()].reverse();
+      const stands = latest.find((one) => inside(one.folder, at(step)) !== undefined);
       // A gate that left its folder first runs in an app the text does not name.
       if (gate !== undefined && !gate.moves && !never(step) && stands !== undefined) {
         note(step, gate, stands);

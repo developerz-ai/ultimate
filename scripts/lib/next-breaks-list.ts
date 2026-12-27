@@ -63,7 +63,7 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
     ids: 'seed null key',
     title: 'a seed whose key holds a `null` and matches two rows is refused',
     change:
-      '33.x keeps the row with the lowest id up to date and logs `entity.seed.two_rows` with both; remove the other row before you upgrade',
+      '33.x keeps the row with the lowest id up to date and logs `entity.seed.two_rows` with both; where that one is soft-deleted it writes neither and logs nothing. Remove the other row before you upgrade',
     sources: [
       { path: 'packages/entity/src/seed-null-key.ts', anchor: '34.0.0 refuses such a seed' },
     ],

@@ -207,7 +207,7 @@ Recommendations, not requirements: the framework depends on none of it (axiom 7,
 - [Error registry](https://raw.githubusercontent.com/developerz-ai/ultimate/main/packages/core/src/error-codes.ts): code → title → docs URL, with duplicate detection.
 - [UltimateError](https://raw.githubusercontent.com/developerz-ai/ultimate/main/packages/core/src/errors.ts): the one error type — `{ code, cause, fix, docs }`, identical in the terminal, the browser overlay and `--json`.
 - [The error contract](https://raw.githubusercontent.com/developerz-ai/ultimate/main/docs/architecture/04-error-contract.md): one object, three renderings, and why every `fix:` must be executable.
-- Rendered shape: `X_DB_DRIFT: schema differs from migrations` / `cause: …` / `fix: …`. Run the `fix` line verbatim: what follows its `#` is what it needs first.
+- Rendered shape: `X_DB_DRIFT: schema differs from migrations` / `cause: …` / `fix: …`. Run the `fix` line verbatim, and read what follows its `#`: what it needs first, or what to do with its answer.
 - A shipped code never changes meaning and is never reused. `x errors explain <CODE> --json` and the MCP `errors.explain` tool return the same content.
 
 ## Examples

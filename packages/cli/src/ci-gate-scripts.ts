@@ -28,10 +28,11 @@ interface ScriptRead extends CommandsRead {
 
 /**
  * A fetch of tags by their names and of nothing else: it brings no base and no more history. One
- * that names no ref brings the branches as well, and what a depth reaches is left in doubt.
+ * that names no ref brings the branches as well, one may be stored as a branch (`tag:refs/remotes/…`),
+ * and what a depth reaches is left in doubt.
  */
 const TAGS_ALONE =
-  /\sfetch(?:\s+(?:--depth=1|-[fnpqtv]+|--(?:force|no-tags|prune|quiet|tags)))*\s+[\w.-]+(?:\s+(?:tag\s+\S+|["']?\+?refs\/tags\/\S+))+\s*$/;
+  /\sfetch(?:\s+(?:--depth=1|-[fnpqtv]+|--(?:force|no-tags|prune|quiet|tags)))*\s+[\w.-]+(?:\s+(?:tag\s+\S+|["']?\+?refs\/tags\/[^\s:]+(?::(?:refs\/tags\/\S+|["']?))?))+\s*$/;
 
 const NOTHING: Ran = { git: false, fetches: false, moves: false };
 const seen = (commands: string): Ran => ({

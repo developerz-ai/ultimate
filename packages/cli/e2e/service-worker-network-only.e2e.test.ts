@@ -107,16 +107,21 @@ describe.skipIf(chrome === undefined && !required)('a network-only page, visited
 
   const heading = (): Promise<unknown> =>
     page.evaluate(() => document.querySelector('h1')?.textContent);
+  /** Fails where the driver cannot, for a page that is online shows most of this too. */
+  const offline = async (on: boolean): Promise<void> => {
+    if (browser?.page.offline === undefined) return expect.unreachable('no way to go offline');
+    await browser.page.offline(on);
+  };
 
   test('is the offline document without a connection, whatever the browser itself has kept', async () => {
     await page.goto('/prices');
     expect(await heading()).toBe('/prices');
-    await browser?.page.offline?.(true);
+    await offline(true);
     try {
       await page.goto('/prices');
       expect(await heading()).toBe('/offline');
     } finally {
-      await browser?.page.offline?.(false);
+      await offline(false);
     }
     await page.goto('/prices');
     expect(await heading()).toBe('/prices');
@@ -137,12 +142,12 @@ describe.skipIf(chrome === undefined && !required)('a network-only page, visited
     expect(await heading()).toBe('/rates');
     expect(asked.filter((path) => path === '/rates')).toHaveLength(1);
     await page.goto('/');
-    await browser?.page.offline?.(true);
+    await offline(true);
     try {
       await page.goto('/rates');
       expect(await heading()).toBe('/rates');
     } finally {
-      await browser?.page.offline?.(false);
+      await offline(false);
     }
   }, 45_000);
 });

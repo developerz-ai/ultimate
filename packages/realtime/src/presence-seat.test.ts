@@ -420,6 +420,8 @@ async function walk(seed: number, faults: number): Promise<readonly string[]> {
     if (presence.seats.size + presence.rooms > 0) wrong.push(`node ${nr} keeps something for ever`);
   for (const [name, roster] of heard)
     if (roster.size > 0) wrong.push(`${name} still shows ${textOf(roster)}`);
+  for (const name of ROOMS)
+    for (const id of (await onBus(name)).keys()) wrong.push(`the bus keeps ${id} in ${name}`);
   return wrong;
 }
 

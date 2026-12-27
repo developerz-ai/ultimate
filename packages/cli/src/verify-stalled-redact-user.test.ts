@@ -113,7 +113,9 @@ test.each([
 });
 
 test('a command with a thousand flags is looked at once', () => {
-  const pairs = Array.from({ length: 20_000 }, () => ['-u', 'me:hunter2']).flat();
+  const pairs = Array.from({ length: 20_000 }, (_, at) => ['-u', `me:hunter-${at}`]).flat();
   const shown = redactedWords(['docker', 'run', ...pairs]);
-  expect(shown.filter((word) => word.includes('hunter2'))).toHaveLength(1);
+  // The first is docker's own, whom to run as, and none behind it.
+  expect(shown.filter((word) => word.includes('hunter'))).toEqual(['me:hunter-0']);
+  expect(shown[3]).toBe('me:hunter-0');
 });
