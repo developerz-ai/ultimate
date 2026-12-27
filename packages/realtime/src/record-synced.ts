@@ -79,16 +79,14 @@ export class SyncedLayer {
   ): { readonly row: Row; readonly changed: boolean } {
     // A restored row is a guess from disk: the server's first answer is the whole truth.
     const current = this.#provisional.delete(rk) ? undefined : this.#rows.get(rk);
-    const next: Record<string, unknown> = { ...current };
-    let changed = current === undefined;
-    for (const [column, value] of Object.entries(columns)) {
-      if (value === undefined) continue;
-      if (current !== undefined && sameJson(current[column], value)) continue;
-      changed = true;
-      next[column] = value;
-    }
-    if (!changed && current !== undefined) return { row: current, changed: false };
-    const row = Object.freeze(next);
+    const moved = Object.entries(columns).filter(
+      ([column, value]) =>
+        value !== undefined &&
+        !(current && Object.hasOwn(current, column) && sameJson(current[column], value)),
+    );
+    if (current !== undefined && moved.length === 0) return { row: current, changed: false };
+    // Of entries, so a column is one whatever its name, `__proto__` too.
+    const row: Row = Object.freeze({ ...current, ...Object.fromEntries(moved) });
     this.#put(rk, row, type);
     return { row, changed: true };
   }

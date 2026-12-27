@@ -123,7 +123,8 @@ export async function startLiveReplicator(options: LiveReplicatorOptions): Promi
         before: asRow(change.before),
         after: asRow(change.after),
         lsn: lsnOf(at),
-        txid: String(at),
+        // None: the write is over when this seam hears of it, and a read holds it already.
+        txid: '',
         orgId,
         // Deliberately not a clock read: the preload freezes `Date.now()`, and a change's commit
         // time is not something any assertion in this repo reads. `at` keeps it monotonic anyway.

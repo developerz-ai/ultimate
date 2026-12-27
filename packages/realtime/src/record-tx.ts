@@ -142,8 +142,5 @@ function txOver(
 
 /** `undefined` in a patch means "leave it alone", exactly as a server merge reads it. */
 function definedOf(columns: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [column, value] of Object.entries(columns))
-    if (value !== undefined) out[column] = value;
-  return out;
+  return Object.fromEntries(Object.entries(columns).filter(([, value]) => value !== undefined));
 }

@@ -9,6 +9,13 @@ import { entityForTable, registeredEntities } from '@ultimat3/entity';
 export const tenantColumnOfTable = (table: string): string | null =>
   entityForTable(table)?.$tenantColumn ?? null;
 
+/** Whether a row of `table` is keyed by its tenant, among others: one that changes it changes its key. */
+export const isKeyedByTenant = (table: string): boolean => {
+  const entity = entityForTable(table);
+  const column = entity?.$tenantColumn;
+  return typeof column === 'string' && entity?.$primaryKey.includes(column) === true;
+};
+
 /** Is `name` the tenant property of any entity this process declares? */
 export const isTenantColumn = (name: string): boolean =>
   registeredEntities().some((entry) => entry.core?.$tenantColumn === name);

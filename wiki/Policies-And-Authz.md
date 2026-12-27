@@ -258,10 +258,15 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or undefined fo
   returns `from()` gets each condition as a filter and each `or`/`and`/`via` node on
   `RowWindow.nodes`, which a repository provider hands to `.andWhereNode(node)` —
   [Queries: a scoped policy narrows the read](Queries-And-Live-Queries#a-scoped-policy-narrows-the-read).
-  Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`), not served without it: another `SqlSource`, a tree on a live
-  read (the matcher patches a flat shape), and a `via` over `from()` given a list of rows, or a function
-  that returns its rows and never looks into `window.nodes`: only the statement can answer the hop, so
-  that function has to apply them. That it applies what it reads is not checked.
+  A live window is shared, so each subscriber's conditions are asked of each of its rows at the first
+  snapshot, and of the rows a change moved. Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`), not served without it: another
+  `SqlSource`, an `or` group or a `via` hop on a live read (an `and` group is its conditions, and is served), a condition on a whole money or
+  an array on a live read (a row is judged in memory, where none of the two compares as the database
+  does it), and a `via` over `from()` given a list of rows, or a function that returns its rows and never looks into
+  `window.nodes`: only the statement can answer the hop, so that function has to apply them. That it applies
+  what it reads is not checked. A scope
+  depends on the actor, so a live read is refused per subscriber, at subscribe: an admin whose scope
+  is `[]` subscribes to the query a member is refused.
 - **A custom store** (`defineDriver`) takes a tree only when it declares `predicate:or` /
   `predicate:via`; otherwise `X_DRIVER_UNSUPPORTED`, before the store is called.
 - **`and()` keeps its clauses' scopes**, joined: every clause must hold, so every scope must

@@ -9,12 +9,15 @@ import type { ChangeEvent } from './changefeed';
 import { makeCursor } from './cursor';
 import type { JsonValue, LiveRow } from './json';
 import type { LiveQueryDefinition, LiveSubscription } from './live-contract';
-import { type FanoutDeps, fanoutChange, snapshotFrame } from './live-fanout';
+import { type FanoutDeps, fanoutChange } from './live-fanout';
+import { snapshotFrame } from './live-send';
 import type { BridgeResult } from './matcher-bridge';
 import { type QueryEntry, queryEntry } from './query-window';
 import { SocketRegistry, SyncSocket, type WsLike } from './socket';
 import { SubscriberGate } from './subscriber-gate';
+import { subscriptionKey } from './subscription-book';
 import { decode, type Frame } from './sync-protocol';
+import { FRAME_LIMITS } from './wire-version';
 
 const input: JsonValue = { orgId: 'o1' };
 const seated: readonly LiveRow[] = [
@@ -68,7 +71,9 @@ function rig(
     visible: () => true,
     matcher: () => ({ entities: ['posts'], match }),
   };
-  const entry = queryEntry('liveFeed:1', definition, input, definition.matcher(input));
+  const entry = queryEntry('liveFeed:1', definition, input, definition.matcher(input), {
+    tenant: 'o1',
+  });
   entry.rows = seated;
   // As a landed read leaves it: a window no read has filled is never patched.
   entry.generation = 1;
@@ -92,8 +97,9 @@ function subscribe(entry: QueryEntry, socket: SyncSocket, sid: string): LiveSubs
     input,
     definition: entry.definition,
     cursor: makeCursor(entry.qid, entry.lsn, entry.rows, 0),
+    admitted: socket.actor,
   };
-  entry.subscribers.set(sid, subscription);
+  entry.subscribers.set(subscriptionKey(socket.id, sid), subscription);
   return subscription;
 }
 
@@ -185,6 +191,44 @@ describe('a lost tail degrades every subscriber the same way', () => {
   });
 });
 
+describe('a guess too large for one frame', () => {
+  test('is sent to nobody: every page keeps its mark, and none may resume into it', async () => {
+    const many = Array.from({ length: FRAME_LIMITS.patches + 1 }, (_, at) => `n${String(at)}`);
+    const guess: BridgeResult = {
+      patches: many.map((id, index) => ({
+        op: 'insert',
+        id,
+        row: { id, orgId: 'o1', likes: 0 },
+        lsn: '1',
+        index,
+      })),
+      refill: true,
+    };
+    let answer = guess;
+    const { entry, deps, reads } = rig(() => answer);
+    const [healthy, behind] = [connect(), connect()];
+    subscribe(entry, healthy.socket, 's1');
+    subscribe(entry, behind.socket, 's2');
+    behind.socket.markDesynced('s2');
+
+    await fanoutChange(deps, entry, change('1'));
+    for (const { ws, socket } of [healthy, behind]) {
+      expect(ws.frames).toEqual([]);
+      expect(socket.desynced.size).toBe(1);
+    }
+    expect(entry.stale).toBe(true);
+    expect(deps.source.since(entry.qid, '')).toBeNull();
+
+    // What the next change reads is what they are sent.
+    answer = { patches: [], refill: false };
+    await fanoutChange(deps, entry, change('2'));
+    expect(reads()).toBe(1);
+    for (const { ws } of [healthy, behind]) {
+      expect(ws.frames).toMatchObject([{ type: 'snapshot', rows: [{ id: 'p1' }, { id: 'p2' }] }]);
+    }
+  });
+});
+
 describe('a change the window already holds never reaches a subscriber', () => {
   test('an lsn at or below the window is dropped and counted, not folded', async () => {
     const { entry, deps } = rig(() => patched);
@@ -263,32 +307,6 @@ describe('a stale window owes EVERY subscriber a snapshot of its re-read', () =>
   });
 });
 
-describe('snapshotFrame is the one place the identity scope is decided', () => {
-  test('an entry that names no entity ships no `entity` key at all', () => {
-    const { entry } = rig(() => patched);
-    const frame = snapshotFrame(entry, 's1', seated, makeCursor(entry.qid, '', seated, 0));
-
-    expect(frame).not.toHaveProperty('entity');
-    expect(frame).toMatchObject({ type: 'snapshot', sid: 's1', rows: seated });
-  });
-
-  test('an entry that names one ships it, so the client can share rows under it', () => {
-    const definition: LiveQueryDefinition = {
-      name: 'liveFeed',
-      entities: ['posts'],
-      snapshot: async () => ({ rows: seated, lsn: '' }),
-      visible: () => true,
-      matcher: () => ({ entities: ['posts'], match: () => patched }),
-      rowEntity: () => 'posts',
-    };
-    const entry = queryEntry('liveFeed:1', definition, input, definition.matcher(input));
-
-    expect(snapshotFrame(entry, 's1', seated, makeCursor(entry.qid, '', seated, 0))).toMatchObject({
-      entity: 'posts',
-    });
-  });
-});
-
 describe('a live row travels under its RECORD key', () => {
   /** A composite-key entity's projection, as `liveRecords` hands it over: `orgId:id`. */
   const composite = (row: LiveRow): string => `${String(row['orgId'])}:${row.id}`;
@@ -303,7 +321,9 @@ describe('a live row travels under its RECORD key', () => {
       rowEntity: () => 'posts',
       rowKey: () => composite,
     };
-    const entry = queryEntry('liveFeed:1', definition, input, definition.matcher(input));
+    const entry = queryEntry('liveFeed:1', definition, input, definition.matcher(input), {
+      tenant: 'o1',
+    });
     entry.rows = seated;
     entry.generation = 1;
     entry.applied = 1;

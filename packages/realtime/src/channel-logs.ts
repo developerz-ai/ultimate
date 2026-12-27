@@ -27,7 +27,7 @@ export class ChannelLogs {
   #rings = 0;
   readonly #byTopic = new Map<
     string,
-    { readonly ring: ChannelRing; readonly target: ChannelTopic }
+    { readonly ring: ChannelRing; readonly target: ChannelTopic; events: number }
   >();
 
   constructor(sockets: SocketRegistry, ringSize?: number) {
@@ -41,7 +41,7 @@ export class ChannelLogs {
     if (existing !== undefined) return existing.ring;
     this.#rings += 1;
     const ring = new ChannelRing(`${this.#hubId}:${this.#rings}`, this.#ringSize);
-    this.#byTopic.set(topic, { ring, target });
+    this.#byTopic.set(topic, { ring, target, events: 0 });
     return ring;
   }
 
@@ -52,6 +52,20 @@ export class ChannelLogs {
 
   target(topic: string): ChannelTopic | undefined {
     return this.#byTopic.get(topic)?.target;
+  }
+
+  /** Where a member that was sent everything so far stands: without records, how many events went by. */
+  position(topic: string): ChannelSince | undefined {
+    const open = this.#byTopic.get(topic);
+    if (open === undefined) return undefined;
+    const seq = open.target.channel.records.length === 0 ? open.events : open.ring.seq;
+    return { epoch: open.ring.epoch, seq };
+  }
+
+  /** An event of the app's went by. It is not kept, only counted. */
+  passed(topic: string): void {
+    const open = this.#byTopic.get(topic);
+    if (open !== undefined) open.events += 1;
   }
 
   /**

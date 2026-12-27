@@ -36,7 +36,7 @@ cannot quietly undo, since a namespace import or an `export *` defeats tree-shak
 | Tier | Name | You write | Server owns | Client owns | Cost |
 |---|---|---|---|---|---|
 | 1 | **Channels** | `channel('org-feed', { params, policy, catchUp, records?, events? })`, then `useChannel(decl, params)` | truth + fanout | subscription | ~0 — pubsub over WS |
-| 2 | **Live queries** | `query({ live: true, sql })` | truth + change detection | a reactive result set | one replication slot + a matcher |
+| 2 | **Live queries** | `query({ live: true, sql })` | truth + change detection | a reactive result set | one replication slot, a matcher, and a read per window a change moves |
 | 3 | **Local-first** | the same `mutator`, plus `entity(name, { persist: true })`, see [below](#tier-3-shipped-in-2100) | truth + rebase | a durable local store, offline writes | IndexedDB + the one outbox |
 
 Tier 1 for presence, typing indicators, toasts, cursors. Tier 2 for "the list updates when someone else edits". Tier 3 for offline-capable apps.
@@ -349,10 +349,13 @@ Postgres (logical replication slot)
 replicator role  ──► change feed (ordered, per-table, with LSN)
     │
     ▼
-incremental matcher  ──► for each registered live query: does this row enter/leave/update the result?
+NATS subject per table + tenant  ──► every sync node
+    │
+    ▼
+incremental matcher (sync)  ──► for each live query open on this node: does this row move its window?
     │                      (predicate + order + limit evaluated against the changed row only)
     ▼
-NATS subject per query-hash + tenant  ──► fanout
+one read of each window that moved  ──► what differs from the read before it
     │
     ▼
 sync role (stateless)  ──► WS frame: {qid, op: insert|update|delete, row, lsn}
@@ -364,12 +367,13 @@ Solid signal patch — fine-grained, no re-render of the list
 | Stage | Owned by | Guarantee |
 |---|---|---|
 | WAL decode | `replicator` (1 per DB) | ordered by LSN, at-least-once. A stream that ends is restarted by the same process from the last LSN it published, on a jittered backoff; `replicator.running` is `false` until it is back |
-| matcher | `replicator` | a change touching no registered query costs one predicate check |
-| fanout | NATS | subject = hash(query, params, tenant); no per-socket state on the bus |
+| fanout | NATS | subject = table + tenant (`x.change.<table>.<org>`, under the app's own prefix); no per-socket state on the bus |
+| matcher | `sync` | a change to a table no open window reads costs one lookup |
+| read | `sync` | one per window that moved, however many sockets show it. It waits until it would hold the change's commit, one second at most, and is made once more when a commit is visible only later. A node starts eight at a time and a query has four out (`As of 2026-12`) |
 | socket | `sync` (stateless, no sticky sessions) | client re-subscribes anywhere; scales on connection count |
 | authz | `policy` on the `query` | evaluated at subscribe **and** re-checked on row delivery — a row that fails the policy is dropped, never sent |
 
-The matcher is why this is affordable: membership is decided from the changed row plus the query's predicate, order, and limit — never by re-running the query. Which is exactly why `live: true` requires a bounded `sql`: no `.limit()` is `X_QUERY_LIVE_UNBOUNDED` when the source is built ([Queries and live queries](Queries-And-Live-Queries)).
+The matcher is why this is affordable: whether a window moves is decided from the changed row plus the query's predicate, order, and limit, so a change that moves no window reads nothing. A window that moves is read once per `sync` node, however many sockets show it, and what moved goes out as patches: a value `sql` masks or computes is never sent as it is stored ([what a change reads](Queries-And-Live-Queries#what-a-change-to-a-live-query-reads)). That read is why `live: true` requires a bounded `sql`: no `.limit()` is `X_QUERY_LIVE_UNBOUNDED` when the source is built ([Queries and live queries](Queries-And-Live-Queries)).
 
 ## One record per `type:key`
 
@@ -465,13 +469,14 @@ query's name is written by hand on the ref, and no check reads it: `X_QUERY_REF_
 | a policy subject | `row: ({ params, ctx }) => …` loads what the policy decides about, the way an action's `row:` does |
 | registration | `channel()` registers itself in the process's channel table. `new ChannelHub({ transport, sockets })` serves every declared channel |
 | subscribe | by declared name + params. An undeclared name is `X_TOPIC_FORBIDDEN`, and so is a policy denial, latched per (socket, topic) until the session changes. Two more are denials before the policy runs: an anonymous socket on a channel that declares `row`, and a `row` loader the tenant guard refused |
-| re-authorization | when a socket's grant is renewed every seat is decided again. Denied: dropped, and refused to the client under its sid. Undecided (the policy or loader raised): kept but **suspended** — nothing is delivered until a later pass succeeds, then a records channel is told `replay-gap`. No answer at all for 10 s (`grantRefreshDeadlineMs`): the socket is closed with `1008` and dials again, so every seat is decided afresh and no other socket's sign-out waits on it |
+| re-authorization | when a socket's grant is renewed every seat is decided again. Denied: dropped, and refused to the client under its sid. An actor with another id, org, grants or facts than the last hears nothing on a seat until its policy has said yes; a renewal that changes none of those interrupts nothing. Undecided (the policy or loader raised): kept but **suspended**, and asked again every 30 s (`reauthenticateIntervalMs`). After the yes a records channel is sent what it missed, in order, or `replay-gap` when that is more than the node keeps. Events are not kept: on an events-only channel a page that gave its `position` gets `onGap` when one went by. No answer at all for 10 s (`grantRefreshDeadlineMs`): the socket is closed with `1008` and dials again, so every seat is decided afresh and no other socket's sign-out waits on it |
 | the first join | a join with no cursor on a channel that carries records is answered with **one** `replay-gap`, so the client runs one catch-up read. Rows written between a page's render and its join are otherwise never seen. A resubscribe with `since` replays from the ring, or gets `replay-gap` when `since` fell out of it (`channel-logs.ts`, `resume`). A `since` that is already current is answered too — the `records` frame at that cursor, carrying nothing — so `useChannel()` leaves `joining`; an `events`-only channel leaves it on its first `events` frame, which is its presence roster |
 | records | rows of the listed entities travel as `records` frames, carrying `seq` and `epoch`, into the record store; read them back as a list with `useRecords(type, { where?, order? })` |
 | a missed change | a hole in a producer's `seq` on the change bus, or a bus that reconnected, tells every member of every open records topic `replay-gap` at a new epoch, beside the live windows' re-snapshot (24.0.0, #681) |
 | records with no replicator | `recordPublisher({ transport, entities })` on `@ultimat3/realtime/server` puts an app's committed rows on the change bus, sequenced per producer; every node delivers them as `records`. Channels only — a publisher has no commit position to order a live window by. Under `x dev` a claimed entity is no longer also carried to channels by the in-process bridge, and a sync node carries each table from ONE producer kind — the first it saw — dropping the other's changes under `X_REALTIME_PRODUCER_CONFLICT` (25.0.0, #682). Rules: the package README, *Channel records with no replicator* |
 | `useChannel()` states | `joining` → `live` on the node's first answer to every channel that carries `records` or `events` (an `events` channel's is its roster, empty on a node without presence); `catching-up` while a `replay-gap` re-read runs; `offline`; `failed` with the coded refusal — a **decision** (a policy denial, an undeclared channel, a cap) and nothing else. A node whose bus is away refuses with `X_TRANSPORT_UNAVAILABLE`, which is its condition and not its verdict: the membership reads `joining` and is `live` again on the node's next answer ([a bus outage, seen from an open page](#a-bus-outage-seen-from-an-open-page)). The table is in the package README, *What `useChannel()` reports* |
 | events | on a channel declared with `events: true`; otherwise `X_CHANNEL_DECLARATION_INVALID`. **App code** — a job, an action — calls `publishChannelEvent(decl, params, event)` from `@ultimat3/realtime/server`: it publishes on the process's own bus, in every role, with no hub (27.5.0). The `sync` node's own code holds the hub and calls `hub.publishEvent(decl, params, event)`. Same frame, same subject. At-most-once, never stored, never replayed: an event says "re-read", never "here is the state". Call it **after COMMIT** — nothing here sees a transaction |
+| events before the join | a page of an events-only channel takes `await captureChannelPosition(decl, params)` (`@ultimat3/realtime/server`) **before** it reads its data, and hands it over as `useChannel(ref, params, { position, onEvent, onGap })`. An event published between the read and the join, or a position older than 24 h, is one `onGap()`, held back while the socket takes no frames: call `scheduleRefresh()` there. It says "read again" and replays nothing. A channel that lists `records` takes no position: `X_CHANNEL_DECLARATION_INVALID` |
 | events, heard by server code | `subscribeChannelEvents(decl, params, handler)` from `@ultimat3/realtime/server` listens on the same bus and subject in any role — another process's publish included, under NATS every node's — and resolves once the bus holds the subscription; `unsubscribe()` or `using` ends it. `nextChannelEvent(decl, params, { timeoutMs, signal?, match? })` waits for one: the event, `null` at the deadline, the signal's `reason` on abort. Subscribe first, read, then wait; read again whatever it answers — at-most-once, so `null` is not "nothing changed" (#1594) |
 | events with no replicator | a channel that lists no `records` reads no committed change, so it needs no replicator, no replication slot and no `REPLICATION` grant: `NATS_URL` set for every role, a `sync` role, and the publishers. A node that serves no `live: true` query and no `records` channel boots on a real database with `live=none` and is never `X_REALTIME_TOPOLOGY` (27.5.0) |
 | presence | a roster arrives as an `events` frame `{ presence: op, members, total? }`. Read it with `readPresence(frame.event)` in the channel's events handler. There is no separate presence frame |
@@ -696,8 +701,8 @@ Every frame carries an LSN. The client's last-seen LSN is what makes reconnect a
 
 | Property | Behavior |
 |---|---|
-| Cursor | the highest LSN the client has applied, per subscription. It advances on **every patch**, not only on a snapshot — a cursor whose `at` freezes at the last snapshot fails the lag check, and every client connected longer than `maxLagMs` re-snapshots instead of resuming |
-| Reconnect inside the change buffer window | delta replay from the `sync` node's ring buffer — zero DB work. A ring is complete only from its floor (its first retained change, or the read its window was filled by): a cursor older than that, such as one minted on another node, takes the snapshot |
+| Cursor | the highest LSN the client has applied, per subscription. Opaque to the client: behind the position a live query's names the version of the window (`<position>~<node>.<version>`, `As of 2026-12`), since two reads at one position can differ. It advances on **every patch**, not only on a snapshot — a cursor whose `at` freezes at the last snapshot fails the lag check, and every client connected longer than `maxLagMs` re-snapshots instead of resuming |
+| Reconnect inside the change buffer window | delta replay from the `sync` node's ring buffer — zero DB work. [A page of 512 rows or more](Queries-And-Live-Queries#what-a-change-to-a-live-query-reads) is sent the window whole. A ring is complete only from its floor (its first retained change, or the read its window was filled by): a cursor older than that takes the snapshot. So does one minted on another node, out of the window this one holds (`As of 2026-12`). That node reads the window only if nobody there has it open, if the page has seen changes that window has not, if its cursor cannot say which (the node it comes from had heard of none yet), or if it stands where the page did and holds a row the page left without: a deleted row does not come back |
 | Reconnect outside the window | one bounded snapshot query at a current LSN. Never WAL history traversal |
 | Cursor unusable and no snapshot path supplied | `X_CURSOR_STALE` |
 | Ordering | LSN is monotonic per DB, so a client can never apply an older change over a newer one |
@@ -765,8 +770,8 @@ A dead TCP connection that was never closed fires no `close` event. Only the cli
 
 | # | Mitigation | Detail |
 |---|---|---|
-| 1 | **Prototype before locking topology** | the reconnect benchmark: 50k sockets, forced `sync` restart, recovery time and DB load. **Measured `As of 2026-08`** — the numbers are below, and both results are committed |
-| 2 | **Bounded per-query change buffer** | the `replicator` keeps a ring buffer of recent changes per query-hash. Reconnect within the window = delta replay from the buffer, zero DB work |
+| 1 | **Prototype before locking topology** | the reconnect benchmark: 50k sockets, forced `sync` restart and recovery time. **Measured `As of 2026-08`** — the numbers are below, and both results are committed |
+| 2 | **Bounded per-query change buffer** | each `sync` node keeps a ring of recent patches per query hash. Reconnect to the same node within the window = delta replay from the buffer, zero DB work |
 | 3 | **Snapshot fallback, not WAL replay** | outside the window the client gets a fresh snapshot at a current LSN. Cost is one bounded query, never history traversal |
 | 4 | **Jittered reconnect-with-backoff, server-directed** | draining `sync` nodes send a `reconnect` frame with a per-client delay so clients redistribute instead of stampeding. the page socket arms **one** timer per closed socket: the node's assigned delay when there is one, otherwise `browserBackoff`, which is base 500 ms, factor 2, `equal` jitter, **capped at 4 s** (`BROWSER_RECONNECT_MAX_MS`, `thundering-herd.ts`). It was the server-side `defaultBackoff`'s 30 s until 21.0.0: after a deploy that left the returning node, and its `update-available`, unreached for 27 s. `equal` keeps a floor, so a SIGKILLed node's herd redials across a 2–4 s window rather than at once, and the `AcceptBudget` sheds the excess before any query runs. `useConnection().reconnectAt` renders the wait. The committed benchmark runs predate the cap |
 | 5 | **Per-tenant subscription caps** | a registered-query explosion is a load-shedding decision, made with a limit and a typed `X_SUBSCRIPTION_LIMIT`, not by falling over. **Reachable, not yet wired** `As of 2026-08`: the boot passes no caps, and the per-tenant scope needs both `maxPerTenant` and `tenantOf`. The **per-socket** cap applies today at its default of 128 |
@@ -809,7 +814,7 @@ Per client, the **first channel patch received on the reconnected socket**: reco
 | Time to first patch, p90 | **105.5s** |
 | Time to first patch, p99 | 127.8s |
 | Time to first patch, max | **145.7s** |
-| Connect attempts shed before any query path | **156,851** — the DB-load proxy: none of them reached a query or snapshot |
+| Connect attempts shed at the door | **156,851**. DB load was not measured: the bench server has no database and no live query |
 | New server accepting | 2.3s after the kill |
 
 **The timings are unchanged and still stand.** Only the name was wrong: this metric was published as "time-to-consistent" until 2026-08, and it never measured consistency. The harness recorded each client's last-seen sequence number and read it nowhere, so a patch the node dropped was invisible to it by construction. Nothing here is retracted — a number that timed reachability is now called reachability.
@@ -825,7 +830,7 @@ Every client counts **observed sequence gaps** in the probe stream it received, 
 | Observed sequence gaps | **0** — 0 gap events, 0 missing frames, 0 duplicates, 0 publisher rewinds, 0 malformed |
 | Clients that observed a gap | **0 / 10,000** |
 | Time to first patch, p50 / p90 / max | 10.9s / 22.3s / 43.5s |
-| Connect attempts shed before any query path | 33,424 |
+| Connect attempts shed at the door | 33,424 |
 
 **Zero observed gaps is a lower bound on loss, not a proof of zero loss.** The counter can only see a hole with a received frame on each side of it, so three losses are invisible to it by construction:
 

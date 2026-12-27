@@ -21,6 +21,8 @@ const ROWS: FeedRow[] = [
   { id: 'p1', orgId: 'o1', ownerId: 'alice', likes: 0 },
   { id: 'p2', orgId: 'o1', ownerId: 'bob', likes: 0 },
 ];
+/** The table: `change` writes to it first, as a database is written before its feed says so. */
+let stored: readonly FeedRow[] = ROWS;
 
 /**
  * Structural rather than built with `@ultimat3/policy`: realtime reaches that package only
@@ -62,7 +64,7 @@ function declareFeed(policy: QueryPolicy = ownRowsOnly): ReturnType<typeof regis
     sql: ({ orgId }) =>
       from<FeedRow>('posts', async () => {
         reads += 1;
-        return ROWS;
+        return stored;
       })
         .where({ orgId })
         .orderBy('id')
@@ -124,6 +126,7 @@ function registryFor(
 }
 
 function change(after: FeedRow, before: FeedRow | null): ChangeEvent {
+  stored = stored.map((row) => (row.id === after.id ? after : row));
   return {
     table: 'posts',
     op: 'update',
@@ -167,6 +170,7 @@ function declareDrifting(): ReturnType<typeof registerQuery> {
 describe('a declared live query is subscribable, per subscriber', () => {
   beforeEach(() => {
     resetQueries();
+    stored = ROWS;
     reads = 0;
     visibleCalls = 0;
     builds = 0;

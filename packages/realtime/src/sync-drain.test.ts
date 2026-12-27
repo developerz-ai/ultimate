@@ -10,9 +10,12 @@ import {
   harness,
   POLICY_STORE_DOWN,
   type RecordingWs,
+  ROOM,
+  ROOM_TARGET,
   ROWS,
 } from './sync-drain-fixture';
-import type { Frame } from './sync-protocol';
+import { encode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
+import { turns } from './turns-fixture';
 
 afterAll(() => {
   clearChannels();
@@ -101,6 +104,27 @@ describe("Bun's drain repairs a subscriber backpressure left behind", () => {
     await drain(app, ws);
 
     expect(ws.sent).toEqual([]);
+  });
+
+  test('an events-only page is told then that its position has moved', async () => {
+    const app = harness();
+    const ws = await app.seat('s1');
+    ws.sent.length = 0;
+    ws.buffered = 4 * 1024 * 1024;
+    const target = { ...ROOM_TARGET, eventPosition: 'long-ago' };
+    app.node.websocket.message(
+      ws,
+      encode({ type: 'subscribe', v: PROTOCOL_VERSION, op: 'add', sid: 'c-page', target }),
+    );
+    await turns(3);
+    expect(ws.sent).toEqual([]);
+    ws.buffered = 0;
+
+    await drain(app, ws);
+
+    expect(ws.sent).toMatchObject([
+      { type: 'replay-gap', channel: ROOM, eventPosition: 'long-ago' },
+    ]);
   });
 
   test('a gate that cannot decide keeps the mark, and a later drain still repairs', async () => {

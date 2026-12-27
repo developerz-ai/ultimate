@@ -7,6 +7,7 @@ import type { LiveCursor } from './cursor';
 import type { JsonValue } from './json';
 import type { LiveQueryDefinition } from './live-contract';
 import type { SyncSocket } from './socket';
+import type { Frame } from './sync-protocol';
 
 export interface SubscribeArgs {
   readonly socket: SyncSocket;
@@ -16,6 +17,12 @@ export interface SubscribeArgs {
   readonly cursor?: LiveCursor | null;
   /** The subscribe frame's `traceparent`, raw: the window's read joins that trace (`query-window`). */
   readonly traceparent?: string | undefined;
+  /**
+   * Sends the frame this subscribe is answered with, in the step that seats it: a window that moves
+   * a moment later is told to a page that has its rows, never before them. `false` is a frame that
+   * did not leave. Without it the caller sends the frame it is handed back.
+   */
+  readonly answer?: (frame: Frame) => boolean;
 }
 
 /**
