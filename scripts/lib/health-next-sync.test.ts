@@ -126,6 +126,9 @@ describe('row next-sync · next contains the actual merge input', () => {
     '{}',
     '{"jobs":[]}',
     '{"jobs":[{"name":"next-sync evidence main=bad blocked=none"}]}',
+    '{"jobs":[{"name":"report"},{"name":"next-sync evidence main=bad blocked=none"}]}',
+    '{"jobs":[{"name":"report"},{"name":"report"}]}',
+    '{"jobs":[{"name":"report"},{}]}',
   ])('missing or invalid merge evidence is never healthy: %s', async (output) => {
     const gh = async (args: readonly string[]): Promise<RunResult> => ({
       command: args,

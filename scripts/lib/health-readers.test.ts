@@ -4,7 +4,8 @@
 
 import { describe, expect, test } from 'bun:test';
 import { quoteArg } from '../../packages/cli/src/shell-quote';
-import { ROW_COMMANDS } from '../health';
+import { healthAt, ROW_COMMANDS } from '../health';
+import { healthyReaders } from './health-fixture';
 import { narrowRuns } from './health-narrow';
 import { judgeNextSync, NEXT_SYNC_COMMAND } from './health-next-sync';
 import type { GhRunner } from './health-readers';
@@ -88,6 +89,44 @@ describe('unit · health-readers · the tag-runs reader', () => {
 });
 
 describe('unit · health-readers · every gh row spawns the command its refusal quotes', () => {
+  test('a legacy successful next-sync run preserves the health report without using headSha', async () => {
+    const createdAt = new Date().toISOString();
+    const stub = stubRunner(
+      JSON.stringify([
+        {
+          databaseId: 42,
+          conclusion: 'success',
+          status: 'completed',
+          headBranch: 'main',
+          headSha: SHA,
+          createdAt,
+        },
+      ]),
+      JSON.stringify({ jobs: [{ name: 'merge' }, { name: 'push' }, { name: 'report' }] }),
+      '0\n',
+    );
+    const readers = defaultReaders('.', stub.runner);
+    const result = await healthAt('.', {
+      ...healthyReaders(createdAt),
+      'next-sync': readers['next-sync'],
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        healthy: false,
+        rows: expect.arrayContaining([
+          expect.objectContaining({
+            row: 'next-sync',
+            id: 42,
+            verdict: 'unverdicted',
+            fix: 'gh workflow run next-sync.yml --ref main',
+          }),
+          expect.objectContaining({ row: 'main-green', verdict: 'healthy' }),
+        ]),
+      },
+    });
+    expect(stub.asked).toHaveLength(2);
+  });
   test('a newer attempted main conflict is unhealthy even when next holds the recorded run revision', async () => {
     const attempted = 'b'.repeat(40);
     const runs = [

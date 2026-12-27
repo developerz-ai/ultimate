@@ -91,6 +91,12 @@ describe('unit · next-sync.yml files one issue per blocked week, closed by its 
     const step = report?.steps?.find((one) => one.run);
     expect(step?.env?.['MERGE_RESULT']).toBe(expr('needs.merge.result'));
     expect(step?.env?.['PUSH_RESULT']).toBe(expr('needs.push.result'));
+    expect(step?.env?.['BLOCKED']).toBe(
+      expr('needs.merge.outputs.blocked || needs.push.outputs.blocked'),
+    );
+    expect(step?.env?.['FILES']).toBe(
+      expr('needs.merge.outputs.files || needs.push.outputs.files'),
+    );
     expect(runOf(report)).toContain(`if [ "$MERGE_RESULT" != 'success' ] ||`);
   });
 
@@ -109,9 +115,9 @@ describe('unit · next-sync.yml files one issue per blocked week, closed by its 
   // was: "a blocked week stays red"
   test('the report exposes the sync status and both job results separately from its exit', () => {
     expect(raw).toContain(
-      "name: next-sync evidence main=${{ needs.merge.outputs.main || 'unknown' }} blocked=${{ needs.merge.outputs.blocked || needs.push.outputs.blocked || 'none' }}",
+      `name: next-sync evidence main=${expr("needs.merge.outputs.main || 'unknown'")} blocked=${expr("needs.merge.outputs.blocked || needs.push.outputs.blocked || 'none'")}`,
     );
-    expect(raw).toContain('main: ${{ steps.merge.outputs.main }}');
+    expect(raw).toContain(`main: ${expr('steps.merge.outputs.main')}`);
     expect(runOf(report)).toContain(
       'next-sync blocked=$BLOCKED merge=$MERGE_RESULT push=$PUSH_RESULT',
     );

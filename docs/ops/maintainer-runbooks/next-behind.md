@@ -16,9 +16,9 @@ validation or issue write failed; a merge or push job failure stays red independ
 | the tracking issue | paginated exact lookup below | report of a block; closing the issue by hand does not sync the branches |
 | the commits `next` lacks | `gh api repos/{owner}/{repo}/compare/next...main --jq .ahead_by` | how many commits on `main` are missing from `next` |
 
-The workflow validates tracker #2078 directly by title, bot author and open issue state, scanning
-pages only for recovery. From the repository, list exact open bot issues, not PRs. More than one
-match is ambiguous.
+The workflow validates tracker #2078 directly by title, bot author and open issue state. A confirmed
+HTTP 404 also triggers the paginated recovery lookup; other lookup failures stop without writes.
+From the repository, list exact open bot issues, not PRs. More than one match is ambiguous.
 
 ```bash
 set -o pipefail

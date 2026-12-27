@@ -44,7 +44,10 @@ async function ghStub(dir: string): Promise<string> {
     `printf '%s\\n' "$*" >> "$GH_CALLS"
 case "$*" in
   'workflow run ci.yml --ref next') ;;
-  'api repos/owner/repo/issues/2078') printf '%s\\n' "$GH_TRACKER" ;;
+  'api repos/owner/repo/issues/2078')
+    printf '%s\\n' "$GH_TRACKER"
+    if [ -n "$GH_TRACKER_ERROR" ]; then printf '%s\\n' "$GH_TRACKER_ERROR" >&2; exit 1; fi
+    ;;
   'api --paginate --slurp repos/owner/repo/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100')
     printf '%s\\n' "$GH_PAGES"
     exit "\${GH_LOOKUP_EXIT:-0}"
@@ -255,7 +258,6 @@ describe('unit · next-sync.yml · the push step reads back what it was handed',
     );
     expect(await at.g(at.origin, 'show', 'refs/heads/next:b.txt')).toBe('a break, reviewed');
   });
-  /** Pushes a commit forged over `parents` holding `tree`, handed on as the merge job's bundle. */
   const forged = async (
     at: Awaited<ReturnType<typeof repos>>,
     tree: string,
@@ -315,14 +317,12 @@ describe('unit · next-sync.yml · the report step, run', () => {
   const tracker = issue(2078);
   const lookAlikes = Array.from({ length: 100 }, (_, n) => issue(n + 1, `${TITLE} (${n})`));
   const otherOwners = [issue(101, TITLE, 'maintainer'), { ...issue(102), pull_request: {} }];
-  const pages = [lookAlikes, [...otherOwners, tracker]];
-  const files = [
-    'packages/cli/src/verify-contract-diff.ts',
-    'packages/entity/src/predicate-operand.ts',
-    'packages/entity/src/view.ts',
-    'packages/testing/README.md',
-    'wiki/CLI-Reference-Gate.md',
-  ].join('\n');
+  const pages = [lookAlikes, [...otherOwners, issue(2079)]];
+  const files = 'packages/cli/src/verify-contract-diff.ts\npackages/entity/src/view.ts';
+  const notFound = {
+    GH_TRACKER: '{"message":"Not Found","status":"404"}',
+    GH_TRACKER_ERROR: 'gh: Not Found (HTTP 404)',
+  };
   const report = async (overrides: Record<string, string> = {}) => {
     const dir = await scratch();
     const bin = await ghStub(dir);
@@ -332,7 +332,8 @@ describe('unit · next-sync.yml · the report step, run', () => {
       GH_REPO: REPO,
       GH_CALLS: join(dir, 'calls'),
       GH_PAGES: JSON.stringify(pages),
-      GH_TRACKER: '{}',
+      GH_TRACKER: JSON.stringify({ ...tracker, state: 'closed' }),
+      GH_TRACKER_ERROR: '',
       GH_LOOKUP_EXIT: '0',
       GH_WRITE_EXIT: '0',
       BLOCKED: '',
@@ -362,9 +363,9 @@ describe('unit · next-sync.yml · the report step, run', () => {
       calls,
       body: await optionalText(bodyPath),
       summary: await optionalText(env.GITHUB_STEP_SUMMARY),
-      comment: `issue comment 2078 --body-file ${bodyPath}`,
+      comment: `issue comment 2079 --body-file ${bodyPath}`,
       create: `issue create --title ${TITLE} --body-file ${bodyPath}`,
-      close: `issue close 2078 --comment main merged cleanly into next: ${RUN_URL}`,
+      close: `issue close 2079 --comment main merged cleanly into next: ${RUN_URL}`,
     };
   };
   test('a verified stable tracker bypasses all unrelated issue pages', async () => {
@@ -374,24 +375,27 @@ describe('unit · next-sync.yml · the report step, run', () => {
       BLOCKED: 'conflict',
     });
     expect(got).toMatchObject({ ok: true, scanned: false });
-    expect(got.calls).toEqual([got.comment]);
+    expect(got.calls).toEqual([got.comment.replace('2079', '2078')]);
   });
+  // was: "a conflict with no twin open files one issue, and the run is red"
   test('proven absence across pages lets a conflict open exactly one issue', async () => {
     const got = await report({
+      ...notFound,
       BLOCKED: 'conflict',
       PUSH_RESULT: 'skipped',
       GH_PAGES: JSON.stringify([lookAlikes, otherOwners]),
     });
-    expect(got.ok).toBe(true);
+    expect(got).toMatchObject({ ok: true, scanned: true });
     expect(got.calls).toEqual([got.create]);
     expect(got.body).toContain(files);
     expect(got.body).toContain('bun run scripts/next-sync.ts');
     expect(got.body).toContain('git push origin chore/next-sync:next');
   });
-  test('run 52101315283: a reported conflict is not a report failure', async () => {
-    const got = await report({ BLOCKED: 'conflict', PUSH_RESULT: 'skipped' });
+  // was: "a conflict with its twin open comments on it"
+  test('a reported conflict updates the replacement tracker without failing the report', async () => {
+    const got = await report({ ...notFound, BLOCKED: 'conflict', PUSH_RESULT: 'skipped' });
+    expect(got.scanned).toBe(true);
     expect(got.calls).toEqual([got.comment]);
-    expect(got.output).toContain('https://github.com/developerz-ai/ultimate/issues/2078');
     expect(got.code).toBe(0);
     const status = 'next-sync blocked=conflict merge=success push=skipped. No push occurred.';
     expect(got.output).toContain(`::warning::${status}`);
@@ -399,6 +403,7 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(got.body).toContain(`conflicted and was not pushed: ${RUN_URL}`);
     expect(got.body).toContain(files);
   });
+  // was: "a clean week closes the open twin, and is green"
   test('a clean week closes the exact tracker on a later page', async () => {
     const got = await report();
     expect(got.ok).toBe(true);
@@ -419,6 +424,7 @@ describe('unit · next-sync.yml · the report step, run', () => {
     failedJob('failure', 'skipped'));
   test('a push job that failed files the issue too: a refused push is not a clean week', () =>
     failedJob('success', 'failure'));
+  // was: "a clean week with nothing open does nothing, whether or not there was a merge to push"
   test('complete empty lookup leaves clean runs alone, with or without a push', async () => {
     for (const push of ['success', 'skipped']) {
       const got = await report({ GH_PAGES: '[[]]', PUSH_RESULT: push });
@@ -437,6 +443,7 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(got).toMatchObject({ ok: false, calls: [], summary: '' });
     expect(got.output).toContain('no issue was changed');
   });
+  // was: "a full page of look-alikes is no answer: red, and nothing filed or closed"
   test.each([
     ['no stdout', ''],
     ['valid-looking partial stdout', JSON.stringify([lookAlikes])],
@@ -445,6 +452,14 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(got).toMatchObject({ ok: false, calls: [], summary: '' });
     expect(got.output).toContain('Could not read all pages');
   });
+  test.each(['gh: Forbidden (HTTP 403)', 'gh: Server Error (HTTP 500)', 'connection reset'])(
+    '%s on the direct lookup stays red without scanning',
+    async (GH_TRACKER_ERROR) => {
+      const got = await report({ GH_TRACKER_ERROR, BLOCKED: 'conflict', GH_PAGES: '[[]]' });
+      expect(got).toMatchObject({ ok: false, scanned: false, calls: [], summary: '' });
+      expect(got.output).toContain('Could not read next-sync tracker #2078');
+    },
+  );
   test('two exact trackers are ambiguous even across pages', async () => {
     const first = [...lookAlikes.slice(1), tracker];
     const got = await report({ GH_PAGES: JSON.stringify([first, [issue(2079)]]) });
@@ -464,24 +479,11 @@ describe('unit · next-sync.yml · the report step, run', () => {
       expect(got.summary).toBe('');
     },
   );
+  // was: "a workflow-touching merge files the same issue with the command to push it, and is red"
   test('a workflow-file refusal reports the maintainer command, not a conflict', async () => {
-    const env = workflow.jobs?.['report']?.steps?.find((s) => s.run)?.env;
-    expect(env?.['BLOCKED']).toBe(
-      '${{ needs.merge.outputs.blocked || needs.push.outputs.blocked }}',
-    );
-    expect(env?.['FILES']).toBe('${{ needs.merge.outputs.files || needs.push.outputs.files }}');
-    // Empty merge outputs fall through to the populated push outputs, as Actions resolves them.
-    const resolve = (name: string, push: string) =>
-      env?.[name]?.replace(
-        /^\$\{\{ needs\.merge\.outputs\.\w+ \|\| needs\.push\.outputs\.\w+ \}\}$/,
-        push,
-      ) ?? '';
-    const got = await report({
-      BLOCKED: resolve('BLOCKED', 'workflows'),
-      FILES: resolve('FILES', WORKFLOW_FILE),
-    });
+    const got = await report({ BLOCKED: 'workflows', FILES: WORKFLOW_FILE, GH_PAGES: '[[]]' });
     expect(got.ok).toBe(true);
-    expect(got.calls).toEqual([got.comment]);
+    expect(got.calls).toEqual([got.create]);
     expect(got.summary).toBe(
       'next-sync blocked=workflows merge=success push=success. No push occurred.\n',
     );

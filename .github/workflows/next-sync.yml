@@ -205,12 +205,19 @@ jobs:
         run: |
           set -euo pipefail
           TITLE='next-sync: main is not merged into next'
-          # Stable tracker, verified before use. Scan only to recover a closed or replaced tracker.
-          tracker="$(gh api "repos/$GH_REPO/issues/2078")"
-          open="$(jq -er --arg t "$TITLE" '
-            if .number == 2078 and .title == $t and .user.login == "github-actions[bot]" and
-              .state == "open" and (has("pull_request") | not) then .number else "" end
-          ' <<< "$tracker")"
+          # Scan only to recover a closed, replaced or deleted tracker. A failed read is not absence.
+          open=''
+          lookup_error="$RUNNER_TEMP/next-sync-tracker.stderr"
+          if tracker="$(gh api "repos/$GH_REPO/issues/2078" 2> "$lookup_error")"; then
+            open="$(jq -er --arg t "$TITLE" '
+              if .number == 2078 and .title == $t and .user.login == "github-actions[bot]" and
+                .state == "open" and (has("pull_request") | not) then .number else "" end
+            ' <<< "$tracker")"
+          elif ! grep -Fxq 'gh: Not Found (HTTP 404)' "$lookup_error"; then
+            cat "$lookup_error" >&2
+            echo '::error::Could not read next-sync tracker #2078; no issue was changed.'
+            exit 1
+          fi
           if [ -z "$open" ]; then
           # Check gh's exit before parsing: a failed later page may leave partial stdout.
           if ! pages="$(gh api --paginate --slurp "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100")"; then

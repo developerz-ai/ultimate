@@ -51,6 +51,7 @@ export interface NextSyncRead extends ScheduledRead {
   readonly aheadBy?: number;
   readonly mergeSha?: string;
   readonly blocked?: string;
+  readonly legacyReport?: true;
 }
 
 const recordedSha = (run: Pick<RunRow, 'status' | 'headBranch' | 'headSha'>): string | undefined =>
@@ -79,16 +80,22 @@ export async function nextSyncReader(root: string, ghRunner: GhRunner): Promise<
     doc !== null && typeof doc === 'object' && 'jobs' in doc && Array.isArray(doc.jobs)
       ? doc.jobs
       : [];
-  const names = jobs.flatMap((job: unknown) => {
-    if (job === null || typeof job !== 'object' || !('name' in job) || typeof job.name !== 'string')
-      return [];
-    const match = /^next-sync evidence main=([0-9a-f]{40}) blocked=(none|conflict|workflows)$/.exec(
-      job.name,
-    );
-    return match ? [match] : [];
-  });
-  const mergeSha = names.length === 1 ? names[0]?.[1] : undefined;
-  const blocked = names[0]?.[2];
+  const names = jobs.flatMap((job: unknown) =>
+    job !== null && typeof job === 'object' && 'name' in job && typeof job.name === 'string'
+      ? [job.name]
+      : [],
+  );
+  if (names.length !== jobs.length) return { runs };
+  const reports = names.filter(
+    (name) => name === 'report' || name.startsWith('next-sync evidence'),
+  );
+  if (reports.length !== 1) return { runs };
+  if (reports[0] === 'report') return { runs, legacyReport: true };
+  const match = /^next-sync evidence main=([0-9a-f]{40}) blocked=(none|conflict|workflows)$/.exec(
+    reports[0] ?? '',
+  );
+  const mergeSha = match?.[1];
+  const blocked = match?.[2];
   if (mergeSha === undefined || blocked === undefined) return { runs };
 
   const comparison = await ghRunner(
@@ -112,6 +119,14 @@ export function judgeNextSync(read: NextSyncRead, nowMs: number): RowVerdict | F
   const sha = recordedSha(verdict);
   if (sha === undefined) {
     return unreadable(RUN_COMMAND, 'no full head SHA from a completed main run');
+  }
+  if (read.legacyReport) {
+    return {
+      ...verdict,
+      verdict: 'unverdicted',
+      reason: 'the newest next-sync run predates merge evidence; start a fresh run on main',
+      fix: RETRY,
+    };
   }
   const { aheadBy, mergeSha, blocked } = read;
   if (
