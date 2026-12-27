@@ -7,17 +7,20 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory primitive; the fixture is a real tree a child `bun test` runs.
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { parseLcov } from '../packages/cli/src/coverage-lcov';
 import { E2E_PATH_GLOBS } from '../packages/cli/src/verify-tests';
-import { testCommand } from './coverage-gate';
+import { testCommand } from './lib/coverage-command';
 import { unitOf } from './lib/coverage-units';
 
-/** Three functions; each test file calls exactly one, and sleeps so the files spread over workers. */
+/**
+ * Three functions; each test file calls exactly one, and ends only once as many files have begun as
+ * there are workers: so every worker has one, and none begins a second before each has its first.
+ */
 const MODULE = [
   'export function f(x: number) {',
   '  // a comment inside f',
@@ -38,10 +41,13 @@ const MODULE = [
 const testFile = (name: string, call: string): string =>
   [
     "import { expect, test } from 'bun:test';",
+    "import { readdirSync } from 'node:fs';",
     `import { ${name} } from './m';`,
     `test('${name}', async () => {`,
-    "  console.log('worker', process.pid);",
-    '  await Bun.sleep(300);',
+    `  console.log('worker', process.pid, '${name}', performance.timeOrigin + performance.now());`,
+    "  const begun = process.env['BEGUN'] ?? '';",
+    `  await Bun.write(\`\${begun}/${name}\`, '');`,
+    "  while (readdirSync(begun).length < Number(process.env['WORKERS'])) await Bun.sleep(5);",
     `  expect(${call}).toBeGreaterThan(0);`,
     '});',
   ].join('\n');
@@ -58,14 +64,25 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+let runs = 0;
+
 /** Runs the fixture the way the gate runs a unit of `workers` workers; answers m.ts's record. */
-async function measured(workers: number): Promise<{ record: unknown; pids: number }> {
-  const out = join(dir, `cov-${String(workers)}`);
-  const argv = testCommand({ ...unitOf('fixture'), test: '.' }, out, workers);
-  // `--parallel-delay=0` only for the fixture: three 300 ms files would otherwise all fit in the
-  // first worker's start-up window, and the premise would be tested on one process.
-  const forced = workers > 1 ? [...argv.slice(0, -1), '--parallel-delay=0', '.'] : argv;
-  const proc = Bun.spawn([...forced], { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
+async function measured(
+  workers: number,
+  options: { readonly timings?: string; readonly files?: readonly string[] } = {},
+): Promise<{ record: unknown; pids: number; order: readonly string[] }> {
+  runs += 1;
+  const out = join(dir, `cov-${String(runs)}`);
+  const begun = join(dir, `begun-${String(runs)}`);
+  await mkdir(begun);
+  const argv = testCommand({ ...unitOf('fixture'), test: '.' }, out, workers, options);
+  const paths = argv.length - (options.files?.length ?? 1);
+  // `--parallel-delay=0` only for the fixture: the second worker is wanted at once, not when the
+  // first has been busy for a while.
+  const forced =
+    workers > 1 ? [...argv.slice(0, paths), '--parallel-delay=0', ...argv.slice(paths)] : argv;
+  const env = { ...Bun.env, BEGUN: begun, WORKERS: String(workers) };
+  const proc = Bun.spawn([...forced], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
   const [stdout, stderr] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
@@ -85,6 +102,9 @@ async function measured(workers: number): Promise<{ record: unknown; pids: numbe
       funcsHit: record.funcsHit,
     },
     pids: pids.size,
+    order: [...`${stdout}\n${stderr}`.matchAll(/worker \d+ (\w+) ([\d.]+)/g)]
+      .sort((a, b) => Number(a[2]) - Number(b[2]))
+      .map((m) => m[1] ?? ''),
   };
 }
 
@@ -131,5 +151,40 @@ describe("a widened unit reads what one process reads — Bun's merge is by func
     expect(two.pids).toBe(2);
     expect(two.record).toEqual(one.record);
     expect(two.record).toMatchObject({ funcsFound: 3, funcsHit: 3 });
+  });
+
+  // A slow file begun last is a tail with three idle workers beside it: `runtime-queue-replaced`,
+  // 72 s of `cli#1/4`, is late in the alphabet.
+  test('told what each file takes, the workers start with the slowest, and the reading is the same', async () => {
+    const timings = join(dir, 'timings.json');
+    const files = { 'a.test.ts': 1, 'b.test.ts': 5_000, 'c.test.ts': 9_000 };
+    await Bun.write(timings, JSON.stringify({ version: 1, files }));
+    const plain = await measured(2);
+    const timed = await measured(2, { timings });
+    // By name, a worker begins with `a.test.ts`, whose function is `f`; told the times, it is last.
+    expect(plain.order.slice(0, 2)).toContain('f');
+    expect(timed.order.at(-1)).toBe('f');
+    expect(timed.record).toEqual(plain.record);
+  });
+
+  // Bare, a path is a substring filter to `bun test`; the unit's own directory beside it is all of it.
+  test('a part runs the files it was dealt and nothing else of its unit', async () => {
+    const files = ['packages/cli/src/a.test.ts', 'packages/cli/src/b.test.ts'];
+    const argv = testCommand(unitOf('cli'), '/out', 4, { files });
+    expect(argv.slice(-2)).toEqual(files.map((file) => `./${file}`));
+    expect(argv).not.toContain('./packages/cli');
+    // Run for real beside a third file nobody dealt: `h` is its function, and stays uncalled.
+    const part = await measured(2, { files: ['a.test.ts', 'b.test.ts'] });
+    expect([...part.order].sort()).toEqual(['f', 'g']);
+    expect(part.record).toMatchObject({ funcsFound: 3, funcsHit: 2 });
+  });
+
+  test('only a widened unit is told: in one process, the order files run in is part of the reading', () => {
+    const args = (workers: number) =>
+      testCommand(unitOf('ui'), '/out', workers, { timings: '/t.json' }).filter((arg) =>
+        arg.startsWith('--timings'),
+      );
+    expect(args(1)).toEqual([]);
+    expect(args(2)).toEqual(['--timings=/t.json']);
   });
 });
