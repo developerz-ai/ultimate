@@ -6,7 +6,7 @@
 //
 //   bun run scripts/pr-ready.ts <number> [--without-review] [--read <id>] [--json]
 
-import { flagBool, parseScriptArgs } from './lib/args';
+import { flagBool, flagString, parseScriptArgs } from './lib/args';
 import type { Gh, Paging } from './lib/gh-graphql';
 import { field, ghJson, ghRepo, list, PAGE, pagesAfter, text } from './lib/gh-graphql';
 import type { Finding } from './lib/log';
@@ -243,6 +243,7 @@ export async function prReady(
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: ['without-review', 'read'],
+    values: ['read'],
     refuse: (unknown) =>
       new ScriptError({
         code: 'X_CLI_BAD_FLAG',
@@ -263,7 +264,7 @@ if (import.meta.main) {
     number,
     {
       withoutReview: flagBool(args, 'without-review'),
-      read: readTheComment(args.flags.get('read')),
+      read: readTheComment(flagString(args, 'read')),
     },
     (words) => run(['gh', ...words], { cwd: root }),
   );

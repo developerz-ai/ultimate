@@ -34,6 +34,7 @@ const wall = (loads: readonly number[]): number[] => loads.map((ms) => Math.roun
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: ['out'],
+    values: ['out'],
     refuse: (unknown) =>
       new ScriptError({
         code: 'X_CLI_BAD_FLAG',

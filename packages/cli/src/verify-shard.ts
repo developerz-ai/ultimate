@@ -104,7 +104,7 @@ export const corpusHash = (files: readonly string[]): string => {
 export type Timings = Readonly<Record<string, number>>;
 
 /** What a file costs by `timings`; one they do not know, their median. Without timings, 1. */
-function costBy(files: readonly string[], timings: Timings): (file: string) => number {
+export function costBy(files: readonly string[], timings: Timings): (file: string) => number {
   const known = files
     .map((file) => timings[file])
     .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0)

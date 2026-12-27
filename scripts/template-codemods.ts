@@ -12,7 +12,7 @@ import { CODEMODS } from '../packages/cli/src/codemods';
 import { quoteArg } from '../packages/cli/src/shell-quote';
 import { compareVersions } from '../packages/cli/src/upgrade-plan';
 import { timingSafeEqual } from '../packages/core/src/timing-safe-equal';
-import { parseScriptArgs } from './lib/args';
+import { flagBool, parseScriptArgs } from './lib/args';
 import type { Changelog } from './lib/changelog-sections';
 import { loadChangelog } from './lib/changelog-store';
 import type { GitRunner } from './lib/git-fetch';
@@ -263,7 +263,7 @@ export async function templateCodemodFindings(
 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  if (args.flags.has('write')) {
+  if (flagBool(args, 'write')) {
     await Bun.write(`${repoRoot()}/${RENDER_LOCK_FILE}`, renderLockText(renderScaffold()));
   }
   const { findings, notice } = await templateCodemodFindings(repoRoot());

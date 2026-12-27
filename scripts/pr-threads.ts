@@ -14,6 +14,7 @@
 // one. The read half is ./pr-threads-read, the write half ./pr-threads-resolve.
 
 import { quoteArg } from '../packages/cli/src/shell-quote';
+import type { KnownFlags } from './lib/args';
 import { flagBool, flagString, parseScriptArgs } from './lib/args';
 import type { Gh } from './lib/gh-graphql';
 import { report } from './lib/log';
@@ -114,26 +115,28 @@ const prNumber = (value: string | undefined, flag: string): number => {
   return number;
 };
 
+/** What the script takes. */
+export const PR_THREADS_KNOWN = {
+  names: ['dump', 'resolve', 'stamp', 'head', 'out', 'dry-run'],
+  values: ['dump', 'resolve', 'stamp', 'head', 'out'],
+  modes: {
+    '--dump': { takes: ['out'], writes: true, words: false },
+    '--resolve': { takes: ['dry-run'], writes: true },
+    '--stamp': { takes: ['head'], writes: true },
+  },
+  refuse: (unknown) => refuse(`unknown flag(s): ${unknown.map((flag) => `--${flag}`).join(', ')}`),
+} satisfies KnownFlags;
+
 if (import.meta.main) {
-  const args = parseScriptArgs(Bun.argv.slice(2), {
-    names: ['dump', 'resolve', 'stamp', 'head', 'out', 'dry-run'],
-    refuse: (unknown) =>
-      refuse(`unknown flag(s): ${unknown.map((flag) => `--${flag}`).join(', ')}`),
-  });
+  const args = parseScriptArgs(Bun.argv.slice(2), PR_THREADS_KNOWN);
   const root = repoRoot();
   const gh: Gh = (words) => run(['gh', ...words], { cwd: root });
   const dumpPr = flagString(args, 'dump');
   const resolvePr = flagString(args, 'resolve');
   const first = flagString(args, 'stamp');
-  const modes = [dumpPr, resolvePr, first].filter((one) => one !== undefined).length;
-  if (modes !== 1)
+  if (dumpPr === undefined && resolvePr === undefined && first === undefined)
     throw refuse('pr-threads takes exactly one of --dump <pr>, --resolve <pr> and --stamp <tsv>');
   if (first !== undefined) {
-    // A stamp is a write: a dry run asked beside it would rewrite the files it promised to spare.
-    if (flagBool(args, 'dry-run'))
-      throw refuse(
-        '--stamp writes the TSVs and takes no --dry-run; --resolve <pr> <tsv…> --dry-run previews a sweep',
-      );
     const head = flagString(args, 'head') ?? '';
     if (!/^[0-9a-f]{40}$/i.test(head))
       throw refuse(

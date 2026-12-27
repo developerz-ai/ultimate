@@ -111,11 +111,12 @@ export function withGateRows(workflow: string, rows: readonly GateRow[]): string
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: ['write'],
+    values: [],
     refuse: (unknown) =>
       new ScriptError({
         code: 'X_CLI_BAD_FLAG',
         cause: `ci-gate-matrix reads --write and --json only, and was given --${unknown.join(', --')}`,
-        fix: WRITE_MATRIX,
+        fix: 'bun run scripts/ci-gate-matrix.ts --json   # then --write',
       }),
   });
   const path = `${repoRoot()}/${CI_WORKFLOW}`;

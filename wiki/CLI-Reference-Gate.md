@@ -63,7 +63,7 @@ below on `--workers` and batching describe 22.6 and earlier where they differ.
 |---|---|
 | `steps` | steps this repo may never report as skipped (`X_VERIFY_SUITE_VANISHED`) |
 | `coverage` | `{ "lines", "funcs", "why"?, "exclude"?: [{ "glob", "why" }] }` — the `unit` step's floor for the app's whole source tree (`X_COVERAGE_BELOW_FLOOR`, `X_COVERAGE_FLOOR_UNSTATED`, `X_COVERAGE_FLOOR_STALE`) → [Testing](Testing#coverage). `x doctor` prints every `exclude` |
-| `stepTimeoutMs` | `{ "<step>": milliseconds }` — a step's own deadline, written for pace 1 and multiplied by the measured runner pace like the defaults; a number written here always wins. Default 5 minutes for a check. **A suite's default grows with the suite** (`As of 2026-12`, `verify-suite-deadline.ts`): when last run's timings (`.x/test-timings.json`) cover at least 80% of the step's files (`MEASURED_COVERAGE`), `max(files × p95, serial sum) × 1.5`, not paced again — a result at or under 8 minutes is the 8-minute floor, paced; with fewer, `8 min × ceil(files / 400)`, paced; either capped at 45 minutes. Before, a fixed 8 minutes killed a 22-minute all-green unit run. Every other result is capped at 2^31 - 1 ms, so its timer remains finite. Past it, `X_VERIFY_STEP_TIMEOUT` kills its processes |
+| `stepTimeoutMs` | `{ "<step>": milliseconds }` — a step's own deadline, written for pace 1 and multiplied by the measured runner pace like the defaults; a number written here always wins. Default 5 minutes for a check. **A suite's default grows with the suite** (`As of 2026-12`, `verify-suite-deadline.ts`): when last run's timings (`.x/test-timings.json`) cover at least 80% of the step's files (`MEASURED_COVERAGE`), `max(files × p95, serial sum) × 1.5`, not paced again — a result at or under 8 minutes is the 8-minute floor, paced; with fewer, `8 min × ceil(files / 400)`, paced; either capped at 45 minutes. Before, a fixed 8 minutes killed a 22-minute all-green unit run. Every other result is capped at 2^31 - 1 ms, so its timer remains finite. Past it, `X_VERIFY_STEP_TIMEOUT` kills its processes and says [how far each test file got](#x-verify) |
 | `idleTimeoutMs` | `{ "<step>": milliseconds }` — how long a step's children may go silent AND idle on the CPU (under 2% across their process trees) while a child runs, before the step is stopped as `X_VERIFY_STEP_STALLED`, its children killed by tag like a deadline. Default 120 s for every step, not paced: a slow machine's busy child still uses CPU. Silence alone never stops a step — a failures-only `bun test` and `tsc -b` print nothing until they finish. Time queued behind `heavy` counts as activity. Windows exposes no process CPU, so there only the deadline applies. `As of 2026-12` |
 | `localOnly` | `{ "<step>": "<why>" }` — steps a `CI` run leaves out, each why in a line and `data.localOnly`; run locally and by `--only`. An unknown step or empty why is a `manifest`-step problem |
 | `exercise` | `{ "unprovenMax"?: <0–1>, "statementsMax"?: <whole ≥ 1> }` — what the `exercise` step's pass may leave unproven, and statements per call (`X_EXERCISE_UNPROVEN_ABOVE_FLOOR`, `X_STATEMENTS_OVER_BUDGET`); absent, a warning → [`x exercise`](#x-exercise), `As of 31.16.0` |
@@ -218,7 +218,7 @@ because it was slow ([#342](https://github.com/developerz-ai/ultimate/issues/342
 | `e2e` | a real browser (raw CDP) against the app, spawned on a throwaway database when Chrome is present, including offline and SW update |
 | `eval` | prompt scores vs. their recorded baselines, and a prompt with no eval at all |
 | `drift` | schema vs migrations |
-| `contract-diff` | the code vs the **committed** `x.manifest.json`: a breaking change without a major bump. A page that lost its gate, had it loosened or its permission changed for another, or that a shared cache may newly keep though it renders per request, is printed as `X_ROUTE_EXPOSED` and leaves the step green (`As of 2026-12`): read `ok`, never the count of `findings`. An input breaks when it refuses a value it took, an output or a row when a member is gone or a value is new to its reader; a member added to an output is additive, order in `required` or an `enum` is no change, and each change names its member (`As of 2026-12`). A text that becomes a date in an output, an entity row in an output that held none, and variants of an untagged union in another order are breaks too: the typed client hands over a `Date`, the body becomes `{ data, records }`, and the first variant that takes a value reads it. The cause names every operation that broke; `--json` lists each break in the finding's `meta.changes`, `{ path, detail }`. On a green step, `X_MANIFEST_BREAKING` with `change(s) that @ultimat3 33.x lets pass and 34.0.0 refuses` is a break an older release did not see: act on it before that upgrade. A policy is judged by who it refuses, on `policyTree`; `X_MANIFEST_BREAKING was not judged: …` in `warnings` is a policy no manifest can judge, or a pull request whose base was not fetched (`As of 2026-12`). In the CI `x new` writes, the gate job fetches the branch it compares with |
+| `contract-diff` | the code vs the **committed** `x.manifest.json`: a breaking change without a major bump. A page that lost its gate, had it loosened or its permission changed for another, or that a shared cache may newly keep though it renders per request, is printed as `X_ROUTE_EXPOSED` and leaves the step green (`As of 2026-12`): read `ok`, never the count of `findings`. An input breaks when it refuses a value it took, an output or a row when a member is gone or a value is new to its reader; a member added to an output is additive, order in `required` or an `enum` is no change, and each change names its member (`As of 2026-12`). A text that becomes a date in an output, an entity row in an output that held none, and variants of an untagged union in another order are breaks too: the typed client hands over a `Date`, the body becomes `{ data, records }`, and the first variant that takes a value reads it. The cause names every operation that broke; `--json` lists each break in the finding's `meta.changes`, `{ path, detail }`. On a green step, `X_MANIFEST_BREAKING` with `change(s) that @ultimat3 33.x lets pass and 34.0.0 refuses` is a break an older release did not see: act on it before that upgrade. A policy is judged by who it refuses, on `policyTree`; `X_MANIFEST_BREAKING was not judged: …` in `warnings` is a policy no manifest can judge. In CI a branch is compared with where it left the default branch, and a push to the default branch with the commit the push started from, read from GitHub's event file; elsewhere, and for a push that made the branch, with the commit before HEAD. `X_MANIFEST_BREAKING` with `not judged` on a green step is a checkout that does not hold it: one commit deep, no default branch, no `.git`, or a manifest there that cannot be read. Its `fix:` is the line the workflow is missing, for a push or a pull request, and `x doctor` names the workflow file (`As of 2026-12`). A repository's first commit prints nothing. In the CI `x new` writes, the gate job fetches the branch it compares with, and that step is red when it cannot |
 | `budgets` | per-route JS bytes, the global style layer every document carries (`X_STYLES_GLOBAL_MISSING`), and every route that reads live rows with no island to receive them (`X_LIVE_ROUTE_NO_ISLAND`). **Builds first** when `.x/build-stats.json` is missing, of an earlier measurement rule, or older than the newest app source, `app.config.ts` or `bun.lock` (an upgrade moves bytes with no source touched): `x build --target static --no-preflight --no-capture --out .x/verify-static`, under this step's deadline (`stepTimeoutMs.budgets`), never over a deployable `.x/static`. A failed build is the step's verdict, with the build's own findings. `As of 30.0` |
 | `manifest` | the files an agent reads: `x.manifest.json` **and `openapi.json`** freshness — the one check `x manifest --check` runs (`X_MANIFEST_MISSING` / `X_MANIFEST_DRIFT` / `X_MANIFEST_STALE`) — `.env.example`, a hand-written `AGENTS.md` that exists and is under 12kB, and `x.verify.json` naming only steps the gate runs |
 | `roadmap` | runs wherever `docs/idea/14-roadmap.md` exists — the framework repo, or an app that keeps one: every milestone carries a status marker, and a milestone marked shipped still has the artifacts its own row names. Absent in an app (an `app.config.ts` at the root): reported skipped, owed no `skip` why, never in `unrun` (`As of 2026-12`) — unless `x.verify.json`'s `steps` names `roadmap`, which makes the missing file `X_VERIFY_SUITE_VANISHED` |
@@ -272,6 +272,53 @@ workers (a worker that crashed on its own before the stop is not one); `stuck` i
 last printed file. Even before the first batch finishes, such a path is only a lead for investigating a
 possible hang. Look for a separate `X_TEST_FAILED` finding and its `at` for a reported test
 failure, which can be in the same file.
+
+**A stopped suite says how far it got** (`As of 2026-12`): the cause of `X_VERIFY_STEP_TIMEOUT` and
+of `X_VERIFY_STEP_STALLED` holds one line such as `31 of 32 file(s) had finished: 30 passed, 1 failed
+(src/a.test.ts), 0 skipped; 1 interrupted, 0 never started`. `meta.fileOutcomes` lists the files the
+step was to run, a serial run and a `--parallel` one alike, and `meta.fileCounts` is that list added up.
+It is all of them only where `meta.fileInventoryComplete` is `true`: with `false` a file may be missing
+from it, and the line counts `known file(s)`.
+
+| `status` | The file |
+|---|---|
+| `finished` | ran to its end, by what `bun` printed of it itself, with its `verdict`: `passed`, `failed`, `skipped` (it ran none of its tests) or `none` (it has no test; said of a serial run only). The count in a summary proves nothing |
+| `interrupted` | was running. `verdict: "failed"` when a test in it had failed by then |
+| `never_started` | had not been handed to any run, or its serial run had printed the name of each file up to one before it, in the order they were handed in. Never said of a file in a `--parallel` run |
+| `unknown` | its run did not say: everything that is none of the above. Any run: it gave no result, or it prints failures alone (`onlyFailures`). Serial: from a file's name out of turn on (a shuffled run, or a test's own text), and the last file of all when a summary stands behind it. Under `--parallel`: a file with no result, for `bun` prints nothing of one with no test and of one it had not begun; any file where `bun` was killed before it named what each worker held, as on Windows, unless each worker it began with is named, for one that took a stopped one's place held none of them; and, where it named more files than it had workers, one that may have been a replacement's. In a run handed a filter, alone or beside paths: each file it does not name as held |
+
+The `fix:` runs the interrupted file alone when every other file had finished without a failure. If not,
+it names each file without a verdict, or the whole step when they are more than ten or no file had
+finished. A step whose batches were still finishing is told to run wider, as before.
+
+It names the whole step in three more cases. `meta.fileInventoryComplete` is `false`: the suite could not
+be listed in time, or a run was handed a file that is not in it. A `bun test` had failed and named no
+file, as when a preload throws: the cause says so too. Or the path of a file it would name holds the
+value of a credential that this process or a child of the run was given: that part of the path is shown
+as `[redacted]`, and a cut name runs nothing.
+
+What the step printed is in the file the cause ends on, `meta.outputFile`:
+`.x/verify-stopped/<step>-<run>.log`. It is everything where the cause says `everything it printed`. A
+run that never ends after the kill, or whose runner failed before it, is there as far as it could be
+read, and the cause then says `what could be read of what it printed`. It holds 4,000,000 characters of it, the first and the last of a
+longer output with a line between them that says how much is left out, and the newest ten such files
+stay. A CI job that wants it uploads that directory.
+
+Credentials are hidden in the file and in the output shown below the finding (`As of 2026-12-26`):
+
+| What | Hidden |
+|---|---|
+| behind a credential's name or flag: `API_KEY=`, `"password":`, `--token` | the rest of the line. Where it leaves a quote or a bracket open, has a quote in it that is not plain, or stands behind a `:` with a line deeper in or a list below it, the value may go on: nothing more of that output is shown, nor what the command printed on its other stream, and one line says so and why |
+| `Bearer`, `Basic`, in any case | the word behind it |
+| a private key, the password in a URL | all of it. A key with no end is open, as a quote is: nothing more is shown, on either stream |
+| the value of a credential variable, or of a credential argument a child of the run was started with | wherever it stands, in what an earlier child printed too, without its scheme, and as JSON, a URL or a form writes it. A net, not a promise: what a program encodes in another way is printed |
+| a command with a credential inside of a text, as in `sh -c 'tool --token …'`, or with a password in a URL | all it printed; one line says so and why |
+
+A value shorter than six characters is not looked for apart from its name, since it would be found
+everywhere: hand a credential over in the environment or a file, not as an argument, and make it longer.
+
+Masking is a net, not a promise: a credential belongs in the environment, and the log stays on the
+machine unless a workflow uploads it.
 
 Errors: `X_VERIFY_FAILED` (with the failing step names), plus each step's own code.
 

@@ -62,7 +62,7 @@ export function renderReadmeFacts(facts: ReadmeFacts): readonly string[] {
     '| Fact | Today | Re-derive it |',
     '|---|---|---|',
     `| packages, versioned and published in lockstep | ${facts.packages} | \`bun run scripts/list-workspaces.ts --json\` |`,
-    `| steps in the gate, \`x verify\` | ${facts.steps} | \`bun run x -- verify --json\` |`,
+    `| steps in the gate, \`x verify\` | ${facts.steps} | \`bun run verify --json\` |`,
     `| coverage, per package and \`create-ultimate\` | ${coverageCell(facts)} | \`bun run coverage\` |`,
     `| test files beside their source | ${floorTo(facts.testFiles, ROUND)} | \`git ls-files '*.test.ts' '*.test.tsx' \\| grep -cE '^(packages\\|scripts)/'\` |`,
     `| \`X_*\` codes, each with a cause and a \`fix:\` | ${floorTo(facts.codes, ROUND)} | \`jq '.errorCodes \\| length' ${MANIFEST}\` |`,

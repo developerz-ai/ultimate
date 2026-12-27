@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { VERIFY_STEP_NAMES } from '../../packages/cli/src/verify-step';
 import { parseScriptArgs } from './args';
-import { REPO_GATE, readVerifyArgs, VERIFY_FLAGS, VERIFY_SUBCOMMANDS } from './verify-args';
+import {
+  REPO_GATE,
+  readVerifyArgs,
+  VERIFY_FLAGS,
+  VERIFY_KNOWN,
+  VERIFY_SUBCOMMANDS,
+} from './verify-args';
 
 const read = (...argv: string[]) => readVerifyArgs(parseScriptArgs(argv));
 
@@ -83,6 +89,18 @@ describe('unit · bun run verify --only narrows, and refuses what it cannot read
     expect(r.code).toBe('X_CLI_BAD_FLAG');
     expect(r.cause).toContain('unknown flag --onyl');
     expect(r.fix).toBe('bun run verify --only lint');
+  });
+});
+
+describe('unit · bun run verify merge folds parts, and runs nothing', () => {
+  test('every flag of a run is refused beside it, and one of the report is not', () => {
+    const merged = (...argv: string[]) =>
+      parseScriptArgs(['merge', 'a.json', ...argv], VERIFY_KNOWN);
+    const run = VERIFY_FLAGS.filter((name) => name !== 'json' && name !== 'verbose');
+    expect(run.length).toBeGreaterThan(3);
+    for (const name of run)
+      expect(() => merged(`--${name}`, '1'), name).toThrow(`merge takes no --${name}`);
+    expect(() => merged('--verbose', '--json')).not.toThrow();
   });
 });
 

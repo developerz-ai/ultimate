@@ -13,6 +13,7 @@ import { fixForReader } from './output-findings';
 import { quoteArg } from './shell-quote';
 import { isTest } from './source-files';
 import type { GateMemoryPlan } from './verify-memory';
+import { inOneRun } from './verify-stalled-redact';
 import type { VerifyStepName } from './verify-step';
 
 /**
@@ -116,7 +117,8 @@ export interface VerifyProgressOptions {
 /**
  * Run the gate with progress on `write` (stderr), the heartbeat stopped however `run` ends. One
  * function for both entries (`x verify`, and `bun run verify` at the framework root), so the two
- * cannot print different lines; stdout is untouched, so `--json` stays one document there.
+ * cannot print different lines; stdout is untouched, so `--json` stays one document there. It is also
+ * where a run begins and ends for the credentials its children are given (`inOneRun`).
  */
 export async function withVerifyProgress<T>(
   write: (line: string) => void,
@@ -154,19 +156,21 @@ export async function withVerifyProgress<T>(
     }
   }, HEARTBEAT_MS);
   try {
-    return await run({
-      onStepStart: (name) => {
-        running.set(name, clock.monotonic());
-      },
-      onStep: (step) => {
-        running.delete(step.name);
-        write(
-          options.render === 'human'
-            ? humanStepLine(step, options.reader, options.repoGate)
-            : stepLine(step),
-        );
-      },
-    });
+    return await inOneRun(() =>
+      run({
+        onStepStart: (name) => {
+          running.set(name, clock.monotonic());
+        },
+        onStep: (step) => {
+          running.delete(step.name);
+          write(
+            options.render === 'human'
+              ? humanStepLine(step, options.reader, options.repoGate)
+              : stepLine(step),
+          );
+        },
+      }),
+    );
   } finally {
     stop();
     if (peak !== undefined) say(peak());

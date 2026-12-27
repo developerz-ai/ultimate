@@ -22,6 +22,7 @@ import {
   withVerifyProgress,
 } from './verify-progress';
 import { runVerify } from './verify-run';
+import { redactedText } from './verify-stalled-redact';
 import type { VerifyContext, VerifyStep } from './verify-step';
 
 /** A timer that fires only when the test says, and records whether it was stopped. */
@@ -387,3 +388,33 @@ for (const render of ['human', 'json'] as const) {
     expect(written.at(-1)).toBe('stopped');
   });
 }
+
+test('what one step’s child was given is known to the steps after it, and gone with the run', async () => {
+  const value = 'given-to-the-first-step';
+  const step = (name: VerifyStep['name'], run: VerifyStep['run']): VerifyStep => ({
+    name,
+    summary: name,
+    run,
+  });
+  let later = '';
+  await withVerifyProgress(
+    () => undefined,
+    (hooks) =>
+      runVerify(
+        [
+          step('typecheck', async (ctx) => {
+            await ctx.runner(['tool', '--token', value], { cwd: '/nowhere' });
+            return { ok: true, findings: [] };
+          }),
+          step('drift', async () => {
+            later = redactedText(`it said ${value}`);
+            return { ok: true, findings: [] };
+          }),
+        ],
+        { root: '/nowhere', runner, ...hooks },
+      ),
+    { every: fakeEvery().every },
+  );
+  expect(later).toBe('it said [redacted]');
+  expect(redactedText(`it said ${value}`)).toBe(`it said ${value}`);
+});

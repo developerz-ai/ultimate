@@ -195,6 +195,7 @@ export async function nextSync(
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: [],
+    values: [],
     refuse: (unknown, flags) => {
       const cause = `next-sync reads --json only, and was given --${unknown.join(', --')}`;
       const findings = [{ code: 'X_CLI_BAD_FLAG', cause, fix: `${RERUN} --json` }];

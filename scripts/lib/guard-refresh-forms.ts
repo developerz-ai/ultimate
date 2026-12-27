@@ -18,6 +18,7 @@ import {
   reportOnlyForm,
   SHIPPED_GUARD_NAMES,
 } from '../../packages/cli/src/templates/scaffold-guards';
+import { asksToWrite, parseScriptArgs } from './args';
 import { ENTRY, extractTemplates, gitTreeSource, SCRATCH } from './guard-refresh-archive';
 import { git } from './release-due-git';
 import { repoRoot } from './run';
@@ -177,17 +178,20 @@ ${testRows.join('\n')}
 };
 
 if (import.meta.main) {
+  const args = parseScriptArgs(Bun.argv.slice(2));
+  // Before anything is built: the forms are read through a scratch tree that is emptied first.
+  const write = asksToWrite(args);
   const root = repoRoot();
   const rendered = renderForms(
     withRecorded(await releasedForms(root), RELEASED_GUARD_FORMS, RELEASED_GUARD_TEST_FORMS),
   );
-  if (process.argv.includes('--write')) await Bun.write(join(root, FORMS_FILE), rendered);
+  if (write) await Bun.write(join(root, FORMS_FILE), rendered);
   const current = await Bun.file(join(root, FORMS_FILE))
     .text()
     .catch(() => '');
   const ok = current === rendered;
   console.log(
-    process.argv.includes('--json')
+    args.json
       ? JSON.stringify({ ok, file: FORMS_FILE })
       : ok
         ? `✓ ${FORMS_FILE} holds every released guard form`
