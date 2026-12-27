@@ -47,8 +47,9 @@ describe('navigationGate — what a router request may not reach', () => {
   });
 
   test('a refresh is a visit to the gate: a page of this surface, asked for or not', () => {
-    const refresh = { ...soft, 'x-ultimate-navigation': 'refresh' };
-    expect(navigationPurpose(at(refresh))).toBe('refresh');
+    const refresh = { ...soft, 'x-ultimate-refresh': '1' };
+    // The word an app reads for it is the one it always was.
+    expect(navigationPurpose(at(refresh))).toBe('soft');
     expect(navigationGate(at(refresh), 'GET', URL_AT, page())).toBeUndefined();
     const elsewhere = navigationGate(at(refresh), 'GET', URL_AT, page({ surface: 'admin:app' }));
     expect(elsewhere?.headers.get('x-ultimate-location')).toBe('/r/tok/d/1');

@@ -30,6 +30,7 @@ import {
   openE2eBrowserIfAvailable,
 } from '@ultimat3/testing';
 import { buildNavigationScript } from '../src/worker-bundle';
+import { purposeOf } from './client-navigation-purpose-fixture';
 
 const ENTRY = fileURLToPath(new URL('../../render/src/navigation-entry.ts', import.meta.url));
 const script = await buildNavigationScript(process.cwd(), { entry: ENTRY });
@@ -205,7 +206,7 @@ const route = (
   path,
   meta: { name: path, auth: 'public', ...(navigation === undefined ? {} : { navigation }) },
   handler: async (request) => {
-    const line = `${method} ${path} ${request.raw.headers.get('x-ultimate-navigation') ?? 'full'}`;
+    const line = `${method} ${path} ${purposeOf(request.raw.headers)}`;
     ran.push(line);
     for (const watch of [...watchers]) watch();
     const gate = gates.get(line);
@@ -393,7 +394,7 @@ const server = Bun.serve({
   fetch: async (request) => {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/_x/') && !/\.(js|css)$/.test(url.pathname)) {
-      const line = `${request.method} ${url.pathname} ${request.headers.get('x-ultimate-navigation') ?? 'full'}`;
+      const line = `${request.method} ${url.pathname} ${purposeOf(request.headers)}`;
       requests.push(line);
       const gate = gates.get(`request ${line}`);
       gates.delete(`request ${line}`);

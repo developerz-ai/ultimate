@@ -24,7 +24,7 @@ const answering = (response: () => Response | Record<string, unknown>) => {
 
 const run = (d: FakeDocument, fetch: (url: string, init?: RequestInit) => Promise<Response>) => {
   const win = fakeWindow(d, 'https://app.test/a', fetch) as unknown as Window;
-  return (url: string, purpose: 'soft' | 'prefetch', init?: RequestInit) =>
+  return (url: string, purpose: 'soft' | 'refresh' | 'prefetch', init?: RequestInit) =>
     fetchDocument(win, d as unknown as Document, url, purpose, init);
 };
 
@@ -44,6 +44,32 @@ describe('fetchDocument — the request', () => {
       'x-ultimate-navigation-scope': 'member:1',
       'x-ultimate-build': 'b1',
     });
+  });
+
+  test('a refresh is a soft request with a header of its own beside it', async () => {
+    const { seen, fetch } = answering(() => new Response(null, { status: 204 }));
+    await run(new FakeDocument(), fetch)('https://app.test/b', 'refresh');
+    expect(seen[0]?.init?.headers).toEqual({
+      accept: 'text/html,application/xhtml+xml',
+      'x-ultimate-navigation': 'soft',
+      'x-ultimate-refresh': '1',
+      'x-ultimate-surface': '',
+    });
+  });
+
+  test('a page of another address answers no refresh: an older worker has its offline page for it', async () => {
+    const at = (address: string) => () => {
+      const page = new Response('<h1>offline</h1>', { headers: { 'content-type': 'text/html' } });
+      return Object.defineProperty(page, 'url', { value: address });
+    };
+    const asked = async (address: string, purpose: 'soft' | 'refresh') => {
+      const { fetch } = answering(at(address));
+      return (await run(new FakeDocument(), fetch)('https://app.test/b?p=2#top', purpose)).status;
+    };
+    expect(await asked('https://app.test/offline?v=1', 'refresh')).toBe(503);
+    // What the visitor asked for is shown, and a refresh the server answered lands.
+    expect(await asked('https://app.test/offline?v=1', 'soft')).toBe(200);
+    expect(await asked('https://app.test/b?p=2', 'refresh')).toBe(200);
   });
 
   test('a POST never carries the build — it is never refused mid-submit; no scope, no header', async () => {

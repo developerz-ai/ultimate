@@ -4,7 +4,11 @@
  * requires it and `requireOfflineFallback` fails the build if it is missing.
  */
 
-import { CLIENT_NAVIGATION_HEADER, isSameOriginPath } from '@ultimat3/core';
+import {
+  CLIENT_NAVIGATION_HEADER,
+  CLIENT_NAVIGATION_REFRESH_HEADER,
+  isSameOriginPath,
+} from '@ultimat3/core';
 import { PwaNoOfflineFallbackError } from './errors';
 import type { PersonalPages } from './pages-cache-source';
 
@@ -117,8 +121,8 @@ function placeholder(
  * navigation under `/en/` tries `/en` + the offline document first, so an English visitor offline
  * is not handed the default locale's page. A navigation is the browser's own (`mode`) or the client
  * router's soft visit — a `fetch` carrying `CLIENT_NAVIGATION_HEADER: soft`, which otherwise got the
- * bare 503 (#627). Its `prefetch` is a guess and its `refresh` the page already on screen, not a
- * visit: never answered with the offline page.
+ * bare 503 (#627). Its `prefetch` is a guess, and a `soft` with `CLIENT_NAVIGATION_REFRESH_HEADER` the
+ * page already on screen, not a visit: never answered with the offline page.
  */
 export function offlineFallbackSource(
   fallback: OfflineFallback,
@@ -133,8 +137,9 @@ const OFFLINE_IMAGE=${image};
 const OFFLINE_FONT=${font};
 const OFFLINE_LOCALES=${JSON.stringify(locales)};
 const OFFLINE_NAV_HEADER=${JSON.stringify(CLIENT_NAVIGATION_HEADER)};
+const OFFLINE_REFRESH_HEADER=${JSON.stringify(CLIENT_NAVIGATION_REFRESH_HEADER)};
 // A visit is the browser's own navigation or the client router's, never its prefetch or refresh.
-function isVisit(req){return req.mode==='navigate'||req.headers.get(OFFLINE_NAV_HEADER)==='soft'}
+function isVisit(req){return req.mode==='navigate'||(req.headers.get(OFFLINE_NAV_HEADER)==='soft'&&!req.headers.has(OFFLINE_REFRESH_HEADER))}
 async function offlineFallback(req){
   const c=await caches.open(PRECACHE);
   if(isVisit(req)){

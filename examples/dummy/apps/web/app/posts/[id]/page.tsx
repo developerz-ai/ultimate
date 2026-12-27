@@ -129,7 +129,10 @@ export const config = defineRoute({
   // (87,307 → 94,802), a write queued offline that is refused is kept for the page to show and one
   // that waits is asked about again; the like control and the count +2,109 B, `subsetTranslator`, the
   // framework's plural forms where the app had a copy of its own. Raised 225kb → 235kb.
-  budget: { js: '235kb', params: { id: seedId('post:tenancy') } },
+  // measured: 240,746 B (2026-12-27, the same way) — why: the client router +137 B: a refresh says
+  // what it is, and takes no other page for its answer, so an offline service worker, an older one
+  // too, leaves the page on screen. Raised 235kb → 235.5kb.
+  budget: { js: '235.5kb', params: { id: seedId('post:tenancy') } },
   /**
    * The org is required input, not an optional filter: `postRead` decides on it, and a
    * tenant-columned read that names no org is `X_TENANCY_UNSCOPED`. It comes off the actor rather

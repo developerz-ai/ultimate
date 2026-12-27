@@ -45,7 +45,10 @@ export const config = defineRoute({
   // measured: 43,377 B (2026-12-24; x build --target static) — why: the client router every `app/`
   // document carries (39,085 B, `navigation` in `app.config.ts`), the layout's update banner island
   // and the inline scripts that start it (3,090 B), page vitals (1,202 B). The forms need none of it.
-  budget: { js: '42.5kb' },
+  // measured: 43,662 B (2026-12-27, the same way) — why: the client router +137 B: a refresh says
+  // what it is, and takes no other page for its answer, so an offline service worker, an older one
+  // too, leaves the page on screen. Raised 42.5kb → 43kb.
+  budget: { js: '43kb' },
   load,
   meta: ({ t }) => ({ title: t('orgs.invites.metaTitle'), robots: { index: false } }),
 });

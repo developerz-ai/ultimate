@@ -82,7 +82,8 @@ into. Raise a route's `budget.js` by the measured amount (`bun run budget-raises
 
 ## What the server enforces
 
-Every router request carries `x-ultimate-navigation: soft | refresh | prefetch`, the document's
+Every router request carries `x-ultimate-navigation: soft | prefetch` (a refresh of the page on
+screen is a `soft` with `x-ultimate-refresh: 1` beside it), the document's
 `x-ultimate-surface: <app>:<surface>`, its principal (`x-ultimate-navigation-scope`, when the
 document has one) and, on a GET, its `x-ultimate-build`. `@ultimat3/http` answers **before auth,
 before any hook, before the handler**:

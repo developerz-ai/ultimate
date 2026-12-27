@@ -322,14 +322,14 @@ describe.skipIf(chrome === undefined && !required)(
       "offline, the client router's visit gets the offline document, its refresh does not",
       async () => {
         await page.goto('/');
-        const asked = async (purpose: string): Promise<unknown> =>
+        const asked = async (also: Record<string, string> = {}): Promise<unknown> =>
           browser?.page.evaluate(
-            `fetch('/feed', { headers: { 'x-ultimate-navigation': '${purpose}' } }).then(async (r) => r.status + ' ' + /<h1>(.*)<\\/h1>/.exec(await r.text())?.[1])`,
+            `fetch('/feed', { headers: ${JSON.stringify({ 'x-ultimate-navigation': 'soft', ...also })} }).then(async (r) => r.status + ' ' + /<h1>(.*)<\\/h1>/.exec(await r.text())?.[1])`,
           );
         await browser?.page.offline?.(true);
         try {
-          expect(await asked('soft')).toBe(`200 ${MARKER.offline}`);
-          expect(await asked('refresh')).toBe('503 undefined');
+          expect(await asked()).toBe(`200 ${MARKER.offline}`);
+          expect(await asked({ 'x-ultimate-refresh': '1' })).toBe('503 undefined');
         } finally {
           await browser?.page.offline?.(false);
         }
@@ -353,6 +353,30 @@ describe.skipIf(chrome === undefined && !required)(
             `document.querySelector("h1")?.textContent === "${MARKER.offline}"`,
             'the offline page',
           );
+        } finally {
+          await browser?.page.offline?.(false);
+        }
+      },
+      TEST_TIMEOUT_MS,
+    );
+
+    test(
+      'offline, a refresh behind a worker that knows no refresh header keeps the page as well',
+      async () => {
+        await page.goto('/live');
+        const read = (expression: string) => browser?.page.evaluate(expression);
+        // What the worker of 33.3 sees: a `soft` like any other, answered with the offline page.
+        await read(`(() => {
+          const send = window.fetch.bind(window);
+          window.fetch = (url, init) => {
+            const { 'x-ultimate-refresh': _, ...headers } = init?.headers ?? {};
+            return send(url, { ...init, headers }).then((r) => ((window.answered = r.status), r));
+          };
+        })()`);
+        await browser?.page.offline?.(true);
+        try {
+          expect(await read('window.__xNavigation.refresh()')).toBe('failed');
+          expect([await read('window.answered'), await heading()]).toEqual([200, MARKER.live]);
         } finally {
           await browser?.page.offline?.(false);
         }
