@@ -108,6 +108,11 @@ async function world() {
     hold,
     flush,
     publish: () => hub.publishEvent(feed, {}, { changed: true }),
+    /** What each roster said of the position its page was read at. */
+    verdicts: () =>
+      heard.flatMap((frame) =>
+        frame.type === 'events' && frame.comparisonVerdict ? [frame.comparisonVerdict] : [],
+      ),
     async [Symbol.asyncDispose]() {
       uninstall();
       await hub.close();
@@ -230,6 +235,23 @@ describe('a page whose seat nobody has decided', () => {
     await joining;
     expect(node.reads).toEqual(['page']);
     expect(page.state()).toBe('catching-up');
+    // The roster says so too: the notice alone may be dropped on a full socket.
+    expect(node.verdicts()).toEqual(['changed']);
+  });
+
+  test('is current with the beat that is admitted, where nothing went by', async () => {
+    await using node = await world();
+    const target = { kind: 'channel', channel: feed.name, params: {} } as const;
+    await node.hub.subscribeChannel(node.socket, target);
+    says = 'failed';
+    await node.hub.onActorChange(node.socket, member('bob'));
+    const page = await node.hold();
+    await node.flush();
+    says = 'yes';
+    node.book.beat();
+    await node.flush();
+    expect(node.verdicts()).toEqual(['unchanged']);
+    expect([page.state(), node.reads]).toEqual(['live', []]);
   });
 
   test('is told with the yes what the comparison found while it was held', async () => {

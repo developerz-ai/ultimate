@@ -349,9 +349,32 @@ describe('unit · searchDocs · a question that is a command line', () => {
       ['x g sign-in --json --dry-run', 'run x g sign-in'],
       ['x g resource post title:text body:text state:enum --json', 'run x g resource post'],
       ['x g --json', 'x g writes what you name'],
+      // A thing may be called `my`: it is no word of the command, and no sentence before a flag.
+      ['x g route my --json --force --verbose', 'x g route <path>'],
+      ['x g route my', 'x g route <path>'],
     ] as const) {
       expect(searchDocs([page('wiki.A', says)], query)).toHaveLength(1);
     }
+    // By the command, and not by the one word of it that any page may hold.
+    const says = 'x g route <path>';
+    expect(better('x g route my --json', 'a route of ours', says)).toBe(says);
+  });
+
+  // `x` and `g` are no words to rank by, and the command is there all the same.
+  test('a command of one letter finds the pages that say it, and no other', () => {
+    const pages = [page('wiki.A', 'an x and a g'), page('wiki.B', 'run x g')];
+    const hits = searchDocs(pages, 'x g');
+    expect(hits.map(({ entry: hit, matched }) => [hit.topic, matched])).toEqual([
+      ['wiki.B', ['x g']],
+    ]);
+    expect(searchDocs(pages, 'x')).toEqual([]);
+  });
+
+  test('a heading says it as well as the prose under it does', () => {
+    const titled = { ...page('wiki.B', 'writes what you name'), title: 'Generators:  `x  g`' };
+    expect(searchDocs([page('wiki.A', 'an x and a g'), titled], 'x g')).toMatchObject([
+      { entry: { topic: 'wiki.B' }, matched: ['x g'] },
+    ]);
   });
 
   test('and one that shares its flags alone is not', () => {
@@ -367,11 +390,13 @@ describe('unit · searchDocs · a question that is a command line', () => {
   // An expression per word was built, each as long as the question.
   test('its first words are looked for, however many follow', () => {
     const query = `x db seed${' again'.repeat(2_000)}`;
-    const [one, other] = searchDocs(
-      [page('wiki.A', 'x db seed again'), page('wiki.B', 'x db seed again again again again')],
-      query,
-    );
-    expect(other?.score).toBe(one?.score ?? 0);
+    const pages = [
+      page('wiki.A', 'x db seed again'),
+      page('wiki.B', 'x db seed again again again again'),
+    ];
+    const hits = searchDocs(pages, query);
+    expect(hits).toHaveLength(2);
+    expect(hits[1]?.score).toBe(hits[0]?.score ?? 0);
   });
 
   test('a sentence that opens with x is no command: it ranks by its words, and owes half of them', () => {

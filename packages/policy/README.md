@@ -356,9 +356,10 @@ export const allowed = evaluateEach(ownPost, { input: {}, actor, rows }, { surfa
   .filter((row) => row !== undefined);
 ```
 
-`evaluate(policy, { …, onRowRead })` calls `onRowRead` when the rule reads `row`. A rule is pure, so
-one that decided without reading it decides the same about every row; that is how `@ultimat3/query`
-knows whether a live read owes its rule the rows.
+`evaluate(policy, { …, onRowRead })` calls `onRowRead` when the rule is heard to read `row`: for a warning,
+since a function may look at the property unheard. `decidesWithoutRow(policy)` is the answer to go by: no
+part of the rule is ever handed a row, known by how it was built (`allow()`, `deny()`, `can(permission)`,
+`canActor()`, and `and`/`or`/`not` of those). `@ultimat3/query` asks every other rule about each row of a live read.
 
 `evaluate()` once per row, in row order: one `PolicyEvaluation` and one `policy.decision` event
 each — never one verdict standing for the batch. A predicate that throws propagates, so a caller

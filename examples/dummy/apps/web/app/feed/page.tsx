@@ -60,7 +60,7 @@ export const config = defineRoute({
   // that does not say this (`@ultimat3/http`'s navigation gate).
   navigation: 'prefetch',
   // What each earlier raise bought is in this file's `git log`.
-  // measured: 280,790 B (2026-12-27; x build --target static; main built the same way: 279,766) — why:
+  // measured: 281,002 B (2026-12-27; x build --target static; main built the same way: 279,978) — why:
   // the page boot +1,024 B: rows that share an id are told apart by their record key, in a live window
   // and in the place a page comes back with, and `core`'s actor says which facts it knows by name
   // alone. Raised 274kb → 274.5kb.

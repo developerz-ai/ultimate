@@ -18,7 +18,10 @@ import { linkOnce } from './link-fixture';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 import { workspaceRoot } from './scaffold-typecheck-fixture';
-import { lastmodOf, resetLastmodCache } from './sitemap-lastmod';
+import { lastmodOf, resetLastmodCache, revisionOf } from './sitemap-lastmod';
+import { imageRules } from './templates/guard-dockerignore-rules';
+import { names } from './templates/naming';
+import { containerFiles } from './templates/scaffold-container';
 
 export const HOME = 'apps/web/site/page.tsx';
 export const PRICES = 'apps/web/site/prices/page.tsx';
@@ -94,12 +97,19 @@ export const config = defineConfig({ name: 'dated', seo: { sitemap: { lastmod: '
   await commit(SECOND, PRICES, page('Prices'));
 };
 
-/** What an image holds of a tree: no install, no history. */
-export const copied = (from: string, image: string): Promise<void> =>
-  cp(from, image, {
+/** The record of a build that was killed: another day's date, for the bytes `/` has. */
+export const leftOver = (): string =>
+  JSON.stringify({ [HOME]: { date: SECOND, revision: revisionOf(page('Home')) } });
+
+/** What an image holds of a tree: what the ignore file of `x new` lets into the build context. */
+export const copied = (from: string, image: string): Promise<void> => {
+  const ignore = containerFiles(names('dated')).find((file) => file.path.endsWith('ignore'));
+  const letInBy = imageRules(String(ignore?.contents));
+  return cp(from, image, {
     recursive: true,
-    filter: (path) => !/[/\\](node_modules|\.git)$/.test(path),
+    filter: (path) => path === from || letInBy(path.slice(from.length + 1)) !== undefined,
   });
+};
 
 /** Every program for real, but one `git`, which ends as one killed does: a file's `log`, or `which`. */
 export const gitButFor =

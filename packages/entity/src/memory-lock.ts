@@ -26,8 +26,14 @@ export interface MemoryLocks {
   /**
    * A plain write's turn at `key`, the wait an `update` does for a row lock on Postgres: waits for a
    * holder, runs `work`, holds nothing after it. No wait when this chain or `outer` holds the key.
+   * `isPatient` is a wait with no bound, for one that holds nothing another could wait for.
    */
-  turn<R>(key: string, outer: Tx | undefined, work: () => R): Promise<R>;
+  turn<R>(
+    key: string,
+    outer: Tx | undefined,
+    work: () => Promise<R> | R,
+    isPatient?: boolean,
+  ): Promise<R>;
   /**
    * `work` under every key, in the order given (`lockKeysInput` sorts them), in ONE transaction:
    * the first key's `run` opens it and each later one joins it, so all are held to its end.
@@ -102,7 +108,7 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
     // The journal a write in `work` joins is the enclosing transaction's, not this scope's.
     Promise.resolve(undoingBatch(outer, (tx) => asSavepoint(memoryJournal(), () => work(tx))));
 
-  const acquire = async (name: string): Promise<() => void> => {
+  const acquire = async (name: string, isPatient = false): Promise<() => void> => {
     const previous = tails.get(name);
     const mine = Promise.withResolvers<void>();
     const tail = (previous ?? Promise.resolve()).then(() => mine.promise);
@@ -116,7 +122,7 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
     if (previous === undefined) return release;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(timedOut(name, waitMs)), waitMs);
+      if (!isPatient) timer = setTimeout(() => reject(timedOut(name, waitMs)), waitMs);
     });
     waiting += 1;
     try {
@@ -232,13 +238,13 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       }
     },
 
-    async turn(key, outer, work) {
+    async turn(key, outer, work, isPatient) {
       const name = `${instance}:${key}`;
       const chain = heldByChain.get();
       if (holds(name, chain, outer ?? chain?.tx ?? memoryJournal())) return work();
-      const release = await acquire(name);
+      const release = await acquire(name, isPatient);
       try {
-        return work();
+        return await work();
       } finally {
         release();
       }

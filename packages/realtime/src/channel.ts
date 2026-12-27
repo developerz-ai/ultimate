@@ -18,7 +18,7 @@ import { TopicBridges } from './channel-bridge';
 import type { Channel, Topic } from './channel-decl';
 import { DenialLatch } from './channel-latch';
 import { ChannelLogs, type ChannelTopic } from './channel-logs';
-import { comparePosition, type PositionComparison, SeatPages } from './channel-position';
+import { comparePosition, type OnComparison, SeatPages, type Verdict } from './channel-position';
 import { readPresence } from './channel-presence';
 import { sendChannelEvent } from './channel-publish';
 import { getChannel, registeredChannels } from './channel-registry';
@@ -127,7 +127,11 @@ export class ChannelHub {
    * is latched per (socket, topic). With `since`, the ring replays what was missed or a
    * `replay-gap` says to re-read. Answers the topic, which presence keys its set by.
    */
-  async subscribeChannel(socket: SyncSocket, target: ChannelSubscribeTarget): Promise<Topic> {
+  async subscribeChannel(
+    socket: SyncSocket,
+    target: ChannelSubscribeTarget,
+    onComparison?: OnComparison,
+  ): Promise<Topic> {
     const declared =
       this.#only === null ? getChannel(target.channel) : this.#only.get(target.channel);
     if (declared === undefined) {
@@ -164,7 +168,7 @@ export class ChannelHub {
     // A suspended seat asked for again (the client's beat) is the next pass, never a second seat.
     if (this.#suspended.get(socket)?.has(name) === true) {
       await this.#settle(socket, name, seat, UNDECIDED);
-      await this.#compare(socket, name, seat, target, false);
+      await this.#compare(socket, name, seat, target, { fresh: false, onComparison });
       return name;
     }
     // Asked before the join seats it: a repeated `add` (the presence beat) is not a fresh seat.
@@ -189,7 +193,7 @@ export class ChannelHub {
     // Suspended is a seat nothing is delivered on, the resume included: a pass brings it.
     if (socket.topics.has(name)) this.#logs.resume(socket, name, target.since, fresh);
     await this.#settle(socket, name, seat, actor);
-    await this.#compare(socket, name, seat, target, fresh);
+    await this.#compare(socket, name, seat, target, { fresh, onComparison });
     return name;
   }
 
@@ -202,13 +206,16 @@ export class ChannelHub {
     name: Topic,
     seat: ChannelTopic,
     { eventPosition }: ChannelSubscribeTarget,
-    fresh: boolean,
+    {
+      fresh,
+      onComparison,
+    }: { readonly fresh: boolean; readonly onComparison: OnComparison | undefined },
   ): Promise<void> {
     if (eventPosition === undefined || seat.channel.records.length > 0) return;
     if (!socket.topics.has(name)) return;
     const actor = socket.actor;
     this.#pages.add(socket, name, eventPosition);
-    let verdict: PositionComparison['verdict'];
+    let verdict: Verdict;
     try {
       ({ verdict } = await comparePosition(this.#transport, name, eventPosition));
     } catch (error) {
@@ -216,16 +223,18 @@ export class ChannelHub {
       throw error;
     }
     await this.#settle(socket, name, seat, actor);
-    if (verdict === 'unchanged') return;
-    if (socket.topics.has(name)) this.#pages.tell(socket, name, eventPosition);
-    // Held meanwhile: owed, and told with the yes.
-    else if (this.topicsOf(socket).includes(name)) this.#hold(socket, name, undefined);
+    if (socket.topics.has(name)) {
+      const answer = this.#pages.answer(socket, name, eventPosition, verdict);
+      onComparison?.(answer);
+      // Held meanwhile: owed, and told with the yes.
+    } else if (verdict !== 'unchanged' && this.topicsOf(socket).includes(name))
+      this.#hold(socket, name, undefined);
   }
 
   /**
-   * Decide a seat under the socket's CURRENT actor until the actor it was decided for is still the
-   * one on the socket. A seat granted to the actor a re-auth has since replaced was kept until the
-   * next grant expiry; a re-ask on a suspended seat ignored a denial and answered success.
+   * Decide a seat until the actor it was decided for is still the one on the socket. A seat granted
+   * to one a re-auth had replaced was kept until the next grant expiry; a re-ask on a suspended seat
+   * ignored a denial and answered success.
    */
   async #settle(
     socket: SyncSocket,
@@ -282,9 +291,8 @@ export class ChannelHub {
   }
 
   /**
-   * An `events` frame on a topic this node already resolved — `publishEvent`'s second half, and
-   * presence's one way out: a roster change is an event on the channel the member joined. Never
-   * a topic a caller spelled; every `Topic` comes from a declaration.
+   * An `events` frame on a topic this node resolved from a declaration: `publishEvent`'s second half,
+   * and presence's one way out, since a roster change is an event on the channel the member joined.
    */
   async emit(name: Topic, event: JsonObject): Promise<void> {
     // A topic this node holds open on a channel declared without `events` carries none: a

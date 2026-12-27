@@ -6,6 +6,7 @@ import { logger } from '@ultimat3/core';
 import type { ChannelHub } from './channel';
 import type { Topic } from './channel-decl';
 import { ChannelSids } from './channel-sids';
+import type { ChannelEventsFrame } from './channel-wire';
 import { FrameRateLimitError, ProtocolVersionError } from './errors';
 import { FrameLanes, laneKeyOf } from './frame-lanes';
 import type { LiveQueryRegistry } from './live-query';
@@ -72,7 +73,9 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
     socket: SyncSocket,
     name: Topic,
     beat: boolean,
-    comparison?: { readonly eventPosition: string; readonly comparisonSid: string },
+    comparison?: Required<
+      Pick<ChannelEventsFrame, 'eventPosition' | 'comparisonSid' | 'comparisonVerdict'>
+    >,
   ): Promise<void> => {
     if (options.hub.channelOf(name)?.channel.events !== true) return;
     const roster = !presence
@@ -178,8 +181,11 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
           const held = channelSids.topicOf(socket, membershipSid);
           const room = held !== undefined && options.hub.channelOf(held)?.channel.events === true;
           let name: Topic;
+          let comparisonVerdict: ChannelEventsFrame['comparisonVerdict'];
           try {
-            name = await options.hub.subscribeChannel(socket, frame.target);
+            name = await options.hub.subscribeChannel(socket, frame.target, (verdict) => {
+              comparisonVerdict = verdict;
+            });
           } catch (error) {
             if (held !== undefined && !options.hub.topicsOf(socket).includes(held)) {
               channelSids.delete(socket, held);
@@ -200,7 +206,9 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
             socket,
             name,
             beat,
-            eventPosition === undefined ? undefined : { eventPosition, comparisonSid: frame.sid },
+            eventPosition === undefined || comparisonVerdict === undefined
+              ? undefined
+              : { eventPosition, comparisonSid: frame.sid, comparisonVerdict },
           );
           return;
         }

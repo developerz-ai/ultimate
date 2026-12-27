@@ -30,7 +30,7 @@ import type { StandardSchemaV1 } from '@ultimat3/schema';
 import { maskSensitive } from '@ultimat3/schema';
 import type { ReadAudit, ReadTrace } from './audit-gate';
 import { audited, auditedBuild, readAuditFor } from './audit-gate';
-import type { Asker, Through } from './cache';
+import type { Through } from './cache';
 import { askerOf, cacheKeyFor, readFresh, readHeld, readOnce } from './cache';
 import { readThroughLeased } from './cache-lease';
 import { judgedRead, judgedSql } from './declared-errors';
@@ -40,13 +40,11 @@ import { guardQueryBeforeInput, guardQueryReadsRow } from './policy-gate';
 import { warnRowRuleUnasked } from './policy-warnings';
 import type { AnyQuery, AnyQueryDef, Query, QueryOptions, SourceOptions } from './query';
 import { spendReadLimit } from './rate-limit-gate';
-import { readUnkept } from './row-tally';
 import type { RowsOverride } from './rows-override';
 import { rowsOverrideOf, setRowsOverride } from './rows-override';
-import type { RowRule } from './scope-compose';
-import { composeScope, ruleCheckOf } from './scope-compose';
+import { asksPerRow, composeScope } from './scope-compose';
 import type { SqlSource } from './source';
-import { boundTo, from } from './source';
+import { boundTo, from, inside, ownContext, pinned } from './source';
 import { parsedOrNothing, parseQueryInput } from './validate';
 
 /**
@@ -201,12 +199,12 @@ function asActor<T>(options: QueryOptions, run: (ctx: Ctx) => Promise<T>): Promi
     // the same reason: `@ultimat3/entity`'s tenant guard derives from `tryUseContext()`, so a read
     // built under an explicit `ctx` evaluated its policy against that actor and its row tenancy
     // against nobody. Absent a `ctx` this reinstalls the ambient one, which changes nothing.
-    const ctx = options.ctx ?? useContext();
-    return runWithContext(ctx, () => run(ctx));
+    const ctx = pinned(options.ctx ?? useContext());
+    return inside(ctx, () => run(ctx));
   }
   const patch = { actor: options.actor ?? anonymousActor() };
   const inChild = (): Promise<T> => run(useContext());
-  const base = options.ctx ?? tryUseContext();
+  const base = options.ctx === undefined ? tryUseContext() : ownContext(options.ctx);
   return base === undefined
     ? runWithContext(ctxOf(patch), inChild)
     : runWithContext(base, () => withChildContext(patch, inChild));
@@ -244,7 +242,7 @@ function readRows(
     const startedAt = performance.now();
     let rows: readonly object[];
     try {
-      rows = await readUnkept(() => readRowsIn(target, raw, ctx, options, trace));
+      rows = await readRowsIn(target, raw, ctx, options, trace);
     } catch (error) {
       // A refused or failed read is still a read; the bus hears it sampled or not.
       if (subscribed('query.read')) {
@@ -269,68 +267,66 @@ async function readRowsIn(
 ): Promise<readonly object[]> {
   const def = defOf(target);
   const name = queryName(target);
-  // Canned rows are never stored — not in the tier, not in the request memo (a `fresh` read
-  // publishes into it): an entry filled from a stub would outlive its undo.
-  // Nor are rows no rule was asked about, which are nobody's under a key that names the actor; and
-  // they are not taken from there, where the rule has left some out.
-  const stored = rowsOverrideOf(def) === undefined && options.unenforced === undefined;
   const input = await admitInput(target, raw, ctx, options, trace);
-  // Synchronous from the rule to the key, so all of it is about one moment, and called again for a read
-  // that waited for one its actor moved under: past the limiter, the parse and the audit record.
-  return await readHeld(() => {
-    let asker: Asker | undefined;
-    // Whether THIS call executed, for the audit record: a refused one did not and is no replay; a memo
-    // or tier hit never calls `run`, and its record says so (`replayed: true`).
-    const replayed = (is: boolean): void => {
-      if (trace !== null) trace.replayed = is;
-    };
-    replayed(false);
-    const source = built(target, input, ctx, options, () => asker?.look());
-    replayed(true);
-    // Rows a rule was asked about — a scoped or a live read's — are the actor's, whatever
+  const own = ownContext(ctx);
+  // Synchronous from the key to the source, so all of it is about one moment, and called again for a read
+  // whose actor moved: past the limiter, the parse and the audit record.
+  return await readHeld(own, () => {
+    // Canned rows are never stored, nor in the request memo: an entry of a stub would outlive its undo.
+    // Nor are rows no rule was asked about, which are nobody's under a key that names the actor; and
+    // they are not taken from there, where the rule has left some out.
+    const canned = rowsOverrideOf(def);
+    const stored = canned === undefined && options.unenforced === undefined;
+    // Rows a rule is asked about — a scoped or a live read's — are the actor's, whatever
     // `cache.scope` says: keyed per actor, and apart from what a version before 33.4 filed there,
     // where no rule was asked.
-    const asked = ruleCheckOf(source) !== null;
-    if (stored) asker = askerOf(ctx, asked ? 'actor' : (def.cache?.scope ?? 'actor'));
-    // Looked right before `from()`'s own function starts: a tier was asked since the key was made.
-    const execute = () => {
-      asker?.look();
-      return source.execute();
-    };
-    // `timeoutMs` runs the source inside its own bounded read transaction — on the primary, since a
-    // transaction is pinned there. Inside `judgedRead`, so a fired bound is judged like any refusal.
-    const bound = def.timeoutMs;
-    const run = async (): Promise<readonly object[]> => {
-      replayed(false);
-      return await judgedRead(target, name, () =>
-        bound === undefined ? execute() : withStatementTimeout(bound, execute),
-      );
-    };
-    // Canned rows, or nothing can name this actor's facts, nor say that they are what they were a read ago.
-    if (asker === undefined) return { run };
-    const { authority } = asker;
+    const asked = asksPerRow(def.policy, target.isLive);
+    const scope = asked ? 'actor' : (def.cache?.scope ?? 'actor');
+    const asker = stored ? askerOf(ctx, scope) : undefined;
+    const tags = def.cache?.tags ?? [];
     // The authority is part of the key on EVERY read, cached or not, because there is one key
     // function and a second one beside it is what this package's own rule forbids: keyed on the name,
     // the input and the tags alone, the process-wide tier handed one org's rows to the next org that
     // asked for them. `actor` when the declaration named no scope, always.
     // The PARSED input, never `raw`: a key the schema strips (`?junk=N`) would otherwise be a new
-    // entry and a database read per value, each evicting a hot one (`read-cache-key.test.ts`).
-    const tags = def.cache?.tags ?? [];
-    const key = cacheKeyFor(name, input, tags, asked ? `asked:${authority}` : authority);
+    // entry and a database read per value, each evicting a hot one (`read-cache-key.test.ts`). And as
+    // the rule and `sql` are handed it: either may write to it.
+    const prefix = asked ? 'asked:' : '';
+    const key = asker && cacheKeyFor(name, input, tags, `${prefix}${asker.authority}`);
+    // Whether THIS call executed, for the audit record: a refused one is no replay, a memo or tier hit is.
+    const replayed = (is: boolean): void => {
+      if (trace !== null) trace.replayed = is;
+    };
+    replayed(false);
+    const source = built(target, input, ctx, options, { canned, asking: asker?.look });
+    replayed(true);
+    asker?.look();
+    // Looked right before `from()`'s own function starts: a tier was asked since the key was made.
+    const execute = () => {
+      asker?.look();
+      return inside(ctx, () => source.execute());
+    };
+    // `timeoutMs` runs the source inside its own bounded read transaction — on the primary, since a
+    // transaction is pinned there. Inside `judgedRead`, so a fired bound is judged like any refusal.
+    const bound = def.timeoutMs;
+    const run = (): Promise<readonly object[]> => {
+      replayed(false);
+      const bounded = () => withStatementTimeout(bound ?? 0, execute);
+      return judgedRead(target, name, bound === undefined ? execute : bounded);
+    };
+    // Canned rows, or no key can name this actor's facts, or the rule or the scope changed them itself.
+    if (asker === undefined || key === undefined || asker.moved()) return { run };
     const through: Through = (read) => {
-      // `fresh` is the caller saying no cache may answer this one — the memo included, a memo being
-      // a cache whose lifetime is the request. It still *publishes* into the memo: this read is the
-      // newest answer the request has, so the next plain read of the key joins it rather than the
-      // entry a write earlier in the request already moved past.
-      if (options.fresh === true) return readFresh(ctx, key, read);
+      // `fresh`: no cache may answer this one, the memo included. It still *publishes* into the memo:
+      // it is the newest answer the request has, so the next plain read of the key joins it rather
+      // than the entry a write earlier in the request already moved past.
+      if (options.fresh === true) return readFresh(own, key, read);
       // `cache:` buys the tier, never the memo: a read asked twice in one request is one execution
-      // whether or not its author opted into caching.
-      // A declared `cache:` with no `ttlMs` gets one anyway. Tags are the primary eviction, but a
-      // read whose tags never fire would otherwise hold one entry per distinct input for the life of
-      // the process — a paginated feed over 10k tenants is 10k immortal entries.
+      // whether or not its author opted into caching. One with no `ttlMs` gets one anyway: a read whose
+      // tags never fire would otherwise hold an entry per distinct input for the life of the process.
       return def.cache === undefined
-        ? readOnce(ctx, key, read)
-        : readThroughLeased(ctx, key, def, read, tags);
+        ? readOnce(own, key, read)
+        : readThroughLeased(own, key, def, read, tags);
     };
     return { run, kept: { asker, through } };
   });
@@ -345,7 +341,14 @@ async function buildSource(
   trace: ReadTrace | null,
 ): Promise<{ readonly source: SqlSource<object>; readonly input: unknown }> {
   const input = await admitInput(target, raw, ctx, options, trace);
-  return { source: built(target, input, ctx, options), input };
+  const canned = rowsOverrideOf(defOf(target));
+  return { source: built(target, input, ctx, options, { canned }), input };
+}
+
+/** What one build goes by: the canned rows there were then, and who hears that the rule is asked. */
+interface Build {
+  readonly canned: RowsOverride | undefined;
+  readonly asking?: (() => void) | undefined;
 }
 
 /** All after the parse, in one synchronous step: the rule, then the source under its scope. */
@@ -354,11 +357,12 @@ const built = (
   input: unknown,
   ctx: Ctx,
   options: SourceOptions,
-  asking?: () => void,
-): SqlSource<object> => {
-  const readsRow = decide(target, input, ctx, options);
-  return sourceOver(target, input, ctx, options, { readsRow, asking });
-};
+  how: Build,
+): SqlSource<object> =>
+  inside(ctx, () => {
+    decide(target, input, ctx, options);
+    return sourceOver(target, input, ctx, options, how);
+  });
 
 /** `sql()` — or the canned rows — over an input `admit` already let through. */
 function sourceOver(
@@ -366,13 +370,11 @@ function sourceOver(
   input: unknown,
   ctx: Ctx,
   options: SourceOptions,
-  how: Omit<RowRule, 'live'>,
+  { canned, asking }: Build,
 ): SqlSource<object> {
-  const canned = rowsOverrideOf(defOf(target));
   if (canned !== undefined) {
-    const rows = canned;
     return from(queryName(target), () =>
-      typeof rows === 'function' ? rows({ input, ctx }) : rows,
+      typeof canned === 'function' ? canned({ input, ctx }) : canned,
     );
   }
   // `sql` and the source's `execute` are where `errors:` judges a throw (`declared-errors.ts`).
@@ -384,7 +386,7 @@ function sourceOver(
   // build, which has no admitted subject to decide about.
   const subject = { actor: actorOf(ctx), input, ctx, query: queryName(target) };
   const surface = options.surface ?? 'server';
-  const rule = { ...how, live: target.isLive };
+  const rule = { live: target.isLive, asking };
   const source =
     options.unenforced === undefined
       ? composeScope(built, defOf(target).policy, subject, surface, rule)
@@ -470,8 +472,8 @@ async function admitInput(
   return input;
 }
 
-/** The policy over the parsed input, at once: whether its rule read a row it was not given. */
-function decide(target: AnyQuery, input: unknown, ctx: Ctx, options: SourceOptions): boolean {
+/** The policy over the parsed input, at once. A rule heard to read a row it is not given is said. */
+function decide(target: AnyQuery, input: unknown, ctx: Ctx, options: SourceOptions): void {
   const { policy } = defOf(target);
   const name = queryName(target);
   const { unenforced } = options;
@@ -488,12 +490,11 @@ function decide(target: AnyQuery, input: unknown, ctx: Ctx, options: SourceOptio
     // once-per-query-id window — never a per-request path — and core's logger costs one level
     // comparison when nothing is listening.
     logger.debug('query.policy.unenforced', { query: name, reason: unenforced });
-    return false;
+    return;
   }
   const subject = { actor: actorOf(ctx), input, ctx, query: name };
   const readsRow = guardQueryReadsRow(policy, subject, options.surface ?? 'server');
   // A download has no rows: a scope on it is applied to nothing, whatever its rule reads.
   const scopeless = target.download === true && policy.scope !== undefined;
   if (readsRow || scopeless) warnRowRuleUnasked(target, policy);
-  return readsRow;
 }

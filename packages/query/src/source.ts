@@ -6,7 +6,7 @@
  */
 
 import type { Ctx } from '@ultimat3/core';
-import { runWithContext, withChildContext } from '@ultimat3/core';
+import { runWithContext, useContext, withChildContext } from '@ultimat3/core';
 import type { ScopedNode } from '@ultimat3/entity';
 import { compareByKind } from '@ultimat3/entity';
 import type { ScopeNode } from '@ultimat3/policy';
@@ -82,46 +82,59 @@ export type RowProvider<TRow> =
   | readonly TRow[]
   | ((window: RowWindow) => readonly TRow[] | Promise<readonly TRow[]>);
 
+/** The context each `pinned` one was made of: stores go by it, and it may hold another actor by now. */
+const owns = new WeakMap<Ctx, Ctx>();
+export const ownContext = (ctx: Ctx): Ctx => owns.get(ctx) ?? ctx;
+
 /**
- * `source`, executing under `ctx` — the context it was BUILT in. A `from()` source produces its
- * rows at `execute()` (a tenant-scoped repository call, which derives its tenant from
- * `tryUseContext()`), after the build's frame returned. Every method runs under `ctx`, so a source
- * of the app's own that reads `useContext()` in `seek` or `total` does too, and what those two
- * return is bound the same way. `actor` is who was admitted: a request's context is one object that
- * can be given another.
+ * `ctx` with the actor it has now, for every callback of one read. One that `ctxOf` made cannot be given
+ * another and is answered as it is. An HTTP request's is written to while it runs: its reads are handed
+ * a copy, and its services, which follow the request's actor, are then made for this one.
  */
-export function executingAs<TRow>(
-  ctx: Ctx,
-  source: SqlSource<TRow>,
-  actor = ctx.actor,
-): SqlSource<TRow> {
+export function pinned(ctx: Ctx): Ctx {
+  const own = Object.getOwnPropertyDescriptors(ctx);
+  if (owns.has(ctx) || (Object.isFrozen(ctx) && 'value' in own.actor)) return ctx;
+  const { actor } = ctx;
+  let made: Ctx | undefined;
+  const services = (): Ctx => {
+    if (ctx.actor === actor) return ctx;
+    made ??= runWithContext(ctx, () => withChildContext({ actor }, useContext));
+    return made;
+  };
+  const late = Object.entries(own).flatMap(([name, { get, enumerable }]) =>
+    get === undefined ? [] : [[name, { get: () => Reflect.get(services(), name), enumerable }]],
+  );
+  const held: Ctx = Object.create(Object.getPrototypeOf(ctx), {
+    ...own,
+    ...Object.fromEntries(late),
+    actor: { value: actor, enumerable: true },
+  });
+  owns.set(held, ctx);
+  return held;
+}
+
+/** `run` in the context a `pinned` one was made of, or in a child of it once that holds another actor. */
+export function inside<T>(ctx: Ctx, run: () => T): T {
+  const [own, { actor }] = [ownContext(ctx), ctx];
+  return runWithContext(own, own.actor === actor ? run : () => withChildContext({ actor }, run));
+}
+
+/**
+ * `source`, executing `inside` the context it was BUILT in. A `from()` source produces its rows at
+ * `execute()` (a tenant-scoped repository call, which derives its tenant from `tryUseContext()`), after
+ * the build's frame returned. Every method runs there, `seek` and `total` and what they return too.
+ */
+export function executingAs<TRow>(ctx: Ctx, source: SqlSource<TRow>): SqlSource<TRow> {
   const { total, seek } = source;
-  const as = <T>(run: () => T): T =>
-    runWithContext(ctx, ctx.actor === actor ? run : () => withChildContext({ actor }, run));
+  const bound = (make: () => SqlSource<TRow>) => executingAs(ctx, inside(ctx, make));
   return {
-    toSQL: () => as(() => source.toSQL()),
-    shape: () => as(() => source.shape()),
-    execute: () => as(() => source.execute()),
-    ...(total === undefined
-      ? {}
-      : {
-          total: () =>
-            executingAs(
-              ctx,
-              as(() => total.call(source)),
-              actor,
-            ),
-        }),
+    toSQL: () => inside(ctx, () => source.toSQL()),
+    shape: () => inside(ctx, () => source.shape()),
+    execute: () => inside(ctx, () => source.execute()),
+    ...(total === undefined ? {} : { total: () => bound(() => total.call(source)) }),
     ...(seek === undefined
       ? {}
-      : {
-          seek: (after, limit) =>
-            executingAs(
-              ctx,
-              as(() => seek.call(source, after, limit)),
-              actor,
-            ),
-        }),
+      : { seek: (after, limit) => bound(() => seek.call(source, after, limit)) }),
   };
 }
 
@@ -141,6 +154,16 @@ export const boundTo = <T, B extends { readonly source: SqlSource<T> }>(
 export function from<TRow extends object>(entity: string, rows: RowProvider<TRow>): Builder<TRow> {
   return new Builder<TRow>(entity, rows, [], [], null, null, []);
 }
+
+/** `items` in an array that clones, spreads and prints as any does, and tells `heard` of a read. */
+const listening = <T>(items: readonly T[], heard: () => void): readonly T[] =>
+  items.reduce<T[]>((list, item, at) => {
+    const get = (): T => {
+      heard();
+      return item;
+    };
+    return Object.defineProperty(list, at, { get, enumerable: true, configurable: true });
+  }, []);
 
 export class Builder<TRow extends object> implements SqlSource<TRow> {
   constructor(
@@ -173,7 +196,9 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
   }
 
   compare(column: string, op: FilterOp, value: unknown): Builder<TRow> {
-    return this.derive({ filters: [...this.filters, { column, op, value }] });
+    // Compared again once the provider has answered: a list of the app's own may be another by then.
+    const held = Array.isArray(value) ? [...value] : value;
+    return this.derive({ filters: [...this.filters, { column, op, value: held }] });
   }
 
   /**
@@ -256,22 +281,17 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
     // `scoped()` declared it, and entity's `PredicateNode` structurally (`scope.ts`).
     const nodes = this.nodes as readonly ScopeNode[] as readonly ScopedNode[];
     let lookedInto = false;
+    const heard = (): void => {
+      lookedInto = true;
+    };
     const window: RowWindow = {
       after: this.after,
       limit: this.rowLimit,
       order: keys,
       filters: this.filters,
-      // Having the list is not applying it: a copy of the window has it. Its length, an item or an
-      // iterator is asked for by a function that does something with it, and what, is not seen. With
-      // no hop in it the builder applies it again, and it is plain data, which can be cloned.
-      nodes: !this.needsProvider
-        ? nodes
-        : new Proxy(nodes, {
-            get(list, name) {
-              lookedInto = true;
-              return Reflect.get(list, name);
-            },
-          }),
+      // Having the list is not applying it: a spread of the window has it. An item is asked for by a
+      // function that does something with it, and what, is not seen. With no hop the builder applies it.
+      nodes: this.needsProvider ? listening(nodes, heard) : nodes,
     };
     const source = typeof this.rows === 'function' ? await this.rows(window) : this.rows;
     // Only the provider's statement can answer a hop, and it never looked: rows nobody narrowed.

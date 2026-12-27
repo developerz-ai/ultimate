@@ -68,6 +68,25 @@ describe('unit · memoryLocks', () => {
     expect(await locks.run('k', undefined, async () => 'next')).toBe('next');
   });
 
+  test('a patient turn waits past the bound, and holds its key until its work is done', async () => {
+    const locks = memoryLocks(1);
+    const order: string[] = [];
+    const release = Promise.withResolvers<void>();
+    const held = locks.turn('k', undefined, async () => {
+      await release.promise;
+      order.push('holder done');
+    });
+    const patient = locks.turn('k', undefined, () => order.push('patient ran'), true);
+    // The one beside it has the bound, so once it gave up the bound is past for both.
+    const bounded = locks.turn('k', undefined, () => order.push('never'));
+    expect(await bounded.catch(() => 'gave up')).toBe('gave up');
+    // The holder's work is under way still, and so nothing behind it began.
+    expect(order).toEqual([]);
+    release.resolve();
+    await Promise.all([held, patient]);
+    expect(order).toEqual(['holder done', 'patient ran']);
+  });
+
   test('a sole waiter giving up leaves the holder holding: a newcomer still waits', async () => {
     const locks = memoryLocks(20);
     const order: string[] = [];

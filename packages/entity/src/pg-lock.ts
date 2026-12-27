@@ -15,7 +15,7 @@ import {
 } from '@ultimat3/db';
 import type { EntityCore } from './entity';
 import { notFound } from './errors';
-import { lockKeyInput, lockKeysInput } from './lock-key';
+import { lockKeyInput, lockKeysInput, seedLockTold } from './lock-key';
 import { lockHeldOutsideTx } from './lock-unsupported';
 import { decodeRow, type PhysicalRow } from './pg-row';
 import { selectStatement } from './pg-sql';
@@ -30,6 +30,25 @@ const lockedRow = <Row>(entity: EntityCore<Row>, plan: ReturnType<typeof idPlan>
 /** Scoped to the transaction: COMMIT and ROLLBACK release it, and a dropped connection does too. */
 const advisoryLock = (input: string): SqlFragment =>
   sql`select pg_advisory_xact_lock(hashtextextended(${input}::text, 0))`;
+
+/**
+ * One key's lock. The seeds' says the isolation of its transaction in the same round trip: only the
+ * driver whose transaction it is can (`seedLock`).
+ */
+const takeKey = async (
+  client: DbClient,
+  input: string,
+  told: ReturnType<typeof seedLockTold>,
+): Promise<void> => {
+  if (told === undefined) {
+    await client.query(advisoryLock(input));
+    return;
+  }
+  const [row] = await client.query<{ readonly isolation: string }>(
+    sql`select current_setting('transaction_isolation') as isolation, pg_advisory_xact_lock(hashtextextended(${input}::text, 0))`,
+  );
+  if (row !== undefined) told(row.isolation);
+};
 
 /**
  * Every input, one round trip, in the order given: a `values` list is scanned in list order and the
@@ -49,11 +68,10 @@ const advisoryLocks = (inputs: readonly string[]): SqlFragment =>
 const held = async (
   entityName: string,
   op: 'holdKey' | 'holdKeys',
-  lock: SqlFragment,
-  client: () => DbClient,
+  take: () => Promise<unknown>,
 ): Promise<void> => {
   if (currentTx() === undefined) throw lockHeldOutsideTx(entityName, op);
-  await withStatementAttribution(entityName, op, () => client().query(lock));
+  await withStatementAttribution(entityName, op, take);
 };
 
 export const postgresLocks = <Row>(
@@ -77,7 +95,7 @@ export const postgresLocks = <Row>(
     const input = lockKeyInput(entity, key, options);
     return postgresTransactor(pinned === undefined ? {} : { client: pinned }).run(async (tx) => {
       await withStatementAttribution(entity.$name, 'lockKey', () =>
-        client().query(advisoryLock(input)),
+        takeKey(client(), input, seedLockTold(options)),
       );
       return fn(tx);
     });
@@ -93,9 +111,13 @@ export const postgresLocks = <Row>(
     });
   },
 
-  holdKey: async (key, options) =>
-    held(entity.$name, 'holdKey', advisoryLock(lockKeyInput(entity, key, options)), client),
+  holdKey: async (key, options) => {
+    const input = lockKeyInput(entity, key, options);
+    return held(entity.$name, 'holdKey', () => takeKey(client(), input, seedLockTold(options)));
+  },
 
-  holdKeys: async (keys, options) =>
-    held(entity.$name, 'holdKeys', advisoryLocks(lockKeysInput(entity, keys, options)), client),
+  holdKeys: async (keys, options) => {
+    const locks = advisoryLocks(lockKeysInput(entity, keys, options));
+    return held(entity.$name, 'holdKeys', () => client().query(locks));
+  },
 });

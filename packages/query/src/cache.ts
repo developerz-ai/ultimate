@@ -27,7 +27,8 @@ import {
   memoryTxOpen,
 } from '@ultimat3/entity/internal/memory-tx';
 import { fill } from './cache-fill';
-import { keepable } from './row-tally';
+import { keepable, readUnkept } from './row-tally';
+import { ownContext } from './source';
 
 /**
  * A `cache:` block with no `ttlMs`. Tag invalidation is the primary eviction, so this is the
@@ -239,7 +240,10 @@ export interface Asker {
   readonly moved: () => boolean;
 }
 
-/** Made in the synchronous step that asked the rule and built the source; none where there is no key. */
+/**
+ * Made before the rule is asked and the source is built, and asked again after it: a scope that changes
+ * the facts it has just read is no answer for either set. None where there is no key.
+ */
 export function askerOf(ctx: Ctx, scope: QueryCacheScope): Asker | undefined {
   const { actor } = ctx;
   const authority = sharedAuthority(actor, scope);
@@ -248,12 +252,15 @@ export function askerOf(ctx: Ctx, scope: QueryCacheScope): Asker | undefined {
   const unmoved = scope === 'actor' ? unmovedSince(actor) : () => false;
   const same = (who: Actor): boolean =>
     (who === actor && unmoved()) || sharedAuthority(who, scope) === authority;
+  // Every callback is handed the actor admitted. `from()` may still ask `useContext()` after a wait, and
+  // find whom the request was given in the meantime.
+  const own = ownContext(ctx);
+  const begun = own.actor;
   let moved = false;
   return {
     authority,
     look: () => {
-      // The rule is asked with the actor admitted; `from()` may find another one in the context.
-      moved ||= !same(actor) || (ctx.actor !== actor && !same(ctx.actor));
+      moved ||= !same(actor) || (own.actor !== begun && !same(own.actor));
     },
     moved: () => moved,
   };
@@ -261,13 +268,10 @@ export function askerOf(ctx: Ctx, scope: QueryCacheScope): Asker | undefined {
 
 /** Carries an answer past every store: whoever it was read for was another at some look. */
 class MovedAnswer extends InternalError {
-  constructor(
-    readonly rows: readonly object[],
-    readonly readBy: object,
-  ) {
+  constructor() {
     super({
-      cause: 'the actor was another while this was read, so its answer is served and not kept',
-      fix: 'readHeld(admitted)   // the stores are asked through it: it answers with the rows',
+      cause: 'the actor was another while this was read, so its answer is not kept',
+      fix: 'readHeld(ctx, admitted)   // the stores are asked through it: it reads again',
     });
   }
 }
@@ -283,38 +287,45 @@ export interface HeldRead {
   readonly kept?: { readonly asker: Asker; readonly through: Through };
 }
 
-/** How many reads made for somebody who moved one caller waits for, before it reads for itself. */
-export const MAX_MOVED_FLIGHTS = 3;
+/** How many answers for somebody who moved one caller passes by, before it reads for itself. */
+export const MAX_MOVED = 3;
 
 /**
  * One read through the stores, kept only under an identity that held wherever it was looked at. Facts are
  * the app's own objects: a `Set` that gained a friend while the rows were on their way let the friend's
  * rows in, and the key it was filed under is of who the actor was before.
  *
- * The caller has its rows all the same. Whoever waited for them under that key may be another by now, or
- * in another request: it is `admitted` again, rule, scope, `sql` and key, and asks the stores under the
- * key it has now, so that all who waited with one key are one read.
+ * Whatever answered, the memo, a tier, another's read or this one's own, the caller looks at its OWN facts
+ * last: whoever waited may have lost the friend that whoever read still has. Moved, it is `admitted` again,
+ * rule, scope, `sql` and key, and asks the stores under the key it has now, so that all who waited with one
+ * key are one read. After `MAX_MOVED` it reads alone, and that is kept nowhere.
  *
  * What no look sees: a fact that `from()` reads after an `await` of its own, changed and changed back.
  */
-export async function readHeld(admitted: () => HeldRead): Promise<readonly object[]> {
-  for (let flights = 0; ; flights += 1) {
+export async function readHeld(ctx: Ctx, admitted: () => HeldRead): Promise<readonly object[]> {
+  for (let passed = 0; ; passed += 1) {
     const { run, kept } = admitted();
-    if (kept === undefined || flights === MAX_MOVED_FLIGHTS) return await run();
-    const call = {};
+    if (kept === undefined || passed === MAX_MOVED) return await readAlone(ctx, run);
+    const { asker, through } = kept;
+    const read = async (): Promise<readonly object[]> => {
+      const rows = await run();
+      asker.look();
+      if (asker.moved()) throw new MovedAnswer();
+      return keepable(rows);
+    };
     try {
-      return await kept.through(async () => {
-        const rows = await run();
-        kept.asker.look();
-        if (kept.asker.moved()) throw new MovedAnswer(rows, call);
-        return keepable(rows);
-      });
+      const rows = await readUnkept(() => through(read));
+      asker.look();
+      if (!asker.moved()) return rows;
     } catch (error) {
       if (!(error instanceof MovedAnswer)) throw error;
-      if (error.readBy === call) return error.rows;
     }
   }
 }
+
+/** A read no store is asked for. It is one the request made all the same: see `noteReadIn`. */
+const readAlone = (ctx: Ctx, run: Run): Promise<readonly object[]> =>
+  placeOf(ctx, '').inside ? run() : current(ctx, run);
 
 /**
  * Deterministic: same query + same input + same tags + same authority => same key.

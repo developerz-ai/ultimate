@@ -101,9 +101,8 @@ describe('builtinT.money', () => {
     expect(result.issues?.length).toBe(1);
     expect(result.issues?.[0]?.path).toEqual(['scale']);
     expect(validate(builtinT.money, { minor: 2, currency: 'USD', scale: -1 }).issues).toBeDefined();
-    expect(
-      validate(builtinT.money, { minor: 2, currency: 'USD', scale: '6' }).issues,
-    ).toBeDefined();
+    const stringScale = validate(builtinT.money, { minor: 2, currency: 'USD', scale: '6' });
+    expect(stringScale.issues).toBeDefined();
   });
 
   test('rejects a scale past the representable maximum', () => {

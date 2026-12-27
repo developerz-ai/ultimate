@@ -15,7 +15,7 @@ import { markPreInput, type PreInputRun, preInputRun } from './pre-input-brand';
 import type { Actor } from './roles';
 import { isAboutRow } from './row-error';
 import { conjoined, type PolicyScope } from './scope';
-import { markGrant, markPublic } from './scope-fix';
+import { markClause, markPublic } from './scope-fix';
 
 export type PolicyDecision =
   | { readonly allowed: true }
@@ -221,7 +221,7 @@ const permissionClause = <I, R>(
       return record(recorder, this, depth, asDecision(result, label));
     },
   };
-  if (clause === undefined) markGrant(policy);
+  markClause(policy, clause?.reads);
   return markPreInput(policy, (args, recorder, depth) => {
     const gated = gate(args.actor);
     if (gated.refused !== undefined) return record(recorder, policy, depth, gated.refused);

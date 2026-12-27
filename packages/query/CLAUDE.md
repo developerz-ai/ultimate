@@ -64,8 +64,8 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 
 - Every surface goes through `sourceFor`: the policy's actor half (`guardQueryBeforeInput`), parse input,
   evaluate policy, build the source. A second read path is the one unforgivable change here.
-- **A `live: true` read asks its rule per row on EVERY surface**, as the socket does, when the rule READ
-  `row` on admission (`guardQueryReadsRow`); then its key is the actor's and a page is cut from the whole
+- **A `live: true` read asks its rule per row on EVERY surface**, as the socket does, unless none of it
+  is handed a row (`asksPerRow`, no probe); then its key is the actor's and a page is cut from the whole
   read (`windowOfWhole`), so a cursor is about served rows alone. Neither live nor scoped: a warning,
   rows unchanged until a major. A throw about a row (`isAboutRow`) drops it; any other, or more throws
   than admitted rows (`RowTally`), fails the read. `row-rule.test.ts`, `row-throws.test.ts`.
@@ -272,8 +272,8 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 - **A cache key carries the read's AUTHORITY** (`readAuthority`; `cacheKeyFor`'s fourth argument is
   required). `scope` defaults to `'actor'`; `'tenant'` with no `orgId` narrows to the actor.
   **`'actor'` is core's `actorAuthority`**: grant set and facts. `undefined` (`sharedAuthority`) skips
-  tier and memo. Looked at again before each reader of facts (`askerOf`): moved, none is
-  kept (`read-held.test.ts`). Rows a rule was asked about: `asked:`.
+  tier and memo. Looked at before each reader of facts (`askerOf`), the caller's own last:
+  moved, reread (`readHeld`). Rows a rule was asked about: `asked:`.
 - **`cache.ttlMs` is judged at `query()`** (`X_QUERY_CACHE_TTL_INVALID`). A `cache:` read always
   expires: `def.cache.ttlMs ?? DEFAULT_READ_CACHE_TTL_MS` (60 s); an unset TTL is OMITTED so the tier
   defaults.

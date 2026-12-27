@@ -32,6 +32,10 @@ export type PositionComparison =
   | { readonly verdict: 'unknown' }
   | { readonly verdict: 'changed' | 'unchanged'; readonly position: string };
 
+export type Verdict = PositionComparison['verdict'];
+/** Told how the position a page was read at compares, where the join compared one. */
+export type OnComparison = (verdict: Verdict) => void;
+
 export async function comparePosition(
   transport: Transport,
   name: Topic,
@@ -63,6 +67,17 @@ export class SeatPages {
       if (pages.size <= MAX_SEAT_PAGES) break;
       pages.delete(oldest);
     }
+  }
+
+  /**
+   * What a page is, once its position was compared: told to read again where that has moved, and
+   * `changed` where an event went by as its seat was held, whatever the comparison had read before. The
+   * roster carries it: a notice that found the socket full was dropped, and is no proof.
+   */
+  answer(socket: SyncSocket, name: Topic, eventPosition: string, verdict: Verdict): Verdict {
+    if (this.#read.get(socket)?.get(name)?.has(eventPosition) !== true) return 'changed';
+    if (verdict !== 'unchanged') this.tell(socket, name, eventPosition);
+    return verdict;
   }
 
   forget(socket: SyncSocket, name: Topic): void {

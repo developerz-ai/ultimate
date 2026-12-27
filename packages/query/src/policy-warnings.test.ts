@@ -187,11 +187,11 @@ describe('a scope with a hop over a provider that never looks at it', () => {
   test('is served by a provider that reads the nodes, late or through a copy', async () => {
     const applied = over('applied', async (window) => {
       await Promise.resolve();
-      return (window.nodes ?? []).length === 1 ? ROWS.slice(1) : ROWS;
+      return (window.nodes ?? []).some((node) => 'via' in node) ? ROWS.slice(1) : ROWS;
     });
     expect(idsOf(await runQuery(applied, {}, { ctx: ctx() }))).toEqual(['d2']);
     await runQuery(
-      over('copied', (window) => ({ ...window }).nodes?.length === 1 ? ROWS : []),
+      over('copied', (window) => ({ ...window }).nodes?.some((node) => 'via' in node) ? ROWS : []),
       {},
       { ctx: ctx() },
     );
