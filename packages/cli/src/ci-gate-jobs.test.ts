@@ -151,6 +151,44 @@ describe('ci-gate-jobs · the checkout a gate is judged by', () => {
       expect(named(other), other).toEqual([]);
     }
   });
+
+  test('gets no base from a fetch in a checkout below it, whosever that is', () => {
+    const fetch = (folder: string, run = 'git fetch origin main') => ({
+      run,
+      'working-directory': folder,
+    });
+    for (const repository of ['acme/tools', expression('github.repository')]) {
+      const tools = checkout({ repository, path: 'tools' });
+      expect(jobOf(checkout(), tools, fetch('tools'), gate), repository).toHaveLength(1);
+      expect(jobOf(checkout(), tools, fetch('tools/bin'), gate), repository).toHaveLength(1);
+      // A folder of its own is in it, before there is another checkout there and beside one.
+      expect(jobOf(checkout(), fetch('tools'), tools, gate), repository).toEqual([]);
+      expect(jobOf(checkout(), tools, fetch('apps'), gate), repository).toEqual([]);
+      // Where the text does not say the folder, it may be this one.
+      const [any, up] = [expression('inputs.at'), 'cd .. && git fetch origin main'];
+      expect(jobOf(checkout(), tools, fetch(any), gate), repository).toEqual([]);
+      expect(jobOf(checkout(), tools, fetch('tools', up), gate), repository).toEqual([]);
+    }
+    // And a gate in the checkout of another repository runs none of this one's apps.
+    const other = checkout({ repository: 'acme/tools' });
+    expect(jobOf(checkout(), other, gate)).toEqual([]);
+  });
+
+  test('is asked once what was fetched into it, however many gates run there', () => {
+    const reads = (gates: number): number => {
+      let count = 0;
+      const fetch = {
+        run: 'git fetch origin main',
+        get 'working-directory'() {
+          count += 1;
+          return '.';
+        },
+      };
+      expect(jobOf(checkout(), fetch, ...Array.from({ length: gates }, () => gate))).toEqual([]);
+      return count;
+    };
+    expect(reads(200)).toBe(reads(2));
+  });
 });
 
 describe('ci-gate-jobs · what a script is handed', () => {

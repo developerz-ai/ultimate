@@ -30,6 +30,7 @@ describe('x doctor · a local action, by the folder its step names', () => {
     ['outside .github', 'ci/base/action.yml', './ci/base'],
     ['with a slash behind it', 'ci/base/action.yaml', './ci/base/'],
     ['at the root of the repository', 'action.yml', './'],
+    ['in a folder that begins with two dots', '..ci/base/action.yml', './..ci/base'],
     ['below .github', '.github/actions/deep/base/action.yml', './.github/actions/deep/base'],
   ])('%s: its fetch counts', async (_where, path, uses) => {
     expect(await named(path, 'git fetch origin main', uses)).toBe(0);

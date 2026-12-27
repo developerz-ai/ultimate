@@ -74,7 +74,8 @@ async function localActions(
   const actions = new Map<string, readonly Fields[]>();
   for (const uses of new Set(workflows.flatMap(localUses))) {
     const folder = join(repository, uses);
-    if (posixRelative(repository, folder).startsWith('..')) continue;
+    // Out of the repository, which a folder that only begins with two dots is not.
+    if (/^\.\.(?:\/|$)/.test(posixRelative(repository, folder))) continue;
     const file = ['action.yml', 'action.yaml']
       .map((name) => join(folder, name))
       .find((path) => existsSync(path));

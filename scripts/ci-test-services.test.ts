@@ -181,6 +181,8 @@ describe('unit · the standby of the test services', () => {
     // No receiver at all is an empty answer; one that waits for its primary has another word.
     for (const status of ['', 'waiting\n', 'stopping\n'])
       expect(await healthy(0, status), status).toBe(false);
+    // One that streams and takes no connection is of no use to a suite either.
+    expect(await healthy(1, 'streaming\n')).toBe(false);
   });
 
   test('its primary keeps the WAL of a while, so a pause of the machine does not cut it off', async () => {

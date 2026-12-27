@@ -46,8 +46,9 @@ describe('unit · Bun is asked for again when its download is refused', () => {
   });
 
   // Five seconds after a refusal came the same one. And all the jobs of a run are refused at once:
-  // asked for again in the same second, they are the burst that was refused.
-  test('it waits half a minute, then a minute and a half, and no two jobs the same time', async () => {
+  // asked for again in the same second, they are the burst that was refused. Chance spreads them; two
+  // may still meet.
+  test('it waits half a minute, then a minute and a half, each up to half as long again by chance', async () => {
     const waits = (await stepsOf('bun')).filter((step) => step.run !== undefined);
     const spans = waits.map((step) => {
       const [, from, to] = /Get-Random -Minimum (\d+) -Maximum (\d+)/.exec(step.run ?? '') ?? [];
@@ -55,8 +56,10 @@ describe('unit · Bun is asked for again when its download is refused', () => {
       expect(step.run).toContain('::notice::');
       return [Number(from), Number(to)] as const;
     });
-    expect(spans.map(([from]) => from)).toEqual([30, 90]);
-    for (const [from, to] of spans) expect(to - from).toBeGreaterThanOrEqual(15);
+    expect(spans).toEqual([
+      [30, 45],
+      [90, 135],
+    ]);
   });
 
   test('every setup starts with it, and downloads Bun by no other way', async () => {
