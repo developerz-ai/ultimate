@@ -6,6 +6,7 @@ Part of the [CLI reference](CLI-Reference): `x build`, `x deploy`, production ro
 
 ```bash
 x build --target docker|binary|static|prebuilt [--tag name] [--out path] [--platform bun-target] [--no-preflight] [--no-capture] [--json]
+x build --record-lastmod [--json]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -16,6 +17,7 @@ x build --target docker|binary|static|prebuilt [--tag name] [--out path] [--plat
 | `--platform` | string | the host | binary target only: `bun-linux-x64`, `bun-linux-arm64`, `bun-windows-x64` or `bun-darwin-arm64`, passed to Bun as `--target` (the list is `BINARY_PLATFORMS` in `packages/cli/src/cmd-build.ts`). A Windows executable — `--platform bun-windows-x64`, or no `--platform` on a Windows host — is written as `<out>.exe`, and `data.artifact` names that file; `data.platform` echoes the flag. Any other value is `X_CLI_BAD_FLAG` before the gate runs, `fix: x build --target binary --platform bun-linux-x64`. For local runs and CI cross-compiles: a Windows host deploys the Linux image under Docker Desktop ([Deployment](Deployment)). `As of 2026-10-05` |
 | `--no-preflight` | boolean | off | skip the six static gate steps the build runs first (typecheck, lint, boundaries, filesize, package-shape, errors) — only when `x verify` has run them, as its `budgets` step does when it builds. Not on `prebuilt`. `As of 22.7` |
 | `--no-capture` | boolean | off | `static` only: stamp every `og.capture` card's `og:image` tags and photograph none, so no browser is needed (`X_SEO_CARD_BROWSER_MISSING` otherwise). `x verify`'s own build and `scripts/reference-app-gate.ts` pass it, and only they do — a deployable build takes the pictures. Reaches the app's `prerender.ts` as `ULTIMATE_BUILD_CAPTURE=off`. `As of 2026-11` |
+| `--record-lastmod` | boolean | off | builds nothing: writes each page's git date to `apps/web/.sitemap-lastmod.json`, [for an image `x` does not build](#an-image-x-does-not-build). Alone, with `--target docker` or with `--json`; every other flag of `x build` beside it is refused. `As of 2026-12-25` |
 
 A flag the chosen target never reads — `--tag` on `binary`/`static`, `--out` on `docker`, `--platform` on anything but `binary`, any of them on `prebuilt` — is `X_CLI_BAD_FLAG` before the gate runs, with `fix: x build --target <target>`.
 
@@ -35,7 +37,33 @@ All three are written by `x new`. A missing one is `X_BUILD_ENTRY_MISSING`, whos
 
 Runs the static verify steps first (`typecheck`, `lint`, `boundaries`, `filesize`, `package-shape`, `errors`); if any fail, exits non-zero without building. The build ID every target shares is a hash of the facts in the app's manifest, computed from the code at each build; `x manifest --json` prints it as `data.buildId`. Errors: `X_BUILD_ENTRY_MISSING`, `X_BUILD_FAILED`, `X_BUILD_OUT_UNSAFE`, `X_CLI_BAD_FLAG`; an unknown `--target` is `X_CLI_UNKNOWN_COMMAND` with `build --target docker` as the suggestion.
 
-With `seo.sitemap.lastmod: 'git'`, `--target docker` writes each page's git date to `apps/web/.sitemap-lastmod.json` for the image to copy, and removes the file when the build ends. `data.warnings` says when a clone is shallow or holds no history (`As of 2026-12`).
+### An image `x` does not build
+
+With `seo.sitemap.lastmod: 'git'` each page's git date goes into the image in a file, because an image has no history to ask. `--target docker` writes its own, `apps/web/.sitemap-lastmod.image.json`, and removes it when the build ends; `data.warnings` says when a clone is shallow or holds no history (`As of 2026-12`).
+
+`docker/build-push-action`, or a `docker build` of your own, needs `apps/web/.sitemap-lastmod.json` written before it:
+
+```yaml
+- uses: actions/checkout@v5
+  with:
+    fetch-depth: 0 # the whole history: a shallow clone dates every page at its oldest commit
+- uses: oven-sh/setup-bun@v2
+- run: bun install --frozen-lockfile
+- run: bunx x build --record-lastmod
+- uses: docker/build-push-action@v6
+  with:
+    context: . # the checkout; without it the action clones the repository, and the file is not there
+    file: docker/Dockerfile
+```
+
+It loads the app, asks git and writes; it runs no gate and needs no Docker. The file stays, so do not commit it. `data.pages` is `{ file, lastmod }` per page, `data.undated` the pages git holds no commit of as they are: never committed, or edited since. Those get no date from `--target docker` either. Where `--target docker` warns, this step exits non-zero and leaves no file:
+
+| Refused | `fix` |
+|---|---|
+| a shallow clone (`X_BUILD_FAILED`) | `git fetch --unshallow` |
+| no git work tree (`X_BUILD_FAILED`) | run it in a full clone |
+| `seo.sitemap.lastmod` is not `'git'` (`X_BUILD_FAILED`) | set it in `app.config.ts`, then the same command; or drop the step |
+| a module that does not import (its own code) | the finding's |
 
 ### `--target static` names every route it emitted, and every one it did not
 
@@ -45,6 +73,8 @@ With `seo.sitemap.lastmod: 'git'`, `--target docker` writes each page's git date
 |---|---|---|
 | `emitted` | `{ route, path, file }` | one **file**, and the declared route that produced it — `/blog/:slug` writes one row per prerendered path |
 | `skipped` | `{ route, surface, render, reason, why }` | one declared route that wrote nothing, and the cause |
+
+`data.precached` is a number: the files the export's service worker fetches ahead, for every visitor, on a first visit (`As of 2026-12-25`; absent without a worker). In the terminal: `precached  /sw.js  8 files, fetched ahead by every visitor`. What puts a page there: [the precache set](PWA-And-Offline#precache-set).
 
 **Every declared route is in exactly one of the two.** A route in neither is the defect this exists to close.
 

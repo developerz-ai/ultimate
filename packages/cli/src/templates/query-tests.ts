@@ -193,10 +193,10 @@ liveTest('two orgs subscribe: each is sent its own rows and writes', async ({ su
 });
 `;
 
-/** A patch is narrowed to the snapshot's columns (`narrowRow`): the view's, never the org's. */
+/** A patch holds the row as the read returned it: the view's columns, never the org's. */
 const NARROWED_PATCH = `
-  // The patched row is narrowed to the columns the snapshot carried — the view's — so the tenant
-  // column a change event holds never reaches a subscriber.
+  // The patched row is the one the read returns, the view's columns, so the tenant column a change
+  // event holds never reaches a subscriber.
   for (const row of ours.rows()) expect(row).not.toHaveProperty('orgId');`;
 
 /** Archiving is a write like any other: the row leaves the window it was in, for a subscriber too. */

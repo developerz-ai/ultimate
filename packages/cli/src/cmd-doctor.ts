@@ -3,6 +3,7 @@
 // work back to the reader.
 
 import { ENV_EXAMPLE_PATH, errorDocsUrl } from '@ultimat3/core';
+import { misplacedRouteFindings } from './app-boundaries-route-files';
 import { REQUIRED_BUN, versionAtLeast } from './app-root';
 import { doctorSpec } from './cmd-doctor-spec';
 import { pendingCodemodFindings } from './codemods/pending';
@@ -257,6 +258,8 @@ export async function reportDoctor(
   const superseded = await inApp('superseded workarounds', supersededFindings, []);
   const floors = await inApp('advisory floors', advisoryFloorFindings, []);
   const kit = await inApp('agent kit', kitWarnings, []);
+  // A page the scan never reads: its URL is a 404, and nothing else here lists pages.
+  const misplaced = await inApp('misplaced pages', misplacedRouteFindings, []);
   // An `x upgrade` driven by a CLI older than the codemod engine left files it owed.
   const codemods = await inApp(
     'pending codemods',
@@ -266,6 +269,7 @@ export async function reportDoctor(
   const reported = counted === undefined ? reminded : withProcessesReport(reminded, counted);
   const told = [
     ...warnings,
+    ...misplaced,
     ...(counted === undefined ? [] : processesWarnings(counted)),
     ...vendoredGuardWarnings(guardEntries),
     ...browserWarnings(browser),

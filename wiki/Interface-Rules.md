@@ -62,10 +62,16 @@ receiving the shipped guard's fixes; a row keeps the rule and states where it do
 |---|---|
 | `dialog-light-dismiss` | a raw `<dialog>` that does not close on Esc and an outside click (`closedby="any"`, or a commented opt-out), or whose own box carries the padding a backdrop-click fallback would read as outside |
 | `fixture-in-image` | a file the production image ships value-importing a devDependency or a test file |
-| `image-excluded-import` | a file the production image ships importing a path `docker/Dockerfile.dockerignore` drops |
+| `image-excluded-import` | a file the production image ships importing a path the image's ignore file drops |
 | `internal-href` | a literal internal link to a route `x.manifest.json` does not register; a `${…}` stands for any text, slashes included, so only a link no value could make right is listed |
 | `motion-reduced` | a moved box, a scroll-driven animation or `@view-transition` outside `(prefers-reduced-motion: no-preference)` |
 | `state-colour` | a state rule that repaints a coloured base's background without stating the text colour |
+
+Both image guards read the ignore file Docker reads: `<Dockerfile>.dockerignore`, else the root
+`.dockerignore`. The Dockerfile is the one a workflow, a compose file, `package.json` or a script
+builds (`docker build -f`, `file:`, `dockerfile:`, `x build --target docker`), else the only one in
+the app. Where neither settles it they read `docker/Dockerfile`'s, and the finding ends on
+`(judged by <file>: …)`, naming every Dockerfile it could be. `As of 2026-12`.
 
 **One for Solid 2, report only** (`As of 2026-12`): `severity: 'warning'` for every app, `"error"`
 in a new app's `guards/shipped.json`.
@@ -73,6 +79,13 @@ in a new app's `guards/shipped.json`.
 | Guard | What it refuses |
 |---|---|
 | `legacy-jsx-attribute` | a Solid 1 camelCase DOM attribute (`minLength`, `tabIndex`, `readOnly`, …) on a native JSX tag, which Solid 2 passes through unmapped; a component's prop is never read |
+
+**One for the app's own tests, report only** (`As of 2026-12`): `severity: 'warning'` for every app,
+`"error"` in a new app's `guards/shipped.json`.
+
+| Guard | What it refuses |
+|---|---|
+| `frozen-clock-limit` | in a `*.test.ts`, an upper limit on a difference of two `Date.now()` (`toBeLessThan`, `<`), or that difference in an error message: the test preload freezes `Date`, so the limit holds however long the work took. `performance.now()` keeps running; for time the test decides, `advanceClock(ms)` and an exact value. The block `using _ = realClock()` stands in is left alone; any other call of it exempts the whole file, and so does a call that moves the clock (`advanceClock`, `setFrozenClock`, fake timers): the guard cannot tell which of the file's checks depend on that move |
 
 `guards/shipped.json` present is the opt-in: absent, the app is legacy — a copy it holds runs in
 place of the shipped guard (`X_GUARD_VENDORED`, a warning, fix `x upgrade`), and a shipped guard it

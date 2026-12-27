@@ -158,7 +158,7 @@ leaves `joining` on the node's first answer; nothing waits for app traffic.
 | State | Entered when | Left when |
 |---|---|---|
 | `joining` | the subscribe is sent (on hold, and again on every reconnect); or the node refused it with `X_TRANSPORT_UNAVAILABLE` — its bus is away, which is its condition and not its verdict. The heartbeat re-asks every interval | the node's answer: a `records` channel's `replay-gap` (a fresh seat) or the `records` frame at a current cursor; an `events` channel's roster — sent on every seat, an empty one from a node with no presence (24.0.0) |
-| `catching-up` | a `replay-gap`, or a frame in a new epoch: the `catchUp` query is re-read, frames held behind it | the read lands → `live` (the held frames applied in order) |
+| `catching-up` | a records gap starts the `catchUp` read; a page-position gap calls `onGap` without a records read | records read lands: `live`; page-position gap: release (usually a refreshed island), or a new socket join |
 | `live` | as above | the socket drops → `offline`; a gap → `catching-up` |
 | `offline` | the page socket closed | it reopens → `joining` |
 | `failed` | the node **decided** against the subscribe — a policy denial, an undeclared channel, a cap (`error()` is the coded refusal; terminal until the socket reopens) — or a catch-up read failed (retried on the client's curve, and on the next open) | a successful retry → `live` |
@@ -167,6 +167,54 @@ A channel declared with **neither** `records` nor `events` carries nothing, so n
 join and it reads `joining` for as long as it is held.
 
 ## Channel events from a job or an action
+
+For page-backed events-only channels, capture a position **before** reading page state. Carry the
+JSON-safe string in island props, then pass it to the browser's subscription:
+
+```ts
+import { allow } from '@ultimat3/policy';
+import { channel, channelRef, useChannel } from '@ultimat3/realtime';
+import { captureChannelPosition } from '@ultimat3/realtime/server';
+
+// Browser-safe ref, in the application's channel-ref module.
+const orgFeedRef = channelRef('page-feed', { params: ['orgId'] });
+// Server declaration, in a separate server-only module.
+const orgFeed = channel(orgFeedRef, { policy: allow('public'), events: true });
+
+async function loadPage<State>(orgId: string, readPageState: (id: string) => Promise<State>) {
+  const position = await captureChannelPosition(orgFeed, { orgId });
+  const state = await readPageState(orgId);
+  return { position, state, orgId }; // Render as island props.
+}
+
+// Island module imports only the ref and browser hook. The application supplies scheduleRefresh.
+function holdPage(props: { position: string; orgId: string }, scheduleRefresh: () => void) {
+  return useChannel(orgFeedRef, { orgId: props.orgId }, {
+    position: props.position,
+    onEvent: () => scheduleRefresh(),
+    onGap: () => scheduleRefresh(),
+  });
+}
+```
+
+As of 2026-12, a fixed shared member per topic retains a unique opaque token for 24 hours.
+Application publishes replace it before live delivery, even with no subscribers; presence does
+not advance it. After installing the live bridge, a position-bearing events-only join compares
+the captured token. Changed or missing/expired state sends one explicit invalidation, not exact
+event replay. An unchanged token causes no extra page read; shared-socket gaps are routed by the
+requested token to its asking tabs, not to tabs holding another token. A seat whose policy has not
+answered for the socket's actor is not compared; with the yes, a page that was current is told of an
+event that went by meanwhile. Shared-state failures reject rather
+than claiming a trustworthy resume. Custom transports must implement shared state consistently
+across their nodes through `Transport.shared`; positions are neither timestamps nor node sequences.
+Each distinct held page position is compared, including multiple islands in one tab. A live event
+does not advance a page position: only a new page read supplies a new token. Shared-worker
+heartbeats retain each tab's comparisons so a transient refusal cannot turn an unchecked page live.
+Only events-only declarations support capture; mixed records/events declarations are refused.
+Legacy subscriptions skip the join comparison but still receive application-event position metadata.
+Every application publish awaits one shared-state write before bus delivery, including typing and
+cursor events. A shared-store failure rejects the publish without delivering the event even if the
+bus is healthy. Presence skips this write. Records `since` cursors keep their existing behavior.
 
 The `ChannelHub` lives in the `sync` role. Everything else publishes an event with
 `publishChannelEvent` (`./server`), on the bus the boot installed for the process — every role's
@@ -775,7 +823,7 @@ made it — a key already queued collapses as always, and nothing queued is ever
 - **Backpressure drops patch frames.** That is safe *only* because a re-snapshot is cheap: the drop
   is recorded on the socket (`desynced`) and the next delivery re-snapshots rather than diverging.
 - **A dropped `events` frame is not repaired** (a dropped `records` frame is: `replay-gap` once the
-  socket drains). An event has no cursor, no mark and no re-snapshot, so tier 1's `events` are
+  socket drains). An event has no replay cursor or re-snapshot, so tier 1's live `events` are
   **at most once**. Every refusal is counted — the series
   `channel_frames_dropped_total` (no labels: a topic is client-chosen, so a per-topic label is
   unbounded series one socket can mint), the log line `channel.frames_dropped` at `warn` carrying
@@ -784,7 +832,10 @@ made it — a key already queued collapses as always, and nothing queued is ever
   and removed — a per-socket count leaves exactly when loss is worst. Distinct from
   `SyncSocket.droppedFrames`, which counts every kind of frame one connection lost and dies with it.
   `records` frames carry a per-node `seq`/`epoch`, which is what lets them be repaired; `events`
-  carry none. **Anything that must arrive belongs on a live query or a `records` channel.**
+  carry no records cursor. Application events always carry `eventPosition` metadata, including for
+  legacy subscribers; only the join comparison is opt-in. It invalidates page state on a later join,
+  but never replays lost events or repairs a dropped live frame immediately.
+  **Anything that must arrive belongs on a live query or a `records` channel.**
 - **Bun's native WS pub/sub is not used.** `subscribeTopic` does not call `ws.subscribe` and the
   websocket config declares no `publishToSelf`; every channel message is one filtered `send` per
   socket through `SocketRegistry.deliver`, reading a per-topic index rather than walking the socket

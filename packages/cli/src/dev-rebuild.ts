@@ -93,6 +93,8 @@ export async function buildGeneration(
 /** What a rebuild reports to, read off `StartDevOptions`. */
 export interface DevRebuildOptions {
   readonly root: string;
+  /** A rebuild starts, before it reads a file: a save from here on is the next one's. */
+  readonly onStart?: (() => void) | undefined;
   readonly onReload?: (file: string, durationMs: number) => void;
   /**
    * `line` is the restart's own reason, rendered — a pinned module, a changed surface or a load
@@ -152,6 +154,7 @@ export function devRebuilder(
   const trigger = coalesceReloads(
     async (file) => {
       const started = performance.now();
+      options.onStart?.();
       beginDeviceSocketGeneration();
       const { manifest, findings, islands } = await buildGeneration(options.root, build);
       const remount = remountReason(mounted, { manifest, findings: loaded(findings) });

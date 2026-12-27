@@ -90,10 +90,13 @@ export async function weighRoute(input: WeighInput): Promise<Weighed> {
   const { entry, islands, measure } = input;
   let heaviest: Heaviest | undefined;
   const statuses: number[] = [];
+  const resolve = islands.resolverFor(entry.file);
   const absent = new Map(
     entry.config.islands.flatMap((spec) => {
+      // One no build has is the render's to refuse, by name, and only where a page shows it.
       const file = islandFileOf(entry.file, spec.src);
-      const chunk = islands.chunks.find((one) => one.file === file);
+      if (!islands.chunks.some((chunk) => chunk.file === file)) return [];
+      const chunk = islands.chunkAt(resolve(spec.src));
       return chunk === undefined ? [] : [[spec.src, chunk] as const];
     }),
   );

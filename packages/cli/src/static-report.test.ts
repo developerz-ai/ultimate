@@ -135,6 +135,13 @@ describe('the report on disk', () => {
     expect(await readStaticReport(ROOT)).toBeUndefined();
     expect(parseStaticReport(null)).toBeUndefined();
     expect(parseStaticReport({ ...REPORT, skipped: [{ route: '/x' }] })).toBeUndefined();
+    // A count the build prints: none below nothing, and none in halves.
+    for (const precached of [-1, 1.5, '3', null]) {
+      expect(parseStaticReport({ ...REPORT, precached })).toBeUndefined();
+    }
+    for (const precached of [0, 3]) {
+      expect(parseStaticReport({ ...REPORT, precached })?.precached).toBe(precached);
+    }
   });
 
   test('an unmeasured row carries the render`s own code, cause and fix, and a malformed one is no report', () => {

@@ -22,6 +22,8 @@ export interface RowRule {
   readonly live: boolean;
   /** The rule read `row` when it admitted this caller with none (`guardQueryReadsRow`). */
   readonly readsRow: boolean;
+  /** Called right before the rule is asked about the rows of a read that may be kept (`Asker.look`). */
+  readonly asking: (() => void) | undefined;
 }
 
 /**
@@ -42,14 +44,12 @@ export function composeScope(
   rule: RowRule,
 ): SqlSource<object> {
   const scope = policyScope(policy, subject.actor, subject.query);
-  if (scope === undefined) {
-    return rule.live && rule.readsRow
-      ? new RuleChecked(source, policy, subject, surface, true)
-      : source;
-  }
+  const checked = (unchecked: SqlSource<object>): SqlSource<object> =>
+    new RuleChecked(unchecked, policy, subject, surface, rule.live, rule.asking);
+  if (scope === undefined) return rule.live && rule.readsRow ? checked(source) : source;
   const nodes = scope.flatMap(conjuncts);
   // Every row of the read is in scope, so nothing is asked of the source: one an app wrote will do.
-  if (nodes.length === 0) return new RuleChecked(source, policy, subject, surface, rule.live);
+  if (nodes.length === 0) return checked(source);
   if (!(source instanceof Builder)) throw new QueryScopeUncomposableError(subject.query);
   const narrowed = nodes.reduce<Builder<object>>((builder, node) => {
     if (!('column' in node)) return builder.whereNode(node, subject.query);
@@ -62,7 +62,7 @@ export function composeScope(
   if (narrowed.needsProvider && !narrowed.provides) {
     throw new QueryScopeUncomposableError(subject.query, 'rows');
   }
-  return new RuleChecked(narrowed, policy, subject, surface, rule.live);
+  return checked(narrowed);
 }
 
 /**
@@ -197,6 +197,7 @@ class RuleChecked implements SqlSource<object>, RuleCheck {
     private readonly subject: QuerySubject,
     private readonly surface: QuerySurface,
     readonly bounded: boolean,
+    private readonly asking: (() => void) | undefined,
   ) {
     const { total, seek } = unchecked;
     if (total !== undefined) this.total = () => this.wrap(total.call(unchecked));
@@ -215,6 +216,9 @@ class RuleChecked implements SqlSource<object>, RuleCheck {
 
   async execute(): Promise<readonly object[]> {
     const rows = await this.unchecked.execute();
+    // A rule answers at once (`non-answer.ts` in `@ultimat3/policy`), so all rows are of this one step.
+    // A page asks through `admits` instead, and says nothing: no store keeps a page.
+    this.asking?.();
     const tally = new RowTally();
     return tally.settle(rows.filter((row) => this.admits(row, tally)));
   }
@@ -224,6 +228,7 @@ class RuleChecked implements SqlSource<object>, RuleCheck {
   }
 
   private wrap(unchecked: SqlSource<object>): RuleChecked {
-    return new RuleChecked(unchecked, this.policy, this.subject, this.surface, this.bounded);
+    const { policy, subject, surface, bounded, asking } = this;
+    return new RuleChecked(unchecked, policy, subject, surface, bounded, asking);
   }
 }

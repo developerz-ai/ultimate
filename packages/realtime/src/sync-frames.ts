@@ -68,7 +68,12 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
    * unanswered its subscriber read `joining` until the first app event. The answer is the roster
    * this node can vouch for — nobody.
    */
-  const joinPresence = async (socket: SyncSocket, name: Topic, beat: boolean): Promise<void> => {
+  const joinPresence = async (
+    socket: SyncSocket,
+    name: Topic,
+    beat: boolean,
+    comparison?: { readonly eventPosition: string; readonly comparisonSid: string },
+  ): Promise<void> => {
     if (options.hub.channelOf(name)?.channel.events !== true) return;
     const roster = !presence
       ? { members: [], total: 0 }
@@ -87,7 +92,9 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
     if (!socket.topics.has(name)) return;
     // Read, though nothing here can repair it: the next beat re-sends the set, and the log is the
     // only trace a dropped one leaves anywhere.
-    if (!socket.send(presenceFrame(name, 'sync', roster.members, roster.total))) {
+    if (
+      !socket.send({ ...presenceFrame(name, 'sync', roster.members, roster.total), ...comparison })
+    ) {
       logger.warn('sync.presence_roster_dropped', { topic: name, socketId: socket.id });
     }
   };
@@ -146,7 +153,16 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
           });
         }
         if (frame.target.kind === 'channel') {
+          const membershipSid = frame.target.membershipSid ?? frame.sid;
+          if (membershipSid.length > MAX_SID_LENGTH)
+            throw new ProtocolVersionError({
+              got: PROTOCOL_VERSION,
+              expected: PROTOCOL_VERSION,
+              detail: 'membershipSid exceeds the sid limit',
+            });
           if (frame.op === 'drop') {
+            // Only the worker owns comparison registrations; this is not a membership drop.
+            if (frame.target.eventPosition !== undefined) return;
             // The topic is the DECLARATION's to spell (`channel.topic(params)`), so a drop finds
             // it by the sid its add was answered under — never by re-deriving it from client data.
             const name = channelSids.topicOf(socket, frame.sid);
@@ -159,7 +175,7 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
           }
           // A seat this sid already names may be DENIED by this ask (a suspended seat re-decided):
           // the hub drops it, and the sid and the presence member must not outlive it.
-          const held = channelSids.topicOf(socket, frame.sid);
+          const held = channelSids.topicOf(socket, membershipSid);
           const room = held !== undefined && options.hub.channelOf(held)?.channel.events === true;
           let name: Topic;
           try {
@@ -176,10 +192,16 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
           if (socket.closed || !options.hub.topicsOf(socket).includes(name)) return;
           // A seat this socket already held makes the frame its beat, never a second join.
           const beat = channelSids.sidOf(socket, name) !== undefined;
-          channelSids.set(socket, name, frame.sid);
+          channelSids.set(socket, name, membershipSid);
           // SUSPENDED — nobody has decided it — and a roster is exactly what that withholds.
           if (!socket.topics.has(name)) return;
-          await joinPresence(socket, name, beat);
+          const { eventPosition } = frame.target;
+          await joinPresence(
+            socket,
+            name,
+            beat,
+            eventPosition === undefined ? undefined : { eventPosition, comparisonSid: frame.sid },
+          );
           return;
         }
         if (frame.op === 'drop') {

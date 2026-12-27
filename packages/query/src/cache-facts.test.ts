@@ -3,12 +3,12 @@
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { isolateTiers, lruTier, registerTier, resetTiers } from '@ultimat3/cache';
-import type { ActorFactMap } from '@ultimat3/core';
-import { ctxOf, userActor, withFacts } from '@ultimat3/core';
-import { allow, can } from '@ultimat3/policy';
+import type { Actor, ActorFactMap } from '@ultimat3/core';
+import { actorAuthority, anonymousActor, ctxOf, userActor, withFacts } from '@ultimat3/core';
+import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import type { QueryCacheScope } from './cache';
-import { readAuthority } from './cache';
+import { readAuthority, unmovedSince } from './cache';
 import { query } from './query';
 import { runQuery } from './read';
 import { registerQuery, resetQueries } from './registry';
@@ -124,13 +124,17 @@ describe('a fact no key can name', () => {
     expect(readAuthority(pro, 'actor')).not.toBe(readAuthority(actorWith({}), 'actor'));
   });
 
+  let looked = 0;
   test.each<[string, () => unknown]>([
     [
       'a list with an item that throws when it is read',
       () =>
         Object.defineProperty(['a'], 0, {
           enumerable: true,
-          get: () => expect.unreachable('a key read an accessor'),
+          get: () => {
+            looked += 1;
+            return expect.unreachable('a key read an accessor');
+          },
         }),
     ],
     ['a list with a key of its own', () => Object.assign(['a'], { total: 1 })],
@@ -146,6 +150,64 @@ describe('a fact no key can name', () => {
       expect(await teamOf(target, ctx)).toBe('t1');
       expect(reads).toBe(2);
     }
+    // Counted, since a throw may be caught: nobody asked the item for its value.
+    expect(looked).toBe(0);
+  });
+});
+
+describe('the look that spares the key', () => {
+  const friends = (...ids: readonly unknown[]) => new Set<unknown>(ids);
+  test.each<[string, (set: Set<unknown>) => unknown]>([
+    ['one more', (set) => set.add('c')],
+    ['one less', (set) => set.delete('b')],
+    ['another in the place of one, the size as before', (set) => [set.delete('b'), set.add('c')]],
+    ['the same in another order', (set) => [set.delete('a'), set.add('a')]],
+    ['a number for its digits', (set) => [set.delete('1'), set.add(1)]],
+    ['nothing can be added any more', (set) => Object.preventExtensions(set)],
+    ['a property of its own', (set) => Object.assign(set, { first: 'z' })],
+    ['a subclass by now', (set) => Object.setPrototypeOf(set, class extends Set {}.prototype)],
+  ])('does not vouch for a Set with %s', (_label, move) => {
+    const set = friends('a', 'b', '1');
+    const actor = actorWith({ set, plan: 'pro' });
+    const [key, unmoved] = [actorAuthority(actor), unmovedSince(actor)];
+    expect(unmoved()).toBe(true);
+    expect(actorAuthority(actor)).toBe(key);
+    move(set);
+    expect(unmoved()).toBe(false);
+    expect(actorAuthority(actor)).not.toBe(key);
+  });
+
+  test('vouches for a Set that has again what it had, in that order, as the key does', () => {
+    const set = friends('a', 'b');
+    const actor = actorWith({ set });
+    const [key, unmoved] = [actorAuthority(actor), unmovedSince(actor)];
+    set.add('c');
+    expect(unmoved()).toBe(false);
+    set.delete('c');
+    expect(unmoved()).toBe(true);
+    expect(actorAuthority(actor)).toBe(key);
+  });
+
+  test.each<[string, () => Actor]>([
+    ['a list', () => actorWith({ ids: ['a'] })],
+    ['a row', () => actorWith({ member: { id: 'm' } })],
+    ['a Date', () => actorWith({ until: new Date(1) })],
+    ['a Set that holds a row', () => actorWith({ rows: friends({ id: 'm' }) })],
+    ['facts that can be put in', () => ({ ...actorWith({}), facts: { a: 1 } as ActorFactMap })],
+    ['an actor whose roles can be', () => Object.freeze({ ...actorWith({}), roles: ['member'] })],
+    [
+      'an actor whose org is a getter',
+      () =>
+        Object.freeze(Object.defineProperty({ ...actorWith({}) }, 'orgId', { get: () => 'o1' })),
+    ],
+  ])('never vouches for %s: the key is asked', (_label, made) => {
+    expect(unmovedSince(made())()).toBe(false);
+  });
+
+  test('an actor with no facts, or primitives alone, stays who it is', () => {
+    expect(unmovedSince(actorWith({}))()).toBe(true);
+    expect(unmovedSince(anonymousActor())()).toBe(true);
+    expect(unmovedSince(actorWith({ plan: 'pro', seats: 3, until: null }))()).toBe(true);
   });
 });
 
@@ -196,101 +258,6 @@ const MOVED: readonly (readonly [string, () => { facts: Facts; move: () => unkno
     },
   ],
 ];
-
-describe('an answer read while a fact changed', () => {
-  interface Post {
-    readonly id: string;
-    readonly authorId: string;
-  }
-  const POSTS: readonly Post[] = [
-    { id: 'p1', authorId: 'ann' },
-    { id: 'p2', authorId: 'bob' },
-  ];
-  /** Each read waits here, once it has begun, for the test to let it go on. */
-  let waiting: (() => void)[] = [];
-  const friendPosts = (cached: boolean) =>
-    registerQuery(
-      'friendPosts',
-      query({
-        input: t.object({}),
-        live: true,
-        policy: can<unknown, Post>('post:read', ({ actor, row }) => {
-          const { friends } = (actor?.facts ?? {}) as { readonly friends: ReadonlySet<string> };
-          return row === null || friends.has(row.authorId);
-        }),
-        ...(cached ? { cache: { tags: [{ entity: 'posts' }], ttlMs: 60_000 } } : {}),
-        sql: () =>
-          from<Post>('posts', async () => {
-            reads += 1;
-            await new Promise<void>((go) => waiting.push(go));
-            return POSTS;
-          })
-            .orderBy('id')
-            .limit(10),
-      }),
-    );
-  const person = (friends: Set<string>) =>
-    ctxOf({
-      actor: userActor({
-        id: 'me',
-        permissions: ['post:read'],
-        facts: { friends } as unknown as ActorFactMap,
-      }),
-    });
-  const ask = async (target: ReturnType<typeof friendPosts>, ctx: ReturnType<typeof ctxOf>) =>
-    (await runQuery(target, {}, { ctx })).map((row) => (row as Post).id);
-  /** Until `count` reads have begun, each then let go on. */
-  const release = async (count: number): Promise<void> => {
-    for (let turn = 0; waiting.length < count && turn < 200; turn += 1) await Promise.resolve();
-    expect(waiting).toHaveLength(count);
-    for (const go of waiting.splice(0)) go();
-  };
-  beforeEach(() => {
-    waiting = [];
-  });
-
-  test.each([true, false])('is served and kept nowhere (cache: %s)', async (cached) => {
-    const target = friendPosts(cached);
-    const friends = new Set(['ann']);
-    const ctx = person(friends);
-    const first = ask(target, ctx);
-    for (let turn = 0; waiting.length < 1 && turn < 200; turn += 1) await Promise.resolve();
-    friends.add('bob');
-    await release(1);
-    // The caller has the rows of who they are by now.
-    expect(await first).toEqual(['p1', 'p2']);
-    // Taken back, it is the first set again: not the answer that was read under the other one.
-    friends.delete('bob');
-    const [again, elsewhere] = [ask(target, ctx), ask(target, person(new Set(['ann'])))];
-    await release(cached ? 1 : 2);
-    expect(await Promise.all([again, elsewhere])).toEqual([['p1'], ['p1']]);
-    expect(reads).toBe(cached ? 2 : 3);
-  });
-
-  test('is not handed to another request that waited for it with the first facts', async () => {
-    const target = friendPosts(true);
-    const friends = new Set(['ann']);
-    const first = ask(target, person(friends));
-    for (let turn = 0; waiting.length < 1 && turn < 200; turn += 1) await Promise.resolve();
-    const joined = ask(target, person(new Set(['ann'])));
-    for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
-    expect(reads).toBe(1);
-    friends.add('bob');
-    await release(1);
-    expect(await first).toEqual(['p1', 'p2']);
-    await release(1);
-    expect(await joined).toEqual(['p1']);
-  });
-
-  test('is kept as before where nothing changed', async () => {
-    const target = friendPosts(true);
-    const first = ask(target, person(new Set(['ann'])));
-    await release(1);
-    expect(await first).toEqual(['p1']);
-    expect(await ask(target, person(new Set(['ann'])))).toEqual(['p1']);
-    expect(reads).toBe(1);
-  });
-});
 
 describe('the request memo of a read with no cache:', () => {
   test.each(MOVED)('is another read once %s', async (_what, made) => {

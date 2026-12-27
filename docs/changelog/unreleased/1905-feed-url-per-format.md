@@ -1,0 +1,5 @@
+### Fixed
+
+- `@ultimat3/seo`: `buildFeed()` takes one address per format, `feedUrl: { rss, atom, json }`, and each document names its own. With one string for three files, the Atom and the JSON document gave the RSS file as their address, and a reader that follows it landed on another format. A string stays the address of all three, so an app that publishes one format changes nothing. The object's type is `FeedUrls`. The wiki said that feeds are made from tagged routes, which nothing does: it shows now how the app serves them and writes them in its static export (#1905).
+
+  TypeScript compatibility: `FeedChannel.feedUrl` is now `string | FeedUrls`. Reading it from a `FeedChannel` into a `string` (for example, `const u: string = channel.feedUrl`) no longer compiles without narrowing. Check `typeof channel.feedUrl === 'string'` before using the shared address as a string, otherwise select the required format member. For a string-valued channel literal, use `satisfies FeedChannel` instead of a `: FeedChannel` annotation to retain its inferred string property type.

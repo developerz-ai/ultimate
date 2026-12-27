@@ -2,7 +2,7 @@
 
 How source becomes a served document. `As of 2026-08`.
 
-Companion to [`09-rendering-internals.md`](./09-rendering-internals.md), which covers the five modes. This page covers what compiles the source those modes render.
+Companion to [`09-rendering-internals.md`](./09-rendering-internals.md), which covers the four modes. This page covers what compiles the source those modes render.
 
 ## One path, four entry points
 

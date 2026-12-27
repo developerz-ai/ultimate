@@ -10,6 +10,7 @@ import { resetLifecycle } from '@ultimat3/core';
 import type { DevServer } from './cmd-dev';
 import { startDev } from './cmd-dev';
 import { DEV_FIXTURE_FILES, resetRegistries } from './cmd-dev-fixture';
+import { REFRESH_SCRIPT_PATH } from './dev-refresh-script';
 import { processRoot } from './process-root-fixture';
 
 const ROOT = processRoot(join(import.meta.dir, '..', '.dev-overlay-fixture'));
@@ -50,5 +51,9 @@ test('the page answers its own parse error; the pages that loaded are served', a
   expect(text).toContain('&gt; 2 |   const x = ;');
   const fine = await fetch(`${server.url}/hello`, { headers });
   expect(fine.status).toBe(200);
-  await fine.text();
+  // Nobody asked this server to refresh a tab, as `x shot` does not: its pages name no script.
+  expect(await fine.text()).not.toContain(REFRESH_SCRIPT_PATH);
+  const script = await fetch(server.url + REFRESH_SCRIPT_PATH);
+  expect(script.status).toBe(404);
+  await script.text();
 });

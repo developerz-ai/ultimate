@@ -230,6 +230,10 @@ The single documentation source. Source of truth is `wiki/` in this repo, mirror
 - [Bare VM](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Bare-VM.md): the four commands a fresh Ubuntu box with bun and git runs, and why no Docker and no service is needed.
 - [Project layout](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Project-Layout.md): the generated monorepo, the four surfaces, feature slices, the hard boundaries.
 - [Migrating an existing app](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Migrating-An-Existing-App.md): strangler fig off Rails/Node/Django, adopting a live schema, identity during cutover, and what does not work yet.
+- [Migrating from Rails](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Migrating-From-Rails.md): the concept map: what each Rails term becomes.
+- [Migrating from Django](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Migrating-From-Django.md): the concept map: what each Django term becomes.
+- [Migrating from Laravel](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Migrating-From-Laravel.md): the concept map: what each Laravel term becomes.
+- [Migrating from Node and Drizzle](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Migrating-From-Node-Drizzle.md): the concept map: what each Node and Drizzle term becomes.
 - [Compared to other stacks](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Compared.md): each stack this gets compared to: when to pick it instead, what you give up here, and the measured figures with the commands that reproduce them.
 - [1 · First app](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Tutorial-01-First-App.md): a scaffolded app running on `x dev`, green gate, no Docker.
 - [2 · First feature](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Tutorial-02-First-Feature.md): one `action` projected into five surfaces, with tests.
@@ -264,13 +268,13 @@ The single documentation source. Source of truth is `wiki/` in this repo, mirror
 - [Storage and uploads](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Storage-And-Uploads.md): named disks, safe keys, the three-call signed upload, upload scanning, orphans.
 - [Feature flags](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Feature-Flags.md): permanent switches and temporary ones that cannot be forgotten.
 - [SEO](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/SEO.md): enforced meta, typed JSON-LD, sitemaps, fail-closed robots, feeds, responsive images.
-- [Static assets](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Static-Assets.md).
+- [Static assets](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Static-Assets.md): a public file lives in `apps/web/site/assets/`, and a page names it with `asset()`.
 - [I18n](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/I18n.md): flat catalogs, loud misses, locale routing, `hreflang`.
-- [Theming](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Theming.md): 24 semantic colour roles as RGB channels, every token scale, breakpoint and layout mixins, `defineTheme()`, what contrast is gated.
+- [Theming](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Theming.md): 32 palette roles and 4 alias roles as RGB channels, every token scale, breakpoint and layout mixins, `defineTheme()`, what contrast is gated.
 - [UI components](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/UI-Components.md): the four page composites, and the generated catalog of 102 source-derived UI components.
-- [Effects](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Effects.md).
-- [Motion](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Motion.md).
-- [Design research](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Design-Research.md).
+- [Effects](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Effects.md): background, interaction and text effects; an app that does not import them pays 0 B.
+- [Motion](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Motion.md): one animation engine, the browser's own, driven by the motion tokens.
+- [Design research](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Design-Research.md): `x design research <url…>`: a reference page turned into theme, motion and effect calls.
 - [Interface rules](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Interface-Rules.md): how a screen must behave, and which of the app's `guards/` refuses each rule.
 - [Timezones and dates](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Timezones-And-Dates.md): store UTC, format with an explicit IANA zone, frozen clocks in tests.
 - [Money](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Money.md): `Money = { minor, currency }`, never a float.
@@ -278,7 +282,7 @@ The single documentation source. Source of truth is `wiki/` in this repo, mirror
 - [Resource management](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Resource-Management.md): `Disposable` db resources, `using`/`await using`, idempotent release, compile-time pins.
 - [Migrations and backfills](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Migrations-And-Backfills.md): one migration engine and ledger, concurrent index builds and drops outside a transaction, the destructive-migration rail, `backfill()` as a `job` factory.
 - [Testing](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Testing.md): six test types, cloned databases, sealed network, the coverage floor, silent runs, `x verify`.
-- [CI: the gate across parallel jobs](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/CI-Parallel-Gate.md).
+- [CI: the gate across parallel jobs](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/CI-Parallel-Gate.md): `x verify` cut into CI parts, one verdict.
 - [CLI reference](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/CLI-Reference.md): every `x` command and flag, with `--json` examples.
 - [Error codes](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Error-Codes.md): every `X_*` code: meaning, cause, exact fix.
 - [Configuration](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Configuration.md): every `app.config.ts` field and every env var.
@@ -287,7 +291,7 @@ The single documentation source. Source of truth is `wiki/` in this repo, mirror
 - [Deploy recipes](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Deploy-Recipes.md): per host — Compose, the chart, Fly.io, Render, Railway, Heroku, bare VM — the build source, port, health path, release command and services, each marked executed or not.
 - [Observability](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Observability.md): counters, gauges, histograms, process and pool gauges, `MetricExporter`, the Prometheus body, `/metrics` on its own port, and what the chart still cannot reach.
 - [Upgrading](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Upgrading.md): one section per major with every manual edit, the newest first, each as a checklist, version skew — and how `x upgrade` walks them, one major per run.
-- [Stability](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Stability.md): what semver covers and what it does not, at most one major per 90 days, which major gets fixes, deprecation, the security exception.
+- [Stability](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Stability.md): what semver covers and what it does not, at most one major per 90 days from now on, which major gets fixes, deprecation, the security exception.
 - [Troubleshooting](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Troubleshooting.md): symptom → cause → fix.
 - [Known gaps](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Known-Gaps.md): every defect and unfinished seam in the published release, named.
 - [FAQ](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/FAQ.md): why Bun only, why no GraphQL, is it production ready.

@@ -8,7 +8,7 @@
     {
       "url": "/",
       "render": "static",
-      "offline": "precache",
+      "offline": "runtime",
       "hydrate": "never",
       "revalidateTags": [],
       "surface": "site",
@@ -773,7 +773,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "271.5kb"
+        "js": "274kb"
       },
       "permissions": [
         "feed:read"
@@ -906,7 +906,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "300kb"
+        "js": "302kb"
       },
       "permissions": [
         "run:read"
@@ -10207,6 +10207,10 @@
     },
     {
       "code": "X_FOCUS_VISIBLE",
+      "package": "@ultimat3/cli"
+    },
+    {
+      "code": "X_FROZEN_CLOCK_LIMIT",
       "package": "@ultimat3/cli"
     },
     {

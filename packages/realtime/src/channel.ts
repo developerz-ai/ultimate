@@ -18,6 +18,8 @@ import { TopicBridges } from './channel-bridge';
 import type { Channel, Topic } from './channel-decl';
 import { DenialLatch } from './channel-latch';
 import { ChannelLogs, type ChannelTopic } from './channel-logs';
+import { comparePosition, type PositionComparison, SeatPages } from './channel-position';
+import { readPresence } from './channel-presence';
 import { sendChannelEvent } from './channel-publish';
 import { getChannel, registeredChannels } from './channel-registry';
 import type { ChannelSince, ChannelSubscribeTarget } from './channel-wire';
@@ -91,6 +93,7 @@ export class ChannelHub {
   readonly #suspended = new WeakMap<SyncSocket, Map<Topic, ChannelSince | undefined>>();
   /** The last question asked about each seat, whose answer alone decides (`#decide`). */
   readonly #asked = new WeakMap<SyncSocket, Map<Topic, symbol>>();
+  readonly #pages = new SeatPages();
 
   constructor(options: ChannelHubOptions) {
     this.#transport = options.transport;
@@ -107,7 +110,11 @@ export class ChannelHub {
       transport: options.transport,
       maxTopicsPerNode: options.maxTopicsPerNode,
       maxTopicsPerActor: options.maxTopicsPerActor,
-      deliver: (name, payload) => options.sockets.deliver(name, decode(payload)),
+      deliver: (name, payload) => {
+        const frame = decode(payload);
+        if (frame.type === 'events' && readPresence(frame.event) === null) this.#logs.passed(name);
+        options.sockets.deliver(name, frame);
+      },
       // The ring goes with the last local member; a later subscriber starts a new epoch.
       closed: (name) => this.#logs.close(name),
     });
@@ -157,6 +164,7 @@ export class ChannelHub {
     // A suspended seat asked for again (the client's beat) is the next pass, never a second seat.
     if (this.#suspended.get(socket)?.has(name) === true) {
       await this.#settle(socket, name, seat, UNDECIDED);
+      await this.#compare(socket, name, seat, target, false);
       return name;
     }
     // Asked before the join seats it: a repeated `add` (the presence beat) is not a fresh seat.
@@ -181,7 +189,37 @@ export class ChannelHub {
     // Suspended is a seat nothing is delivered on, the resume included: a pass brings it.
     if (socket.topics.has(name)) this.#logs.resume(socket, name, target.since, fresh);
     await this.#settle(socket, name, seat, actor);
+    await this.#compare(socket, name, seat, target, fresh);
     return name;
+  }
+
+  /**
+   * An events-only page that says which shared position it was read at is told when that has moved.
+   * Only on a seat the policy admitted: one that is held is not compared, and its page asks again.
+   */
+  async #compare(
+    socket: SyncSocket,
+    name: Topic,
+    seat: ChannelTopic,
+    { eventPosition }: ChannelSubscribeTarget,
+    fresh: boolean,
+  ): Promise<void> {
+    if (eventPosition === undefined || seat.channel.records.length > 0) return;
+    if (!socket.topics.has(name)) return;
+    const actor = socket.actor;
+    this.#pages.add(socket, name, eventPosition);
+    let verdict: PositionComparison['verdict'];
+    try {
+      ({ verdict } = await comparePosition(this.#transport, name, eventPosition));
+    } catch (error) {
+      if (fresh) this.unsubscribe(socket, name);
+      throw error;
+    }
+    await this.#settle(socket, name, seat, actor);
+    if (verdict === 'unchanged') return;
+    if (socket.topics.has(name)) this.#pages.tell(socket, name, eventPosition);
+    // Held meanwhile: owed, and told with the yes.
+    else if (this.topicsOf(socket).includes(name)) this.#hold(socket, name, undefined);
   }
 
   /**
@@ -344,6 +382,7 @@ export class ChannelHub {
 
   unsubscribe(socket: SyncSocket, name: Topic): void {
     this.#asked.get(socket)?.delete(name);
+    this.#pages.forget(socket, name);
     const suspended = this.#suspended.get(socket)?.delete(name) === true;
     if (!suspended && !socket.topics.has(name)) return;
     if (!suspended) this.#sockets.leaveTopic(socket, name);
@@ -440,7 +479,9 @@ export class ChannelHub {
     if (suspended?.delete(name) === true) {
       this.#sockets.joinTopic(socket, name);
       // What was withheld is still in the ring, or is more than it keeps: then the page re-reads.
-      this.#logs.resume(socket, name, since, true);
+      if (target.channel.records.length > 0) this.#logs.resume(socket, name, since, true);
+      // An event is not: a page one went past reads again.
+      else if (since?.seq !== this.#logs.position(name)?.seq) this.#pages.tell(socket, name);
     }
     return 'allowed';
   }

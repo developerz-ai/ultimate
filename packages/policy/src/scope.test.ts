@@ -260,12 +260,22 @@ describe('a scope under or() or not()', () => {
     const kept = policyScope(owner, member()) ?? expect.unreachable('a scope of its own');
     const either = () => or(visible(), allow<unknown, Post>('also'));
     const deep = not(either());
-    const [open, closed] = [either(), or(rule(), visible())];
-    for (const [clause, place] of [
-      [open, open],
-      [closed, closed],
+    // By its owner alone: no clause of it admits anybody to every row.
+    const mine = can<unknown, Post>('post:read', ({ actor, row }) => row?.id === actor?.id);
+    const [open, closed] = [
+      either(),
+      or(
+        mine,
+        scoped(mine, () => []),
+      ),
+    ];
+    const own = { column: 'ownerId', op: 'eq', value: member().id };
+    for (const [clause, place, added] of [
+      // Open to everybody, so the edit narrows nobody.
+      [open, open, []],
+      [closed, closed, [own]],
       // Scoped where it stands, not() would drop it in turn.
-      [deep.children[0], deep],
+      [deep.children[0], deep, [own]],
     ] as const) {
       warned = [];
       const composed = and(owner, and(allow('more'), place));
@@ -278,8 +288,12 @@ describe('a scope under or() or not()', () => {
       const [line = ''] = fix.split('   #');
       const build = new Function('scoped', 'rule', 'actorHas', `return ${line}`);
       const mended = build(scoped, place, () => false) as Policy<unknown, Post>;
-      const now = policyScope(and(owner, and(allow('more'), mended)), member(), 'feed');
-      expect((now ?? []).slice(0, kept.length)).toEqual([...kept]);
+      const now: readonly unknown[] | undefined = policyScope(
+        and(owner, and(allow('more'), mended)),
+        member(),
+        'feed',
+      );
+      expect(now).toEqual([...kept, ...added]);
       expect(warned).toHaveLength(1);
     }
   });

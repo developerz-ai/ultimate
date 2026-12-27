@@ -60,10 +60,10 @@ export const config = defineRoute({
   // that does not say this (`@ultimat3/http`'s navigation gate).
   navigation: 'prefetch',
   // What each earlier raise bought is in this file's `git log`.
-  // measured: 277,679 B (2026-12-26; x build --target static; main built the same way: 276,953) — why: the
-  // page boot +726 B: a live row is told apart by its record key, a column the query leaves out leaves the
-  // screen, and what a page missed arrives in the query's order. Raised 271kb → 271.5kb.
-  budget: { js: '271.5kb' },
+  // measured: 279,766 B (2026-12-26; x build --target static). why: the shared page boot
+  // compares every held channel position across tabs and heartbeats before reporting live.
+  // Raised from 271kb to 274kb.
+  budget: { js: '274kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
 

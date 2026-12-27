@@ -7,6 +7,7 @@
 // teardown half has to be synchronous — and Bun ships no path API.
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type { FakeElement, MountedIsland } from '@ultimat3/testing';
 import { linkOnce } from '../link-fixture';
 import { processRoot } from '../process-root-fixture';
 import type { GeneratedFile } from './naming';
@@ -33,6 +34,15 @@ const SELF = 'cli';
  * where `indexOf('/')` is -1 and the slice cut the name to `ui\package.jso`.
  */
 export const packageDirOf = (entry: string): string => entry.split(/[\\/]/)[0] ?? entry;
+
+/** The control a visible label names, as the generated tests find it (`form-fields.ts`, LABELLED). */
+export const labelled = (mounted: MountedIsland, words: string): FakeElement | null => {
+  const id = mounted
+    .all('label')
+    .find((label) => label.textContent === words)
+    ?.getAttribute('for');
+  return typeof id === 'string' ? mounted.find(`#${id}`) : null;
+};
 
 export interface FixtureApp extends Disposable {
   /** Absolute path of the app root — what `buildIslands` globs from. */
