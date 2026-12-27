@@ -88,8 +88,8 @@ export async function readReceipts(dir: string): Promise<Receipts> {
   };
 }
 
-/** The run whose receipts are read; none on this machine. Digits, so it is spliced as they are. */
-const thisRun = (): string | undefined => /^\d+$/.exec(Bun.env['GITHUB_RUN_ID'] ?? '')?.[0];
+/** The run whose receipts are read; `null` outside of one. Digits, so it is spliced as they are. */
+const thisRun = (): string | null => /^\d+$/.exec(Bun.env['GITHUB_RUN_ID'] ?? '')?.[0] ?? null;
 
 /**
  * What the receipts leave open: a shard that is on none, and the units of `scheduled` nobody ran. A
@@ -98,7 +98,7 @@ const thisRun = (): string | undefined => /^\d+$/.exec(Bun.env['GITHUB_RUN_ID'] 
 export function unreportedFindings(
   scheduled: readonly string[],
   { ran, skipped, shards, gaps }: Receipts,
-  run: string | undefined = thisRun(),
+  run: string | null = thisRun(),
 ): readonly Finding[] {
   const missing = scheduled.filter((name) => !name.includes('#') && !ran.has(name));
   if (missing.length === 0 && gaps.length === 0) return [];
@@ -121,7 +121,7 @@ export function unreportedFindings(
       : []),
   ];
   const again =
-    run === undefined
+    run === null
       ? 'gh run list -w ci.yml -L 5   # then gh run rerun with the id of that run and no --failed: all jobs'
       : `gh run rerun ${run}   # all jobs, never --failed`;
   const alone = `bun run scripts/coverage-gate.ts --package ${renderFixShellArg(missing[0] ?? '', '<unit>')} --json   # and each other unit named, on this machine; in CI, the packages job that ran none of its units says why in its log`;

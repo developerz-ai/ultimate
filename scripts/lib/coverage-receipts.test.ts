@@ -98,8 +98,8 @@ describe('unit · coverage receipts', () => {
     expect(finding?.cause).toContain('db, money');
     expect(finding?.cause).toContain('1 of 2 shards say the diff is prose');
     expect(finding?.fix).toMatch(/^gh run rerun 4711 {3}# all jobs/);
-    // On this machine there is no run to name, and nothing to fill in.
-    const [here] = unreportedFindings(UNITS, read, undefined);
+    // Outside of one there is no run to name, and nothing to fill in.
+    const [here] = unreportedFindings(UNITS, read, null);
     expect(here?.fix).toStartWith('gh run list ');
     expect(here?.fix).not.toMatch(/<[a-z]/);
   });
