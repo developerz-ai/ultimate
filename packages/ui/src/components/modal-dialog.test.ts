@@ -178,6 +178,16 @@ describe.each([
     view.dispose();
   });
 
+  // An app that takes an open one off the page closes it first, for the browser to give the focus
+  // back. The `close` comes a task later: asked then, the owner closed what it had opened since.
+  test('taken off the page while open, the `close` that follows asks nobody', () => {
+    const view = mount(() => false);
+    view.element.close();
+    view.dispose();
+    view.send('onClose');
+    expect({ asked: view.asked(), shown: view.element.shown }).toEqual({ asked: 0, shown: 1 });
+  });
+
   test('a write that leaves `open` as it was does not put it over the layer open inside it', () => {
     const view = mount(() => false);
     const closed: string[] = [];

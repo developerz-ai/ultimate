@@ -256,12 +256,15 @@ type Run = () => Promise<readonly object[]>;
 /** The stores, asked for one read: `run` where none of them has it. */
 export type Through = (run: Run) => Promise<readonly object[]>;
 
-/** One read, admitted and built, who asked, and the stores to ask for it: none where nothing may keep it. */
+/**
+ * One read, admitted and built. `kept` is who asked, looked at however it is read, and `through` the stores
+ * to ask for it: none where nothing may keep it. No `kept`: rows that are nobody's, a stub's for example.
+ */
 export interface HeldRead {
   readonly run: Run;
   readonly kept?: { readonly asker: Asker; readonly through?: Through };
-  /** The actor was another by the time it was built, so it is built again, never run. Says so in the end. */
-  readonly moved?: () => Error;
+  /** The actor was another by the time it was built, so it is built again, never run. */
+  readonly moved?: true;
 }
 
 /** How many answers for somebody who moved one caller passes by, before it reads for itself. */
@@ -275,18 +278,24 @@ export const MAX_MOVED = 3;
  * Whatever answered, the memo, a tier, another's read or this one's own, the caller looks at its OWN facts
  * last: whoever waited may have lost the friend that whoever read still has. Moved, it is `admitted` again,
  * rule, scope, `sql` and key, and asks the stores under the key it has now, so that all who waited with one
- * key are one read. After `MAX_MOVED` it reads alone, and that is kept nowhere; a rule or a scope that
- * moved the facts each time it was asked is refused, for what it listed last may be what it took away.
+ * key are one read. After `MAX_MOVED` it reads alone, and that is kept nowhere. Moved then too, it is
+ * refused: what the rule, the scope or `from()` listed last may be what it took away.
  *
  * What no look sees: a fact that `from()` reads after an `await` of its own, changed and changed back.
  */
-export async function readHeld(ctx: Ctx, admitted: () => HeldRead): Promise<readonly object[]> {
+export async function readHeld(
+  ctx: Ctx,
+  name: string,
+  admitted: () => HeldRead,
+): Promise<readonly object[]> {
   for (let passed = 0; ; passed += 1) {
-    const { run, kept, moved } = admitted();
-    if (moved !== undefined && passed < MAX_MOVED) continue;
-    if (moved !== undefined) throw moved();
-    if (kept === undefined || passed === MAX_MOVED) return await readAlone(ctx, run);
-    const { asker, through = (read) => readAlone(ctx, read) } = kept;
+    const last = passed === MAX_MOVED;
+    const { run, kept, moved = false } = admitted();
+    if (moved && !last) continue;
+    if (moved) break;
+    if (kept === undefined) return await readAlone(ctx, run);
+    const { asker } = kept;
+    const through = last ? undefined : kept.through;
     const read = async (): Promise<readonly object[]> => {
       const rows = await run();
       asker.look();
@@ -294,13 +303,17 @@ export async function readHeld(ctx: Ctx, admitted: () => HeldRead): Promise<read
       return keepable(rows);
     };
     try {
-      const rows = await readUnkept(() => through(read));
+      const rows = await readUnkept(() =>
+        through === undefined ? readAlone(ctx, read) : through(read),
+      );
       asker.look();
       if (!asker.moved()) return rows;
     } catch (error) {
       if (!(error instanceof MovedAnswer)) throw error;
     }
+    if (last) break;
   }
+  throw new QueryScopeUncomposableError(name, 'unsettled');
 }
 
 /** A read no store is asked for. It is one the request made all the same: see `noteReadIn`. */

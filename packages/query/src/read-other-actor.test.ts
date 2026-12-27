@@ -7,6 +7,7 @@ import { ctxOf, runWithContext, useContext, userActor } from '@ultimat3/core';
 import type { ScopeCondition } from '@ultimat3/policy';
 import { can, canActor, canInput, scoped } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
+import { MAX_MOVED } from './cache';
 import { query } from './query';
 import { admittedCall, runQuery, sourceFor } from './read';
 import { registerQuery, resetQueries } from './registry';
@@ -167,6 +168,7 @@ describe.each(SURFACES)(
       'is refused, for the last one it listed is one it took away%s',
       async (_, others) => {
         let asked = 0;
+        let scoping = 0;
         const target = registerQuery(
           'fewer',
           query({
@@ -174,6 +176,7 @@ describe.each(SURFACES)(
             policy: scoped(
               can<unknown, Post>('post:read'),
               (actor): readonly ScopeCondition<Post>[] => {
+                scoping += 1;
                 const value = [...friendsOf(actor)];
                 friendsOf(actor).delete(value.at(-1) ?? '');
                 return [{ column: 'authorId', op: 'in', value }];
@@ -190,9 +193,9 @@ describe.each(SURFACES)(
         const ctx = ctxOf({ actor: person('me', friends, others) });
         await expect(read(target, ctx)).rejects.toMatchObject({
           code: 'X_QUERY_SCOPE_UNCOMPOSABLE',
-          cause: expect.stringContaining('every time it was asked'),
+          cause: expect.stringContaining('each time the actor'),
         });
-        expect(asked).toBe(0);
+        expect([scoping, asked]).toEqual([1 + MAX_MOVED, 0]);
         // One that has nobody left to take away is answered: that list is the actor's.
         const few = ctxOf({ actor: person('me', ['ann', 'bob', 'c'], others) });
         expect(idsOf(await read(target, few))).toEqual([]);
@@ -267,6 +270,72 @@ test.each(BESIDE)(
       }),
     ) as unknown as ReturnType<typeof posts>;
     expect(idsOf(await runQuery(target, {}, { ctx: ctxOf({ actor: me }) }))).toEqual(['p1']);
+  },
+);
+
+test.each(BESIDE)(
+  'a read whose provider takes somebody away each time it runs is refused at the last%s',
+  async (_, others) => {
+    const me = person('me', ['ann', 'bob', 'c', 'd', 'e'], others);
+    let ran = 0;
+    const target = registerQuery(
+      'takes',
+      query({
+        input: t.object({}),
+        policy: scoped(
+          can<unknown, Post>('post:read'),
+          (actor): readonly ScopeCondition<Post>[] => [
+            { column: 'authorId', op: 'in', value: [...friendsOf(actor)] },
+          ],
+        ),
+        sql: () =>
+          from<Post>('posts', async () => {
+            await Promise.resolve();
+            ran += 1;
+            friendsOf(me).delete([...friendsOf(me)].at(-1) ?? '');
+            return POSTS;
+          }).orderBy('id'),
+      }),
+    ) as unknown as ReturnType<typeof posts>;
+    // The fourth run took bob away, and its rows are of a scope that still names him.
+    await expect(runQuery(target, {}, { ctx: ctxOf({ actor: me }) })).rejects.toMatchObject({
+      code: 'X_QUERY_SCOPE_UNCOMPOSABLE',
+    });
+    expect([ran, [...friendsOf(me)]]).toEqual([1 + MAX_MOVED, ['ann']]);
+    // Then he stays away, and there is one more to go: ann. Nobody after that.
+    expect(idsOf(await runQuery(target, {}, { ctx: ctxOf({ actor: me }) }))).toEqual([]);
+  },
+);
+
+test.each(BESIDE)(
+  'a read whose provider leaves the facts alone at the last try is served by it%s',
+  async (_, others) => {
+    const me = person('me', ['ann', 'bob', 'c', 'd', 'e'], others);
+    let ran = 0;
+    const target = registerQuery(
+      'settles',
+      query({
+        input: t.object({}),
+        policy: scoped(
+          can<unknown, Post>('post:read'),
+          (actor): readonly ScopeCondition<Post>[] => [
+            { column: 'authorId', op: 'in', value: [...friendsOf(actor)] },
+          ],
+        ),
+        sql: () =>
+          from<Post>('posts', async () => {
+            await Promise.resolve();
+            ran += 1;
+            if (ran <= MAX_MOVED) friendsOf(me).delete([...friendsOf(me)].at(-1) ?? '');
+            return POSTS;
+          }).orderBy('id'),
+      }),
+    ) as unknown as ReturnType<typeof posts>;
+    // Three went, ann and bob stayed: the fourth is of a scope that names who is there by its end.
+    expect(idsOf(await runQuery(target, {}, { ctx: ctxOf({ actor: me }) }))).toEqual(
+      POSTS.filter((post) => ['ann', 'bob'].includes(post.authorId)).map((post) => post.id),
+    );
+    expect([ran, [...friendsOf(me)]]).toEqual([1 + MAX_MOVED, ['ann', 'bob']]);
   },
 );
 

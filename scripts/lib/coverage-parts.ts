@@ -16,6 +16,7 @@ import {
 import { quoteArg } from '../../packages/cli/src/shell-quote';
 import { corpusHash } from '../../packages/cli/src/verify-shard';
 import { E2E_PATH_GLOBS } from '../../packages/cli/src/verify-tests';
+import { newestDocuments } from './coverage-attempts';
 import type { Finding } from './log';
 
 /**
@@ -188,19 +189,13 @@ export function readPartDocument(raw: unknown): PartDocument | undefined {
 }
 
 /**
- * Every part document under `dir`, at any depth (one artifact directory per shard), newest first:
- * paths are read in sorted order, so a re-run's `…-attempt-2/` is ahead of `…-attempt-1/` and
- * `foldParts` takes it. A directory that is not there holds none, which the fold names.
+ * Every part document under `dir`, at any depth: one artifact directory per shard, and of a shard that
+ * ran again its newest attempt's (`newestDocuments`). A directory that is not there holds none, which
+ * the fold names.
  */
 export async function readParts(dir: string): Promise<readonly PartDocument[]> {
-  let paths: string[];
-  try {
-    paths = [...new Bun.Glob('**/*.json').scanSync({ cwd: dir })].sort();
-  } catch {
-    return [];
-  }
   const docs: PartDocument[] = [];
-  for (const path of paths) {
+  for (const path of newestDocuments(dir)) {
     let raw: unknown;
     try {
       raw = await Bun.file(join(dir, path)).json();
@@ -208,7 +203,7 @@ export async function readParts(dir: string): Promise<readonly PartDocument[]> {
       continue;
     }
     const doc = readPartDocument(raw);
-    if (doc !== undefined) docs.unshift(doc);
+    if (doc !== undefined) docs.push(doc);
   }
   return docs;
 }

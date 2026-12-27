@@ -45,60 +45,93 @@ const isPlainSet = (value: unknown): value is ReadonlySet<unknown> =>
   Object.getPrototypeOf(value) === Set.prototype &&
   Reflect.ownKeys(value).length === 0;
 
-/** Between two objects in a listing, so that no two shapes are listed alike. */
+/** The most values the facts of one person are followed to. Past it nobody can say that they held still. */
+export const MAX_FOLLOWED = 1_000_000;
+
+/** After what one object holds, so that no two shapes are followed alike. */
 const END = Symbol('end');
+const HOLE = Symbol('hole');
+/** Before what `Object.keys` leaves out. */
+const HIDDEN = Symbol('hidden');
 
 /**
  * Asked later, whether the actor still holds what it held: for facts no key can name. Every list, `Set`,
  * `Map`, `Date` and plain object is compared by what is in it, down to the last; a function and a class
  * instance as the one it is. What an instance changes inside itself is not seen: it may keep it private,
- * and a service that counts how often it is asked is no other person.
+ * and a service that counts how often it is asked is no other person. `false` past `MAX_FOLLOWED`.
  */
 export const heldSince = (actor: Actor): (() => boolean) => {
-  const held = listed(actor);
+  const held: unknown[] = [];
+  if (!follow(actor, (value) => held.push(value) <= MAX_FOLLOWED)) return () => false;
   return () => {
-    const now = listed(actor);
-    return now.length === held.length && now.every((each, at) => Object.is(each, held[at]));
+    let at = 0;
+    return follow(actor, (value) => Object.is(value, held[at++])) && at === held.length;
   };
 };
 
-/** All that can be reached from `root`, in order: each thing itself, then what it holds. */
-const listed = (root: unknown): readonly unknown[] => {
-  const list: unknown[] = [];
+/**
+ * All that can be reached from `root`, in order: each thing itself, then what it holds. Whether `visit`
+ * took each: at its first `false` nothing more is looked at. A stack and no recursion, for a list in a
+ * list in a list is as deep as its author made it, and one step at a time, for it may be as long.
+ */
+const follow = (root: unknown, visit: (value: unknown) => boolean): boolean => {
   const met = new Set<unknown>();
-  // A stack and no recursion: a list in a list in a list is as deep as its author made it.
-  const left: unknown[] = [root];
-  while (left.length > 0) {
-    const value = left.pop();
-    list.push(value);
+  const open: Iterator<unknown>[] = [[root].values()];
+  for (let inside = open.at(-1); inside !== undefined; inside = open.at(-1)) {
+    const { done = false, value } = nextOf(inside);
+    if (done) {
+      open.pop();
+      continue;
+    }
+    if (!visit(value)) return false;
     if (isPrimitive(value) || met.has(value)) continue;
     met.add(value);
-    const inside = lookedInto(value as object);
-    for (let at = inside.length - 1; at >= 0; at -= 1) left.push(inside[at]);
+    open.push(insideOf(value as object));
   }
-  return list;
+  return true;
 };
 
-/** Nothing where looking throws, as a proxy may: it is the one it is, like an instance. */
-const lookedInto = (value: object): readonly unknown[] => {
+/** Nothing more where looking throws, as a proxy may: it is the one it is, like an instance. */
+const nextOf = (inside: Iterator<unknown>): IteratorResult<unknown> => {
   try {
-    return insideOf(value);
+    return inside.next();
   } catch {
-    return [];
+    return { done: true, value: undefined };
   }
 };
 
-const insideOf = (value: object): readonly unknown[] => {
-  if (value instanceof Date) return [value.getTime(), END];
-  const items =
-    value instanceof Set ? [...value] : value instanceof Map ? [...value].flat() : undefined;
+function* insideOf(value: object): Generator<unknown> {
   const kind: unknown = Object.getPrototypeOf(value);
-  const isPlain = kind === Object.prototype || kind === null || Array.isArray(value);
-  if (items === undefined && !isPlain) return [];
-  // A getter is listed as the function it is: asking it would run the app's code.
-  const own = Reflect.ownKeys(value).flatMap((key) => {
-    const at = Object.getOwnPropertyDescriptor(value, key);
-    return [key, at?.get ?? at?.value];
-  });
-  return [...(items ?? []), END, ...own, END];
-};
+  // By what the language does, never by an iterator of the value's own, which may leave one out.
+  if (value instanceof Date) yield Date.prototype.getTime.call(value);
+  else if (value instanceof Set) yield* Set.prototype.values.call(value);
+  else if (value instanceof Map)
+    for (const entry of Map.prototype.entries.call(value)) yield* entry;
+  else if (kind !== Object.prototype && kind !== null && !Array.isArray(value)) return;
+  yield END;
+  // Once, and as the property it is: asked for each time, a proxy may answer each time something else.
+  const length = Array.isArray(value)
+    ? Number(Object.getOwnPropertyDescriptor(value, 'length')?.value)
+    : 0;
+  for (let at = 0; at < length; at += 1) {
+    const own = Object.getOwnPropertyDescriptor(value, at);
+    if (own === undefined) yield HOLE;
+    else {
+      if (own.enumerable !== true) yield HIDDEN;
+      yield held(own);
+    }
+  }
+  for (const key of Reflect.ownKeys(value)) {
+    // Followed above. By the name and not by its place, which a proxy may choose; `01` is no index.
+    if (typeof key === 'string' && Number(key) < length && String(Number(key) >>> 0) === key)
+      continue;
+    const own = Object.getOwnPropertyDescriptor(value, key);
+    if (own?.enumerable !== true) yield HIDDEN;
+    yield key;
+    yield held(own);
+  }
+  yield END;
+}
+
+/** A getter as the function it is: asking it would run the app's code. */
+const held = (own: PropertyDescriptor | undefined): unknown => own?.get ?? own?.value;

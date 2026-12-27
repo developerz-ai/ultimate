@@ -28,7 +28,7 @@ import type { Through } from './cache';
 import { askerOf, cacheKeyFor, readFresh, readHeld, readOnce, settled } from './cache';
 import { readThroughLeased } from './cache-lease';
 import { judgedRead, judgedSql } from './declared-errors';
-import { QueryForeignError, QueryScopeUncomposableError, QueryUnregisteredError } from './errors';
+import { QueryForeignError, QueryUnregisteredError } from './errors';
 import { assertLiveBounded } from './live-bounds';
 import { guardQueryBeforeInput, guardQueryReadsRow } from './policy-gate';
 import { warnRowRuleUnasked } from './policy-warnings';
@@ -246,7 +246,7 @@ async function readRowsIn(
   const own = ownContext(ctx);
   // Synchronous from the key to the source, so all of it is about one moment, and called again for a read
   // whose actor moved: past the limiter, the parse and the audit record.
-  return await readHeld(own, () => {
+  return await readHeld(own, name, () => {
     // Canned rows are never stored, nor in the request memo: an entry of a stub would outlive its undo.
     // Nor are rows no rule was asked about, which are nobody's under a key that names the actor; and
     // they are not taken from there, where the rule has left some out.
@@ -294,9 +294,7 @@ async function readRowsIn(
     // Canned rows, or rows no rule was asked about.
     if (asker === undefined) return { run };
     // The rule or the scope changed them itself: what was built is of neither set.
-    if (asker.moved()) {
-      return { run, moved: () => new QueryScopeUncomposableError(name, 'unsettled') };
-    }
+    if (asker.moved()) return { run, moved: true };
     // No key can name this actor's facts: kept nowhere, and looked at like any other.
     if (key === undefined) return { run, kept: { asker } };
     const through: Through = (read) => {
