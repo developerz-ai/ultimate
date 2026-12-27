@@ -78,6 +78,9 @@ describe('unit · what a child was started with', () => {
     expect(redactedWords(across, across).at(-1)).toBe('--define=[redacted]');
     const over = [...across, '--password', '--define=abc'];
     expect(redactedWords(over, over)[3]).toBe('[redacted][redacted]');
+    // As many of them as an argument may hold.
+    const many = ['tool', '--password', 'x', `--token=${'x '.repeat(200_000)}`];
+    expect(redactedWords(many, many).at(-1)).toBe('--token=[redacted]');
     // It is that command's alone, and no rule for a text of the run.
     expect(redactedWords(['as abcde'])).toEqual(['as abcde']);
     expect(redactedText('as abcde')).toBe('as abcde');

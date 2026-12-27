@@ -409,7 +409,8 @@ export function redactedWords(
     if (from !== undefined) {
       const spans = knownIn(arg, known);
       // One that reaches into the value is hidden from where it begins, and the value to its end.
-      const start = Math.min(from, ...spans.filter(({ to }) => to > from).map((span) => span.from));
+      let start = from;
+      for (const span of spans) if (span.to > from) start = Math.min(start, span.from);
       const before = spans.map((span) => ({ from: span.from, to: Math.min(span.to, start) }));
       return without(arg.slice(0, start), before) + REDACTED;
     }

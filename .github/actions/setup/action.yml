@@ -16,6 +16,11 @@ description: Bun, the dependency cache and a frozen install — the three steps 
 # this composite: no cache a previous run wrote reaches the job that publishes.
 # `scripts/release-workflow-shape.test.ts` enforces both.
 
+inputs:
+  bun:
+    description: '"present" when an earlier step of the job installed Bun: it is not asked for again.'
+    default: install
+
 runs:
   using: composite
   steps:
@@ -32,6 +37,7 @@ runs:
           nohup cat "$path" > /dev/null 2>&1 &
         done
     - uses: ./.github/actions/bun
+      if: inputs.bun != 'present'
       with:
         # One exact 1.4 patch, not `latest`. `latest` let a Bun major or minor land unannounced in
         # every job in the repo — a runtime change nobody chose, arriving first in whatever ran next.

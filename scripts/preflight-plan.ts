@@ -27,6 +27,18 @@ export const PREFLIGHT_RATCHETS = [
   'vanished-tests',
 ] as const;
 
+/** The one of them that starts a compiler: it reserves memory and runs alone. */
+const COMPILES = 'test-typecheck-gate';
+
+/** The rest: one process answers for all of them (`preflight-ratchets.ts`). */
+export type CheapRatchet = Exclude<(typeof PREFLIGHT_RATCHETS)[number], typeof COMPILES>;
+
+/** The names as they are typed, and the bound on the one process: twelve whole-tree scans. */
+export const cheapBatch = (names: readonly string[]) => ({
+  command: ['bun', 'run', 'scripts/preflight-ratchets.ts', ...names],
+  timeoutMs: LONG_RUN_TIMEOUT_MS,
+});
+
 /**
  * The binaries every step reaches through `node_modules`: a checkout without them is a checkout
  * nobody ran `bun install` in, and the step that notices points at a file the diff never touched.
@@ -144,7 +156,7 @@ export function preflightSteps(input: {
   const ratchets = PREFLIGHT_RATCHETS.map((name): PreflightStep => {
     const command = ['bun', 'run', `scripts/${name}.ts`, '--json'];
     // The compiler this one starts has the long deadline (`lib/test-typecheck.ts`).
-    return name === 'test-typecheck-gate'
+    return name === COMPILES
       ? { name, command, kind: 'script', heavy: true, timeoutMs: LONG_RUN_TIMEOUT_MS + OUTLASTS_MS }
       : { name, command, kind: 'script', heavy: false, timeoutMs: DEFAULT_RUN_TIMEOUT_MS };
   });

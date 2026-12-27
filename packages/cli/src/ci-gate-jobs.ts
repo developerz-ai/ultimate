@@ -87,6 +87,8 @@ const FALSE = new RegExp(
 const needsMatrix = (condition: string): boolean =>
   condition
     .replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1')
+    // In a text these are no operators.
+    .replace(/'[^']*'/g, (quoted) => quoted.replace(/[&|]/g, '_'))
     .split('||')
     .every((way) => way.split('&&').some((term) => FALSE.test(term.trim())));
 
@@ -139,18 +141,19 @@ export function shallowGateJobs(
     const read = commandReader(sources.scripts, (args) => comparesContract(args, job));
     const runs = steps.map((step) => read(text(step['run'])));
     const path = (checkout: Fields): string => text(fields(checkout['with'])['path']) || '.';
-    /** The checkout a step stands in: the last one above it, of this repository, that holds it. */
+    const never = (step: Fields): boolean =>
+      fields(job['strategy'])['matrix'] === undefined &&
+      [step['if'], step['caller']].some((guard) => needsMatrix(text(guard)));
+    /** The checkout a step stands in: the last one above it that runs, of this repository, that holds it. */
     const under = (step: Fields, index: number): number =>
       steps.findLastIndex(
         (one, above) =>
           above < index &&
           text(one['uses']).startsWith('actions/checkout@') &&
+          !never(one) &&
           fields(one['with'])['repository'] === undefined &&
           inside(path(one), at(step)) !== undefined,
       );
-    const never = (step: Fields): boolean =>
-      fields(job['strategy'])['matrix'] === undefined &&
-      [step['if'], step['caller']].some((guard) => needsMatrix(text(guard)));
     const gate = steps.findIndex((step, index) => {
       const before = runs[index]?.gate;
       // One that left its folder first runs in an app the text does not name.
