@@ -215,7 +215,36 @@ the database needs two roles, and which is which is the deployment's job.
 |---|---|
 | PGlite (`x dev`, `x db migrate` with no `DATABASE_URL`) | the framework: it creates both, the migrate step holds `x_migrator` (taking over what PGlite's superuser already owned in `public`), and `x dev` serves as `x_app` |
 | test services | `acquireWorkerDatabase({ rowSecurity: true })`: migrated as `x_migrator`, the suite's URL is `x_app` |
-| production | **the operator.** The names are yours; the boot never reads one. `ROLE=migrate`'s `DATABASE_URL` is the migrator, every serving role's is the app role. Grants on every table, the `x_*` ones included, are yours too (`alter default privileges for role <migrator> … to <app>`) |
+| production | **the operator.** The names are yours; the boot never reads one. `ROLE=migrate`'s `DATABASE_URL` is the migrator, every serving role's is the app role. Grants on every table, the `x_*` ones included, are yours too (`alter default privileges for role <migrator> … to <app>`). `execute` on `ultimate_maintain_partitions` is the one that is not: the migration that writes the function gives it to each role that may `insert` into a partitioned table by then, and the `partitions()` job of a role granted later prints the `grant` |
+
+**The app role must not hold CREATE on the schema, and owns nothing in it.** What it puts there can
+run with the migrator's rights during a migration. Every role holds it, through PUBLIC, on a database made by Postgres 14 or
+older. The next migration `x db gen` writes takes it away where the migrator owns the schema. Where
+it does not, run this once as the owner; `x doctor` with a serving role's `DATABASE_URL` warns until
+it is done:
+
+```sql
+grant create on schema public to <migrator>;
+revoke create on schema public from public;
+```
+
+A right given by name outlives both, the migration's revoke and this one: it may be another tool's. An
+app role that has one, or is in a role that has one, loses it by a revoke of its own, from each holder:
+`revoke create on schema public from <app>, <group>;`. `x doctor` prints that line with every holder in it.
+Then ask as the app role, with its own `DATABASE_URL`:
+`psql "$DATABASE_URL" -c "select has_schema_privilege('public', 'CREATE')"` has to answer `f`.
+
+That same migration stops before its first change, `X_DB_ROW_SECURITY_BYPASSED`, when a serving role owns
+a table, a function or anything else there. **Another tool's role is a serving one when it may `insert`
+into a table under a policy or an `x_*` one**, by its own grant, through a role it is in, or by the
+default privileges on what the migrator makes:
+
+| The other tool | Give it |
+|---|---|
+| creates in the schema, and writes to no such table | a `grant create` of its own, before the migration |
+| writes to such a table | a schema of its own for what it owns: `create schema <tool> authorization <its role>`, then `alter table <its table> set schema <tool>` |
+
+`x doctor` with that role's `DATABASE_URL` names each object before the migration does.
 
 `X_DB_ROW_SECURITY_BYPASSED` is the boot refusing to serve as a role Postgres would exempt — a
 superuser, a `bypassrls` role, or the owner of a tenant table — because under that role every

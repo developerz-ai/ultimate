@@ -269,7 +269,7 @@ export const accounts = entity('account', {
 
 | Override | What follows it |
 |---|---|
-| `entity(name, { table })` | every statement, index name and foreign key. The entity NAME stays the framework's key — the registry, the cache tag (`entity:account`), `x entities show` and every relation are keyed by it, so another `table:` never moves a cache tag or a policy. An entity you rename keeps its rows with `table: '<old name>'`; without it `x db gen` sees one table gone and one new, and refuses |
+| `entity(name, { table })` | every statement, index name and foreign key. The entity NAME stays the framework's key — the registry, the cache tag (`entity:account`), `x entities show` and every relation are keyed by it, so another `table:` never moves a cache tag or a policy. An entity you rename keeps its rows with `table: '<old name>'`; without it `x db gen` sees one table gone and one new, and refuses. `--allow-destructive` drops the old one with its rows, unless the migration's name asks to rename it |
 | `.column(name)` | the DDL, the binding, the decoder, the predicate, the sort key, the cursor. Name it LAST in a chain — the link returns the general column, and only `uuid()` and `timestamp()` keep their own methods across it |
 | `money({ columns })` | per part, merged over `<name>_minor` / `<name>_currency` / `<name>_scale`, so a table that renamed one does not restate the other two. `scale: null` says the table has no scale column: every amount is then at the currency's own minor unit, which is what an absent scale already means |
 

@@ -146,6 +146,13 @@ export function identifier(name: string): SqlFragment {
   return raw(`"${name}"`);
 }
 
+/**
+ * A name read from the catalog, quoted: `identifier()` refuses whitespace and `"`, which are legal in
+ * a name somebody created, and what describes a database cannot throw on one. Doubling the quote is
+ * the whole of Postgres' identifier escape.
+ */
+export const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+
 const tooLong = (name: string): string =>
   `it is ${String(new TextEncoder().encode(name).length)} bytes, and Postgres truncates an identifier at ${String(MAX_IDENTIFIER_BYTES)} without an error`;
 

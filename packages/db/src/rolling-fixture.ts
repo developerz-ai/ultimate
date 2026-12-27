@@ -38,3 +38,30 @@ export const tableOf = (
   indexes: [],
   ...extra,
 });
+
+/** A table of text columns with one index, `shared_idx` or another name, over the last of them. */
+export const indexed = (
+  table: string,
+  columns: readonly string[],
+  name?: string,
+  more: { readonly unique?: boolean; readonly concurrently?: false } = {},
+): EntityDescriptionLike =>
+  tableOf(
+    table,
+    columns.map((column) => textColumn(column)),
+    {
+      indexes:
+        name === undefined
+          ? []
+          : [
+              {
+                name,
+                columns: columns.slice(-1),
+                unique: false,
+                where: null,
+                order: null,
+                ...more,
+              },
+            ],
+    },
+  );

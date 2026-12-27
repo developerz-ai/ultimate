@@ -7,11 +7,19 @@
 // `destructive.ts` is — statements in, statements out.
 
 import { PARTITION_FUNCTION } from './generate-partition';
+import { isNotedRename } from './index-name-moved';
 import { isContractBackfill } from './not-null-contract';
-import { ROW_SECURITY_POLICY } from './row-security';
+import {
+  EARLIER_PARTITION_FUNCTION,
+  PARTITION_HERE,
+  PARTITION_LOCKDOWN,
+} from './partition-function';
+import { ROW_SECURITY_POLICY, SCHEMA_LOCKDOWN } from './row-security';
 import { stripSqlNoise } from './sql-noise';
+import { blockLabel, nameOf, pastComments, tokensOf } from './sql-tokens';
 import { statementExcerpt } from './statement-excerpt';
 import { statementsOf } from './statement-split';
+import { VIEW_GRANTS } from './view-grants';
 
 /** One statement form `generateMigration` emits, matched on its leading verb phrase. */
 export interface GeneratableForm {
@@ -25,7 +33,14 @@ export interface GeneratableForm {
    * partition call's exact shape; only the generator's own name tells the two apart.
    */
   readonly identifier?: string;
+  /** The label a `do` block opens with, which says whose it is: its body is blanked as well. */
+  readonly label?: string;
+  /** For a phrase whose names an author may choose too: whether the generator says it wrote this one. */
+  readonly written?: (statement: string) => boolean;
 }
+
+/** Today's, and the one in the migrations of a release up to 33.3. */
+const PARTITION_FUNCTIONS = [PARTITION_FUNCTION, EARLIER_PARTITION_FUNCTION];
 
 /**
  * Everything this package's generator can emit, and nothing else.
@@ -61,8 +76,22 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   { name: 'create materialized view', pattern: /^create\s+materialized\s+view\b/ },
   { name: 'drop view', pattern: /^drop\s+view\b/ },
   { name: 'drop materialized view', pattern: /^drop\s+materialized\s+view\b/ },
+  // What was granted on a rebuilt view, kept and given again (`view-grants.ts`): two `do` blocks.
+  { name: 'do … (view grants)', label: VIEW_GRANTS, pattern: /^do$/ },
   { name: 'add column', pattern: /^alter\s+table\s[\s\S]*?\badd\s+column\b/ },
   { name: 'drop column', pattern: /^alter\s+table\s[\s\S]*?\bdrop\s+column\b/ },
+  // `column-rename.ts`: the column, and each index and constraint its name was in.
+  { name: 'rename column', pattern: /^alter\s+table\s+""\s+rename\s+column\s+""\s+to\s+""$/ },
+  {
+    name: 'rename index',
+    pattern: /^alter\s+index\s+""\s+rename\s+to\s+""$/,
+    written: isNotedRename,
+  },
+  {
+    name: 'rename constraint',
+    pattern: /^alter\s+table\s+""\s+rename\s+constraint\s+""\s+to\s+""$/,
+    written: isNotedRename,
+  },
   { name: 'add constraint', pattern: /^alter\s+table\s[\s\S]*?\badd\s+constraint\b/ },
   { name: 'drop constraint', pattern: /^alter\s+table\s[\s\S]*?\bdrop\s+constraint\b/ },
   { name: 'validate constraint', pattern: /^alter\s+table\s[\s\S]*?\bvalidate\s+constraint\b/ },
@@ -120,23 +149,35 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   // `entity({ partitionBy })` (`generate-partition.ts`): the retired signature's drop, the
   // maintenance function and the call that makes the first partitions. Absent until 31.3, so an app
   // declaring `partitionBy` had its own generated migration reported by its own `drift` step.
-  {
-    name: 'drop function if exists … (retired partition signature)',
-    identifier: PARTITION_FUNCTION,
-    pattern:
-      /^drop\s+function\s+if\s+exists\s+""\s*\(\s*text\s*,\s*text\s*,\s*text\s*,\s*integer\s*,\s*bigint\s*,\s*timestamptz\s*\)$/,
-  },
-  {
-    name: 'create or replace function … returns jsonb',
-    identifier: PARTITION_FUNCTION,
-    pattern:
-      /^create\s+or\s+replace\s+function\s+""\s*\(\s*parent\s+text\s*,\s*kind\s+text\s*,[\s\S]*\)\s+returns\s+jsonb\s+language\s+plpgsql\s+as\s*$/,
-  },
-  {
-    name: 'select … partitions',
-    identifier: PARTITION_FUNCTION,
-    pattern: /^select\s+""\s*\(\s*''\s*,\s*''\s*,\s*''\s*,\s*\d+\s*,\s*null\s*\)$/,
-  },
+  // One of each per name: this release's, and the one an earlier release wrote.
+  ...PARTITION_FUNCTIONS.flatMap((identifier): readonly GeneratableForm[] => [
+    {
+      name: 'drop function if exists … (partition function)',
+      identifier,
+      // Six arguments: the first of the earlier ones, which releases up to 33.3 dropped ahead of theirs.
+      pattern:
+        identifier === PARTITION_FUNCTION
+          ? /^drop\s+function\s+if\s+exists\s+""\s*\((?:\s*text\s*,){3}\s*integer\s*,\s*bigint\s*,\s*timestamptz\s*,\s*timestamptz\s*\)$/
+          : /^drop\s+function\s+if\s+exists\s+""\s*\((?:\s*text\s*,){3}\s*integer\s*,\s*bigint\s*,\s*timestamptz\s*(?:,\s*timestamptz\s*)?\)$/,
+    },
+    {
+      name: 'create or replace function … returns jsonb',
+      identifier,
+      pattern:
+        /^create\s+or\s+replace\s+function\s+""\s*\(\s*parent\s+text\s*,\s*kind\s+text\s*,[\s\S]*\)\s+returns\s+jsonb\s+language\s+plpgsql\s+(?:set\s+\w+\s*=\s*''\s+)*as\s*$/,
+    },
+    {
+      name: 'select … partitions',
+      identifier,
+      pattern:
+        /^select\s+""\s*\(\s*''\s*,\s*''\s*,\s*''\s*,\s*\d+\s*,\s*null\s*(?:::bigint\s*,\s*now\(\)\s*,\s*null::timestamptz\s*)?\)$/,
+    },
+  ]),
+  // Its lockdown (`partitionLockdownSql`): one `do` block, known by its quoted label.
+  { name: 'do … (partition function lockdown)', label: PARTITION_LOCKDOWN, pattern: /^do$/ },
+  { name: 'do … (where the partition function is)', label: PARTITION_HERE, pattern: /^do$/ },
+  // `SCHEMA_LOCKDOWN_SQL` (`row-security.ts`): one `do` block, known by its quoted label.
+  { name: 'do … (schema lockdown)', label: SCHEMA_LOCKDOWN, pattern: /^do$/ },
   // `database.rowSecurity` (`row-security-plan.ts`): both halves. Absent until 31.3 as well.
   {
     name: 'alter table … enable/disable/force/no force row level security',
@@ -164,15 +205,28 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   },
 ];
 
-/** A statement past its leading comments. */
-const withoutComments = (statement: string): string =>
-  statement.replace(/^(?:\s*--[^\n]*(?:\n|$)|\s*\/\*[\s\S]*?\*\/)*/, '').trim();
-
-/** The first `"…"` identifier after any leading comments, unescaped; `undefined` when none. */
+/** The first `"…"` identifier, unescaped; `undefined` when none. */
 const firstIdentifier = (statement: string): string | undefined => {
-  const found = /"((?:[^"]|"")*)"/.exec(withoutComments(statement))?.[1];
-  return found?.replaceAll('""', '"');
+  const quoted = tokensOf(statement).find((token) => token.startsWith('"'));
+  return quoted === undefined ? undefined : nameOf(quoted);
 };
+
+/** A statement as a form reads it: blanked, with what a form may ask for that blanking erases. */
+export const readForForms = (statement: string) => ({
+  statement,
+  bare: stripSqlNoise(statement).trim().toLowerCase(),
+  named: firstIdentifier(statement),
+  label: blockLabel(statement),
+});
+
+export const hasForm = (
+  form: GeneratableForm,
+  { statement, bare, named, label }: ReturnType<typeof readForForms>,
+): boolean =>
+  form.pattern.test(bare) &&
+  (form.identifier === undefined || form.identifier === named) &&
+  (form.label === undefined || form.label === label) &&
+  form.written?.(statement) !== false;
 
 /**
  * Every statement in `up` that a regenerated migration would not carry, in apply order, as the one
@@ -191,13 +245,10 @@ const firstIdentifier = (statement: string): string | undefined => {
 export function ungeneratableStatements(up: string): readonly string[] {
   const found: string[] = [];
   for (const statement of statementsOf(up)) {
-    const bare = stripSqlNoise(statement).trim().toLowerCase();
-    const named = firstIdentifier(statement);
-    const generated = (form: GeneratableForm): boolean =>
-      form.pattern.test(bare) && (form.identifier === undefined || form.identifier === named);
-    if (GENERATABLE_FORMS.some(generated)) continue;
+    const read = readForForms(statement);
+    if (GENERATABLE_FORMS.some((form) => hasForm(form, read))) continue;
     // The one line `x db gen` writes as a comment for the author to fill in.
-    if (isContractBackfill(up, withoutComments(statement))) continue;
+    if (isContractBackfill(up, pastComments(statement))) continue;
     found.push(statementExcerpt(statement));
   }
   return found;

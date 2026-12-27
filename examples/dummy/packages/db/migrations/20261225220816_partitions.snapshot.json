@@ -1,0 +1,6 @@
+{
+  "needs": "@ultimat3/db >=33.4.0",
+  "after": "20261224174048_members_claimed_by_an_account_concurrently",
+  "base": "e538ae07000d547a",
+  "changed": []
+}

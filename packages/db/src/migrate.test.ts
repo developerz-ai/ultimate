@@ -114,7 +114,7 @@ describe('migrate', () => {
     expect(typeof report.durationMs).toBe('number');
 
     expect(client.texts.some((text) => text.includes('create table "posts"'))).toBe(true);
-    expect(client.texts.some((text) => text === 'BEGIN')).toBe(true);
+    expect(client.texts.some((text) => text === 'BEGIN ISOLATION LEVEL READ COMMITTED')).toBe(true);
     expect(client.texts.some((text) => text === 'COMMIT')).toBe(true);
 
     const insert = client.statements.find((statement) =>
@@ -212,7 +212,9 @@ describe('a multi-statement migration', () => {
     expect(client.texts[table]).not.toContain('create index');
     expect(client.texts[index]).not.toContain('create table');
     // Still one transaction: a half-applied migration is worse than an unapplied one.
-    expect(client.texts.filter((text) => text === 'BEGIN')).toHaveLength(1);
+    expect(
+      client.texts.filter((text) => text === 'BEGIN ISOLATION LEVEL READ COMMITTED'),
+    ).toHaveLength(1);
     expect(client.texts.filter((text) => text === 'COMMIT')).toHaveLength(1);
     expect(client.texts.indexOf('COMMIT')).toBeGreaterThan(index);
     expect(
@@ -246,10 +248,13 @@ describe('a multi-statement migration', () => {
     // The lock timeout is the transaction's own guard, not the script's, so it is not counted.
     // Both bounds are asserted present first: `indexOf` answers -1 for a text never sent, and a
     // -1 lower bound silently becomes `slice(0, …)` — a wider window that still holds one row.
-    expect(client.texts).toContain('BEGIN');
+    expect(client.texts).toContain('BEGIN ISOLATION LEVEL READ COMMITTED');
     expect(client.texts).toContain('COMMIT');
     const inside = client.texts
-      .slice(client.texts.indexOf('BEGIN') + 1, client.texts.indexOf('COMMIT'))
+      .slice(
+        client.texts.indexOf('BEGIN ISOLATION LEVEL READ COMMITTED') + 1,
+        client.texts.indexOf('COMMIT'),
+      )
       .filter((text) => !text.includes('lock_timeout'));
     // The ledger row, and the schema announcement delivered when this migration commits.
     expect(inside).toHaveLength(2);

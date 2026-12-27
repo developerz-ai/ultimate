@@ -3,13 +3,7 @@
 // `schema-dump.ts`, which decides which file a statement goes to and never how a table is spelled.
 
 import type { CatalogColumn, CatalogConstraint, CatalogSequence, CatalogTable } from './catalog';
-
-/**
- * Every catalog name, quoted — `identifier()` (`sql.ts`) refuses whitespace and `"`, which are
- * legal in a name a migration created, and a dump that threw on one could not describe the
- * database it was pointed at. Doubling the quote is the whole of Postgres' identifier escape.
- */
-export const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+import { quoted } from './sql';
 
 /** Each option spelled, `no cycle` included, so the statement reads the same on every server. */
 export const sequenceOptions = (sequence: CatalogSequence): string =>

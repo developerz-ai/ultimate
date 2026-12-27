@@ -15,10 +15,9 @@ import {
   createIndex,
   dropIndexConcurrently,
   indexShape,
-  mayBeConstraintBacked,
+  unhookIndex,
 } from './index-ddl';
 import type { ForeignKeyDescription, IndexDescription, SchemaDescription } from './introspect';
-import { identifier } from './sql';
 
 /**
  * One index the non-transactional step changes: `recorded` is what stood there before it (absent
@@ -220,12 +219,7 @@ export function deferValidate(table: string, name: string, concurrent: Concurren
  * own under `lock_timeout` (`migration-step.ts`); the concurrent drop stays unbounded.
  */
 function dropRecordedConcurrently(table: string, recorded: IndexDescription, into: string[]): void {
-  if (mayBeConstraintBacked(recorded)) {
-    into.push(
-      `alter table ${identifier(table).text} drop constraint if exists ${identifier(recorded.name).text};`,
-    );
-  }
-  into.push(dropIndexConcurrently(recorded.name));
+  into.push(...unhookIndex(table, recorded), dropIndexConcurrently(recorded.name));
 }
 
 /**

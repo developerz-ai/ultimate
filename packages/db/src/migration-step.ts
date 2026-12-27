@@ -15,17 +15,23 @@ import {
 import { refuseDependentViews } from './dependent-view';
 import { type LockRetryPolicy, withLockRetry } from './migrate-lock-retry';
 import {
+  migrationConcurrentInRebuild,
   migrationConcurrentInTransaction,
   migrationConcurrentPartitioned,
   migrationRowsHoldNull,
   migrationStatementRefused,
 } from './migration-errors';
 import { contractScanned } from './not-null-contract';
+import { partitionsElsewhere, partitionsOpenIn } from './partition-refused';
+import { servingRoleOwns } from './row-security-role';
 import { announceCommitted, announceSchemaChange } from './schema-changed';
-import { raw, sql } from './sql';
+import { closeSchemaFirst } from './schema-closed';
+import { raw, type SqlFragment, sql } from './sql';
+import { blockLabel, isWord, qualifiedNameAt, quotedName, tokensOf } from './sql-tokens';
 import { SQLSTATE, sqlState } from './sqlstate';
 import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
+import { VIEW_GRANTS } from './view-grants';
 
 export interface MigrationStep {
   readonly id: string;
@@ -57,8 +63,13 @@ async function applyScript(tx: DbClient, step: MigrationStep): Promise<void> {
   }
 }
 
+interface PlacedStatement {
+  readonly statement: string;
+  readonly end: number;
+}
+
 /** Each statement and where it ends in `script`, which may hold the same one twice. */
-function* placedStatements(script: string): Generator<{ statement: string; end: number }> {
+function* placedStatements(script: string): Generator<PlacedStatement> {
   let end = 0;
   for (const statement of statementsOf(script)) {
     end = script.indexOf(statement, end) + statement.length;
@@ -75,7 +86,12 @@ function refusedInFile(
 ): unknown {
   if (step.script !== step.up) return undefined;
   const start = end - withoutLeadingComments(statement).length;
-  return migrationStatementRefused(step.id, step.up.slice(0, start).split('\n').length, error);
+  return (
+    servingRoleOwns(step.id, error) ??
+    partitionsOpenIn(error) ??
+    partitionsElsewhere(error) ??
+    migrationStatementRefused(step.id, step.up.slice(0, start).split('\n').length, error)
+  );
 }
 
 /**
@@ -129,7 +145,8 @@ async function dropInvalidLeftover(session: DbClient, statement: string): Promis
  * waits too, so the 3 s bound would turn a slow-but-harmless build into an INVALID index.
  *
  * Every other statement — the `alter table … drop constraint` a UNIQUE removal needs, a hand-written
- * `drop table` — can queue the table, so it gets a transaction of its own under the same
+ * `drop table` — can queue the table, so it gets a transaction of its own (a view's rebuild has one
+ * for all of it: `unitsOf`) under the same
  * `SET LOCAL lock_timeout` a transactional migration runs with. Only what Postgres refuses inside a
  * transaction (`vacuum`, `create database`, …: `AUTOCOMMIT_ONLY`) runs autocommitted.
  *
@@ -158,9 +175,96 @@ const retrying = (step: MigrationStep, attempt: () => Promise<void>): Promise<vo
     attempt,
   );
 
+/** What Postgres takes in no transaction at all, a concurrent index statement apart. */
+function isAutocommitOnly(statement: string): boolean {
+  const bare = withoutLeadingComments(statement);
+  return AUTOCOMMIT_ONLY.test(bare) || BARE_CLUSTER.test(bare);
+}
+
+const SETS_PATH = /\b(?:search_path|set\s+schema)\b/i;
+type Relation = Exclude<ReturnType<typeof qualifiedNameAt>, undefined>;
+
+const schemaIn = async (session: DbClient, asked: SqlFragment): Promise<string | undefined> =>
+  (await session.one<{ at: string | null }>(asked))?.at ?? undefined;
+const foundBy = ({ name }: Relation): SqlFragment =>
+  sql`select n.nspname as at from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where c.oid = to_regclass(${quotedName(name)})`;
+
+/** The materialized view a statement makes, or the relation a plain index build is over. */
+function relationOf(statement: string, what: 'view' | 'index'): Relation | undefined {
+  const tokens = tokensOf(statement);
+  if (!isWord(tokens[0], 'create')) return undefined;
+  if (what === 'view') {
+    const guarded = isWord(tokens[3], 'if') && isWord(tokens[4], 'not');
+    const at = guarded ? 6 : 3;
+    return isWord(tokens[1], 'materialized') ? qualifiedNameAt(tokens, at) : undefined;
+  }
+  if (!isWord(tokens[isWord(tokens[1], 'unique') ? 2 : 1], 'index')) return undefined;
+  if (isConcurrentIndexStatement(statement)) return undefined;
+  const on = tokens.findIndex((token) => isWord(token, 'on')) + 1;
+  return qualifiedNameAt(tokens, isWord(tokens[on], 'only') ? on + 1 : on);
+}
+
+/**
+ * The script as what is sent at a time: a statement each, but the rebuild of a view whole, from the
+ * block that reads what was granted on it to the last that gives it again, and the indexes it has.
+ * Committed apart, a right that somebody took away between the two would be given back
+ * (`view-grants.ts`), and a unique index that the new rows refuse would leave the view without one.
+ */
+async function unitsOf(
+  session: DbClient,
+  step: MigrationStep,
+): Promise<readonly (readonly PlacedStatement[])[]> {
+  const placed = [...placedStatements(step.script)];
+  const ofGrants = ({ statement }: PlacedStatement): boolean =>
+    blockLabel(statement) === VIEW_GRANTS;
+  const [first, last] = [placed.findIndex(ofGrants), placed.findLastIndex(ofGrants)];
+  if (first === last) return placed.map((each) => [each]);
+  const views = placed.slice(first, last).map(({ statement }) => relationOf(statement, 'view'));
+  const built = placed.slice(last + 1).map(({ statement }) => relationOf(statement, 'index'));
+  // Two schemas may each have one of the name: asked where they may be written differently. A bare one
+  // is made in the first schema of the path, and found there or else where the path has it.
+  const isAsked = [...views, ...built].some((each) => each?.schema !== undefined);
+  const home = isAsked ? await schemaIn(session, sql`select current_schema() as at`) : undefined;
+  const placeOf = ({ schema, name }: Relation, bare = home): string =>
+    JSON.stringify([schema ?? bare, name]);
+  const rebuilt = new Set(views.flatMap((view) => (view === undefined ? [] : [placeOf(view)])));
+  // Where the step sets the path itself, it is not the one that would be asked about.
+  const isSet = placed.slice(0, first).some(({ statement }) => SETS_PATH.test(statement));
+  const isNamed = ({ schema, name }: Relation): boolean =>
+    isSet && schema === undefined && views.some((view) => view?.name === name);
+  const isRebuilt = async (over: Relation): Promise<boolean> =>
+    isNamed(over) ||
+    rebuilt.has(placeOf(over)) ||
+    (isAsked && rebuilt.has(placeOf(over, await schemaIn(session, foundBy(over)))));
+  let end = last + 1;
+  for (const over of built) {
+    if (over === undefined || !(await isRebuilt(over))) break;
+    end += 1;
+  }
+  const rebuild = placed.slice(first, end);
+  const refused = rebuild.find(
+    ({ statement }) => isConcurrentIndexStatement(statement) || isAutocommitOnly(statement),
+  );
+  if (refused !== undefined) {
+    const isUp = step.script === step.up;
+    throw migrationConcurrentInRebuild(step.id, refused.statement, isUp ? 'up' : 'down');
+  }
+  return [
+    ...placed.slice(0, first).map((each) => [each]),
+    rebuild,
+    ...placed.slice(end).map((each) => [each]),
+  ];
+}
+
 async function applyOutsideTransaction(session: DbClient, step: MigrationStep): Promise<void> {
+  const units = await unitsOf(session, step);
   await refuseDependentViews(session, step.script);
-  for (const { statement, end } of placedStatements(step.script)) {
+  for (const unit of units) {
+    // The one that is sent, which is the one a refusal names.
+    let [at] = unit;
+    if (at === undefined) continue;
+    const { statement } = at;
     if (isConcurrentIndexStatement(statement)) {
       await dropInvalidLeftover(session, statement);
       await session.execute(raw(statement)).catch((error: unknown) => {
@@ -174,28 +278,30 @@ async function applyOutsideTransaction(session: DbClient, step: MigrationStep): 
       continue;
     }
     // Postgres refuses these inside a transaction (25001): autocommitted, as the marker promises.
-    const bare = withoutLeadingComments(statement);
-    if (AUTOCOMMIT_ONLY.test(bare) || BARE_CLUSTER.test(bare)) {
+    if (isAutocommitOnly(statement)) {
       await session.execute(raw(statement));
       await announceCommitted(session);
       continue;
     }
-    // This statement and no earlier one: what already ran stays run. From the top would re-swap
+    // This unit and no earlier one: what already ran stays run. From the top would re-swap
     // every validated key to `not valid` and scan it again, and repeat a hand-written first line.
     await retrying(step, () =>
       withTransaction(
         async (tx) => {
           await setLockTimeout(tx, step.lockTimeoutMs);
-          await tx.execute(raw(statement));
+          for (at of unit) await tx.execute(raw(at.statement));
           // Committed with it: a serving process re-reads row security's catalog before the next
           // statement, which may run as long as an index build.
           await announceSchemaChange(tx);
         },
-        { client: session },
+        { client: session, isolation: 'read committed' },
       ),
     ).catch((error: unknown) => {
+      const sent = at ?? { statement, end: 0 };
       throw (
-        rowsHoldNull(step, statement, error) ?? refusedInFile(step, statement, end, error) ?? error
+        rowsHoldNull(step, sent.statement, error) ??
+        refusedInFile(step, sent.statement, sent.end, error) ??
+        error
       );
     });
   }
@@ -212,6 +318,8 @@ function rowsHoldNull(step: MigrationStep, statement: string, error: unknown): u
 
 /** Apply one migration script and record it, on the migrator's own pinned session. */
 export async function applyMigrationStep(session: DbClient, step: MigrationStep): Promise<void> {
+  // Forwards only, and committed whatever becomes of the migration: closed is how it is to be.
+  if (step.script === step.up) await retrying(step, () => closeSchemaFirst(session, step));
   if (isNonTransactional(step.up)) return applyOutsideTransaction(session, step);
   // Before `BEGIN`, never after the failure: inside the transaction Postgres' 25001 names neither
   // the migration nor the marker that fixes it.
@@ -232,8 +340,9 @@ export async function applyMigrationStep(session: DbClient, step: MigrationStep)
         await step.record(tx);
       },
       // The lock's own session: a migration applied on another connection is not covered by the
-      // lock at all, and on `ROLE=migrate` there is no other connection to apply it on.
-      { client: session },
+      // lock at all, and on `ROLE=migrate` there is no other connection to apply it on. The level is
+      // named: a statement that waited for its table judges it as it is, not as it was at `BEGIN`.
+      { client: session, isolation: 'read committed' },
     ),
   );
 }
