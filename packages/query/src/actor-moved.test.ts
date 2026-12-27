@@ -152,6 +152,26 @@ const CASES: readonly Case[] = [
     },
   ],
   [
+    'a set on a list under a name that only looks like an index',
+    () => {
+      const friends = new Set(['a', 'b']);
+      return [{ ids: Object.assign(['x', 'y'], { '01': friends }) }, () => friends.delete('b')];
+    },
+  ],
+  [
+    'a set on a list under an index past the length a proxy tells',
+    () => {
+      const friends = new Set(['a', 'b']);
+      const own = Reflect.getOwnPropertyDescriptor;
+      const ids = new Proxy(['x', friends], {
+        get: (list, key) => (key === 'length' ? 0 : Reflect.get(list, key)),
+        getOwnPropertyDescriptor: (list, key) =>
+          key === 'length' ? { ...own(list, key), value: 1 } : own(list, key),
+      });
+      return [{ ids }, () => friends.delete('b')];
+    },
+  ],
+  [
     'a set in a map in a list',
     () => {
       const inner = new Set(['a']);

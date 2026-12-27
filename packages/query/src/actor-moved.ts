@@ -51,7 +51,6 @@ export const MAX_FOLLOWED = 1_000_000;
 /** After what one object holds, so that no two shapes are followed alike. */
 const END = Symbol('end');
 const HOLE = Symbol('hole');
-const INDEX = /^\d+$/;
 /** Before what `Object.keys` leaves out. */
 const HIDDEN = Symbol('hidden');
 
@@ -110,20 +109,22 @@ function* insideOf(value: object): Generator<unknown> {
     for (const entry of Map.prototype.entries.call(value)) yield* entry;
   else if (kind !== Object.prototype && kind !== null && !Array.isArray(value)) return;
   yield END;
-  const isList = Array.isArray(value);
-  if (isList) {
-    for (let at = 0; at < value.length; at += 1) {
-      const own = Object.getOwnPropertyDescriptor(value, at);
-      if (own === undefined) yield HOLE;
-      else {
-        if (own.enumerable !== true) yield HIDDEN;
-        yield held(own);
-      }
+  // Once, and as the property it is: asked for each time, a proxy may answer each time something else.
+  const length = Array.isArray(value)
+    ? Number(Object.getOwnPropertyDescriptor(value, 'length')?.value)
+    : 0;
+  for (let at = 0; at < length; at += 1) {
+    const own = Object.getOwnPropertyDescriptor(value, at);
+    if (own === undefined) yield HOLE;
+    else {
+      if (own.enumerable !== true) yield HIDDEN;
+      yield held(own);
     }
   }
   for (const key of Reflect.ownKeys(value)) {
-    // Followed above. By the name and not by its place, which a proxy may choose.
-    if (isList && typeof key === 'string' && INDEX.test(key)) continue;
+    // Followed above. By the name and not by its place, which a proxy may choose; `01` is no index.
+    if (typeof key === 'string' && Number(key) < length && String(Number(key) >>> 0) === key)
+      continue;
     const own = Object.getOwnPropertyDescriptor(value, key);
     if (own?.enumerable !== true) yield HIDDEN;
     yield key;

@@ -307,6 +307,38 @@ test.each(BESIDE)(
   },
 );
 
+test.each(BESIDE)(
+  'a read whose provider leaves the facts alone at the last try is served by it%s',
+  async (_, others) => {
+    const me = person('me', ['ann', 'bob', 'c', 'd', 'e'], others);
+    let ran = 0;
+    const target = registerQuery(
+      'settles',
+      query({
+        input: t.object({}),
+        policy: scoped(
+          can<unknown, Post>('post:read'),
+          (actor): readonly ScopeCondition<Post>[] => [
+            { column: 'authorId', op: 'in', value: [...friendsOf(actor)] },
+          ],
+        ),
+        sql: () =>
+          from<Post>('posts', async () => {
+            await Promise.resolve();
+            ran += 1;
+            if (ran <= MAX_MOVED) friendsOf(me).delete([...friendsOf(me)].at(-1) ?? '');
+            return POSTS;
+          }).orderBy('id'),
+      }),
+    ) as unknown as ReturnType<typeof posts>;
+    // Three went, ann and bob stayed: the fourth is of a scope that names who is there by its end.
+    expect(idsOf(await runQuery(target, {}, { ctx: ctxOf({ actor: me }) }))).toEqual(
+      POSTS.filter((post) => ['ann', 'bob'].includes(post.authorId)).map((post) => post.id),
+    );
+    expect([ran, [...friendsOf(me)]]).toEqual([1 + MAX_MOVED, ['ann', 'bob']]);
+  },
+);
+
 describe('a rule that is handed no row', () => {
   const many = Array.from({ length: 50 }, (_, at) => ({
     id: `r${String(at + 10)}`,
