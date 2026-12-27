@@ -5,7 +5,7 @@
 
 // why: `join` builds the host-separator path a glob entry is read at; Bun ships no path API.
 import { join } from 'node:path';
-import { memoText, renderThrowable, stringField } from '@ultimat3/core';
+import { renderThrowable, stringField } from '@ultimat3/core';
 
 type TextTransform = (text: string) => string;
 
@@ -58,8 +58,16 @@ const RESOLVER_SLOT = Symbol.for('ultimate.render.assetResolver');
 /** Path segments that are never the app's own source. */
 const NOT_SOURCE = /(?:^|\/)(?:node_modules|dist|\.x|\.git)\//;
 
-// Bound retained transform identities too: app guards may supply a fresh closure per file.
-const MASK_KEY_CAP = 64;
+/**
+ * What one run keeps of its masks, in characters over all keys: a text once and each answer about it,
+ * the oldest text out first. All shipped guards need 165M over this repository's 12,000 files, so
+ * an app of 7,000 fits. Here, processor time and largest RSS, `As of 2026-12-27`: 17 s and
+ * 1.0 GB with nothing kept, 16 s and 1.3 GB with 64 Mi, 13 s and 1.4 GB with 96, 11 s and 1.7 GB with
+ * 192, where everything fits.
+ */
+const MASK_BUDGET = 96 * 1024 * 1024;
+/** Beside its characters, so that a fresh closure per file, over an empty one too, counts. */
+const ANSWER_COST = 64;
 
 /**
  * `seed` is text the gate step ALREADY read — the `boundaries` step reads every surface file for
@@ -70,6 +78,7 @@ const MASK_KEY_CAP = 64;
 export function guardSources(
   root: string,
   seed: readonly { readonly path: string; readonly source: string }[] = [],
+  maskBudget = MASK_BUDGET,
 ): GuardSources {
   const texts = new Map<string, Promise<string>>();
   for (const file of seed) texts.set(file.path, Promise.resolve(file.source));
@@ -78,7 +87,8 @@ export function guardSources(
   // The x: keys pair identical embedded scanners: two-pass comments ([:word] lookbehind),
   // those comments followed by full quote masking, the indexed repo mask, Docker build text,
   // and the string-aware TS scanner's two distinct modes. All other masks use function identity.
-  const masks = new Map<TextTransform | string, TextTransform>();
+  const masks = new Map<string, Map<TextTransform | string, string>>();
+  let held = 0;
 
   const textOf = (path: string): Promise<string> => {
     let text = texts.get(path);
@@ -141,13 +151,20 @@ export function guardSources(
   return {
     memoBlank(blank, text, sharedKey) {
       const key = sharedKey ?? blank;
-      let mask = masks.get(key);
-      if (mask === undefined) {
-        if (masks.size >= MASK_KEY_CAP) return blank(text);
-        mask = memoText(blank);
-        masks.set(key, mask);
+      const known = masks.get(text)?.get(key);
+      if (known !== undefined) return known;
+      const answer = blank(text);
+      const answers = masks.get(text) ?? new Map<TextTransform | string, string>();
+      if (answers.size === 0) held += text.length;
+      masks.set(text, answers.set(key, answer));
+      held += answer.length + ANSWER_COST;
+      for (const [oldest, gone] of masks) {
+        if (held <= maskBudget) break;
+        masks.delete(oldest);
+        held -= oldest.length;
+        for (const one of gone.values()) held -= one.length + ANSWER_COST;
       }
-      return mask(text);
+      return answer;
     },
     files(glob) {
       let found = walks.get(glob);

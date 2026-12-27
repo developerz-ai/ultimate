@@ -36,7 +36,8 @@ app on its next install. A vendored copy in `guards/` runs instead until you mig
 **App guard performance tip (33.4.0).** Shipped guards share blanked source automatically. In
 app-written guards, opt in to the bounded memo for the current `boundaries` run with
 `sources.memoBlank?.(blankComments, text) ?? blankComments(text)`. The fallback runs the same helper
-when older runners or test fixtures do not provide the memo.
+when an older runner or a test fixture provides no memo. To compile, the line needs the types of
+`@ultimat3/cli` 33.4.0: before that `GuardSources` has no `memoBlank`.
 
 Share one pure unary helper per blanking mode at module scope. The memo keys by function identity
 and exact input text, so a fresh closure misses and separate functions keep comments-only results

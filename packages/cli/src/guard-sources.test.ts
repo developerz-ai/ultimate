@@ -1,7 +1,7 @@
 // The boundaries guards share reads, compiled sheets and text masks within a run without changing
 // the findings or warnings that gate reports.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 // why: Bun ships no temp-directory API; `mkdtemp`/`rm` own a throwaway app root's lifetime.
 import { mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
@@ -12,7 +12,7 @@ import { APP_CONFIG_FILE } from '@ultimat3/core';
 import { asset, setAssetResolver } from '@ultimat3/render';
 import { CLI_COMMAND_ENV } from './cli-runner';
 import { type GuardSources, guardSources } from './guard-sources';
-import { GUARD_DIR, type Guard, guardFindings } from './guards';
+import { GUARD_DIR, type Guard, guardFindings, guardReport } from './guards';
 import { SHIPPED_GUARD_CONFIG } from './guards-built-in';
 import { SHIPPED_GUARD_NAMES } from './guards-shipped-names';
 import { shippedGuardSource } from './templates/scaffold-guards';
@@ -103,6 +103,30 @@ test.each(['warning', 'error'] as const)(
   30_000,
 );
 
+test('two installed guards that share a key blank a sheet once between them', async () => {
+  const severity = Object.fromEntries(SHIPPED_GUARD_NAMES.map((name) => [name, 'off']));
+  severity['raw-shadow'] = 'warning';
+  severity['raw-z-index'] = 'warning';
+  const scss = '/* z-index: 5; */\n.menu { z-index: 200; box-shadow: 0 1px 2px black; }\n';
+  await withApp(
+    {
+      [SHIPPED_GUARD_CONFIG]: JSON.stringify({ severity }),
+      'apps/web/a.module.scss': scss,
+    },
+    async (root) => {
+      // The scanner itself and not the memo: each run of it begins with this call on the sheet.
+      const scans = spyOn(String.prototype, 'replaceAll');
+      try {
+        const { warnings } = await guardReport(root);
+        expect(warnings.map((one) => one.code)).toEqual(['X_RAW_SHADOW', 'X_RAW_Z_INDEX']);
+        expect(scans.mock.contexts.filter((text) => String(text) === scss)).toHaveLength(1);
+      } finally {
+        scans.mockRestore();
+      }
+    },
+  );
+});
+
 test('emitted TS guards share a mask per text and mode, only within a run', async () => {
   const emitted = (name: string): string => {
     const source = shippedGuardSource(name) ?? expect.unreachable(`missing guard ${name}`);
@@ -190,7 +214,7 @@ test('every emitted transform under a shared key produces identical bytes', asyn
         join(root, path)
       );
       for (const { key, blank } of emitted.masks) {
-        const actual = corpus.map(blank);
+        const actual = corpus.map((text) => blank(text));
         expect(actual, `${path}: ${key}`).toEqual(answers.get(key) ?? actual);
         answers.set(key, actual);
         copies.set(key, (copies.get(key) ?? 0) + 1);
@@ -207,19 +231,42 @@ test('every emitted transform under a shared key produces identical bytes', asyn
   });
 });
 
-test.each([false, true])('distinct mask keys are capped, shared key: %s', (keyed) => {
-  const memo = guardSources('.').memoBlank;
+test.each([false, true])('one budget for the run, whatever the keys, shared: %s', (keyed) => {
+  // Three texts of ten characters with their answers fit, and what each answer costs beside them.
+  const memo = guardSources('.', [], 3 * (10 + 10 + 64)).memoBlank;
   if (memo === undefined) return expect.unreachable('the runner has no text memo');
-  const calls = Array.from({ length: 65 }, () => 0);
-  const blanks = calls.map((_, index) => (text: string) => {
-    calls[index] = (calls[index] ?? 0) + 1;
-    return `${index}:${text}`;
+  const calls: number[] = [];
+  const blanks = [0, 1, 2, 3].map((index) => (text: string) => {
+    calls.push(index);
+    return text.toUpperCase();
   });
-  for (let pass = 0; pass < 2; pass += 1)
-    for (const [index, blank] of blanks.entries())
-      expect(memo(blank, 'text', keyed ? `app:${index}` : undefined)).toBe(`${index}:text`);
-  expect(calls.slice(0, 64)).toEqual(Array(64).fill(1));
-  expect(calls[64]).toBe(2);
+  const ask = (index: number): void => {
+    const blank = blanks[index] ?? expect.unreachable('no such blanker');
+    const text = String(index).padStart(10, 'x');
+    expect(memo(blank, text, keyed ? `app:${index}` : undefined)).toBe(text.toUpperCase());
+  };
+  for (const index of [0, 1, 2, 0, 1, 2]) ask(index);
+  expect(calls).toEqual([0, 1, 2]);
+  // A fourth, under a key of its own too, takes the place of the oldest and of no other.
+  for (const index of [3, 1, 2, 3, 0]) ask(index);
+  expect(calls).toEqual([0, 1, 2, 3, 0]);
+});
+
+test('a second answer about a text counts too, and goes with it', () => {
+  const memo = guardSources('.', [], 10 + 2 * (10 + 64)).memoBlank;
+  if (memo === undefined) return expect.unreachable('the runner has no text memo');
+  const calls: string[] = [];
+  const as = (name: string) => (text: string) => {
+    calls.push(`${name}:${text.charAt(0)}`);
+    return text;
+  };
+  const [one, two] = [as('one'), as('two')];
+  const [a, b] = ['a'.repeat(10), 'b'.repeat(10)];
+  for (const blank of [one, two, one, two]) memo(blank, a);
+  expect(calls).toEqual(['one:a', 'two:a']);
+  memo(one, b);
+  memo(one, a);
+  expect(calls).toEqual(['one:a', 'two:a', 'one:b', 'one:a']);
 });
 
 test('unkeyed masks never alias a different function over identical text', () => {
@@ -240,24 +287,19 @@ test('unkeyed masks never alias a different function over identical text', () =>
   expect(calls).toEqual(['upper', 'lower']);
 });
 
-test('masks are recomputed after the run memo evicts them', () => {
-  const memo = guardSources('.').memoBlank;
+test('an answer larger than the whole budget is given and not kept', () => {
+  const memo = guardSources('.', [], 100).memoBlank;
   if (memo === undefined) return expect.unreachable('the runner has no text memo');
-  // Core charges twice the input length toward its 64 Mi-unit cap.
-  const size = 17 * 1024 * 1024;
-  const a = 'a'.repeat(size);
-  const b = 'b'.repeat(size);
-  const calls: string[] = [];
+  let calls = 0;
   const blank = (text: string): string => {
-    const first = text.charAt(0);
-    calls.push(first);
-    return first;
+    calls += 1;
+    return text;
   };
-  expect(memo(blank, a)).toBe('a');
-  expect(memo(blank, a)).toBe('a');
-  expect(memo(blank, b)).toBe('b');
-  expect(memo(blank, a)).toBe('a');
-  expect(calls).toEqual(['a', 'b', 'a']);
+  const text = 'a'.repeat(200);
+  expect([memo(blank, text), memo(blank, text)]).toEqual([text, text]);
+  expect(calls).toBe(2);
+  expect([memo(blank, 'a'), memo(blank, 'a')]).toEqual(['a', 'a']);
+  expect(calls).toBe(3);
 });
 
 test('emitted raw-length masks uses once across duplicate stylesheets', async () => {

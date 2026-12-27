@@ -168,7 +168,7 @@ const codeOnly = (text: string): string => {
 /** \`app.config.ts\` declaring its env any other way than the \`envSchema\` export. */
 const formFindings = (config: string, memo?: GuardSources['memoBlank']): readonly Finding[] => {
   const text = memo?.(blank, config, 'x:two-pass-comments:v1') ?? blank(config);
-  const code = memo?.(codeOnly, text) ?? codeOnly(text);
+  const code = codeOnly(text);
   return [...text.matchAll(OTHER_FORM)]
     .filter((match) => code.charAt(match.index) !== ' ')
     .map((match) => ({
@@ -197,14 +197,19 @@ const configFrom = (path: string): string =>
 const says = (code: string, name: string): boolean =>
   new RegExp(\`(?<![\\\\w$.])\${name}(?![\\\\w$])\`).test(code);
 
+/** A file without its comments, \`text\`, and without what its strings say too, \`code\`. */
+interface Blanked {
+  readonly path: string;
+  readonly text: string;
+  readonly code: string;
+}
+
 /** A \`defineEnv(\` record in app source naming a key \`envSchema\` does not: invisible to \`x env\`. */
 const recordFindings = (
-  file: SourceFile,
+  file: Blanked,
   declared: ReadonlySet<string>,
-  memo?: GuardSources['memoBlank'],
 ): readonly Finding[] => {
-  const text = memo?.(blank, file.source, 'x:two-pass-comments:v1') ?? blank(file.source);
-  const code = memo?.(codeOnly, text) ?? codeOnly(text);
+  const { text, code } = file;
   const from = configFrom(file.path);
   const held = says(code, 'envSchema');
   const findings: Finding[] = [];
@@ -237,9 +242,9 @@ export function undeclaredEnv(
   const declared = declaredNames(config, memo);
   const findings: Finding[] = [...formFindings(config, memo)];
   for (const file of files) {
-    findings.push(...recordFindings(file, declared, memo));
     const text = memo?.(blank, file.source, 'x:two-pass-comments:v1') ?? blank(file.source);
-    const code = memo?.(codeOnly, text) ?? codeOnly(text);
+    const code = codeOnly(text);
+    findings.push(...recordFindings({ path: file.path, text, code }, declared));
     const from = configFrom(file.path);
     const held = says(code, 'env');
     for (const match of text.matchAll(READ)) {

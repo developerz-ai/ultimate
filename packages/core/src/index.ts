@@ -1011,7 +1011,7 @@ export { childShare, sharedPortOption, supervisedChild } from './shared-port';
 export type { FlightJoin, Scheduler, SingleFlight, SingleFlightOptions } from './single-flight';
 export { singleFlight } from './single-flight';
 export { ambientClock, noWaitClock } from './sleep-clock';
-export { endOfLiteral, maskLiterals, memoText, QUOTES, stripComments } from './source-mask';
+export { endOfLiteral, maskLiterals, QUOTES, stripComments } from './source-mask';
 export type { StoreMode } from './store-mode';
 export { storeMode, withStoreMode } from './store-mode';
 /** The service identity the boot installed (`unknown_service` unbooted): what a bus connection is named after. */

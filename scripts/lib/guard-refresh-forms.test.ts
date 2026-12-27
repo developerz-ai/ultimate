@@ -4,8 +4,8 @@
 // tag under today's value — and the hash an app's unedited copy actually carries was erased.
 
 import { describe, expect, test } from 'bun:test';
-// why: Bun has no temp-directory or recursive-remove API.
-import { mkdtemp, rm } from 'node:fs/promises';
+// why: Bun has no temp-directory, directory-listing or recursive-remove API.
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 // why: Bun exposes no tmpdir or path-join primitive.
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -73,9 +73,8 @@ export const scaffoldGuardFiles = () => [
     expect(await first).toEqual(expected);
     expect(second).toEqual(expected);
     expect(imports).toBe(2);
-    expect(await Array.fromAsync(new Bun.Glob('run-*').scan({ cwd: join(root, SCRATCH) }))).toEqual(
-      [],
-    );
+    // The folder itself is read: a glob answers files alone, and would not see one left empty.
+    expect(await readdir(join(root, SCRATCH))).toEqual([]);
   } finally {
     release.resolve();
     await first?.catch(() => undefined);

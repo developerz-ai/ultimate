@@ -179,7 +179,8 @@ ${testRows.join('\n')}
 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  // Before anything is built: the forms are read through a scratch tree that is emptied first.
+  // Before anything is built: a refused line makes no scratch folder, which each run has of its own
+  // and removes when it ends.
   const write = asksToWrite(args);
   const root = repoRoot();
   const rendered = renderForms(
