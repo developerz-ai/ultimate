@@ -139,6 +139,9 @@ interface Prepared {
  */
 const PREPARED = new WeakMap<DocEntry, Prepared>();
 
+/** One blank wherever the prose wraps: a command is looked for across a line's end. */
+const searched = (text: string): string => joinSignIn(text).toLowerCase().replaceAll(/\s+/g, ' ');
+
 function prepare(entry: DocEntry): Prepared {
   const known = PREPARED.get(entry);
   if (known !== undefined) return known;
@@ -146,9 +149,8 @@ function prepare(entry: DocEntry): Prepared {
     symbolsLower: entry.symbols.map((symbol) => symbol.toLowerCase()),
     topicStems: tokenize(entry.topic).map(stem),
     packageStem: stem(entry.package.split('/').at(-1)?.toLowerCase() ?? ''),
-    titleLower: joinSignIn(entry.title).toLowerCase().replaceAll(/\s+/g, ' '),
-    // One blank wherever the prose wraps: a command is looked for across a line's end.
-    textLower: joinSignIn(entry.text).toLowerCase().replaceAll(/\s+/g, ' '),
+    titleLower: searched(entry.title),
+    textLower: searched(entry.text),
   };
   PREPARED.set(entry, prepared);
   return prepared;
