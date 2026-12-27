@@ -139,7 +139,8 @@ per invocation between the input parse and the guard. Never reach for a row thro
 **A rule that reads only the actor says so: `canActor(p, ({ actor, ctx }) => …)`.** Its predicate
 has no `input` and no `row` in its type, so the before-input gate runs it and its denial is the 403
 before the 400 — exact for every input, where `can(p, pred)` must wait for the parse because its
-predicate may read the input.
+predicate may read the input. One that reads the input and no row says that: `canInput(p, …)`, which a
+live read asks once and not about each row.
 
 **A rule that reads `row` fails closed on `null`.** `row === null || ownsPost(actor, row)` reads like
 a convenience for the surfaces that have no row, and it is a bypass: "no loader declared" and "row

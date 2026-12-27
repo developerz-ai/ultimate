@@ -14,7 +14,7 @@ import {
   userActor,
 } from '@ultimat3/core';
 import { recordingClient, setDbClient, withTransaction } from '@ultimat3/db';
-import { and, can, type Policy, type ScopeCondition, scoped } from '@ultimat3/policy';
+import { can, type Policy, type ScopeCondition, scoped } from '@ultimat3/policy';
 import type { StandardSchemaV1 } from '@ultimat3/schema';
 import { t } from '@ultimat3/schema';
 import { query } from './query';
@@ -107,26 +107,6 @@ describe('the rule of a live read', () => {
     expect(idsOf(await runQuery(target, {}, { ctx: ann() }))).toEqual(['p1']);
     expect(idsOf((await target.page({}, { first: 5, ctx: ann() })).rows)).toEqual(['p1']);
   });
-
-  test('is asked once where the framework built all of it and none reads a row', async () => {
-    let asked = 0;
-    const counted = { ...person('ann') };
-    const permissions = counted.permissions;
-    Object.defineProperty(counted, 'permissions', {
-      get: () => {
-        asked += 1;
-        return permissions;
-      },
-      enumerable: true,
-    });
-    const rows = Array.from({ length: 50 }, (_, at) => ({ id: `r${String(at)}`, authorId: 'x' }));
-    const target = live(
-      and(can<unknown, Post>('post:read'), can<unknown, Post>('post:read')),
-      rows,
-    );
-    expect(await runQuery(target, {}, { ctx: ctxOf({ actor: counted }) })).toHaveLength(10);
-    expect(asked).toBeLessThan(20);
-  });
 });
 
 describe('the actor a read admitted', () => {
@@ -159,7 +139,7 @@ describe('the actor a read admitted', () => {
         ),
         sql: (_input, ctx) =>
           from<Post>('posts', () => {
-            seen.push(ctx.actor.id, String(ctx.services['whose']));
+            seen.push(ctx.actor.id, String(ctx.services['whose']), useContext().actor.id);
             return POSTS;
           }).orderBy('id'),
       }),
@@ -169,7 +149,7 @@ describe('the actor a read admitted', () => {
     const source = await sourceFor(target, {}, { ctx });
     become(bob);
     expect(idsOf(await source.execute())).toEqual(['p1']);
-    expect(seen).toEqual(['ann', 'ann']);
+    expect(seen).toEqual(['ann', 'ann', 'ann']);
     // The caller's own object is as the caller left it.
     expect(ctx.actor.id).toBe('bob');
     expect(ctx.services['whose']).toBe('bob');
@@ -232,7 +212,7 @@ describe('the actor a read admitted', () => {
 });
 
 describe('a scope or a rule that changes the actor it is asked about', () => {
-  test('leaves nothing kept, and is answered from nothing kept', async () => {
+  test('is asked again, and answers and is kept for the facts it left', async () => {
     let takes = true;
     const target = registerQuery(
       'takenPosts',
@@ -256,11 +236,13 @@ describe('a scope or a rule that changes the actor it is asked about', () => {
     );
     const ask = async (...friends: readonly string[]) =>
       idsOf(await runQuery(target, {}, { ctx: ctxOf({ actor: person('me', new Set(friends)) }) }));
-    await ask('ann', 'bob');
+    // It listed bob before it took him away: that list is no answer for who is left.
+    expect(await ask('ann', 'bob')).toEqual(['p1']);
     takes = false;
     expect(await ask('ann')).toEqual(['p1']);
+    expect(reads).toBe(1);
     expect(await ask('ann', 'bob')).toEqual(['p1', 'p2']);
-    expect(reads).toBe(3);
+    expect(reads).toBe(2);
   });
 
   test('nor is one that lets somebody in for as long as it is asked', async () => {

@@ -5,8 +5,6 @@
  * answer these four questions.
  */
 
-import type { Ctx } from '@ultimat3/core';
-import { runWithContext, useContext, withChildContext } from '@ultimat3/core';
 import type { ScopedNode } from '@ultimat3/entity';
 import { compareByKind } from '@ultimat3/entity';
 import type { ScopeNode } from '@ultimat3/policy';
@@ -81,71 +79,6 @@ export interface RowWindow {
 export type RowProvider<TRow> =
   | readonly TRow[]
   | ((window: RowWindow) => readonly TRow[] | Promise<readonly TRow[]>);
-
-/** The context each `pinned` one was made of: stores go by it, and it may hold another actor by now. */
-const owns = new WeakMap<Ctx, Ctx>();
-export const ownContext = (ctx: Ctx): Ctx => owns.get(ctx) ?? ctx;
-
-/**
- * `ctx` with the actor it has now, for every callback of one read. One that `ctxOf` made cannot be given
- * another and is answered as it is. An HTTP request's is written to while it runs: its reads are handed
- * a copy, and its services, which follow the request's actor, are then made for this one.
- */
-export function pinned(ctx: Ctx): Ctx {
-  const own = Object.getOwnPropertyDescriptors(ctx);
-  if (owns.has(ctx) || (Object.isFrozen(ctx) && 'value' in own.actor)) return ctx;
-  const { actor } = ctx;
-  let made: Ctx | undefined;
-  const services = (): Ctx => {
-    if (ctx.actor === actor) return ctx;
-    made ??= runWithContext(ctx, () => withChildContext({ actor }, useContext));
-    return made;
-  };
-  const late = Object.entries(own).flatMap(([name, { get, enumerable }]) =>
-    get === undefined ? [] : [[name, { get: () => Reflect.get(services(), name), enumerable }]],
-  );
-  const held: Ctx = Object.create(Object.getPrototypeOf(ctx), {
-    ...own,
-    ...Object.fromEntries(late),
-    actor: { value: actor, enumerable: true },
-  });
-  owns.set(held, ctx);
-  return held;
-}
-
-/** `run` in the context a `pinned` one was made of, or in a child of it once that holds another actor. */
-export function inside<T>(ctx: Ctx, run: () => T): T {
-  const [own, { actor }] = [ownContext(ctx), ctx];
-  return runWithContext(own, own.actor === actor ? run : () => withChildContext({ actor }, run));
-}
-
-/**
- * `source`, executing `inside` the context it was BUILT in. A `from()` source produces its rows at
- * `execute()` (a tenant-scoped repository call, which derives its tenant from `tryUseContext()`), after
- * the build's frame returned. Every method runs there, `seek` and `total` and what they return too.
- */
-export function executingAs<TRow>(ctx: Ctx, source: SqlSource<TRow>): SqlSource<TRow> {
-  const { total, seek } = source;
-  const bound = (make: () => SqlSource<TRow>) => executingAs(ctx, inside(ctx, make));
-  return {
-    toSQL: () => inside(ctx, () => source.toSQL()),
-    shape: () => inside(ctx, () => source.shape()),
-    execute: () => inside(ctx, () => source.execute()),
-    ...(total === undefined ? {} : { total: () => bound(() => total.call(source)) }),
-    ...(seek === undefined
-      ? {}
-      : { seek: (after, limit) => bound(() => seek.call(source, after, limit)) }),
-  };
-}
-
-/**
- * A built read, its source bound to `ctx` when there is one. A live window built once on the sync
- * node, for nobody, is bound to none: it is read per subscriber tenant.
- */
-export const boundTo = <T, B extends { readonly source: SqlSource<T> }>(
-  ctx: Ctx | undefined,
-  built: B,
-): B => (ctx === undefined ? built : { ...built, source: executingAs(ctx, built.source) });
 
 /**
  * In-memory reference source. `from<Post>('posts', rows).where({ orgId }).orderBy('createdAt')`

@@ -404,9 +404,10 @@ asked, so a page is full while admitted rows are left, `nextCursor` names a row 
 the last page says `hasMore: false`. It costs one whole read per page, which the `.limit()` bounds: a live window is what a
 screen holds, so page a long listing with a query that is not live. The rule is asked about the
 rows of the page and the next one. A rule with no function of
-yours that is handed the row (`can(permission)`, `canActor()`, and `and`/`or`/`not` of those) is asked once and
-costs nothing per row or per page, and its read keeps the `cache.scope` it declares. Any other is asked about
-each row, whether it reads `row` or not, and its read is cached per actor.
+yours that is handed the row (`can(permission)`, `canActor()`, `canInput()`, and `and`/`or`/`not` of those) is
+asked once and costs nothing per row or per page, and its read keeps the `cache.scope` it declares. Any other,
+and every rule under `scoped()`, is asked about each row, whether it reads `row` or not, and its read is cached
+per actor.
 
 **A query that is neither live nor `scoped()` asks no rule per row.** Narrow it in `sql`, or wrap the rule
 in `scoped()`: it is then asked about every row, live or not. A rule that reads `row` on a query with
@@ -430,7 +431,7 @@ visible ones gets a short page.
 | a condition on a column the rows do not carry | `X_QUERY_COLUMN_UNSELECTED`, on the call and at subscribe |
 | a condition on a whole `money()`, an `arrayOf()` or `bytes()` column, or the order of a `json()` one | a page has the database's answer, and `X_INVARIANT_VIOLATED` for a whole money, which is two columns there. On a live query the subscriber it holds for is refused, `X_QUERY_SCOPE_UNCOMPOSABLE` at subscribe: each row is judged in memory. `is-null` and `is-not-null` are answered on both |
 | a build with `sourceFor(…, { unenforced })` | no scope: there is no admitted actor to scope by |
-| an `or` group or a `via` hop | handed to the provider on `RowWindow.nodes`, for `.andWhereNode(node)`; a provider that never looks at an item of it while a `via` is there (its length and a spread of the window are no look, a loop and `structuredClone` are) has its read refused, `X_QUERY_SCOPE_UNCOMPOSABLE`: nobody narrowed those rows. On a live query the subscriber it holds for is refused, `X_QUERY_SCOPE_UNCOMPOSABLE` at subscribe — `.page()` serves it |
+| an `or` group or a `via` hop | handed to the provider on `RowWindow.nodes`, for `.andWhereNode(node)`; a provider that never looks at an item of it while a `via` is there (its length and a spread of the window are no look, a loop and `structuredClone` are) has its read refused, `X_QUERY_SCOPE_UNCOMPOSABLE`: nobody narrowed those rows. That an item was looked at is all that is checked: applying every one is the provider's. On a live query the subscriber it holds for is refused, `X_QUERY_SCOPE_UNCOMPOSABLE` at subscribe — `.page()` serves it |
 
 The top level is a conjunction, and `and()` over scoped clauses joins their scopes into one.
 

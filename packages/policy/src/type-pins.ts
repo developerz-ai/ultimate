@@ -1,8 +1,9 @@
-// Compile-time pins for what `canActor()`'s predicate may read. Source, not a `.test.ts`, on
+// Compile-time pins for what `canActor()`'s and `canInput()`'s predicates may read. Source, not a `.test.ts`, on
 // purpose: `tsconfig.json` excludes `src/**/*.test.ts`, so `tsc -b` never reads a test file and a
 // claim written there can never fail. Nothing here emits or is imported — a regression is a build
 // error in the `typecheck` step.
 
+import type { InputPolicyArgs } from './can-input';
 import type { ActorPolicyArgs, ActorPredicate } from './policy';
 import type { Actor } from './roles';
 
@@ -24,3 +25,9 @@ export type _ActorArgsActorIsNeverNull = Assert<Equals<ActorPolicyArgs['actor'],
 export type _ActorPredicateTakesActorArgs = Assert<
   Equals<Parameters<ActorPredicate>, [args: ActorPolicyArgs]>
 >;
+
+/** An input predicate is given no `row`: a live read asks it once, for every row. */
+export type _InputArgsReadNoRow = Assert<
+  Equals<keyof InputPolicyArgs<unknown>, 'actor' | 'input' | 'ctx'>
+>;
+export type _InputArgsActorIsNeverNull = Assert<Equals<InputPolicyArgs<unknown>['actor'], Actor>>;

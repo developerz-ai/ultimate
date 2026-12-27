@@ -8,19 +8,13 @@
 import type { Ctx } from '@ultimat3/core';
 import {
   actorOf,
-  anonymousActor,
   assert,
-  ctxOf,
   failureCaptureActive,
   instrument,
   logger,
   REDACTED,
   recordFailureInput,
-  runWithContext,
   subscribed,
-  tryUseContext,
-  useContext,
-  withChildContext,
   withFailureCapture,
   withSpan,
 } from '@ultimat3/core';
@@ -31,7 +25,7 @@ import { maskSensitive } from '@ultimat3/schema';
 import type { ReadAudit, ReadTrace } from './audit-gate';
 import { audited, auditedBuild, readAuditFor } from './audit-gate';
 import type { Through } from './cache';
-import { askerOf, cacheKeyFor, readFresh, readHeld, readOnce } from './cache';
+import { askerOf, cacheKeyFor, readFresh, readHeld, readOnce, settled } from './cache';
 import { readThroughLeased } from './cache-lease';
 import { judgedRead, judgedSql } from './declared-errors';
 import { QueryForeignError, QueryUnregisteredError } from './errors';
@@ -40,11 +34,12 @@ import { guardQueryBeforeInput, guardQueryReadsRow } from './policy-gate';
 import { warnRowRuleUnasked } from './policy-warnings';
 import type { AnyQuery, AnyQueryDef, Query, QueryOptions, SourceOptions } from './query';
 import { spendReadLimit } from './rate-limit-gate';
+import { answerInside, asActor, boundTo, inside, ownContext } from './read-context';
 import type { RowsOverride } from './rows-override';
 import { rowsOverrideOf, setRowsOverride } from './rows-override';
 import { asksPerRow, composeScope } from './scope-compose';
 import type { SqlSource } from './source';
-import { boundTo, from, inside, ownContext, pinned } from './source';
+import { from } from './source';
 import { parsedOrNothing, parseQueryInput } from './validate';
 
 /**
@@ -171,8 +166,10 @@ export function readCall<T>(
 ): Promise<T> {
   return asActor(options, async (ctx) => {
     const audit = auditFor(target, ctx, options);
-    const read = async (trace: ReadTrace | null): Promise<T> =>
-      use((await buildSource(target, raw, ctx, options, trace)).source);
+    const read = async (trace: ReadTrace | null): Promise<T> => {
+      const { source } = await buildSource(target, raw, ctx, options, trace);
+      return answerInside(ctx, () => use(source));
+    };
     return audit === null ? read(null) : audited(audit, () => read(audit.trace));
   });
 }
@@ -186,28 +183,6 @@ function auditFor(target: AnyQuery, ctx: Ctx, options: SourceOptions): ReadAudit
     ctx,
     options.surface ?? 'server',
   );
-}
-
-/**
- * Impersonation, in one place: keep the surrounding context whole — services,
- * clock, locale, trace — and swap only the actor. Policy models "nobody" as null;
- * core models it as the anonymous actor. Omitting `actor` touches no context at all.
- */
-function asActor<T>(options: QueryOptions, run: (ctx: Ctx) => Promise<T>): Promise<T> {
-  if (options.actor === undefined) {
-    // INSTALLED, never only handed over — the same fix `@ultimat3/action`'s `invoke` carries, for
-    // the same reason: `@ultimat3/entity`'s tenant guard derives from `tryUseContext()`, so a read
-    // built under an explicit `ctx` evaluated its policy against that actor and its row tenancy
-    // against nobody. Absent a `ctx` this reinstalls the ambient one, which changes nothing.
-    const ctx = pinned(options.ctx ?? useContext());
-    return inside(ctx, () => run(ctx));
-  }
-  const patch = { actor: options.actor ?? anonymousActor() };
-  const inChild = (): Promise<T> => run(useContext());
-  const base = options.ctx === undefined ? tryUseContext() : ownContext(options.ctx);
-  return base === undefined
-    ? runWithContext(ctxOf(patch), inChild)
-    : runWithContext(base, () => withChildContext(patch, inChild));
 }
 
 /**
@@ -304,7 +279,7 @@ async function readRowsIn(
     // Looked right before `from()`'s own function starts: a tier was asked since the key was made.
     const execute = () => {
       asker?.look();
-      return inside(ctx, () => source.execute());
+      return answerInside(ctx, () => source.execute());
     };
     // `timeoutMs` runs the source inside its own bounded read transaction — on the primary, since a
     // transaction is pinned there. Inside `judgedRead`, so a fired bound is judged like any refusal.
@@ -314,8 +289,10 @@ async function readRowsIn(
       const bounded = () => withStatementTimeout(bound ?? 0, execute);
       return judgedRead(target, name, bound === undefined ? execute : bounded);
     };
-    // Canned rows, or no key can name this actor's facts, or the rule or the scope changed them itself.
-    if (asker === undefined || key === undefined || asker.moved()) return { run };
+    // Canned rows, or no key can name this actor's facts.
+    if (asker === undefined || key === undefined) return { run };
+    // The rule or the scope changed them itself: what was built is of neither set.
+    if (asker.moved()) return { run, moved: true };
     const through: Through = (read) => {
       // `fresh`: no cache may answer this one, the memo included. It still *publishes* into the memo:
       // it is the newest answer the request has, so the next plain read of the key joins it rather
@@ -342,7 +319,7 @@ async function buildSource(
 ): Promise<{ readonly source: SqlSource<object>; readonly input: unknown }> {
   const input = await admitInput(target, raw, ctx, options, trace);
   const canned = rowsOverrideOf(defOf(target));
-  return { source: built(target, input, ctx, options, { canned }), input };
+  return { source: settled(ctx, () => built(target, input, ctx, options, { canned })), input };
 }
 
 /** What one build goes by: the canned rows there were then, and who hears that the rule is asked. */
@@ -418,8 +395,11 @@ export function admittedCall<T>(
       decide(target, input, ctx, options);
       return input;
     };
-    if (audit === null) return use(await admitted(null), ctx);
-    return audited(audit, async () => use(await admitted(audit.trace), ctx));
+    const call = async (trace: ReadTrace | null): Promise<T> => {
+      const input = await admitted(trace);
+      return inside(ctx, () => use(input, ctx));
+    };
+    return audit === null ? call(null) : audited(audit, () => call(audit.trace));
   });
 }
 

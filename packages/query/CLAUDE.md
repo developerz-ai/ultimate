@@ -19,17 +19,17 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 | `contract-test.ts` | `.contract()`, the generated suite; its `X_CONTRACT_*` codes are borrowed (`QUERY_BORROWED_ERROR_CODES`) |
 | `exercise.ts` | the exercise twin. "Reached" is `sql()` built a source, read off the refusal (`beforeSql`). No transaction |
 | `exercise-declarations.ts` | action's twin: `.contract({ exercise })` reads the app's `defineExercise()` entry by the query's name |
-| `declared-errors.ts` | `judgedSql` / `judgedRead`, around `sql` and the source's `execute` in `read.ts`. `errors:` is checked where it is lifted (`facade.ts`), not in `query.ts` |
+| `declared-errors.ts` | `judgedSql` / `judgedRead`, around `sql` and the source's `execute` in `read.ts`. `errors:` is checked where it is lifted (`facade.ts`) |
 | `declared-errors-contract.ts`, `openapi-errors.ts` | `.contract()`'s source scan; core's builder bound to http's status |
 | `http-pin.ts` | a read's pinned `http.path`, its check at `query()`, `servedQueryPath`, `queryHttpPinOf` |
 | `http-pin-error.ts`, `input-null-error.ts` | what the browser client raises, without `errors.ts`'s titles |
 | `facade.ts` | the fluent surface: binds each projection, re-implements none |
 | `http.ts` | route projection (`GET /_x/query/<kebab>`, `enforcedBy: 'handler'`) |
-| `client.ts` | typed read client (browser-safe); dispatches through `@ultimat3/core`'s `clientTransport`, never `fetch` |
+| `client.ts` | typed read client (browser-safe), through `@ultimat3/core`'s `clientTransport`, never `fetch` |
 | `client-scale-pins.ts` | compile-time pin: `queryClient` over 100 reads in 50 modules |
 | `record-answer.ts` | a read's HTTP answer: bare rows, or the record envelope for an entity's branded `rows:` |
 | — | flight control is **`@ultimat3/core`**'s `client-flight.ts` + `client-wire.ts`, re-exported. No local copy |
-| `registry.ts` | export-name registration, `describeQueries()`, the `registerPrimitiveRegistrar('query', …)` announcement |
+| `registry.ts` | export-name registration, `describeQueries()`, the registrar's announcement |
 | `live.ts` | `LiveQuery` descriptor + cursor arithmetic + `spendQueryLimit` (a live subscribe's spend) |
 | `rate-limit-gate.ts` | **the one place** a read's declared `rateLimit:` is spent |
 | `subscribes.ts` | the relations a live read declares, and the two assertions that keep them true |
@@ -43,7 +43,7 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 | `validate.ts`, `validate-unknown-keys.ts` | the input parse: `X_INPUT_INVALID`, `issues` + `issuesTruncated` on `meta`; an undeclared key is an issue (#1281) |
 | `cache.ts` · `cache-fill.ts` · `cache-lease.ts` | the read path: the request memo · the fill through tiers · its TTLs |
 | `search.ts` | `search()`, a query FACTORY over `.searchable()` columns |
-| `source.ts` | `SqlSource` contract + `from()` in-memory reference |
+| `source.ts` · `read-context.ts` | `SqlSource` contract + `from()` in-memory reference · whom a read runs as |
 | `shape.ts` | shared read vocabulary (filters, ordering, seek keys) |
 | `column-kinds.ts` | `kindsOf(relation)`: a column's DECLARED kind, from `QueryShape.entity` |
 | `policy-gate.ts` | **the only** file that asks `@ultimat3/policy` for a decision |

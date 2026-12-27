@@ -1,6 +1,8 @@
 // The public surface of @ultimat3/policy. Explicit, never `export *`.
 // The `policy.decision` payload is core's (the bus is tier 0); re-exported, never a second shape.
 export type { PolicyDecisionEvent } from '@ultimat3/core';
+export type { InputPolicyArgs, InputPredicate } from './can-input';
+export { canInput } from './can-input';
 export type { DefinePolicyInput } from './define';
 export { definePolicy } from './define';
 export { denialCode, denialReason } from './denial-parts';

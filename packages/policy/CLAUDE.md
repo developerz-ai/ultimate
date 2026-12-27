@@ -200,6 +200,7 @@ reappearing there is a failing test.
 | File | Job |
 |---|---|
 | `policy.ts` | `can`/`canActor`/`allow`/`deny`/`and`/`or`/`not` + decision recording, and `policyPermissions` |
+| `can-input.ts` | `canInput()`: `can()` whose predicate is handed no row (`markRowless`), so `decidesWithoutRow` holds |
 | `non-answer.ts` | the denial of a predicate that answered nothing: marked, and warned about once per rule |
 | `scope.ts` | `scoped(policy, scope)` / `policyScope` — the rule's SQL projection: a `ScopeNode` tree (condition, `or`, `and`, `via`) in entity's `PredicateNode` shape restated structurally (same tier), frozen at every depth. Not tenancy. `and()` joins its clauses' (`conjoined`), `or`/`not` carry none and `policyScope` warns once per such clause (`policy.scope_discarded`; refusing it is a major's) |
 | `scope-fix.ts` | `scopedFix(rule)`: the `scoped(…)` line a warning prints, with `[]` for whoever a clause admits to every row by its permission (`markClause`); a clause with its own scope is never read as one. `decidesWithoutRow(rule)`: no part of it is handed a row, by how it was built, never by a probe |

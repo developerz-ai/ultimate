@@ -28,7 +28,6 @@ import {
 } from '@ultimat3/entity/internal/memory-tx';
 import { fill } from './cache-fill';
 import { keepable, readUnkept } from './row-tally';
-import { ownContext } from './source';
 
 /**
  * A `cache:` block with no `ttlMs`. Tag invalidation is the primary eviction, so this is the
@@ -252,18 +251,27 @@ export function askerOf(ctx: Ctx, scope: QueryCacheScope): Asker | undefined {
   const unmoved = scope === 'actor' ? unmovedSince(actor) : () => false;
   const same = (who: Actor): boolean =>
     (who === actor && unmoved()) || sharedAuthority(who, scope) === authority;
-  // Every callback is handed the actor admitted. `from()` may still ask `useContext()` after a wait, and
-  // find whom the request was given in the meantime.
-  const own = ownContext(ctx);
-  const begun = own.actor;
   let moved = false;
   return {
     authority,
     look: () => {
-      moved ||= !same(actor) || (own.actor !== begun && !same(own.actor));
+      moved ||= !same(actor);
     },
     moved: () => moved,
   };
+}
+
+/**
+ * `make`, and again where the actor's facts moved as it was made: a scope that takes a friend away may
+ * have listed them first. After `MAX_MOVED` it is as it is.
+ */
+export function settled<T>(ctx: Ctx, make: () => T): T {
+  for (let passed = 0; ; passed += 1) {
+    const asker = askerOf(ctx, 'actor');
+    const made = make();
+    asker?.look();
+    if (asker?.moved() !== true || passed === MAX_MOVED) return made;
+  }
 }
 
 /** Carries an answer past every store: whoever it was read for was another at some look. */
@@ -285,6 +293,8 @@ export type Through = (run: Run) => Promise<readonly object[]>;
 export interface HeldRead {
   readonly run: Run;
   readonly kept?: { readonly asker: Asker; readonly through: Through };
+  /** The actor was another by the time it was built, so it is built again rather than run. */
+  readonly moved?: boolean;
 }
 
 /** How many answers for somebody who moved one caller passes by, before it reads for itself. */
@@ -304,7 +314,8 @@ export const MAX_MOVED = 3;
  */
 export async function readHeld(ctx: Ctx, admitted: () => HeldRead): Promise<readonly object[]> {
   for (let passed = 0; ; passed += 1) {
-    const { run, kept } = admitted();
+    const { run, kept, moved = false } = admitted();
+    if (moved && passed < MAX_MOVED) continue;
     if (kept === undefined || passed === MAX_MOVED) return await readAlone(ctx, run);
     const { asker, through } = kept;
     const read = async (): Promise<readonly object[]> => {
