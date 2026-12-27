@@ -376,7 +376,6 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(got).toMatchObject({ ok: true, scanned: false });
     expect(got.calls).toEqual([got.comment]);
   });
-  // was: "a conflict with no twin open files one issue, and the run is red"
   test('proven absence across pages lets a conflict open exactly one issue', async () => {
     const got = await report({
       BLOCKED: 'conflict',
@@ -389,7 +388,6 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(got.body).toContain('bun run scripts/next-sync.ts');
     expect(got.body).toContain('git push origin chore/next-sync:next');
   });
-  // was: "a conflict with its twin open comments on it"
   test('run 52101315283: a reported conflict is not a report failure', async () => {
     const got = await report({ BLOCKED: 'conflict', PUSH_RESULT: 'skipped' });
     expect(got.calls).toEqual([got.comment]);
@@ -401,7 +399,6 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(got.body).toContain(`conflicted and was not pushed: ${RUN_URL}`);
     expect(got.body).toContain(files);
   });
-  // was: "a clean week closes the open twin, and is green"
   test('a clean week closes the exact tracker on a later page', async () => {
     const got = await report();
     expect(got.ok).toBe(true);
@@ -422,14 +419,12 @@ describe('unit · next-sync.yml · the report step, run', () => {
     failedJob('failure', 'skipped'));
   test('a push job that failed files the issue too: a refused push is not a clean week', () =>
     failedJob('success', 'failure'));
-  // was: "a clean week with nothing open does nothing, whether or not there was a merge to push"
   test('complete empty lookup leaves clean runs alone, with or without a push', async () => {
     for (const push of ['success', 'skipped']) {
       const got = await report({ GH_PAGES: '[[]]', PUSH_RESULT: push });
       expect(got).toMatchObject({ ok: true, calls: [], summary: '' });
     }
   });
-  // was: "a full page of look-alikes is no answer: red, and nothing filed or closed"
   test.each([
     ['no document', ''],
     ['truncated JSON', '[['],
@@ -469,7 +464,6 @@ describe('unit · next-sync.yml · the report step, run', () => {
       expect(got.summary).toBe('');
     },
   );
-  // was: "a workflow-touching merge files the same issue with the command to push it, and is red"
   test('a workflow-file refusal reports the maintainer command, not a conflict', async () => {
     const env = workflow.jobs?.['report']?.steps?.find((s) => s.run)?.env;
     expect(env?.['BLOCKED']).toBe(
