@@ -10,12 +10,18 @@ import { join } from 'node:path';
 import type { PoolInput } from './concurrency-budget';
 import * as concurrency from './concurrency-budget';
 import { memoryBudget, widths } from './concurrency-budget';
-import { LINT_PEAK_MB, MANIFEST_PEAK_MB, REPO_E2E_PEAK_MB } from './heavy-weights';
+import {
+  GATE_PARENT_PEAK_MB,
+  LINT_PEAK_MB,
+  MANIFEST_PEAK_MB,
+  REPO_E2E_PEAK_MB,
+} from './heavy-weights';
 import { msg } from './messages';
-import { ISOLATED_WORKER_BYTES, PARENT_RESERVE_BYTES } from './test-workers';
+import { ISOLATED_WORKER_BYTES } from './test-workers';
 import { gateMemoryPlan, overlapAllocations, peakReport, sharedBudgetLine } from './verify-memory';
 import type { VerifyStepName } from './verify-step';
 import { VERIFY_STEP_NAMES } from './verify-step';
+import { suiteKey, suitePlan } from './worker-peaks';
 
 const GIB = 1024 ** 3;
 const ENV: Readonly<Record<string, string | undefined>> = {
@@ -104,10 +110,14 @@ describe('overlapped steps never add up past the memory limit', () => {
     manifest: MANIFEST_PEAK_MB * MIB,
     lint: LINT_PEAK_MB * MIB,
   };
-  const reading = (gib: number, source: 'cgroup' | 'machine', env = {}): PoolInput => {
+  const reading = (
+    gib: number,
+    source: 'cgroup' | 'machine',
+    env: PoolInput['env'] = {},
+  ): PoolInput => {
     const memory = { bytes: gib * GIB, source };
     return {
-      env,
+      env: { ULTIMATE_HEAVY_MEMORY: '0', ...env },
       cpu: { cpus: 16, source: 'machine' },
       memory,
       budget: memoryBudget(env, 16, memory, source === 'cgroup' ? 128 * GIB : memory.bytes),
@@ -129,7 +139,7 @@ describe('overlapped steps never add up past the memory limit', () => {
       for (let gib = 2; gib <= 40; gib += 1) {
         const steps = await planned(reading(gib, 'cgroup', env));
         const together =
-          PARENT_RESERVE_BYTES +
+          GATE_PARENT_PEAK_MB * MIB +
           (steps.includes('live') ? ISOLATED_WORKER_BYTES : 0) +
           steps.reduce((sum, name) => sum + (MEASURED[name] ?? 0), 0);
         expect({ gib, over: steps.length > 0 && together > gib * GIB }).toEqual({
@@ -137,6 +147,50 @@ describe('overlapped steps never add up past the memory limit', () => {
           over: false,
         });
       }
+    });
+  }
+
+  test('a roomy manual cgroup still leaves headroom in the overlap plan and its preview', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'x-overlap-headroom-'));
+    const input = reading(20_426 / 1024, 'cgroup');
+    const read = spyOn(concurrency, 'budgetReadings').mockReturnValue(input);
+    try {
+      const steps = await planned(input, root);
+      expect(steps).toContain('live');
+      expect(steps).toContain('e2e');
+      const together =
+        GATE_PARENT_PEAK_MB * MIB +
+        ISOLATED_WORKER_BYTES +
+        steps.reduce((sum, name) => sum + (MEASURED[name] ?? 0), 0);
+      expect(together / MIB).toBeLessThanOrEqual(12_288);
+      const plan = await gateMemoryPlan({ root, env: input.env, isolate: true });
+      expect(plan.lines[1]).toContain('standalone pool ceilings:');
+      expect(plan.lines[2]).toContain('e2e:');
+      expect(plan.lines[2]).not.toContain('lint:');
+      expect(plan.lines[2]).not.toContain('manifest:');
+    } finally {
+      read.mockRestore();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  for (const suite of ['job', 'eval'] as const) {
+    test(`a roomy manual cgroup bounds all ${suite} workers while e2e overlaps`, async () => {
+      const root = '/nonexistent';
+      const input = reading(20_426 / 1024, 'cgroup', { ULTIMATE_HEAVY_CORES: '4' });
+      const lanes = await overlapAllocations(['live', suite, 'e2e'], input, root, true);
+      expect(lanes.has('e2e')).toBe(true);
+      const bytes = lanes.get(suite);
+      expect(bytes).toBeDefined();
+      const plan = await suitePlan(
+        { ...input.env, ULTIMATE_LANE_BYTES: String(bytes) },
+        suiteKey(root, suite, true),
+        { cpu: input.cpu, memory: input.memory },
+      );
+      const together =
+        GATE_PARENT_PEAK_MB + REPO_E2E_PEAK_MB + (plan.workers * plan.perWorkerBytes) / MIB;
+      expect(together).toBeLessThanOrEqual(12_288);
+      expect(plan.workers).toBe(2);
     });
   }
 
@@ -159,7 +213,7 @@ describe('overlapped steps never add up past the memory limit', () => {
           if (!steps.includes('exercise')) continue;
           overlapped.push(gib);
           const together =
-            PARENT_RESERVE_BYTES +
+            GATE_PARENT_PEAK_MB * MIB +
             ISOLATED_WORKER_BYTES +
             steps.reduce((sum, name) => sum + (measured[name] ?? 0), 0);
           expect({ gib, over: together > gib * GIB }).toEqual({ gib, over: false });
@@ -180,9 +234,9 @@ describe('overlapped steps never add up past the memory limit', () => {
     expect(await planned(reading(8, 'cgroup'))).toContain('lint');
   });
 
-  test('a host with no cap and RAM to spare keeps the overlap it had', async () => {
+  test('a host without a cgroup cap still admits a useful overlap', async () => {
     const steps = await planned(reading(64, 'machine'));
-    for (const name of ['live', 'e2e', 'lint', 'boundaries']) expect(steps).toContain(name);
+    for (const name of ['live', 'e2e', 'boundaries']) expect(steps).toContain(name);
   });
 });
 

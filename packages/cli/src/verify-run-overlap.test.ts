@@ -14,14 +14,13 @@ import { runVerify as runWithBudget } from './verify-run';
 import type { VerifyContext, VerifyStep } from './verify-step';
 import { VERIFY_STEP_NAMES } from './verify-step';
 
-// A limit that holds every overlapped step at its measured peak (`verify-memory.test.ts` pins the
-// caps that do not): what this file asserts is the order, never which steps a small cap admits.
+// A roomy manual cgroup so the overlap ceiling, not the kernel limit, decides what runs together.
 const GiB = 1024 ** 3;
 const runVerify = (steps: readonly VerifyStep[], ctx: VerifyContext, bytes = 15 * GiB) =>
   runWithBudget(steps, ctx, {
     cpu: { cpus: 16, source: 'machine' },
     memory: { bytes: 32 * GiB, source: 'cgroup' },
-    env: {},
+    env: { ULTIMATE_HEAVY_MEMORY: '0' },
     budget: { totalBytes: 32 * GiB, reserveBytes: GiB, availableBytes: bytes, cgroupLimited: true },
   });
 
@@ -90,6 +89,7 @@ describe('unit · the static steps overlap the serial suites', () => {
       {
         root: '/nonexistent',
         runner,
+        only: ['lint', 'errors', 'unit', 'contract', 'live', 'drift'],
       },
     );
 
@@ -109,13 +109,35 @@ describe('unit · the static steps overlap the serial suites', () => {
 
   test('manifest runs beside live too: it reads committed files and writes none', async () => {
     const log: string[] = [];
-    await runVerify(recordingSteps(log), { root: '/nonexistent', runner });
-    expect(log.indexOf('start manifest')).toBeGreaterThan(-1);
-    expect(log.indexOf('start manifest')).toBeLessThan(log.indexOf('end live'));
-    expect(log.indexOf('start manifest')).toBeGreaterThan(log.indexOf('end contract'));
-    expect(log.indexOf('end contract')).toBeGreaterThan(-1);
-    expect(log.indexOf('end manifest')).toBeLessThan(log.indexOf('start drift'));
-    expect(log.indexOf('end manifest')).toBeGreaterThan(-1);
+    await runVerify(recordingSteps(log, [{ step: 'live', started: 'manifest' }]), {
+      root: '/nonexistent',
+      runner,
+      only: ['contract', 'live', 'drift', 'manifest'],
+    });
+    expect(at(log, 'start manifest')).toBeLessThan(at(log, 'end live'));
+    expect(at(log, 'start manifest')).toBeGreaterThan(at(log, 'end contract'));
+    expect(at(log, 'end manifest')).toBeLessThan(at(log, 'start drift'));
+  });
+
+  test('heavy steps denied overlap run exactly once in their normal turns', async () => {
+    const log: string[] = [];
+    const result = await runVerify(recordingSteps(log, [{ step: 'live', started: 'e2e' }]), {
+      root: '/nonexistent',
+      runner,
+      isolate: true,
+    });
+
+    expect(at(log, 'start e2e')).toBeLessThan(at(log, 'end live'));
+    expect(at(log, 'end lint')).toBeLessThan(at(log, 'start unit'));
+    expect(at(log, 'end policy')).toBeLessThan(at(log, 'start manifest'));
+    for (const step of ['lint', 'manifest']) {
+      expect(log.filter((line) => line === `start ${step}` || line === `end ${step}`)).toEqual([
+        `start ${step}`,
+        `end ${step}`,
+      ]);
+    }
+    expect(result.ok).toBe(true);
+    expect(result.steps?.map((step) => step.name)).toEqual([...VERIFY_STEP_NAMES]);
   });
 
   // #537 narrowed a suite inside the window to one worker per core; since 22.7 the default is at
