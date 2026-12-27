@@ -407,8 +407,11 @@ export function redactedWords(
   return argv.map((arg, at) => {
     const from = hiddenFrom(arg, argv[at - 1]);
     if (from !== undefined) {
-      const before = arg.slice(0, from);
-      return without(before, knownIn(before, known)) + REDACTED;
+      const spans = knownIn(arg, known);
+      // One that reaches into the value is hidden from where it begins, and the value to its end.
+      const start = Math.min(from, ...spans.filter(({ to }) => to > from).map((span) => span.from));
+      const before = spans.map((span) => ({ from: span.from, to: Math.min(span.to, start) }));
+      return without(arg.slice(0, start), before) + REDACTED;
     }
     const cut = withoutGap(cutText(arg, known).shown);
     return cut === plainBunOutput(arg) ? arg : cut;

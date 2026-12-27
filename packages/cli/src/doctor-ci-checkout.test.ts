@@ -148,6 +148,15 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
     expect(await asked(workflow(steps, 'push', matrix))).toEqual([]);
   });
 
+  test('a gate that never runs is not the one that is judged', async () => {
+    const dead = ['- if: matrix.fetch', '  run: bunx x verify'];
+    const live = ['- run: git fetch origin main', '- run: bunx x verify'];
+    expect(await asked(workflow([STEPS[0] ?? '', ...dead, ...live]))).toEqual([]);
+    expect(await asked(workflow([STEPS[0] ?? '', ...dead, '- run: bunx x verify']))).toHaveLength(
+      1,
+    );
+  });
+
   test('a condition is dead only where every way through it needs a matrix value', async () => {
     const under = (condition: string): Promise<readonly Finding[]> =>
       asked(
@@ -421,6 +430,11 @@ describe('x doctor · a workflow with nothing to say about', () => {
     await act('{ run: cd apps/shop && bunx x verify, shell: bash }');
     expect(await asked(workflow(calls))).toEqual([]);
     expect(await ciCheckoutWarnings(join(tree.path, 'apps/shop'))).toEqual([]);
+    // Where it stays in its folder it says one.
+    for (const run of ['cd . && bunx x verify', 'cd ./ && bunx x verify']) {
+      await act(`{ run: ${run}, shell: bash }`);
+      expect(await asked(workflow(calls)), run).toHaveLength(1);
+    }
     // Each step starts anew: the folder of one is not where the next one stands.
     const setup = '{ working-directory: apps/shop, run: bun install, shell: bash }';
     await act(setup, '{ run: bunx x verify, shell: bash }');

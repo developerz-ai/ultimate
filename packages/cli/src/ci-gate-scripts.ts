@@ -10,7 +10,7 @@ export interface Ran {
    * apart: `x new`'s own step calls git through a function of its own (`authed fetch`).
    */
   readonly fetches: boolean;
-  /** A line that names a folder of its own, which may be any. */
+  /** A line that names a folder of its own, which may be any; `cd .` names the one it is in. */
   readonly moves: boolean;
 }
 
@@ -32,7 +32,7 @@ const seen = (commands: string): Ran => ({
   fetches:
     /(?:^|\s)(?:fetch|pull)(?=\s|$)|\bupdate-ref\s/.test(commands) &&
     !/\s--dry-run\b/.test(commands),
-  moves: /(?:^|[\s;&|(])cd\s|\s-C\s|--git-dir\b|\bGIT_DIR=/.test(commands),
+  moves: /(?:^|[\s;&|(])cd\s(?!\s*\.\/?\s*$)|\s-C\s|--git-dir\b|\bGIT_DIR=/.test(commands),
 });
 const both = (one: Ran, other: Ran): Ran => ({
   git: one.git || other.git,

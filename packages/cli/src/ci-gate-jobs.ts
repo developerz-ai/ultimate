@@ -148,10 +148,13 @@ export function shallowGateJobs(
           fields(one['with'])['repository'] === undefined &&
           inside(path(one), at(step)) !== undefined,
       );
+    const never = (step: Fields): boolean =>
+      fields(job['strategy'])['matrix'] === undefined &&
+      [step['if'], step['caller']].some((guard) => needsMatrix(text(guard)));
     const gate = steps.findIndex((step, index) => {
       const before = runs[index]?.gate;
       // One that left its folder first runs in an app the text does not name.
-      if (before === undefined || before.moves) return false;
+      if (before === undefined || before.moves || never(step)) return false;
       const own = steps[under(step, index)];
       return own !== undefined && inside(path(own), at(step)) === sources.app;
     });
@@ -175,9 +178,6 @@ export function shallowGateJobs(
         index <= gate &&
         brings(step, index === gate ? runs[index]?.gate : runs[index]?.all),
     );
-    const never = (step: Fields): boolean =>
-      fields(job['strategy'])['matrix'] === undefined &&
-      [step['if'], step['caller']].some((guard) => needsMatrix(text(guard)));
     if (brought.some((step) => !never(step))) return [];
     const kept = fields(checkout['with'])['persist-credentials'];
     const credential = String(kept) === 'false';

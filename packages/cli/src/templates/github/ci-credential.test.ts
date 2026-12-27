@@ -65,6 +65,7 @@ describe.skipIf(process.platform === 'win32')(
       ['the base contract-diff compares with', 'authed()', 'main'],
       // The first push: only an answer of the remote says that the default branch is not there yet.
       ['the branch that is pushed, where that base is not there', 'authed()', 'trunk'],
+      ['a base that is another branch than the one that is pushed', 'authed()', 'release'],
     ])('%s', async (_what, mark, base) => {
       const step =
         steps.find(({ run }) => run?.includes(mark)) ?? expect.unreachable(`no step: ${mark}`);
@@ -72,6 +73,9 @@ describe.skipIf(process.platform === 'win32')(
       await git(tree.path, 'init', '-q', '-b', 'main', origin);
       for (const message of ['one', 'two'])
         await git(origin, '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', message);
+      const tip = (await git(origin, 'rev-parse', 'HEAD')).trim();
+      const released = (await git(origin, 'rev-parse', 'HEAD~1')).trim();
+      await git(origin, 'branch', 'release', released);
       const dir = join(tree.path, 'runner');
       await git(tree.path, 'clone', '-q', '--depth=1', `file://${origin}`, dir);
       await git(
@@ -97,6 +101,9 @@ describe.skipIf(process.platform === 'win32')(
       const ran = await ranWith(TOKEN);
       expect([ran.code, ran.ok ? '' : ran.stderr]).toEqual([0, '']);
       expect((await git(dir, 'rev-list', '--count', 'HEAD')).trim()).toBe('2');
+      // The branch it was asked for, and not the one that happens to be pushed.
+      const [ref, at] = base === 'release' ? ['origin/release', released] : ['origin/main', tip];
+      expect((await git(dir, 'rev-parse', ref)).trim()).toBe(at);
       expect((await git(dir, 'config', '--get-all', '--local', 'credential.helper')).trim()).toBe(
         STALE_HELPER,
       );
