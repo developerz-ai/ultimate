@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { quoteArg } from '../../packages/cli/src/shell-quote';
 import { ROW_COMMANDS } from '../health';
 import { narrowRuns } from './health-narrow';
-import { NEXT_SYNC_COMMAND } from './health-next-sync';
+import { judgeNextSync, NEXT_SYNC_COMMAND } from './health-next-sync';
 import type { GhRunner } from './health-readers';
 import { defaultReaders, jsonDocument, TAG_RUN_FIELDS } from './health-readers';
 import { tagRunsVerdict } from './health-rule';
@@ -88,6 +88,40 @@ describe('unit · health-readers · the tag-runs reader', () => {
 });
 
 describe('unit · health-readers · every gh row spawns the command its refusal quotes', () => {
+  test('a newer attempted main conflict is unhealthy even when next holds the recorded run revision', async () => {
+    const attempted = 'b'.repeat(40);
+    const runs = [
+      {
+        databaseId: 42,
+        conclusion: 'success',
+        status: 'completed',
+        headBranch: 'main',
+        headSha: SHA,
+        createdAt: '2026-12-27T00:00:00Z',
+      },
+    ];
+    const runner: GhRunner = async (args) => ({
+      command: args,
+      code: 0,
+      ok: true,
+      durationMs: 1,
+      timedOut: false,
+      output:
+        args[0] === 'api'
+          ? '0\n'
+          : args[1] === 'view'
+            ? JSON.stringify({
+                jobs: [{ name: `next-sync evidence main=${attempted} blocked=conflict` }],
+              })
+            : JSON.stringify(runs),
+    });
+    const read = await defaultReaders('.', runner)['next-sync']();
+    expect(read).toMatchObject({ mergeSha: attempted, blocked: 'conflict' });
+    expect(judgeNextSync(read, Date.parse('2026-12-27T01:00:00Z'))).toMatchObject({
+      verdict: 'unhealthy',
+      fix: expect.stringContaining('gh issue'),
+    });
+  });
   // The brief's table and the refusals quote ROW_COMMANDS; a reader that spawns anything else
   // answers a query nobody can re-run. Dependabot's reader once dropped `--limit 5` this way.
   const ghOnly = [
@@ -109,10 +143,28 @@ describe('unit · health-readers · every gh row spawns the command its refusal 
     expect(stub.asked.map(commandLine).join('; ')).toBe(ROW_COMMANDS[row]);
   });
 
-  test('next-sync compares next with the completed main run SHA', async () => {
-    const runs = [{ conclusion: 'success', status: 'completed', headBranch: 'main', headSha: SHA }];
-    const stub = stubRunner(JSON.stringify(runs), '0\n');
-    expect(await defaultReaders('.', stub.runner)['next-sync']()).toEqual({ runs, aheadBy: 0 });
+  // was: "the reader asks gh exactly what the row command says"
+  test('next-sync compares next with the actual merge input from the completed run', async () => {
+    const runs = [
+      {
+        databaseId: 42,
+        conclusion: 'success',
+        status: 'completed',
+        headBranch: 'main',
+        headSha: SHA,
+      },
+    ];
+    const stub = stubRunner(
+      JSON.stringify(runs),
+      JSON.stringify({ jobs: [{ name: `next-sync evidence main=${SHA} blocked=none` }] }),
+      '0\n',
+    );
+    expect(await defaultReaders('.', stub.runner)['next-sync']()).toEqual({
+      runs,
+      aheadBy: 0,
+      mergeSha: SHA,
+      blocked: 'none',
+    });
     expect(stub.asked).toEqual([
       [
         'run',
@@ -126,11 +178,12 @@ describe('unit · health-readers · every gh row spawns the command its refusal 
         '--json',
         'databaseId,event,status,conclusion,headBranch,headSha,displayTitle,url,createdAt',
       ],
+      ['run', 'view', '42', '--json', 'jobs'],
       ['api', `repos/{owner}/{repo}/compare/next...${SHA}`, '--jq', '.ahead_by'],
     ]);
-    expect(NEXT_SYNC_COMMAND).toContain('<run-sha>');
+    expect(NEXT_SYNC_COMMAND).toContain('<merge-sha>');
     expect(stub.asked.map(commandLine).join('; ')).toBe(
-      NEXT_SYNC_COMMAND.replace('<run-sha>', SHA),
+      NEXT_SYNC_COMMAND.replace('<merge-sha>', SHA).replace('<run-id>', '42'),
     );
     expect(ROW_COMMANDS['next-sync']).toBe(NEXT_SYNC_COMMAND);
   });

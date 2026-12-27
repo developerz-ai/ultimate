@@ -106,7 +106,12 @@ describe('unit · next-sync.yml files one issue per blocked week, closed by its 
     expect(script).toContain('gh issue close "$open"');
   });
 
+  // was: "a blocked week stays red"
   test('the report exposes the sync status and both job results separately from its exit', () => {
+    expect(raw).toContain(
+      "name: next-sync evidence main=${{ needs.merge.outputs.main || 'unknown' }} blocked=${{ needs.merge.outputs.blocked || needs.push.outputs.blocked || 'none' }}",
+    );
+    expect(raw).toContain('main: ${{ steps.merge.outputs.main }}');
     expect(runOf(report)).toContain(
       'next-sync blocked=$BLOCKED merge=$MERGE_RESULT push=$PUSH_RESULT',
     );

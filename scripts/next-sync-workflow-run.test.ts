@@ -4,7 +4,6 @@
 // a bundle holding anything but the merge is refused; a merge the job token may not push (it touches
 // `.github/workflows/`) pushes nothing unless `NEXT_SYNC_TOKEN` is set; the report files one issue,
 // comments on its twin, and closes it on a clean week. The shape test holds the text; this, the act.
-
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { chmod } from 'node:fs/promises'; // why: Bun has no chmod.
 // why: Bun exposes no path-join primitive.
@@ -15,12 +14,10 @@ import { REPO_SCAN_TIMEOUT_MS, repoRoot, run } from './lib/run';
 import { fixtureEnv, syncRepos } from './next-sync-fixture';
 
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
-
 const trees = tempTrees();
 afterAll(() => trees.dispose());
 let steps = 0;
 const TREE_CONFIG = Number(TEMP_TREE_GIT_ENV['GIT_CONFIG_COUNT'] ?? '0');
-
 const workflow = await readWorkflow('next-sync.yml');
 const script = (job: string): string => workflow.jobs?.[job]?.steps?.find((s) => s.run)?.run ?? '';
 const REPO = 'owner/repo';
@@ -28,20 +25,16 @@ const PUSH_URL = `https://x-access-token:tok@github.com/${REPO}.git`;
 /** The push URL with `NEXT_SYNC_TOKEN`, the workflow-scoped token, in place of the job token. */
 const PAT_URL = `https://x-access-token:pat@github.com/${REPO}.git`;
 const WORKFLOW_FILE = '.github/workflows/new.yml';
-
 /** Two adjacent facts: the version stamp `main` moves, and one `next` owns. */
 const manifest = (version: string, floor: string): string =>
   `{\n  "version": "${version}",\n  "floor": "${floor}"\n}\n`;
-
 async function scratch(): Promise<string> {
   return trees.make('next-sync-');
 }
-
 const stub = async (bin: string, name: string, body: string): Promise<void> => {
   await Bun.write(join(bin, name), `#!/usr/bin/env bash\n${body}`);
   await chmod(join(bin, name), 0o755);
 };
-
 /** Record calls and emulate only the commands the three steps actually use. */
 async function ghStub(dir: string): Promise<string> {
   const bin = join(dir, 'bin');
@@ -51,6 +44,7 @@ async function ghStub(dir: string): Promise<string> {
     `printf '%s\\n' "$*" >> "$GH_CALLS"
 case "$*" in
   'workflow run ci.yml --ref next') ;;
+  'api repos/owner/repo/issues/2078') printf '%s\\n' "$GH_TRACKER" ;;
   'api --paginate --slurp repos/owner/repo/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100')
     printf '%s\\n' "$GH_PAGES"
     exit "\${GH_LOOKUP_EXIT:-0}"
@@ -68,14 +62,12 @@ esac
   );
   return bin;
 }
-
 const bash = async (body: string, cwd: string, env: Record<string, string>) => {
   steps += 1;
   const file = join(cwd, '..', `step-${steps}.sh`);
   await Bun.write(file, body);
   return run(['bash', file], { cwd, env: { ...fixtureEnv(), ...env } });
 };
-
 /** The step's outputs, single-line and heredoc alike, as the runner reads `$GITHUB_OUTPUT`. */
 const outputsOf = (text: string): Record<string, string> => {
   const out: Record<string, string> = {};
@@ -94,7 +86,6 @@ const outputsOf = (text: string): Record<string, string> => {
   }
   return out;
 };
-
 /** origin (bare) with `main` and `next`, and a clone of it standing in for each job's checkout. */
 async function repos(conflict: boolean, workflowChange = false) {
   const dir = await scratch();
@@ -160,12 +151,12 @@ report(await nextSync(process.cwd()), true);
   const next = () => at.g(at.origin, 'rev-parse', 'refs/heads/next');
   return { ...at, base, pushEnv: push, withPat, step, calls, next };
 }
-
 describe('unit · next-sync.yml · the merge step, run', () => {
   test('a clean merge lands on next and ci.yml is dispatched there', async () => {
     const { origin, base, pushEnv, g, step, calls, next } = await repos(false);
     const before = await next();
     const merged = await step('merge', base);
+    expect(merged.outputs['main']).toBe(await g(origin, 'rev-parse', 'refs/heads/main'));
     expect(merged).toMatchObject({
       ok: true,
       outputs: { state: 'merged', blocked: '', files: '' },
@@ -179,7 +170,6 @@ describe('unit · next-sync.yml · the merge step, run', () => {
     await g(origin, 'merge-base', '--is-ancestor', 'refs/heads/main', 'refs/heads/next');
     expect(await calls()).toBe('workflow run ci.yml --ref next\n');
   });
-
   test('a conflict pushes nothing and hands on the conflicted file', async () => {
     const { base, step, calls, next } = await repos(true);
     const before = await next();
@@ -191,7 +181,6 @@ describe('unit · next-sync.yml · the merge step, run', () => {
     expect(await next()).toBe(before);
     expect(await calls()).toBe('');
   });
-
   test('a next that already holds main hands on nothing to push', async () => {
     const { origin, base, g, step } = await repos(false);
     await g(origin, 'update-ref', 'refs/heads/next', 'refs/heads/main');
@@ -200,7 +189,6 @@ describe('unit · next-sync.yml · the merge step, run', () => {
       outputs: { state: 'current', blocked: '', files: '' },
     });
   });
-
   test('a merge that could not run is red, its annotation the finding', async () => {
     const { origin, base, g, step } = await repos(false);
     await g(origin, 'update-ref', '-d', 'refs/heads/next');
@@ -210,7 +198,6 @@ describe('unit · next-sync.yml · the merge step, run', () => {
     expect(merged.output).toContain('::error::origin has no next branch');
     expect(merged.output).toContain('git push origin origin/main:refs/heads/next');
   });
-
   test('a merge touching .github/workflows/ is never pushed with the job token, and is handed on', async () => {
     // GitHub refuses a GITHUB_TOKEN push that creates or updates a workflow file: pushing would fail
     // the run with no issue, and next would fall behind unseen.
@@ -224,7 +211,6 @@ describe('unit · next-sync.yml · the merge step, run', () => {
     expect(await next()).toBe(before);
     expect(await calls()).toBe('');
   });
-
   test('with NEXT_SYNC_TOKEN set, a workflow-touching merge is pushed with it', async () => {
     const { origin, base, withPat, g, step, calls } = await repos(false, true);
     await step('merge', base);
@@ -234,7 +220,6 @@ describe('unit · next-sync.yml · the merge step, run', () => {
     expect(await calls()).toBe('');
   });
 });
-
 describe('unit · next-sync.yml · the push step reads back what it was handed', () => {
   /** Rewrites the bundle to a tip the script never makes, the way a hostile merge job could. */
   const tampered = async (edit: 'commit' | 'merge') => {
@@ -256,7 +241,6 @@ describe('unit · next-sync.yml · the push step reads back what it was handed',
     const pushed = await at.step('push', at.pushEnv);
     return { pushed, moved: (await at.next()) !== before, calls: await at.calls() };
   };
-
   test('the stamps the script resolved, over a major it joined, pass', async () => {
     const at = await repos(false);
     const cut = await at.next();
@@ -271,7 +255,6 @@ describe('unit · next-sync.yml · the push step reads back what it was handed',
     );
     expect(await at.g(at.origin, 'show', 'refs/heads/next:b.txt')).toBe('a break, reviewed');
   });
-
   /** Pushes a commit forged over `parents` holding `tree`, handed on as the merge job's bundle. */
   const forged = async (
     at: Awaited<ReturnType<typeof repos>>,
@@ -290,20 +273,17 @@ describe('unit · next-sync.yml · the push step reads back what it was handed',
     return { pushed, moved: (await at.next()) !== before, calls: await at.calls() };
   };
   const REFUSED = { pushed: { ok: false }, moved: false, calls: '' };
-
   test("a merge holding main's tree whole, next's own commits dropped, is refused", async () => {
     const got = await forged(await repos(false), 'origin/main', ['origin/next', 'origin/main']);
     expect(got).toMatchObject(REFUSED);
     expect(got.pushed.output).toContain('b.txt');
   });
-
   test('next hidden behind a third parent is refused: its content is in no comparison', async () => {
     const parents = ['origin/main~1', 'origin/main', 'origin/next'];
     const got = await forged(await repos(false), 'origin/main', parents);
     expect(got).toMatchObject(REFUSED);
     expect(got.pushed.output).toContain('is not a merge of two');
   });
-
   test('a major is no excuse for commits its release PR never carried', async () => {
     const at = await repos(false);
     const old = await at.g(at.origin, 'rev-parse', 'refs/heads/next~1');
@@ -313,20 +293,17 @@ describe('unit · next-sync.yml · the push step reads back what it was handed',
     expect(got).toMatchObject(REFUSED);
     expect(got.pushed.output).toContain('b.txt');
   });
-
   test('a commit on top of the merge is refused', async () => {
     const got = await tampered('commit');
     expect(got).toMatchObject({ pushed: { ok: false }, moved: false, calls: '' });
     expect(got.pushed.output).toContain('is not a merge');
   });
-
   test('a file planted in the merge commit is refused and named', async () => {
     const got = await tampered('merge');
     expect(got).toMatchObject({ pushed: { ok: false }, moved: false, calls: '' });
     expect(got.pushed.output).toContain('planted.txt');
   });
 });
-
 describe('unit · next-sync.yml · the report step, run', () => {
   const TITLE = 'next-sync: main is not merged into next';
   const RUN_URL = 'https://github.com/developerz-ai/ultimate/actions/runs/52101315283';
@@ -355,6 +332,7 @@ describe('unit · next-sync.yml · the report step, run', () => {
       GH_REPO: REPO,
       GH_CALLS: join(dir, 'calls'),
       GH_PAGES: JSON.stringify(pages),
+      GH_TRACKER: '{}',
       GH_LOOKUP_EXIT: '0',
       GH_WRITE_EXIT: '0',
       BLOCKED: '',
@@ -368,16 +346,19 @@ describe('unit · next-sync.yml · the report step, run', () => {
     };
     await Bun.write(join(dir, 'work', '.keep'), '');
     const out = await bash(script('report'), join(dir, 'work'), env);
-    const [list, ...calls] = (await Bun.file(env.GH_CALLS).text()).split('\n').filter(Boolean);
-    expect(list).toBe(
-      `api --paginate --slurp repos/${REPO}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100`,
-    );
+    const [direct, ...following] = (await Bun.file(env.GH_CALLS).text())
+      .split('\n')
+      .filter(Boolean);
+    expect(direct).toBe(`api repos/${REPO}/issues/2078`);
+    const scan = `api --paginate --slurp repos/${REPO}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100`;
+    const calls = following[0] === scan ? following.slice(1) : following;
     const optionalText = async (path: string) => {
       const file = Bun.file(path);
       return (await file.exists()) ? await file.text() : '';
     };
     return {
       ...out,
+      scanned: following[0] === scan,
       calls,
       body: await optionalText(bodyPath),
       summary: await optionalText(env.GITHUB_STEP_SUMMARY),
@@ -386,7 +367,16 @@ describe('unit · next-sync.yml · the report step, run', () => {
       close: `issue close 2078 --comment main merged cleanly into next: ${RUN_URL}`,
     };
   };
-
+  test('a verified stable tracker bypasses all unrelated issue pages', async () => {
+    const got = await report({
+      GH_TRACKER: JSON.stringify({ ...tracker, state: 'open' }),
+      GH_LOOKUP_EXIT: '17',
+      BLOCKED: 'conflict',
+    });
+    expect(got).toMatchObject({ ok: true, scanned: false });
+    expect(got.calls).toEqual([got.comment]);
+  });
+  // was: "a conflict with no twin open files one issue, and the run is red"
   test('proven absence across pages lets a conflict open exactly one issue', async () => {
     const got = await report({
       BLOCKED: 'conflict',
@@ -399,7 +389,7 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(got.body).toContain('bun run scripts/next-sync.ts');
     expect(got.body).toContain('git push origin chore/next-sync:next');
   });
-
+  // was: "a conflict with its twin open comments on it"
   test('run 52101315283: a reported conflict is not a report failure', async () => {
     const got = await report({ BLOCKED: 'conflict', PUSH_RESULT: 'skipped' });
     expect(got.calls).toEqual([got.comment]);
@@ -411,18 +401,14 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(got.body).toContain(`conflicted and was not pushed: ${RUN_URL}`);
     expect(got.body).toContain(files);
   });
-
+  // was: "a clean week closes the open twin, and is green"
   test('a clean week closes the exact tracker on a later page', async () => {
     const got = await report();
     expect(got.ok).toBe(true);
     expect(got.calls).toEqual([got.close]);
     expect(got.summary).toBe('');
   });
-
-  test.each([
-    ['failure', 'skipped'],
-    ['success', 'failure'],
-  ])('failed jobs (merge=%s, push=%s) are reported, never closed', async (merge, push) => {
+  const failedJob = async (merge: string, push: string) => {
     const got = await report({ MERGE_RESULT: merge, PUSH_RESULT: push });
     expect(got.ok).toBe(true);
     expect(got.calls).toEqual([got.comment]);
@@ -431,15 +417,19 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(got.body).toContain('gh workflow run next-sync.yml');
     expect(got.body).not.toContain('conflicted');
     expect(got.summary).toBe(`next-sync blocked=failed merge=${merge} push=${push}.\n`);
-  });
-
+  };
+  test('a merge job that failed files the issue with the run, never closes it, and is red', () =>
+    failedJob('failure', 'skipped'));
+  test('a push job that failed files the issue too: a refused push is not a clean week', () =>
+    failedJob('success', 'failure'));
+  // was: "a clean week with nothing open does nothing, whether or not there was a merge to push"
   test('complete empty lookup leaves clean runs alone, with or without a push', async () => {
     for (const push of ['success', 'skipped']) {
       const got = await report({ GH_PAGES: '[[]]', PUSH_RESULT: push });
       expect(got).toMatchObject({ ok: true, calls: [], summary: '' });
     }
   });
-
+  // was: "a full page of look-alikes is no answer: red, and nothing filed or closed"
   test.each([
     ['no document', ''],
     ['truncated JSON', '[['],
@@ -452,7 +442,6 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(got).toMatchObject({ ok: false, calls: [], summary: '' });
     expect(got.output).toContain('no issue was changed');
   });
-
   test.each([
     ['no stdout', ''],
     ['valid-looking partial stdout', JSON.stringify([lookAlikes])],
@@ -461,14 +450,12 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(got).toMatchObject({ ok: false, calls: [], summary: '' });
     expect(got.output).toContain('Could not read all pages');
   });
-
   test('two exact trackers are ambiguous even across pages', async () => {
     const first = [...lookAlikes.slice(1), tracker];
     const got = await report({ GH_PAGES: JSON.stringify([first, [issue(2079)]]) });
     expect(got).toMatchObject({ ok: false, calls: [], summary: '' });
     expect(got.output).toContain('Ambiguous next-sync issue lookup');
   });
-
   test.each(['comment', 'create', 'close'] as const)(
     'a failed %s leaves the report red',
     async (op) => {
@@ -482,9 +469,23 @@ describe('unit · next-sync.yml · the report step, run', () => {
       expect(got.summary).toBe('');
     },
   );
-
+  // was: "a workflow-touching merge files the same issue with the command to push it, and is red"
   test('a workflow-file refusal reports the maintainer command, not a conflict', async () => {
-    const got = await report({ BLOCKED: 'workflows', FILES: WORKFLOW_FILE });
+    const env = workflow.jobs?.['report']?.steps?.find((s) => s.run)?.env;
+    expect(env?.['BLOCKED']).toBe(
+      '${{ needs.merge.outputs.blocked || needs.push.outputs.blocked }}',
+    );
+    expect(env?.['FILES']).toBe('${{ needs.merge.outputs.files || needs.push.outputs.files }}');
+    // Empty merge outputs fall through to the populated push outputs, as Actions resolves them.
+    const resolve = (name: string, push: string) =>
+      env?.[name]?.replace(
+        /^\$\{\{ needs\.merge\.outputs\.\w+ \|\| needs\.push\.outputs\.\w+ \}\}$/,
+        push,
+      ) ?? '';
+    const got = await report({
+      BLOCKED: resolve('BLOCKED', 'workflows'),
+      FILES: resolve('FILES', WORKFLOW_FILE),
+    });
     expect(got.ok).toBe(true);
     expect(got.calls).toEqual([got.comment]);
     expect(got.summary).toBe(

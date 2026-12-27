@@ -1,5 +1,5 @@
 // A green next-sync report can mean a blocked merge was reported, not that next was pushed.
-// Verify the revision the run tested, so a closed issue or a newer main tip cannot decide health.
+// Read the actual merge input and block from the report job name, not the queued run's revision.
 
 import { jsonDocument, narrowRuns, type RunRow } from './health-narrow';
 import type { RowVerdict } from './health-rule';
@@ -34,7 +34,8 @@ const NEXT_SYNC = scheduledRow({
   // A week and a day: the cron fires Sundays at 04:41 UTC, and GitHub stops a schedule on its own.
   staleMs: 8 * 24 * 60 * 60 * 1000,
   noun: 'next-sync run',
-  green: 'next contains the main revision tested by the newest next-sync run',
+  green:
+    'next contains the actual merge input of the newest next-sync run (not merely its recorded main revision)',
   stale: 'no next-sync run in eight days: the weekly schedule stopped',
   restart: `gh workflow enable next-sync.yml && ${RETRY}`,
   red: (run) => ({
@@ -43,13 +44,16 @@ const NEXT_SYNC = scheduledRow({
   }),
 });
 
-export const NEXT_SYNC_COMMAND = `${RUN_COMMAND}; ${compareCommand('<run-sha>')}`;
+const evidenceArgs = (id: string) => ['run', 'view', id, '--json', 'jobs'];
+export const NEXT_SYNC_COMMAND = `${RUN_COMMAND}; gh ${evidenceArgs('<run-id>').join(' ')}; ${compareCommand('<merge-sha>')}`;
 
 export interface NextSyncRead extends ScheduledRead {
   readonly aheadBy?: number;
+  readonly mergeSha?: string;
+  readonly blocked?: string;
 }
 
-const testedSha = (run: Pick<RunRow, 'status' | 'headBranch' | 'headSha'>): string | undefined =>
+const recordedSha = (run: Pick<RunRow, 'status' | 'headBranch' | 'headSha'>): string | undefined =>
   run.status === 'completed' && run.headBranch === 'main' && FULL_SHA.test(run.headSha ?? '')
     ? run.headSha
     : undefined;
@@ -65,14 +69,39 @@ export async function nextSyncReader(root: string, ghRunner: GhRunner): Promise<
   const result = await ghRunner(RUN_ARGS, root);
   const runs = result.ok ? jsonDocument(result.output) : undefined;
   const run = narrowRuns(runs)[0];
-  const sha = run?.conclusion === 'success' ? testedSha(run) : undefined;
+  const sha = run?.conclusion === 'success' ? recordedSha(run) : undefined;
   if (sha === undefined) return { runs };
 
-  const comparison = await ghRunner(['api', comparePath(sha), '--jq', COUNT_QUERY], root).catch(
-    () => undefined,
-  );
+  if (!Number.isSafeInteger(run?.id) || (run?.id ?? 0) <= 0) return { runs };
+  const evidence = await ghRunner(evidenceArgs(String(run?.id)), root).catch(() => undefined);
+  const doc = evidence?.ok ? jsonDocument(evidence.output) : undefined;
+  const jobs =
+    doc !== null && typeof doc === 'object' && 'jobs' in doc && Array.isArray(doc.jobs)
+      ? doc.jobs
+      : [];
+  const names = jobs.flatMap((job: unknown) => {
+    if (job === null || typeof job !== 'object' || !('name' in job) || typeof job.name !== 'string')
+      return [];
+    const match = /^next-sync evidence main=([0-9a-f]{40}) blocked=(none|conflict|workflows)$/.exec(
+      job.name,
+    );
+    return match ? [match] : [];
+  });
+  const mergeSha = names.length === 1 ? names[0]?.[1] : undefined;
+  const blocked = names[0]?.[2];
+  if (mergeSha === undefined || blocked === undefined) return { runs };
+
+  const comparison = await ghRunner(
+    ['api', comparePath(mergeSha), '--jq', COUNT_QUERY],
+    root,
+  ).catch(() => undefined);
   const output = comparison?.ok === true ? comparison.output.trim() : '';
-  return /^(0|[1-9][0-9]*)$/.test(output) ? { runs, aheadBy: Number(output) } : { runs };
+  return {
+    runs,
+    mergeSha,
+    blocked,
+    ...(/^(0|[1-9][0-9]*)$/.test(output) ? { aheadBy: Number(output) } : {}),
+  };
 }
 
 export function judgeNextSync(read: NextSyncRead, nowMs: number): RowVerdict | Finding {
@@ -80,19 +109,35 @@ export function judgeNextSync(read: NextSyncRead, nowMs: number): RowVerdict | F
   if (!('verdict' in verdict)) return unreadable(RUN_COMMAND, 'gh printed no readable run list');
   if (verdict.verdict !== 'healthy') return verdict;
 
-  const sha = testedSha(verdict);
+  const sha = recordedSha(verdict);
   if (sha === undefined) {
     return unreadable(RUN_COMMAND, 'no full head SHA from a completed main run');
   }
-  const { aheadBy } = read;
+  const { aheadBy, mergeSha, blocked } = read;
+  if (
+    !FULL_SHA.test(mergeSha ?? '') ||
+    !['none', 'conflict', 'workflows'].includes(blocked ?? '')
+  ) {
+    return unreadable(
+      'gh run view <run-id> --json jobs',
+      'no unique actual merge input and block status',
+    );
+  }
+  if (blocked !== 'none')
+    return {
+      ...verdict,
+      verdict: 'unhealthy',
+      reason: `next-sync reported a ${blocked} block for actual merge input ${mergeSha}; the run recorded main revision ${sha}`,
+      fix: ISSUE,
+    };
   if (aheadBy === undefined || !Number.isSafeInteger(aheadBy) || aheadBy < 0) {
-    return unreadable(compareCommand(sha), 'gh returned no valid ahead_by count');
+    return unreadable(compareCommand(mergeSha ?? ''), 'gh returned no valid ahead_by count');
   }
   if (aheadBy === 0) return verdict;
   return {
     ...verdict,
     verdict: 'unhealthy',
-    reason: `next is missing ${aheadBy} commit(s) from the tested main revision ${sha}, despite a green next-sync run`,
-    fix: RETRY,
+    reason: `next is missing ${aheadBy} commit(s) from actual merge input ${mergeSha} (run recorded main revision ${sha}), despite a green next-sync run`,
+    fix: `${ISSUE} # resolve the conflict or workflow-file refusal in the tracking issue before: ${RETRY}`,
   };
 }

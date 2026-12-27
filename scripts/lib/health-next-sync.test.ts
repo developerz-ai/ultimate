@@ -11,14 +11,14 @@ const SHA = 'a3582d9ad13618052d8499e4ff5805c72993b717';
 const MAIN_RUN = { conclusion: 'success', status: 'completed', headBranch: 'main', headSha: SHA };
 const run = (fields: Record<string, unknown>, aheadBy?: number) => ({
   runs: [{ databaseId: 7, createdAt: '2026-11-23T04:41:00Z', ...fields }],
-  ...(aheadBy === undefined ? {} : { aheadBy }),
+  ...(aheadBy === undefined ? {} : { aheadBy, mergeSha: SHA, blocked: 'none' }),
 });
 const verdict = (read: Parameters<typeof judgeNextSync>[0]) => {
   const answer = judgeNextSync(read, NOW);
   return 'verdict' in answer ? answer.verdict : answer.code;
 };
 
-describe('row next-sync · next contains the tested main revision', () => {
+describe('row next-sync · next contains the actual merge input', () => {
   test('a green run is healthy only with zero commits missing from next', () => {
     expect(verdict(run(MAIN_RUN, 0))).toBe('healthy');
     expect(judgeNextSync(run({ ...MAIN_RUN, url: 'u' }, 2), NOW)).toMatchObject({
@@ -32,6 +32,7 @@ describe('row next-sync · next contains the tested main revision', () => {
     expect(verdict(run(MAIN_RUN))).toBe('X_HEALTH_ROW_UNREADABLE');
   });
 
+  // was: "a green week is healthy; a red one is unhealthy and names the open issue"
   test('a red run is unhealthy and names the open issue', () => {
     const red = judgeNextSync(run({ conclusion: 'failure', url: 'u' }), NOW);
     expect('verdict' in red && red.verdict).toBe('unhealthy');
@@ -76,18 +77,23 @@ describe('row next-sync · next contains the tested main revision', () => {
       const gh = async (args: readonly string[]): Promise<RunResult> => {
         asked.push([...args]);
         const compare = args[0] === 'api';
+        const evidence = args[1] === 'view';
         return {
           command: args,
           code: compare ? code : 0,
           ok: !compare || code === 0,
-          output: compare ? output : JSON.stringify(run(MAIN_RUN).runs),
+          output: compare
+            ? output
+            : evidence
+              ? JSON.stringify({ jobs: [{ name: `next-sync evidence main=${SHA} blocked=none` }] })
+              : JSON.stringify(run(MAIN_RUN).runs),
           durationMs: 1,
           timedOut: false,
         };
       };
       expect(verdict(await nextSyncReader('.', gh))).toBe(expected);
-      expect(asked).toHaveLength(2);
-      expect(asked[1]).toEqual([
+      expect(asked).toHaveLength(3);
+      expect(asked[2]).toEqual([
         'api',
         `repos/{owner}/{repo}/compare/next...${SHA}`,
         '--jq',
@@ -115,4 +121,20 @@ describe('row next-sync · next contains the tested main revision', () => {
       expect(asked).toEqual(['run']);
     },
   );
+
+  test.each([
+    '{}',
+    '{"jobs":[]}',
+    '{"jobs":[{"name":"next-sync evidence main=bad blocked=none"}]}',
+  ])('missing or invalid merge evidence is never healthy: %s', async (output) => {
+    const gh = async (args: readonly string[]): Promise<RunResult> => ({
+      command: args,
+      code: 0,
+      ok: true,
+      durationMs: 1,
+      timedOut: false,
+      output: args[1] === 'list' ? JSON.stringify(run(MAIN_RUN).runs) : output,
+    });
+    expect(verdict(await nextSyncReader('.', gh))).toBe('X_HEALTH_ROW_UNREADABLE');
+  });
 });

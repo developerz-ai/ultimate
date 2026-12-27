@@ -3,7 +3,9 @@
 **`next` carries the breaks of the next major, so a fix it lacks is a fix that major loses.**
 `.github/workflows/next-sync.yml` merges `main` into it every Sunday. A successfully reported block
 leaves a `next-sync blocked=…` entry in the run summary, both job results, and one open tracking
-issue. A green report only means issue handling succeeded. A report failure means the lookup,
+issue. The report job name also records the actual fetched main SHA and block status for the jobs API.
+The run's recorded `main` revision can predate that input, and is not a tested revision.
+A green report only means issue handling succeeded. A report failure means the lookup,
 validation or issue write failed; a merge or push job failure stays red independently.
 
 ## Notice
@@ -14,7 +16,9 @@ validation or issue write failed; a merge or push job failure stays red independ
 | the tracking issue | paginated exact lookup below | report of a block; closing the issue by hand does not sync the branches |
 | the commits `next` lacks | `gh api repos/{owner}/{repo}/compare/next...main --jq .ahead_by` | how many commits on `main` are missing from `next` |
 
-From the repository, list exact open bot issues, not PRs. More than one match is ambiguous.
+The workflow validates tracker #2078 directly by title, bot author and open issue state, scanning
+pages only for recovery. From the repository, list exact open bot issues, not PRs. More than one
+match is ambiguous.
 
 ```bash
 set -o pipefail

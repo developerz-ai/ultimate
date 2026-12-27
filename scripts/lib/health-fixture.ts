@@ -69,6 +69,8 @@ export const healthyReaders = (now: string = new Date().toISOString()): HealthRe
         },
       ],
       aheadBy: 0,
+      mergeSha: 'a'.repeat(40),
+      blocked: 'none',
     }),
     'registry-trust': async () => ({ otp: true, doc: { ok: true } }),
     'private-names-secret': async () => ({

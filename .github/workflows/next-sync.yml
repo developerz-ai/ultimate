@@ -47,6 +47,7 @@ jobs:
       state: ${{ steps.merge.outputs.state }}
       blocked: ${{ steps.merge.outputs.blocked }}
       files: ${{ steps.merge.outputs.files }}
+      main: ${{ steps.merge.outputs.main }}
     steps:
       # The whole history: a merge needs the base of `main` and `next`. No credential is persisted:
       # every fetch here is of a public repository.
@@ -83,6 +84,8 @@ jobs:
               ;;
           esac
           {
+            # The script fetched main itself. This ref is its actual merge input, not github.sha.
+            echo "main=$(git rev-parse origin/main)"
             echo "state=$state"
             echo "blocked=$blocked"
             echo 'files<<NEXT_SYNC_FILES'
@@ -178,6 +181,8 @@ jobs:
 
   report:
     needs: [merge, push]
+    # Persist evidence in the jobs API, including successful reports of blocked merges.
+    name: next-sync evidence main=${{ needs.merge.outputs.main || 'unknown' }} blocked=${{ needs.merge.outputs.blocked || needs.push.outputs.blocked || 'none' }}
     # Report both explicit refusals and red jobs. Success here means the tracker was handled,
     # not that next is current; a red merge or push still fails the workflow independently.
     if: ${{ !cancelled() }}
@@ -200,6 +205,13 @@ jobs:
         run: |
           set -euo pipefail
           TITLE='next-sync: main is not merged into next'
+          # Stable tracker, verified before use. Scan only to recover a closed or replaced tracker.
+          tracker="$(gh api "repos/$GH_REPO/issues/2078")"
+          open="$(jq -er --arg t "$TITLE" '
+            if .number == 2078 and .title == $t and .user.login == "github-actions[bot]" and
+              .state == "open" and (has("pull_request") | not) then .number else "" end
+          ' <<< "$tracker")"
+          if [ -z "$open" ]; then
           # Check gh's exit before parsing: a failed later page may leave partial stdout.
           if ! pages="$(gh api --paginate --slurp "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100")"; then
             echo '::error::Could not read all pages of open next-sync issues; no issue was changed.'
@@ -223,6 +235,7 @@ jobs:
           ' <<< "$pages")"; then
             echo '::error::Could not identify a unique next-sync tracking issue; no issue was changed.'
             exit 1
+          fi
           fi
           # A job that went red handed nothing on: never read as a clean week, never closing.
           if [ "$MERGE_RESULT" != 'success' ] || { [ "$PUSH_RESULT" != 'success' ] && [ "$PUSH_RESULT" != 'skipped' ]; }; then
