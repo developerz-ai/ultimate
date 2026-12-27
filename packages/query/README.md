@@ -377,10 +377,10 @@ every projection because `@ultimat3/entity` answers it as a server-only (non-enu
 `.page()`, as it is per delivered row on the socket: a row it refuses is dropped (`row-rule.test.ts`).
 
 - Unless the framework built all of the rule and hands no part of it a row (`@ultimat3/policy`'s
-  `decidesWithoutRow`: `can(permission)`, `canActor()`, `allow()`, `deny()`, and `and`/`or`/`not` of those):
-  it decides the same about every row, is asked once, and the read keeps its declared `cache.scope`. A
-  function of the app is never watched to find out whether it reads `row`. Rows a rule was asked about are
-  cached per actor, as a scoped read's are.
+  `decidesWithoutRow`: `can(permission)`, `canActor()`, `canInput()`, `allow()`, `deny()`, and
+  `and`/`or`/`not` of those): it decides the same about every row, is asked once, and the read keeps its
+  declared `cache.scope`. Not under `scoped()`: there every rule is asked about each row, and the read is
+  cached per actor, live or not. A function of the app is never watched to find out whether it reads `row`.
 - A page is cut from the whole read, its `.limit()` rows, after the rule: full while admitted rows are
   left, a cursor that names a served row and counts served rows, and never more than is left of the
   `.limit()`. One whole read per page, whose rule is asked about the rows of the page and the next one.

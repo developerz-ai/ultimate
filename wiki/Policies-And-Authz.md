@@ -40,6 +40,16 @@ export const noAgents = canActor('org:read', ({ actor }) =>
 );
 ```
 
+## `canInput(permission, predicate)`
+
+`can()` whose predicate reads `{ actor, input, ctx }` and is handed no `row`, a type error to read: "the org in the URL is mine". Decided after the input parse, with `can()`'s denial. On a `live: true` query it is asked once, where a `can()` predicate is asked about each row, and a page reads the rows it serves and not the whole `.limit()`. `As of 2026-12`
+
+```ts
+import { canInput } from '@ultimat3/policy';
+
+export const ownOrg = canInput<{ orgId: string }>('post:read', ({ actor, input }) => input.orgId === actor.orgId);
+```
+
 Policies live in `<feature>/policy.ts` and are referenced by name from the feature's `actions/` and `live/` modules. `agent` is a first-class actor kind: an MCP caller goes through this same function, with no separate path.
 
 ## Where a policy is evaluated
@@ -62,8 +72,8 @@ The decision is surface-blind. The surface selects only how a denial is *rendere
 
 | The query | The rule sees `row` | Rows it refuses |
 |---|---|---|
-| `live: true` | on every surface, unless no function of yours in it is handed the row: `can(permission)`, `canActor()`, and `and`/`or`/`not` of those are asked once | dropped |
-| any, with a `scoped()` policy | on every surface | dropped |
+| `live: true` | on every surface, unless no function of yours in it is handed the row: `can(permission)`, `canActor()`, `canInput()`, and `and`/`or`/`not` of those are asked once | dropped |
+| any, with a `scoped()` policy | on every surface, whatever the rule reads | dropped |
 | neither | never: `sql` alone decides which rows are served | served |
 
 A rule that reads `row` on a query of the last kind is logged once per query, `query.policy.row_unasked`, with the edit: `policy: scoped(rule, (actor) => […])` asks it per row (`[]` narrows nothing), or filter in `sql` and give that query a rule that does not read `row`. A `download` hands over no row either, and applies no scope: under `scoped()` it is logged the same way, whatever its rule reads. Load what this actor may see in `download.handle`. The rows served are unchanged, and the log line is the only effect.

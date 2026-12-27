@@ -19,19 +19,33 @@ export const markClause = (policy: object, reads: 'input' | 'actor' | undefined)
   if (reads === 'input') rowReaders.add(policy);
 };
 
-/** Called by `scoped()`: what it carries is handed what the rule it wraps is. Never on the barrel. */
+/** The rule each `scoped()` one wraps: it runs that one as it is by then, so it is judged by it then. */
+const wrapped = new WeakMap<object, Clause>();
+
+/** Called by `scoped()`. Never on the barrel. */
 export const markWrapped = (carrying: object, policy: Clause): void => {
-  if (!decidesWithoutRow(policy)) rowReaders.add(carrying);
+  wrapped.set(carrying, policy);
+};
+
+/** Called by `canInput()`, whose predicate is handed the actor and the input alone. Never on the barrel. */
+export const markRowless = <P extends object>(policy: P): P => {
+  rowReaders.delete(policy);
+  return policy;
 };
 
 /**
  * Whether no clause of this rule is ever handed a row, so that what it decided without one it decides about
  * each. Known by how it was built, never by watching it run: `allow()`, `deny()`, `can(permission)`,
- * `canActor()`, whose predicate is given the actor alone, and `and`, `or`, `not` over those. An app's own
- * function may look at the row in a way nobody hears, so a rule that holds one is always `false`.
+ * `canActor()` and `canInput()`, whose predicates are given no row, and `and`, `or`, `not` over those. An
+ * app's own function may look at the row in a way nobody hears, so a rule with one is always `false`.
  */
-export const decidesWithoutRow = (policy: Clause): boolean =>
-  isBuilt(policy) && !rowReaders.has(policy) && policy.children.every(decidesWithoutRow);
+export const decidesWithoutRow = (policy: Clause): boolean => {
+  if (!isBuilt(policy) || rowReaders.has(policy)) return false;
+  const rule = wrapped.get(policy);
+  return (
+    (rule === undefined || decidesWithoutRow(rule)) && policy.children.every(decidesWithoutRow)
+  );
+};
 
 /** Clauses that admit everybody to every row: `allow()` alone. */
 const open = new WeakSet<object>();

@@ -4,11 +4,23 @@
 
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { resetInstrumentation, subscribe } from '@ultimat3/core';
+import { canInput } from './can-input';
 import { definePolicy } from './define';
 import { evaluate } from './evaluate';
 import { clearPermissions, definePermissions } from './permissions';
 import type { Policy } from './policy';
-import { ALLOWED, allow, and, can, canActor, deny, not, or, policyPermissions } from './policy';
+import {
+  ALLOWED,
+  allow,
+  and,
+  can,
+  canActor,
+  denied,
+  deny,
+  not,
+  or,
+  policyPermissions,
+} from './policy';
 import { admitsAnonymous } from './policy-anonymous';
 import { decideBeforeInput } from './pre-input';
 import { clearRoles, defineRoles } from './roles';
@@ -355,8 +367,19 @@ describe('decidesWithoutRow', () => {
     ],
     ['a copy with a run of its own', { ...plain, run: () => ALLOWED }, false],
     ['one whose run was replaced', Object.assign(can('post:read'), { run: () => ALLOWED }), false],
+    ['canInput(), whose function is handed no row', canInput('post:read', () => true), true],
   ])('%s', (_what, policy, answer) => {
     expect(decidesWithoutRow(policy)).toBe(answer);
+  });
+
+  // It runs the rule it wraps as that one is by then.
+  test('a scoped() rule is judged by what it wraps, also where that was given another run later', () => {
+    const rule = can('post:read');
+    const carrying = scoped(rule, () => []);
+    const either = or(carrying, deny('no'));
+    expect([carrying, either].map(decidesWithoutRow)).toEqual([true, true]);
+    Object.assign(rule, { run: ({ row }: { row: unknown }) => (row ? denied('no') : ALLOWED) });
+    expect([carrying, either].map(decidesWithoutRow)).toEqual([false, false]);
   });
 });
 
