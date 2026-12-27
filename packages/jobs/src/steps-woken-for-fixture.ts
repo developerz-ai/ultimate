@@ -8,7 +8,14 @@ import type { JobExecution } from './execute-result';
 import type { JobRunArgs } from './job';
 import type { EndingsHarness } from './saga-endings-fixture';
 import type { EventLookup } from './steps';
-import { CarrierDown, gate, HOUR, inFlightRig, MINUTE } from './steps-in-flight-rig-fixture';
+import {
+  CarrierDown,
+  gate,
+  HOUR,
+  inFlightRig,
+  LEASE_MS,
+  MINUTE,
+} from './steps-in-flight-rig-fixture';
 
 const DAY = 24 * HOUR;
 const POLL = 15 * MINUTE;
@@ -181,6 +188,34 @@ export function stepsWokenFor(label: string, harness: EndingsHarness): void {
     expect((await (await run.attempt()).done).outcome).toBe('completed');
     expect(run.effects).toEqual(['paid']);
   });
+
+  // The timeout of the wait is nearer than its poll, or over: then the lookup is tried again soon, and not
+  // at once, or a bus that is down would be asked without a pause.
+  for (const { left, within } of [
+    { left: MINUTE, within: MINUTE },
+    { left: 0, within: MINUTE / 2 },
+  ]) {
+    for (const what of ['fails', 'does not answer'] as const) {
+      test(`${label}: a lookup that ${what} with ${left} ms of its wait left puts its timeout off by no poll`, async () => {
+        const { run, bus, woken, answer } = await wokenBeside(
+          async (args, effects) => effects.push(await Promise.race([paid(args, '1h'), late(args)])),
+          HOUR - left,
+          () => Promise.reject(new CarrierDown()),
+        );
+        if (what === 'fails') answer.open();
+        const parked = await run.endsWithin(woken, LEASE_MS + 5_000);
+        expect(parked.outcome).toBe('suspended');
+        const due = await dueIn(run, parked);
+        expect(due).toBeGreaterThan(0);
+        expect(due).toBeLessThanOrEqual(within);
+        bus.find = () => Promise.resolve(undefined);
+        await run.elapse(within);
+        const timedOut = await (await run.attempt()).done;
+        if (timedOut.outcome === 'suspended') await (await run.attempt()).done;
+        expect(run.effects).toEqual(['timed out']);
+      });
+    }
+  }
 
   // A park waits half a second for the record of what ended before it, and a busy store may take longer.
   test(`${label}: a sleep whose end is slow to be stored is heard when it ends, not with the longer one`, async () => {

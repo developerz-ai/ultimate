@@ -286,6 +286,9 @@ describe('unit · redactedText', () => {
       '--token -',
       '-u ',
       '-u a:',
+      '-u',
+      '@-u',
+      'docker -u a:b\n',
       'token=-"',
       'token:"\\',
       'token:[\n  ',
@@ -355,10 +358,8 @@ describe('unit · redactedText', () => {
       ['["curl","-u","me:hunter2"]\nok', '["curl","-u","me:[redacted]\nok'],
     ] as const)
       expect(redactedText(line, {})).toBe(shown);
-    // Who and which group, a name alone, a date's format: none of them is a credential.
+    // A name alone and a date's format are no credential.
     for (const words of [
-      ['docker', 'run', '-u', '1000:999', 'node'],
-      ['docker', 'run', '--user', 'www-data:www-data', 'node'],
       ['curl', '-u', 'me', 'https://x.test'],
       ['date', '-u', '+%H:%M'],
     ]) {
@@ -366,6 +367,48 @@ describe('unit · redactedText', () => {
       expect(credentialInText(['sh', '-c', words.join(' ')])).toBe(false);
     }
     expect(credentialInText(['sh', '-c', 'curl -u me:hunter2 https://x.test'])).toBe(true);
+  });
+
+  test.each([
+    [['curl', '-u'], '1000:', '1000'],
+    [['curl', '--proxy-user'], 'admin:', 'admin'],
+    [['curl', '-u'], '+4912:', 'hunter2'],
+    [['curl', '-u'], ':', 'hunter2'],
+    [['curl'], '--user=me:', 'hunter2'],
+    [['curl'], '-ume:', 'hunter2'],
+    [['curl'], '-sSfume@x.test:', 'hunter2'],
+    // An image is a program of its own, and nobody can say which word is one.
+    [['docker', 'run', '--rm', 'curlimages/curl', '-u'], '1000:', '1000'],
+    [['docker', 'run', '-v', '/a:/b', '-u'], '1000:', '1000'],
+    [['docker', 'run', '--env=T=$(curl', '-u'], 'me:', 'hunter2'],
+  ])('a password reads like a group and is cut all the same: %p %s', (before, name, password) => {
+    const argv = [...before, `${name}${password}`, 'last'];
+    expect(redactedArgv(argv)).toBe([...before, `${name}[redacted]`, 'last'].join(' '));
+    expect(redactedText(`+ ${argv.join(' ')}`, {})).toBe(
+      ['+', ...before, `${name}[redacted]`].join(' '),
+    );
+    // Known as it is, where it is an argument; inside of a shell's line it is not.
+    expect(credentialInText(argv)).toBe(false);
+    expect(credentialInText(['sh', '-c', argv.join(' ')])).toBe(true);
+  });
+
+  test('the user docker or podman runs as is none, as long as no other word stands before it', () => {
+    for (const words of [
+      ['docker', 'run', '--rm', '-u', '1000:1000', 'node'],
+      ['/usr/bin/podman', 'exec', '-it', '--user', 'node:staff', 'web'],
+      ['docker', 'run', '--name=web', '--user=1000:999', 'node'],
+    ]) {
+      const [inline] = words.filter((word) => word.startsWith('--user='));
+      expect(redactedWords(words)).toEqual(
+        words.map((word) => (word === inline ? '--user=1000:[redacted]' : word)),
+      );
+      expect(credentialInText(words)).toBe(false);
+      expect(redactedText(`+ ${words.join(' ')}`, {})).toBe(`+ ${words.join(' ')}`);
+      expect(credentialInText(['sh', '-c', `cd app && ${words.join(' ')}`])).toBe(false);
+    }
+    // As far back as is looked, this reads as docker's.
+    const far = `curl ${'docker run --name='.padEnd(255, 'a')} -u me:`;
+    expect(redactedText(`${far}hunter2`, {})).toBe(`${far}[redacted]`);
   });
 
   test('a command line with no argument boundaries is shown as its program alone', () => {

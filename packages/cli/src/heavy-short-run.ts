@@ -33,6 +33,8 @@ export interface ShortRunInput {
   /** The reservation's file. */
   readonly hold: string;
   readonly limitMs?: number;
+  /** When a wrapper that is suspended is ended. Absent: once all of the stop had its time. */
+  readonly suspendedMs?: number;
   /** Keep the terminal of this session. Absent asks whether there is one. */
   readonly terminal?: boolean;
 }
@@ -93,7 +95,8 @@ export async function runShort(input: ShortRunInput): Promise<ShortRunResult> {
   const over = new AbortController();
   // Before the command: a wrapper killed in between leaves nothing unwatched.
   // Its two times come after all of the stop below, for a wrapper that is there keeps the limit itself.
-  const tellGroup = watchHold(hold, over.signal, lifeMs + 2 * BACKSTOP_MS, lifeMs + BACKSTOP_MS);
+  const { suspendedMs = lifeMs + BACKSTOP_MS } = input;
+  const tellGroup = watchHold(hold, over.signal, lifeMs + 2 * BACKSTOP_MS, suspendedMs);
   const seen: SeenHolders = new Map();
   let stopping: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;

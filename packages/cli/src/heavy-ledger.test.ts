@@ -384,9 +384,9 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
       const lock = await tryLock();
       const holder = reserver({ dir, capacityMb: 10, mb: 10, label: 'holder' });
       await holder.until('held');
-      // As it says that it waits: no lock is held there.
-      const before = `console.log = (word) => { require('node:fs').writeSync(1, word + '\\n');
-        if (word === 'waiting') process.kill(process.pid, 'SIGSTOP'); };`;
+      // As it says that it waits: no lock is held there. Once, for it says so again to another holder.
+      const before = `let stops = 1; console.log = (word) => { require('node:fs').writeSync(1, word + '\\n');
+        if (word === 'waiting' && stops-- > 0) process.kill(process.pid, 'SIGSTOP'); };`;
       const head = reserver({ dir, capacityMb: 10, mb: 10, label: 'head', before });
       await head.until('waiting');
       const next = reserver({ dir, capacityMb: 10, mb: 10, label: 'next' });

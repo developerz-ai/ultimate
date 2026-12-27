@@ -84,12 +84,13 @@ export interface AdminBatchChunk {
  *
  * A row whose audit entry could not be written ends the chunk, and the job, there: what ran with no
  * record is that one row, and the ones after it were never started. The job, retried, goes on from that
- * row, for each one before it is a step that is over (`once`). A log whose `atomic` holds the write and
- * its entry together has undone that row; under any other its handler runs a second time.
+ * row: each one before it is a completed step (`asStep`), and answers with what is recorded of it. A log
+ * whose `atomic` holds the write and its entry together has undone that row; under any other its handler
+ * runs a second time.
  */
 export async function runBatchChunk(
   chunk: AdminBatchChunk,
-  once: RowOnce = (_name, run) => run(),
+  asStep: RowStep = (_name, run) => run(),
 ): Promise<readonly BatchRow[]> {
   const app = adminMountAt(chunk.basePath);
   if (app === undefined) {
@@ -119,7 +120,7 @@ export async function runBatchChunk(
     const ran: BatchRow[] = [];
     for (const [at, id] of chunk.ids.entries()) {
       // By place: the ids of a chunk are its input, which no retry changes.
-      const row = await once(`row:${String(at)}`, async () => {
+      const row = await asStep(`row:${String(at)}`, async () => {
         const answer = await runBatchRows({
           resource,
           action,
@@ -138,8 +139,11 @@ export async function runBatchChunk(
   return named.settle(rows, chunk);
 }
 
-/** `run`, unless an attempt before this one saw it through: then what that one answered. */
-export type RowOnce = (
+/**
+ * `run`, or what an attempt before this one recorded of it. One that was cut before its record was
+ * written runs again: a step is replayed once it completed, and never promised to run but once.
+ */
+export type RowStep = (
   name: string,
   run: () => Promise<readonly BatchRow[]>,
 ) => Promise<readonly BatchRow[]>;
@@ -176,6 +180,8 @@ export function adminBatchJob(): AnyJobHandle {
     retry: { attempts: 1, backoff: 'fixed' },
     // A chunk's input is the server's own, written by `batchEnqueue` below: parsed, never trusted
     // past what it names — the rows are decided again, one by one, on the worker.
+    // A step a row, and no group of them: a deploy that cuts a chunk sends it to another worker, which ran
+    // up to 50 rows a second time with a step per 50, and one at most with this. It costs one write a row.
     run: ({ input, step }) => runBatchChunk(input, (name, row) => step.run(name, row)),
   }) as AnyJobHandle;
 }

@@ -228,9 +228,10 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
       const queue = liveEntries(join(dir, QUEUES[line]), tryLock, true);
       const place = queue.findIndex((one) => one.name === ticket.name);
       if (place === -1) throw new HeavyLedgerUnavailableError(`${dir} was removed mid-wait`);
-      const position = queue.slice(0, place).filter(asks).length;
-      let now = taken(position === 0);
-      if (position === 0) {
+      // Of those before it, up to the first that is there: a long queue is not asked to its end.
+      const isHead = !queue.slice(0, place).some(asks);
+      let now = taken(isHead);
+      if (isHead) {
         const gate = tryLockPath(join(dir, 'gate'), input.label, tryLock);
         gateBusy = gate === undefined;
         if (gate !== undefined) {
@@ -302,7 +303,7 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
         }
       }
       // Behind the head, the queue is held by whatever holds the head: say CPU when that is it.
-      if (cpu === undefined && position > 0 && now.holds.length > 0) {
+      if (cpu === undefined && !isHead && now.holds.length > 0) {
         const reading = input.cpu?.();
         if (reading?.busy === true) cpu = reading;
       }
@@ -310,11 +311,11 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
         needMb,
         ...now,
         capacityMb,
-        position: position + 1,
+        position: place + 1,
         queued: queue.length,
         ...(cpu === undefined ? {} : { cpu }),
       };
-      const key = `${String(position)}|${cpu === undefined ? '' : 'cpu'}|${now.holds.map((one) => `${String(one.pid)}-${String(one.at)}`).join(',')}`;
+      const key = `${String(place)}|${cpu === undefined ? '' : 'cpu'}|${now.holds.map((one) => `${String(one.pid)}-${String(one.at)}`).join(',')}`;
       if (key !== said) {
         said = key;
         input.onWait?.(wait);

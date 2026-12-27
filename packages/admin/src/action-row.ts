@@ -27,7 +27,8 @@ export async function invokeRowAction(args: RowActionInput): Promise<InvokeResul
     row = await findRow(resource, ctx.actor, id);
   } catch (error) {
     // The gate's own `failed` entry, for the attempt that never got there: a batch counts the row and
-    // goes on, so nothing else would name it. The caller gets the error unchanged.
+    // goes on, so nothing else would name it. Once it is written the caller gets the error unchanged; a
+    // log that refuses it is heard instead, as it is after a handler that threw.
     await ctx.audit.append({
       requestId: ctx.requestId,
       actor: ctx.actor,

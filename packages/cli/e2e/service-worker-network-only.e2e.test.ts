@@ -40,6 +40,7 @@ const artifacts = serviceWorkerArtifacts({
     routeDescriptor({ path: '/', surface: 'site', mode: 'static', offline: 'precache' }),
     routeDescriptor({ path: '/offline', surface: 'site', mode: 'static', offline: 'precache' }),
     routeDescriptor({ path: '/prices', surface: 'site', mode: 'isr', offline: 'network-only' }),
+    routeDescriptor({ path: '/rates', surface: 'site', mode: 'isr', offline: 'network-only' }),
   ],
   islands: islandBundle([]),
   styles: styleBundleOf([]),
@@ -51,7 +52,12 @@ const CACHE_CONTROL: Readonly<Record<string, string>> = {
   '/': 'public, max-age=0, must-revalidate',
   '/offline': 'public, max-age=0, must-revalidate',
   '/prices': 'public, max-age=0, s-maxage=60, stale-while-revalidate=86400',
+  // The route's own `cache: { mode: 'public', maxAgeSeconds: 600 }`.
+  '/rates': 'public, max-age=600',
 };
+
+/** Every page the server was asked for, in order. */
+const asked: string[] = [];
 
 const answerTo = (request: Request): Response => {
   const path = new URL(request.url).pathname;
@@ -61,6 +67,7 @@ const answerTo = (request: Request): Response => {
   }
   const cache = CACHE_CONTROL[path];
   if (cache === undefined) return new Response('not found', { status: 404 });
+  asked.push(path);
   return new Response(
     `<!doctype html><html lang="en"><head><title>${path}</title>` +
       `<script src="${SW_REGISTER_PATH}" defer></script></head><body><h1>${path}</h1></body></html>`,
@@ -113,5 +120,21 @@ describe.skipIf(chrome === undefined && !required)('a network-only page, visited
     }
     await page.goto('/prices');
     expect(await heading()).toBe('/prices');
+  }, 45_000);
+
+  // A navigation has its preload sent before the worker is asked: one more request of the worker's own
+  // would render every such page twice.
+  test('is asked of the server at each visit, and once', async () => {
+    await page.goto('/');
+    asked.length = 0;
+    for (const path of ['/prices', '/', '/prices']) await page.goto(path);
+    expect(asked.filter((path) => path === '/prices')).toHaveLength(2);
+  }, 45_000);
+
+  test('is the browser’s to answer for as long as the route’s own maxAgeSeconds says', async () => {
+    asked.length = 0;
+    for (const path of ['/rates', '/', '/rates']) await page.goto(path);
+    expect(await heading()).toBe('/rates');
+    expect(asked.filter((path) => path === '/rates')).toHaveLength(1);
   }, 45_000);
 });

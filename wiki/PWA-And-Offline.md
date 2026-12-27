@@ -224,7 +224,9 @@ without consulting the table. A per-route `strategy` overrides both.
 but its request could be answered by the HTTP cache: an `isr` or public `ssr` page is sent with
 `stale-while-revalidate`, so a page visited before opened without a connection. One thing stays the
 browser's to decide: a page whose own `cache` gives it a `maxAgeSeconds` may be answered by the browser
-for that long, offline too. No render mode sends one unless the route says so.
+for that long, online and offline. The browser sends the navigation's preload before the worker is asked,
+and to pass it over would ask the server for every such page twice. No render mode sends a
+`maxAgeSeconds` unless the route says so: leave it out of a `network-only` route.
 
 Overriding `offline` is allowed. Contradictions are **not** rejected `As of 2026-08`: `offline: 'precache'` on a `render: 'ssr'` route is accepted, and `X_SW_UNCACHEABLE` is a reserved name nothing raises ([Error codes → Not thrown yet](Error-Codes#not-thrown-yet)). The scope half *is* enforced — `X_SW_SCOPE_INVALID`, when the service-worker scope cannot serve the routes it precaches. Until the coherence check ships, review the pairing yourself: a per-request render has no cacheable body, so `precache` on `ssr` means the shell is served stale.
 

@@ -93,14 +93,18 @@ const answerOrRaise = (answer: JsonRpcResponse | null): Response => {
   throw fromAnswer(answer);
 };
 
-const get = async (handler: RouteHandler): Promise<{ status: number; body: string }> => {
+const get = async (
+  handler: RouteHandler,
+  signal: AbortSignal | null = null,
+): Promise<{ status: number; body: string }> => {
   const pipeline = httpPipeline({
     table: httpRouter([
       { method: 'GET', path: '/reports', meta: { name: 'reports', auth: 'public' }, handler },
     ]),
     config: defineHttpConfig({ rateLimit: { scope: 'process' }, dev: false, buildId: null }),
   });
-  const answer = await pipeline.handle(new Request('http://app.test/reports'), { role: 'web' });
+  const request = new Request('http://app.test/reports', { signal });
+  const answer = await pipeline.handle(request, { role: 'web' });
   return { status: answer.status, body: await answer.text() };
 };
 
@@ -240,6 +244,28 @@ describe('a tool that fails once', () => {
       expect(toolErrorOf(answer)).toBe(gone.signal.reason);
     }
   });
+
+  test.each(['a tool', 'a catalog', 'a catalog that is listed'])(
+    'and HTTP answers 499 to one who left while %s was read, with no word to the monitor',
+    async (what) => {
+      const gone = new AbortController();
+      const cut = async (): Promise<never> => {
+        gone.abort();
+        return raising(new DOMException('The connection was closed.', 'AbortError'))();
+      };
+      const server =
+        what === 'a tool'
+          ? serving(undefined, { tools: [{ ...tool('reports.export', undefined), handle: cut }] })
+          : defineAppMcp({ include: 'exposed', catalog: cut }).server;
+      const method = what === 'a catalog that is listed' ? 'tools/list' : 'tools/call';
+      const answer = await get(
+        async () => answerOrRaise(await ask(server, { ...callOf('reports.export'), method })),
+        gone.signal,
+      );
+      expect(answer.status).toBe(499);
+      expect(operations()).toEqual([]);
+    },
+  );
 
   test('declared by an app, whose handler throws under its own policy', async () => {
     definePermissions(['report:export']);

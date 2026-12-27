@@ -284,28 +284,32 @@ describe.skipIf(NO_FLOCK)('a short run whose wrapper is killed', () => {
   }, 30_000);
 
   // Ctrl-Z: its timer stands still with it, and one of three places was gone until somebody came back.
-  test('or suspended past the limit: it is ended, and its command with it', async () => {
-    const { dir } = ledger();
-    const hold = join(dir, 'holds', `1-${crypto.randomUUID()}`);
+  test('or suspended past the limit: it is ended with its command, and its place is free', async () => {
+    const { dir, env } = ledger();
     const source = `
-      import { watchHold } from ${JSON.stringify(WATCH)};
-      watchHold(${JSON.stringify(hold)}, new AbortController().signal, 60_000, 200);
-      const run = Bun.spawn(['sleep', '60'], {
-        env: { ...Bun.env, ${HEAVY_HOLD_ENV}: ${JSON.stringify(hold)} },
-        stdio: ['ignore', 'ignore', 'ignore'],
-      });
-      require('node:fs').writeSync(1, run.pid + ' .');
-      process.kill(process.pid, 'SIGSTOP');`;
+      import { withHeavy } from ${JSON.stringify(HEAVY)};
+      import { runShort } from ${JSON.stringify(RUN)};
+      await withHeavy(${JSON.stringify(requestIn(env))}, (child) => runShort({
+        // It suspends the wrapper, and not itself: nobody is left then to end it but the watcher.
+        command: ['sh', '-c', 'echo $$; kill -STOP $PPID; sleep 60 & wait'],
+        env: { ...Bun.env, ...child.env }, cwd: '/', hold: child.short, terminal: false,
+        stdio: ['ignore', 'inherit', 'inherit', ...child.fds], suspendedMs: 1_000,
+      }));`;
     const wrapper = Bun.spawn(['bun', '-e', source], {
+      env: { ...Bun.env, ...env },
       stdio: ['ignore', 'pipe', 'inherit'],
       timeout: 25_000,
     });
     const { value } = await wrapper.stdout.getReader().read();
     const command = Number.parseInt(new TextDecoder().decode(value), 10);
     pids.push(command);
+    expect(holdsIn(dir)).toHaveLength(1);
     await wrapper.exited;
     expect(wrapper.signalCode).toBe('SIGKILL');
     await gone([command]);
+    // The whole line, which it had.
+    expect((await shell(env, 'echo 0', 60_000)).code).toBe(0);
+    expect(holdsIn(dir)).toEqual([]);
   }, 20_000);
 
   // SIGKILL runs no handler, and to the whole group it is what a harness does to a command it gives up.

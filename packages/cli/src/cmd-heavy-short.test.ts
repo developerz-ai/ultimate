@@ -137,26 +137,23 @@ describe.skipIf(NO_FLOCK)('x heavy run --short', () => {
     }
   }, 60_000);
 
-  test('nor is it in the folder the run is named with', async () => {
-    const env = ledgerEnv();
-    const cwd = join(env['ULTIMATE_HEAVY_DIR'] as string, 'preview-tok-from-argv');
-    mkdirSync(cwd);
-    const all = 'cat "$ULTIMATE_HEAVY_DIR"/holds/*';
-    const argv = [
-      'heavy',
-      'run',
-      '--',
-      'sh',
-      '-c',
-      `${all} >all`,
-      'sh',
-      '--token',
-      'tok-from-argv',
-    ];
-    expect(await runHeavy({ ...contextOf(argv, env), cwd })).toMatchObject({ exitCode: 0 });
-    // Run in that folder all the same, and named without it.
-    expect(JSON.parse(readFileSync(join(cwd, 'all'), 'utf8')).cwd).toEndWith('/preview-[redacted]');
-  }, 60_000);
+  // One of three characters is looked for in no output, and all the same in what names the run.
+  test.each(['tok-from-argv', 'k3y'])(
+    'nor is it in the folder the run is named with: %s',
+    async (token) => {
+      const env = ledgerEnv();
+      const cwd = join(env['ULTIMATE_HEAVY_DIR'] as string, `preview-${token}`);
+      mkdirSync(cwd);
+      const all = 'cat "$ULTIMATE_HEAVY_DIR"/holds/*';
+      const argv = ['heavy', 'run', '--', 'sh', '-c', `${all} >all`, 'sh', '--token', token];
+      expect(await runHeavy({ ...contextOf(argv, env), cwd })).toMatchObject({ exitCode: 0 });
+      // Run in that folder all the same, and named without it.
+      expect(JSON.parse(readFileSync(join(cwd, 'all'), 'utf8')).cwd).toEndWith(
+        '/preview-[redacted]',
+      );
+    },
+    60_000,
+  );
 
   test('a word that is no program is named without its credential', async () => {
     const argv = ['heavy', 'run', '--', 'API_KEY=sk-live-1', 'bun', 'test'];

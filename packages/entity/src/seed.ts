@@ -352,8 +352,10 @@ export const defineSeed = (
           const [stored, other] = rows;
           const isGone = (each: Row) => entity.$softDelete && isStamped(each);
           if (stored !== undefined && isGone(stored)) return 'skipped';
-          if (stored !== undefined && other !== undefined && !isGone(other)) {
-            sayTwoRows(said, entity, [stored, other]);
+          if (stored !== undefined && other !== undefined) {
+            // A deleted one behind the first may stand before a second that is live.
+            const next = isGone(other) ? (await repo.findMany({ where, limit })).rows[1] : other;
+            if (next !== undefined) sayTwoRows(said, entity, [stored, next]);
           }
           const preserve: readonly string[] = key.preserve ?? [CREATED_AT_COLUMN];
           // Only what the CALLER named, and never a key the table generates: `$parse` fills a

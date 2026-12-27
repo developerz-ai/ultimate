@@ -187,7 +187,9 @@ export async function staleWhileRevalidate(
 
 /**
  * The server's answer or none. `no-cache`, because a plain fetch may be answered by the browser's own
- * HTTP cache: an `isr` page's `stale-while-revalidate` lets it, and without a connection it did.
+ * HTTP cache: an `isr` page's `stale-while-revalidate` lets it, and without a connection it did. A
+ * preload is still taken: the browser has sent it by then, and leaving it asked the server for every
+ * such page twice. It is never given a late answer, only what the page's own `maxAgeSeconds` keeps.
  */
 export async function networkOnly(
   request: Request,

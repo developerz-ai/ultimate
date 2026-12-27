@@ -47,6 +47,23 @@ test('a network-only page is asked of the server, past the browser’s own cache
   expect(modes).toMatchObject({ '/live': 'no-cache', '/news': 'default' });
 });
 
+test('a network-only page with a preload is asked for once, and past that cache when the preload fails', async () => {
+  const sw = await installed();
+  const modes: string[] = [];
+  sw.answerWith((request) => {
+    modes.push(request.cache);
+    return undefined;
+  });
+  expect(await (await sw.respondNavigate('/live', preloaded('preloaded'))).text()).toBe(
+    'preloaded',
+  );
+  expect(modes).toEqual([]);
+  const failed = Promise.reject(new TypeError('no network'));
+  failed.catch(() => undefined);
+  await sw.respondNavigate('/live', failed);
+  expect(modes).toEqual(['no-cache']);
+});
+
 describe('navigation preload', () => {
   test('activation enables it', async () => {
     const sw = worker();

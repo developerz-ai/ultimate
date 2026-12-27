@@ -12,6 +12,7 @@ import { JobEventInvalidError } from './errors-steps';
 import type { EventBus } from './events';
 import { eventBefore } from './events-cursor';
 import type { WaitForEventOptions } from './steps-api';
+import { DEFAULT_EVENT_POLL_MS } from './steps-api';
 import type { RunnerCore } from './steps-core';
 import { jsonForm } from './steps-output';
 import { isUndoMark } from './steps-owed';
@@ -188,12 +189,13 @@ export function waitForEventStep(core: RunnerCore) {
         since,
       );
     // The publish that woke the run wakes it for this wait no second time, and a sleep beside it may
-    // have parked the body: with no answer from the bus the run is due at this wait's poll all the same.
+    // have parked the body: with no answer from the bus the run is due at this wait's poll all the same,
+    // or its timeout. That one over, soon: at once would ask a bus that is down without a pause.
+    const left = deadline - at > 0 ? deadline - at : DEFAULT_EVENT_POLL_MS;
+    const again = at + Math.min(left, core.pollMs);
     const asked = begun
       ? undefined
-      : core.parking(
-          new StepSuspension({ step: name, resumeAt: at + core.pollMs, reason: 'event' }),
-        );
+      : core.parking(new StepSuspension({ step: name, resumeAt: again, reason: 'event' }));
     const hit = await search();
     asked?.();
     if (hit !== undefined) return consume(hit);

@@ -152,7 +152,10 @@ describe.skipIf(!hasPostgres)('live · postgres · a publish racing a park', () 
     const executor = dbExecutor(() => workerPod);
     const driver = postgresJobDriver({ executor });
     const publisher = postgresEventBus({ executor: dbExecutor(() => webPod), wakes: true });
+    const bus = postgresEventBus({ executor, wakes: true });
     const clock = frozenClock();
+    /** The sleep of this attempt has parked it: a lookup faster than that would win at the first wake. */
+    let parks = Promise.withResolvers<void>();
     const answered: string[] = [];
     const shipped: string[] = [];
     const order = job<{ id: string }>({
@@ -168,7 +171,9 @@ describe.skipIf(!hasPostgres)('live · postgres · a publish racing a park', () 
             match: input.id,
           })
           .then((event) => event?.id ?? 'timed out');
-        const won = await Promise.race([paid, step.sleep('late', '1h').then(() => 'late')]);
+        const late = step.sleep('late', '1h').then(() => 'late');
+        late.catch(() => parks.resolve());
+        const won = await Promise.race([paid, late]);
         answered.push(won);
         await step.run('ship', () => shipped.push(won));
         // Another replay of the race, and it answers the same.
@@ -177,7 +182,13 @@ describe.skipIf(!hasPostgres)('live · postgres · a publish racing a park', () 
     });
     const worker = jobWorker({
       driver,
-      events: postgresEventBus({ executor, wakes: true }),
+      events: {
+        ...bus,
+        find: async (...args) => {
+          await parks.promise;
+          return bus.find(...args);
+        },
+      },
       clock,
       context: () => ctxOf({ role: 'worker', buildId: 'test' }),
       pollIntervalMs: 0,
@@ -193,6 +204,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a publish racing a park', () 
         maxAttempts: 1,
       });
       expect((await worker.tick()).map(({ outcome }) => outcome)).toEqual(['suspended']);
+      parks = Promise.withResolvers<void>();
       await publisher.publish('race.paid', { id: 'inv-1' }, { correlationKey: 'inv-1' });
       const deadline = performance.now() + 10_000;
       while (outcomes.at(-1) !== 'completed' && performance.now() < deadline) {
