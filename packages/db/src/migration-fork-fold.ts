@@ -2,7 +2,7 @@
 // a time: an `up`'s events take objects away, its sidecar adds what it records. `migration-fork.ts`
 // reads the result.
 
-import { namesColumn } from './column-names';
+import { namesColumn, withColumnRenamed } from './column-names';
 import type {
   CheckDescription,
   ColumnDescription,
@@ -13,6 +13,7 @@ import type {
   ViewDescription,
 } from './introspect';
 import type { ForkCollision, ForkObjectKind, ForkUnresolvedIndex } from './migration-fork';
+import { freeName } from './migration-fork-name';
 import type { ForkEvent } from './migration-fork-sql';
 import { indexDependsOn } from './retype-dependents';
 
@@ -84,41 +85,6 @@ function relationsIn(fold: Fold, schema: string | undefined): Set<string> {
   }
   for (const index of fold.built.values()) if (inSchema(index, schema)) names.add(index.name);
   return names;
-}
-
-/** Postgres' identifier limit, `NAMEDATALEN - 1`, in bytes. */
-const MAX_IDENTIFIER = 63;
-
-/** The longest prefix of `name` within `bytes` bytes that cuts no character (`pg_mbcliplen`). */
-function clip(name: string, bytes: number): string {
-  let used = 0;
-  let kept = '';
-  for (const char of name) {
-    used += new TextEncoder().encode(char).length;
-    if (used > bytes) return kept;
-    kept += char;
-  }
-  return kept;
-}
-
-/** `makeObjectName`: `name1_name2_label`, the longer of the two parts cut until it fits 63 bytes. */
-function objectName(name1: string, name2: string, label: string): string {
-  const available = MAX_IDENTIFIER - 1 - (label.length + 1);
-  let first = new TextEncoder().encode(name1).length;
-  let second = new TextEncoder().encode(name2).length;
-  while (first + second > available) {
-    if (first > second) first -= 1;
-    else second -= 1;
-  }
-  return `${clip(name1, first)}_${clip(name2, second)}_${label}`;
-}
-
-/** `t_keys_idx`, else `t_keys_idx1`, `t_keys_idx2`, … the first free one, as `ChooseRelationName`. */
-function freeName(taken: Set<string>, table: string, keys: string): string {
-  for (let pass = 0; ; pass += 1) {
-    const name = objectName(table, keys, pass === 0 ? 'idx' : `idx${pass}`);
-    if (!taken.has(name)) return name;
-  }
 }
 
 type CreateIndex = Extract<ForkEvent, { op: 'create-index' }>;
@@ -291,6 +257,13 @@ function collide(
   fold.collisions.push({ kind, table, name, first, again });
 }
 
+/** Nothing of a table that is there, or there again, is gone. */
+function isBack(fold: Fold, table: string): void {
+  fold.gone.delete(key('table', table, table));
+  const columnsOf = key('column', table, '');
+  for (const name of fold.gone.keys()) if (name.startsWith(columnsOf)) fold.gone.delete(name);
+}
+
 function createTable(
   fold: Fold,
   event: Extract<ForkEvent, { op: 'create-table' }>,
@@ -299,9 +272,7 @@ function createTable(
   if (!event.guarded && fold.tables.has(event.table)) {
     collide(fold, 'table', event.table, event.table, id);
   }
-  fold.gone.delete(key('table', event.table, event.table));
-  const columnsOf = key('column', event.table, '');
-  for (const name of fold.gone.keys()) if (name.startsWith(columnsOf)) fold.gone.delete(name);
+  isBack(fold, event.table);
 }
 
 function addColumn(fold: Fold, event: Extract<ForkEvent, { op: 'add-column' }>, id: string): void {
@@ -310,10 +281,51 @@ function addColumn(fold: Fold, event: Extract<ForkEvent, { op: 'add-column' }>, 
   fold.gone.delete(key('column', event.table, event.column));
 }
 
+/** A key onto the table follows it, one that another branch wrote included. */
 function renameTable(fold: Fold, table: string, to: string, id: string): void {
   const held = fold.tables.get(table);
-  dropTable(fold, table, id);
+  fold.tables.delete(table);
+  fold.gone.set(key('table', table, table), id);
+  isBack(fold, to);
   if (held !== undefined) fold.tables.set(to, { ...held, name: to });
+  mapTables(fold, (each) => ({
+    ...each,
+    foreignKeys: each.foreignKeys.map((foreign) =>
+      foreign.referencedTable === table ? { ...foreign, referencedTable: to } : foreign,
+    ),
+  }));
+}
+
+/** What reads the column goes on reading it, under its new name: Postgres drops none of it. */
+function renameColumn(
+  fold: Fold,
+  { table, column, to }: Extract<ForkEvent, { op: 'rename-column' }>,
+  id: string,
+): void {
+  addColumn(fold, { op: 'add-column', table, column: to, guarded: false }, id);
+  fold.gone.set(key('column', table, column), id);
+  for (const each of withColumnRenamed([...fold.tables.values()], table, column, to)) {
+    fold.tables.set(each.name, each);
+  }
+}
+
+/** The index of a UNIQUE one has its name too. */
+function renameConstraint(
+  fold: Fold,
+  { table, name, to }: Extract<ForkEvent, { op: 'rename-constraint' }>,
+  id: string,
+  snapshot: SchemaDescription,
+): void {
+  const schema = fold.tables.get(table)?.schema;
+  if (schema !== undefined && tableOf(fold, schema, name) === table) {
+    renameIndex(fold, { op: 'rename-index', schema, name, to }, id, snapshot);
+  }
+  const named = <T extends { readonly name: string }>(items: readonly T[]): readonly T[] =>
+    items.map((item) => (item.name === name ? { ...item, name: to } : item));
+  const held = fold.tables.get(table);
+  if (held === undefined) return;
+  const checks = held.checks === undefined ? {} : { checks: named(held.checks) };
+  fold.tables.set(table, { ...held, foreignKeys: named(held.foreignKeys), ...checks });
 }
 
 function mapTables(fold: Fold, change: (table: TableDescription) => TableDescription): void {
@@ -339,6 +351,12 @@ export function apply(fold: Fold, event: ForkEvent, id: string, snapshot: Schema
     case 'drop-column':
       fold.gone.set(key('column', event.table, event.column), id);
       if (altered !== undefined) fold.tables.set(event.table, dropColumn(altered, event.column));
+      return;
+    case 'rename-column':
+      renameColumn(fold, event, id);
+      return;
+    case 'rename-constraint':
+      renameConstraint(fold, event, id, snapshot);
       return;
     case 'drop-constraint':
       fold.redefined.add(key('check', event.table, event.name));
@@ -421,7 +439,6 @@ function overlayTable(fold: Fold, next: TableDescription, id: string): TableDesc
   const held = fold.tables.get(next.name);
   if (held === undefined) return stated;
   const checks = mergedChecks(fold, next.name, held.checks ?? [], stated.checks ?? []);
-  const indexes: readonly IndexDescription[] = union(held.indexes, stated.indexes);
   // A key over a column this chain renamed or dropped, and one onto it, is the other branch's copy
   // of what the chain has moved since: what became of it is in `held`, or it is gone.
   const stale = (table: string, columns: readonly string[]): boolean =>
@@ -436,7 +453,7 @@ function overlayTable(fold: Fold, next: TableDescription, id: string): TableDesc
     ...stated,
     primaryKey: stale(next.name, stated.primaryKey) ? held.primaryKey : stated.primaryKey,
     columns: mergedColumns(held.columns, stated.columns),
-    indexes,
+    indexes: union(held.indexes, stated.indexes),
     foreignKeys,
     ...(checks.length === 0 ? {} : { checks }),
   };

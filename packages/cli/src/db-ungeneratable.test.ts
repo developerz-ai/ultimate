@@ -179,6 +179,10 @@ describe('unit · the ungeneratable rail', () => {
       0,
     );
     expect(declaredUngeneratable(`/*\n${ungeneratableMarker(9)}\n*/\n${HANDWRITTEN}`)).toBe(0);
+    // A comment in a comment ends where Postgres ends it, and the header goes on behind it.
+    const nested = `/* a /* b */\n${ungeneratableMarker(9)}\n*/\n`;
+    expect(declaredUngeneratable(`${nested}${HANDWRITTEN}`)).toBe(0);
+    expect(declaredUngeneratable(`${nested}${ungeneratableMarker(1)}\n${HANDWRITTEN}`)).toBe(1);
   });
 
   test('only `up` is judged: hand SQL under `-- down` reports nothing', async () => {

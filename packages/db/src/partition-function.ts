@@ -97,6 +97,9 @@ const RETIRED_HERE = `case when h.inhrelid is null then c.relowner = parent_owne
 /** The argument types, as `revoke`, `grant`, `alter function` and `to_regprocedure` name them. */
 export const PARTITION_SIGNATURE = `${NAME}(text, text, text, integer, bigint, timestamptz, timestamptz)`;
 
+/** How the statement that writes it opens, which tells it from an overload in a migration's text. */
+export const PARTITION_CREATE = `create or replace function ${NAME}(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamptz default now(), since timestamptz default null) returns jsonb`;
+
 /** A bound, spelled independently of `DateStyle` and `TimeZone`: UTC, ISO. */
 const bound = (at: string): string =>
   `case when kind = 'date' then to_char(${at}, 'YYYY-MM-DD') ` +
@@ -161,14 +164,15 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
  * since that can be a scan: a call that holds the table already leaves it to the next run. It is asked since its mark may be older
  * than what somebody has done with it, and by the end the mark has under that lock, since somebody may
  * have corrected it in the wait: Postgres answers from the CHECK that a concurrent detach
- * leaves, and reads the table only where there is none. Nor does the name say what a partition holds: it has expired when the
+ * leaves, and reads the table only where there is none. Its FORCE goes first, which would refuse an
+ * owner without BYPASSRLS that question. Nor does the name say what a partition holds: it has expired when the
  * end of its range has, and one without an end never does; and one that hangs in another table by then
  * is that table's. What has a due partition's name and does
  * not hold that period is an error, since the rows of it would have nowhere to go. So is one whose
  * detach was interrupted: whether it was to go or to stay is not for the function to say.
  */
 export const partitionFunctionSql = (tables: readonly PartitionRegistration[]): string =>
-  `create or replace function ${NAME}(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamptz default now(), since timestamptz default null) returns jsonb language plpgsql set datestyle = 'ISO, YMD' set timezone = 'UTC' set row_security = 'off' set constraint_exclusion = 'on' as $partitions$
+  `${PARTITION_CREATE} language plpgsql set datestyle = 'ISO, YMD' set timezone = 'UTC' set row_security = 'off' set constraint_exclusion = 'on' as $partitions$
 declare
   home text := (pg_catalog.current_schemas(false))[2];
   pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
@@ -312,11 +316,12 @@ begin
         left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
         where c.oid = child.id and c.oid = to_regclass(format('%I.%I', home, child.name))
         and ${RETIRED_HERE} and (h.inhrelid is not null or not c.relispartition) and ${RANGE_END} <= cut;
-      continue when not found;
+      continue when not found or locked and pending is null;
       if pending is not null then
         execute format('alter table %I.%I detach partition %I.%I', home, parent, home, child.name)
           || case when pending then ' finalize' else '' end;
       else
+        execute format('alter table %I.%I no force row level security', home, child.name);
         execute format('select exists (select from %I.%I where %I >= %L)', home, child.name,
           (select a.attname from pg_partitioned_table p join pg_attribute a on a.attrelid = p.partrelid and a.attnum = p.partattrs[0]
             where p.partrelid = parent_oid), ends) into past;

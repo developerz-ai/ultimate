@@ -138,6 +138,7 @@ describe('partitionSetupIn', () => {
     for (const other of [
       `-- ${PARTITION_SIGNATURE}\nselect 1;`,
       'CREATE FUNCTION public.ultimate_maintain_partitions(a int) returns int as $$ $$;',
+      'create or replace function "ultimate_maintain_partitions"(a int) returns int as $$ $$;',
       'drop function "ULTIMATE_MAINTAIN_PARTITIONS"(text);',
       // An overload is another function, and so is one with a type of its own.
       'drop routine other(int, text), ultimate_maintain_partitions(text, text);',
@@ -390,10 +391,16 @@ describe('an app that still has the older function', () => {
     await applyScript(client, down);
     expect(await functions()).toEqual(before);
     await applyScript(client, up);
-    // The line for later is one to run, and one that a migration may hold.
+    // The line for later is one to run, and one that a migration may hold. An older release's
+    // function had six arguments, and may be there as well.
+    const six = 'text, text, text, integer, bigint, timestamptz';
+    await run(
+      client,
+      `create function "ultimate_partitions"(${six}) returns jsonb language sql as 'select null::jsonb'`,
+    );
     const line = /last one is gone: (.*)$/m.exec(up)?.[1] ?? '';
     expect(ungeneratableStatements(line)).toEqual([]);
-    await run(client, line);
+    await applyScript(client, line);
     expect(await functions()).toHaveLength(1);
   });
 

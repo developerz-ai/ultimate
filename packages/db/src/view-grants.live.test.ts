@@ -2,6 +2,7 @@
 // given to the view that is about to go. Skips unless `TEST_DATABASE_URL`.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import type { DbClient } from './client';
 import type { EntityDescriptionLike } from './entity-shape';
 import { generateMigration } from './generate';
 import type { SchemaDescription } from './introspect';
@@ -37,6 +38,10 @@ const entity = (over: Partial<EntityDescriptionLike>): EntityDescriptionLike => 
   indexes: [],
   ...over,
 });
+
+/** As a migration is sent: in one transaction. */
+const whole = (client: DbClient, ...statements: readonly string[]): Promise<void> =>
+  run(client, 'begin', ...statements, 'commit');
 
 describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is rebuilt', () => {
   let database: PartitionDatabase;
@@ -101,7 +106,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
         null,
       ]);
       const names = ['rebuilt', 'bare'];
-      await run(migrator, keepViewGrantsSql(names), ...drop, ...create, giveViewGrantsSql(names));
+      await whole(migrator, keepViewGrantsSql(names), ...drop, ...create, giveViewGrantsSql(names));
       expect(await rights()).toEqual(before);
       await run(migrator, ...drop);
     },
@@ -129,7 +134,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
       );
       const before = await state();
       expect(before).toMatchObject({ owner: tool });
-      await run(
+      await whole(
         superuser,
         keepViewGrantsSql(['rebuilt']),
         `drop ${kind} rebuilt`,
@@ -159,7 +164,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
       await run(owner, create);
       const before = await rights();
       for (const by of [superuser, owner]) {
-        await run(
+        await whole(
           by,
           keepViewGrantsSql(['rebuilt']),
           `drop ${kind} rebuilt`,
@@ -211,9 +216,9 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
     );
     const own = [{ org: 'a', above: 'a' }];
     expect(await held()).toEqual(own);
-    await run(superuser, 'begin', ...statementsOf(second.up), 'commit');
+    await whole(superuser, ...statementsOf(second.up));
     expect(await held()).toEqual(own);
-    await run(superuser, 'begin', ...statementsOf(second.down), 'commit');
+    await whole(superuser, ...statementsOf(second.down));
     expect(await held()).toEqual(own);
     await run(superuser, 'drop materialized view above, orgs', 'drop table sales');
   });
@@ -255,7 +260,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
         ),
       );
     for (const script of [second.up, second.down]) {
-      await run(superuser, 'begin', ...statementsOf(script), 'commit');
+      await whole(superuser, ...statementsOf(script));
       expect(await held()).toEqual([{ org: 'a', indexes: 1 }]);
     }
     await run(superuser, 'drop materialized view orgs', 'drop table sales');
@@ -298,14 +303,15 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
         );
       const own = [{ org: 'a' }];
       expect(await read()).toEqual(own);
-      for (const script of [second.up, second.down]) {
-        for (const statement of statementsOf(script)) {
-          await run(superuser, statement);
-          const seen = await read();
-          expect([statement, JSON.stringify(seen).includes('b"')]).toEqual([statement, false]);
-        }
-        expect(await read()).toEqual(own);
+      const statements = statementsOf(second.up);
+      const outcomes: unknown[] = [];
+      for (const statement of statements) {
+        outcomes.push(await run(superuser, statement).catch((error) => error.meta?.sqlState));
+        const seen = await read();
+        expect([statement, JSON.stringify(seen).includes('b"')]).toEqual([statement, false]);
       }
+      // And what gives the rights back does so in no other transaction than the one that read them.
+      expect(outcomes).toEqual([...statements.slice(1).map(() => undefined), '25000']);
       await run(
         superuser,
         `alter default privileges revoke select on tables from ${serving}`,
@@ -358,7 +364,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
       ],
     });
     for (const script of [second.up, second.down]) {
-      await run(migrator, 'begin', ...statementsOf(script), 'commit');
+      await whole(migrator, ...statementsOf(script));
       expect(await state()).toEqual(before);
     }
     await run(migrator, 'drop view orgs', 'drop materialized view above', 'drop table sales');
@@ -394,11 +400,11 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
         'alter view orgs set (security_barrier = true, security_invoker = false)',
         `grant select on orgs to ${serving}`,
       );
-      await run(migrator, 'begin', ...statementsOf(turned.up), 'commit');
+      await whole(migrator, ...statementsOf(turned.up));
       expect(await kind()).toEqual({ kind: 'm', set: null });
       await database.as(serving).query(raw('select org from orgs'));
       await run(migrator, 'alter materialized view orgs set (fillfactor = 70)');
-      await run(migrator, 'begin', ...statementsOf(turned.down), 'commit');
+      await whole(migrator, ...statementsOf(turned.down));
       expect(await kind()).toEqual({ kind: 'v', set: null });
       await database.as(serving).query(raw('select org from orgs'));
       await run(migrator, ...statementsOf(first.down));
@@ -416,7 +422,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
         const line = /(alter view .* set \(security_invoker = false\))/.exec(String(refused.cause));
         await run(migrator, line?.[1] ?? '');
       }
-      await run(migrator, 'begin', ...statementsOf(turned.up), 'commit');
+      await whole(migrator, ...statementsOf(turned.up));
       expect(await kind()).toEqual({ kind: 'm', set: null });
       await run(migrator, 'drop materialized view orgs', 'drop table sales');
     });
@@ -436,8 +442,13 @@ describe.skipIf(!hasPostgres)('live · postgres · a grant beside a view that is
       // Taken back by who gave it, what is left is the owner's to give again.
       await run(database.as(serving), `revoke ${right} on rebuilt from ${tool}`);
       const session = database.as(database.owner);
-      await run(session, keepViewGrantsSql(['rebuilt']), 'drop view rebuilt', create);
-      await run(session, giveViewGrantsSql(['rebuilt']));
+      await whole(
+        session,
+        keepViewGrantsSql(['rebuilt']),
+        'drop view rebuilt',
+        create,
+        giveViewGrantsSql(['rebuilt']),
+      );
       await run(database.as(serving), 'select one from rebuilt');
       await run(migrator, 'drop view rebuilt');
     },

@@ -89,6 +89,17 @@ describe('unit · an expression over a renamed column', () => {
     const cases = [
       ["double > double precision '1'", 'double', "x > double precision '1'"],
       ['precision < at::double precision', 'precision', 'x < at::double precision'],
+      // A comment stands between two words as a space does, one in another too.
+      [
+        'precision < at::double /* a /* cast */ */ precision',
+        'precision',
+        'x < at::double /* a /* cast */ */ precision',
+      ],
+      [
+        'zone < cast(at as time -- its type\n (3) /* and */ with time zone)',
+        'zone',
+        'x < cast(at as time -- its type\n (3) /* and */ with time zone)',
+      ],
       ['cast(at as double  precision) = "double"', 'double', 'cast(at as double  precision) = "x"'],
       ["varying = character varying 'a'", 'varying', "x = character varying 'a'"],
       ["bit <> bit varying '1'", 'bit', "x <> bit varying '1'"],

@@ -6,7 +6,7 @@ import { literal } from './sql';
 
 /** The label of both blocks below: what says, in a migration's text, that it is one of them. */
 export const VIEW_GRANTS = 'ultimate_view_grants';
-/** Where the first block leaves them: the session's, so a script sent statement by statement has them. */
+/** Where the first block leaves them, with the transaction that read them under no name at all. */
 const KEPT = 'ultimate.view_grants';
 
 /** The names as one literal. `$` is escaped: a view may be named `a$grants$`, which ends the quote. */
@@ -55,8 +55,9 @@ end $grants$;`;
  * Whose each view is, what is set on it, and every right on it and on its columns: whose, and whether it may be handed
  * on. A `grant` waits for no lock on a relation, so a revoke that changes nothing comes first: one
  * of another session then waits for this transaction and fails, where it would have been given to a
- * view that is dropped a moment later. PUBLIC can hold no right to hand on, so none is ever lost to it.
- * One on a column writes that column's row alone, and on a column that nobody was granted anything on
+ * view that is dropped a moment later. So does a `revoke`, which would be undone: that holds until
+ * this transaction ends, and `giveViewGrantsSql` gives nothing back in another one. PUBLIC can hold
+ * no right to hand on, so none is ever lost to it. One on a column writes that column's row alone, and on a column that nobody was granted anything on
  * the same revoke writes nothing: there the owner is given a right, which it cannot have had yet, and
  * it is taken back. The first also writes out the owner's default rights, which the catalog
  * holds as a NULL that `aclexplode` reads as none. A right that somebody but the owner handed on ends the
@@ -69,7 +70,7 @@ export const keepViewGrantsSql = (
 ): string =>
   block(
     views,
-    `held record; given record; kept jsonb := set_config('${KEPT}', '{}', false);`,
+    `held record; given record; kept jsonb := set_config('${KEPT}', jsonb_build_object('', pg_current_xact_id()::text)::text, false);`,
     `${readsAsItsReader(materializing)}    execute format('revoke grant option for select on table %s from public', held.oid::regclass);
     for given in select t.attacl is null as bare, string_agg(quote_ident(t.attname), ', ') as parts
       from pg_attribute t where t.attrelid = held.oid and t.attnum > 0 group by 1 loop
@@ -113,9 +114,12 @@ export const giveViewGrantsSql = (views: readonly string[]): string =>
   block(
     views,
     `held record; given record; kept jsonb := nullif(current_setting('${KEPT}', true), '');`,
-    `    if kept is null then
-      raise exception 'what was granted on view % is not known here: another session read it', held.name
-        using errcode = '25000', hint = 'run the whole script in one session, as x db migrate does';
+    `    if kept ->> '' is distinct from pg_current_xact_id()::text then
+      raise exception 'what was granted on view % was not read in this transaction, so it may have been taken back since: %', held.name,
+        coalesce((select string_agg(format('%s%s to %s', lower(g.may), ' (' || quote_ident(g.part) || ')', case when g.grantee = 0 then 'public' else pg_get_userbyid(g.grantee::oid) end), ', ')
+          from jsonb_to_recordset(kept -> held.name -> 'rights') as g(part text, grantee bigint, may text)
+          where g.grantee <> (kept -> held.name ->> 'owner')::bigint), 'nothing that is known here')
+        using errcode = '25000', hint = 'run the whole script in one transaction, as x db migrate does; here, what is still meant is to be granted by hand';
     end if;
     continue when kept -> held.name is null;
     if held.kind = 'v' then

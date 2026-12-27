@@ -9,7 +9,7 @@ import { psqlCommand } from './dependent-view';
 import { DbError } from './errors';
 import { LEDGER_TABLE } from './migration-ledger';
 import { actsAsSql, PUBLIC_INSERT, SCHEMA_HELD, servedObjectsSql } from './row-security';
-import { identifier, literal, raw, sql } from './sql';
+import { literal, quoted, raw, sql } from './sql';
 
 export interface RowSecurityRole {
   readonly role: string;
@@ -136,7 +136,7 @@ function servingRoleOwnsObjects(
   // A name holding a control character would break the pasted line: it is in the cause alone.
   const spelled = shown.filter(({ name }) => !CONTROL.test(name));
   const looks = [...new Set(spelled.map(showing))].map(psqlCommand);
-  const to = migrator === null ? '<the migrator>' : identifier(migrator).text;
+  const to = migrator === null || CONTROL.test(migrator) ? '<the migrator>' : quoted(migrator);
   const keep = spelled
     .filter(({ kind }) => kind !== 'cast')
     .map(({ kind, name }) => `alter ${kind} ${name} owner to ${to}`);

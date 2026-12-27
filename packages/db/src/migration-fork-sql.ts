@@ -18,7 +18,19 @@ export type ForkEvent =
       readonly guarded: boolean;
     }
   | { readonly op: 'drop-column'; readonly table: string; readonly column: string }
+  | {
+      readonly op: 'rename-column';
+      readonly table: string;
+      readonly column: string;
+      readonly to: string;
+    }
   | { readonly op: 'drop-constraint'; readonly table: string; readonly name: string }
+  | {
+      readonly op: 'rename-constraint';
+      readonly table: string;
+      readonly name: string;
+      readonly to: string;
+    }
   | ({
       readonly op: 'create-index';
       /** The table after `on`: an index lives in its table's schema, and its name is never qualified. */
@@ -94,13 +106,14 @@ function alterEvents(table: string, part: readonly string[]): readonly ForkEvent
     const to = part[2];
     return to === undefined ? [] : [{ op: 'rename-table', table, to: nameOf(to) }];
   }
-  if (isWord(second, 'constraint')) {
-    const name = part[2];
-    return name === undefined ? [] : [{ op: 'drop-constraint', table, name: nameOf(name) }];
-  }
-  // A renamed column leaves its old name behind; the sidecar beside it records the new one.
-  const column = isWord(second, 'column') ? part[2] : second;
-  return column === undefined ? [] : [{ op: 'drop-column', table, column: nameOf(column) }];
+  // `rename constraint a to b`, `rename [column] a to b`: the word `to` stands between the two.
+  const of = isWord(second, 'constraint') || (isWord(second, 'column') && !isWord(part[2], 'to'));
+  const [old, , next] = part.slice(of ? 2 : 1);
+  if (old === undefined || next === undefined) return [];
+  const [name, to] = [nameOf(old), nameOf(next)];
+  return isWord(second, 'constraint')
+    ? [{ op: 'rename-constraint', table, name, to }]
+    : [{ op: 'rename-column', table, column: name, to }];
 }
 
 function dropEvents(tokens: readonly string[]): readonly ForkEvent[] {

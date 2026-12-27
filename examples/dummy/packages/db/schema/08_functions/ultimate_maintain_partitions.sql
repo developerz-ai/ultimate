@@ -158,11 +158,12 @@ begin
         and case when h.inhrelid is null then c.relowner = parent_owner and coalesce(substring(obj_description(c.oid, 'pg_class') from '^ultimate:partition-retiring until .* of ([0-9]+)$')::oid, parent_oid) is not distinct from parent_oid
         else c.relowner = parent_owner or pg_has_role(case when owns then caller else current_user::text end, c.relowner, 'USAGE') end and (h.inhrelid is not null or not c.relispartition) and case when c.relispartition then (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp
         else substring(obj_description(c.oid, 'pg_class') from '^ultimate:partition-retiring until ([-0-9:. ]+)(?: of [0-9]+)?$')::timestamp end <= cut;
-      continue when not found;
+      continue when not found or locked and pending is null;
       if pending is not null then
         execute format('alter table %I.%I detach partition %I.%I', home, parent, home, child.name)
           || case when pending then ' finalize' else '' end;
       else
+        execute format('alter table %I.%I no force row level security', home, child.name);
         execute format('select exists (select from %I.%I where %I >= %L)', home, child.name,
           (select a.attname from pg_partitioned_table p join pg_attribute a on a.attrelid = p.partrelid and a.attnum = p.partattrs[0]
             where p.partrelid = parent_oid), ends) into past;

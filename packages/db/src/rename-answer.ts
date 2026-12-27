@@ -24,9 +24,17 @@ export interface RenamedColumn {
   readonly to: string;
 }
 
+/** A clause that is no answer: where it stands, the verb that holds there, and its words. */
+interface Unread {
+  readonly at: number;
+  readonly verb: string;
+  readonly text: string;
+}
+
 interface Answer {
   readonly renames: readonly { readonly from: string; readonly to: string }[];
   readonly drops: ReadonlySet<string>;
+  readonly unread: readonly Unread[];
 }
 
 /** A column that leaves, and what becomes of it: its new name, or `null` for a drop. */
@@ -38,15 +46,17 @@ export interface Fate {
 
 /**
  * `rename a to b, c to d, drop e`: a verb holds until the next one. Anything else, an item with one
- * word more included, answers nothing and is asked again: a name is prose until it is exactly this.
- * An old column is named alone, or as `posts.title` where two tables lose one of that name. What is
- * whole under the verb that holds is that verb's: a column may be called `drop`.
+ * word more included, answers nothing: a name is prose until a clause is exactly this, and once one
+ * is, every clause has to be (`halfRead`). An old column is named alone, or as `posts.title` where
+ * two tables lose one of that name. What is whole under the verb that holds is that verb's: a column
+ * may be called `drop`.
  */
 export function answerIn(name: string): Answer {
   const renames: { from: string; to: string }[] = [];
   const drops = new Set<string>();
+  const unread: Unread[] = [];
   let verb = '';
-  for (const item of name.split(',')) {
+  for (const [at, item] of name.split(',').entries()) {
     const words = item.split(/\s+/).filter((word) => word !== '');
     const whole = (): boolean =>
       verb === 'rename'
@@ -57,13 +67,23 @@ export function answerIn(name: string): Answer {
       verb = first;
       words.shift();
     }
-    if (!whole()) continue;
+    if (!whole()) {
+      unread.push({ at, verb, text: item.trim() });
+      continue;
+    }
     const [from = '', , to = ''] = words;
     if (verb === 'rename') renames.push({ from, to });
     else drops.add(from);
   }
-  return { renames, drops };
+  return { renames, drops, unread };
 }
+
+/** What is said of each, as the name that `answerIn` reads back. */
+export const nameSaying = (renames: readonly string[], drops: readonly string[]): string =>
+  [
+    ...(renames.length === 0 ? [] : [`rename ${renames.join(', ')}`]),
+    ...(drops.length === 0 ? [] : [`drop ${drops.join(', ')}`]),
+  ].join(', ');
 
 const quoted = (name: string): string => `"${name}"`;
 const shown = (name: string): string => renderFixShellArg(name, '<column>');
@@ -128,16 +148,12 @@ function answerName(fates: readonly Fate[]): string {
     )
       ? `${shown(entity.table)}.${from}`
       : from;
-  const said = (kept: readonly Fate[], say: (each: Fate) => string): string =>
-    [...new Set(kept.map(say))].join(', ');
   const renames = fates.filter(({ to }) => to !== null);
   const drops = fates.filter(({ to }) => to === null);
-  return [
-    ...(renames.length === 0
-      ? []
-      : [`rename ${said(renames, (each) => `${old(each)} to ${each.to}`)}`]),
-    ...(drops.length === 0 ? [] : [`drop ${said(drops, old)}`]),
-  ].join(', ');
+  return nameSaying(
+    [...new Set(renames.map((each) => `${old(each)} to ${each.to}`))],
+    [...new Set(drops.map(old))],
+  );
 }
 
 const shownFates = <T extends Fate>(fates: readonly T[]): readonly T[] =>
@@ -311,6 +327,28 @@ function renameOfNothing(asked: string, lost: readonly Fate[], rest: readonly Fa
   );
 }
 
+/**
+ * A name that says what becomes of something, and a clause of it that nobody can read: what it was
+ * about would be dropped, or stand empty beside its new name, without a word. The line it prints
+ * never holds `--allow-destructive`: that was given to another name.
+ */
+function halfRead(name: string, unread: readonly Unread[], rollingUnsafe: boolean): DbError {
+  const asked = new Map(unread.map(({ at, verb }) => [at, verb]));
+  const whole = name.split(',').map((item, at) => {
+    const verb = asked.get(at);
+    if (verb === undefined) return item.trim();
+    return verb === 'drop' ? 'drop <column>' : 'rename <old column> to <new column>';
+  });
+  const [first] = unread;
+  const what = first?.text ? `the clause ${quoted(first.text)}` : 'an empty clause';
+  const more = unread.length > 1 ? ` (and ${unread.length - 1} more)` : '';
+  const line = `x db gen ${migrationNameArg(whole.join(', '))}`;
+  return migrationIrreversible(
+    `the name of this migration says what becomes of a column or a table, and ${what}${more} in it is neither "rename a to b" nor "drop a": what it is about would be lost without a word`,
+    `${rollingUnsafe ? `${line} --rolling-unsafe` : line}   # each clause whole; one that renames and drops nothing is left out of the name`,
+  );
+}
+
 /** The new columns `column` could be under another name: the same type, stored or computed alike. */
 export const couldBecome = (
   column: ColumnDescription,
@@ -363,7 +401,11 @@ export function renamedColumns(
   current: SchemaDescription,
   consent: DropConsent,
 ): { readonly renamed: readonly RenamedColumn[]; readonly dropped: readonly Fate[] } {
-  const { renames, drops } = answerIn(consent.name);
+  const { renames, drops, unread } = answerIn(consent.name);
+  const rollingUnsafe = consent.rollingUnsafe === true;
+  if (unread.length > 0 && renames.length + drops.size > 0) {
+    throw halfRead(consent.name, unread, rollingUnsafe);
+  }
   const answered: RenamedColumn[] = [];
   const dropped: Fate[] = [];
   const lost: Fate[] = [];
@@ -387,7 +429,7 @@ export function renamedColumns(
     const meant = said.filter((each) => isNamed(asked, each.entity.table, each.from));
     // Where a table is left that only the drop speaks of, it is that one's.
     const [first] = meant.every(({ to }) => to !== null) ? meant : [];
-    if (first !== undefined) throw renamedAndDropped(first, said, consent.rollingUnsafe === true);
+    if (first !== undefined) throw renamedAndDropped(first, said, rollingUnsafe);
   }
   for (const entity of entities) {
     const live = findTable(current, entity.table);
@@ -430,16 +472,24 @@ export function renamedColumns(
       else lost.push(fate);
     }
   }
-  const rollingUnsafe = consent.rollingUnsafe === true;
   if (open.length > 0) throw renamedOrDropped(open, answered, dropped, rollingUnsafe);
-  // Of a column that stays, or of a table (`tableDropRefusal`'s to judge), it is only a name, as long
-  // as nothing else is lost beside it.
+  // Prose, but it asks for a rename: what leaves may be what it means.
+  const begun = unread.filter(({ verb }) => verb === 'rename');
+  if (begun.length > 0 && lost.length > 0) throw halfRead(consent.name, begun, rollingUnsafe);
+  // Of a column that stays it is only a name, as long as nothing else is lost beside it. One of a
+  // table that leaves is no column's at all: `tableDropRefusal` answers it, under every flag.
   const isThere = (asked: string): boolean =>
     current.tables.some(
       ({ name, columns }) =>
         name === asked || columns.some((column) => isNamed(asked, name, column.name)),
     );
-  const slip = renames.find(({ from }) => !met.has(from) && (lost.length > 0 || !isThere(from)));
+  const tables = new Set(entities.map(({ table }) => table));
+  const slip = renames.find(
+    ({ from }) =>
+      !met.has(from) &&
+      (tables.has(from) || findTable(current, from) === undefined) &&
+      (lost.length > 0 || !isThere(from)),
+  );
   if (slip !== undefined) throw renameOfNothing(slip.from, lost, [...answered, ...dropped]);
   if (answered.length > 0 && !rollingUnsafe) throw renameNotRolling(answered, dropped);
   return { renamed: answered, dropped };

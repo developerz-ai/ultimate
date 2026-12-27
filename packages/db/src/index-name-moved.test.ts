@@ -7,40 +7,13 @@ import type { EntityDescriptionLike } from './entity-shape';
 import { type GeneratedMigration, generateMigration, snapshotOf } from './generate';
 import { lockHeavyStatements } from './migration-lock-lint';
 import { pgliteClient } from './pglite';
-import { tableOf, textColumn } from './rolling-fixture';
+import { indexed, tableOf, textColumn } from './rolling-fixture';
 import { raw } from './sql';
 import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
 import { ungeneratableStatements } from './ungeneratable';
 
 const PGLITE_BOOT_MS = 60_000;
-
-/** A table of text columns with one index, `shared_idx` or another name, over the last of them. */
-const indexed = (
-  table: string,
-  columns: readonly string[],
-  name?: string,
-  more: { readonly unique?: boolean; readonly concurrently?: false } = {},
-): EntityDescriptionLike =>
-  tableOf(
-    table,
-    columns.map((column) => textColumn(column)),
-    {
-      indexes:
-        name === undefined
-          ? []
-          : [
-              {
-                name,
-                columns: columns.slice(-1),
-                unique: false,
-                where: null,
-                order: null,
-                ...more,
-              },
-            ],
-    },
-  );
 
 /** A table whose one column points at `posts.a`, which only the unique index there makes a key. */
 const pointing = (table: string, column: string): EntityDescriptionLike =>

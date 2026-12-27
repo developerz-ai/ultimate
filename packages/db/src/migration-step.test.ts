@@ -5,9 +5,11 @@
 // of it is `concurrent-index-embedded.test.ts`.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { setDbClient } from './client';
+import { type DbClient, setDbClient } from './client';
+import { DbError } from './errors';
 import { type RecordingClient, recordingClient } from './fake';
 import { type Migration, migrate, rollback } from './migrate';
+import { giveViewGrantsSql, keepViewGrantsSql } from './view-grants';
 
 const outside: Migration = {
   id: '20261031120000_index_status',
@@ -96,6 +98,80 @@ describe('unit · a `-- transaction: false` migration', () => {
     const rebuilt = position('create index concurrently if not exists "runs_old_idx"');
     expect(rebuilt).toBeGreaterThan(-1);
     expect(position('delete from x_migrations')).toBeGreaterThan(rebuilt);
+  });
+});
+
+describe('unit · the rebuild of a view in such a step', () => {
+  const names = ['totals'];
+  const rebuild = (between = ''): Migration => ({
+    id: '20261227120000_totals',
+    name: 'totals',
+    up: [
+      '-- transaction: false',
+      'alter table "runs" add column "a" text;',
+      keepViewGrantsSql(names),
+      'drop view if exists "totals";',
+      between,
+      'create view "totals" as select 1 as one;',
+      giveViewGrantsSql(names),
+      'alter table "runs" add column "b" text;',
+    ].join('\n'),
+    down: '',
+  });
+  const sent = (): readonly string[] =>
+    client.texts
+      .filter(
+        (text) => !/set local|pg_|x_migrations|notify/i.test(text) || text.includes('$grants$'),
+      )
+      .map((text) => (text.includes('$grants$') ? 'grants' : text.split(' ', 3).join(' ')));
+
+  // A revoke that is committed between the two blocks was given back by the second.
+  test('is one transaction, from what reads the grants to what gives them again', async () => {
+    await migrate({ migrations: [rebuild()], appVersion: 'test', client });
+    const at = sent().indexOf('grants');
+    expect(
+      sent()
+        .slice(at - 1, at + 5)
+        .map((text) => text.toUpperCase().split(' ')[0]),
+    ).toEqual(['BEGIN', 'GRANTS', 'DROP', 'CREATE', 'GRANTS', 'COMMIT']);
+    // The two around it are transactions of their own, as before.
+    expect(begins()).toHaveLength(3);
+  });
+
+  test('names the statement of it that the server refuses, at its line', async () => {
+    const refusing: DbClient = {
+      query: (fragment) => client.query(fragment),
+      one: (fragment) => client.one(fragment),
+      execute: async (fragment) => {
+        if (!fragment.text.startsWith('create view')) return client.execute(fragment);
+        throw new DbError({ code: 'X_DB_STATEMENT_FAILED', cause: 'no', fix: 'x db migrate' });
+      },
+    };
+    const { id, up } = rebuild();
+    const line = up.split('\n').findIndex((each) => each.startsWith('create view')) + 1;
+    await expect(
+      migrate({ migrations: [rebuild()], appVersion: 'test', client: refusing }),
+    ).rejects.toMatchObject({ meta: { id, line } });
+  });
+
+  test('is refused before its first statement where one inside it takes no transaction', async () => {
+    const id = rebuild().id;
+    const build = 'create index concurrently "runs_a_idx" on "runs" ("a");';
+    for (const between of [build, 'vacuum "runs";']) {
+      const refused = await migrate({
+        migrations: [rebuild(between)],
+        appVersion: 'test',
+        client,
+      }).catch((error: unknown) => error);
+      expect(refused).toMatchObject({
+        code: 'X_MIGRATION_CONCURRENT_IN_TRANSACTION',
+        meta: { id },
+      });
+      expect(String((refused as { fix: string }).fix)).toContain(
+        `packages/db/migrations/${id}.sql`,
+      );
+      expect(client.texts.some((text) => text.includes('"runs"'))).toBe(false);
+    }
   });
 });
 

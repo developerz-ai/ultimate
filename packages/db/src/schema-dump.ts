@@ -7,8 +7,8 @@ import type { CatalogDescription, CatalogType } from './catalog';
 import { FRAMEWORK_TABLE_PREFIX } from './drift';
 import { inLoadOrder } from './partition-order';
 import { policyStatement, rowSecurityStatements } from './schema-dump-policies';
-import { constraintClause, createSequence, quoted, tableStatements } from './schema-dump-table';
-import { literal } from './sql';
+import { constraintClause, createSequence, tableStatements } from './schema-dump-table';
+import { literal, quoted } from './sql';
 
 export interface SchemaDumpFile {
   /** Relative to the dump directory, POSIX: `04_tables/posts.sql`, `framework/04_tables/x_jobs.sql`. */

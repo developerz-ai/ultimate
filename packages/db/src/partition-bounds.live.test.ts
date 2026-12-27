@@ -235,6 +235,22 @@ describe.skipIf(!hasPostgres)('live · postgres · a partition is what its bound
     },
   );
 
+  test.each(runs)('%s retires one whose owner its row security binds too', async (_, by) => {
+    // No BYPASSRLS: a FORCEd table then refuses its own owner a look past the policy.
+    await database.server.execute(raw(`alter role ${database.owner} nobypassrls`));
+    try {
+      const closed = `alter table ${month(-9)} enable row level security, force row level security`;
+      await run(migrator, partition(-9, -9, -8), closed);
+      expect((await maintain(by())).dropped).toEqual([month(-9)]);
+      // And one that a run left detached.
+      await run(migrator, partition(-9, -9, -8), closed);
+      await expect(maintain(dying())).rejects.toThrow('the process died');
+      expect((await maintain(by())).dropped).toEqual([month(-9)]);
+    } finally {
+      await database.server.execute(raw(`alter role ${database.owner} bypassrls`));
+    }
+  });
+
   test('one hung in again over months to come, after its mark, is kept with its rows, and said', async () => {
     const table = month(-9);
     await run(migrator, partition(-9, -9, -8));

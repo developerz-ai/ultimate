@@ -2,17 +2,18 @@
 // The `.snapshot.json` records that a table is partitioned and not which release's function
 // maintains it, or for which tables, so an outdated one looked right to `x db gen`.
 
-import { PARTITION_FUNCTION, PARTITION_LOCKDOWN, PARTITION_SIGNATURE } from './partition-function';
-import { identifier } from './sql';
+import {
+  PARTITION_CREATE,
+  PARTITION_FUNCTION,
+  PARTITION_LOCKDOWN,
+  PARTITION_SIGNATURE,
+} from './partition-function';
 import { blockLabel, isWord, itemsOf, nameOf, pastComments, tokensOf } from './sql-tokens';
 import { statementsOf } from './statement-split';
 
 /** The statement past its leading comments, on `\n` whatever the checkout's line ending is. */
 const bare = (statement: string): string =>
   `${pastComments(statement.replaceAll('\r\n', '\n')).replace(/;$/, '')};`;
-
-/** As `x db gen` opens it, and nobody else: one written by hand under its name is not the one there. */
-const CREATES = `create or replace function ${identifier(PARTITION_FUNCTION).text}(`;
 
 /** A name and its argument types as Postgres reads them, whatever the case, the quotes and the spaces. */
 const spelled = (words: readonly string[]): string =>
@@ -52,7 +53,7 @@ export function partitionSetupIn(
   for (const { up } of migrations) {
     if (!up.toLowerCase().includes(PARTITION_FUNCTION)) continue;
     for (const statement of statementsOf(up).map(bare)) {
-      if (statement.startsWith(CREATES)) held = [statement];
+      if (statement.startsWith(PARTITION_CREATE)) held = [statement];
       else if (held !== undefined && drops(statement)) held = [];
       else if (held?.length === 1 && blockLabel(statement) === PARTITION_LOCKDOWN) {
         held = [...held, statement];

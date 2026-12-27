@@ -18,7 +18,7 @@ import {
   PARTITION_SIGNATURE,
   PARTITION_UNREGISTERED,
 } from './partition-function';
-import { identifier, sql } from './sql';
+import { identifier, quoted, sql } from './sql';
 import { sqlState } from './sqlstate';
 
 const INSUFFICIENT_PRIVILEGE = '42501';
@@ -70,9 +70,7 @@ export function partitionsLeftOpen(table: string, open: unknown, sourceError?: u
     const { name, owner } = (each ?? {}) as { readonly name?: unknown; readonly owner?: unknown };
     return typeof name === 'string' && typeof owner === 'string' ? [{ name, owner }] : [];
   });
-  const give = parts.map(
-    (part) => `alter table ${part.name} owner to ${identifier(part.owner).text}`,
-  );
+  const give = parts.map((part) => `alter table ${part.name} owner to ${quoted(part.owner)}`);
   return new DbError({
     code: 'X_DB_ROW_SECURITY_DRIFT',
     cause: `${parts.map((part) => part.name).join(', ')} ${PARTITION_LEFT_OPEN} "${table}": another role owns it, so partition maintenance may not close it to a statement that names it${sourceError === undefined ? '. The partitions that were due are made' : ''}`,

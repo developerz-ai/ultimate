@@ -23,7 +23,7 @@ import { namesColumn } from './column-names';
 import type { Plan } from './foreign-key-plan';
 import { asDeclared, createIndex, dropIndex } from './index-ddl';
 import type { CheckDescription, IndexDescription, TableDescription } from './introspect';
-import { IDENTIFIER_CHAR, noiseAt } from './sql-scan';
+import { nameOf, tokensOf } from './sql-tokens';
 
 /**
  * Whether `expression` reads `column`, over-approximating on purpose.
@@ -33,39 +33,14 @@ import { IDENTIFIER_CHAR, noiseAt } from './sql-scan';
  * and the folding is case-insensitive because Postgres folds an unquoted identifier to lower case
  * and `"Status"` naming a different column is a rarity beside a predicate this must not miss.
  *
- * What it does NOT count is noise, through this package's one lexer (`sql-scan.ts`): the `status`
+ * What it does NOT count is noise, through this package's one tokenizer (`sql-tokens.ts`): the `status`
  * in `where kind = 'status'` is data, not a reference, and the one in `-- status` is prose. A
  * QUOTED identifier is counted — `"status"` is the reference the catalog stores for an author who
  * quoted it, and skipping it as noise is exactly the miss that ends in `42883`.
  */
 export function referencesColumn(expression: string, column: string): boolean {
   const wanted = column.toLowerCase();
-  let at = 0;
-  while (at < expression.length) {
-    const noise = noiseAt(expression, at);
-    if (noise !== null) {
-      if (
-        noise.kind === 'identifier' &&
-        expression
-          .slice(at + 1, noise.end - 1)
-          .replaceAll('""', '"')
-          .toLowerCase() === wanted
-      ) {
-        return true;
-      }
-      at = noise.end;
-      continue;
-    }
-    if (!IDENTIFIER_CHAR.test(expression[at] ?? '')) {
-      at += 1;
-      continue;
-    }
-    let end = at;
-    while (end < expression.length && IDENTIFIER_CHAR.test(expression[end] ?? '')) end += 1;
-    if (expression.slice(at, end).toLowerCase() === wanted) return true;
-    at = end;
-  }
-  return false;
+  return tokensOf(expression).some((word) => nameOf(word).toLowerCase() === wanted);
 }
 
 /**

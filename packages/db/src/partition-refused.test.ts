@@ -10,7 +10,7 @@ import {
   PARTITION_INSERT_REFUSED,
   PARTITION_SIGNATURE,
 } from './partition-function';
-import { partitionRoleRefused } from './partition-refused';
+import { partitionRoleRefused, partitionsLeftOpen } from './partition-refused';
 import { ungeneratableStatements } from './ungeneratable';
 
 const events = partitionedEvents('events');
@@ -88,6 +88,13 @@ describe('partitionRoleRefused', () => {
     );
     expect(await fixFor(`e'; id`, '$(id)')).toContain(
       `'grant insert on table "<the table>" to "<the serving role>"'`,
+    );
+  });
+
+  test('a partition is given to its table`s owner whatever that role is called', () => {
+    const open = [{ name: 'public.events_p20260101', owner: 'ops "migrator' }];
+    expect(partitionsLeftOpen('events', open).fix).toStartWith(
+      `psql "$DATABASE_URL" -c 'alter table public.events_p20260101 owner to "ops ""migrator"'   # `,
     );
   });
 

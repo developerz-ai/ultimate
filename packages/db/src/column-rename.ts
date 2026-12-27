@@ -4,78 +4,22 @@
 
 import { declaredChecks } from './check-ddl';
 import type { DropConsent } from './column-drop';
-import { respelled } from './column-names';
+import { withColumnRenamed } from './column-names';
 import type { EntityDescriptionLike } from './entity-shape';
 import { foreignKeyTarget } from './foreign-key';
 import { foreignKeysOf, type Plan } from './foreign-key-plan';
 import { indexShape } from './index-ddl';
-import { notedRename } from './index-name-moved';
+import { notedRename, takenNames } from './index-name-moved';
 import { findTable, type SchemaDescription, type TableDescription } from './introspect';
 import { declaredIndexes } from './invariant-ddl';
 import { type Fate, renamedColumns } from './rename-answer';
 import { withSameTenantIndexes } from './same-tenant';
 import { identifier } from './sql';
 
-/** The recorded schema once the column has its new name: its own table, and each key onto it. */
-function moved(
-  schema: SchemaDescription,
-  table: string,
-  from: string,
-  to: string,
-): SchemaDescription {
-  const name = (column: string): string => (column === from ? to : column);
-  const text = (expression: string): string => respelled(expression, from, to);
-  const keysOf = (owner: TableDescription): TableDescription['foreignKeys'] =>
-    owner.foreignKeys.map((key) => ({
-      ...key,
-      ...(owner.name === table
-        ? {
-            columns: key.columns.map(name),
-            onDelete: key.onDelete === null ? null : text(key.onDelete),
-          }
-        : {}),
-      ...(key.referencedTable === table
-        ? { referencedColumns: key.referencedColumns.map(name) }
-        : {}),
-    }));
-  return {
-    ...schema,
-    tables: schema.tables.map((each) => {
-      const foreignKeys = keysOf(each);
-      if (each.name !== table) return { ...each, foreignKeys };
-      return {
-        ...each,
-        foreignKeys,
-        primaryKey: each.primaryKey.map(name),
-        columns: each.columns.map((column) => ({
-          ...column,
-          name: name(column.name),
-          ...(column.generated === undefined ? {} : { generated: text(column.generated) }),
-        })),
-        indexes: each.indexes.map((index) => ({
-          ...index,
-          columns: index.columns.map(name),
-          where: index.where === null ? null : text(index.where),
-          ...(index.expression === undefined ? {} : { expression: text(index.expression) }),
-          ...(index.include === undefined ? {} : { include: index.include.map(name) }),
-        })),
-        ...(each.checks === undefined
-          ? {}
-          : {
-              checks: each.checks.map((check) => ({
-                ...check,
-                expression: text(check.expression),
-              })),
-            }),
-      };
-    }),
-  };
-}
-
 /**
  * What the entity now declares under another name and is otherwise the same: its own name came from
  * the column's. Renamed too, since the diff would build it a second time and drop the first. Not onto
- * a name in `taken`: a table has each constraint name once, whatever kind it is.
+ * a name in `taken` (`takenNames`): there the diff does just that, once the name is free.
  */
 function sameThing<T extends { readonly name: string }, D extends { readonly name: string }>(
   recorded: readonly T[],
@@ -100,7 +44,12 @@ const renamed = <T extends { readonly name: string }>(
   names: ReadonlyMap<string, string>,
 ): readonly T[] => items.map((item) => ({ ...item, name: names.get(item.name) ?? item.name }));
 
-function moveNames(entity: EntityDescriptionLike, live: TableDescription, plan: Plan) {
+function moveNames(
+  entity: EntityDescriptionLike,
+  live: TableDescription,
+  taken: ReadonlySet<string>,
+  plan: Plan,
+): TableDescription {
   const table = identifier(entity.table).text;
   const push = (names: ReadonlyMap<string, string>, opening: (name: string) => string): void => {
     for (const [from, to] of names) {
@@ -110,8 +59,6 @@ function moveNames(entity: EntityDescriptionLike, live: TableDescription, plan: 
     }
   };
   const constraint = (name: string): string => `alter table ${table} rename constraint ${name}`;
-  const own = [...live.indexes, ...(live.checks ?? []), ...live.foreignKeys];
-  const taken = new Set(own.map((each) => each.name));
   const indexes = sameThing(
     live.indexes.filter((index) => !index.primary),
     declaredIndexes(entity),
@@ -155,14 +102,14 @@ export function renameColumns(
       `alter table ${identifier(entity.table).text} rename column ${identifier(old).text} to ${identifier(next).text};`;
     plan.up.push(rename(from, to));
     plan.down.push(rename(to, from));
-    current = moved(current, entity.table, from, to);
+    current = { ...current, tables: withColumnRenamed(current.tables, entity.table, from, to) };
   }
   if (columns.length === 0) return { ...plan, current, fates };
   const touched = new Set(columns.map(({ entity }) => entity.table));
   for (const entity of withSameTenantIndexes(entities, current)) {
     const live = touched.has(entity.table) ? findTable(current, entity.table) : undefined;
     if (live === undefined) continue;
-    const named = moveNames(entity, live, plan);
+    const named = moveNames(entity, live, takenNames(current, live), plan);
     current = {
       ...current,
       tables: current.tables.map((table) => (table === live ? named : table)),

@@ -5,7 +5,32 @@
 import { dollarTagAt, foldIdentifier, noiseAt } from './sql-scan';
 
 /**
- * Words, quoted identifiers and punctuation, with comments, literals and dollar bodies gone. Why
+ * The name `U&"p\006Fsts"` spells, quoted as `"posts"` is, with the `UESCAPE '!'` that may stand
+ * after it: `span` is the quoted part, which ends at `end` of `statement`.
+ */
+function unescapedName(
+  statement: string,
+  span: string,
+  end: number,
+): { readonly name: string; readonly end: number } {
+  const code = pastComments(statement.slice(end));
+  const literal = /^uescape(?![\w$\u0080-\uffff])/i.test(code) ? pastComments(code.slice(7)) : '';
+  const own = /^'([^'])'/.exec(literal)?.[1];
+  const mark = (own ?? '\\').replace(/[^\w\s]/, '\\$&');
+  const escapes = new RegExp(`${mark}(?:(${mark})|([\\da-fA-F]{4})|\\+([\\da-fA-F]{6}))`, 'g');
+  const name = span.replace(escapes, (as, twice?: string, short?: string, long?: string) => {
+    if (twice !== undefined) return twice;
+    const point = Number.parseInt(short ?? long ?? '', 16);
+    // Past the last character there is, the server refuses it: left as it stands.
+    if (point > 0x10ffff) return as;
+    return point === 0x22 ? '""' : String.fromCodePoint(point);
+  });
+  return { name, end: own === undefined ? end : statement.trimEnd().length - literal.length + 3 };
+}
+
+/**
+ * Words, quoted identifiers and punctuation, with comments, literals and dollar bodies gone, and a
+ * name in Unicode escapes as the name it is. Why
  * not `stripSqlNoise`, which `destructive.ts` reads: it blanks a quoted identifier too, and these
  * readers have to say WHICH name.
  */
@@ -19,9 +44,15 @@ export function tokensOf(statement: string): readonly string[] {
       index += 1;
       continue;
     }
-    if (noise.kind === 'identifier') text += statement.slice(index, noise.end);
-    else text += noise.kind.endsWith('comment') ? ' ' : " '' ";
+    const span = statement.slice(index, noise.end);
     index = noise.end;
+    if (noise.kind !== 'identifier') text += noise.kind.endsWith('comment') ? ' ' : " '' ";
+    else if (!/(?:^|[^\w$\u0080-\uffff])u&$/i.test(text.slice(-3))) text += span;
+    else {
+      const read = unescapedName(statement, span, noise.end);
+      text = `${text.slice(0, -2)}${read.name}`;
+      index = read.end;
+    }
   }
   return text.match(/"(?:[^"]|"")*"|[A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*|\S/g) ?? [];
 }

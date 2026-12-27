@@ -13,10 +13,8 @@ import { generateMigration, snapshotOf } from './generate';
 import type { SchemaDescription } from './introspect';
 import { partitionSetupSql } from './partition-function';
 import { tenantPoliciesIn } from './row-security-written';
-import { stripSqlNoise } from './sql-noise';
-import { blockLabel } from './sql-tokens';
 import { statementsOf } from './statement-split';
-import { GENERATABLE_FORMS, ungeneratableStatements } from './ungeneratable';
+import { GENERATABLE_FORMS, hasForm, readForForms, ungeneratableStatements } from './ungeneratable';
 
 const column = (
   name: string,
@@ -418,18 +416,16 @@ describe('unit · the generatable list is the generators own output', () => {
     for (const half of corpus()) expect(ungeneratableStatements(half)).toEqual([]);
   });
 
-  test('every form on the list is a statement the corpus actually contains', () => {
-    // Without it the list may quietly grow an entry that excuses hand-written SQL.
-    const statements = corpus()
+  test('every form on the list is a statement the corpus actually contains', async () => {
+    // Without it the list may quietly grow an entry that excuses hand-written SQL. What a release up to
+    // 33.3 wrote for a partitioned table is in a migration of its own.
+    const shipped = `${import.meta.dir}/../../../examples/dummy/packages/db/migrations/20261110195624_quota_alerts_partitioned_and_member_phone.sql`;
+    const statements = [...corpus(), await Bun.file(shipped).text()]
       .flatMap((half) => statementsOf(half))
-      .map((each) => ({
-        text: stripSqlNoise(each).trim().toLowerCase(),
-        label: blockLabel(each),
-      }));
+      .map(readForForms);
     const unhit = GENERATABLE_FORMS.filter(
-      ({ pattern, label }) =>
-        !statements.some((each) => pattern.test(each.text) && each.label === label),
-    ).map((form) => form.name);
+      (form) => !statements.some((each) => hasForm(form, each)),
+    ).map((form) => `${form.name} ${form.identifier ?? ''}`);
     expect(unhit).toEqual([]);
   });
 });

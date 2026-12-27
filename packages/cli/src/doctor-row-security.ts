@@ -116,16 +116,18 @@ const actsAs = (other: string) => raw(actsAsSql('current_user::regrole', other))
 /**
  * Known by what nobody else makes: the ledger's owner. A table under a policy may be another tool's.
  * The one on this role's path, else the only one there is; `undefined` where neither says who it is.
+ * With no path set, a ledger in a schema of the role's own name says the default: `"$user", public`.
  * Its configured path is read as Postgres picks it, the narrowest setting first.
  */
 async function migratorOf(client: DbClient): Promise<Migrator | undefined> {
   const rows = await client.query<Migrator & { readonly seen: boolean }>(sql`
     select r.oid::text as oid, quote_ident(r.rolname) as spelled, quote_ident(n.nspname) as home,
       c.oid = to_regclass(${LEDGER_TABLE}) as seen,
-      (select replace(substr(e, strpos(e, '=') + 1), '"$user"', quote_ident(r.rolname))
+      coalesce((select replace(substr(e, strpos(e, '=') + 1), '"$user"', quote_ident(r.rolname))
         from pg_db_role_setting s, unnest(s.setconfig) e where e like 'search_path=%'
         and s.setrole in (r.oid, 0) and s.setdatabase in (0, (select oid from pg_database where datname = current_database()))
-        order by s.setrole = 0, s.setdatabase = 0 limit 1) as path,
+        order by s.setrole = 0, s.setdatabase = 0 limit 1),
+        case when n.nspname = r.rolname then 'public' end) as path,
       (select string_agg(quote_ident(pg_get_userbyid(m.member)), ', ') from pg_auth_members m
         where m.roleid = r.oid and ${actsAs('r.oid')} and ${actsAs('m.member')}
         and ${raw(actsAsSql('m.member', 'r.oid'))}) as members

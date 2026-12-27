@@ -10,7 +10,11 @@ import { monthPartition, partitionsOf } from './generate-partition-fixture';
 import { maintainPartitions } from './generate-partition-run';
 import { migrate } from './migrate';
 import { PARTITION_SIGNATURE, partitionSetupSql, retiringComment } from './partition-function';
-import { openPartitionDatabase, type PartitionDatabase } from './partition-live-fixture';
+import {
+  openPartitionDatabase,
+  type PartitionDatabase,
+  startedWhileHeld,
+} from './partition-live-fixture';
 import {
   applyScript,
   run,
@@ -174,17 +178,31 @@ describe.skipIf(!hasPostgres)('live · postgres · the partition function and it
     const start = (offset: number): string =>
       new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1)).toISOString();
     const mark = retiringComment(start(-8).slice(0, 19).replace('T', ' '));
-    await run(
-      migrator,
-      `create table ${name} partition of events for values from ('${start(-9)}') to ('${start(-8)}')`,
+    const attached = `create table ${name} partition of events for values from ('${start(-9)}') to ('${start(-8)}')`;
+    const detached = [
       `alter table events detach partition ${name}`,
       `comment on table ${name} is '${mark}'`,
-    );
+    ];
+    await run(migrator, attached, ...detached);
     const reader = database.as(database.owner);
     await run(reader, 'begin', 'select from events limit 0');
     const { dropped } = await maintainPartitions(app, securedEvents, now, { lockTimeoutMs: 500 });
     expect(dropped).toEqual([name]);
     await run(reader, 'commit');
     expect(await partitionsOf(migrator, 'events')).toHaveLength(3);
+    // Detached while the run waited for the table: that one it holds now, so the next run reads this.
+    await run(
+      migrator,
+      attached,
+      `alter table ${name} enable row level security, force row level security`,
+    );
+    const outcome = await startedWhileHeld(
+      database,
+      ['lock table only events in access share mode'],
+      () => maintainPartitions(app, securedEvents, now),
+      detached,
+    );
+    expect(outcome).toEqual({ created: [], dropped: [] });
+    expect((await maintainPartitions(app, securedEvents, now)).dropped).toEqual([name]);
   });
 });

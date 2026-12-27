@@ -211,6 +211,23 @@ const firstIdentifier = (statement: string): string | undefined => {
   return quoted === undefined ? undefined : nameOf(quoted);
 };
 
+/** A statement as a form reads it: blanked, with what a form may ask for that blanking erases. */
+export const readForForms = (statement: string) => ({
+  statement,
+  bare: stripSqlNoise(statement).trim().toLowerCase(),
+  named: firstIdentifier(statement),
+  label: blockLabel(statement),
+});
+
+export const hasForm = (
+  form: GeneratableForm,
+  { statement, bare, named, label }: ReturnType<typeof readForForms>,
+): boolean =>
+  form.pattern.test(bare) &&
+  (form.identifier === undefined || form.identifier === named) &&
+  (form.label === undefined || form.label === label) &&
+  form.written?.(statement) !== false;
+
 /**
  * Every statement in `up` that a regenerated migration would not carry, in apply order, as the one
  * capped line an error prints — the statement, never a count, because the whole value is telling an
@@ -228,15 +245,8 @@ const firstIdentifier = (statement: string): string | undefined => {
 export function ungeneratableStatements(up: string): readonly string[] {
   const found: string[] = [];
   for (const statement of statementsOf(up)) {
-    const bare = stripSqlNoise(statement).trim().toLowerCase();
-    const named = firstIdentifier(statement);
-    const label = blockLabel(statement);
-    const generated = (form: GeneratableForm): boolean =>
-      form.pattern.test(bare) &&
-      (form.identifier === undefined || form.identifier === named) &&
-      (form.label === undefined || form.label === label) &&
-      form.written?.(statement) !== false;
-    if (GENERATABLE_FORMS.some(generated)) continue;
+    const read = readForForms(statement);
+    if (GENERATABLE_FORMS.some((form) => hasForm(form, read))) continue;
     // The one line `x db gen` writes as a comment for the author to fill in.
     if (isContractBackfill(up, pastComments(statement))) continue;
     found.push(statementExcerpt(statement));

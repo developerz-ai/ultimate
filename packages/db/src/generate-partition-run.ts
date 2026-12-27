@@ -141,10 +141,12 @@ async function expiredEnd(
 /**
  * Does the detached `child` hold a row from `end` on? The mark says what its range was, and between the
  * two somebody may have hung it in over another. With `constraint_exclusion` the CHECK a concurrent
- * detach leaves answers, and no row is read. Row security must not hide one: an error then.
+ * detach leaves answers, and no row is read. Row security must not hide one, nor refuse an owner
+ * without BYPASSRLS: the FORCE goes first, and comes back with the transaction if the table is kept.
  */
 async function holdsPast(tx: DbTx, by: Retention, child: string, end: string): Promise<boolean> {
   await setLocal(tx, { constraint_exclusion: 'on', row_security: 'off' });
+  await tx.execute(raw(`alter table ${child} no force row level security`));
   const row = await tx.one<{ readonly past: boolean }>(
     raw(
       `select exists (select from ${child} where ${identifier(by.column).text} >= ${literal(end).text}) as past`,

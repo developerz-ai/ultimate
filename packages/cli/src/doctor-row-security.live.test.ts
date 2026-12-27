@@ -181,6 +181,26 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
         await server.execute(raw(reset));
         expect(await warned()).toHaveLength(1);
       }
+      // Nothing set at all, and the ledger in a schema of the migrator's own name: `public` is next.
+      const ownSchema = [
+        `create schema ${migrator} authorization ${migrator}`,
+        `alter table x_migrations set schema ${migrator}`,
+        'grant create on schema public to public',
+        `alter role ${ROLE} in database ${name} set search_path = aside`,
+      ];
+      for (const statement of ownSchema) await server.execute(raw(statement));
+      expect((await warned()).map((each) => /schema "([^"]+)"/.exec(each.cause)?.[1])).toEqual([
+        'aside',
+        'public',
+      ]);
+      for (const statement of [
+        `alter role ${ROLE} in database ${name} set search_path = aside, public`,
+        'revoke create on schema public from public',
+        `alter table ${migrator}.x_migrations set schema public`,
+        `drop schema ${migrator}`,
+      ]) {
+        await server.execute(raw(statement));
+      }
       // Its CREATE there needs no USAGE, and what it makes is found by whoever may use the schema.
       await server.execute(raw('create schema "A""way"'));
       await server.execute(raw('grant create on schema "A""way" to public'));

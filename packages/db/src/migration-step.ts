@@ -15,6 +15,7 @@ import {
 import { refuseDependentViews } from './dependent-view';
 import { type LockRetryPolicy, withLockRetry } from './migrate-lock-retry';
 import {
+  migrationConcurrentInRebuild,
   migrationConcurrentInTransaction,
   migrationConcurrentPartitioned,
   migrationRowsHoldNull,
@@ -26,9 +27,11 @@ import { servingRoleOwns } from './row-security-role';
 import { announceCommitted, announceSchemaChange } from './schema-changed';
 import { closeSchemaFirst } from './schema-closed';
 import { raw, sql } from './sql';
+import { blockLabel } from './sql-tokens';
 import { SQLSTATE, sqlState } from './sqlstate';
 import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
+import { VIEW_GRANTS } from './view-grants';
 
 export interface MigrationStep {
   readonly id: string;
@@ -60,8 +63,13 @@ async function applyScript(tx: DbClient, step: MigrationStep): Promise<void> {
   }
 }
 
+interface PlacedStatement {
+  readonly statement: string;
+  readonly end: number;
+}
+
 /** Each statement and where it ends in `script`, which may hold the same one twice. */
-function* placedStatements(script: string): Generator<{ statement: string; end: number }> {
+function* placedStatements(script: string): Generator<PlacedStatement> {
   let end = 0;
   for (const statement of statementsOf(script)) {
     end = script.indexOf(statement, end) + statement.length;
@@ -137,7 +145,8 @@ async function dropInvalidLeftover(session: DbClient, statement: string): Promis
  * waits too, so the 3 s bound would turn a slow-but-harmless build into an INVALID index.
  *
  * Every other statement — the `alter table … drop constraint` a UNIQUE removal needs, a hand-written
- * `drop table` — can queue the table, so it gets a transaction of its own under the same
+ * `drop table` — can queue the table, so it gets a transaction of its own (a view's rebuild has one
+ * for all of it: `unitsOf`) under the same
  * `SET LOCAL lock_timeout` a transactional migration runs with. Only what Postgres refuses inside a
  * transaction (`vacuum`, `create database`, …: `AUTOCOMMIT_ONLY`) runs autocommitted.
  *
@@ -166,9 +175,43 @@ const retrying = (step: MigrationStep, attempt: () => Promise<void>): Promise<vo
     attempt,
   );
 
+/** What Postgres takes in no transaction at all, a concurrent index statement apart. */
+function isAutocommitOnly(statement: string): boolean {
+  const bare = withoutLeadingComments(statement);
+  return AUTOCOMMIT_ONLY.test(bare) || BARE_CLUSTER.test(bare);
+}
+
+/**
+ * The script as what is sent at a time: a statement each, but the rebuild of a view whole, from the
+ * block that reads what was granted on it to the last that gives it again. Committed apart, a right
+ * that somebody took away between the two would be given back (`view-grants.ts`).
+ */
+function unitsOf(step: MigrationStep): readonly (readonly PlacedStatement[])[] {
+  const placed = [...placedStatements(step.script)];
+  const ofGrants = ({ statement }: PlacedStatement): boolean =>
+    blockLabel(statement) === VIEW_GRANTS;
+  const [first, last] = [placed.findIndex(ofGrants), placed.findLastIndex(ofGrants)];
+  if (first === last) return placed.map((each) => [each]);
+  const rebuild = placed.slice(first, last + 1);
+  const refused = rebuild.find(
+    ({ statement }) => isConcurrentIndexStatement(statement) || isAutocommitOnly(statement),
+  );
+  if (refused !== undefined) throw migrationConcurrentInRebuild(step.id, refused.statement);
+  return [
+    ...placed.slice(0, first).map((each) => [each]),
+    rebuild,
+    ...placed.slice(last + 1).map((each) => [each]),
+  ];
+}
+
 async function applyOutsideTransaction(session: DbClient, step: MigrationStep): Promise<void> {
+  const units = unitsOf(step);
   await refuseDependentViews(session, step.script);
-  for (const { statement, end } of placedStatements(step.script)) {
+  for (const unit of units) {
+    // The one that is sent, which is the one a refusal names.
+    let [at] = unit;
+    if (at === undefined) continue;
+    const { statement } = at;
     if (isConcurrentIndexStatement(statement)) {
       await dropInvalidLeftover(session, statement);
       await session.execute(raw(statement)).catch((error: unknown) => {
@@ -182,19 +225,18 @@ async function applyOutsideTransaction(session: DbClient, step: MigrationStep): 
       continue;
     }
     // Postgres refuses these inside a transaction (25001): autocommitted, as the marker promises.
-    const bare = withoutLeadingComments(statement);
-    if (AUTOCOMMIT_ONLY.test(bare) || BARE_CLUSTER.test(bare)) {
+    if (isAutocommitOnly(statement)) {
       await session.execute(raw(statement));
       await announceCommitted(session);
       continue;
     }
-    // This statement and no earlier one: what already ran stays run. From the top would re-swap
+    // This unit and no earlier one: what already ran stays run. From the top would re-swap
     // every validated key to `not valid` and scan it again, and repeat a hand-written first line.
     await retrying(step, () =>
       withTransaction(
         async (tx) => {
           await setLockTimeout(tx, step.lockTimeoutMs);
-          await tx.execute(raw(statement));
+          for (at of unit) await tx.execute(raw(at.statement));
           // Committed with it: a serving process re-reads row security's catalog before the next
           // statement, which may run as long as an index build.
           await announceSchemaChange(tx);
@@ -202,8 +244,11 @@ async function applyOutsideTransaction(session: DbClient, step: MigrationStep): 
         { client: session, isolation: 'read committed' },
       ),
     ).catch((error: unknown) => {
+      const sent = at ?? { statement, end: 0 };
       throw (
-        rowsHoldNull(step, statement, error) ?? refusedInFile(step, statement, end, error) ?? error
+        rowsHoldNull(step, sent.statement, error) ??
+        refusedInFile(step, sent.statement, sent.end, error) ??
+        error
       );
     });
   }

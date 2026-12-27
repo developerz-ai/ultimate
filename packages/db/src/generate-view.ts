@@ -9,7 +9,9 @@ import { createIndex } from './index-ddl';
 import type { SchemaDescription, ViewDescription } from './introspect';
 import { declaredIndexes } from './invariant-ddl';
 import { referencesColumn } from './retype-dependents';
+import { alteredTable } from './rolling';
 import { identifier } from './sql';
+import { isWord, itemsOf, qualifiedNameAt, tokensOf } from './sql-tokens';
 import { giveViewGrantsSql, keepViewGrantsSql } from './view-grants';
 
 /** Tables first, views second — the partition every arm of `generateMigration` reads. */
@@ -51,15 +53,26 @@ const drop = (view: ViewDescription): string =>
  * The table a statement of this migration retypes, drops, or drops or renames a column of: a retype
  * is `0A000` under a view and a dropped column or table is `2BP01`. A renamed column breaks none,
  * and leaves a `select *` view answering the old name. `undefined`: no view compiled against the
- * table can tell. The words are the ones `generate.ts` itself writes, so this reads its own output
- * and never an author's SQL.
+ * table can tell. By its tokens: a default of `'type'` is no type.
  */
 export function viewSourceTouched(statement: string): string | undefined {
-  const [, table, how = ''] = /^alter table "((?:[^"]|"")+)" (.*)$/ms.exec(statement) ?? [];
-  if (/\balter column\b.*\btype\b|\b(?:drop|rename) column\b/.test(how)) {
-    return table?.replaceAll('""', '"');
+  const tokens = tokensOf(statement);
+  if (isWord(tokens[0], 'drop') && isWord(tokens[1], 'table')) {
+    return qualifiedNameAt(tokens, isWord(tokens[2], 'if') ? 4 : 2)?.name;
   }
-  return /^drop table "((?:[^"]|"")+)"/m.exec(statement)?.[1]?.replaceAll('""', '"');
+  const altered = alteredTable(tokens);
+  return altered !== undefined && itemsOf(tokens.slice(altered.next)).some(movesAColumn)
+    ? altered.table
+    : undefined;
+}
+
+/** `alter column "c" [set data] type …`, `drop column`, `rename column`: as `generate.ts` writes them. */
+function movesAColumn([verb, what, , how, data]: readonly string[]): boolean {
+  if (!isWord(what, 'column')) return false;
+  if (isWord(verb, 'drop') || isWord(verb, 'rename')) return true;
+  return (
+    isWord(verb, 'alter') && (isWord(how, 'type') || (isWord(how, 'set') && isWord(data, 'data')))
+  );
 }
 
 /**

@@ -119,8 +119,9 @@ const registrations = (
     ];
   });
 
-/** For whoever reads the migration: nothing drops that function for them. */
-const EARLIER_KEPT = `-- the function of an earlier release stays, since pods of that release call it. Once the last one is gone: drop function if exists ${identifier(EARLIER_PARTITION_FUNCTION).text}(text, text, text, integer, bigint, timestamptz, timestamptz);`;
+const DROP_EARLIER = `drop function if exists ${identifier(EARLIER_PARTITION_FUNCTION).text}(text, text, text, integer, bigint, timestamptz`;
+/** For whoever reads the migration: nothing drops that function for them. It had six arguments first. */
+const EARLIER_KEPT = `-- the function of an earlier release stays, since pods of that release call it. Once the last one is gone: ${DROP_EARLIER}); ${DROP_EARLIER}, timestamptz);`;
 
 /**
  * A NEW partitioned table gets the function and its first partitions; an existing one that newly

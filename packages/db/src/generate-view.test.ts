@@ -10,6 +10,7 @@ import type { ColumnDescriptionLike, EntityDescriptionLike } from './entity-shap
 import { generateMigration } from './generate';
 import { viewSourceTouched } from './generate-view';
 import type { SchemaDescription } from './introspect';
+import { applyMigrationStep } from './migration-step';
 import { pgliteClient } from './pglite';
 import { parseSnapshot } from './snapshot-parse';
 import { raw } from './sql';
@@ -244,9 +245,15 @@ describe('embedded · pglite · x db gen emits views', () => {
         before.filter((each) => !JSON.stringify(each).includes('Column')),
       );
       await apply(third.down);
-      // Statement by statement, each in a transaction of its own, nothing is lost either.
+      // Statement by statement, the runner still sends the rebuild as one transaction.
       const now = await grants();
-      await each(second.up);
+      await applyMigrationStep(client, {
+        id: '20261227120000_views',
+        up: '-- transaction: false',
+        script: second.up,
+        lockTimeoutMs: 0,
+        record: async () => {},
+      });
       expect(await grants()).toEqual(now);
       // A session that did not read them says so.
       await client.execute(raw('reset ultimate.view_grants'));
@@ -262,6 +269,30 @@ describe('embedded · pglite · x db gen emits views', () => {
     },
     PGLITE_BOOT_MS,
   );
+
+  test('a view that names its table in escapes is rebuilt with it, like any other', () => {
+    for (const spelled of ['U&"gv_l\\0069kes"', `u&"gv!+00005flikes" /* so */ uescape '!'`]) {
+      const escaped = view('gv_escaped', `select * from ${spelled}`);
+      const second = step([likes('bigint'), escaped], step([likes(), escaped]).snapshot);
+      expect([spelled, second.up.includes('drop view if exists "gv_escaped";')]).toEqual([
+        spelled,
+        true,
+      ]);
+    }
+  });
+
+  test('a new default is no new type: the views over the table stay', () => {
+    const noted = (value: string): EntityDescriptionLike => ({
+      ...likes(),
+      columns: [
+        ...likes().columns,
+        column('note', { hasDefault: true, default: { kind: 'value', value } }),
+      ],
+    });
+    const second = step([noted('type'), TOTALS], step([noted('kind'), TOTALS]).snapshot);
+    expect(second.up).toContain(`set default 'type'`);
+    expect(second.up).not.toContain('gv_totals');
+  });
 
   test('a view removed from the entities is dropped, and no table arm ever sees one', () => {
     const recorded = step([likes(), TOTALS]).snapshot;
@@ -279,6 +310,15 @@ describe('viewSourceTouched', () => {
     ['-- a marker\nalter table "t" drop column "c";', 't'],
     ['alter table "a ""b"" c" rename column "c" to "d";', 'a "b" c'],
     ['drop table "t";', 't'],
+    ['alter table "t" alter column "c" set data type bigint;', 't'],
+    ['alter table "t" alter column "c" set default 0, drop column if exists "d";', 't'],
+    ['drop table if exists "a"" b";', 'a" b'],
+    // A word in a literal, in a name or in a comment is no operation.
+    [`alter table "t" alter column "c" set default 'type';`, undefined],
+    [`alter table "t" alter column "c" set default 'drop column';`, undefined],
+    ['alter table "t" alter column "type" set not null;', undefined],
+    ['alter table "t" add constraint "drop column" check (true); -- rename column', undefined],
+    [`comment on table "t" is '\nalter table "u" drop column "c"';`, undefined],
     ['alter table "t" add column "c" text;', undefined],
     ['create index "i" on "t" ("c");', undefined],
   ])('%s → %p', (statement, table) => {

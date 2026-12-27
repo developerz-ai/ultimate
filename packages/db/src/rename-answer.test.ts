@@ -287,6 +287,88 @@ describe('unit · the answer a migration`s name gives', () => {
     expect(dropped).not.toContain('rename');
   });
 
+  // With both flags the clause that was not finished was a drop of the column it named.
+  test('a name that says what becomes of a column is read whole, or stops at the clause that is not', () => {
+    const before = [posts('title', 'body')];
+    const after = [posts('headline')];
+    const both = { rollingUnsafe: true, allowDestructive: true };
+    for (const [clause, name, whole] of [
+      [
+        'rename body to',
+        `${RENAME}, rename body to`,
+        `${RENAME}, rename <old column> to <new column>`,
+      ],
+      ['body to', `${RENAME}, body to`, `${RENAME}, rename <old column> to <new column>`],
+      ['body', `${RENAME}, body`, `${RENAME}, rename <old column> to <new column>`],
+      ['drop', `${RENAME}, drop`, `${RENAME}, drop <column>`],
+      ['drop the body', `drop the body, ${RENAME}`, `drop <column>, ${RENAME}`],
+      [
+        'tidy up',
+        `tidy up, ${RENAME}, drop body`,
+        `rename <old column> to <new column>, ${RENAME}, drop body`,
+      ],
+      [
+        'rename body content',
+        'drop title, rename body content, note',
+        'drop title, rename <old column> to <new column>, rename <old column> to <new column>',
+      ],
+    ] as const) {
+      const error = refused({ before, after, name, ...both });
+      expect(error.code).toBe('X_MIGRATION_IRREVERSIBLE');
+      expect(error.cause).toContain(`"${clause}"`);
+      expect(printedRuns(error.fix)).toEqual([{ name: whole, rollingUnsafe: true }]);
+    }
+    expect(refused({ before, after, name: `${RENAME},`, ...both }).cause).toContain(
+      'an empty clause',
+    );
+    // Whatever is left to lose, and with no flag at all.
+    expect(refused({ before, after: before, name: `${RENAME}, body` }).cause).toContain('"body"');
+  });
+
+  test('a rename that is not finished drops nothing, and a name that is prose stays one', () => {
+    const before = [posts('title', 'body')];
+    const both = { rollingUnsafe: true, allowDestructive: true };
+    for (const name of ['rename body to', 'rename body as content', 'rename the body'])
+      expect(refused({ before, after: [posts('title')], name, ...both }).cause).toContain(
+        `"${name}"`,
+      );
+    // It asks for no rename: what leaves was left out of the entity, and the flag is the consent.
+    const prose = gen({
+      before,
+      after: [posts('title')],
+      name: 'drop the plaintext body',
+      ...both,
+    });
+    expect(prose.up).toContain('drop column "body"');
+    // Nothing leaves: nothing is lost by a clause that nobody reads.
+    const more = [posts('title', 'body', 'note')];
+    const calm = gen({
+      before: [tableOf('posts')],
+      after: [tableOf('posts', [textColumn('a')])],
+      name: 'rename the button',
+    });
+    expect(calm.up).toContain('add column "a"');
+    expect(gen({ before: more, after: more, name: 'rename partial indexes' }).up).toBe('');
+  });
+
+  test('the rename of a table is told as one, whatever column leaves beside it', () => {
+    const notes = (...names: readonly string[]) =>
+      tableOf(
+        'notes',
+        names.map((name) => textColumn(name)),
+      );
+    const articles = { ...posts('title'), name: 'articles', table: 'articles' };
+    const error = refused({
+      before: [posts('title'), notes('legacy')],
+      after: [articles, notes()],
+      name: 'rename posts to articles',
+      rollingUnsafe: true,
+      allowDestructive: true,
+    });
+    expect(error.cause).toContain('dropping table "posts"');
+    expect(error.fix).toStartWith("table: 'posts'");
+  });
+
   test('a slip in the old name is told, never taken for consent to drop the column it meant', () => {
     const run = { rollingUnsafe: true } as const;
     const both = { ...run, allowDestructive: true };

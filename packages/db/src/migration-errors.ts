@@ -316,6 +316,21 @@ export const migrationConcurrentInTransaction = (id: string, statement: string):
   });
 
 /**
+ * The same statement in a `-- transaction: false` file, between the block that reads what was granted
+ * on a view and the one that gives it again: those are one transaction in every file, since a right
+ * taken away between two would be given back. Before the first statement is sent.
+ */
+export const migrationConcurrentInRebuild = (id: string, statement: string): DbError =>
+  new DbError({
+    code: 'X_MIGRATION_CONCURRENT_IN_TRANSACTION',
+    cause:
+      `migration "${id}" rebuilds a view, from its first "ultimate_view_grants" block to its last in ` +
+      `one transaction, and holds a statement between them that Postgres refuses there (25001): ${statementExcerpt(statement)}`,
+    fix: `x db status --json   # it is pending; then move that statement below the last "ultimate_view_grants" block in packages/db/migrations/${renderFixShellArg(id, '<id>')}.sql, and x db migrate`,
+    meta: { id },
+  });
+
+/**
  * A concurrent index build on a PARTITIONED parent, which Postgres refuses (`0A000`) — reached as
  * a bare `X_DB_STATEMENT_FAILED` that named the refusal and not the sequence that replaces it.
  * `sourceError` keeps the server's own error, SQLSTATE included. The sequence is pg_dump's: each

@@ -10,16 +10,26 @@ import { dropForeignKey } from './foreign-key';
 import type { TableDescription } from './introspect';
 import { migrationIrreversible } from './migration-errors';
 import { migrationNameArg } from './primary-key';
-import { answerIn } from './rename-answer';
+import { answerIn, nameSaying } from './rename-answer';
 
-/** The new table that a migration named `rename posts to articles` says `table` becomes. */
-export function namedRename(
-  table: TableDescription,
-  arrived: readonly EntityDescriptionLike[],
-  name: string,
-): EntityDescriptionLike | undefined {
-  const answers = answerIn(name).renames.filter((each) => each.from === table.name);
-  return arrived.find((entity) => answers.some((each) => each.to === entity.table));
+/**
+ * Whether a migration named `rename posts to articles` asks to rename `table`. A slip in the new
+ * name is no consent to lose the rows, and neither is a rename that is not finished: it may mean any.
+ */
+export function asksToRename(table: TableDescription, name: string): boolean {
+  const { renames, unread } = answerIn(name);
+  return (
+    renames.some(({ from }) => from === table.name) || unread.some(({ verb }) => verb === 'rename')
+  );
+}
+
+/** `name` with `table` dropped where it is renamed, and each other answer as it was. */
+function droppingInstead(table: TableDescription, name: string): string {
+  const { renames, drops } = answerIn(name);
+  return nameSaying(
+    renames.filter(({ from }) => from !== table.name).map(({ from, to }) => `${from} to ${to}`),
+    [...new Set([...drops, table.name])],
+  );
 }
 
 /**
@@ -34,8 +44,10 @@ export function tableDropRefusal(
   name: string,
   rollingUnsafe = false,
 ): DbError {
-  const named = namedRename(table, arrived, name);
-  const dropName = named === undefined ? name : `drop ${table.name}`;
+  const asked = asksToRename(table, name);
+  const answers = answerIn(name).renames.filter((each) => each.from === table.name);
+  const named = arrived.find((entity) => answers.some((each) => each.to === entity.table));
+  const dropName = asked ? droppingInstead(table, name) : name;
   // The flag already given stays in the line: without it a rename beside the drop is refused next.
   const rolling = rollingUnsafe ? ' --rolling-unsafe' : '';
   const drop = `x db gen ${migrationNameArg(dropName)} --allow-destructive${rolling}`;
@@ -47,12 +59,18 @@ export function tableDropRefusal(
     return live.length > 0 && live.every((column) => columns.has(column.name));
   });
   const renamed = named ?? alike;
+  const kept = `table: '${renderFixShellArg(table.name, '<table>')}'`;
   if (renamed === undefined) {
-    return migrationIrreversible(lost, `${drop}   # or delete the entity in two releases`);
+    return asked
+      ? migrationIrreversible(
+          `${lost}, and the name of this migration asks for a rename, and says no new table that it becomes`,
+          `${kept}   # in the entity that takes its place: it keeps the table and its rows under the new name in code. To delete the rows instead: ${drop}`,
+        )
+      : migrationIrreversible(lost, `${drop}   # or delete the entity in two releases`);
   }
   return migrationIrreversible(
     `${lost}, and "${renamed.table}" is new in the same step ${named === undefined ? 'with the same columns' : 'and the name of this migration calls it a rename'}: a rename would lose every row`,
-    `table: '${renderFixShellArg(table.name, '<table>')}'   # in entity('${renderFixShellArg(renamed.name, '<entity>')}', …): it keeps the table and its rows under the new name in code. To delete the rows instead: ${drop}`,
+    `${kept}   # in entity('${renderFixShellArg(renamed.name, '<entity>')}', …): it keeps the table and its rows under the new name in code. To delete the rows instead: ${drop}`,
   );
 }
 

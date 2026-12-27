@@ -3,7 +3,7 @@
 // `10_policies/`, after every table, function and role-free object they could name.
 
 import type { CatalogPolicy, CatalogRowSecurity } from './catalog';
-import { quoted } from './schema-dump-table';
+import { quoted } from './sql';
 
 export const rowSecurityStatements = (entry: CatalogRowSecurity): readonly string[] => [
   ...(entry.enabled ? [`alter table ${quoted(entry.table)} enable row level security;`] : []),

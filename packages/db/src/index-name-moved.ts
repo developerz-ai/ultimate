@@ -7,13 +7,7 @@ import type { EntityDescriptionLike } from './entity-shape';
 import type { Plan } from './foreign-key-plan';
 import { viewDescriptionOf } from './generate-view';
 import { indexShape, mayBeConstraintBacked } from './index-ddl';
-import {
-  findTable,
-  type IndexDescription,
-  type SchemaDescription,
-  type TableDescription,
-  type ViewDescription,
-} from './introspect';
+import type { IndexDescription, SchemaDescription, TableDescription } from './introspect';
 import { declaredIndexes } from './invariant-ddl';
 import { withSameTenantIndexes } from './same-tenant';
 import { identifier } from './sql';
@@ -42,6 +36,26 @@ export const notedRename = (statement: string): string => `${RENAME_NOTE}\n${sta
 /** The last comment before it: the file's own header may stand over that. */
 export const isNotedRename = (statement: string): boolean =>
   statement.slice(0, -pastComments(statement).length).trimEnd().endsWith(RENAME_NOTE);
+
+/** Every name of the schema's one namespace: tables, views and the indexes of both. */
+const relationsOf = ({ tables, views = [] }: SchemaDescription): readonly string[] => [
+  ...tables.flatMap(({ name, indexes }) => [name, ...indexes.map((index) => index.name)]),
+  ...views.flatMap(({ name, create }) => [name, ...create.flatMap(createdIndex)]),
+];
+
+const constraintsOf = ({ checks = [], foreignKeys }: TableDescription): readonly string[] =>
+  [...checks, ...foreignKeys].map(({ name }) => name);
+
+/**
+ * What no index and no constraint of `table` can be renamed to while `schema` is as it is: the index
+ * of a UNIQUE constraint is one of the namespace and one of its table's constraints. The renames run
+ * ahead of every drop, so a name that a table gives up in the same migration is still among them. What
+ * was to have it is then built under it instead, after the drops.
+ */
+export const takenNames = (
+  schema: SchemaDescription,
+  table: TableDescription,
+): ReadonlySet<string> => new Set([...relationsOf(schema), ...constraintsOf(table)]);
 
 /** `name` marked as the one before, within Postgres' 63 bytes, and nobody else's. */
 function aside(name: string, taken: Set<string>): string {
@@ -78,33 +92,21 @@ export function freeMovedNames(
       new Map(declaredIndexes(entity).map((index) => [index.name, indexShape(index)])),
     ]),
   );
-  const recorded = new Set(
-    current.tables.flatMap((table) => table.indexes.map((index) => index.name)),
-  );
-  const viewIndexes = (described: readonly ViewDescription[]): readonly string[] =>
-    described.flatMap(({ create }) => create.flatMap(createdIndex));
-  const [had, has] = [current.views ?? [], views.map(viewDescriptionOf)];
-  const inViews = new Set(viewIndexes(has));
-  // A table and a view have their names in the same namespace, and so has a materialized one's index.
-  const relations = [...entities, ...current.tables.map(({ name }) => ({ table: name }))]
-    .map(({ table }) => table)
-    .concat(
-      [...had, ...has].map(({ name }) => name),
-      viewIndexes(had),
-      [...inViews],
-    );
+  // What takes a name and is no table's index: each table, each view and a materialized one's indexes.
+  const others = new Set([
+    ...entities.map(({ table }) => table),
+    ...relationsOf({ tables: [], views: views.map(viewDescriptionOf) }),
+  ]);
   const declared = [...names.values()].flatMap((held) => [...held.keys()]);
-  // And the index of a constraint renames that, which has its name among its table's.
-  const constraints = current.tables.flatMap((table) =>
-    [...(table.checks ?? []), ...table.foreignKeys].map((each) => each.name),
-  );
-  const taken = new Set([...recorded, ...declared, ...relations, ...constraints]);
+  const constraints = current.tables.flatMap(constraintsOf);
+  const taken = new Set([...relationsOf(current), ...declared, ...others, ...constraints]);
+  const given = new Set<string>();
   const plan: Plan = { up: [], down: [] };
   const stay = new Map(
-    entities.map((entity) => {
-      const keys = findTable(current, entity.table)?.foreignKeys ?? [];
-      return [entity.table, new Set([...declaredChecks(entity), ...keys].map(({ name }) => name))];
-    }),
+    entities.map((entity) => [
+      entity.table,
+      new Set(declaredChecks(entity).map(({ name }) => name)),
+    ]),
   );
   const checksOf = (table: TableDescription): Pick<TableDescription, 'checks'> => {
     const own = names.get(table.name);
@@ -125,28 +127,27 @@ export function freeMovedNames(
     });
     return { checks };
   };
-  const renamed = (table: string, index: IndexDescription): IndexDescription => {
-    const own = names.get(table);
+  const renamed = (table: TableDescription, index: IndexDescription): IndexDescription => {
+    const own = names.get(table.name);
     const elsewhere =
-      inViews.has(index.name) ||
-      [...names].some(([other, held]) => other !== table && held.has(index.name));
+      others.has(index.name) ||
+      [...names].some(([other, held]) => other !== table.name && held.has(index.name));
     if (index.primary || own?.has(index.name) === true || !elsewhere) return index;
+    const held = takenNames(current, table);
     const same = [...(own ?? [])].find(
-      ([each, shape]) =>
-        !recorded.has(each) && stay.get(table)?.has(each) !== true && shape === indexShape(index),
+      ([each, shape]) => !held.has(each) && !given.has(each) && shape === indexShape(index),
     );
     const name = same?.[0] ?? aside(index.name, taken);
-    recorded.add(name);
+    given.add(name);
     const [was, is] = [identifier(index.name).text, identifier(name).text];
     // A constraint over it takes the name with it.
     plan.up.push(notedRename(`alter index ${was} rename to ${is};`));
     if (own !== undefined) plan.down.push(notedRename(`alter index ${is} rename to ${was};`));
     return { ...index, name };
   };
-  const tables = current.tables.map((table) => ({
-    ...table,
-    ...checksOf(table),
-    indexes: table.indexes.map((index) => renamed(table.name, index)),
-  }));
+  const tables = current.tables.map((table) => {
+    const own = { ...table, ...checksOf(table) };
+    return { ...own, indexes: own.indexes.map((index) => renamed(own, index)) };
+  });
   return plan.up.length === 0 ? { ...plan, current } : { ...plan, current: { ...current, tables } };
 }

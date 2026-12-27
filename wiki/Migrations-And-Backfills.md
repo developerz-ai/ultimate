@@ -331,12 +331,12 @@ A NOT NULL contract is the same story. On an empty table — a fresh or `x db re
 | any, a rolling one included | `headline: text().column('title')`, then `x db gen` | the code says `headline`, the table keeps `title`. No migration, no data moves, and the pods of both releases read the column they know |
 | never deployed, or one instance that stops before the next starts | `x db gen "rename title to headline" --rolling-unsafe` | one `alter table … rename column`, marked `-- rolling-unsafe: true`. Not destructive: no `--allow-destructive` |
 
-**The migration's name is the answer**, in exactly this form: `rename <old> to <new>`, physical names, more than one separated by commas (`rename title to headline, body to content`), and it holds for every table where the old column left and the new one arrived. Where two tables lose a column of one name, say whose: `rename posts.title to headline`. `drop <old>` answers the other way and gets the drop's own refusals, below. A rename of a name that no leaving column has is refused as long as some column leaves that the name says nothing about: it would be dropped. Any other name answers nothing and is asked.
+**The migration's name is the answer**, in exactly this form: `rename <old> to <new>`, physical names, more than one separated by commas (`rename title to headline, body to content`), and it holds for every table where the old column left and the new one arrived. Where two tables lose a column of one name, say whose: `rename posts.title to headline`. `drop <old>` answers the other way and gets the drop's own refusals, below. A rename of a name that no leaving column has is refused as long as some column leaves that the name says nothing about: it would be dropped. One clause of that form makes every clause an answer: `rename title to headline, rename body to` stops with `X_MIGRATION_IRREVERSIBLE` and names the clause, whatever the flags, since `body` would have been dropped. So does a rename that is not finished while something leaves. Any other name is prose: it answers nothing and is asked.
 
 | The rename | |
 |---|---|
 | keeps | every value, NOT NULL, the default, the generated columns, CHECKs, indexes, foreign keys and views that read it, the tenant policy, the partition key: Postgres moves them with the column |
-| also renames | the indexes and constraints named after the column, in place: none is built or scanned again |
+| also renames | the indexes and constraints named after the column, in place: none is built or scanned again, unless a table, a view or an index has the new name until later in the same migration |
 | writes again | a lifecycle trigger and the tenant policy, whose text names the column, and the views that read the table: a materialized one is filled again and its indexes are built again |
 | `down` | the old name, with every value, written since or not |
 | refuses | another type (`X_MIGRATION_IRREVERSIBLE`: rename first, retype in the next migration), and a column listed under `retired` |
@@ -365,7 +365,7 @@ To `x db gen` a new entity name, or another `table:`, is one table gone and one 
 |---|---|
 | `x db gen "<name>"` | `X_MIGRATION_IRREVERSIBLE`. When the new table has every column of the old one, retired ones apart, the `fix:` opens with `table: '<old name>'` |
 | the same with a column taken out in the same step | the same code, and only `--allow-destructive` in its `fix:`. Set `table:` first, then take the column out |
-| with `--allow-destructive` | the old table is dropped with its rows, and nothing is asked. Only a migration named `rename posts to articles` is refused all the same: no name moves a table, and a rename is no consent to a drop |
+| with `--allow-destructive` | the old table is dropped with its rows, and nothing is asked. Only a migration named `rename posts to articles`, or with any other new name or a rename that is not finished, is refused all the same: no name moves a table, and a rename is no consent to a drop. The line it prints says `drop posts` there and keeps the rest of the name |
 
 `x db gen` writes no `alter table … rename to`. What follows the entity's name and not the table's: [Adopting an existing database](Entities-And-Migrations#adopting-an-existing-database).
 

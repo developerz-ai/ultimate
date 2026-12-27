@@ -463,6 +463,5 @@
  * (`commit-door.ts`), a failed read comes back soon (`live-retry.ts`), a hung one takes its query's places
  * only (`read-places.ts`). `storage/src/driver-local-object.ts`: a file the OS refuses is no
  * missing one. `cli/src/messages-refresh.ts`: words of `x dev`, part of the one catalog.
- * raised 1765 → 1775, measured 1775 (2026-12-26, sweep round 4): the ten on `MIGRATE_CEILING`.
  */
-export const SERVING_ROLE_CEILING = 1775;
+export const SERVING_ROLE_CEILING = 1765;

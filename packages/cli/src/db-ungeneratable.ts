@@ -6,40 +6,40 @@
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
-import { statementsOf, ungeneratableStatements } from '@ultimat3/db';
+import { endOfBlockComment, statementsOf, ungeneratableStatements } from '@ultimat3/db';
 import { MIGRATIONS_DIR, readMigrations } from './migrations';
 import { type Finding, findingFrom } from './output';
 
 /** The line a migration carries to declare how many hand-written statements its `up` holds. */
 export const ungeneratableMarker = (count: number): string => `-- ungeneratable: ${count}`;
 
+/** The whole line, so `-- ungeneratable: 2 was wrong` declares nothing. */
+const MARKER_LINE = /^--[ \t]*ungeneratable:[ \t]*(\d+)[ \t]*\r?$/i;
+
 /**
- * Everything before the first statement: whitespace and comments, and nothing else can be there.
- *
- * That restriction is the whole reason the marker is a HEADER line rather than any top-level
- * comment. `hasDestructiveMarker` had to be rewritten as a lexical scan because a regex over the
- * raw file matched its marker inside a block comment and inside a dollar-quoted body, where it
- * declares nothing — and `noiseAt`, the scanner that answers that, is `@ultimat3/db`'s and is not
- * exported. A run anchored at index 0 needs no scanner to be exact: before the first statement
- * there is no string, no quoted identifier and no dollar body for a marker to hide in.
- *
- * A nested block comment (`/* /* *\/ *\/`, which Postgres allows) ends the run early, so a marker
- * below one is not seen and the migration reports. Fail-closed, which is the safe direction: the
- * repair is moving the line up, never a finding nobody can see.
+ * The count at the head of one half of a file, or `undefined` where it declares none. The head is
+ * whitespace and comments up to the first statement, which is why the marker is a HEADER line: no
+ * string and no dollar body has begun there for one to hide in, and one inside a block comment is
+ * prose about a marker, up to where Postgres ends that comment.
  */
-const HEADER = /^(?:\s*(?:--[^\n]*|\/\*[\s\S]*?\*\/))*/;
-
-/** Anchored to the whole line, so `-- ungeneratable: 2 was wrong` declares nothing. */
-const MARKER_LINE = /^[ \t]*--[ \t]*ungeneratable:[ \t]*(\d+)[ \t]*\r?$/im;
-
-/** The count at the head of one half of a file, or `undefined` where it declares none. */
 function declaredIn(half: string): number | undefined {
-  const header = HEADER.exec(half)?.[0] ?? '';
-  // Block comments come out first: everything left in the run is then whitespace or a line
-  // comment, and a marker inside `/* … */` is prose about a marker rather than one.
-  const lines = header.replace(/\/\*[\s\S]*?\*\//g, ' ');
-  const declared = MARKER_LINE.exec(lines)?.[1];
-  return declared === undefined ? undefined : Number.parseInt(declared, 10);
+  let at = 0;
+  while (at < half.length) {
+    if (half.startsWith('--', at)) {
+      const end = half.indexOf('\n', at);
+      const line = half.slice(at, end === -1 ? half.length : end);
+      const declared = MARKER_LINE.exec(line)?.[1];
+      if (declared !== undefined) return Number.parseInt(declared, 10);
+      at += line.length;
+    } else if (half.startsWith('/*', at)) {
+      at = endOfBlockComment(half, at) ?? half.length;
+    } else if (/\s/.test(half.charAt(at))) {
+      at += 1;
+    } else {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 /** Whether `-- down` holds SQL. A marker with none beside it would pass for a reversal, noted or not. */
