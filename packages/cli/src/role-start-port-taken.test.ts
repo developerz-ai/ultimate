@@ -5,6 +5,7 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { rm } from 'node:fs/promises'; // why: Bun has no recursive remove, only a per-file delete.
 import { resetLifecycle, UltimateError } from '@ultimat3/core';
+import { bindFreePorts, isPortClash } from '@ultimat3/testing';
 import { settled } from './dev-turns-fixture';
 import { startRoles } from './role-start';
 import { fixtureRuntime, resetDevRolesState } from './role-start-fixture';
@@ -46,30 +47,43 @@ const refusal = async (role: 'web' | 'sync') => {
 };
 
 test('a host is told of the web listener before a later role starts', async () => {
-  const holder = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
-  const taken = holder.port ?? expect.unreachable('the holder opened no TCP port');
-  const told: string[] = [];
-  try {
-    const error = await startRoles({
-      roles: ['web', 'sync'],
-      port: taken - 1,
-      metricsPort: 0,
-      buildId: 'test',
-      runtime: fixtureRuntime(ROOT),
-      env: {},
-      routes: [],
-      http: { dev: true, hostname: '127.0.0.1' },
-      onListen: (url) => told.push(url),
-    }).then(
-      () => 'started',
-      (thrown: unknown) => thrown,
-    );
-    // The sync role never started: the web role's url did not wait for it.
-    expect(error).toBeUltimateError('X_PORT_IN_USE');
-    expect(told).toEqual([`http://127.0.0.1:${String(taken - 1)}`]);
-  } finally {
-    await holder.stop(true);
-  }
+  // The web role binds the port below the one that is taken, and that has to be free.
+  await bindFreePorts(
+    async ([port = 0]) => {
+      const holder = Bun.serve({
+        hostname: '127.0.0.1',
+        port: port + 1,
+        fetch: () => new Response(),
+      });
+      const told: string[] = [];
+      try {
+        const error = await startRoles({
+          roles: ['web', 'sync'],
+          port,
+          metricsPort: 0,
+          buildId: 'test',
+          runtime: fixtureRuntime(ROOT),
+          env: {},
+          routes: [],
+          http: { dev: true, hostname: '127.0.0.1' },
+          onListen: (url) => told.push(url),
+        }).then(
+          () => 'started',
+          (thrown: unknown) => thrown,
+        );
+        // Bun's own word is the web role's: somebody else was faster, and another pair is asked for.
+        if (!(error instanceof UltimateError) && isPortClash(error)) throw error;
+        // The sync role never started: the web role's url did not wait for it.
+        expect(error).toBeUltimateError('X_PORT_IN_USE');
+        expect(told).toEqual([`http://127.0.0.1:${String(port)}`]);
+      } finally {
+        await holder.stop(true);
+        resetDevRolesState();
+        resetLifecycle();
+      }
+    },
+    { pair: true },
+  );
 });
 
 test('a host that throws when it is told is answered once the sync node has stopped', async () => {
