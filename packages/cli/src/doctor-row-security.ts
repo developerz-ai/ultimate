@@ -92,6 +92,17 @@ interface SchemaOpening {
   /** The schema's owner: the one role the revoke works for. */
   readonly owner: string;
   readonly grants: readonly CreateGrant[];
+  readonly parties: readonly Party[];
+}
+
+/** A role that gave or got one of those grants, or the migrator, and whose rights it has. */
+interface Party {
+  readonly name: string;
+  readonly superuser: boolean;
+  /** The rights of the schema's owner, which no revoke takes. */
+  readonly owns: boolean;
+  /** Of the others, itself among them, those whose rights it has. */
+  readonly has: readonly string[];
 }
 
 /** One grant of CREATE on a schema, each role as SQL spells it. `null` is the owner, who keeps it. */
@@ -170,7 +181,14 @@ async function openingsIn(client: DbClient): Promise<readonly Finding[]> {
           a.is_grantable as onward,
           a.grantee <> n.nspowner and case when a.grantee = 0 then true else ${actsAs('a.grantee')}
             and a.grantee is distinct from ${migrator?.oid ?? null}::oid end as serves
-        from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE') g) as grants
+        from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE') g) as grants,
+      (with party as (select r.oid, r.rolsuper, quote_ident(r.rolname) as name from pg_roles r
+          where r.oid <> n.nspowner and (r.oid = ${migrator?.oid ?? null}::oid or r.oid in (
+            select unnest(array[a.grantor, a.grantee]) from aclexplode(n.nspacl) a)))
+        select coalesce(jsonb_agg(jsonb_build_object('name', p.name, 'superuser', p.rolsuper,
+          'owns', pg_has_role(p.oid, n.nspowner, 'USAGE'),
+          'has', (select jsonb_agg(o.name) from party o where pg_has_role(p.oid, o.oid, 'USAGE')))), '[]')
+        from party p) as parties
     from pg_namespace n where (n.nspname = any (current_schemas(false))
       or has_schema_privilege(${migrator?.oid ?? null}::oid, n.oid, 'USAGE') and exists (
         select 1 from regexp_matches(${used}::text, '"((?:[^"]|"")*)"|([^",[:space:]]+)', 'g') m
@@ -224,46 +242,92 @@ const memberFinding = (migrator: string, members: string): Finding => ({
   at: APP_CONFIG_FILE,
 });
 
+/** Made for the line of a grantor that is a superuser, and gone at the end of it. */
+const HELPER = 'x_doctor_revoke';
+
 /**
- * The statements after which nobody serves by CREATE on `schema`, and who else loses it by them. A
+ * The statements after which nobody serves by CREATE on a schema, and who else loses it by them. A
  * revoke takes the grants of the role it runs as and of nobody else, so one that came from another
- * role is taken as that one. What goes with it is worked out as Postgres does: whoever still has the
- * right to hand it on from anybody keeps all it handed on, and else that goes too, from each in turn.
+ * role is taken as that one: by a role that is only in it where it is a superuser, who revokes as the
+ * owner, and with an option lent for as long where it has none of its own any more. What goes with a
+ * grant is worked out as Postgres does: whoever still has the right to hand it on, by a role it is in
+ * too, keeps all it handed on, and else that goes too, from each in turn.
  */
-function closing(schema: string, grants: readonly CreateGrant[], migrator: string | null) {
+function closing({ spelled, grants, parties }: SchemaOpening, migrator: string | null) {
   const left = new Set(grants);
-  // Its own right first: a migrator may have had it through PUBLIC alone.
-  const statements = migrator === null ? [] : [`grant create on schema ${schema} to ${migrator}`];
-  if (migrator !== null) left.add({ by: null, to: migrator, onward: false, serves: false });
-  const without = (role: string | null): boolean => {
-    if (role === null || [...left].some(({ to, onward }) => to === role && onward)) return false;
-    const passed = [...left].filter(({ by }) => by === role);
-    for (const grant of passed) if (left.delete(grant)) without(grant.to);
+  const revoke = (from: string, cascades: boolean): string =>
+    `revoke create on schema ${spelled} from ${from}${cascades ? ' cascade' : ''}`;
+  const may = (role: string, onward: boolean): boolean => {
+    const party = parties.find(({ name }) => name === role);
+    return (
+      party?.owns === true ||
+      [...left].some((g) => (g.onward || !onward) && g.to !== null && party?.has.includes(g.to))
+    );
+  };
+  /** Whether others went with it: Postgres then asks for the word `cascade`. */
+  const drop = (grant: CreateGrant): boolean => {
+    if (!left.delete(grant) || !grant.onward || grant.to === null || may(grant.to, true))
+      return false;
+    const passed = [...left].filter(({ by }) => by === grant.to);
+    for (const each of passed) drop(each);
     return passed.length > 0;
   };
+  // Its own right first: a migrator may have had it through PUBLIC alone.
+  const statements = migrator === null ? [] : [`grant create on schema ${spelled} to ${migrator}`];
+  if (migrator !== null) left.add({ by: null, to: migrator, onward: false, serves: false });
   const grantors: string[] = [];
   for (;;) {
-    const next = [...left].find(({ serves }) => serves);
-    if (next === undefined) break;
-    const theirs = [...left].filter(({ by, serves }) => serves && by === next.by);
-    const cascades = theirs.filter((grant) => left.delete(grant) && without(grant.to)).length > 0;
-    const revoke = `revoke create on schema ${schema} from ${theirs.map(({ to }) => to).join(', ')}${cascades ? ' cascade' : ''}`;
-    if (next.by !== null) grantors.push(next.by);
+    const by = [...left].find(({ serves }) => serves)?.by;
+    if (by === undefined) break;
+    const direct = [...left].filter(({ to }) => to === by);
+    const lent =
+      by === null || direct.some(({ onward }) => onward)
+        ? undefined
+        : { by: null, to: by, onward: true, serves: false };
+    if (lent !== undefined) left.add(lent);
+    const theirs = [...left].filter((grant) => grant.serves && grant.by === by);
+    const cascades = theirs.filter(drop).length > 0;
+    const taken = revoke(theirs.map(({ to }) => to).join(', '), cascades);
+    if (by === null) {
+      statements.push(taken);
+      continue;
+    }
+    grantors.push(by);
+    if (lent !== undefined) {
+      statements.push(`grant create on schema ${spelled} to ${by} with grant option`);
+    }
     statements.push(
-      ...(next.by === null ? [revoke] : [`set role ${next.by}`, revoke, 'reset role']),
+      ...(parties.find(({ name }) => name === by)?.superuser === true
+        ? [
+            `create role ${HELPER}`,
+            `grant ${by} to ${HELPER}`,
+            `set role ${HELPER}`,
+            taken,
+            'reset role',
+            `drop role ${HELPER}`,
+          ]
+        : [`set role ${by}`, taken, 'reset role']),
+    );
+    if (lent === undefined) continue;
+    drop(lent);
+    // What it had from the owner without the option stays.
+    const back = revoke(by, true);
+    statements.push(
+      direct.some((grant) => grant.by === null)
+        ? back.replace('revoke ', 'revoke grant option for ')
+        : back,
     );
   }
-  const kept = new Set([...left].map(({ to }) => to));
   const losing = grants.flatMap(({ to, serves }) =>
-    serves || to === null || kept.has(to) ? [] : [to],
+    serves || to === null || may(to, false) ? [] : [to],
   );
   return { statements, grantors, losing: [...new Set(losing)] };
 }
 
 function openingFinding(opening: SchemaOpening, migrator: string | null): Finding {
-  const { spelled, grants } = opening;
+  const { spelled } = opening;
   const grant = `grant create on schema ${spelled} to `;
-  const { statements, grantors, losing } = closing(spelled, grants, migrator);
+  const { statements, grantors, losing } = closing(opening, migrator);
   const loses =
     losing.length === 0
       ? ''
@@ -271,7 +335,7 @@ function openingFinding(opening: SchemaOpening, migrator: string | null): Findin
   const runsAs =
     grantors.length === 0
       ? `${singleLine(opening.owner)}, which owns the schema`
-      : `a superuser, since ${singleLine(grantors.join(', '))} gave the right too, and the owner's revoke leaves that grant`;
+      : `a superuser, since ${singleLine(grantors.join(', '))} gave the right too, and the owner's revoke leaves that grant${statements.includes(`set role ${HELPER}`) ? ` (${HELPER} is there for this line alone: a superuser's own revoke would act as the owner)` : ''}`;
   const unknown =
     migrator === null
       ? `a role that migrates and owns no schema needs ${grant}that role first; `
