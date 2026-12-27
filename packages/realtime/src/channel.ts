@@ -399,8 +399,9 @@ export class ChannelHub {
 
   /** A delivered seat, silent from here on until a pass. A page that is owed a gap stands nowhere. */
   #suspend(socket: SyncSocket, name: Topic): void {
-    this.#sockets.leaveTopic(socket, name);
+    // Read first: a gap goes with the seat.
     this.#hold(socket, name, socket.gaps.has(name) ? undefined : this.#logs.position(name));
+    this.#sockets.leaveTopic(socket, name);
   }
 
   /** `since`: where the page of a suspended seat stands. */
@@ -415,13 +416,10 @@ export class ChannelHub {
   }
 
   /**
-   * Called when a socket's session changes (login, logout, role change, token refresh).
-   *
-   * A denial drops the topic. Anything else is not a decision — a guard is app code and may reach
-   * a database, and reading a store that timed out as a revoked grant dropped every topic on every
-   * re-authenticated socket during one outage. It is not a pass either: the seat is kept and
-   * SUSPENDED, so nothing is delivered on it until a later pass (the next re-auth, or the client's
-   * own beat) decides. Returns the topics dropped — denials and nothing else.
+   * A socket's session changed (login, logout, role change, token refresh). A denial drops the topic. Anything else is not a decision: a guard is app code, and a store that
+   * timed out is no revoked grant. It is not a pass either: the seat is kept and SUSPENDED, so nothing
+   * is delivered on it until a later pass (the next re-auth, or the client's own beat) decides.
+   * Returns the topics dropped: denials and nothing else.
    *
    * An actor whom a policy may tell from the last one hears nothing on any seat until it is decided:
    * all are suspended first. One it may not goes on hearing while each is asked again.
@@ -449,7 +447,8 @@ export class ChannelHub {
 
   /**
    * One seat, re-decided: dropped on a denial, suspended on a failure, delivered on a pass. Nothing of
-   * it once the socket carries another actor or a later question about the seat is out: that one says.
+   * it once a later question about the seat is out: that one says. Nor for an actor who is gone, for
+   * whom none is asked either: it would be the later one.
    */
   async #decide(
     socket: SyncSocket,
@@ -457,6 +456,7 @@ export class ChannelHub {
     target: ChannelTopic,
     actor: Actor | null,
   ): Promise<'allowed' | 'denied' | 'undecided' | 'overtaken'> {
+    if (socket.actor !== actor) return 'overtaken';
     const asked = this.#asked.get(socket) ?? new Map<Topic, symbol>();
     const question = Symbol(name);
     this.#asked.set(socket, asked.set(name, question));

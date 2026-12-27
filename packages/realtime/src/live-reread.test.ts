@@ -7,7 +7,7 @@ import { from, type QueryPolicy, query, resetQueries, t } from '@ultimat3/query'
 import { registerQuery } from '@ultimat3/query/loader';
 import { RingChangeBuffer } from './change-buffer';
 import { type ChangeEvent, formatLsn } from './changefeed';
-import type { LiveCursor } from './cursor';
+import { CURSOR_ID_LIMIT, type LiveCursor } from './cursor';
 import type { LiveRow } from './json';
 import { liveQueryDefinition } from './live-definition';
 import { LiveQueryRegistry } from './live-query';
@@ -22,12 +22,17 @@ let reads = 0;
 let running = 0;
 let most = 0;
 
+/** Everyone, but for a row that says whose it is. */
 const everyone: QueryPolicy = {
   kind: 'allow',
   label: 'event:read',
   permissions: [],
   children: [],
-  run: () => ({ allowed: true }),
+  run: ({ actor, row }) => {
+    const owner: unknown = row === null || row === undefined ? null : Reflect.get(row, 'owner');
+    if (owner === null || owner === undefined || owner === actor?.id) return { allowed: true };
+    return { allowed: false, code: 'X_FORBIDDEN', reason: 'not theirs' };
+  },
 };
 
 class FakeWs implements WsLike {
@@ -45,7 +50,7 @@ class FakeWs implements WsLike {
 }
 
 /** `positioned` false is a node whose reads claim no place in the change stream. */
-function node(positioned = true): LiveQueryRegistry {
+function node(positioned = true, by = 'id'): LiveQueryRegistry {
   resetQueries();
   const target = registerQuery(
     'events',
@@ -63,7 +68,7 @@ function node(positioned = true): LiveQueryRegistry {
           running -= 1;
           return [...table];
         })
-          .orderBy('id')
+          .orderBy(by)
           .limit(20_000),
     }),
   );
@@ -226,6 +231,46 @@ describe('the reads behind a live change', () => {
       expect(registry.staleChanges).toBe(1);
     },
   );
+});
+
+test('a row that passes a page’s own in the window is no news to a page that may not see it', async () => {
+  const registry = node(true, 'rank');
+  const own = { id: 'm', rank: 2 };
+  const [above, below] = [1, 3].map((rank) => ({ id: 'h', rank, owner: 'bob' }));
+  if (above === undefined || below === undefined) return expect.unreachable('two places');
+  const reads = async (rows: LiveRow[], about: LiveRow, write: string | null): Promise<void> => {
+    const change: ChangeEvent = { ...inserted('n'), op: 'update', before: about, after: about };
+    table = rows;
+    await registry.deliver({ ...change, write });
+  };
+  table = [above, own];
+  const { ws } = await open(registry);
+  ws.frames.length = 0;
+  await reads([own, below], below, null);
+  await reads([above, own], above, null);
+  expect(ws.frames).toEqual([]);
+  // The page's own write is answered by its name, wherever the row stands.
+  const write = 'a'.repeat(WRITE_DIGEST_LENGTH);
+  await reads([own, below], own, write);
+  const said = ws.frames.flatMap((frame) => (frame.type === 'patch' ? (frame.writes ?? []) : []));
+  expect(said).toEqual([write]);
+});
+
+test('a page that holds more rows than its cursor names is told of each move', async () => {
+  const registry = node(true, 'rank');
+  const all = Array.from({ length: CURSOR_ID_LIMIT + 2 }, (_, rank) => ({ id: `r${rank}`, rank }));
+  table = [...all];
+  const { ws } = await open(registry);
+  ws.frames.length = 0;
+  // Two that it does not name rise past the last one that it does.
+  const change = inserted('n');
+  const last = CURSOR_ID_LIMIT - 1;
+  table = all.map((row) => (row.rank > last ? { ...row, rank: row.rank / 1_000 + last - 1 } : row));
+  const after = table.at(-1) ?? { id: 'none' };
+  await registry.deliver({ ...change, op: 'update', before: after, after });
+  const patches = ws.frames.flatMap((frame) => (frame.type === 'patch' ? frame.patches : []));
+  const told = patches.filter(({ id }) => id === `r${last}`).map(({ op }) => op);
+  expect(told).toEqual(['delete', 'insert']);
 });
 
 test('more patches than one frame holds are the window itself', async () => {

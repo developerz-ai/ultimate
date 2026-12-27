@@ -2,7 +2,6 @@
 // not answer must never stand in the way of another query's: a query has its own places, and a read
 // that takes long gives the node's place back.
 
-import { type FlightGate, flightGate } from '@ultimat3/core';
 import type { LiveReadPhase } from '@ultimat3/query';
 import type { Scheduler } from './thundering-herd';
 
@@ -34,15 +33,21 @@ export const LOST_READ_MS = 60_000;
 /** Past this a read is slow, and holds a place of its own query alone. */
 const SLOW_READ_MS = 1_000;
 
-/** No bound on who waits: a window waits with one read, and its deadline takes it out of the line. */
-const maxQueued = Number.MAX_SAFE_INTEGER;
-
 interface QueryPlaces {
-  readonly places: FlightGate;
+  /** Reads that hold a place of the query's. */
+  out: number;
   /** Reads out that hold no place any more. */
   givenUp: number;
   /** Those given up that keep theirs, as too many were: each lets go once one of the others is over. */
   readonly kept: Set<() => void>;
+}
+
+/** A read that has no place yet. No bound on them: a window has one, and its deadline takes it out. */
+interface Turn {
+  readonly mine: QueryPlaces;
+  /** A subscriber waits for it, so it needs no place of the node's. */
+  asked: boolean;
+  readonly begin: () => void;
 }
 
 /**
@@ -90,13 +95,15 @@ function overOrGivenUp(
 }
 
 export class ReadPlaces {
-  readonly #node = flightGate(
-    { maxConcurrent: REREAD_WIDTH, maxQueued },
-    { subject: 'live window reads' },
-  );
   /** By definition, which is one object per query and node. */
   readonly #queries = new WeakMap<object, QueryPlaces>();
   readonly #schedule: Scheduler;
+  /** In the order they came. */
+  readonly #line = new Set<Turn>();
+  /** Those of the line that a subscriber waits for. */
+  #asked = 0;
+  /** Places of the node's that are taken. */
+  #busy = 0;
 
   constructor(schedule: Scheduler) {
     this.#schedule = schedule;
@@ -104,7 +111,8 @@ export class ReadPlaces {
 
   /**
    * `read` in a place of its query's, and in one of the node's unless a subscriber asked: that one is
-   * charged for its read, and waits for nobody else's change. `signal` leaves the line, and gives a read
+   * charged for its read, and waits for nobody else's change. It may ask later, by `hurried`, for one
+   * in the line. A read that waits holds no place of either. `signal` leaves the line, and gives a read
    * up that runs: it keeps its place then until it is over, but for `GIVEN_UP_WIDTH` of them, or a minute.
    */
   async run<T>(
@@ -112,36 +120,79 @@ export class ReadPlaces {
     phase: LiveReadPhase,
     signal: AbortSignal,
     read: () => Promise<T>,
+    hurried?: AbortSignal,
   ): Promise<T> {
     const mine = this.#placesOf(query);
-    // Wrapped: a promise handed on is awaited, and each place is given back at a moment of its own.
-    const begun = Promise.withResolvers<{ readonly reading: Promise<T> }>();
-    const placed = mine.places.run(async () => {
-      const begin = async () => ({ reading: read() });
-      const { reading } =
-        phase === 'snapshot'
-          ? await begin()
-          : await this.#node.run(async () => {
-              const first = await begin();
-              await this.#answeredOrSlow(first.reading);
-              return first;
-            }, signal);
-      begun.resolve({ reading });
-      await overOrGivenUp(mine, reading, signal, this.#schedule);
-    }, signal);
-    placed.catch(begun.reject);
-    const { reading } = await begun.promise;
+    const { asked } = await this.#turn(mine, phase === 'snapshot', signal, hurried);
+    // In a function of its own: one that throws at once is a read that failed, and gives back both.
+    const reading = (async () => await read())();
+    void overOrGivenUp(mine, reading, signal, this.#schedule).then(() => {
+      mine.out -= 1;
+      this.#next();
+    });
+    if (!asked) {
+      void this.#answeredOrSlow(reading).then(() => {
+        this.#busy -= 1;
+        this.#next();
+      });
+    }
     return await reading;
+  }
+
+  /** Resolves with the places taken. */
+  #turn(
+    mine: QueryPlaces,
+    asked: boolean,
+    signal: AbortSignal,
+    hurried: AbortSignal | undefined,
+  ): Promise<Turn> {
+    return new Promise((resolve, refuse) => {
+      const hurry = (): void => {
+        if (turn.asked) return;
+        turn.asked = true;
+        this.#asked += 1;
+        this.#next();
+      };
+      const left = (): void => {
+        this.#line.delete(turn);
+        if (turn.asked) this.#asked -= 1;
+        signal.removeEventListener('abort', giveUp);
+        hurried?.removeEventListener('abort', hurry);
+      };
+      const giveUp = (): void => {
+        left();
+        refuse(signal.reason);
+      };
+      const begin = (): void => {
+        left();
+        resolve(turn);
+      };
+      const turn: Turn = { mine, asked, begin };
+      if (signal.aborted) return refuse(signal.reason);
+      signal.addEventListener('abort', giveUp);
+      hurried?.addEventListener('abort', hurry);
+      this.#line.add(turn);
+      if (asked) this.#asked += 1;
+      this.#next();
+    });
+  }
+
+  /** Whoever may begin now does, the first that came first. Each takes its places as it is let in. */
+  #next(): void {
+    for (const turn of this.#line) {
+      const full = this.#busy >= REREAD_WIDTH;
+      if (full && this.#asked === 0) return;
+      if (turn.mine.out >= QUERY_READ_WIDTH || (full && !turn.asked)) continue;
+      turn.mine.out += 1;
+      if (!turn.asked) this.#busy += 1;
+      turn.begin();
+    }
   }
 
   #placesOf(query: object): QueryPlaces {
     const held = this.#queries.get(query);
     if (held !== undefined) return held;
-    const places = flightGate(
-      { maxConcurrent: QUERY_READ_WIDTH, maxQueued },
-      { subject: 'reads of one live query' },
-    );
-    const mine: QueryPlaces = { places, givenUp: 0, kept: new Set() };
+    const mine: QueryPlaces = { out: 0, givenUp: 0, kept: new Set() };
     this.#queries.set(query, mine);
     return mine;
   }

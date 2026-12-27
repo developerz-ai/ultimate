@@ -75,6 +75,75 @@ export function diffWindows(
   return patches;
 }
 
+/** A row that both reads hold, and where it was. */
+export interface StayingRow {
+  readonly record: string;
+  readonly was: number;
+  /** Told as gone and come, and whether that tells of a move and of nothing else. */
+  readonly told: boolean;
+  readonly moved: boolean;
+}
+
+/**
+ * The rows both reads hold, in the order of the later one; `null` where none is told as moved alone.
+ * `about`: records a page is told of whatever became of them, since a write of its own made them.
+ */
+export function movedAlone(
+  before: readonly LiveRow[],
+  after: readonly LiveRow[],
+  patches: readonly RowPatch[],
+  rowKey: WindowDiffOptions['rowKey'],
+  about: ReadonlySet<string>,
+): readonly StayingRow[] | null {
+  const inserted = new Set<string>();
+  for (const patch of patches) if (patch.op === 'insert') inserted.add(recordIn(patch));
+  const was = new Map(before.map((row, at) => [recordOf(row, rowKey), { row, at }]));
+  const stay = after.flatMap((row): StayingRow[] => {
+    const record = recordOf(row, rowKey);
+    const same = was.get(record);
+    if (same === undefined) return [];
+    const told = inserted.has(record);
+    const kept = told && !about.has(record) && !lost(same.row, row);
+    const moved = kept && Object.keys(changedColumns(same.row, row)).length === 0;
+    return [{ record, was: same.at, told, moved }];
+  });
+  return stay.some(({ moved }) => moved) ? stay : null;
+}
+
+/**
+ * `allowed`, what the gate lets one reader see, less each row told as moved that stands where it stood
+ * among the rows of theirs: what it passed, or was passed by, is a row they may not see. `held`: the
+ * records they hold, all of them.
+ */
+export function forReader(
+  allowed: readonly RowPatch[],
+  stay: readonly StayingRow[] | null,
+  held: ReadonlySet<string>,
+): readonly RowPatch[] {
+  if (stay === null || allowed.length === 0) return allowed;
+  const back = new Set<string>();
+  for (const patch of allowed) {
+    if (patch.op === 'insert' && held.has(recordIn(patch))) back.add(recordIn(patch));
+  }
+  // One they lost with its move is off their list before any row is placed on it.
+  const theirs = stay.filter((row) => held.has(row.record) && (!row.told || back.has(row.record)));
+  // In place: after every row it stood after, and before every one it stood before.
+  let last = -1;
+  const behind = theirs.map(({ was }) => {
+    const highest = last;
+    last = Math.max(last, was);
+    return highest;
+  });
+  const still = new Set<string>();
+  let lowest = Number.POSITIVE_INFINITY;
+  for (const [at, { record, was, moved }] of [...theirs.entries()].reverse()) {
+    if (moved && was > (behind[at] ?? -1) && was < lowest) still.add(record);
+    lowest = Math.min(lowest, was);
+  }
+  if (still.size === 0) return allowed;
+  return allowed.filter((patch) => patch.op === 'update' || !still.has(recordIn(patch)));
+}
+
 /**
  * Which rows keep their place: the longest run whose earlier places ascend, by index into `places`.
  * `undefined` is a row that had none. The rest move, so one row dragged across a window is one move

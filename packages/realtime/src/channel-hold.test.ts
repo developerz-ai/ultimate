@@ -93,6 +93,7 @@ async function world({ ringSize = 8, seated = true, who = member('ada') } = {}) 
   const sockets = new SocketRegistry();
   const hub = new ChannelHub({ transport: new InProcessTransport(), sockets, ringSize });
   const frames: Frame[] = [];
+  let buffered = 0;
   const ws: WsLike = {
     send: (data) => {
       frames.push(decode(data));
@@ -101,7 +102,7 @@ async function world({ ringSize = 8, seated = true, who = member('ada') } = {}) 
     close: () => undefined,
     subscribe: () => undefined,
     unsubscribe: () => undefined,
-    getBufferedAmount: () => 0,
+    getBufferedAmount: () => buffered,
   };
   const socket = new SyncSocket({
     ws,
@@ -113,7 +114,7 @@ async function world({ ringSize = 8, seated = true, who = member('ada') } = {}) 
   sockets.add(socket);
   // Another member keeps the room open, whatever becomes of the page.
   const other = new SyncSocket({
-    ws: { ...ws, send: (data) => data.length },
+    ws: { ...ws, send: (data) => data.length, getBufferedAmount: () => 0 },
     id: 's-2',
     clientBuildId: 'b',
     serverBuildId: 'b',
@@ -143,6 +144,14 @@ async function world({ ringSize = 8, seated = true, who = member('ada') } = {}) 
       for (const body of bodies) hub.deliverChange(wrote(body));
     },
     say: () => hub.publishEvent(room, { roomId: 'r1' }, { typing: true }),
+    /** The page's socket takes nothing more, until it has drained. */
+    fill: () => {
+      buffered = Number.MAX_SAFE_INTEGER;
+    },
+    drain: () => {
+      buffered = 0;
+      sockets.gapRepairs.repairAll(socket);
+    },
   };
 }
 
@@ -192,6 +201,40 @@ describe('an actor who may be another to a policy', () => {
     await deciding;
     at.write('four');
     expect(at.heard()).toEqual(['gap', 'four']);
+  });
+
+  test('is told of the gap a full socket left before them, whenever it drains', async () => {
+    for (const drained of ['before', 'after'] as const) {
+      const at = await world();
+      at.write('one');
+      at.fill();
+      at.write('two');
+      const deciding = at.hub.onActorChange(at.socket, member('bob'));
+      if (drained === 'before') at.drain();
+      await answer('yes');
+      await deciding;
+      if (drained === 'after') at.drain();
+      at.write('three');
+      expect(at.heard()).toEqual(['one', 'gap', 'three']);
+      slow = false;
+    }
+  });
+
+  test('is decided on every seat, also where the pass before them is still going', async () => {
+    const at = await world();
+    slow = false;
+    await at.hub.subscribeChannel(at.socket, { ...TARGET, params: { roomId: 'r2' } });
+    slow = true;
+    const first = at.hub.onActorChange(at.socket, member('bob'));
+    await turns(1);
+    const second = at.hub.onActorChange(at.socket, member('cleo'));
+    // Cleo's pass is at the second seat when Bob's comes to it.
+    await answer('yes', 'newest');
+    await answer('yes', 'oldest');
+    await answer('yes');
+    await answer('yes');
+    await Promise.all([first, second]);
+    expect([...at.socket.topics]).toEqual(['hold-room.r1', 'hold-room.r2']);
   });
 
   test('refused, is told none of it, and the seat is gone', async () => {

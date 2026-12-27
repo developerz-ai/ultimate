@@ -201,6 +201,8 @@ export class RingChangeBuffer implements ResumeSource {
   since(qid: string, lsn: string): RowPatch[] | null {
     const ring = this.#rings.get(qid);
     if (!ring) return null;
+    // A window's version and no position (`placeOf`): it would sort after every patch there is.
+    if (lsn.startsWith('~')) return null;
     if (lsn < ring.evictedThrough) return null;
     if (ring.exclusive && lsn === ring.evictedThrough) return null;
     if (ring.sole !== null && lsn !== ring.sole && (ring.anchor === null || lsn < ring.anchor)) {

@@ -24,11 +24,12 @@ export function floorAfterRead(
   window: FilledWindow,
   node: NodePosition,
 ): string {
-  // Served out of a window that was already filled: its patch history is still true.
-  if (window.landed === null) return placeOf(entry, window.lsn, window.version);
   // A read with no position behind it is marked with this node's own origin, so the cursor it
-  // mints is one no other node could have issued.
+  // mints is one no other node could have issued. So is a page that joined one: a version without a
+  // position sorts after every change there is.
   const lsn = window.lsn === '' ? node.origin : window.lsn;
+  // Served out of a window that was already filled: its patch history is still true.
+  if (window.landed === null) return placeOf(entry, lsn, window.version);
   if (entry.lsn === '') entry.lsn = lsn;
   const place = placeOf(entry, lsn, window.version);
   // Every rule below is for a cursor that names a position alone. One that names a version here was

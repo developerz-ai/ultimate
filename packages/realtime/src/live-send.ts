@@ -2,7 +2,7 @@
 // that does not hold what they were cut from, one policy pass per subscriber either way. And the two
 // frames that say it. In the entry's lane, always: the caller is holding it.
 
-import { advance, type LiveCursor, makeCursor } from './cursor';
+import { advance, CURSOR_ID_LIMIT, type LiveCursor, makeCursor } from './cursor';
 import { signCursor } from './cursor-sign';
 import type { LiveRow, RowPatch } from './json';
 import type { LiveSubscription } from './live-contract';
@@ -12,6 +12,7 @@ import type { QueryEntry } from './query-window';
 import { type Subscriber, type WindowIndex, windowIndex } from './subscriber-gate';
 import { subscriptionKey } from './subscription-book';
 import { encode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
+import { forReader, movedAlone } from './window-diff';
 import { floorHere, placeOf, retainedTo } from './window-version';
 import { FRAME_LIMITS } from './wire-version';
 
@@ -23,6 +24,8 @@ export interface Moved {
   readonly writes: (allowed: readonly RowPatch[]) => readonly string[];
   /** The same writes by the row each made, for a subscriber who is sent the whole window. */
   readonly named: readonly NamedWrite[];
+  /** The rows before a read replaced them: a row it moved past none of a page's own is not told. */
+  readonly before?: readonly LiveRow[];
   /** The window is a guess: nobody is sent a patch out of it. */
   readonly guessed?: boolean;
   /**
@@ -36,7 +39,7 @@ export interface Moved {
 export async function sendMoved(
   deps: FanoutDeps,
   entry: QueryEntry,
-  { patches, at, writes, named, guessed = false, retained = true }: Moved,
+  { patches, at, writes, named, before = [], guessed = false, retained = true }: Moved,
 ): Promise<FanoutResult> {
   if (patches.length === 0 && !guessed) {
     return { sent: await resnapshotAll(deps, entry, named), stale: 0 };
@@ -54,6 +57,8 @@ export async function sendMoved(
   }
 
   const lsn = placeOf(entry);
+  const about = new Set(named.map(({ key }) => key));
+  const stay = movedAlone(before, entry.rows, patches, entry.rowKey, about);
   let sent = 0;
   // Indexed once for every subscriber below, never searched per subscriber per patch — and only
   // once a subscriber reaches its gate: a change every subscriber is desynced for builds none.
@@ -84,15 +89,12 @@ export async function sendMoved(
     const who = readerOf(subscription);
     if (who === null) continue;
     let allowed: readonly RowPatch[];
+    const held = heldBy(subscription.cursor);
     index ??= windowIndex(entry.rows, entry.rowKey);
     try {
-      allowed = await deps.gate.filterPatches(
-        entry,
-        who,
-        patches,
-        heldBy(subscription.cursor),
-        index,
-      );
+      allowed = await deps.gate.filterPatches(entry, who, patches, held, index);
+      // A cursor that is full may leave out some of what they hold: then each move is told.
+      if (held.size < CURSOR_ID_LIMIT) allowed = forReader(allowed, stay, held);
     } catch {
       // Already counted and reported as a gate failure. Degrade this one subscriber the way a
       // lost window tail degrades them — desynced, re-snapshotted on the next flush — because

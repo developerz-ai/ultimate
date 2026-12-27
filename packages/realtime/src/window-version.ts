@@ -2,24 +2,41 @@
 // that one or is behind. The change position cannot say which: a read returns what is committed, and
 // the change that tells of it may still be on its way, so two reads at one position differ.
 
-import { uuidV7 } from '@ultimat3/core';
+import { type Clock, systemClock, uuidV7 } from '@ultimat3/core';
 import { CURSOR_ID_LIMIT, type LiveCursor, type ResumeSource } from './cursor';
 import type { LiveRow } from './json';
 import type { QueryEntry } from './query-window';
 import type { ReadPlaces } from './read-places';
 import { recordOf } from './window-diff';
 
-/** Who numbers the versions of one node's windows: one count for all, so it tells of none of them. */
+/**
+ * Who numbers the versions of one node's windows: by the microsecond on a clock that never goes back,
+ * so a later one is greater, and no page reads off two of them how much else moved in between, for
+ * others or another tenant. Not by the millisecond: a write that moves many windows would outrun it,
+ * and count. A node that starts again has another mark, and its numbers are compared with none of these.
+ */
 export class WindowVersions {
   /** This registry's own: a version of any other is not one of these. */
   readonly mark = uuidV7().slice(-12);
+  readonly #clock: Clock;
+  /** Where that clock stood at zero: a page is told the time, and not how long this node has run. */
+  readonly #epoch: number;
   #last = 0;
 
+  constructor(clock: Clock = systemClock) {
+    this.#clock = clock;
+    this.#epoch = clock.now().getTime() - clock.monotonic();
+  }
+
   next(): number {
-    this.#last += 1;
+    const now = Math.floor((this.#epoch + this.#clock.monotonic()) * 1_000);
+    this.#last = Math.max(this.#last + 1, now);
     return this.#last;
   }
 }
+
+/** Microseconds since 1970 in base 36: as many digits as they have until 2085, so they sort as text. */
+const VERSION_DIGITS = 10;
 
 /** What a node keeps of a window beside its entry. */
 export interface WindowState {
@@ -84,7 +101,7 @@ export function moveRows(entry: QueryEntry, rows: readonly LiveRow[], moved: boo
 export function placeOf(entry: QueryEntry, lsn = entry.lsn, version?: number): string {
   const { byRead, versions, version: now } = stateOf(entry);
   if (!byRead) return lsn;
-  return `${lsn}~${versions.mark}.${(version ?? now).toString(36).padStart(9, '0')}`;
+  return `${lsn}~${versions.mark}.${(version ?? now).toString(36).padStart(VERSION_DIGITS, '0')}`;
 }
 
 /** The rows of `entry` as they stand, and where that is. */

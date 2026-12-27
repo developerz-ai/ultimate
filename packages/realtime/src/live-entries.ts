@@ -15,7 +15,7 @@ import { adoptWindow, stateOf, WindowVersions } from './window-version';
 /** What the entry table reads off the registry's options. */
 export type LiveEntriesOptions = Pick<
   LiveQueryRegistryOptions,
-  'source' | 'maxEntries' | 'readDeadlineMs' | 'schedule'
+  'source' | 'maxEntries' | 'readDeadlineMs' | 'schedule' | 'clock'
 > & {
   readonly places?: ReadPlaces | undefined;
   /** Told of every window that turns stale: a page on it is behind until it is read. */
@@ -39,11 +39,12 @@ export class LiveEntries {
     this.#options.owe?.(entry);
   };
   readonly #options: LiveEntriesOptions;
-  readonly #versions = new WindowVersions();
+  readonly #versions: WindowVersions;
   readonly #maxEntries: number;
 
   constructor(options: LiveEntriesOptions) {
     this.#options = options;
+    this.#versions = new WindowVersions(options.clock);
     this.#maxEntries = finiteOption(
       'the live-query registry',
       'maxEntries',

@@ -940,7 +940,9 @@ made it — a key already queued collapses as always, and nothing queued is ever
   the read claims, a change the feed still brings from before it is not read for again
   (`coveredByRead`), and a keyed one sends the `id` of its row, so the page that made the write
   settles it. A node starts `REREAD_WIDTH` (8) reads at a time: one that takes over a second gives its place
-  back and runs on, so more may be out. A query has `QUERY_READ_WIDTH` (4) out, slow ones included. A read
+  back and runs on, so more may be out. A page that opens a window whose read stands in that line takes it
+  out: it begins in its query's own place, and a window whose pages are gone when its turn comes is not
+  read. A query has `QUERY_READ_WIDTH` (4) out, slow ones included. A read
   given up at its deadline is cancelled (`SnapshotArgs.signal`) and keeps its place until it is over, but
   for two of them; one that never ends is counted for a minute (`read-places.ts`). Each node reads its own windows. Everyone gets a snapshot only from a truncate, an oversized change, a stale window, or more patches
   than a frame holds. A projection handed to `matcherFor` is the caller's word that its read returns
@@ -950,7 +952,9 @@ made it — a key already queued collapses as always, and nothing queued is ever
   A change position cannot name what a window shows: a read returns what is committed, and the change
   that tells of it may be on its way. So whatever read replaces the rows (a change, a page that opens,
   a repair) sends the pages that are open what moved, a page seated while they moved is sent the window
-  at once, and the `lsn` of a frame and a cursor carries the version: `<position>~<node>.<version>`. One
+  at once, and the `lsn` of a frame and a cursor carries the version: `<position>~<node>.<version>`,
+  a time, never a count of what moved. A row that another one passed is told to a page only where its
+  place among the page's own rows changed (`forReader`). One
   that comes back is level with what was retained for it (`WindowState.retained`), not with the window: a
   read moves the rows before its patches are kept, so every move is retained or floors the ring
   (`live-resume-moment.test.ts`). It

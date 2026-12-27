@@ -13,6 +13,7 @@ import { LiveQueryRegistry } from './live-query';
 import { patchFromChange } from './matcher-bridge';
 import { SyncSocket, type WsLike } from './socket';
 import type { Frame } from './sync-protocol';
+import { turns } from './turns-fixture';
 
 const clock = frozenClock(new Date('2026-10-02T12:00:00.000Z'));
 const actor = (id: string): Actor => userActor({ id, orgId: 'o1' });
@@ -55,10 +56,14 @@ interface Node {
   reads(): number;
   cold(): Promise<{ frame: Frame; cursor: LiveCursor; sid: string; socket: SyncSocket }>;
   resume(cursor: LiveCursor): Promise<Frame>;
+  /** Reads answer, with what they saw, once the answer is called. */
+  hold(): () => void;
 }
 
-function node(table: Table): Node {
+/** `byRead`: its window is read on every change, as one behind a `sql` is, and its places name a version. */
+function node(table: Table, byRead = false): Node {
   let reads = 0;
+  let held: Promise<void> | undefined;
   const registry: LiveQueryRegistry = new LiveQueryRegistry({
     source: new RingChangeBuffer(),
     clock,
@@ -69,14 +74,18 @@ function node(table: Table): Node {
     // What `registerLiveQueries` wires: the position is the node's newest RECEIVED change.
     snapshot: async () => {
       reads += 1;
-      return { rows: [...table.rows], lsn: registry.lastLsn };
+      const answer = { rows: [...table.rows], lsn: registry.lastLsn };
+      await held;
+      return answer;
     },
     visible: () => true,
     matcher: () => ({
       entities: ['posts'],
+      byRead,
       match: (change) => {
         const patch = patchFromChange(change);
-        return { patches: patch ? [patch] : [], refill: false };
+        const told = { patches: patch ? [patch] : [], refill: false };
+        return byRead ? { ...told, reread: true } : told;
       },
     }),
   });
@@ -84,6 +93,11 @@ function node(table: Table): Node {
   return {
     registry,
     reads: () => reads,
+    hold() {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held = promise;
+      return resolve;
+    },
     async cold() {
       sids += 1;
       const held = socket();
@@ -244,6 +258,23 @@ describe('a node that has received no change', () => {
     expect(theirs.type === 'patch' && theirs.patches).toEqual([]);
     // One from before it is a history this node never held.
     expect((await fresh.resume(mintedAt(own.cursor, formatLsn(0x80)))).type).toBe('snapshot');
+  });
+
+  test('says where a page stands that joined its first read, though a change came meanwhile', async () => {
+    const table: Table = { rows: [post('p1', 'v1')] };
+    const fresh = node(table, true);
+    const read = fresh.hold();
+    const pages = [fresh.cold(), fresh.cold()];
+    await turns(1);
+    await fresh.registry.deliver(write(table, post('p1', 'v1'), 0x90));
+    read();
+    const [first, joined] = await Promise.all(pages);
+    if (first === undefined || joined === undefined) return expect.unreachable('two pages');
+    // Before every position of the feed, never past them all.
+    expect(joined.cursor.lsn < first.cursor.lsn).toBe(true);
+    fresh.registry.unsubscribe(joined.socket.id, joined.sid);
+    await fresh.registry.deliver(write(table, post('p2', 'two'), 0x91));
+    expect(titles(await fresh.resume(joined.cursor))).toEqual(['two', 'v1']);
   });
 
   test('two fresh nodes never mint the same position', async () => {

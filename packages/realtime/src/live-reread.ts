@@ -29,7 +29,7 @@ export async function moveByRead(
   change: ChangeEvent,
   named: readonly NamedWrite[],
 ): Promise<FanoutResult> {
-  const { moved } = await readInLane(entry);
+  const { moved, before } = await readInLane(entry);
   if (entry.lsn > change.lsn) ahead.set(entry, { from: change.lsn, to: entry.lsn });
   else entry.lsn = change.lsn;
   // The row the change is about is named even as it was: a change to a column no read returns is
@@ -38,7 +38,8 @@ export async function moveByRead(
   const record = change.after === null ? undefined : recordOf(change.after, entry.rowKey);
   const told = record === undefined || moved.some((patch) => recordIn(patch) === record);
   const patches = placed(entry, told ? moved : [...moved, ...nameOf(entry, record)]);
-  return await sendMoved(deps, entry, { patches, at: change.at, writes: byRow(named), named });
+  const said = { patches, at: change.at, writes: byRow(named), named, before };
+  return await sendMoved(deps, entry, said);
 }
 
 /** A record of the window as an `update` of no column; nothing for one it does not hold. */
@@ -59,7 +60,7 @@ function nameOf(entry: QueryEntry, record: string): readonly RowPatch[] {
 export async function landRead(
   deps: FanoutDeps,
   entry: QueryEntry,
-  { moved, from }: Landing,
+  { moved, from, before: rows }: Landing,
 ): Promise<number> {
   const further = entry.lsn > from;
   if (further) {
@@ -71,7 +72,7 @@ export async function landRead(
   if (!retained && moved.length > 0) floorHere(deps.source, entry);
   const at = deps.clock.now().getTime();
   try {
-    const said = { patches: moved, at, writes: () => [], named: [], retained };
+    const said = { patches: moved, at, writes: () => [], named: [], before: rows, retained };
     return (await sendMoved(deps, entry, said)).sent;
   } catch (error) {
     // Told to some, perhaps: nobody here holds the window for certain.

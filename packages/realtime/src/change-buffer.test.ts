@@ -131,6 +131,14 @@ describe('the retained change window', () => {
     expect(buffer.since('q1', lsnOf(1))).toBeNull();
   });
 
+  // Its version sorts after every position, so it read as a page that has everything.
+  test('a cursor that names a version and no position is behind, never level', () => {
+    const buffer = new RingChangeBuffer();
+    buffer.floorAt('q1', lsnOf(1));
+    buffer.append('q1', patchOf(5, 10));
+    expect(buffer.since('q1', '~0123456789ab.000000002')).toBeNull();
+  });
+
   test('a floored ring with no patches is still bounded by the query ceiling', () => {
     const buffer = new RingChangeBuffer({ maxQueries: 2 });
     for (let q = 0; q < 50; q += 1) buffer.floorAt(`q${q}`, lsnOf(q + 1));

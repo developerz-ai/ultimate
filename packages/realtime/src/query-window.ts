@@ -105,6 +105,9 @@ export interface PendingRead {
   readonly result: Promise<SnapshotResult>;
 }
 
+/** What a subscriber does to a read for a change that it has to wait for: `startRead`'s own. */
+const hurries = new WeakMap<PendingRead, () => void>();
+
 export function queryEntry(
   qid: string,
   definition: LiveQueryDefinition,
@@ -236,6 +239,8 @@ export interface Landing {
   readonly moved: readonly RowPatch[];
   /** Where the window stood in the change stream before it. */
   readonly from: string;
+  /** The rows that stood there: what every page on the window was sent. */
+  readonly before: readonly LiveRow[];
 }
 
 /**
@@ -259,6 +264,8 @@ export async function fillWindow(
     // Read before `startRead` clears it: a second caller arriving during the read joins it and is
     // not the one that forced it, which is what keeps one forced read from becoming N.
     const forced = entry.stale;
+    // One made for a change stands in the node's line, with the lane. Now a subscriber waits for it.
+    if (entry.reading !== null) hurries.get(entry.reading)?.();
     const pending = forced || entry.reading === null ? startRead(entry, 'snapshot') : entry.reading;
     const result = await pending.result;
     const again = await entry.lock.run(async () => {
@@ -328,7 +335,7 @@ export async function readInLane(entry: QueryEntry): Promise<Landing> {
   // Same identity rule as `fillWindow`: a read issued before this one may still be in flight, and
   // whichever was issued LAST is the one the window keeps.
   if (isNewestRead(entry, pending)) return applyRead(entry, pending, result);
-  return { moved: [], from: entry.lsn };
+  return { moved: [], from: entry.lsn, before: entry.rows };
 }
 
 /** `readInLane` for a caller outside this package, who sends every page the window whole. */
@@ -347,7 +354,7 @@ function applyRead(entry: QueryEntry, pending: PendingRead, result: SnapshotResu
   if (result.lsn > from) entry.lsn = result.lsn;
   const moved = diffWindows(rows, result.rows, { lsn: entry.lsn, rowKey });
   moveRows(entry, result.rows, moved.length > 0);
-  return { moved: placed(entry, moved), from };
+  return { moved: placed(entry, moved), from, before: rows };
 }
 
 /** `patches` as of the window they left behind, which is where a page that folds them stands. */
@@ -379,10 +386,11 @@ function startRead(entry: QueryEntry, phase: LiveReadPhase): PendingRead {
     phase === 'rerun' ? Math.min(entry.readDeadlineMs, REREAD_DEADLINE_MS) : entry.readDeadlineMs;
   const expired = new AbortController();
   let expire: () => void = noop;
+  let arm: () => void = noop;
   const deadline = new Promise<never>((_resolve, reject) => {
     // Assigned synchronously — a Promise executor runs before the constructor returns — so `done`
     // can never fire against the placeholder and leave a timer armed.
-    expire = entry.schedule(() => {
+    const giveUp = (): void => {
       // The same restoration `readSnapshot`'s catch makes, and for the same reason: a read that
       // did not answer must not leave the window looking authoritative. Unconditional even when a
       // NEWER read already holds the slot, which can only cost one extra read — over-reading is
@@ -391,9 +399,22 @@ function startRead(entry: QueryEntry, phase: LiveReadPhase): PendingRead {
       const late = new WindowReadTimeoutError({ qid: entry.qid, afterMs });
       reject(late);
       expired.abort(late);
-    }, afterMs);
+    };
+    arm = () => {
+      expire();
+      expire = entry.schedule(giveUp, afterMs);
+    };
+    arm();
   });
-  const read = readSnapshot(entry, phase, expired.signal);
+  const hurried = new AbortController();
+  let begun = false;
+  const begin = (): void => {
+    begun = true;
+    // What it waited in the line was for others: a read has its whole time from here.
+    arm();
+  };
+  const line: InLine = { hurried: hurried.signal, begin };
+  const read = readSnapshot(entry, phase, expired.signal, line);
 
   const reading: PendingRead = {
     generation: entry.generation,
@@ -403,6 +424,11 @@ function startRead(entry: QueryEntry, phase: LiveReadPhase): PendingRead {
     result: Promise.race([read, deadline]),
   };
   entry.reading = reading;
+  hurries.set(reading, () => {
+    if (begun || hurried.signal.aborted) return;
+    arm();
+    hurried.abort();
+  });
 
   const done = (): void => {
     // An armed timer per completed read keeps the process alive and is a leak in its own right.
@@ -414,6 +440,12 @@ function startRead(entry: QueryEntry, phase: LiveReadPhase): PendingRead {
   };
   void reading.result.then(done, done);
   return reading;
+}
+
+/** A read on its way to a place: told when a subscriber comes to wait for it, and to say that it has one. */
+interface InLine {
+  readonly hurried: AbortSignal;
+  readonly begin: () => void;
 }
 
 /**
@@ -431,13 +463,23 @@ async function readSnapshot(
   entry: QueryEntry,
   phase: LiveReadPhase,
   signal: AbortSignal,
+  line: InLine,
 ): Promise<SnapshotResult> {
   const { input, tenant, traceparent } = entry;
+  const state = stateOf(entry);
   const read = async (): Promise<SnapshotResult> =>
     await entry.definition.snapshot({ input, tenant, traceparent, phase, signal });
+  const inTurn = async (): Promise<SnapshotResult> => {
+    line.begin();
+    const open = entry.subscribers.size > 0 || state.arriving > 0;
+    // Its pages went while it stood in the line, and the window with them: nobody is owed a read.
+    return open ? await read() : { rows: entry.rows, lsn: '' };
+  };
   try {
-    const { places } = stateOf(entry);
-    return await (places?.run(entry.definition, phase, signal, read) ?? read());
+    // One for a change holds the lane, and so holds up a page that is on its way here: as good as asked.
+    const asked = state.arriving > 0 ? 'snapshot' : phase;
+    const placed = state.places?.run(entry.definition, asked, signal, inTurn, line.hurried);
+    return await (placed ?? read());
   } catch (error) {
     // Given up, it was marked then, and what was read since may have answered it.
     if (!signal.aborted) entry.stale = true;

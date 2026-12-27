@@ -5,7 +5,7 @@ import { formatLsn } from './changefeed';
 import type { LiveRow, RowPatch } from './json';
 import type { LiveQueryDefinition } from './live-contract';
 import { SubscriberGate } from './subscriber-gate';
-import { diffWindows, type WindowDiffOptions } from './window-diff';
+import { diffWindows, forReader, movedAlone, type WindowDiffOptions } from './window-diff';
 
 const lsn = formatLsn(7);
 const row = (id: string, likes = 0): LiveRow => ({ id, likes });
@@ -126,16 +126,19 @@ describe('the patches between two reads of a window', () => {
     } satisfies LiveQueryDefinition;
     const gate = new SubscriberGate({});
     const who = { sid: 's', actor: userActor({ id: 'alice' }) };
+    let spared = 0;
     for (let seed = 1; seed <= 500; seed += 1) {
       const next = random(seed);
       const [before, after] = [windowOf(next), windowOf(next)];
       const held = before.filter(sees);
-      const allowed = await gate.filterPatches(
-        { qid: 'q', input: {}, definition, rows: after },
-        who,
-        diff(before, after),
-        new Set(held.map((one) => one.id)),
-      );
+      const patches = diff(before, after);
+      const holds = new Set(held.map((one) => one.id));
+      const target = { qid: 'q', input: {}, definition, rows: after };
+      const judged = await gate.filterPatches(target, who, patches, holds);
+      const allowed = forReader(judged, movedAlone(before, after, patches, null, new Set()), holds);
+      spared += judged.length - allowed.length;
+      // What is the same rows in the same order to this reader is nothing to tell them.
+      if (JSON.stringify(held) === JSON.stringify(after.filter(sees))) expect(allowed).toEqual([]);
       expect({ seed, rows: applyPatches(held, allowed) }).toEqual({
         seed,
         rows: after.filter(sees),
@@ -143,5 +146,6 @@ describe('the patches between two reads of a window', () => {
       const known = new Set([...held, ...after.filter(sees)].map((one) => one.id));
       expect(allowed.filter((patch) => !known.has(patch.id))).toEqual([]);
     }
+    expect(spared).toBeGreaterThan(0);
   });
 });

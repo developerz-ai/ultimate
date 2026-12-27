@@ -222,7 +222,7 @@ the database needs two roles, and which is which is the deployment's job.
 |---|---|
 | PGlite (`x dev`, `x db migrate` with no `DATABASE_URL`) | the framework: it creates both, the migrate step holds `x_migrator` (taking over what PGlite's superuser already owned in `public`), and `x dev` serves as `x_app` |
 | test services | `acquireWorkerDatabase({ rowSecurity: true })`: migrated as `x_migrator`, the suite's URL is `x_app` |
-| production | **the operator.** The names are yours; the boot never reads one. `ROLE=migrate`'s `DATABASE_URL` is the migrator, every serving role's is the app role. Grants on every table, the `x_*` ones included, are yours too (`alter default privileges for role <migrator> … to <app>`). `execute` on `ultimate_partitions` is the one that is not: the migration that writes the function gives it to each role that may `insert` into a partitioned table by then, and the `partitions()` job of a role granted later prints the `grant` |
+| production | **the operator.** The names are yours; the boot never reads one. `ROLE=migrate`'s `DATABASE_URL` is the migrator, every serving role's is the app role. Grants on every table, the `x_*` ones included, are yours too (`alter default privileges for role <migrator> … to <app>`). `execute` on `ultimate_maintain_partitions` is the one that is not: the migration that writes the function gives it to each role that may `insert` into a partitioned table by then, and the `partitions()` job of a role granted later prints the `grant` |
 
 **The app role must not hold CREATE on the schema, and owns nothing in it.** What it puts there can
 run with the migrator's rights during a migration. Every role holds it, through PUBLIC, on a database made by Postgres 14 or

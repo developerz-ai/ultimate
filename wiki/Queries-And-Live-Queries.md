@@ -324,9 +324,12 @@ say: a column may be left out, masked (`nick: '***'`), shortened or computed, on
 Nothing in a `sql` tells the framework that it hands rows on as they are, so **every live query** is
 answered the same way: the change decides *that* a window moved, a read of the window says *what* is in
 it now, and what moved goes out as patches with the rows that read returned. Of a row that a live screen
-shows it says what the same read says over HTTP. Which rows it shows can differ in one case: under a
-`scoped()` policy the window's `.limit()` is cut before anyone's scope
-([below](#a-scoped-policy-narrows-the-read)).
+shows it says what the same read says over HTTP. Which rows it shows can differ in two cases, both under a
+`scoped()` policy. The window's `.limit()` is cut before anyone's scope
+([below](#a-scoped-policy-narrows-the-read)). And a scope over a column that `sql` masks is asked of the
+mask on a live screen, of the stored value over HTTP: never mask a column that a scope compares under
+its own name. Return the mask under another; the rows then carry the stored value too, so where a
+reader may not have it, read the list with `.page()`.
 
 | A change | Reads |
 |---|---|
@@ -335,7 +338,7 @@ shows it says what the same read says over HTTP. Which rows it shows can differ 
 | cannot move the window: another table, another tenant, a row its `.where()` leaves out or that sorts past the end of a full window | none |
 | moves a row to another tenant | one for each window that shows a row of that `id` |
 | arrives with others, in one tick or while a read runs | one for all of them |
-| moves many windows | one each. A `sync` node starts eight at a time and a query has four out; one that runs for over a second no longer counts among the eight |
+| moves many windows | one each. A `sync` node starts eight at a time and a query has four out; one that runs for over a second no longer counts among the eight. A page that opens one of those windows does not wait behind the eight |
 
 Measured with Postgres on the same machine and a window of 50 rows: a change that 1,000 open screens
 show took 9 ms, 100 such changes in one tick took one read, and a change that moved 200 windows of one
