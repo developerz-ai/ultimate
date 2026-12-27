@@ -179,8 +179,7 @@ ${testRows.join('\n')}
 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  // Before anything is built: a refused line makes no scratch folder, which each run has of its own
-  // and removes when it ends.
+  // A refused command must not even create a scratch tree.
   const write = asksToWrite(args);
   const root = repoRoot();
   const rendered = renderForms(

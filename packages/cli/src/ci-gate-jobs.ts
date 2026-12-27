@@ -174,6 +174,7 @@ export function shallowGateJobs(
     // of every step again for each gate.
     // By its folder: a checkout takes the place of the one there, and stands behind all others.
     const held = new Map<string, Held>();
+    let latest: readonly Held[] | undefined;
     /** Notes a fetch in the checkout it stands in, or in all where the text does not say which. */
     const note = (step: Fields, ran: Ran, stands: Held | undefined): void => {
       if (!ran.git || !ran.fetches) return;
@@ -198,13 +199,13 @@ export function shallowGateJobs(
         const place = posix.resolve('/', folder);
         held.delete(place);
         held.set(place, { checkout: step, folder, fetched: false, dead: false });
+        latest = undefined;
       }
       const { all, gate } = read(text(step['run']));
       if (gate === undefined && !all.fetches) continue;
       // The last one above it that holds its folder: a later one lies over what was there.
-      const stands = [...held.values()].findLast(
-        (one) => inside(one.folder, at(step)) !== undefined,
-      );
+      latest ??= [...held.values()].reverse();
+      const stands = latest.find((one) => inside(one.folder, at(step)) !== undefined);
       // A gate that left its folder first runs in an app the text does not name.
       if (gate !== undefined && !gate.moves && !never(step) && stands !== undefined) {
         note(step, gate, stands);

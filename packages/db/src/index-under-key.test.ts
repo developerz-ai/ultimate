@@ -20,6 +20,8 @@ const OLD: IndexDescriptionLike = {
 };
 const WIDE: IndexDescriptionLike = { ...OLD, name: 'posts_a_wide_key', include: ['z'] };
 
+const BOTH = ['posts_a_key (a)', 'posts_a_wide_key (a) INCLUDE (z)'];
+
 const posts = (...indexes: readonly IndexDescriptionLike[]): EntityDescriptionLike =>
   tableOf('posts', [textColumn('a'), textColumn('z')], { indexes });
 /** Its one column points at `posts.a`, which only a unique index there makes a key. */
@@ -41,11 +43,12 @@ describe('embedded · a unique index under a foreign key', () => {
     shipped.push(step, ...(step.followUp === undefined ? [] : [step.followUp]));
     await migrate({ migrations: shipped, appVersion: 'test', client });
   };
+  /** Each with its columns, `include` and all: a name says nothing of the shape. */
   const uniques = async (): Promise<readonly string[]> =>
     (
       await client.query<{ name: string }>(
         raw(
-          `select indexrelid::regclass::text as name from pg_index where indrelid = 'posts'::regclass and indisunique and indisvalid and not indisprimary order by 1`,
+          `select regexp_replace(pg_get_indexdef(indexrelid), '^.* INDEX (\\S+) .* btree ', '\\1 ') as name from pg_index where indrelid = 'posts'::regclass and indisunique and indisvalid and not indisprimary order by 1`,
         ),
       )
     ).map((row) => row.name);
@@ -68,13 +71,23 @@ describe('embedded · a unique index under a foreign key', () => {
     await expect(applied(posts(WIDE), posts(OLD))).rejects.toMatchObject({
       meta: { sqlState: '2BP01' },
     });
-    expect(await uniques()).toEqual(['posts_a_key', 'posts_a_wide_key']);
+    // The new one is built by then, and no migration is recorded that did it.
+    expect(await uniques()).toEqual(BOTH);
+    expect(await usedByTheKey()).toBe('posts_a_key');
+    // So a second run stops there again. With that migration deleted and both indexes declared, the
+    // same database goes on.
+    await expect(
+      migrate({ migrations: shipped, appVersion: 'test', client }),
+    ).rejects.toMatchObject({ meta: { sqlState: '2BP01' } });
+    shipped = shipped.slice(0, 1);
+    await applied(posts(OLD, WIDE), posts(OLD));
+    expect(await uniques()).toEqual(BOTH);
     expect(await usedByTheKey()).toBe('posts_a_key');
   });
 
   test('a new index declared beside the old one goes through, and the foreign key stays', async () => {
     await applied(posts(OLD, WIDE), posts(OLD));
-    expect(await uniques()).toEqual(['posts_a_key', 'posts_a_wide_key']);
+    expect(await uniques()).toEqual(BOTH);
     expect(await usedByTheKey()).toBe('posts_a_key');
   });
 });
