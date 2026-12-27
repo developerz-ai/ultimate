@@ -279,22 +279,53 @@ describe('unit · process metrics', () => {
   // `instrument` drops a same-name event raised inside its own dispatch: the restart's arming
   // event waits until that dispatch unwinds, so a listener still holds the new deadline.
   test('a restart made inside a reading still arms its listeners before its first tick', async () => {
+    const clock = frozenClock('2026-12-18T12:00:00.000Z');
     const timers = [manualTimer(), manualTimer()];
     let restarted: (() => void) | undefined;
     const heard: (number | null)[] = [];
     const releaseRestart = subscribe('process.event_loop_lag', (event) => {
       if (event.payload.nextInMs !== null || restarted !== undefined) return;
-      restarted = startProcessMetrics({ role: 'web', every: timers[1]?.every });
+      restarted = startProcessMetrics({ role: 'web', clock, every: timers[1]?.every });
     });
     const releaseHeard = subscribe('process.event_loop_lag', (event) => {
       heard.push(event.payload.nextInMs);
     });
     try {
-      stop = startProcessMetrics({ role: 'web', every: timers[0]?.every });
+      stop = startProcessMetrics({ role: 'web', clock, every: timers[0]?.every });
       heard.length = 0;
       stop();
+      expect(heard).toEqual([null]);
       await Promise.resolve();
       expect(heard).toEqual([null, EVENT_LOOP_SAMPLE_MS]);
+    } finally {
+      releaseRestart();
+      releaseHeard();
+      restarted?.();
+      stop = undefined;
+    }
+  });
+
+  test('a deferred restart announces only the time left before its first tick', async () => {
+    const clock = frozenClock('2026-12-18T12:00:00.000Z');
+    const timers = [manualTimer(), manualTimer()];
+    let restarted: (() => void) | undefined;
+    const heard: (number | null)[] = [];
+    const releaseRestart = subscribe('process.event_loop_lag', (event) => {
+      if (event.payload.nextInMs !== null || restarted !== undefined) return;
+      restarted = startProcessMetrics({ role: 'web', clock, every: timers[1]?.every });
+    });
+    const releaseHeard = subscribe('process.event_loop_lag', (event) => {
+      heard.push(event.payload.nextInMs);
+    });
+    try {
+      stop = startProcessMetrics({ role: 'web', clock, every: timers[0]?.every });
+      heard.length = 0;
+      stop();
+      // Time spent before the queued arming runs must not reset the sampler's deadline.
+      clock.advance(6);
+      expect(heard).toEqual([null]);
+      await Promise.resolve();
+      expect(heard).toEqual([null, 994]);
     } finally {
       releaseRestart();
       releaseHeard();
