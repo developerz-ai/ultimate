@@ -187,7 +187,15 @@ export function waitForEventStep(core: RunnerCore) {
         floor?.horizon,
         since,
       );
+    // The publish that woke the run wakes it for this wait no second time, and a sleep beside it may
+    // have parked the body: with no answer from the bus the run is due at this wait's poll all the same.
+    const asked = begun
+      ? undefined
+      : core.parking(
+          new StepSuspension({ step: name, resumeAt: at + core.pollMs, reason: 'event' }),
+        );
     const hit = await search();
+    asked?.();
     if (hit !== undefined) return consume(hit);
 
     // `deadline` is on the BUS's clock, so the bus calls the timeout: asked only once this runner

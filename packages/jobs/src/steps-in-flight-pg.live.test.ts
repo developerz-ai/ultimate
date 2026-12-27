@@ -20,6 +20,7 @@ import { stepsLateWrites } from './steps-late-write-fixture';
 import { stepsLeftBehind } from './steps-left-behind-fixture';
 import { stepsThatLose } from './steps-losers-fixture';
 import { stepsInOrder } from './steps-order-fixture';
+import { stepsWokenFor } from './steps-woken-for-fixture';
 
 const url = Bun.env['TEST_DATABASE_URL'] ?? '';
 const PROBE_DB = probeDatabaseName('x_jobs_in_flight_live');
@@ -80,6 +81,7 @@ describe.skipIf(url === '')('live · postgres · a step still running when its b
   stepsLeftBehind('real pg', harness);
   stepsHeldAround('real pg', harness);
   stepsInOrder('real pg', harness);
+  stepsWokenFor('real pg', harness);
   stepsThatLose('real pg', harness);
   stepsCutShort('real pg', harness, {
     bus: async () => postgresEventBus({ executor, wakes: true }),

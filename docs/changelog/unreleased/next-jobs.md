@@ -1,0 +1,4 @@
+### Fixed
+
+- `@ultimat3/jobs`: `Promise.race([step.waitForEvent('paid', …), step.sleep('3d')])` goes on when the event comes. The event woke the run, the body parked at the sleep again before the event was looked up, and the answer was heard only when the sleep was over. The same holds for the `timeout` of a wait beside a longer sleep, and for a shorter sleep beside a longer one when the store is slow. It can take one attempt more, which is not counted. Only the moment changes, not what a race answers, for a run that began on 33.3 neither. One that a 33.3 worker has already put back to sleep with its event on the record still goes on when that sleep is over.
+- `@ultimat3/jobs`: a `step.waitForEvent` beside a sleep keeps its poll when the lookup of its event fails or does not answer. The run slept on until the sleep was over, with the event there.
