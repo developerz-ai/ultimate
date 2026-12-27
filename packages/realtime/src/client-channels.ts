@@ -53,10 +53,7 @@ export interface ChannelBookDeps {
     params: Readonly<Record<string, string>>,
   ): Promise<CatchUpRecords | undefined>;
   report(error: unknown): void;
-  /**
-   * When a failed catch-up tries again on its own, on the client's reconnect curve. Absent, a
-   * failed read waits for the next open of the socket or the next gap.
-   */
+  /** Failed catch-ups retry on the reconnect curve; absent, wait for an open or gap. */
   readonly retry?: ((attempt: number, run: () => void) => () => void) | undefined;
 }
 
@@ -222,36 +219,37 @@ export class ChannelBook {
     }
     this.#apply(entry, frame);
   }
-
   gap(frame: ReplayGapFrame): void {
     const entry = this.#byTopic.get(frame.channel);
     if (entry === undefined) return;
     if (frame.eventPosition !== undefined) {
-      if (
-        !entry.positions.has(frame.eventPosition) ||
-        entry.positions.get(frame.eventPosition) === 'gap'
-      )
-        return;
-      entry.positions.set(frame.eventPosition, 'gap');
-      this.#set(entry, 'catching-up');
-      for (const holder of entry.holders.values()) {
-        if (holder.position === frame.eventPosition) holder.onGap?.();
-      }
+      this.#positionGap(entry, frame.eventPosition);
       return;
     }
     this.#catchUp(entry, [], frame.epoch);
   }
-
+  #positionGap(entry: ChannelEntry, position: string): void {
+    const status = entry.positions.get(position);
+    if (status === undefined || status === 'gap') return;
+    entry.positions.set(position, 'gap');
+    this.#set(entry, 'catching-up');
+    for (const holder of entry.holders.values()) {
+      if (holder.position === position) holder.onGap?.();
+    }
+  }
   event(frame: ChannelEventsFrame): void {
     const entry = this.#byTopic.get(frame.channel);
     const presence = readPresence(frame.event);
     if (entry !== undefined) {
-      if (
-        presence?.presence === 'sync' &&
-        frame.eventPosition !== undefined &&
-        entry.positions.get(frame.eventPosition) === 'pending'
-      )
-        entry.positions.set(frame.eventPosition, 'current');
+      const { eventPosition, comparisonVerdict } = frame;
+      if (presence?.presence === 'sync' && eventPosition !== undefined) {
+        if (comparisonVerdict === 'unchanged' && entry.positions.get(eventPosition) === 'pending') {
+          entry.positions.set(eventPosition, 'current');
+        } else if (comparisonVerdict === 'changed' || comparisonVerdict === 'unknown') {
+          // Shared workers recheck held tokens on beats, even after the page accepted one.
+          this.#positionGap(entry, eventPosition);
+        }
+      }
       if (entry.positions.size > 0) this.#compared(entry);
       else if (entry.state === 'joining') this.#set(entry, 'live');
     }
@@ -260,7 +258,6 @@ export class ChannelBook {
       else holder.onEvent?.(frame.event);
     }
   }
-
   /** Where a resubscribe resumes: the highest contiguous seq, in the epoch it counts in. */
   since(topic: string): { readonly epoch: string; readonly seq: number } | undefined {
     const entry = this.#byTopic.get(topic);

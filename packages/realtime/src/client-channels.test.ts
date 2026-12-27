@@ -55,7 +55,12 @@ test('releasing a stale position recomputes state from the remaining comparisons
     eventPosition: 'old',
   });
   const fresh = book.hold(orgFeed, { orgId: 'o1' }, { position: 'fresh' });
-  book.event({ ...event({}), event: { presence: 'sync', members: [] }, eventPosition: 'fresh' });
+  book.event({
+    ...event({}),
+    event: { presence: 'sync', members: [] },
+    eventPosition: 'fresh',
+    comparisonVerdict: 'unchanged',
+  });
   expect(fresh.state()).toBe('catching-up');
   old.release();
   expect(fresh.state()).toBe('live');
@@ -65,7 +70,12 @@ test('only a successful comparison for every held position permits live', () => 
   const { book, sent } = harness();
   const first = book.hold(orgFeed, { orgId: 'o1' }, { position: 'first' });
   book.hold(orgFeed, { orgId: 'o1' }, { position: 'second' });
-  book.event({ ...event({}), event: { presence: 'sync', members: [] }, eventPosition: 'second' });
+  book.event({
+    ...event({}),
+    event: { presence: 'sync', members: [] },
+    eventPosition: 'second',
+    comparisonVerdict: 'unchanged',
+  });
   expect(first.state()).toBe('joining');
   book.event({ ...event({ changed: 'true' }), eventPosition: 'first' });
   book.event(event({ presence: 'sync' }));
@@ -75,8 +85,96 @@ test('only a successful comparison for every held position permits live', () => 
   expect(sent.slice(-2).map((frame) => frame.target)).toContainEqual(
     expect.objectContaining({ eventPosition: 'first' }),
   );
-  book.event({ ...event({}), event: { presence: 'sync', members: [] }, eventPosition: 'first' });
+  book.event({
+    ...event({}),
+    event: { presence: 'sync', members: [] },
+    eventPosition: 'first',
+    comparisonVerdict: 'unchanged',
+  });
   expect(first.state()).toBe('live');
+});
+
+for (const comparisonVerdict of ['changed', 'unknown'] as const) {
+  test(`${comparisonVerdict} rosters invalidate only matching holders, once`, () => {
+    const { book } = harness();
+    const gaps: string[] = [];
+    const held = book.hold(
+      orgFeed,
+      { orgId: 'o1' },
+      { position: 'page', onGap: () => gaps.push('page') },
+    );
+    book.hold(orgFeed, { orgId: 'o1' }, { position: 'other', onGap: () => gaps.push('other') });
+    const roster: ChannelEventsFrame = {
+      ...event({}),
+      event: { presence: 'sync', members: [] },
+      eventPosition: 'page',
+      comparisonVerdict,
+    };
+    book.event({ ...roster, eventPosition: 'unheld' });
+    expect(gaps).toEqual([]);
+    book.event(roster);
+    book.event(roster);
+    expect(gaps).toEqual(['page']);
+    expect(held.state()).toBe('catching-up');
+  });
+
+  test(`a later ${comparisonVerdict} verdict invalidates a previously confirmed token`, () => {
+    const { book } = harness();
+    let gaps = 0;
+    const held = book.hold(
+      orgFeed,
+      { orgId: 'o1' },
+      {
+        position: 'page',
+        onGap: () => {
+          gaps += 1;
+        },
+      },
+    );
+    const roster: ChannelEventsFrame = {
+      ...event({}),
+      event: { presence: 'sync', members: [] },
+      eventPosition: 'page',
+      comparisonVerdict: 'unchanged',
+    };
+    book.event(roster);
+    expect(held.state()).toBe('live');
+    expect(gaps).toBe(0);
+
+    // A shared worker can compare this held token again without resetting the page's state.
+    book.event({ ...roster, comparisonVerdict });
+    expect({ gaps, state: held.state() }).toEqual({ gaps: 1, state: 'catching-up' });
+    book.event(roster);
+    book.event({ ...roster, comparisonVerdict });
+    expect({ gaps, state: held.state() }).toEqual({ gaps: 1, state: 'catching-up' });
+  });
+}
+
+test('a bare echoed position stays pending until an explicit verdict', () => {
+  const { book, sent } = harness();
+  let gaps = 0;
+  const held = book.hold(
+    orgFeed,
+    { orgId: 'o1' },
+    {
+      position: 'page',
+      onGap: () => {
+        gaps += 1;
+      },
+    },
+  );
+  const roster: ChannelEventsFrame = {
+    ...event({}),
+    event: { presence: 'sync', members: [] },
+    eventPosition: 'page',
+  };
+  book.event(roster);
+  expect(held.state()).toBe('joining');
+  book.beat();
+  expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'page' });
+  book.event({ ...roster, comparisonVerdict: 'unchanged' });
+  expect(held.state()).toBe('live');
+  expect(gaps).toBe(0);
 });
 
 test('offline holders compare every distinct page position and invalidate only its holders', () => {
