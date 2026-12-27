@@ -3,8 +3,8 @@
 // what the script renders already, a write that should not have been changes nothing and says nothing.
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-// why: Bun does not say where a link leads.
-import { realpath } from 'node:fs/promises';
+// why: Bun does not say where a link leads, nor when a folder last changed.
+import { realpath, stat } from 'node:fs/promises';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
 import { SCRATCH as GUARD_SCRATCH } from './guard-refresh-archive';
@@ -55,7 +55,7 @@ describe('live process · nothing is written by a run that asked for two things,
     expect(await Bun.file(path).text()).not.toContain('part: old');
   });
 
-  // Reading the released forms empties a scratch folder, then fills it from every release tag.
+  // Reading the released forms fills a scratch folder from every release tag, and clears up after.
   test.each([
     ['guard', GUARD_SCRATCH],
     ['kit', KIT_SCRATCH],
@@ -63,17 +63,19 @@ describe('live process · nothing is written by a run that asked for two things,
     '%s-refresh-forms --check --write is refused before its scratch folder is touched',
     async (kind, scratch) => {
       const { tree, run } = await treeOf(`scripts/lib/${kind}-refresh-forms.ts`);
-      // The fixture's own, asked before it is written to: a regression empties this folder.
+      // The fixture's own, asked before it is written to: a regression works in this folder.
       const home = await realpath(join(tree.path, 'packages/cli/node_modules'));
       expect(home).toStartWith(await realpath(tree.path));
-      const path = join(tree.path, scratch, 'kept.txt');
-      await Bun.write(path, 'mine');
+      const folder = join(tree.path, scratch);
+      await Bun.write(join(folder, 'kept.txt'), 'mine');
+      const changed = async () => (await stat(folder).catch(() => undefined))?.mtimeMs;
+      const before = await changed();
       const { code, out } = await run('--check', '--write');
       expect([code, out.includes('two different runs')]).toEqual([1, true]);
-      expect(await Bun.file(path).text()).toBe('mine');
-      // The control: the run that was not refused empties it.
+      expect(await changed()).toBe(before);
+      // The control: the run that was not refused works in it, or removes it.
       await run('--check');
-      expect(await Bun.file(path).exists()).toBe(false);
+      expect(await changed()).not.toBe(before);
     },
   );
 
