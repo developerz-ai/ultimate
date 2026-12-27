@@ -4,7 +4,7 @@ import { applyPatches } from './apply-patches';
 import { formatLsn } from './changefeed';
 import type { LiveRow, RowPatch } from './json';
 import type { LiveQueryDefinition } from './live-contract';
-import { netPatches } from './net-patches';
+import { netPatches } from './live-resume';
 import { SubscriberGate } from './subscriber-gate';
 import { diffWindows } from './window-diff';
 
