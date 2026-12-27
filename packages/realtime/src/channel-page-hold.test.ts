@@ -253,16 +253,14 @@ describe('a notice that finds the socket full', () => {
 
   test('is one of so many: a page there is no room for reads again by its own answer', async () => {
     await using node = await world();
-    const answers: string[] = [];
     using compared = spyOn(node.transport.shared, 'entries');
-    let page = 0;
-    for (const pages of [MAX_SEAT_PAGES, MAX_SEAT_PAGES, 3]) {
-      for (const last = page + pages; page < last; page += 1) {
-        const eventPosition = `page-${page}`;
-        const target = { kind: 'channel', channel: feed.name, params: {}, eventPosition } as const;
-        const current = [{ member: 'position', value: eventPosition, expiresAt: 1 }];
-        compared.mockResolvedValueOnce(current);
-        await node.hub.subscribeChannel(node.socket, target, (answer) => answers.push(answer));
+    const pages: ReturnType<typeof node.book.hold>[] = [];
+    for (const more of [MAX_SEAT_PAGES, MAX_SEAT_PAGES, 3]) {
+      for (const last = pages.length + more; pages.length < last; ) {
+        const position = `page-${pages.length}`;
+        pages.push(node.book.hold(feed, {}, { position, onGap: () => node.reads.push(position) }));
+        compared.mockResolvedValueOnce([{ member: 'position', value: position, expiresAt: 1 }]);
+        await node.flush();
       }
       node.fill();
       says = 'failed';
@@ -271,11 +269,14 @@ describe('a notice that finds the socket full', () => {
       says = 'yes';
       await node.hub.onActorChange(node.socket, member('bob'));
     }
-    node.heard.length = 0;
+    expect(node.reads).toEqual([]);
+    const names = pages.map((_, page) => `page-${page}`);
     node.drain();
-    expect(node.heard).toHaveLength(2 * MAX_SEAT_PAGES);
-    expect(answers.lastIndexOf('unchanged')).toBe(2 * MAX_SEAT_PAGES - 1);
-    expect(answers.slice(2 * MAX_SEAT_PAGES)).toEqual(['changed', 'changed', 'changed']);
+    expect(node.reads).toEqual(names.slice(0, 2 * MAX_SEAT_PAGES));
+    // The answer of the last three found the socket full too. They are not current, and ask again.
+    node.book.beat();
+    await node.flush();
+    expect(node.reads.toSorted()).toEqual(names.toSorted());
   });
 
   test('waits for the yes where the seat is held again before it drains', async () => {

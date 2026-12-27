@@ -93,8 +93,8 @@ export class ChannelHub {
   readonly #asked = new WeakMap<SyncSocket, Map<Topic, symbol>>();
   readonly #pages = new SeatPages();
   /**
-   * Told as a seat of a channel with a roster is held, let in again or refused, at once: a room shows
-   * who is let in (`showSeat`). The node sets it (`sync-actor-change.ts`).
+   * Told as a seat of a channel with a roster is held, let in again or gone, at once and whoever took it
+   * away: a room shows who is let in (`presence-seat.ts`). The node sets it (`sync-actor-change.ts`).
    */
   seatMoved: (socket: SyncSocket, name: Topic) => void = () => undefined;
 
@@ -369,12 +369,11 @@ export class ChannelHub {
       this.#bridges.release(socket, name, bridge);
       return;
     }
-    // Through the registry, never `socket.subscribeTopic` directly: membership and the index the
-    // fanout reads are one fact, and only the registry sees a socket die.
+    // Through the registry: membership and the index a fanout reads are one fact, and it sees sockets die.
     if (sameAuthority(asked.actor, socket.actor)) this.#sockets.joinTopic(socket, name);
     else this.#hold(socket, name, asked.since);
-    // The socket closed while this subscribe was parked: its teardown has already walked its
-    // topics, so a seat taken now is a bridge pinned with no member and nothing left to release it.
+    // Closed while this subscribe was parked: its teardown has walked its topics, so nothing is left to
+    // release a seat taken now.
     if (socket.closed) this.unsubscribe(socket, name);
   }
 
@@ -384,7 +383,9 @@ export class ChannelHub {
     const suspended = this.#suspended.get(socket)?.delete(name) === true;
     if (!suspended && !socket.topics.has(name)) return;
     if (!suspended) this.#sockets.leaveTopic(socket, name);
+    const events = this.#logs.target(name)?.channel.events === true; // It goes with the bridge.
     this.#bridges.release(socket, name);
+    if (events) this.seatMoved(socket, name);
   }
 
   /** A delivered seat, silent from here on until a pass. A page that is owed a gap stands nowhere. */
@@ -459,7 +460,6 @@ export class ChannelHub {
       if (denied && overtaken()) return 'overtaken';
       if (denied) {
         this.unsubscribe(socket, name);
-        if (target.channel.events) this.seatMoved(socket, name);
         return 'denied';
       }
       this.#guardFailures += 1;

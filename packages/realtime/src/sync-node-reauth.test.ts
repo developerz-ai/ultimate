@@ -360,12 +360,12 @@ describe('a socket that closes', () => {
       ws,
       subscribe('c-2', { kind: 'channel', channel: 'reauth-room', params: { orgId: 'o1' } }),
     );
-    const leave = spyOn(app.presence, 'leave');
+    const drop = spyOn(app.transport.shared, 'drop');
 
     app.node.websocket.close(ws as unknown as SyncWs);
     await microtasks();
 
-    expect(leave.mock.calls.map(([name]) => String(name))).toEqual(['reauth-room.o1']);
+    expect(drop.mock.calls.map(([key]) => key)).toEqual(['presence.reauth-room.o1']);
     await app.node.stop();
   });
 });

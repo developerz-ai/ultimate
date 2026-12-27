@@ -1,7 +1,7 @@
 // What a room shows of a seat: whoever holds it while the policy lets them in, and nobody from the moment
 // it is held, not once every verdict is in. One whom nobody was told of leaves without a word.
 
-import { afterAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, beforeEach, expect, spyOn, test } from 'bun:test';
 import { type Actor, userActor } from '@ultimat3/core';
 import { RingChangeBuffer } from './change-buffer';
 import { ChannelHub } from './channel';
@@ -77,7 +77,7 @@ function gate<A extends readonly unknown[], R>(
   return { reached: reached.promise, go: go.resolve };
 }
 
-/** One node, a page of ada's, and eve, who is in the room and hears what it is told. */
+/** One node, a page of ada's, and eve, who is in the room and hears what it is told. Another node looks on. */
 async function lobby() {
   const transport = new InProcessTransport();
   const sockets = new SocketRegistry();
@@ -107,26 +107,41 @@ async function lobby() {
   const socket = seat('s-1', member('ada'), frames);
   await hub.subscribeChannel(seat('s-2', member('eve'), overheard), TARGET);
   const presence = new PresenceRegistry({ transport, hub });
+  const elsewhere = new PresenceRegistry({ transport });
   const channelSids = new ChannelSids();
   const registry = new LiveQueryRegistry({ source: new RingChangeBuffer() });
   const route = frameRouter({ hub, registry, buildId: 'b', presence, channelSids });
   const askAgain = () => undefined;
   const change = { sockets, hub, registry, channelSids, presence, askAgain };
-  const add: Frame = {
+  const add = (roomId: string, eventPosition?: string): Frame => ({
     type: 'subscribe',
     v: PROTOCOL_VERSION,
     op: 'add',
-    sid: 'c-1',
-    target: TARGET,
-  };
+    sid: `c-${roomId}`,
+    target: {
+      ...TARGET,
+      params: { roomId },
+      ...(eventPosition === undefined ? {} : { eventPosition }),
+    },
+  });
+  const actorsOf = async (of: PresenceRegistry) =>
+    (await of.roster(ROOM)).members.map((each) => each.actorId);
   return {
     socket,
+    hub,
     presence,
     shared: transport.shared,
     changed: actorChangeHandler(change),
     /** The page's subscribe, or its beat. */
-    enter: () => route(socket, add),
-    inside: async () => (await presence.roster(ROOM)).members.map((each) => each.actorId),
+    enter: (roomId = 'r1', eventPosition?: string) => route(socket, add(roomId, eventPosition)),
+    /** What the bus has, as another node reads it, and what this one shows. */
+    inside: () => actorsOf(elsewhere),
+    shown: () => actorsOf(presence),
+    close: () => {
+      socket.close(1000, 'gone');
+      hub.unsubscribe(socket, ROOM);
+      return Promise.allSettled(presence.seats.close(socket));
+    },
     heard: () => frames.map((frame) => frame.type),
     /** What the room was told since it was last asked. */
     told: async () => {
@@ -156,17 +171,16 @@ test('one whose seat is held is out of the room while the policy is still asked'
 test('one is shown as their own seat is decided, whatever else the socket waits for', async () => {
   const at = await lobby();
   await at.enter();
+  await at.enter('r2');
   slow = true;
   const changing = at.changed('s-1', member('bob'));
-  await at.told();
-  // A second change is asked about while the first is out: the newest question decides.
-  const again = at.changed('s-1', member('bob'));
-  await turns(1);
+  expect(await at.told()).toEqual(['join ada', 'leave ada']);
   await answer('yes');
-  expect(await at.told()).toEqual([]);
-  await answer('yes');
+  // The other room's policy has not answered, and is waited for.
+  expect(asked).toHaveLength(1);
   expect(await at.told()).toEqual(['join bob']);
-  await Promise.all([changing, again]);
+  await answer('yes');
+  await changing;
   expect(await at.told()).toEqual([]);
 });
 
@@ -224,6 +238,154 @@ test('what a bus that failed halfway kept of one is taken out as they go', async
   await at.changed('s-1', member('bob'));
   await turns(1);
   expect(await at.inside()).toEqual([]);
+});
+
+/** The next `call` does what it does, and then is refused. */
+function storedThenRefused<A extends readonly unknown[], R>(
+  call: (...args: A) => Promise<R>,
+  install: (next: (...args: A) => Promise<R>) => void,
+  times = 1,
+): void {
+  let left = times;
+  install(async (...args) => {
+    left -= 1;
+    if (left === 0) install(call);
+    await call(...args);
+    return JSON.parse('{');
+  });
+}
+
+test('a write that was stored and then refused is taken out where the socket closed meanwhile', async () => {
+  const at = await lobby();
+  const write = gate(at.shared.put.bind(at.shared), (next) => {
+    at.shared.put = next;
+  });
+  storedThenRefused(at.shared.put, (next) => {
+    at.shared.put = next;
+  });
+  const entering = at.enter().catch(() => undefined);
+  await write.reached;
+  const closing = at.close();
+  write.go();
+  await Promise.all([entering, closing]);
+  expect(await at.inside()).toEqual([]);
+  expect(await at.told()).toEqual([]);
+});
+
+test('a member that could not be taken out goes with the next look at the seat', async () => {
+  const at = await lobby();
+  await at.enter();
+  const drop = at.shared.drop.bind(at.shared);
+  let refuses = true;
+  at.shared.drop = async (...args) => {
+    if (refuses) return JSON.parse('{');
+    await drop(...args);
+  };
+  await at.changed('s-1', member('bob'));
+  await turns(2);
+  // Ada's entry is there, and nobody on this node is shown it. A beat of Bob's does not renew it.
+  expect([await at.inside(), await at.shown()]).toEqual([['ada'], []]);
+  await expect(at.enter()).rejects.toThrow(SyntaxError);
+  refuses = false;
+  await at.enter();
+  expect([await at.inside(), await at.shown()]).toEqual([['bob'], ['bob']]);
+  expect(await at.told()).toEqual(['join ada', 'leave ada', 'join bob']);
+});
+
+test('one who was taken out by a step that was refused, and is let in again, is there', async () => {
+  const at = await lobby();
+  await at.enter();
+  await at.told();
+  storedThenRefused(
+    at.shared.drop.bind(at.shared),
+    (next) => {
+      at.shared.drop = next;
+    },
+    3,
+  );
+  slow = true;
+  const away = at.changed('s-1', member('bob'));
+  await turns(2);
+  // Her entry is gone, and three times the node was told that it is not. Then it is Ada again.
+  expect(await at.inside()).toEqual([]);
+  slow = false;
+  await at.changed('s-1', member('ada'));
+  await answer('yes');
+  await away;
+  expect([await at.inside(), await at.shown()]).toEqual([['ada'], ['ada']]);
+  expect(await at.told()).toEqual([]);
+});
+
+test('and is shown again to a room that was told of their end by a word that was refused', async () => {
+  const at = await lobby();
+  await at.enter();
+  await at.told();
+  const { hub } = at;
+  storedThenRefused(
+    hub.emit.bind(hub),
+    (next) => {
+      hub.emit = next;
+    },
+    3,
+  );
+  slow = true;
+  const away = at.changed('s-1', member('bob'));
+  expect(await at.told()).toEqual(['leave ada', 'leave ada', 'leave ada']);
+  slow = false;
+  await at.changed('s-1', member('ada'));
+  await answer('yes');
+  await away;
+  expect(await at.told()).toEqual(['join ada']);
+  expect(await at.shown()).toEqual(['ada']);
+});
+
+test('a member that was written and not announced is not on this node’s roster', async () => {
+  const at = await lobby();
+  const put = at.shared.put.bind(at.shared);
+  const stored = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  at.shared.put = async (...args) => {
+    await put(...args);
+    stored.resolve();
+    await answered.promise;
+  };
+  const entering = at.enter();
+  await stored.promise;
+  slow = true;
+  const changing = at.changed('s-1', member('bob'));
+  await turns(1);
+  expect(await at.shown()).toEqual([]);
+  answered.resolve();
+  await entering;
+  expect([await at.inside(), await at.told()]).toEqual([[], []]);
+  await answer('yes');
+  await changing;
+  expect(await at.shown()).toEqual(['bob']);
+});
+
+test('one let in while a first position is compared goes with the seat when that fails', async () => {
+  const at = await lobby();
+  const compared = Promise.withResolvers<never>();
+  const entries = at.shared.entries.bind(at.shared);
+  at.shared.entries = (key) =>
+    key.startsWith('channel-position') ? compared.promise : entries(key);
+  const entering = at.enter('r1', 'read-at');
+  await turns(1);
+  await at.changed('s-1', member('bob'));
+  expect(await at.told()).toEqual(['join bob']);
+  compared.reject(new TypeError('the store did not answer'));
+  await expect(entering).rejects.toThrow('the store did not answer');
+  expect(await at.told()).toEqual(['leave bob']);
+  expect(await at.inside()).toEqual([]);
+});
+
+test('a room is not read to take one out of it, nor to let the next one in', async () => {
+  const at = await lobby();
+  await at.enter();
+  using read = spyOn(at.shared, 'entries');
+  await at.changed('s-1', member('bob'));
+  expect(await at.told()).toEqual(['join ada', 'leave ada', 'join bob']);
+  expect(read).not.toHaveBeenCalled();
 });
 
 test('one who comes while a beat is out is not in the room before the yes', async () => {

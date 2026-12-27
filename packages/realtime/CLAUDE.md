@@ -139,7 +139,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **A NATS subject names its app** (`bus-subject.ts`); a parse error reconnects (README).
 - **A bucket name is checked before interpolation** (`assertBucket`, `X_TRANSPORT_PROTOCOL`); a
   presence key or member id is base64url-encoded (`encodeToken`).
-- **A room shows what the seat IS, asked after each presence write** (`showSeat`): held, refused or
+- **A room shows what the seat IS, asked after each step** (`presence-seat.ts`): held, refused or
   closed is nobody.
 - **An upgrade from another origin is `403 X_SOCKET_ORIGIN_REFUSED`** before `authenticate`
   (`sync-origin.ts`); `allowedOrigins` is the WHOLE list. Detail: `docs/history/realtime-agent-notes.md`.

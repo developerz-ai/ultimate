@@ -10,7 +10,7 @@ import type { ChannelEventsFrame } from './channel-wire';
 import { FrameRateLimitError, ProtocolVersionError } from './errors';
 import { FrameLanes, laneKeyOf } from './frame-lanes';
 import type { LiveQueryRegistry } from './live-query';
-import { type PresenceRegistry, type PresenceRoster, presenceFrame, showSeat } from './presence';
+import { type PresenceRegistry, type PresenceRoster, presenceFrame } from './presence';
 import type { SyncSocket } from './socket';
 import { type Frame, PROTOCOL_VERSION } from './sync-protocol';
 
@@ -78,18 +78,16 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
     >,
   ): Promise<void> => {
     if (options.hub.channelOf(name)?.channel.events !== true) return;
-    let roster: PresenceRoster | undefined = { members: [], total: 0 };
+    let roster: PresenceRoster = { members: [], total: 0 };
     if (presence) {
-      const alive = beat && (await presence.heartbeat(name, socket.id));
-      if (alive) roster = await presence.roster(name);
-      // Asked after the awaits, because the race IS the awaits: a socket that closed, a seat that was
+      await presence.seats.settle(socket, name, { beat });
+      // Asked after each await, because the race IS the awaits: a socket that closed, a seat that was
       // refused or is held for another actor now is nobody in the room, and is sent no roster.
-      if (!alive || socket.closed || !socket.topics.has(name)) {
-        roster = await showSeat(presence, socket, name);
-      }
+      if (!socket.topics.has(name)) return;
+      roster = await presence.roster(name);
       options.busAnswered?.();
     }
-    if (roster === undefined || !socket.topics.has(name)) return;
+    if (!socket.topics.has(name)) return;
     // Read, though nothing here can repair it: the next beat re-sends the set, and the log is the
     // only trace a dropped one leaves anywhere.
     if (
@@ -170,13 +168,12 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
             channelSids.delete(socket, name);
             const events = options.hub.channelOf(name)?.channel.events === true;
             options.hub.unsubscribe(socket, name);
-            if (presence && events) await showSeat(presence, socket, name);
+            if (presence && events) await presence.seats.settle(socket, name);
             return;
           }
           // A seat this sid already names may be DENIED by this ask (a suspended seat re-decided):
           // the hub drops it, and the sid and the presence member must not outlive it.
           const held = channelSids.topicOf(socket, membershipSid);
-          const room = held !== undefined && options.hub.channelOf(held)?.channel.events === true;
           let name: Topic;
           let comparisonVerdict: ChannelEventsFrame['comparisonVerdict'];
           try {
@@ -186,7 +183,8 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
           } catch (error) {
             if (held !== undefined && !options.hub.topicsOf(socket).includes(held)) {
               channelSids.delete(socket, held);
-              if (presence && room) await showSeat(presence, socket, held);
+              // The hub said so to whoever shows the room; the refusal is what this page is told.
+              await presence?.seats.settle(socket, held).catch(() => undefined);
             }
             throw error;
           }
@@ -196,8 +194,7 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
           // A seat this socket already held makes the frame its beat, never a second join.
           const beat = channelSids.sidOf(socket, name) !== undefined;
           channelSids.set(socket, name, membershipSid);
-          // SUSPENDED — nobody has decided it — and a roster is exactly what that withholds.
-          if (!socket.topics.has(name)) return;
+          // SUSPENDED — nobody has decided it — and a roster is exactly what that withholds: asked in there.
           const { eventPosition } = frame.target;
           await joinPresence(
             socket,

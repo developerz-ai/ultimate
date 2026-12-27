@@ -11,14 +11,13 @@ import {
   systemClock,
   uuidV7,
 } from '@ultimat3/core';
-import type { Topic } from './channel';
+
 import { ChannelSids } from './channel-sids';
 import { detach } from './detach';
 import { evictInChunks } from './drain-evictions';
 import { dependencyFailures } from './failure-report';
 import type { TransportSubscription } from './fanout';
 import { frameRefusals } from './live-refusal';
-import { showSeat } from './presence';
 import { PrincipalSockets } from './principal-sockets';
 import { CHANGE_SUBJECT_ALL } from './replicator';
 import { SeqGapDetector } from './replicator-envelope';
@@ -130,11 +129,8 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
    */
   const teardown = (socket: SyncSocket): readonly Promise<unknown>[] => {
     options.registry.unsubscribeSocket(socket.id);
-    // Suspended seats included, and the presence rooms read BEFORE the seats are given back: the
-    // hub forgets a topic's declaration with its last member.
-    const topics = options.hub.topicsOf(socket);
-    const rooms = topics.filter(hasRoster);
-    for (const name of topics) options.hub.unsubscribe(socket, name);
+    // Suspended seats included.
+    for (const name of options.hub.topicsOf(socket)) options.hub.unsubscribe(socket, name);
     sockets.remove(socket.id);
     grants.delete(socket.id);
     principals.release(socket.id);
@@ -142,18 +138,11 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
     // A closed socket is a leave, said now rather than left to TTL: everyone else would otherwise
     // keep rendering a member who is provably gone for the rest of its window. The write is on the
     // bus and the close callback is synchronous, so it cannot be awaited here.
-    const leaves: Promise<unknown>[] = [];
-    if (presence) {
-      // Only a channel declared `events: true` has a roster: a leave on any other was a KV read,
-      // a KV write and a presence event on a channel that never carried one.
-      for (const name of rooms) {
-        const leave = showSeat(presence, socket, name);
-        // Detached as well as returned: `detach` attaches the reporting catch, so a caller that
-        // awaits this later is awaiting a promise whose rejection is already handled.
-        outage.detach(leave, 'presence.leave', name);
-        leaves.push(leave);
-      }
-    }
+    // What a seat of it left behind before, by a step that failed, included.
+    const leaves = presence?.seats.close(socket) ?? [];
+    // Detached as well as returned: `detach` attaches the reporting catch, so a caller that
+    // awaits this later is awaiting a promise whose rejection is already handled.
+    for (const leave of leaves) outage.detach(leave, 'presence.leave');
     return leaves;
   };
 
@@ -174,11 +163,6 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
       }
       lastSocketLeft = done;
     });
-
-  /** Whether this topic's channel carries presence — asked while the hub still knows the topic. */
-  function hasRoster(name: Topic): boolean {
-    return options.hub.channelOf(name)?.channel.events === true;
-  }
 
   const evict = (socket: SyncSocket, code: number, reason: string): readonly Promise<unknown>[] => {
     socket.close(code, reason);
@@ -207,6 +191,7 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
     registry: options.registry,
     channelSids,
     presence,
+    detach: outage.detach,
     askAgain: (socketId) => grants.askAgain(socketId, clock),
   });
 

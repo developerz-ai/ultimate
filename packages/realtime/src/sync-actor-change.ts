@@ -9,7 +9,7 @@ import { detach } from './detach';
 import { TopicForbiddenError } from './errors';
 import type { LiveQueryRegistry } from './live-query';
 import { refuseSubscription } from './live-refusal';
-import { type PresenceRegistry, showSeat } from './presence';
+import type { PresenceRegistry } from './presence';
 import type { SocketRegistry, SyncSocket } from './socket';
 
 export interface ActorChangeDeps {
@@ -18,6 +18,8 @@ export interface ActorChangeDeps {
   readonly registry: LiveQueryRegistry;
   readonly channelSids: ChannelSids;
   readonly presence: PresenceRegistry | undefined;
+  /** Who hears of a step of presence that failed: `busOutage`'s on a node. Default: `detach`. */
+  readonly detach?: typeof detach | undefined;
   /** A subscription or a seat of this socket waits for a question that failed: ask at the next pass. */
   readonly askAgain: (socketId: string) => void;
 }
@@ -29,7 +31,7 @@ export function actorChangeHandler(
   const { hub, presence } = deps;
   if (presence !== undefined) {
     hub.seatMoved = (socket: SyncSocket, name: Topic) =>
-      detach(showSeat(presence, socket, name), 'presence.show', name);
+      (deps.detach ?? detach)(presence.seats.settle(socket, name), 'presence.seat', name);
   }
   return async (socketId, actor, decided) => {
     const socket = deps.sockets.get(socketId);
