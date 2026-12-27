@@ -91,15 +91,20 @@ interface SchemaOpening {
   readonly role: string;
   /** The schema's owner: the one role the revoke works for. */
   readonly owner: string;
+  readonly grants: readonly CreateGrant[];
+}
+
+/** One grant of CREATE on a schema, each role as SQL spells it. `null` is the owner, who keeps it. */
+interface CreateGrant {
+  readonly by: string | null;
+  readonly to: string | null;
+  /** With the right to hand it on. */
+  readonly onward: boolean;
   /**
-   * Every holder the role has the right from: PUBLIC, itself, each role it may act as but the migrator
-   * and the schema's owner, who would give it to itself again: that is said of what the role owns.
+   * To PUBLIC, or to a role this one may act as: what the line takes back. Not to the migrator, nor
+   * to the schema's owner, who would give it to itself again: that is said of what the role owns.
    */
-  readonly holders: string | null;
-  /** One of them handed the right on, and Postgres refuses a revoke that leaves that grant. */
-  readonly cascades: boolean;
-  /** Who else loses it then: whoever the owner's grants reach through a holder alone. */
-  readonly losing: string | null;
+  readonly serves: boolean;
 }
 
 /** The role `x db migrate` runs as, and the path it is configured with, as `search_path` takes one. */
@@ -156,31 +161,23 @@ async function openingsIn(client: DbClient): Promise<readonly Finding[]> {
     await setLocal(client, { search_path: path.join(', ') });
   }
   const used = [migrator?.path, migrator?.home].filter((each) => (each ?? '') !== '').join(', ');
-  const grants = raw(`(select * from aclexplode(n.nspacl) where privilege_type = 'CREATE') as a`);
-  const grantees = raw(
-    `string_agg(distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end, ', ')`,
-  );
-  /** Whom the revoke names: PUBLIC, and each role this one may act as but the migrator. */
-  const revoked = (role: string) =>
-    sql`case when ${raw(role)} = 0 then true else ${actsAs(role)} and ${raw(role)} is distinct from ${migrator?.oid ?? null}::oid end`;
   const rows = await client.query<SchemaOpening>(sql`
     select n.nspname::text as schema, quote_ident(n.nspname) as spelled, current_user::text as role,
       pg_get_userbyid(n.nspowner)::text as owner,
-      (select ${grantees} from ${grants} where a.grantee <> n.nspowner and ${revoked('a.grantee')}) as holders,
-      exists (select from ${grants} where a.grantor <> n.nspowner and ${revoked('a.grantor')}) as cascades,
-      (with recursive kept as (
-          select a.grantee, a.is_grantable from ${grants} where a.grantor = n.nspowner and not ${revoked('a.grantee')}
-          union select a.grantee, a.is_grantable from kept k, ${grants}
-            where k.is_grantable and a.grantor = k.grantee and not ${revoked('a.grantee')})
-        select ${grantees} from ${grants} where not ${revoked('a.grantee')}
-          and a.grantee is distinct from ${migrator?.oid ?? null}::oid and a.grantee not in (select grantee from kept)) as losing
+      (select coalesce(jsonb_agg(g order by g.by nulls first, g.to), '[]') from (
+        select case when a.grantor <> n.nspowner then quote_ident(pg_get_userbyid(a.grantor)) end as by,
+          case when a.grantee = 0 then 'public' when a.grantee <> n.nspowner then quote_ident(pg_get_userbyid(a.grantee)) end as to,
+          a.is_grantable as onward,
+          a.grantee <> n.nspowner and case when a.grantee = 0 then true else ${actsAs('a.grantee')}
+            and a.grantee is distinct from ${migrator?.oid ?? null}::oid end as serves
+        from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE') g) as grants
     from pg_namespace n where (n.nspname = any (current_schemas(false))
       or has_schema_privilege(${migrator?.oid ?? null}::oid, n.oid, 'USAGE') and exists (
         select 1 from regexp_matches(${used}::text, '"((?:[^"]|"")*)"|([^",[:space:]]+)', 'g') m
         where n.nspname = coalesce(replace(m[1], '""', '"'), lower(m[2])))) order by 1`);
   // What the role has from the migrator is not a grant to take back: the two are to be apart.
   const findings = rows
-    .filter((row) => row.holders !== null)
+    .filter((row) => row.grants.some(({ serves }) => serves))
     .map((row) => openingFinding(row, migrator?.spelled ?? null));
   if (migrator !== undefined && migrator.members !== null) {
     findings.unshift(memberFinding(migrator.spelled, migrator.members));
@@ -227,16 +224,54 @@ const memberFinding = (migrator: string, members: string): Finding => ({
   at: APP_CONFIG_FILE,
 });
 
-function openingFinding(opening: SchemaOpening, migrator: string | null): Finding {
-  const { spelled, holders, cascades, losing } = opening;
-  const grant = `grant create on schema ${spelled} to `;
-  const revoke = `revoke create on schema ${spelled} from ${holders}${cascades ? ' cascade' : ''}`;
-  const loses =
-    losing === null
-      ? ''
-      : `cascade takes it from ${singleLine(losing)} too, to whom it was handed on; `;
+/**
+ * The statements after which nobody serves by CREATE on `schema`, and who else loses it by them. A
+ * revoke takes the grants of the role it runs as and of nobody else, so one that came from another
+ * role is taken as that one. What goes with it is worked out as Postgres does: whoever still has the
+ * right to hand it on from anybody keeps all it handed on, and else that goes too, from each in turn.
+ */
+function closing(schema: string, grants: readonly CreateGrant[], migrator: string | null) {
+  const left = new Set(grants);
   // Its own right first: a migrator may have had it through PUBLIC alone.
-  const statement = migrator === null ? revoke : `${grant}${migrator}; ${revoke}`;
+  const statements = migrator === null ? [] : [`grant create on schema ${schema} to ${migrator}`];
+  if (migrator !== null) left.add({ by: null, to: migrator, onward: false, serves: false });
+  const without = (role: string | null): boolean => {
+    if (role === null || [...left].some(({ to, onward }) => to === role && onward)) return false;
+    const passed = [...left].filter(({ by }) => by === role);
+    for (const grant of passed) if (left.delete(grant)) without(grant.to);
+    return passed.length > 0;
+  };
+  const grantors: string[] = [];
+  for (;;) {
+    const next = [...left].find(({ serves }) => serves);
+    if (next === undefined) break;
+    const theirs = [...left].filter(({ by, serves }) => serves && by === next.by);
+    const cascades = theirs.filter((grant) => left.delete(grant) && without(grant.to)).length > 0;
+    const revoke = `revoke create on schema ${schema} from ${theirs.map(({ to }) => to).join(', ')}${cascades ? ' cascade' : ''}`;
+    if (next.by !== null) grantors.push(next.by);
+    statements.push(
+      ...(next.by === null ? [revoke] : [`set role ${next.by}`, revoke, 'reset role']),
+    );
+  }
+  const kept = new Set([...left].map(({ to }) => to));
+  const losing = grants.flatMap(({ to, serves }) =>
+    serves || to === null || kept.has(to) ? [] : [to],
+  );
+  return { statements, grantors, losing: [...new Set(losing)] };
+}
+
+function openingFinding(opening: SchemaOpening, migrator: string | null): Finding {
+  const { spelled, grants } = opening;
+  const grant = `grant create on schema ${spelled} to `;
+  const { statements, grantors, losing } = closing(spelled, grants, migrator);
+  const loses =
+    losing.length === 0
+      ? ''
+      : `cascade takes it from ${singleLine(losing.join(', '))} too, to whom it was handed on; `;
+  const runsAs =
+    grantors.length === 0
+      ? `${singleLine(opening.owner)}, which owns the schema`
+      : `a superuser, since ${singleLine(grantors.join(', '))} gave the right too, and the owner's revoke leaves that grant`;
   const unknown =
     migrator === null
       ? `a role that migrates and owns no schema needs ${grant}that role first; `
@@ -244,7 +279,7 @@ function openingFinding(opening: SchemaOpening, migrator: string | null): Findin
   return {
     code: 'X_DB_ROW_SECURITY_BYPASSED',
     cause: `database.rowSecurity is on and the serving role ${JSON.stringify(opening.role)} may create in schema ${JSON.stringify(opening.schema)}, where migrations work, and a role that serves is to make nothing there`,
-    fix: `psql "$DATABASE_URL" -c ${quoteArg(statement)}   # DATABASE_URL as ${singleLine(opening.owner)}, which owns the schema; ${unknown}${loses}another tool that creates there needs a grant of its own first`,
+    fix: `psql "$DATABASE_URL" -c ${quoteArg(statements.join('; '))}   # DATABASE_URL as ${runsAs}; ${unknown}${loses}another tool that creates there needs a grant of its own first`,
     docs: errorDocsUrl('X_DB_ROW_SECURITY_BYPASSED'),
     at: APP_CONFIG_FILE,
   };

@@ -264,48 +264,135 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
         `function public.mine() owner to "${migrator}"`,
       );
       await server.execute(raw('drop function mine()'));
-      // A right it handed on, and one more did after it: Postgres refuses the revoke unless those go
-      // too, and everybody it is taken from is named. Who has it from the owner as well keeps it, and
-      // so does whoever has it from there.
+      // A right it handed on: the line takes it from the role and from whoever has it through that
+      // alone, names those, and leaves it to everybody else.
       const [near, far, alone] = [`${name}_c`, `${name}_d`, `${name}_e`];
       for (const role of [near, far, alone]) await server.execute(raw(`create role ${role}`));
-      const create = 'grant create on schema public to';
-      const mayCreate = async (): Promise<unknown> =>
-        server?.one(
-          raw(
-            `select string_agg(right(r, 1), '') as who from unnest(array['${near}', '${far}', '${alone}']) r where has_schema_privilege(r, 'public', 'CREATE')`,
-          ),
+      const cast = { serving: ROLE, group: `${name}_a`, migrator, near, far, alone };
+      const labels = (names: readonly string[]): readonly string[] =>
+        Object.entries(cast).flatMap(([label, role]) => (names.includes(role) ? [label] : []));
+      const mayCreate = async (): Promise<readonly string[]> =>
+        labels(
+          (
+            (await server?.query<{ role: string }>(
+              raw(
+                `select r as role from unnest(array['${Object.values(cast).join("','")}']) r where has_schema_privilege(r, 'public', 'CREATE')`,
+              ),
+            )) ?? []
+          ).map(({ role }) => role),
         );
-      for (const [own, to, lost, had, kept] of [
+      const settle = async (fix: string): Promise<readonly string[]> => {
+        const line = /^psql "\$DATABASE_URL" -c '([^']+)'/.exec(fix)?.[1] ?? '';
+        for (const statement of line.split('; ')) await server?.execute(raw(statement));
+        return labels(/cascade takes it from (.*?) too/.exec(fix)?.[1]?.split(', ') ?? []);
+      };
+      const create = 'grant create on schema public to';
+      const by = (role: string, statement: string) => [`set role ${role}`, statement, 'reset role'];
+      for (const [own, to, lost, kept] of [
         // The migrator has it from there alone, and the same line gives it one of its own first.
         [
           [`revoke create on schema public from ${migrator}`],
           [alone, migrator],
-          [near, far, alone],
-          'cde',
-          null,
+          ['near', 'far', 'alone'],
+          ['migrator'],
         ],
-        [[`${create} ${near} with grant option`], [alone], [alone], 'cde', 'cd'],
+        // One of them has it from the owner too, and so whom it gave it to keeps it.
+        [[`${create} ${near} with grant option`], [alone], ['alone'], ['migrator', 'near', 'far']],
         // Nobody loses it then, and the revoke needs its cascade all the same.
-        [[], [], [], 'cd', 'cd'],
+        [[], [], [], ['migrator', 'near', 'far']],
+        // That one gives it back to the serving role: the owner's revoke does not take that grant.
+        [
+          by(near, `${create} ${ROLE} with grant option`),
+          [alone],
+          ['alone'],
+          ['migrator', 'near', 'far'],
+        ],
+        // The same, and the owner took its own from that one since: the two hold it by each other.
+        [
+          [
+            ...by(near, `${create} ${ROLE} with grant option`),
+            `revoke create on schema public from ${near} cascade`,
+          ],
+          [alone],
+          ['near', 'far', 'alone'],
+          ['migrator'],
+        ],
       ] as const) {
-        await server.execute(raw(`${create} ${ROLE} with grant option`));
         const handing = postgresClient({ url: bound.toString(), profile: { max: 1 } });
+        await server.execute(raw(`${create} ${ROLE} with grant option`));
         await handing.execute(raw(`${create} ${near} with grant option`));
         for (const role of to) await handing.execute(raw(`${create} ${role}`));
         await handing.close();
-        for (const statement of [`set role ${near}`, `${create} ${far}`, 'reset role', ...own]) {
+        for (const statement of [...by(near, `${create} ${far}`), ...own]) {
           await server.execute(raw(statement));
         }
-        expect(await mayCreate()).toEqual({ who: had });
-        const handed = (await warned()).at(-1)?.fix ?? '';
-        const ends = /^psql "\$DATABASE_URL" -c '([^']+)'/.exec(handed)?.[1] ?? '';
-        for (const statement of ends.split('; ')) await server.execute(raw(statement));
-        expect(await mayCreate()).toEqual({ who: kept });
-        const said = /cascade takes it from (.*?) too/.exec(handed)?.[1] ?? '';
-        expect(said).toBe(lost.join(', '));
+        expect(await mayCreate()).toEqual(['serving', ...labels([migrator, near, far, ...to])]);
+        expect(await settle((await warned()).at(-1)?.fix ?? '')).toEqual(lost);
+        expect(await mayCreate()).toEqual(kept);
         expect(await warned()).toHaveLength(1);
       }
+
+      // Forty schemas whose rights went from hand to hand at random, with revokes in between: after
+      // the lines nobody serves by any, and who lost the right is who was named.
+      const homes = Array.from({ length: 40 }, (_, at) => `g${at}`);
+      let seed = 2074;
+      const pick = <T>(from: readonly T[]): T => {
+        seed = (seed * 48271) % 2147483647;
+        return from[seed % from.length] ?? expect.unreachable('nothing to pick from');
+      };
+      for (const home of homes) {
+        const steps = Array.from({ length: 16 }, () => {
+          const [giver, taker] = [
+            pick(['none', ...Object.values(cast)]),
+            pick(Object.values(cast)),
+          ];
+          const step = pick([
+            `grant create on schema ${home} to ${taker} with grant option`,
+            `grant create on schema ${home} to ${taker} with grant option`,
+            `grant create on schema ${home} to ${pick([taker, 'public'])}`,
+            `revoke create on schema ${home} from ${taker} cascade`,
+          ]);
+          return `begin set role ${giver}; ${step}; reset role; exception when others then null; end;`;
+        });
+        await server.execute(raw(`create schema ${home}`));
+        await server.execute(raw(`grant usage on schema ${home} to ${ROLE}`));
+        await server.execute(raw(`do $$ begin ${steps.join(' ')} end $$`));
+      }
+      const over = `alter role ${ROLE} in database ${name} set search_path = `;
+      await server.execute(raw(`${over}${homes.join(', ')}`));
+      const holding = async (home: string): Promise<readonly string[]> =>
+        (
+          (await server?.query<{ role: string }>(
+            raw(
+              `select coalesce(r.rolname::text, 'public') as role from pg_namespace n cross join lateral aclexplode(n.nspacl) a left join pg_roles r on r.oid = a.grantee where n.nspname = '${home}' and a.privilege_type = 'CREATE' and a.grantee <> n.nspowner`,
+            ),
+          )) ?? []
+        ).map(({ role }) => role);
+      let handedBack = 0;
+      for (const { cause, fix: line } of await warned()) {
+        const home = /schema "(g\d+)"/.exec(cause)?.[1] ?? expect.unreachable(cause);
+        const before = labels(await holding(home));
+        const said = await settle(line);
+        const after = await holding(home);
+        const kept = labels(after);
+        const lost = before.filter((each) => !kept.includes(each));
+        if (line.includes('set role')) handedBack += 1;
+        expect([home, after.includes('public'), kept.includes('migrator')]).toEqual([
+          home,
+          false,
+          true,
+        ]);
+        expect([home, ...kept]).not.toContain('serving');
+        expect([home, ...kept]).not.toContain('group');
+        expect([home, line, ...said]).toEqual([
+          home,
+          line,
+          ...lost.filter((each) => each !== 'serving' && each !== 'group'),
+        ]);
+      }
+      expect(handedBack).toBeGreaterThan(5);
+      expect(await warned()).toEqual([]);
+      await server.execute(raw(`${over}aside, public`));
       // And where nothing says who it is, the command names nobody it cannot know.
       await server.execute(raw('drop table x_migrations'));
       const fix = (await warned())[0]?.fix ?? '';

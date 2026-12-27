@@ -248,7 +248,10 @@ describe('unit · frozen-clock-limit · what is right', () => {
       `((at: number) => ${late})(1)`,
     ]) {
       const inner = `const old = (started: number) => ${some} && ${within} && ${late};`;
-      expect(found(inner, two), some).toEqual(['limit Date.now() - at']);
+      // The one behind the inner function, and not the one in it, which reads the same.
+      const [only, ...more] = frozenElapsed(two + inner);
+      expect(only?.index, some).toBe((two + inner).lastIndexOf(late));
+      expect(more).toEqual([]);
     }
     // One that answers another: both are over at the same place.
     const curried = `const old = (started: number) => (at: number) => ${within} && ${late};`;
