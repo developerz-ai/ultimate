@@ -53,10 +53,10 @@ export const config = defineRoute({
   offline: 'runtime',
   hydrate: 'idle',
   // What each earlier raise bought is in this file's `git log`.
-  // measured: 309,171 B (2026-12-26; x build --target static). why: the shared page boot
-  // compares every held channel position across tabs and heartbeats before reporting live.
-  // Raised from 299kb to 302kb.
-  budget: { js: '302kb' },
+  // measured: 309,469 B (2026-12-27; x build --target static; main built the same way: 309,171) — why:
+  // the page boot +298 B: `core`'s actor says which facts it knows by name alone, and refuses to read
+  // one it does not hold. Raised 302kb → 302.5kb.
+  budget: { js: '302.5kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.
   load: async ({ url }) => ({
     connections: await runConnections({ orgId: useActor().orgId }),
