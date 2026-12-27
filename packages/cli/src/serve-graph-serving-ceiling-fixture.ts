@@ -466,5 +466,8 @@
  * Raised 1765 to 1766 (2026-12-26, #2043 combined merge): `realtime/src/channel-position.ts`, the shared
  * invalidation token that closes the page-read/join gap without retaining application events.
  * Keeps #2054's reserved modules for the open parts of #2004, plus this separate module.
+ * raised 1766 → 1768, measured 1768 with every open part of #2004 merged (2026-12-27, #2044): query ×2, what
+ * a read asks its rule with (`read-context.ts`) and whether the actor's facts held still under it
+ * (`actor-moved.ts`).
  */
-export const SERVING_ROLE_CEILING = 1766;
+export const SERVING_ROLE_CEILING = 1768;
