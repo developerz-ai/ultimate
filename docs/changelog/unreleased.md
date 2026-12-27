@@ -1,5 +1,13 @@
 # Unreleased
 
+### Highlights
+
+- **A list or a live screen of yours can show fewer rows, and that is the fix.** The rule of a policy that reads `row`, and every `scoped()` inside an `and()`, now holds on every read alike: over HTTP, in MCP, in `.page()` and on a live screen, which sends what the query's `sql` returns and nothing else. A scope that a live screen or a source cannot apply is refused with `X_QUERY_SCOPE_UNCOMPOSABLE`, not served without it. [Find the rows that go](https://github.com/developerz-ai/ultimate/wiki/Upgrading#3340-which-rows-go) before you upgrade.
+- **With `database.rowSecurity`, run `x doctor` before the deploy, then `x db gen "row security"` and `x db migrate`.** That migration takes the right to create objects in your schema from the roles that serve, and stops when one of them owns something there. With `partitionBy` as well, no new partition is made until it has run.
+- **Renaming a column keeps its values.** `x db gen` asks whether a column that left was renamed or dropped, and `rename title to headline` answers it. Views are rebuilt only where they have to be, and keep what was granted on them.
+- **Job steps side by side run once.** A step next to a `step.sleep` or a `step.waitForEvent` could run, and charge, a second time. Put a call of your own that stands before such a step into a `step.run`: the step behind it no longer starts once the job has gone back to the queue.
+- **Index your search content again** if you use `chunkDocument()` or `indexDocument()`: the stored text had gaps in prices, links and decimals.
+
 ### Fixed
 
 - `@ultimat3/cli`: a test helper under `packages/db/src` is no longer part of the schema. The `drift` step asked for `x db gen` when one was added or edited, and the re-recorded hash then collided with every open branch that brought a migration. Left out are `*.fixture.ts`, `*-fixture.ts` and a folder called `testing/`, as `*.test.ts` was before. A seed or SQL kept as text there still counts. Nothing to do on the upgrade: a hash recorded before stays valid. The first edit of such a helper may ask for `x db gen` once more, unless a migration was generated since (#1949).
