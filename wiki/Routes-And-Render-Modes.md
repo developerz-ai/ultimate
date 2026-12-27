@@ -543,7 +543,8 @@ export async function feedPublications(siteUrl: string) {
     description: 'Published articles from our team.',
     siteUrl,
     language: 'en',
-    feedUrl: addresses,
+    feedUrl: addresses.rss,
+    feedUrls: addresses,
   }, await loadPublicFeedItems());
   return [
     { path: addresses.rss, body: bodies.rss, contentType: 'application/rss+xml; charset=utf-8' },
@@ -553,9 +554,8 @@ export async function feedPublications(siteUrl: string) {
 }
 ```
 
-All three object keys are required. Each value may be a path resolved against `siteUrl` or an
-absolute URL. A string `feedUrl` remains supported and supplies the same self address to all
-three formats, unchanged. The object supplies the corresponding format's self address instead.
+Each address may be a path resolved against `siteUrl` or an absolute URL. `feedUrl` alone is the self
+address of all three formats; `feedUrls` supplies a format's own, and one left out has `feedUrl`.
 Addresses describe publication; they do not
 create endpoints. In this recipe the same three site-relative paths name the self addresses,
 runtime routes and static files. If you change an address, publish there too.

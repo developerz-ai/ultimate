@@ -89,6 +89,30 @@ describe('noteFindings', () => {
     expect(at('\n')).toEqual([[REFUSED, `${DIR}/a.md`]]);
   });
 
+  test('a link by a path is named: the release moves the note out of the folder it is read from', () => {
+    const wiki = 'https://github.com/developerz-ai/ultimate/wiki/Upgrading';
+    const lines = [
+      '### Fixed',
+      '',
+      `- whole ([a](${wiki})), with a title ([a](${wiki} "Guide")), in brackets ([a](<${wiki}>)).`,
+      '- in code: `[label](path)`, `handlers[name](request)`; [on the page](#fixed).',
+      '- by a path ([b](../../../wiki/Money.md)).',
+      '- with a title ([c](../../../wiki/Time.md "Guide")).',
+      '- in brackets ([d](<../../../wiki/Mail.md>)), after a blank ([e]( ../../../wiki/Jobs.md)).',
+      '- over two',
+      '  lines ([f',
+      '  g](../../../wiki/Cache.md)).',
+    ];
+    const read = (name: string) =>
+      noteFindings({ notes: [note(name, lines.join('\n'))], strays: [] });
+    expect(read('a.md').map(({ at }) => at)).toEqual(
+      [5, 6, 7, 7, 10].map((line) => `${DIR}/a.md:${line}`),
+    );
+    expect(read('a.md')[0]?.fix).toStartWith(`grep -n -- '](' ${DIR}/a.md   #`);
+    // The line is pasted into a shell, and a file's name is whatever somebody called it.
+    expect(read('a;reboot.md')[0]?.fix).toStartWith("grep -n -- '](' <note>   #");
+  });
+
   test('a recorded exception belongs to the release, not to one change', () => {
     expect(at(`> **Security exception:** GHSA-x\n\n${FIXED}`)).toEqual([
       [REFUSED, `${DIR}/a.md:1`],

@@ -55,9 +55,11 @@ export function tab(routes: Record<string, Handler>, doc = page('A')) {
   const fetch = (url: string, init?: RequestInit): Promise<Response> => {
     const u = new URL(url);
     const headers = (init?.headers ?? {}) as Record<string, string>;
-    calls.push(
-      `${init?.method ?? 'GET'} ${u.pathname}${u.search} ${headers['x-ultimate-navigation']}`,
-    );
+    // A refresh is a `soft` with a header of its own beside it.
+    const said = headers['x-ultimate-navigation'];
+    const refreshes = headers['x-ultimate-refresh'] === '1' ? 'refresh' : 'soft';
+    const purpose = said === 'soft' ? refreshes : said === 'prefetch' ? said : `unknown:${said}`;
+    calls.push(`${init?.method ?? 'GET'} ${u.pathname}${u.search} ${purpose}`);
     const handler = routes[u.pathname];
     if (handler === undefined) return Promise.reject(new TypeError('network'));
     return Promise.resolve(handler(init));

@@ -20,6 +20,7 @@ import {
   renderHead,
 } from '@ultimat3/render';
 import { buildNavigationScript } from '../src/worker-bundle';
+import { purposeOf } from './client-navigation-purpose-fixture';
 
 const ENTRY = fileURLToPath(new URL('../../render/src/navigation-entry.ts', import.meta.url));
 const script = await buildNavigationScript(process.cwd(), { entry: ENTRY });
@@ -162,7 +163,7 @@ const route = (
   path,
   meta: { name: path, auth: 'public', ...(navigation === undefined ? {} : { navigation }) },
   handler: (request) => {
-    ran.push(`${method} ${path} ${request.raw.headers.get('x-ultimate-navigation') ?? 'full'}`);
+    ran.push(`${method} ${path} ${purposeOf(request.raw.headers)}`);
     for (const watch of [...watchers]) watch();
     return handler(request.raw);
   },

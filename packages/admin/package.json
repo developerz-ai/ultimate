@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/admin",
-  "version": "33.3.0",
+  "version": "33.4.0",
   "description": "Two dashboards: the /_x framework dev panels and the generated, AI-first app admin",
   "keywords": [
     "ultimate",
@@ -46,22 +46,22 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/action": "33.3.0",
-    "@ultimat3/ai": "33.3.0",
-    "@ultimat3/cache": "33.3.0",
-    "@ultimat3/core": "33.3.0",
-    "@ultimat3/db": "33.3.0",
-    "@ultimat3/entity": "33.3.0",
-    "@ultimat3/http": "33.3.0",
-    "@ultimat3/i18n": "33.3.0",
-    "@ultimat3/jobs": "33.3.0",
-    "@ultimat3/mcp": "33.3.0",
-    "@ultimat3/money": "33.3.0",
-    "@ultimat3/policy": "33.3.0",
-    "@ultimat3/query": "33.3.0",
-    "@ultimat3/render": "33.3.0",
-    "@ultimat3/schema": "33.3.0",
-    "@ultimat3/ui": "33.3.0"
+    "@ultimat3/action": "33.4.0",
+    "@ultimat3/ai": "33.4.0",
+    "@ultimat3/cache": "33.4.0",
+    "@ultimat3/core": "33.4.0",
+    "@ultimat3/db": "33.4.0",
+    "@ultimat3/entity": "33.4.0",
+    "@ultimat3/http": "33.4.0",
+    "@ultimat3/i18n": "33.4.0",
+    "@ultimat3/jobs": "33.4.0",
+    "@ultimat3/mcp": "33.4.0",
+    "@ultimat3/money": "33.4.0",
+    "@ultimat3/policy": "33.4.0",
+    "@ultimat3/query": "33.4.0",
+    "@ultimat3/render": "33.4.0",
+    "@ultimat3/schema": "33.4.0",
+    "@ultimat3/ui": "33.4.0"
   },
   "peerDependencies": {
     "@solidjs/web": "^2.0.5",

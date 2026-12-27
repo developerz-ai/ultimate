@@ -5,6 +5,7 @@
 
 // why: Bun has no lstat, and a link must be told from the file it points at.
 import { lstatSync } from 'node:fs';
+import { renderFixShellArg } from '../../packages/core/src/error-render';
 import { NOTES_DIR, UNRELEASED_PATH } from './changelog-format';
 import { BULLET, misfiled, stillPending } from './changelog-pending';
 import {
@@ -64,16 +65,37 @@ export async function readNotes(root: string): Promise<NotesRead> {
   return { notes, strays };
 }
 
-/** What the release would lose or misfile: each such line, a note that says nothing, each stray. */
+/** An address in full, or a place on the page itself: what a link still leads to from another folder. */
+const LEADS_FROM_ANYWHERE = /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i;
+
+/** What the release would lose, misfile or break: each such line, a note that says nothing, each stray. */
 export function noteFindings({ notes, strays }: NotesRead): readonly Finding[] {
   return [
     ...notes.flatMap((note) =>
       note.text.trim() === ''
         ? [lost(note.path, 'is empty')]
-        : misfiled(note.path, note.text.split('\n')),
+        : [...misfiled(note.path, note.text.split('\n')), ...brokenLinks(note)],
     ),
     ...strays.map((path) => lost(path, 'is not a regular `.md` file, and nothing reads it')),
   ];
+}
+
+/** Each link by a path: it is read from this folder, and the release moves the note one up. */
+function brokenLinks({ path, text }: Note): readonly Finding[] {
+  const targets = new Set<string>();
+  Bun.markdown.render(text, {
+    link: (children, { href }) => {
+      if (!LEADS_FROM_ANYWHERE.test(href)) targets.add(href);
+      return children;
+    },
+  });
+  const lines = text.split('\n');
+  return [...targets].map((target) => ({
+    code: 'X_DOC_CHANGELOG_SECTION_INVALID',
+    cause: `${path} links ${target}, a path from this folder, and the release moves the note to docs/changelog/, where it leads nowhere`,
+    fix: `grep -n -- '](' ${renderFixShellArg(path, '<note>')}   # write the address in full: https://github.com/developerz-ai/ultimate/wiki/<Page>#<heading>`,
+    at: `${path}:${lines.findIndex((line) => line.includes(target)) + 1}`,
+  }));
 }
 
 const lost = (path: string, said: string): Finding => ({

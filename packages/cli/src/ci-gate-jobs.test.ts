@@ -141,6 +141,7 @@ describe('ci-gate-jobs · a fetch of tags alone', () => {
       false,
     ],
     ['nor one stored as the base', 'git fetch origin refs/tags/v1:refs/remotes/origin/main', false],
+    ['nor in quotes', "git fetch origin 'refs/tags/v1:refs/remotes/origin/main'", false],
     ['nor one with a branch beside it', 'git fetch origin refs/tags/v1 main', false],
     ['nor one before a fetch', 'git fetch origin tag v1; git fetch origin main', false],
   ])('brings no base: %s', (_what, fetch, lacks) => {

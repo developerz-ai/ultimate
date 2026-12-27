@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CLIENT_NAVIGATION_HEADER } from '@ultimat3/core';
+import { CLIENT_NAVIGATION_HEADER, CLIENT_NAVIGATION_REFRESH_HEADER } from '@ultimat3/core';
 import { PwaNoOfflineFallbackError } from './errors';
 import { offlineFallbackSource, requireOfflineFallback } from './offline-fallback';
 
@@ -211,18 +211,19 @@ describe('requireOfflineFallback', () => {
     test('a soft navigation from the client router is answered with the offline document', async () => {
       const fallback = requireOfflineFallback({ fallback: '/offline' });
       const run = handler(offlineFallbackSource(fallback, ['en']), precached);
-      const visit = (url: string, purpose: string) =>
+      const visit = (url: string, purpose: string, also: Record<string, string> = {}) =>
         run({
           mode: 'cors',
           destination: '',
           url,
-          headers: new Headers({ [CLIENT_NAVIGATION_HEADER]: purpose }),
+          headers: new Headers({ [CLIENT_NAVIGATION_HEADER]: purpose, ...also }),
         });
       const soft = await visit('https://x.test/casos', 'soft');
       expect([soft.status, await soft.text()]).toEqual([200, 'offline page']);
       expect((await visit('https://x.test/casos', 'prefetch')).status).toBe(503);
       // Nobody asked for it: the page on screen stays, instead of turning into "you are offline".
-      expect((await visit('https://x.test/casos', 'refresh')).status).toBe(503);
+      const again = { [CLIENT_NAVIGATION_REFRESH_HEADER]: '1' };
+      expect((await visit('https://x.test/casos', 'soft', again)).status).toBe(503);
       const bare = await run({ mode: 'cors', destination: '', url: 'https://x.test/casos' });
       expect(bare.status).toBe(503);
     });

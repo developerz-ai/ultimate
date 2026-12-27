@@ -13,6 +13,7 @@ import {
   CLIENT_BUILD_META,
   CLIENT_NAVIGATION_HEADER,
   CLIENT_NAVIGATION_LOCATION_HEADER,
+  CLIENT_NAVIGATION_REFRESH_HEADER,
   CLIENT_NAVIGATION_REFUSED_HEADER,
   CLIENT_NAVIGATION_SCOPE_HEADER,
   CLIENT_NAVIGATION_SURFACE_HEADER,
@@ -56,9 +57,10 @@ export function fetchDocument(
 ): Promise<Answer> {
   const headers: Record<string, string> = {
     accept: 'text/html,application/xhtml+xml',
-    [CLIENT_NAVIGATION_HEADER]: purpose,
+    [CLIENT_NAVIGATION_HEADER]: purpose === 'refresh' ? 'soft' : purpose,
     [CLIENT_NAVIGATION_SURFACE_HEADER]: metaOf(doc, NAVIGATION_META) ?? '',
   };
+  if (purpose === 'refresh') headers[CLIENT_NAVIGATION_REFRESH_HEADER] = '1';
   const scope = metaOf(doc, CLIENT_SCOPE_META);
   if (scope !== null) headers[CLIENT_NAVIGATION_SCOPE_HEADER] = scope;
   // GET only: a skewed GET is refused before any route runs; a POST is never refused mid-submit.
@@ -77,6 +79,10 @@ export function fetchDocument(
     .then(async (response) => {
       const contentType = response.headers.get('content-type') ?? '';
       const opaqueRedirect = response.type === 'opaqueredirect';
+      // A worker older than the refresh header answers offline with its own page, `200`, whose address
+      // is not the one asked for: to a refresh that is what the newer worker says, no answer now.
+      const standsIn =
+        purpose === 'refresh' && new URL(response.url || url).pathname !== new URL(url).pathname;
       const isHtml = /^\s*text\/html\b/i.test(contentType);
       // A prefetch is read whole: it is held for a click that may never come, and a held stream
       // would keep its request open until its slowest hole closed.
@@ -93,7 +99,7 @@ export function fetchDocument(
       }
       const location = response.headers.get(CLIENT_NAVIGATION_LOCATION_HEADER);
       return {
-        status: response.status,
+        status: standsIn ? 503 : response.status,
         opaqueRedirect,
         location: location === null ? null : new URL(location, url).href,
         refused: response.headers.has(CLIENT_NAVIGATION_REFUSED_HEADER),

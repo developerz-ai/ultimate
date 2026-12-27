@@ -59,7 +59,10 @@ export const config = defineRoute({
   // why: the client router +4,885 B (33,981 → 38,866): a form is submitted without a page load, a
   // refused one keeps what was typed, and Back keeps an unsent draft, and the inline runtime +135
   // B. Raised 37.5kb → 42.5kb.
-  budget: { js: '42.5kb' },
+  // measured: 43,662 B (2026-12-27, the same way) — why: the client router +137 B: a refresh says
+  // what it is, and takes no other page for its answer, so an offline service worker, an older one
+  // too, leaves the page on screen. Raised 42.5kb → 43kb.
+  budget: { js: '43kb' },
   /**
    * The org the draft is written in, and what the last submission left: `createPost` declares
    * `native`, so a refused draft lands back HERE (`refusal: () => '/posts/new'`) and this read —

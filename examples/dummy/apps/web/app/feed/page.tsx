@@ -64,7 +64,10 @@ export const config = defineRoute({
   // the page boot +1,024 B: rows that share an id are told apart by their record key, in a live window
   // and in the place a page comes back with, and `core`'s actor says which facts it knows by name
   // alone. Raised 274kb → 274.5kb.
-  budget: { js: '274.5kb' },
+  // measured: 281,175 B (2026-12-27, the same way) — why: the client router +137 B: a refresh says
+  // what it is, and takes no other page for its answer, so an offline service worker, an older one
+  // too, leaves the page on screen. Raised 274.5kb → 275kb.
+  budget: { js: '275kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
 

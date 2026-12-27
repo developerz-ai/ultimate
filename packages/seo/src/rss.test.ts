@@ -70,7 +70,7 @@ describe('buildFeed', () => {
 
   test('each format names its own supplied relative self address', () => {
     const feed = buildFeed(
-      { ...CHANNEL, feedUrl: { rss: '/r.xml', atom: '/a.xml', json: '/j.xml' } },
+      { ...CHANNEL, feedUrls: { rss: '/r.xml', atom: '/a.xml', json: '/j.xml' } },
       ITEMS,
     );
     expect(feed.rss).toContain(
@@ -86,7 +86,7 @@ describe('buildFeed', () => {
     const feed = buildFeed(
       {
         ...CHANNEL,
-        feedUrl: {
+        feedUrls: {
           rss: 'https://feeds.example.com/r.xml?lang=en&limit=10',
           atom: 'https://feeds.example.com/a.xml?lang=en&limit=10',
           json: 'https://feeds.example.com/j.xml?lang=en&limit=10',
@@ -120,12 +120,12 @@ describe('a channel published in three formats', () => {
   };
 
   test('each document names its own address, a path or a whole URL', () => {
-    const feedUrl = {
+    const feedUrls = {
       rss: '/blog/rss.xml',
       atom: '/blog/atom.xml',
       json: 'https://feeds.ultimate.dev/blog.json',
     };
-    expect(selves({ ...CHANNEL, feedUrl })).toEqual({
+    expect(selves({ ...CHANNEL, feedUrls })).toEqual({
       rss: 'https://ultimate.dev/blog/rss.xml',
       atom: 'https://ultimate.dev/blog/atom.xml',
       json: 'https://feeds.ultimate.dev/blog.json',
@@ -134,7 +134,7 @@ describe('a channel published in three formats', () => {
 
   test('none of the three is named in a document that is not it', () => {
     const feed = buildFeed(
-      { ...CHANNEL, feedUrl: { rss: '/r.xml', atom: '/a.xml', json: '/j.json' } },
+      { ...CHANNEL, feedUrls: { rss: '/r.xml', atom: '/a.xml', json: '/j.json' } },
       ITEMS,
     );
     const named = (text: string): readonly string[] =>
@@ -149,9 +149,19 @@ describe('a channel published in three formats', () => {
   test('one string is the address of all three documents', () => {
     const one = 'https://ultimate.dev/blog/feed.xml';
     expect(selves(CHANNEL)).toEqual({ rss: one, atom: one, json: one });
-    // `satisfies` checks the input contract without widening this string fixture to the union.
-    const read: string = CHANNEL.feedUrl;
+    // An app of 33.3 reads the address back as the string it is.
+    const channel: FeedChannel = CHANNEL;
+    const read: string = channel.feedUrl;
     expect(read).toBe('/blog/feed.xml');
+  });
+
+  test('a format with no address of its own has the one of the channel', () => {
+    const one = 'https://ultimate.dev/blog/feed.xml';
+    expect(selves({ ...CHANNEL, feedUrls: { atom: '/blog/atom.xml' } })).toEqual({
+      rss: one,
+      atom: 'https://ultimate.dev/blog/atom.xml',
+      json: one,
+    });
   });
 });
 
