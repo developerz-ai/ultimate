@@ -179,20 +179,25 @@ describe.skipIf(process.platform !== 'linux')('unit · test weights · how old t
   const trees = tempTrees();
   afterAll(() => trees.dispose());
 
-  async function asked(daysOld: number): Promise<{ code: number | null; out: string }> {
+  /** What the step reads for now: its own clock moved on while a slow runner started it. */
+  const NOW = Date.parse('2026-12-25T06:00:00.000Z');
+
+  async function asked(secondsOld: number): Promise<{ code: number | null; out: string }> {
     const cwd = trees.make('weights-age-');
-    const measuredAt = new Date(systemNow() - daysOld * 86_400_000).toISOString();
+    const measuredAt = new Date(NOW - secondsOld * 1_000).toISOString();
     await Bun.write(
       join(cwd, WEIGHTS_FILE),
       JSON.stringify({ measuredAt, source: 's', files: {} }),
     );
     const { step } = await ageStep();
-    const child = Bun.spawnSync(['bash', '-e', '-c', text(step?.run)], { cwd, timeout: 30_000 });
+    // `date +%s` alone is the clock; `date -d <instant>` reads the one it is given.
+    const clock = `date() { if [ "$*" = '+%s' ]; then echo ${String(NOW / 1_000)}; else command date "$@"; fi; }`;
+    const child = Bun.spawnSync(['bash', '-e', '-c', `${clock}\n${text(step?.run)}`], {
+      cwd,
+      timeout: 30_000,
+    });
     return { code: child.exitCode, out: child.stdout.toString() };
   }
-
-  const systemNow = (): number =>
-    Number(Bun.spawnSync(['date', '+%s'], { timeout: 10_000 }).stdout.toString()) * 1_000;
 
   const ageStep = async () => {
     const steps = jobOf(await readWorkflow('ci.yml'), 'packages-merge').steps ?? [];
@@ -205,14 +210,15 @@ describe.skipIf(process.platform !== 'linux')('unit · test weights · how old t
   });
 
   test('three weeks are fine, and past them the step is red with the command that measures anew', async () => {
-    const minute = 1 / (24 * 60);
-    expect((await asked(21 - minute)).code).toBe(0);
+    const weeks = 21 * 86_400;
+    const { code: fine, out: age } = await asked(weeks);
+    expect(fine).toBe(0);
+    expect(age).toContain('was measured 21 d 0 h ago');
     // By the second, not by whole days: 21 days and 23 hours passed as 21.
-    const { code, out } = await asked(21 + minute);
+    const { code, out } = await asked(weeks + 1);
     expect(code).toBe(1);
-    expect((await asked(22)).code).toBe(1);
     expect(out).toContain('::error title=Test weights are over 21 days old::');
-    expect(out).toContain('fix: gh run download <run-id> -R developerz-ai/ultimate -p');
+    expect(out).toContain('gh run download "$run" -R developerz-ai/ultimate -p');
     expect(out).toContain('bun run scripts/test-weights.ts .x/ci-run/*');
   });
 });

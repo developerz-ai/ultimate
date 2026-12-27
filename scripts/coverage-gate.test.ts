@@ -177,9 +177,26 @@ describe('the ratchet', () => {
     const pin = { lines: 95, funcs: 94.3, why: 'a lower bound' };
     for (const funcs of [COVERAGE_TARGET - 0.1, COVERAGE_TARGET, COVERAGE_TARGET + 0.01])
       expect(judge(reading(96.86, funcs), pin).findings, String(funcs)).toEqual([]);
-    expect(judge(reading(96.86, TARGET_CLEARED), pin).findings[0]?.code).toBe(
-      'X_COVERAGE_PIN_STALE',
-    );
+    // Written out, and each metric alone short of it: read off the constant, any margin passed.
+    const codes = (lines: number, funcs: number) =>
+      judge(reading(lines, funcs), pin).findings.map(({ code }) => code);
+    expect(codes(95.5, 95.5)).toEqual(['X_COVERAGE_PIN_STALE']);
+    expect([codes(95.49, 95.5), codes(95.5, 95.49)]).toEqual([[], []]);
+    expect(TARGET_CLEARED).toBe(95.5);
+  });
+
+  // It said to raise the pin to 95/95, and a pin at the target is refused by the test of the table.
+  test('the pin a stale one is raised to is a pin: under the target, in one metric at least', () => {
+    const pin = { lines: 86, funcs: 91, why: 'far under it' };
+    const raised = (lines: number, funcs: number) =>
+      judge(reading(lines, funcs), pin).findings.map(
+        ({ fix }) => /to lines: (\d+), funcs: (\d+)/.exec(fix)?.slice(1).map(Number) ?? 'deleted',
+      );
+    expect(raised(94.9, 94.9)).toEqual([[94, 94]]);
+    expect(raised(97.2, 94.9)).toEqual([[97, 94]]);
+    // Held by the pin it has, and about to be clear of it.
+    expect([raised(95.4, 95.4), raised(97.2, 95), raised(95, 97.2)]).toEqual([[], [], []]);
+    expect(raised(95.5, 95.5)).toEqual(['deleted']);
   });
 
   test('a package over the target with no pin is silent', () => {
@@ -259,6 +276,21 @@ describe('a suite that fails alone', () => {
       const files = ['src/tok-in-a-name.test.ts'];
       const ran = { code: null, output, timedOut: true };
       expect(unitFailure('core', ran, 1_000, files)?.cause).toEndWith('never reported: (none)');
+    } finally {
+      delete process.env['ZZ_SECRET_TOKEN'];
+    }
+  });
+
+  // It timed out before its header, so its path is the finding's own word and none of the output's.
+  test('a file that never reported is named without the secret value in its name', () => {
+    process.env['ZZ_SECRET_TOKEN'] = 'tok-in-a-name';
+    try {
+      const files = ['src/tok-in-a-name.test.ts', 'src/plain.test.ts'];
+      const ran = { code: null, output: '(pass) a [1.00ms]', timedOut: true };
+      const cause = unitFailure('core', ran, 1_000, files)?.cause ?? '';
+      expect(cause).not.toContain('tok-in-a-name');
+      expect(cause).toContain('[redacted]');
+      expect(cause).toContain('src/plain.test.ts');
     } finally {
       delete process.env['ZZ_SECRET_TOKEN'];
     }

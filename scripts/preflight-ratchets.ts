@@ -7,7 +7,8 @@
 //   bun run scripts/preflight-ratchets.ts [<name>…]   # default: all of them
 //
 // A ratchet that throws, or whose module does not load, answers no line: `preflight` then runs that
-// one alone, where a crash and a half-written import each have a finding of their own.
+// one alone, where a crash and a half-written import each have a finding of their own. The batch
+// exits 1 for either, and for a check that is red, once every verdict it has is out.
 
 import { parseScriptArgs } from './lib/args';
 import type { ScriptResult } from './lib/log';
@@ -34,6 +35,31 @@ export const RATCHET_CHECKS: Readonly<Record<CheapRatchet, () => Promise<{ check
   'vanished-tests': () => import('./vanished-tests'),
 };
 
+/** Each check's document, as it settles; `false` when one was red or gave none. */
+export async function answerRatchets(
+  root: string,
+  checks: Readonly<Record<string, () => Promise<{ check: Check }>>>,
+  write: (text: string) => void = writeOut,
+): Promise<boolean> {
+  let green = true;
+  for (const [name, load] of Object.entries(checks)) {
+    const started = performance.now();
+    try {
+      const { check } = await load();
+      const result = await check(root);
+      const ms = Math.round(performance.now() - started);
+      const data = typeof result.data === 'object' ? { ...result.data, ms } : { ms };
+      write(`${render({ ...result, script: name, data }, true)}\n`);
+      if (!result.ok) green = false;
+    } catch (error) {
+      // No line for this one: its own process says what is wrong, with the finding a person reads.
+      console.error(`${name}:`, error);
+      green = false;
+    }
+  }
+  return green;
+}
+
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const all = Object.keys(RATCHET_CHECKS);
@@ -47,20 +73,7 @@ if (import.meta.main) {
     const findings = [refused.toFinding()];
     report({ ok: false, script: 'preflight-ratchets', summary: 'refused', findings }, args.json);
   }
-  const root = repoRoot();
   const wanted = args.positionals.length > 0 ? args.positionals : all;
-  for (const [name, load] of Object.entries(RATCHET_CHECKS)) {
-    if (!wanted.includes(name)) continue;
-    const started = performance.now();
-    try {
-      const { check } = await load();
-      const result = await check(root);
-      const ms = Math.round(performance.now() - started);
-      const data = typeof result.data === 'object' ? { ...result.data, ms } : { ms };
-      writeOut(`${render({ ...result, script: name, data }, true)}\n`);
-    } catch (error) {
-      // No line for this one: its own process says what is wrong, with the finding a person reads.
-      console.error(`${name}:`, error);
-    }
-  }
+  const checks = Object.entries(RATCHET_CHECKS).filter(([name]) => wanted.includes(name));
+  if (!(await answerRatchets(repoRoot(), Object.fromEntries(checks)))) process.exitCode = 1;
 }

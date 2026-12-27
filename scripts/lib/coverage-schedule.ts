@@ -238,9 +238,9 @@ export function timedOutFinding(
   files: readonly string[],
 ): { code: string; cause: string; fix: string } {
   // Cut whole, before a line is taken from it: this stands in a public CI log. The second one reads
-  // it as printed, and answers with names of its own list alone.
+  // it as printed, so a path is found in it, and what it answers is cut after: a path holds one too.
   const last = lastTestLines(redactedText(output), 6).join(' | ') || '(nothing)';
-  const silent = unreportedFiles(output, files).slice(0, 12).join(', ') || '(none)';
+  const silent = redactedText(unreportedFiles(output, files).slice(0, 12).join(', ')) || '(none)';
   return {
     code: 'X_SPAWN_TIMED_OUT',
     cause: `bun test ${test} did not finish within ${String(timeoutMs)} ms and was killed; the last it printed: ${last}; never reported: ${silent}`,

@@ -100,6 +100,9 @@ describe('runTutorials', () => {
     expect(divergence(step, { code: 1, output, cwd: '/' })).toEndWith(
       'ended with 1 and printed ✗ e2e 9.1s | ✗ 1 of 21 steps failed, its first cause: no browser',
     );
+    // An empty cause is none: what stands on the next line is another step's.
+    const empty = '✗ e2e 9.1s\n    cause:   \n✓ policy 0.0s';
+    expect(divergence(step, { code: 1, output: empty, cwd: '/' })).toEndWith('printed ✗ e2e 9.1s');
     expect(divergence(step, { code: 0, output: '✓ a\n✓ b', cwd: '/' })).toEndWith(
       'printed ✓ a | ✓ b',
     );
@@ -127,6 +130,14 @@ describe('runTutorials', () => {
     const tail = told('', 2, key);
     expect(tail).toContain('it exited 2');
     expect(tail).not.toContain('hunter2');
+    // The page's own words too, where the run said something else, and the command it was told of.
+    for (const why of [
+      told(`\`\`\`text\n✓ up at ${URL}\n\`\`\``, 0, '✓ down'),
+      told(`\`\`\`json\n{"at":"${URL}"}\n\`\`\``, 0, '{}'),
+    ]) {
+      expect(why).toContain(cut);
+      expect(why).not.toContain('hunter2');
+    }
     // What the page shows is compared with what was printed, not with what may be shown of it.
     expect(told(`\`\`\`text\n✓ up at ${URL}\n\`\`\``, 0, `✓ up at ${URL}`)).toBeUndefined();
   });

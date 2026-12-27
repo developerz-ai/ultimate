@@ -24,26 +24,22 @@ const record = (value: unknown): Readonly<Record<string, unknown>> =>
  * Every job a green PR run of the same tree already answered. `compose-deploy` and `macos` are in
  * it: both run on a pull request too, on the same bytes, and neither asks anything of `main`.
  * `PATH_SKIPPED` are reused the same way, and skipped too when `changes` proved the diff prose.
- * `packages` is not: its shards start, and each asks that for itself (`ci-workflow-changes.test.ts`).
+ * `packages` is reused and not among those: where nothing is, its shards start and each asks for
+ * itself whether the diff is prose (`ci-workflow-changes.test.ts`).
  */
 const REUSED = ['gate', 'reference-app-verify', 'packages'] as const;
-const PATH_SKIPPED = [
-  'fault-drills',
-  'scaffold-smoke',
-  'container',
-  'compose-deploy',
-  'windows',
-  'macos',
-] as const;
+const PATH_SKIPPED = ['fault-drills', 'container', 'compose-deploy', 'windows', 'macos'] as const;
 
 /**
  * Never reused: `deploy-proof` keeps its own due rule; `tested` and `changes` are questions;
  * `flaky` reruns a pull request's changed tests and `release-rehearsal` stamps the next minor
  * over them, and both run on nothing else. `verify` and `packages-merge` fold their parts' output.
+ * `scaffold-smoke` runs the rows the reused run left out (`ci-scaffold-rows.test.ts`).
  */
 const OWN_RULE = [
   'tested',
   'changes',
+  'scaffold-smoke',
   'deploy-proof',
   'verify',
   'packages-merge',
@@ -83,13 +79,13 @@ describe('unit · ci.yml · a push a green PR run already tested', () => {
     expect(job('verify').if).toBe(expr(`!cancelled() && ${REUSE_IF}`));
   });
 
-  // A red shard must still reach the merge: a part it never wrote is named there, never skipped.
-  // Skipped when its shards are, by `tested`, or when they measured nothing because the diff is prose.
-  // `changes` and the shards ask one action over one diff; had they answered apart, the shards that
-  // measured nothing left no receipt, and the fold names every unit of theirs.
+  // A red shard must still reach the merge: a part it never wrote is named there, never skipped. So
+  // must shards that measured nothing: each says on its receipt that the diff is prose, and the merge
+  // is green only when all of them do. Where one could not read the diff and ran, it is red and names
+  // what the others did not run (`ci-workflow-shape-coverage.test.ts` runs both).
   test('packages-merge folds when a shard is red, and is skipped only when its shards are', () => {
-    expect([...needsOf(job('packages-merge'))].sort()).toEqual(['changes', 'packages', 'tested']);
-    expect(job('packages-merge').if).toBe(expr(`!cancelled() && ${REUSE_IF} && ${PATH_IF}`));
+    expect([...needsOf(job('packages-merge'))].sort()).toEqual(['packages', 'tested']);
+    expect(job('packages-merge').if).toBe(expr(`!cancelled() && ${REUSE_IF}`));
   });
 
   test('a red or cancelled tested job runs everything: the reuse condition is evaluated past it', () => {
@@ -161,7 +157,8 @@ describe('unit · ci.yml · a push a green PR run already tested', () => {
   });
 
   // The step itself, over the merge GitHub makes of a pull request: the head has the code its base
-  // got too, so the run saw one page move. What it writes is what `x ci tested` reads.
+  // got too, so the run saw one page move. The base has a file the head has not, so the merge is the
+  // tree of neither. What the step writes is what `x ci tested` reads.
   test('the record of a pull request names the merge and the base it was a change of', async () => {
     const run = text((job('verify').steps ?? []).find((step) => step.id === 'tree')?.run);
     await using tree = tempTree('x-tested-tree-');
@@ -181,12 +178,14 @@ describe('unit · ci.yml · a push a green PR run already tested', () => {
       expect([code, err]).toEqual([0, '']);
       return out.trim();
     };
-    const save = 'git add a.md a.ts && git -c commit.gpgsign=false commit -qm';
+    const save = 'git add . && git -c commit.gpgsign=false commit -qm';
     await sh(`git init -q -b main; touch a.md a.ts; ${save} start; git checkout -qb pr
       echo code > a.ts; echo page > a.md; ${save} change; git checkout -q main
-      echo code > a.ts; ${save} 'the same code'
+      echo code > a.ts; touch base.ts; ${save} 'the same code'
       git -c commit.gpgsign=false merge -q --no-ff -m merge pr`);
-    const [merged, base] = (await sh("git rev-parse 'HEAD^{tree}' 'HEAD^1^{tree}'")).split('\n');
+    const trees = await sh("git rev-parse 'HEAD^{tree}' 'HEAD^1^{tree}' 'HEAD^2^{tree}'");
+    const [merged, base] = trees.split('\n');
+    expect(new Set(trees.split('\n')).size).toBe(3);
     const recorded = async (event: string) => {
       const output = join(tree.path, `${event}.txt`);
       await sh(run, { GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output });

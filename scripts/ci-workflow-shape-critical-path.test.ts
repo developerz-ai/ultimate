@@ -24,7 +24,7 @@ const waitsOn = (name: string): readonly string[] =>
 /** The only waits a pull request may have, and the data each carries. */
 const EDGES: Readonly<Record<string, readonly string[]>> = {
   verify: ['gate'],
-  'packages-merge': ['changes', 'packages'],
+  'packages-merge': ['packages'],
 };
 /**
  * Skipped when `changes` says the diff is prose, so they wait for its answer and nothing else. Not

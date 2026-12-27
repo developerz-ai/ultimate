@@ -150,8 +150,9 @@ export async function editFile(edit: TutorialEdit, cwd: string): Promise<StepRun
 
 /**
  * Why one run is not what its page says, or `undefined` when it is. The page is held to what was
- * printed; what is said of that is in CI's log, so all of it is taken from the whole output cut once:
- * a credential that a line or a tail was cut out of is not known for one.
+ * printed; what is said of either is in CI's log, so the page's words are redacted there, and the
+ * run's are taken from the whole output cut once: a credential that a line or a tail was cut out of is
+ * not known for one.
  */
 export function divergence(step: TutorialStep, ran: StepRun): string | undefined {
   const raw = summaryLines(ran.output);
@@ -161,13 +162,13 @@ export function divergence(step: TutorialStep, ran: StepRun): string | undefined
     const printed = summaryLines(output);
     // What went red says more than what came last: a gate goes on to its last step all the same.
     const red = printed.filter((line) => line.startsWith('✗'));
-    const cause = /^\s*cause:\s*(.+)$/m.exec(output)?.[1]?.slice(0, 400);
+    const cause = /^[ \t]*cause:[ \t]*(\S.*)$/m.exec(output)?.[1]?.slice(0, 400);
     const lines = (red.length === 0 ? printed.slice(-3) : red.slice(0, 3)).join(' | ');
     const shown = printed.length === 0 ? 'no ✓/✗ line' : lines;
-    return `the page shows "${missing[0]}", and the run ended with ${String(ran.code)} and printed ${shown}${cause === undefined ? '' : `, its first cause: ${cause}`}`;
+    return `the page shows "${redactedText(missing[0] ?? '')}", and the run ended with ${String(ran.code)} and printed ${shown}${cause === undefined ? '' : `, its first cause: ${cause}`}`;
   }
   if (step.answer !== undefined && !matchesSummary(step.answer, [ran.output.trim()])) {
-    return `the page shows it answering ${step.answer}, and it answered ${output || 'nothing'}`;
+    return `the page shows it answering ${redactedText(step.answer)}, and it answered ${output || 'nothing'}`;
   }
   const failing = step.expected.some((line) => line.startsWith('✗'));
   if (ran.code !== 0 && !failing) {
@@ -244,7 +245,7 @@ export async function runTutorials(
     if (why !== undefined) {
       const finding: Finding = {
         code: 'X_DOC_TUTORIAL_DIVERGED',
-        cause: `${at} runs \`${step.command.split('\n')[0] ?? ''}\`, and ${why} — the ${String(steps.length - ran - skipped.length)} step(s) after it were not run`,
+        cause: `${at} runs \`${redactedText(step.command).split('\n')[0] ?? ''}\`, and ${why} — the ${String(steps.length - ran - skipped.length)} step(s) after it were not run`,
         fix: `${RERUN}   # then edit ${at} and the text fence below it to what the run printed, or fix the generator or command that printed it`,
         at,
       };

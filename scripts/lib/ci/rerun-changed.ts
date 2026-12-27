@@ -73,37 +73,45 @@ export interface RerunPlan {
  * How often each path runs: `RERUN_LEAST` times whatever it costs, and up to `RERUN_MOST` while the
  * whole stays inside `RERUN_WALL_MS`, the cheapest first, so most files get all five. One file's
  * runs follow each other in one process, so a group lasts at least as long as its dearest file.
+ *
+ * Sorted by cost, a group is a stretch of files: its total is one subtraction and its dearest is its
+ * last. So each count, from the most, takes the longest stretch that fits with all after it at the
+ * least, and every end is asked: two dear files fit together where the one would not fit alone.
  */
 export function rerunPlan(paths: readonly string[], timings: Timings): RerunPlan {
   const files = paths.map((path) => path.replace(/^\.\//, ''));
-  const costs = files.map(costBy(files, timings));
-  const runs = files.map(() => RERUN_LEAST);
-  const estimate = (): number => {
-    // Per count of runs: what its files cost in one run, all of them and the dearest.
-    const sum = new Map<number, number>();
-    const dearest = new Map<number, number>();
-    costs.forEach((ms, at) => {
-      const times = runs[at] ?? RERUN_LEAST;
-      sum.set(times, (sum.get(times) ?? 0) + ms);
-      dearest.set(times, Math.max(dearest.get(times) ?? 0, ms));
-    });
-    return [...sum].reduce(
-      (all, [times, ms]) => all + times * Math.max(ms / AT_ONCE, dearest.get(times) ?? 0),
-      0,
-    );
-  };
-  const cheapestFirst = costs.map((ms, at) => ({ ms, at })).sort((a, b) => a.ms - b.ms);
-  for (const { at } of cheapestFirst) {
-    runs[at] = RERUN_MOST;
-    while ((runs[at] ?? 0) > RERUN_LEAST && estimate() > RERUN_WALL_MS)
-      runs[at] = (runs[at] ?? 0) - 1;
+  const byCost = files
+    .map(costBy(files, timings))
+    .map((ms, at) => ({ ms, at }))
+    .sort((a, b) => a.ms - b.ms);
+  const before = [0];
+  for (const { ms } of byCost) before.push((before.at(-1) ?? 0) + ms);
+  /** What the files `from` up to `to` take together, run `times` each. */
+  const lasts = (times: number, from: number, to: number): number =>
+    from === to
+      ? 0
+      : times *
+        Math.max(((before[to] ?? 0) - (before[from] ?? 0)) / AT_ONCE, byCost[to - 1]?.ms ?? 0);
+  const all = byCost.length;
+  const runs = new Map<number, number>();
+  let estimateMs = 0;
+  let from = 0;
+  // Too long at the least already: nothing is raised, and all of it runs.
+  const most = lasts(RERUN_LEAST, 0, all) > RERUN_WALL_MS ? RERUN_LEAST : RERUN_MOST;
+  for (let times = most; times >= RERUN_LEAST && from < all; times -= 1) {
+    let to = all;
+    const whole = (): number => estimateMs + lasts(times, from, to) + lasts(RERUN_LEAST, to, all);
+    while (times > RERUN_LEAST && to > from && whole() > RERUN_WALL_MS) to -= 1;
+    estimateMs += lasts(times, from, to);
+    for (const { at } of byCost.slice(from, to)) runs.set(at, times);
+    from = to;
   }
   const groups: RerunGroup[] = [];
   for (let times = RERUN_MOST; times >= RERUN_LEAST; times -= 1) {
-    const some = paths.filter((_, at) => runs[at] === times);
+    const some = paths.filter((_, at) => runs.get(at) === times);
     if (some.length > 0) groups.push({ times, paths: some });
   }
-  return { groups, estimateMs: Math.round(estimate()) };
+  return { groups, estimateMs: Math.round(estimateMs) };
 }
 
 if (import.meta.main) {

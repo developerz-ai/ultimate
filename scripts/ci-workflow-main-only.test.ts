@@ -60,6 +60,10 @@ describe('unit · workflows · nothing checks main alone', () => {
   // `cancelled`, and a red the second merge happened to mend was never seen (ci.yml, `concurrency`).
   // And only its FIRST attempt: a re-run of an older one joined the group as its newest member and
   // cancelled the run of the commit at the head of the branch.
+  //
+  // And a group holds one running and one PENDING run, whatever `cancel-in-progress` says: a newer
+  // one takes the pending one's place. Keyed by SHA, a schedule and a dispatch behind the push of one
+  // commit were three in one group, so all but a pull request's first attempt have a group to themselves.
   test('no push to main ends the run of another: only a pull request`s newer push does', async () => {
     const answers = (cancel: string, event: string) =>
       ['1', '2'].map((attempt) =>
@@ -72,7 +76,7 @@ describe('unit · workflows · nothing checks main alone', () => {
       const { group, 'cancel-in-progress': cancel } = (await readWorkflow(file)).concurrency ?? {};
       expect(text(group), file).toEndWith(
         expr(
-          "github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.sha",
+          "github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.run_id",
         ),
       );
       // Evaluated whole: a prefix says nothing of what an `||` after it lets through.
@@ -81,7 +85,13 @@ describe('unit · workflows · nothing checks main alone', () => {
         expect(answers(text(cancel), event), `${file} on ${event}`).toEqual([false, false]);
       checked.push(file);
     }
-    expect(checked).toContain('workflow-lint.yml');
+    expect(checked.sort()).toEqual([
+      'ci.yml',
+      'codeql.yml',
+      'tutorial-run.yml',
+      'upgrade-fixtures.yml',
+      'workflow-lint.yml',
+    ]);
   });
 
   test('every publisher named here is still a workflow pushed on main', async () => {

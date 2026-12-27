@@ -188,6 +188,29 @@ describe('a step', () => {
     expect((await runStep('/', graph, async () => result('1 pass'))).findings).toEqual([]);
   });
 
+  // Pasted, a name with a `;` in it ran what stood after it.
+  test('each word of the command a finding prints is one word to a shell', async () => {
+    const path = './packages/db/src/a; touch owned $(id).test.ts';
+    const rerun = { paths: [path], skipped: 0 };
+    const step = preflightSteps({ touched: ['db'], moved: [], rerun }).at(-1);
+    if (step === undefined) return expect.unreachable('no rerun planned');
+    const red = await runStep('/', step, async () => result('(fail) x [1ms]', 1));
+    expect(red.findings[0]?.fix).toBe(
+      `bun test --rerun-each ${String(PREFLIGHT_RERUN_EACH)} '${path}'`,
+    );
+  });
+
+  test('a green verdict of a process that ended with an error is no green step', async () => {
+    const [script] = preflightSteps({ touched: [], moved: [] });
+    if (script === undefined) return expect.unreachable('no step planned');
+    const step = await runStep('/', script, async () =>
+      result('{"ok":true,"findings":[]}\nerror: out of memory', 134),
+    );
+    expect(step.ok).toBe(false);
+    expect(step.findings.map((finding) => finding.code)).toEqual(['X_PREFLIGHT_STEP_FAILED']);
+    expect(step.findings[0]?.cause).toStartWith('fix-prose exited 134 after a green verdict: ');
+  });
+
   test('a red test run names the tests that failed, each once, never only how many', async () => {
     const rerun = { paths: ['./packages/db/src/a.test.ts'], skipped: 0 };
     const step = preflightSteps({ touched: ['db'], moved: [], rerun }).at(-1);
@@ -272,6 +295,26 @@ describe('the cheap ratchets, in one process', () => {
     expect(steps[0]?.findings).toEqual([finding]);
   });
 
+  // The batch exits 1 for a red check. For anything else it says no word of, none of it is believed.
+  test('an exit the verdicts do not explain has each of them run alone', async () => {
+    const asked = async (lines: readonly string[], code: number): Promise<number> => {
+      let alone = 0;
+      await runCheap('/', own, async (command) => {
+        if (command.includes('scripts/preflight-ratchets.ts'))
+          return result(lines.join('\n'), code);
+        alone += 1;
+        return result('{"ok":true,"findings":[]}');
+      });
+      return alone;
+    };
+    const green = own.map(({ name }) => document(name));
+    expect(await asked(green, 0)).toBe(0);
+    expect(await asked(green, 1)).toBe(own.length);
+    // Explained: by the one that is red, and by the one that gave no verdict.
+    expect(await asked([document('fix-prose', [finding]), ...green.slice(1)], 1)).toBe(0);
+    expect(await asked(green.slice(1), 1)).toBe(1);
+  });
+
   test('one it did not answer for is run alone, so a crash keeps its own finding', async () => {
     const ran: string[] = [];
     const steps = await runCheap('/', own, async (command) => {
@@ -317,13 +360,18 @@ describe('the cheap ratchets, in one process', () => {
     expect(steps.every((step) => step.ok)).toBe(true);
   });
 
-  test('a document that is red and names nothing is not believed either', async () => {
-    const steps = await runCheap('/', own, async (command) =>
-      command.includes('scripts/preflight-ratchets.ts')
-        ? result(`{"ok":false,"script":"fix-prose","findings":[]}`)
-        : result('{"ok":true,"findings":[]}'),
-    );
-    expect(steps.every((step) => step.ok)).toBe(true);
+  test('a document that is red and names nothing is not believed: its own run answers', async () => {
+    const ran: string[] = [];
+    const steps = await runCheap('/', own, async (command) => {
+      ran.push(command.join(' '));
+      if (!command.includes('scripts/preflight-ratchets.ts'))
+        return result(document('fix-prose', [finding]), 1);
+      const silent = '{"ok":false,"script":"fix-prose","findings":[]}';
+      return result([silent, ...own.slice(1).map(({ name }) => document(name))].join('\n'), 1);
+    });
+    expect(ran.slice(1)).toEqual(['bun run scripts/fix-prose.ts --json']);
+    expect(steps[0]).toEqual({ name: 'fix-prose', ok: false, ms: 5, findings: [finding] });
+    expect(steps.slice(1).every((step) => step.ok)).toBe(true);
   });
 });
 

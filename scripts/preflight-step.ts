@@ -4,6 +4,7 @@
 import { withHeavy } from '../packages/cli/src/heavy';
 import { LOCAL_CORE_CAP } from '../packages/cli/src/heavy-cores';
 import { TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from '../packages/cli/src/heavy-weights';
+import { quoteArg } from '../packages/cli/src/shell-quote';
 import { redactedText } from '../packages/cli/src/verify-stalled-redact';
 import type { Finding } from './lib/log';
 import type { RunResult } from './lib/run';
@@ -76,12 +77,19 @@ const failedCases = (output: string): readonly string[] => [
   ),
 ];
 
+/** What a script's document did not say: it gave none, or one that its exit goes against. */
+const verdictOf = (output: string): string => {
+  const document = scriptDocument(output);
+  if (document === undefined) return 'with no verdict document';
+  return document.ok ? 'after a green verdict' : 'with a red verdict that names nothing';
+};
+
 /** A step that answered no document still answers: a finding with nowhere to point, so it counts. */
 const silent = (step: PreflightStep, result: RunResult): Finding => {
   // Whole, before a line or a name is taken from it: a finding is pasted where others read it.
   const output = redactedText(result.output);
   const said = output.trim().split('\n').slice(-3).join(' / ').slice(0, 300) || '(nothing)';
-  const fix = step.command.filter((word) => word !== '--json').join(' ');
+  const fix = quoteArg(step.command.filter((word) => word !== '--json'));
   // One literal per code: the declaration scan reads `code: '…'`, never a ternary's branches.
   if (result.timedOut) {
     const cause = `${step.name} did not finish within ${String(step.timeoutMs)} ms and was killed; the last it printed: ${said}`;
@@ -90,7 +98,7 @@ const silent = (step: PreflightStep, result: RunResult): Finding => {
   const failed = step.kind === 'test' ? failedCases(output) : [];
   const more = failed.length - NAMED_FAILURES;
   const cases = `${failed.slice(0, NAMED_FAILURES).join('; ')}${more > 0 ? ` … and ${String(more)} more` : ''}`;
-  const why = failed.length === 0 ? ` with no verdict document: ${said}` : `: ${cases}`;
+  const why = failed.length === 0 ? ` ${verdictOf(result.output)}: ${said}` : `: ${cases}`;
   const cause = `${step.name} exited ${String(result.code)}${why}`;
   return { code: 'X_PREFLIGHT_STEP_FAILED', cause, fix };
 };
@@ -137,9 +145,11 @@ export async function runStep(
   if (document === undefined) {
     return { name: step.name, ok: false, ms: result.durationMs, findings: [silent(step, result)] };
   }
-  const findings =
-    document.ok || document.findings.length > 0 ? document.findings : [silent(step, result)];
-  return { name: step.name, ok: document.ok, ms: result.durationMs, findings };
+  // Green is both: the verdict, and a process that ended as one that has it.
+  const ok = document.ok && result.ok;
+  const told = document.ok ? ok : document.findings.length > 0;
+  const findings = told ? document.findings : [...document.findings, silent(step, result)];
+  return { name: step.name, ok, ms: result.durationMs, findings };
 }
 
 /** Steps run alone at a time, when the batch did not answer for them. */
@@ -148,7 +158,8 @@ const ALONE_AT_ONCE = 4;
 /**
  * The cheap ratchets, answered by one process that reads the tree once. A step it gave no verdict
  * for (a crash, a module mid-edit, a kill, a red with no finding) is run alone, as every one of them
- * used to be: the batch saves time and is never the reason a check did not run. Told in plan order.
+ * used to be: the batch saves time and is never the reason a check did not run. All of them are, when
+ * it ended with an error that neither a red verdict nor a missing one explains. Told in plan order.
  */
 export async function runCheap(
   root: string,
@@ -157,8 +168,13 @@ export async function runCheap(
   settle: (result: StepResult) => StepResult = (result) => result,
 ): Promise<readonly StepResult[]> {
   const batch = cheapBatch(steps.map((step) => step.name));
-  const { output } = await runner(batch.command, { cwd: root, timeoutMs: batch.timeoutMs });
-  const documents = output.split('\n').filter(isDocument).map(documentOf);
+  const { ok: ended, output } = await runner(batch.command, {
+    cwd: root,
+    timeoutMs: batch.timeoutMs,
+  });
+  const printed = output.split('\n').filter(isDocument).map(documentOf);
+  const greenAll = steps.every(({ name }) => printed.some((one) => one?.script === name && one.ok));
+  const documents = greenAll && !ended ? [] : printed;
   const inBatch = ({ name }: PreflightStep): StepResult | undefined => {
     const found = documents.find((document) => document?.script === name);
     if (found === undefined || (!found.ok && found.findings.length === 0)) return undefined;

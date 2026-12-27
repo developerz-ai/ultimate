@@ -14,6 +14,7 @@ import { findScripts, SCRIPTS, WRITES } from './help';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import { scriptTree } from './lib/script-tree-fixture';
 import { headerText } from './lib/script-usage';
+import { NEW_ERROR_CODE_USAGE } from './new-error-code-help';
 
 // `findScripts` reads every script in the tree, so the file runs on the repo-scan backstop.
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
@@ -207,9 +208,14 @@ describe('live tree · which script is for what', () => {
         );
         const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
         expect([file, code]).toEqual([file, 0]);
-        // Its own header or usage, and no report of what it did.
-        const [says = ''] = headerText(await Bun.file(join(tree.path, file)).text());
-        expect(out.startsWith('usage:') || out.includes(says.trim()), `${file}: ${out}`).toBe(true);
+        // Its own header or usage whole, then one line of what it takes: no report of what it did.
+        const text =
+          file === 'scripts/new-error-code.ts'
+            ? NEW_ERROR_CODE_USAGE
+            : headerText(await Bun.file(join(tree.path, file)).text());
+        const lines = out.trimEnd().split('\n');
+        expect(lines.slice(0, -1), file).toEqual([...text]);
+        expect(lines.at(-1), file).toMatch(/^✓ (?:takes .*--json|two modes: .*)$/);
       }
       expect(await state()).toEqual(before);
     } finally {

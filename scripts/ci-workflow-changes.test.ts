@@ -39,9 +39,12 @@ describe('unit · ci.yml · a prose-only diff skips the heavy jobs, never the ve
 
   // The rows are `scripts/lib/ci/scaffold-matrix.ts`'s, sampled on a pull request only: a static
   // list here would be a second copy of them (`scaffold-matrix.test.ts` holds it to NEW_SHAPES).
+  // Where a push reuses a run, the rows that run left out come first (`ci-scaffold-rows.test.ts`).
   test('scaffold-smoke`s matrix is the one changes hands it', () => {
     const matrix: unknown = job('scaffold-smoke').strategy?.matrix;
-    expect(matrix).toBe(expr('fromJSON(needs.changes.outputs.scaffold)'));
+    expect(matrix).toBe(
+      expr('fromJSON(needs.tested.outputs.scaffold || needs.changes.outputs.scaffold)'),
+    );
   });
 
   // A rename listed by its new name alone hides the code it moved out of `packages/`.
@@ -78,7 +81,7 @@ describe('unit · ci.yml · a prose-only diff skips the heavy jobs, never the ve
     const readers = Object.entries(ci.jobs ?? {})
       .map(([name, target]) => [name, text(target.if)] as const)
       .filter(([, condition]) => condition.includes('needs.changes'));
-    expect(readers.length).toBe(7);
+    expect(readers.length).toBe(6);
     for (const [name, condition] of readers) {
       expect({ [name]: condition.includes("needs.changes.outputs.heavy != 'false'") }).toEqual({
         [name]: true,
@@ -96,16 +99,27 @@ describe('unit · ci.yml · each packages shard asks whether the diff is prose',
   const shard = job('packages').steps ?? [];
   const at = shard.findIndex((step) => step.uses === ACTION);
 
-  test('the one question, after what it needs and before everything that costs', () => {
+  test('the one question, after what it needs and before everything that costs', async () => {
     expect(shard.filter((step) => step.uses === ACTION).map((step) => step.id)).toEqual([
       'changes',
     ]);
-    const before = shard.slice(0, at).map((step) => text(step.uses).split('@')[0]);
+    const before = shard.slice(0, at).map((step) => step.id ?? text(step.uses).split('@')[0]);
+    // Bun alone: a README installed every dependency on eight runners before it was asked about.
     expect(before).toEqual([
       'actions/checkout',
       './.github/actions/tmp-in-memory',
-      './.github/actions/setup',
+      'bun',
+      './.github/actions/bun',
     ]);
+    const version = expr('steps.bun.outputs.version');
+    expect(shard[at - 1]?.with).toEqual({ 'bun-version': version });
+    expect(text(shard[at - 2]?.run)).toContain('< .bun-version');
+    // And the install after it does not ask for Bun a second time: these shards end nearly every run.
+    const setup = shard.findIndex((step) => step.uses === './.github/actions/setup');
+    expect(setup).toBeGreaterThan(at);
+    expect(shard[setup]?.with).toEqual({ bun: 'present' });
+    const bun = (await actionSteps('setup')).find((step) => step.uses === './.github/actions/bun');
+    expect(bun?.if).toBe("inputs.bun != 'present'");
     // The question itself is asked every time, and a red one is a red shard, never a skipped one.
     expect(shard.slice(0, at + 1).map((step) => step.if)).toEqual(
       [...before, 0].map(() => undefined),
@@ -117,7 +131,9 @@ describe('unit · ci.yml · each packages shard asks whether the diff is prose',
     const says = after.filter((step) => step.if === "steps.changes.outputs.heavy == 'false'");
     expect(says.length).toBe(1);
     expect(text(says[0]?.run)).toContain('$GITHUB_STEP_SUMMARY');
-    const rest = after.filter((step) => step !== says[0]);
+    // What it says is a receipt too, so the upload is every shard's (`ci-workflow-shape-coverage.test.ts`).
+    const receipt = after.find((step) => text(step.with?.['name']).startsWith('coverage-part-'));
+    const rest = after.filter((step) => step !== says[0] && step !== receipt);
     expect(rest.map((step) => text(step.run)).join('\n')).toContain('coverage-gate.ts --all');
     for (const step of rest) expect(text(step.if), step.name ?? step.uses).toContain(HEAVY);
     // Never an answer read the other way round: empty, from a step that did not finish, runs all.

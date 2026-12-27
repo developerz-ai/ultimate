@@ -3,6 +3,9 @@
 // branch's newest run, or a summary GitHub refuses to upload, is otherwise only seen on a red day.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { chmod } from 'node:fs/promises'; // why: Bun has no chmod.
+import { join } from 'node:path'; // why: Bun exposes no path-join primitive.
+import { tempTree } from '@ultimat3/testing';
 import { scriptCalls } from './lib/ci-parts';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
@@ -29,9 +32,10 @@ const runsOf = (job: string): string =>
   (ci.jobs?.[job]?.steps ?? []).map((step) => step.run ?? '').join('\n');
 
 describe('unit · ci.yml · which run supersedes which', () => {
-  test('a push to main is keyed by SHA and never cancelled; a pull request supersedes itself', () => {
+  // Every workflow's group is held to this one in `ci-workflow-main-only.test.ts`.
+  test('a pull request supersedes itself, and any other run is in a group of its own', () => {
     expect(ci.concurrency?.group).toBe(
-      `ci-${expr('github.workflow')}-${expr("github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.sha")}`,
+      `ci-${expr('github.workflow')}-${expr("github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.run_id")}`,
     );
   });
 
@@ -41,6 +45,43 @@ describe('unit · ci.yml · which run supersedes which', () => {
     expect(ci.concurrency?.['cancel-in-progress']).toBe(
       expr("github.event_name == 'pull_request' && github.run_attempt == 1"),
     );
+  });
+});
+
+// As `done < <(jq …)` the reader's failure was a list of nothing: no test ran, and the job was green.
+describe.skipIf(process.platform === 'win32')('live process · the changed files run again', () => {
+  const step = (ci.jobs?.['flaky']?.steps ?? []).find((one) =>
+    one.run?.includes('bun test --parallel --rerun-each'),
+  );
+
+  test('a plan that cannot be read is red, and none of its files is passed over', async () => {
+    await using tree = tempTree('rerun-plan-');
+    const plan = join(tree.path, 'rerun.json');
+    await Bun.write(join(tree.path, 'bin/bun'), '#!/bin/sh\necho "$@" >> "$RUNNER_TEMP/ran"\n');
+    await chmod(join(tree.path, 'bin/bun'), 0o755);
+    const ran = async (groups: string) => {
+      await Bun.write(plan, groups);
+      await Bun.write(join(tree.path, 'ran'), '');
+      const child = tree.spawn(['bash', '-e', '-c', step?.run ?? 'exit 9'], {
+        cwd: tree.path,
+        env: {
+          ...Bun.env,
+          PATH: `${join(tree.path, 'bin')}:${Bun.env['PATH'] ?? ''}`,
+          RUNNER_TEMP: tree.path,
+        },
+      });
+      const code = await child.exited;
+      return [code === 0, (await Bun.file(join(tree.path, 'ran')).text()).trim()];
+    };
+    const group = '{"times":2,"paths":["./a.test.ts"]}';
+    expect(await ran(`{"data":{"groups":[${group}]}}`)).toEqual([
+      true,
+      'test --parallel --rerun-each 2 ./a.test.ts',
+    ]);
+    for (const broken of ['{"data":{"groups":[', '{"data":{}}', '{"data":{"groups":[]}}'])
+      expect(await ran(broken), broken).toEqual([false, '']);
+    // The paths of one group are read on their own.
+    expect(await ran('{"data":{"groups":[{"times":2}]}}')).toEqual([false, '']);
   });
 });
 

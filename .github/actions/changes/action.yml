@@ -1,13 +1,14 @@
 name: changes
 description: Is every path this diff changed prose, and which scaffolds run? One answer for every job that asks.
 
-# Asked by the `changes` job, which six jobs and `packages (merge)` read, and by every `packages`
-# shard for itself: a job that waits for another queues for a runner twice (ci.yml, above `packages`).
+# Asked by the `changes` job, which six jobs read, and by every `packages` shard for itself: a job that
+# waits for another queues for a runner twice (ci.yml, above `packages`).
 # The caller has checked out at depth 2 (a pull request's commit is its merge commit, and the first
 # parent is the base tip) and has Bun.
 #
 # Fail-open: no list, an empty one or a quoted path is `heavy=true` and every scaffold row. So two
-# callers can only answer apart when one could not read the diff, and that one runs.
+# callers can only answer apart when one could not read the diff, and that one runs. Among the shards
+# that is a red merge: it is green over receipts that say prose only when every one does.
 
 outputs:
   heavy:

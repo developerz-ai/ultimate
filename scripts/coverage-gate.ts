@@ -17,7 +17,7 @@
 // (`UNIT_SECONDS`), so shard 1/2 is the same units on every runner. A unit too heavy for one runner
 // is measured as parts (`lib/coverage-parts.ts`): a shard holding a part leaves its coverage in
 // `.x/coverage-parts/`, and `--merge` folds every part into the one reading the bar judges, and is red
-// for a unit no shard ran (`lib/coverage-receipts.ts`). The lcov reader is the CLI's (`coverage-lcov.ts`), the one an app's `x verify` reads its own floor through.
+// for a unit no shard ran, unless every shard says that the diff is prose (`lib/coverage-receipts.ts`). The lcov reader is the CLI's (`coverage-lcov.ts`), the one an app's `x verify` reads its own floor through.
 
 // why: mkdirSync/rmSync — Bun has no recursive directory creation or removal; `join`/`resolve` —
 // Bun ships no path joiner.
@@ -32,6 +32,7 @@ import { redactedText } from '../packages/cli/src/verify-stalled-redact';
 import { failedTests } from './flake-hunt-parse';
 import { flagBool, flagString, parseScriptArgs, rerunWith } from './lib/args';
 import { testCommand } from './lib/coverage-command';
+import { readingLines } from './lib/coverage-lines';
 import type { PartDocument, UnitPart } from './lib/coverage-parts';
 import {
   foldParts,
@@ -54,7 +55,8 @@ import {
 } from './lib/coverage-pins';
 import type { CoverageReading } from './lib/coverage-reading';
 import { ownSourceOf, readingOf } from './lib/coverage-reading';
-import { readReceipts, unreportedFindings, writeReceipt } from './lib/coverage-receipts';
+import { writeReceipt } from './lib/coverage-receipt-write';
+import { readReceipts, unreportedFindings } from './lib/coverage-receipts';
 import {
   concurrency,
   leasePool,
@@ -153,13 +155,15 @@ export function judge(reading: CoverageReading, pin: CoveragePin | undefined): C
     });
   } else if (
     pin !== undefined &&
+    // At the target in both, there is no pin to raise it to: the one it has holds it until it is clear.
+    Math.min(reading.lines, reading.funcs) < COVERAGE_TARGET &&
     reading.lines >= pin.lines + PIN_SLACK &&
     reading.funcs >= pin.funcs + PIN_SLACK
   ) {
     findings.push({
       code: 'X_COVERAGE_PIN_STALE',
       at,
-      cause: `${at} is at ${reading.lines}% / ${reading.funcs}%, more than ${PIN_SLACK} points above its pin of ${pin.lines}% / ${pin.funcs}%`,
+      cause: `${at} is at ${reading.lines}% / ${reading.funcs}%, ${PIN_SLACK} points or more above its pin of ${pin.lines}% / ${pin.funcs}%`,
       fix: `grep -nE "^  '?${renderFixShellArg(reading.pkg, '<pkg>')}'?:" ${PINS_FILE}   # raise that entry of COVERAGE_PINS to lines: ${String(Math.floor(reading.lines))}, funcs: ${String(Math.floor(reading.funcs))}, so the next regression is caught against today rather than against last quarter; then: ${README_FACTS_FIX} — ${README_FILE}'s facts table quotes every pin (X_README_FACTS_DRIFT)`,
     });
   }
@@ -379,9 +383,14 @@ if (import.meta.main) {
   const parts: PartDocument[] = [];
   if (merge !== undefined) {
     const dir = resolve(root, merge);
+    const receipts = await readReceipts(dir);
+    if (receipts.prose) {
+      const summary = `every changed path is prose, say all ${String(receipts.shards)} shards: nothing was measured, and there is nothing to fold`;
+      report({ ok: true, script: 'coverage-gate', summary, findings: [], data: [] }, json);
+    }
     outcomes.push(...foldAll(root, names, await readParts(dir), weights));
     const scheduled = scheduledNames(root, unitsToGate(root), weights);
-    outcomes.push(...unreportedFindings(scheduled, await readReceipts(dir)));
+    outcomes.push(...unreportedFindings(scheduled, receipts));
   } else {
     // Each name resolved once: a part carries its files, dealt by the plan every runner computes.
     const plans = new Map<string, readonly UnitPart[]>();
@@ -462,6 +471,7 @@ if (import.meta.main) {
   );
 
   const ok = findings.length === 0;
+  const readings = verdicts.map((verdict) => verdict.reading);
   const shard = flagString(args, 'shard');
   const scope =
     merge !== undefined
@@ -477,23 +487,8 @@ if (import.meta.main) {
         ? `${verdicts.length} unit(s)${scope} at or above their bar — target ${COVERAGE_TARGET}%, ${Object.keys(COVERAGE_PINS).length} pinned`
         : `${findings.length} coverage finding(s) across ${names.length} unit(s)`,
       findings,
-      // Slowest first: the line to read when a shard is the slow one and the split needs moving.
-      // A part measured here and judged by `--merge` is listed with its time and no verdict.
-      lines: [
-        ...[...verdicts]
-          .sort((a, b) => (b.reading.seconds ?? 0) - (a.reading.seconds ?? 0))
-          .map(
-            (verdict) =>
-              `  ${String(verdict.reading.seconds ?? 0).padStart(6)}s  ${verdict.reading.pkg}  ${verdict.reading.lines}% / ${verdict.reading.funcs}%${(verdict.reading.workers ?? 1) > 1 ? `  (${String(verdict.reading.workers)} workers)` : ''}`,
-          ),
-        ...parts
-          .filter((doc) => !verdicts.some((verdict) => verdict.reading.pkg === doc.unit))
-          .map(
-            (doc) =>
-              `  ${String(doc.seconds).padStart(6)}s  ${partName(doc)}  (${String(doc.workers)} workers) — judged by --merge, written to ${PARTS_DIR}/${partFile(doc)}`,
-          ),
-      ],
-      data: verdicts.map((verdict) => verdict.reading),
+      lines: readingLines(readings, parts),
+      data: readings,
     },
     json,
   );
