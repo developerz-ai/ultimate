@@ -132,6 +132,8 @@ describe('ci-gate-jobs · a fetch of tags alone', () => {
     // It asks for the branches the checkout is set up with as well.
     ['but not --tags, which names none', 'git fetch --tags origin', false],
     ['nor one that deepens', 'git fetch --unshallow origin refs/tags/v1', false],
+    ['a tag stored as one', 'git fetch origin refs/tags/v1:refs/tags/v2', true],
+    ['nor one stored as the base', 'git fetch origin refs/tags/v1:refs/remotes/origin/main', false],
     ['nor one with a branch beside it', 'git fetch origin refs/tags/v1 main', false],
     ['nor one before a fetch', 'git fetch origin tag v1; git fetch origin main', false],
   ])('brings no base: %s', (_what, fetch, lacks) => {

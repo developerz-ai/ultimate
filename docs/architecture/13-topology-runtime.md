@@ -21,7 +21,7 @@ ROLE=replicator myapp
 | `web` | env → DB pool → cache clients → route table → `Bun.serve` | HTTP on `PORT` | ISR regen consumer (optional), metric flush | SIGTERM drain |
 | `sync` | env → DB pool (read) → NATS subscribe → `Bun.serve` upgrade handler | WS on `PORT` | policy-memo sweep, heartbeat/ping, buffer trim | SIGTERM drain |
 | `worker` | env → DB pool → one pool per served queue: exactly the `WORKER_QUEUES` entries when set, else `jobs.queues` plus every registered job's queue (`workerQueuesFor`, `packages/cli/src/runtime-jobs.ts`) | `METRICS_PORT` only: `/metrics`, `/healthz`, `/readyz` | claim loop per queue, lease reaper, outbox relay | SIGTERM drain; or SIGUSR2 — the retire: claim nothing, finish every held job, abort nothing, drain, exit 0 (`packages/cli/src/serve-retire.ts`; none on Windows) |
-| `scheduler` | env → DB pool → lease `acquire()` on `x_scheduler_leader` | as `worker` | tick loop (1s); `acquire()` every `renewEveryMs` (20s, a third of the TTL) is both the renewal and the standby retry, answered from memory between | SIGTERM, or a round where the lease is not this holder's |
+| `scheduler` | env → DB pool → lease `acquire()` on `x_scheduler_leader` | as `worker` | tick loop (1s); `acquire()` every `renewEveryMs` (20s, a third of the TTL) is both the renewal and the standby retry, answered from memory between | SIGTERM — a round where the lease is not this holder's makes it a standby again, never an exit |
 | `migrate` | env → DB → advisory lock → apply → post-migrate drift check | none | none | after apply — **exit 0 or non-zero, run-once** |
 | `replicator` | env → advisory lock → open replication slot → NATS connect | as `worker` | WAL decode loop, publish, LSN confirm | SIGTERM — a lock held elsewhere is a standby (`/readyz` 503, re-asking on a backoff), never an exit |
 
@@ -123,7 +123,7 @@ with the verdict alone. Both endpoints return a body — never a bare `200 OK`.
 | `/healthz` | "is this process alive?" | the lifecycle is `stopped`. **Ignores the readiness checks, deliberately** — a database outage that failed liveness fleet-wide would restart every pod into the same outage, cold | liveness probe | **restart the container** |
 | `/readyz` | "should traffic come here?" | starting, draining, stopped, or any registered check answers `failing` | readiness probe, LB | **remove from rotation** |
 
-The body is `{ state, ready, role }` for everyone; a peer in `healthDetailPeers` (default `['loopback']` — `kubectl exec`, a port-forward, the container's own probe) gets `HealthReport` plus the role, `As of 2026-10`. The status code never differs, and it is all a probe reads. On every listener: the rule is core's (`healthBody`, `healthPeerListed`), the `web` role and the `sync` node's own listener both call it, and the boot hands the sync node the app's `healthDetailPeers`. The sync node declares no trusted proxy, so a request carrying `Forwarded` or `X-Forwarded-For` is told the verdict only, whatever its socket. `checks` is a **map** of check name → `ok` or `failing`, never an array — "alert on check failures BY CHECK NAME" is not writable against a boolean:
+The body is `{ state, ready, role }` for everyone; a peer in `healthDetailPeers` (default `['loopback']` — `kubectl exec`, a port-forward, the container's own probe) gets `HealthReport` plus the role from `web` and `sync`, `As of 2026-10`; the metrics listener has the verdict for everyone. The status code never differs, and it is all a probe reads. The rule is core's (`healthBody`, `healthPeerListed`), the `web` role and the `sync` node's own listener both call it, and the boot hands the sync node the app's `healthDetailPeers`. The sync node declares no trusted proxy, so a request carrying `Forwarded` or `X-Forwarded-For` is told the verdict only, whatever its socket. `checks` is a **map** of check name → `ok` or `failing`, never an array — "alert on check failures BY CHECK NAME" is not writable against a boolean:
 
 ```json
 { "state": "ready", "ready": true, "uptimeMs": 41230, "inflight": 3,
@@ -261,8 +261,8 @@ the advisory lock had, and the one a plain `insert … on conflict do nothing` w
 | `web` | requests/sec, p95 latency | `http_requests_total`, `http_request_duration_seconds` | classic HPA on RPS; latency as the guardrail |
 | `sync` | concurrent connections | `connections` | scale on connections, **not** CPU — an idle socket costs memory, not cycles |
 | `worker` | queue demand (held plus due) + oldest-ready age | `queue_demand{queue}`, `queue_oldest_ready_seconds{queue}` | depth alone (`queue_depth`, ready-only) reads 0 while every job is held; age is the better alert signal: depth alone hides a stalled pool |
-| `scheduler` | none | — | **fixed 1** + a standby. Never autoscaled |
-| `replicator` | none | `db_replication_slot_retained_bytes` | **1 per database**. What the slot retains is an alert, not a scale-out; the scheduler samples it |
+| `scheduler` | none | `db_replication_slot_retained_bytes` | **fixed 1** + a standby. Never autoscaled: the series is what the replicator's slot retains, sampled here, and an alert |
+| `replicator` | none | — | **1 per database**: a second one stands by, so there is nothing to scale out |
 | `migrate` | none | — | run-once |
 
 Scaling `sync` on CPU is the common mistake: connections accumulate long before CPU moves, so the fleet undersizes until a fanout burst arrives and everything sheds at once.
