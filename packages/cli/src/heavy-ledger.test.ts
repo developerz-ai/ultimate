@@ -389,6 +389,8 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
         if (word === 'waiting' && stops-- > 0) process.kill(process.pid, 'SIGSTOP'); };`;
       const head = reserver({ dir, capacityMb: 10, mb: 10, label: 'head', before });
       await head.until('waiting');
+      // real-clock: it says so before it is stopped, and is one to wait for until the kernel has done it
+      while (!isStopped(head.child.pid)) await Bun.sleep(5);
       const next = reserver({ dir, capacityMb: 10, mb: 10, label: 'next' });
       await next.until('waiting');
       const heads: unknown[] = [];

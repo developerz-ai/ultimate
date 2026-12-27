@@ -131,10 +131,18 @@ describe.skipIf(chrome === undefined && !required)('a network-only page, visited
     expect(asked.filter((path) => path === '/prices')).toHaveLength(2);
   }, 45_000);
 
-  test('is the browser’s to answer for as long as the route’s own maxAgeSeconds says', async () => {
+  test('is the browser’s to answer for as long as the route’s own maxAgeSeconds says, offline too', async () => {
     asked.length = 0;
     for (const path of ['/rates', '/', '/rates']) await page.goto(path);
     expect(await heading()).toBe('/rates');
     expect(asked.filter((path) => path === '/rates')).toHaveLength(1);
+    await page.goto('/');
+    await browser?.page.offline?.(true);
+    try {
+      await page.goto('/rates');
+      expect(await heading()).toBe('/rates');
+    } finally {
+      await browser?.page.offline?.(false);
+    }
   }, 45_000);
 });

@@ -194,6 +194,9 @@ export function shallowGateJobs(
     for (const step of steps) {
       if (text(step['uses']).startsWith('actions/checkout@') && !never(step)) {
         const folder = text(fields(step['with'])['path']) || '.';
+        // In place of the one there: a fetch into all of them asks each once.
+        const same = held.findIndex((one) => inside(one.folder, folder) === '.');
+        if (same >= 0) held.splice(same, 1);
         held.push({ checkout: step, folder, fetched: false, dead: false });
       }
       const { all, gate } = read(text(step['run']));

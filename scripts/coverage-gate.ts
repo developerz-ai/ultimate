@@ -189,10 +189,9 @@ export function suiteFailure(
   if (exitCode === 0) return undefined;
   const unit = unitOf(name);
   const lines = stderr.split('\n').map((line) => line.trim());
-  const failed = lines
-    .filter((line) => /^\(fail\)|^error:|^::error\b|\btimed out\b/.test(line))
-    .filter((line) => !line.startsWith('(pass)'))
-    .slice(0, 12);
+  const names = /^\(fail\)|^error:|^::error\b|^(?!\(pass\)).*\btimed out\b/;
+  // Once each: Bun says every failure again at the end of a run.
+  const failed = [...new Set(lines.filter((line) => names.test(line)))].slice(0, 12);
   // A test's name does not say its file, and a hook that ran out of time has only `(unnamed)`: with
   // hundreds of files in one run, nobody finds that one again.
   const files = [...new Set(red)].slice(0, 5);
@@ -224,7 +223,7 @@ export function unitFailure(
   // Whole, before a line is taken from it: the finding stands in a public CI log. That hides all after a
   // credential with no end, as a test's title can look, so the raw output says which of our files are red.
   const said = failedTests(ran.output).map(({ file }) => file);
-  const ours = files.filter((own) => said.some((file) => own.endsWith(file)));
+  const ours = files.filter((own) => said.some((file) => `/${own}`.endsWith(`/${file}`)));
   const red = ours.length > 0 ? ours.map((file) => redactedText(file)) : undefined;
   return suiteFailure(name, ran.code ?? 1, redactedText(ran.output), red);
 }

@@ -370,14 +370,17 @@ describe('a suite that fails alone', () => {
     expect(cause).toStartWith(
       'bun test ./packages/cli failed when run alone in packages/cli/src/dev-hook.test.ts: (fail) (unnamed)',
     );
+    // Bun's summary says it again, and there is room for twelve.
+    expect(cause?.split('(fail) (unnamed)')).toHaveLength(2);
     expect(cause).not.toContain('(pass)');
   });
 
   // `secret-compare.test.ts` has such a title: each failure after it was hidden. No raw word is shown for it.
   test('a title that looks like an open credential hides no red file of ours', () => {
-    const red = ['scripts/b.test.ts:', '(fail) s3cr3t-a', 's3cr3t.test.ts:', '(fail) s3cr3t-b'];
+    const red = ['b.test.ts:', '(fail) s3cr3t-a', 's3cr3t.test.ts:', '(fail) s3cr3t-b'];
     const output = ["(pass) inert, as `token === '`", ...red].join('\n');
-    const files = ['scripts/a.test.ts', 'scripts/b.test.ts'];
+    // The first ends like the red one, and is another file.
+    const files = ['scripts/ab.test.ts', 'scripts/b.test.ts'];
     const ran = { code: 1, output, timedOut: false };
     const cause = unitFailure('scripts', ran, 1_000, files)?.cause;
     expect(cause).toStartWith('bun test ./scripts failed when run alone in scripts/b.test.ts — ');
