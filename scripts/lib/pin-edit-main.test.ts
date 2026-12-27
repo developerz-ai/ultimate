@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { parseScriptArgs } from './args';
 import { PIN_WHY_PLACEHOLDER } from './pin-edit';
 import type { PinEditSpec } from './pin-edit-main';
-import { writePinResult, writePins } from './pin-edit-main';
+import { draftsPins, writePinResult, writePins } from './pin-edit-main';
 
 const made: string[] = [];
 afterAll(async () => {
@@ -80,6 +80,19 @@ describe('writePins', () => {
     );
     expect(raises.map((raise) => raise.name)).toEqual(['scripts/a.ts']);
     expect(await Bun.file(`${dir}/${FILE}`).text()).toContain("'scripts/a.ts: x === y': 2,");
+  });
+});
+
+describe('draftsPins — one line, one edit', () => {
+  const drafts = (...argv: string[]) => draftsPins(parseScriptArgs(argv));
+  test('a raise beside a lowering is refused, and so is a list beside either', () => {
+    expect(() => drafts('--write-pin', 'core', '--unpin', 'core')).toThrow('two different runs');
+    expect(() => drafts('--explain', '--write-pin', 'core')).toThrow('two different runs');
+    expect([drafts('--write-pin', 'core'), drafts('--unpin', 'core'), drafts()]).toEqual([
+      true,
+      false,
+      false,
+    ]);
   });
 });
 

@@ -75,7 +75,7 @@ describe('collectGuards', () => {
     const root = await repo({
       'package.json': '{}',
       'scripts/fake-guard.ts': [
-        "import { pair } from './lib/pairing';",
+        "import { pair, SENTENCE } from './lib/pairing';",
         "import type { Shape } from './lib/shape';",
         "import { parseScriptArgs } from './lib/args';",
         "import { PINS } from './lib/fake-pins';",
@@ -83,10 +83,10 @@ describe('collectGuards', () => {
         GUARD,
       ].join('\n'),
       'scripts/lib/pairing.ts':
-        "import { deep } from './deep';\nexport const pair = 'X_LIB_PAIRED';\n",
+        "import { deep } from './deep';\nexport const SENTENCE = 'one';\nexport const other = () => 'X_NOT_IMPORTED';\nexport const unused = deep;\nconst inner = 'X_LIB_PAIRED';\nexport const pair = () => inner;\n",
       'scripts/lib/shape.ts': "export type Shape = 'X_TYPE_ONLY_STILL_READ';\n",
       'scripts/lib/in-a-comment.ts': "export const x = 'X_NEVER_IMPORTED';\n",
-      // One level only: a module the lib module imports is not read.
+      // Only what is reached: `pair` calls nothing of the module its own module imports.
       'scripts/lib/deep.ts': "export const deep = 'X_TWO_LEVELS_DOWN';\n",
       // Shared infrastructure and pin tables contribute nothing to a row.
       'scripts/lib/args.ts': "export const args = 'X_CLI_BAD_FLAG';\n",
@@ -95,6 +95,26 @@ describe('collectGuards', () => {
     });
     const [guard] = await collectGuards(root);
     expect(guard?.codes).toEqual(['X_FAKE_GUARD', 'X_LIB_PAIRED', 'X_TYPE_ONLY_STILL_READ']);
+  });
+
+  test('a code two modules down is the guard’s when a name leads there', async () => {
+    const root = await repo({
+      'package.json': '{}',
+      'scripts/fake-guard.ts': `import { outer as run } from './lib/outer';\nrun();\n${GUARD}`,
+      'scripts/lib/outer.ts':
+        "import {\n  type Shape,\n  deep,\n} from './deep';\nexport { passed } from './deep';\nexport function outer(): Shape {\n  return deep();\n}\n",
+      'scripts/lib/deep.ts':
+        "export type Shape = string;\nexport const passed = 'X_PASSED_ON';\nexport const deep = () => 'X_TWO_DOWN';\n",
+    });
+    expect((await collectGuards(root))[0]?.codes).toEqual(['X_FAKE_GUARD', 'X_TWO_DOWN']);
+  });
+
+  test('the real registry-audit row holds no code of a check it does not run', async () => {
+    const guard = (await collectGuards(repoRoot())).find(
+      (one) => one.file === 'scripts/registry-audit.ts',
+    );
+    expect(guard?.codes).toContain('X_REGISTRY_LATEST_DRIFT');
+    expect(guard?.codes.filter((code) => code.startsWith('X_RELEASE_'))).toEqual([]);
   });
 
   test('a side-effect import of a lib module counts as much as a named one', async () => {

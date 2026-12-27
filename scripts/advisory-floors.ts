@@ -35,7 +35,7 @@ import type {
   World,
 } from './lib/advisory-floors';
 import { decideFloor, parseAdvisories, raiseManifest } from './lib/advisory-floors';
-import { parseScriptArgs } from './lib/args';
+import { flagBool, parseScriptArgs } from './lib/args';
 import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
 import { repoRoot } from './lib/run';
@@ -280,6 +280,7 @@ export function advisoryFloorsResult(
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: ['write'],
+    values: [],
     refuse: (unknown) =>
       new ScriptError({
         code: 'X_CLI_BAD_FLAG',
@@ -306,7 +307,7 @@ if (import.meta.main) {
     source: await Bun.file(`${root}/${LEDGER}`).text(),
     lock: await lockPackages(root),
   });
-  if (args.flags.get('write') === true) {
+  if (flagBool(args, 'write')) {
     for (const raise of result.raises) {
       const path = `${root}/${raise.manifest}`;
       const source = await Bun.file(path).text();

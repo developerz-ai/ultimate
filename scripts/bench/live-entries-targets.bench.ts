@@ -7,7 +7,7 @@
 import { RingChangeBuffer } from '../../packages/realtime/src/change-buffer';
 import type { LiveQueryDefinition } from '../../packages/realtime/src/live-contract';
 import { LiveEntries } from '../../packages/realtime/src/live-entries';
-import { parseScriptArgs } from '../lib/args';
+import { flagString, parseScriptArgs } from '../lib/args';
 
 export interface TargetsBenchResult {
   readonly entries: number;
@@ -56,8 +56,8 @@ export function benchTargets(entries: number, changes: number, stale: number): T
 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  const entries = Number(args.flags.get('entries') ?? 50_000);
-  const changes = Number(args.flags.get('changes') ?? 2_000);
+  const entries = Number(flagString(args, 'entries') ?? 50_000);
+  const changes = Number(flagString(args, 'changes') ?? 2_000);
   const result = benchTargets(entries, changes, 8);
   if (args.json) console.log(JSON.stringify(result, null, 2));
   else

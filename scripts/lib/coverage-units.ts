@@ -84,6 +84,7 @@ const refuse = (flag: string, reason: string, fix: string): BadFlagError =>
 /** The flags the coverage gate reads; any other is refused, never dropped. */
 export const COVERAGE_KNOWN = {
   names: COVERAGE_GATE_FLAGS,
+  values: ['package', 'jobs', 'shard', 'unit-timeout', 'merge'],
   refuse: ([name = '']: readonly string[]) =>
     refuse(name, `unknown flag --${name}`, `${SELF} --all`),
 } satisfies KnownFlags;
@@ -118,16 +119,31 @@ export function readWeights(root: string): Readonly<Record<string, number>> {
   }
 }
 
+export type Weights = Readonly<Record<string, number>>;
+
+/**
+ * `weights` in Bun's own form, for `--timings`: one file for every unit of a run. By process, since
+ * two gates may measure one checkout, and a suite reads it as it starts.
+ */
+export async function timingsFile(root: string, weights: Weights): Promise<string> {
+  const path = join(root, '.x', 'coverage', `timings-${String(process.pid)}.json`);
+  await Bun.write(path, JSON.stringify({ version: 1, files: weights }));
+  return path;
+}
+
 /** How `name` is measured: one part (the whole unit), or the weight bands of `planParts`. */
 export const unitPlan = (
   root: string,
   name: string,
-  weights: Readonly<Record<string, number>> = readWeights(root),
+  weights: Weights = readWeights(root),
 ): readonly UnitPart[] => planParts(name, coverageFiles(testFilesOf(root, unitOf(name))), weights);
 
 /** Each unit as it is scheduled: its own name, or one `unit#i/n` per part when it is cut. */
-export function scheduledNames(root: string, units: readonly string[]): readonly string[] {
-  const weights = readWeights(root);
+export function scheduledNames(
+  root: string,
+  units: readonly string[],
+  weights: Weights = readWeights(root),
+): readonly string[] {
   return units.flatMap((name) => {
     const plan = unitPlan(root, name, weights);
     return plan.length === 1 ? [name] : plan.map(partName);
@@ -187,6 +203,7 @@ export function shardUnits(
 export function unitsFor(
   root: string,
   flags: ReadonlyMap<string, string | boolean>,
+  weights: Weights = readWeights(root),
 ): readonly string[] {
   refuseUnknownFlags(flags, COVERAGE_KNOWN);
   const only = flags.get('package');
@@ -205,7 +222,6 @@ export function unitsFor(
       throw refuse('merge', '--merge folds parts the shards measured and runs no suite', fix);
     }
     // The units that are cut: a whole unit was judged by the shard that ran it.
-    const weights = readWeights(root);
     return unitsToGate(root).filter((name) => unitPlan(root, name, weights).length > 1);
   }
   if (typeof only === 'string' && all) {
@@ -234,7 +250,7 @@ export function unitsFor(
         `${SELF} --all`,
       );
     }
-    const names = scheduledNames(root, [unit]);
+    const names = scheduledNames(root, [unit], weights);
     if (only === unit) return names;
     // One part of a cut unit, as `--shard` deals it: measured here, left in `PARTS_DIR` to fold.
     if (names.includes(only)) return [only];
@@ -245,7 +261,7 @@ export function unitsFor(
       `${SELF} --package ${renderFixShellArg(unit, '<unit>')}`,
     );
   }
-  const units = scheduledNames(root, unitsToGate(root));
+  const units = scheduledNames(root, unitsToGate(root), weights);
   if (shard === undefined) return units;
   return shardUnits(units, typeof shard === 'string' ? shard : '', scheduledWeight);
 }

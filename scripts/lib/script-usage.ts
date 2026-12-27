@@ -6,8 +6,8 @@
 import { nearestName } from '../../packages/core/src/nearest-name';
 import { stripComments } from '../../packages/core/src/source-mask';
 
-/** `value` and `boolean` are the two readers of `args.ts`; a raw `flags.get` says neither. */
-export type FlagKind = 'value' | 'boolean' | 'unknown';
+/** Every flag is a switch or takes a value: there is no third kind, and nothing to be unsure of. */
+export type FlagKind = 'value' | 'boolean';
 
 export interface FlagRead {
   readonly name: string;
@@ -30,13 +30,26 @@ export interface ScriptUsage {
 export const INERT = /^(?:[\w./:@,=+-]|(?<=\w)~)+$/;
 
 const READER = /\bflag(String|List|Bool)\(\s*(?:[^,()]|\([^()]*\))*,\s*'([a-z][\w-]*)'/g;
-const RAW_READ = /\bflags\s*\.(?:get|has)\(\s*'([a-z][\w-]*)'/g;
+const RAW_READ = /\bflags\s*\.(get|has)\(\s*'([a-z][\w-]*)',?\s*\)(\s*===\s*true\b)?/g;
+
+/**
+ * The flags `source` reads off the map itself. No script may (`script-flags.test.ts`): the readers of
+ * `args.ts` say which kind a flag is. One that does is read by its shape until then: what is asked
+ * with `has` or held against `true` is a switch.
+ */
+export function rawReads(source: string): ReadonlyMap<string, FlagKind> {
+  const kinds = new Map<string, FlagKind>();
+  for (const [, how, name = '', isTrue] of stripComments(source).matchAll(RAW_READ)) {
+    const valued = kinds.get(name) === 'value' || (how === 'get' && isTrue === undefined);
+    if (name !== 'json') kinds.set(name, valued ? 'value' : 'boolean');
+  }
+  return kinds;
+}
 
 /** The flags `source` reads by name, and whether it reads words. Comments are prose. */
 export function usageOf(source: string): ScriptUsage {
   const code = stripComments(source);
-  const kinds = new Map<string, FlagKind>();
-  for (const match of code.matchAll(RAW_READ)) kinds.set(match[1] ?? '', 'unknown');
+  const kinds = new Map(rawReads(source));
   for (const match of code.matchAll(READER))
     kinds.set(match[2] ?? '', match[1] === 'Bool' ? 'boolean' : 'value');
   // `args.ts`'s one reader of a pair: `--write`, and the `--check` that is the default.
@@ -47,7 +60,8 @@ export function usageOf(source: string): ScriptUsage {
   return {
     flags: flags.sort((a, b) => (a.name < b.name ? -1 : 1)),
     words: /\bpositionals\b/.test(code),
-    raw: /\bargs\.argv\b/.test(code),
+    // Handed to `rerunWith` it is only written out again: the command of a `fix:`.
+    raw: /\bargs\.argv\b/.test(code.replaceAll(/\brerunWith\(\s*args\.argv\b/g, '')),
   };
 }
 
@@ -90,7 +104,8 @@ export function misuseOf(
     };
   }
   for (const { name, kind } of usage.flags) {
-    if (kind !== 'value' || given.flags.get(name) !== true) continue;
+    const value = given.flags.get(name);
+    if (kind !== 'value' || (value !== true && value !== '')) continue;
     return {
       cause: `--${name} takes a value and got none — read as absent, the run would cover something else than what was asked`,
     };

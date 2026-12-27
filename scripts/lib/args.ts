@@ -3,11 +3,11 @@
 // not read is refused as it is parsed (`script-argv.ts`), and `--help` prints its header.
 
 import type { KnownFlags, ScriptArgs } from './script-argv';
-import { judgeArgv, refuseBoth, refuseValue, unknownFlags } from './script-argv';
+import { judgeArgv, refuseBoth, refuseEmpty, refuseValue, unknownFlags } from './script-argv';
 import { timesOf, typedOf } from './script-typed';
 
 export type { KnownFlags, ScriptArgs } from './script-argv';
-export { scriptNameOf, scriptPathOf, unknownFlags } from './script-argv';
+export { rerunWith, scriptNameOf, scriptPathOf, unknownFlags } from './script-argv';
 
 /** Throws the script's refusal when any flag is undeclared, for a map parsed earlier. */
 export function refuseUnknownFlags(
@@ -53,12 +53,16 @@ export const flagBool = (args: ScriptArgs, name: string): boolean => {
  */
 export const asksToWrite = (args: ScriptArgs): boolean => {
   const write = flagBool(args, 'write');
-  if (flagBool(args, 'check') && write) return refuseBoth(args.argv, 'check', 'write');
+  if (flagBool(args, 'check') && write) return refuseBoth(args.argv, ['check', 'write'], 'check');
   return write;
 };
 
-export const flagList = (args: ScriptArgs, name: string): readonly string[] =>
-  (flagString(args, name) ?? '')
+/** The names in `--name a,b`, none when it is absent. One that was given and names nothing is refused. */
+export const flagList = (args: ScriptArgs, name: string): readonly string[] => {
+  const given = flagString(args, name);
+  const parts = (given ?? '')
     .split(',')
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
+  return given !== undefined && parts.length === 0 ? refuseEmpty(args.argv, name) : parts;
+};

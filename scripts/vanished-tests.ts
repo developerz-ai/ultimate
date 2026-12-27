@@ -13,7 +13,7 @@ import { textAt } from './lib/base-ref';
 import { changedSince, changedSinceBase } from './lib/changed-files';
 import type { Finding, ScriptResult } from './lib/log';
 import { renderFinding, report } from './lib/log';
-import { repoRoot } from './lib/run';
+import { repoRoot, run } from './lib/run';
 import { testTitles } from './lib/test-titles';
 
 const SCRIPT = 'vanished-tests';
@@ -78,19 +78,30 @@ export interface VanishedResult {
   readonly base: string | undefined;
 }
 
+/** Why nothing was compared: the commit is not here, or git has it and could not list the changes. */
+async function uncompared(root: string, base: string | undefined): Promise<Finding> {
+  const ref = renderFixShellArg(base ?? 'origin/main', '<the ref --base names>');
+  const rerun = `then rerun: bun run scripts/vanished-tests.ts${base === undefined ? '' : ` --base ${ref}`}`;
+  const commit = `${base ?? 'origin/main'}^{commit}`;
+  const found = await run(['git', 'rev-parse', '--verify', '--quiet', '--end-of-options', commit], {
+    cwd: root,
+  });
+  return {
+    code: 'X_PREFLIGHT_BASE_MISSING',
+    cause: found.ok
+      ? `git could not list what changed since ${ref}, a commit it has, so no test file was compared`
+      : `this checkout has no such commit as ${ref}, so no test file can be compared with it`,
+    fix: found.ok
+      ? `git diff --name-only ${ref} -- && git ls-files --others --exclude-standard   # one of them says what failed; ${rerun}`
+      : `git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main   # ${rerun}`,
+  };
+}
+
 /** The diff against `base` (default: the merge base with `origin/main`), read and judged. */
 export async function vanishedTests(root: string, base?: string): Promise<VanishedResult> {
   const diff = base === undefined ? await changedSinceBase(root) : await changedSince(root, base);
   if (diff.base === undefined) {
-    const missing: Finding = {
-      code: 'X_PREFLIGHT_BASE_MISSING',
-      cause:
-        base === undefined
-          ? 'this checkout has no origin/main, so no test file can be compared with its base'
-          : `git could not compare this checkout with ${renderFixShellArg(base, 'the ref --base names')}: this checkout has no such commit, so no test file was compared`,
-      fix: 'git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main   # then rerun: bun run scripts/vanished-tests.ts',
-    };
-    return { ok: false, findings: [missing], warnings: [], base: undefined };
+    return { ok: false, findings: [await uncompared(root, base)], warnings: [], base: undefined };
   }
   const titles = new Map<string, { base: string[]; head: string[] }>();
   const sourceTouched = new Set<string>();
@@ -124,7 +135,9 @@ export async function check(root: string, base?: string): Promise<ScriptResult> 
     script: SCRIPT,
     summary: result.ok
       ? `no test case vanished without its code (${String(result.warnings.length)} warning(s))`
-      : `${String(result.findings.length)} test case(s) vanished with no source change beside them`,
+      : result.base === undefined
+        ? 'no test file was compared'
+        : `${String(result.findings.length)} test case(s) vanished with no source change beside them`,
     findings: result.findings,
     lines: result.warnings.map((warning) => `warning:\n${renderFinding(warning)}`),
     data: { base: result.base, warnings: result.warnings },

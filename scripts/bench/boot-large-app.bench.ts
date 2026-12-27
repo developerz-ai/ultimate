@@ -15,7 +15,7 @@
 // why: Bun ships no load average or recursive delete of its own.
 import { rm } from 'node:fs/promises';
 import { loadavg } from 'node:os';
-import { flagString, parseScriptArgs } from '../lib/args';
+import { flagBool, flagString, parseScriptArgs } from '../lib/args';
 import { repoRoot } from '../lib/run';
 import { ScriptError } from '../lib/script-error';
 import { strangerEnvAt } from '../lib/stranger-env';
@@ -54,13 +54,13 @@ export function largeAppArgs(
   env: Readonly<Record<string, string | undefined>> = Bun.env,
 ): LargeAppArgs {
   const args = parseScriptArgs(argv);
-  const resources = readCount(args.flags.get('resources'), DEFAULT_RESOURCES, {
+  const resources = readCount(flagString(args, 'resources'), DEFAULT_RESOURCES, {
     flag: 'resources',
     min: 0,
     max: 1_000,
   });
-  const runs = readCount(args.flags.get('runs'), 3, { flag: 'runs', min: 1, max: 15 });
-  const port = readCount(args.flags.get('port'), 3901, { flag: 'port', min: 1024, max: 65_000 });
+  const runs = readCount(flagString(args, 'runs'), 3, { flag: 'runs', min: 1, max: 15 });
+  const port = readCount(flagString(args, 'port'), 3901, { flag: 'port', min: 1024, max: 65_000 });
   if (typeof resources !== 'number' || typeof runs !== 'number' || typeof port !== 'number') {
     throw new ScriptError({
       code: 'X_CLI_BAD_FLAG',
@@ -72,8 +72,8 @@ export function largeAppArgs(
     resources,
     runs,
     port,
-    reuse: args.flags.get('reuse') === true,
-    keep: args.flags.get('keep') === true,
+    reuse: flagBool(args, 'reuse'),
+    keep: flagBool(args, 'keep'),
     databaseUrl: flagString(args, 'database-url') ?? env['TEST_DATABASE_URL'],
     out: flagString(args, 'out'),
     json: args.json,

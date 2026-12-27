@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun exposes no tmpdir().
 import { TEMP_TREE_GIT_ENV, tempTrees } from '../packages/testing/src/temp-tree';
 import { run } from './lib/run';
-import { renamedTitles, vanishedGaps, vanishedTests } from './vanished-tests';
+import { check, renamedTitles, vanishedGaps, vanishedTests } from './vanished-tests';
 
 describe('vanishedGaps', () => {
   test('a title gone from a directory whose source did not change is an error', () => {
@@ -99,6 +99,24 @@ describe('vanishedTests, over a real repository', () => {
     expect(result.ok).toBe(false);
     expect(result.findings.map((finding) => finding.code)).toEqual(['X_PREFLIGHT_BASE_MISSING']);
     expect(result.findings[0]?.cause).toContain('no-such-ref');
+    expect(result.findings[0]?.cause).toContain('has no such commit');
+    expect(result.findings[0]?.fix).toEndWith('scripts/vanished-tests.ts --base no-such-ref');
+    // Nothing was compared, so nothing is counted as vanished.
+    const { ok, summary } = await check(dir, 'no-such-ref');
+    expect({ ok, summary }).toEqual({ ok: false, summary: 'no test file was compared' });
+  });
+
+  test('a base git has and a listing that failed is told as that, never as a missing commit', async () => {
+    const dir = await repo();
+    // An index git cannot read: the ref resolves, and neither the diff nor `ls-files` answers.
+    await Bun.write(`${dir}/.git/index`, 'not an index');
+    const [finding, ...rest] = (await vanishedTests(dir, 'HEAD')).findings;
+    expect(rest).toEqual([]);
+    expect(finding?.code).toBe('X_PREFLIGHT_BASE_MISSING');
+    expect(finding?.cause).not.toContain('no such commit');
+    expect(finding?.cause).toContain('git could not list what changed since HEAD');
+    expect(finding?.fix).toStartWith('git diff --name-only HEAD');
+    expect(finding?.fix).toEndWith('scripts/vanished-tests.ts --base HEAD');
   });
 
   test('no base is refused, never read as nothing vanished', async () => {

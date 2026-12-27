@@ -111,6 +111,7 @@ export function withGateRows(workflow: string, rows: readonly GateRow[]): string
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: ['write'],
+    values: [],
     refuse: (unknown) =>
       new ScriptError({
         code: 'X_CLI_BAD_FLAG',

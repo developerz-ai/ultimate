@@ -8,7 +8,7 @@
 // why: host-separator paths to each script; Bun ships no path API.
 import { join } from 'node:path';
 import { VERIFY_STEP_NAMES } from '@ultimat3/cli';
-import { commandsByFile, reportingForm } from './guards-doc';
+import { codeReader, commandsByFile, reportingForm } from './guards-doc';
 import { parseScriptArgs } from './lib/args';
 import { report } from './lib/log';
 import { repoRoot } from './lib/run';
@@ -67,28 +67,51 @@ export const SCRIPTS: readonly Entry[] = [
   },
 ];
 
+/**
+ * The command the header's first usage line spells, with what the script refuses to run without: up
+ * to the note or the second form after it, and no `[optional]` part. None where it spells none.
+ */
+function usageOf(header: readonly string[], file: string): string | undefined {
+  const line = header.find((one) => /^\s*bun (?:run )?\S+/.test(one) && one.includes(file));
+  if (line === undefined) return undefined;
+  let asked = line.trim().split(/\s{2,}|\s[·#>\\]/)[0] ?? '';
+  for (let before = ''; before !== asked; ) {
+    before = asked;
+    asked = asked.replaceAll(/\s*\[[^[\]]*\]/g, '');
+  }
+  return asked;
+}
+
 /** Every runnable script in which each of `words` is found, by the command that reports. */
 export async function findScripts(
   root: string,
   words: readonly string[],
 ): Promise<readonly Entry[]> {
   const commands = await commandsByFile(root);
+  const codesOf = codeReader(root);
   const found: Entry[] = [];
-  for (const name of new Bun.Glob('scripts/*.ts').scanSync({ cwd: root })) {
+  for (const name of new Bun.Glob('scripts/**/*.ts').scanSync({ cwd: root })) {
     const file = name.replaceAll('\\', '/');
-    if (/\.test\.ts$|\.fixtures\./.test(file)) continue;
+    if (/\.test\.ts$|\.fixtures\.|-child\.ts$/.test(file)) continue;
     const source = await Bun.file(join(root, file)).text();
     if (!/import\.meta\.main|parseScriptArgs\(Bun\.argv/.test(source)) continue;
-    const said =
-      `${file}\n${commands.get(file) ?? ''}\n${headerText(source).join('\n')}`.toLowerCase();
-    // A code is looked for where it is raised, not only where the header speaks of it, and whole: the
-    // start of one is another code's.
-    const codes = new Set(source.match(/\bX_[A-Z0-9_]+/g));
+    const header = headerText(source);
+    const usage = usageOf(header, file);
+    // In a folder, a script nobody is told to type is another one's child process.
+    if (usage === undefined && file.split('/').length > 2) continue;
+    const said = `${file}\n${commands.get(file) ?? ''}\n${header.join('\n')}`.toLowerCase();
+    // A code is looked for where it is raised, a helper's included, and whole: the start of one is
+    // another code's. The guards page reads them the same way.
+    const codes = new Set(words.some((word) => word.startsWith('X_')) ? await codesOf(file) : []);
     const says = (word: string): boolean =>
       word.startsWith('X_') ? codes.has(word) : said.includes(word.toLowerCase());
     if (!words.every(says)) continue;
     found.push({
-      command: reportingForm(commands.get(file) ?? `bun run ${file}`, source),
+      // `bun run coverage` hands its script `--all`, so what is asked for goes on the spelled command.
+      command:
+        usage?.includes(`${file} `) === true
+          ? usage
+          : reportingForm(commands.get(file) ?? `bun run ${file}`, source),
       does: headerSentence(source) ?? '',
     });
   }

@@ -177,11 +177,13 @@ ${testRows.join('\n')}
 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
+  // Before anything is built: the forms are read through a scratch tree that is emptied first.
+  const write = asksToWrite(args);
   const root = repoRoot();
   const rendered = renderForms(
     withRecorded(await releasedForms(root), RELEASED_GUARD_FORMS, RELEASED_GUARD_TEST_FORMS),
   );
-  if (asksToWrite(args)) await Bun.write(join(root, FORMS_FILE), rendered);
+  if (write) await Bun.write(join(root, FORMS_FILE), rendered);
   const current = await Bun.file(join(root, FORMS_FILE))
     .text()
     .catch(() => '');

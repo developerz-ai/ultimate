@@ -82,6 +82,7 @@ export function fixtureTarget(
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: FLAGS,
+    values: ['versions', 'root'],
     refuse: (unknown) =>
       badFlag(`unknown flag(s): ${unknown.map((name) => `--${name}`).join(', ')}`),
   });

@@ -126,6 +126,35 @@ describe('live process · what nothing reads is refused before anything runs', (
     expect((await ran('scripts/log-levels.ts', ['--explain', '--json'])).code).toBe(0);
   });
 
+  // A plain scan answered in its place, green, and nothing was lowered.
+  test('a list that names nothing is refused, however it is spelt', async () => {
+    for (const [line, said] of [
+      ['--unpin=', '--unpin takes a value and got none'],
+      ['--unpin ,', '--unpin takes a value and its value names nothing'],
+    ] as const) {
+      const { code, out } = await ran('scripts/log-levels.ts', line.split(' '));
+      expect([line, code, out.includes(said)]).toEqual([line, 1, true]);
+    }
+  });
+
+  test('two edits of the pins, or a run beside a merge, are refused before either is done', async () => {
+    const pins = 'scripts/node-imports.ts';
+    const two = await ran(pins, ['--write-pin', 'core', '--unpin', 'core', '--json']);
+    expect(two.code).toBe(1);
+    expect(answerOf(two.out)).toMatchObject({
+      findings: [{ code: 'X_CLI_BAD_FLAG', fix: `bun run ${pins} --json` }],
+    });
+    const merge = await ran('scripts/verify.ts', [
+      'merge',
+      'no-part.json',
+      '--only',
+      'lint',
+      '--json',
+    ]);
+    expect(merge.code).toBe(1);
+    expect(merge.out).toContain('--only is for a run of the gate');
+  });
+
   test("a script's own refusal is a finding too, never a stack trace", async () => {
     const { code, out } = await ran('scripts/preflight.ts', ['--nope', '--json']);
     expect(code).toBe(1);
@@ -155,7 +184,10 @@ describe('live process · a red answer says what to run instead', () => {
       expect(code).toBe(1);
       const answer = answerOf(out) as { findings: readonly { code: string; fix: string }[] };
       expect(answer.findings.map((finding) => finding.code)).toEqual(['X_CLI_BAD_FLAG']);
-      expect(answer.findings[0]?.fix).toContain(`bun run scripts/coverage-gate.ts --all ${flag} `);
+      // The same run with the one value put right: `--all` in its place is minutes of every suite.
+      expect(answer.findings[0]?.fix).toMatch(
+        new RegExp(`^bun run scripts/coverage-gate.ts --package time ${flag} \\d+ --json$`),
+      );
     }
   });
 });

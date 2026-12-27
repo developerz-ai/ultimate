@@ -117,6 +117,7 @@ const prNumber = (value: string | undefined, flag: string): number => {
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: ['dump', 'resolve', 'stamp', 'head', 'out', 'dry-run'],
+    values: ['dump', 'resolve', 'stamp', 'head', 'out'],
     refuse: (unknown) =>
       refuse(`unknown flag(s): ${unknown.map((flag) => `--${flag}`).join(', ')}`),
   });

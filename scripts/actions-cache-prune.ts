@@ -421,6 +421,7 @@ const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: ['apply'],
+    values: [],
     refuse: (unknown) =>
       new ScriptError({
         code: 'X_CLI_BAD_FLAG',

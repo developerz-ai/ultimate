@@ -18,7 +18,7 @@ export interface ScriptCall {
  * a word closed by a comma, ends the command: what follows is the sentence it stands in.
  */
 const CALL =
-  /\bbun(?: --[\w-]+(?: \.\/\S+)?)* run (?<what>(?:\.\/)?scripts\/[\w/.-]+\.ts|[a-z][\w:-]*)(?<rest>(?:(?:[ \t]|\\\n)+(?:\[[^\]\n]*\]|"[^"\n]*"|'[^'\n]*'|<[^>\n]*>|[^\s`'"|;&)<>#[,—]+(?![^\s`'"|;&)<>#[]*,)))*)/g;
+  /\bbun(?: --[\w-]+(?: \.\/\S+)?)* run (?<what>(?:\.\/)?scripts\/[\w/.-]+\.ts|[a-z][\w:-]*)(?<rest>(?:(?:[ \t]|\\\n)+(?:\[[^\]\n]*\]|"[^"\n]*"|'[^'\n]*'|<[^>\n]*>|[^\s`'"|;&)<>#[—]*[^\s`'"|;&)<>#[,—](?![^\s`'"|;&)<>#[—])))*)/g;
 
 /** The script a `package.json` line runs, with the flags the line itself passes. */
 export function namedScripts(

@@ -40,22 +40,38 @@ const codesIn = (source: string): readonly string[] =>
     .sort();
 
 /**
- * The `scripts/lib/*` modules a guard imports, by path — one level, never their own imports. Read
- * off the comment-stripped source, so an import written in prose is no import. A guard's findings
- * are raised wherever its rule lives, and `changelog-check`'s pairing codes live in
- * `lib/changelog-pairing.ts`: a row reading only the script's own text listed none of them.
+ * A module by its top-level declarations, `''` being its statements, and what each name it imports
+ * is called in which `scripts/lib` module. Biome-formatted, so only a statement starts a line.
  */
-export const libImportsOf = (source: string): readonly string[] => [
-  ...new Set(
-    // `from './lib/x'` and the side-effect `import './lib/x'`: both load the module, and either
-    // form may raise its codes. A dynamic `import('./lib/x')` is left out: it is a value, not a load.
-    [
-      ...stripComments(source).matchAll(
-        /(?:\bfrom|\bimport)\s*['"]\.\/lib\/([a-z0-9-]+)(?:\.ts)?['"]/g,
-      ),
-    ].map((m) => `scripts/lib/${m[1] ?? ''}.ts`),
-  ),
-];
+interface ModuleText {
+  readonly parts: ReadonlyMap<string, string>;
+  readonly imports: ReadonlyMap<string, { readonly lib: string; readonly name: string }>;
+  /** `import './lib/x'`: loaded for what it does, so all of it counts. */
+  readonly loaded: readonly string[];
+}
+
+const DECLARED =
+  /^(?:export )?(?:async )?(?:function\*?|const|let|class|interface|type|enum) ([\w$]+)/;
+const FROM_LIB =
+  /^(?:import|export)\s*(?:type\s*)?(?:\{([^}]*)\}\s*from\s*)?['"]\.\/(?:lib\/)?([a-z0-9-]+)(?:\.ts)?['"]/;
+
+function moduleText(source: string): ModuleText {
+  const parts = new Map<string, string>();
+  const imports = new Map<string, { readonly lib: string; readonly name: string }>();
+  const loaded: string[] = [];
+  for (const part of stripComments(source).split(/^(?=[a-z])/m)) {
+    const [taken, names, lib] = FROM_LIB.exec(part) ?? [];
+    if (taken === undefined) {
+      const name = DECLARED.exec(part)?.[1] ?? '';
+      parts.set(name, `${parts.get(name) ?? ''}${part}`);
+    } else if (names === undefined) loaded.push(`scripts/lib/${lib}.ts`);
+    else {
+      for (const [, name = '', as = name] of names.matchAll(/([\w$]+)(?:\s+as\s+([\w$]+))?/g))
+        imports.set(as, { lib: `scripts/lib/${lib}.ts`, name });
+    }
+  }
+  return { parts, imports, loaded };
+}
 
 /**
  * Shared infrastructure every guard leans on, contributing NO codes to a row: flag parsing
@@ -89,15 +105,47 @@ export const SHARED_LIBS: ReadonlySet<string> = new Set(
 const contributesCodes = (lib: string): boolean =>
   !SHARED_LIBS.has(lib) && !lib.endsWith('-pins.ts');
 
-/** The guard's own codes and those of each rule-specific lib module it imports, one level down. */
-async function guardCodes(root: string, source: string): Promise<readonly string[]> {
-  const codes = new Set(codesIn(source));
-  for (const lib of libImportsOf(source).filter(contributesCodes)) {
-    const file = Bun.file(join(root, lib));
-    if (!(await file.exists())) continue;
-    for (const code of codesIn(await file.text())) codes.add(code);
-  }
-  return [...codes].sort();
+/**
+ * The codes a script can raise: its own, and those of each `scripts/lib` declaration it reaches by
+ * name, through as many modules as that takes. By declaration and not by module: `registry-audit`
+ * takes one sentence from `lib/release-preflight.ts` and runs none of its checks.
+ */
+export function codeReader(root: string): (file: string) => Promise<readonly string[]> {
+  const modules = new Map<string, Promise<ModuleText>>();
+  const read = (file: string): Promise<ModuleText> => {
+    const known = modules.get(file) ?? readModule(root, file);
+    modules.set(file, known);
+    return known;
+  };
+  return async (file) => {
+    const codes = new Set<string>();
+    // `undefined` is the whole module: the script itself, or one loaded for what it does.
+    const reached = new Set([key(file, undefined)]);
+    for (const one of reached) {
+      const [at = '', name] = one.split('#');
+      const { parts, imports, loaded } = await read(at);
+      const text = name === undefined ? [...parts.values()].join('') : (parts.get(name) ?? '');
+      for (const code of codesIn(text)) codes.add(code);
+      if (name === undefined) for (const lib of loaded) reached.add(key(lib, undefined));
+      // A name passed on (`export { x } from './y'`) is one the module does not declare.
+      const words =
+        name === undefined ? imports.keys() : [name, ...(text.match(/[A-Za-z_$][\w$]*/g) ?? [])];
+      for (const word of words) {
+        const from = imports.get(word);
+        if (from !== undefined && contributesCodes(from.lib)) reached.add(key(from.lib, from.name));
+        else if (from === undefined && parts.has(word)) reached.add(key(at, word));
+      }
+    }
+    return [...codes].sort();
+  };
+}
+
+const key = (file: string, name: string | undefined): string =>
+  name === undefined ? file : `${file}#${name}`;
+
+async function readModule(root: string, path: string): Promise<ModuleText> {
+  const file = Bun.file(join(root, path));
+  return moduleText((await file.exists()) ? await file.text() : '');
 }
 
 /** `bun run <name>` where `package.json` names the script, else the path itself. */
@@ -132,6 +180,7 @@ export function reportingForm(command: string, source: string): string {
  */
 export async function collectGuards(root: string): Promise<readonly Guard[]> {
   const commands = await commandsByFile(root);
+  const codesOf = codeReader(root);
   const guards: Guard[] = [];
   for await (const name of new Bun.Glob('scripts/*.ts').scan({ cwd: root })) {
     const file = name.split('\\').join('/');
@@ -140,7 +189,7 @@ export async function collectGuards(root: string): Promise<readonly Guard[]> {
     if (!source.includes('import.meta.main')) continue;
     // A guard is still defined by ITS OWN codes; the lib modules only complete its row.
     if (codesIn(source).length === 0) continue;
-    const codes = await guardCodes(root, source);
+    const codes = await codesOf(file);
     guards.push({
       command: reportingForm(commands.get(file) ?? `bun run ${file}`, source),
       file,

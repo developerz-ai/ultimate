@@ -45,6 +45,21 @@ describe('unit · workflow-if', () => {
     expect(evaluateIf(first, { ...pull, 'github.run_attempt': '2' })).toBe(false);
   });
 
+  // GitHub: false, 0, -0, '' and null are falsy, and two types that differ are compared as numbers.
+  test('the number zero is false, and the text of one is not', () => {
+    expect([evaluateIf('0', {}), evaluateIf('!0', {}), evaluateIf('1', {})]).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    expect([evaluateIf("'0'", {}), evaluateIf('a.b', { 'a.b': '0' })]).toEqual([true, true]);
+    expect([evaluateIf('a.b == 0', {}), evaluateIf('a.b == 0', { 'a.b': 'x' })]).toEqual([
+      true,
+      false,
+    ]);
+    expect([evaluateIf('true == 1', {}), evaluateIf("true == 'true'", {})]).toEqual([true, false]);
+  });
+
   test('outside the subset is undefined: a function it does not know, a bad parenthesis, a stray token', () => {
     expect(evaluateIf("contains(github.ref, 'main')", PULL)).toBeUndefined();
     expect(evaluateIf("(github.event_name == 'push'", PULL)).toBeUndefined();

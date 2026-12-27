@@ -29,7 +29,7 @@ import { withHeavy } from '../packages/cli/src/heavy';
 import { TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from '../packages/cli/src/heavy-weights';
 import { quoteArg } from '../packages/cli/src/shell-quote';
 import { failedTests } from './flake-hunt-parse';
-import { flagBool, flagString, parseScriptArgs } from './lib/args';
+import { flagBool, flagString, parseScriptArgs, rerunWith } from './lib/args';
 import { testCommand } from './lib/coverage-command';
 import type { PartDocument, UnitPart } from './lib/coverage-parts';
 import {
@@ -58,11 +58,13 @@ import {
   unitTimeoutOf,
   workersFor,
 } from './lib/coverage-schedule';
+import type { Weights } from './lib/coverage-units';
 import {
   atOf,
   COVERAGE_KNOWN,
   readWeights,
   testFilesOf,
+  timingsFile,
   unitOf,
   unitPlan,
   unitsFor,
@@ -222,20 +224,22 @@ type Measured =
   | { readonly kind: 'part'; readonly doc: PartDocument }
   | { readonly kind: 'finding'; readonly finding: Finding };
 
+interface MeasureOptions {
+  readonly workers: number;
+  readonly timeoutMs: number;
+  /** What each file takes, one file for every unit of the run (`timingsFile`). */
+  readonly timings: string;
+}
+
 /** Runs one suite with coverage — a whole unit, or a part's files — and answers its lcov. */
 async function measure(
   root: string,
   item: Scheduled,
-  workers: number,
-  timeoutMs: number,
+  { workers, timeoutMs, timings }: MeasureOptions,
 ): Promise<{ readonly lcov: string; readonly seconds: number }> {
   const unit = unitOf(item.unit);
   const dir = join(root, '.x', 'coverage', item.name.replace(/[#/]/g, '-'));
   rmSync(dir, { recursive: true, force: true });
-  const timings = join(dir, 'timings.json');
-  if (workers > 1) {
-    await Bun.write(timings, JSON.stringify({ version: 1, files: readWeights(root) }));
-  }
   const command = testCommand(unit, dir, workers, { files: item.part?.files, timings });
   const started = performance.now();
   // Both pipes are read: under GitHub Actions Bun reports a failing test as an `::error`
@@ -290,9 +294,10 @@ function foldAll(
   root: string,
   units: readonly string[],
   docs: readonly PartDocument[],
+  weights: Weights,
 ): readonly (CoverageVerdict | Finding)[] {
   return units.map((name) => {
-    const folded = foldParts(unitPlan(root, name), docs);
+    const folded = foldParts(unitPlan(root, name, weights), docs);
     if ('code' in folded) return { ...folded, at: atOf(unitOf(name)) };
     return verdictOf(root, name, folded.lcov, {
       seconds: folded.seconds,
@@ -307,9 +312,10 @@ if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), COVERAGE_KNOWN);
   const json = flagBool(args, 'json');
   const root = repoRoot();
+  const weights = readWeights(root);
   let names: readonly string[];
   try {
-    names = unitsFor(root, args.flags);
+    names = unitsFor(root, args.flags, weights);
   } catch (error) {
     if (!(error instanceof BadFlagError)) throw error;
     report(
@@ -325,19 +331,18 @@ if (import.meta.main) {
   const unitTimeout = unitTimeoutOf(flagString(args, 'unit-timeout'));
   const jobs = concurrency(flagString(args, 'jobs'));
   if (jobs === undefined || unitTimeout === undefined) {
-    const finding: Finding =
-      jobs === undefined
-        ? {
-            code: 'X_CLI_BAD_FLAG',
-            cause: '--jobs takes a positive integer — the number of unit suites run at once',
-            fix: 'bun run scripts/coverage-gate.ts --all --jobs 4',
-          }
-        : {
-            code: 'X_CLI_BAD_FLAG',
-            cause:
-              "--unit-timeout takes whole seconds — one unit's deadline, below the CI job's own",
-            fix: 'bun run scripts/coverage-gate.ts --all --unit-timeout 450',
-          };
+    const finding: Finding = {
+      code: 'X_CLI_BAD_FLAG',
+      cause:
+        jobs === undefined
+          ? '--jobs takes a positive integer — the number of unit suites run at once'
+          : "--unit-timeout takes whole seconds — one unit's deadline, below the CI job's own",
+      // The same run, with each of the two that cannot be read put right.
+      fix: rerunWith(args.argv, {
+        ...(jobs === undefined ? { jobs: '4' } : {}),
+        ...(unitTimeout === undefined ? { 'unit-timeout': '450' } : {}),
+      }),
+    };
     report(
       {
         ok: false,
@@ -352,14 +357,14 @@ if (import.meta.main) {
   const outcomes: (CoverageVerdict | Finding)[] = [];
   const parts: PartDocument[] = [];
   if (merge !== undefined) {
-    outcomes.push(...foldAll(root, names, await readParts(resolve(root, merge))));
+    outcomes.push(...foldAll(root, names, await readParts(resolve(root, merge)), weights));
   } else {
     // Each name resolved once: a part carries its files, dealt by the plan every runner computes.
     const plans = new Map<string, readonly UnitPart[]>();
     const items: Scheduled[] = names.map((name) => {
       const unit = unitOfName(name);
       if (unit === name) return { name, unit };
-      const plan = plans.get(unit) ?? unitPlan(root, unit);
+      const plan = plans.get(unit) ?? unitPlan(root, unit, weights);
       plans.set(unit, plan);
       return { name, unit, part: plan.find((one) => partName(one) === name) as UnitPart };
     });
@@ -373,6 +378,7 @@ if (import.meta.main) {
           : partWorkersFor(item.part.files.length, jobs),
       ]),
     );
+    const timings = await timingsFile(root, weights);
     const settled = await leasePool(
       items,
       jobs,
@@ -380,7 +386,8 @@ if (import.meta.main) {
       async (item): Promise<Measured> => {
         try {
           const workers = width.get(item.name) ?? 1;
-          const ran = await measure(root, item, workers, unitTimeout ?? UNIT_TIMEOUT_MS);
+          const timeoutMs = unitTimeout ?? UNIT_TIMEOUT_MS;
+          const ran = await measure(root, item, { workers, timeoutMs, timings });
           if (item.part === undefined) {
             return {
               kind: 'verdict',
@@ -401,13 +408,14 @@ if (import.meta.main) {
         }
       },
     );
+    rmSync(timings, { force: true });
     for (const outcome of settled) {
       if (outcome.kind === 'verdict') outcomes.push(outcome.verdict);
       else if (outcome.kind === 'finding') outcomes.push(outcome.finding);
       else parts.push(outcome.doc);
     }
     const whole = judgedHere(plans, parts, flagString(args, 'shard') !== undefined);
-    outcomes.push(...foldAll(root, whole, parts));
+    outcomes.push(...foldAll(root, whole, parts, weights));
     const left = parts.filter((doc) => !whole.includes(doc.unit));
     if (left.length > 0) mkdirSync(join(root, PARTS_DIR), { recursive: true });
     for (const doc of left)

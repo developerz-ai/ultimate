@@ -20,7 +20,7 @@ import { readGatedApps, readPinTables, readTrackers } from './finished-reads';
 import { KNOWN_GAPS_PAGE, PLANNED_FILE, plannedRow, stubRow } from './finished-repo';
 import type { FinishedRow, FinishedRowId, Runner } from './finished-rule';
 import { FINISHED_ROW_IDS, unverdicted } from './finished-rule';
-import { parseScriptArgs } from './lib/args';
+import { flagBool, parseScriptArgs } from './lib/args';
 import { shippedSources } from './lib/corpus';
 import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
@@ -100,6 +100,7 @@ export function finishedResult(rows: readonly FinishedRow[], check: boolean): Sc
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: ['check'],
+    values: [],
     refuse: (unknown) =>
       new ScriptError({
         code: 'X_CLI_BAD_FLAG',
@@ -108,5 +109,5 @@ if (import.meta.main) {
       }),
   });
   const rows = await finishedRows(repoRoot());
-  report(finishedResult(rows, args.flags.has('check')), args.json);
+  report(finishedResult(rows, flagBool(args, 'check')), args.json);
 }

@@ -312,11 +312,12 @@ const KNOWN: KnownFlags = {
     'dry-run',
     'script',
   ],
+  values: ['package', 'title', 'cause', 'fix', 'status', 'section', 'script'],
   refuse: (unknown, flags) =>
     new ScriptError({
       code: 'X_NEW_ERROR_CODE_INVALID',
       cause: `unknown flag(s): ${unknown.map((name) => `--${name}`).join(', ')} — refused rather than ignored, so nothing was written (known: ${KNOWN.names.map((name) => `--${name}`).join(' ')} --json)`,
-      fix: `${rerunFor(flags.has('script'))} [--dry-run]`,
+      fix: `${rerunFor([...flags.keys()].includes('script'))} [--dry-run]`,
     }),
 };
 
@@ -341,7 +342,7 @@ export function inputFrom(argv: readonly string[]): NewErrorCode {
       fix: rerunFor(pkg === 'scripts'),
     });
   }
-  if (args.flags.has('section')) {
+  if (flagString(args, 'section') !== undefined) {
     throw new ScriptError({
       code: 'X_NEW_ERROR_CODE_INVALID',
       cause: `--section is retired: a code's row goes to its owner's page, ${ownerPage(pkg)}, at its place in code order, and the index of ${WIKI_PAGE} is regenerated — there is no section to pick`,

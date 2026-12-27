@@ -28,6 +28,14 @@ describe('unit · scriptCalls reads a call and the flags it hands over', () => {
     expect(scriptCalls(line)).toEqual([{ script: 'scripts/a.ts', flags: ['chekc'] }]);
   });
 
+  test('a value with commas in it is one word, and a word a comma closes ends the command', () => {
+    expect(scriptCalls('bun run scripts/a.ts --only lint,unit --chekc')).toEqual([
+      { script: 'scripts/a.ts', flags: ['only', 'chekc'] },
+    ]);
+    const prose = 'bun run scripts/a.ts --only lint, and `--write` when it is right';
+    expect(scriptCalls(prose)).toEqual([{ script: 'scripts/a.ts', flags: ['only'] }]);
+  });
+
   test('by package.json name, with the flags that line already passes', () => {
     const named = namedScripts({
       'a:fix': 'bun --preload ./scripts/lib/guard-preload.ts scripts/a.ts --write',

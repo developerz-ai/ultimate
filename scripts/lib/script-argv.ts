@@ -31,8 +31,8 @@ export interface ScriptArgs {
 export interface KnownFlags {
   /** Every flag the script reads. `--json` is always known: every script takes it. */
   readonly names: readonly string[];
-  /** Those of `names` that mean nothing without a value: refused bare. */
-  readonly values?: readonly string[];
+  /** Those of `names` that take a value: refused bare and empty. Any other is a switch. */
+  readonly values: readonly string[];
   /** The script's own coded refusal, handed the unknown names, sorted: thrown, or `report`ed. */
   readonly refuse?: (
     unknown: readonly string[],
@@ -126,13 +126,47 @@ function refuseRepeated(argv: readonly string[], name: string, takesValue: boole
   );
 }
 
-/** Two flags that name two different runs: doing one would silently drop the other. */
-export const refuseBoth = (argv: readonly string[], keep: string, drop: string): never =>
+/**
+ * Two flags that name two different runs: doing one would silently drop the other. What is handed back
+ * is the one that writes nothing (`keeps`), or neither where both of them write.
+ */
+export const refuseBoth = (
+  argv: readonly string[],
+  [one, other]: readonly [string, string],
+  keeps?: string,
+): never =>
   refuse(
     argv,
     badFlag(
-      `--${keep} and --${drop} ask for two different runs, and doing one would drop the other`,
-      commandOf(typedOf(argv).filter((one) => 'word' in one || one.name !== drop)),
+      `--${one} and --${other} ask for two different runs, and doing one would drop the other`,
+      commandOf(
+        typedOf(argv).filter(
+          (typed) => 'word' in typed || typed.name === keeps || ![one, other].includes(typed.name),
+        ),
+      ),
+    ),
+  );
+
+/** A value flag whose value holds nothing (`--unpin ,`): read as absent, the run would be another. */
+export const refuseEmpty = (argv: readonly string[], name: string): never =>
+  refuse(
+    argv,
+    badFlag(
+      `--${name} takes a value and its value names nothing — read as absent, the run would cover something else than what was asked`,
+      commandOf(undefined),
+    ),
+  );
+
+/** The line as it was typed with each value of `values` in place of the one its flag was given. */
+export const rerunWith = (
+  argv: readonly string[],
+  values: Readonly<Record<string, string>>,
+): string =>
+  commandOf(
+    typedOf(argv).map((one) =>
+      'word' in one || !Object.hasOwn(values, one.name)
+        ? one
+        : { ...one, value: values[one.name] ?? one.value },
     ),
   );
 
@@ -164,7 +198,7 @@ function reportHelp(source: string, usage: ScriptUsage, json: boolean): never {
 const declared = (known: KnownFlags): ScriptUsage['flags'] =>
   known.names
     .filter((name) => name !== 'json')
-    .map((name) => ({ name, kind: known.values?.includes(name) ? 'value' : 'unknown' }));
+    .map((name) => ({ name, kind: known.values.includes(name) ? 'value' : 'boolean' }));
 
 /**
  * Refuse what nothing would read, before the script runs. `--chekc` dropped by a script that writes

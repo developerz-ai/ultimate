@@ -23,7 +23,7 @@ bunx create-ultimate myapp && cd myapp && bun run setup && bun run dev
 
 Needs Bun >= 1.5.0 and git: no Docker, no account, no env file. From an empty cache to a page on `localhost:3000`: 24 s, one run on an 8-core laptop with little else running, `As of 2026-12-24`; 63 to 80 s on the same laptop fully loaded ([step by step](wiki/Getting-Started.md), [medians and the script that takes them](wiki/Compared.md#measured-and-how-to-reproduce-it)). The gate also needs a [browser](wiki/Installation.md#the-browser-the-gate-drives).
 
-**Status.** Young: first on npm 2026-08-11, 33 majors by 2026-12-25 (`npm view @ultimat3/core time --json`). From now on at most one major every 90 days; fixes, security fixes included, ship on the latest major only ([Stability](wiki/Stability.md)). No outside security audit ([SECURITY.md](SECURITY.md)). An AI maintains it day to day ([how](#ai-maintained)).
+**Status.** Young: first on npm 2026-08-11, 33 majors by 2026-12-25 (`npm view @ultimat3/core time --json`). From now on at most one major every 90 days, sooner only for a security fix that cannot be made without a break; fixes, security fixes included, ship on the latest major only ([Stability](wiki/Stability.md)). No outside security audit ([SECURITY.md](SECURITY.md)). An AI maintains it day to day ([how](#ai-maintained)).
 
 [Getting started](wiki/Getting-Started.md) ·
 [Docs](https://ultimate.developerz.ai) ·

@@ -38,6 +38,11 @@ const MODULE = [
   '}',
 ].join('\n');
 
+/** A second worker begins within a second. One that never does is said by the file that waits. */
+const BEGIN_WITHIN_MS = 30_000;
+/** And a child that says nothing at all is ended, before the case that waits for it is. */
+const CHILD_TIMEOUT_MS = 60_000;
+
 const testFile = (name: string, call: string): string =>
   [
     "import { expect, test } from 'bun:test';",
@@ -47,9 +52,13 @@ const testFile = (name: string, call: string): string =>
     `  console.log('worker', process.pid, '${name}', performance.timeOrigin + performance.now());`,
     "  const begun = process.env['BEGUN'] ?? '';",
     `  await Bun.write(\`\${begun}/${name}\`, '');`,
-    "  while (readdirSync(begun).length < Number(process.env['WORKERS'])) await Bun.sleep(5);",
+    `  const until = Date.now() + ${String(BEGIN_WITHIN_MS)};`,
+    "  while (readdirSync(begun).length < Number(process.env['WORKERS'])) {",
+    "    if (Date.now() > until) expect.unreachable('no second worker has begun');",
+    '    await Bun.sleep(5);',
+    '  }',
     `  expect(${call}).toBeGreaterThan(0);`,
-    '});',
+    `}, ${String(CHILD_TIMEOUT_MS)});`,
   ].join('\n');
 
 let dir = '';
@@ -82,7 +91,13 @@ async function measured(
   const forced =
     workers > 1 ? [...argv.slice(0, paths), '--parallel-delay=0', ...argv.slice(paths)] : argv;
   const env = { ...Bun.env, BEGUN: begun, WORKERS: String(workers) };
-  const proc = Bun.spawn([...forced], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
+  const proc = Bun.spawn([...forced], {
+    cwd: dir,
+    env,
+    stdout: 'pipe',
+    stderr: 'pipe',
+    timeout: CHILD_TIMEOUT_MS,
+  });
   const [stdout, stderr] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),

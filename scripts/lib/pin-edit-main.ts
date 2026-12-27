@@ -5,7 +5,7 @@
 
 import { renderFixShellArg } from '../../packages/core/src/error-render';
 import type { KnownFlags, ScriptArgs } from './args';
-import { flagList, parseScriptArgs } from './args';
+import { flagBool, flagList, flagString, parseScriptArgs } from './args';
 import type { ScriptResult } from './log';
 import { report } from './log';
 import type { PinRaise, PinTarget } from './pin-edit';
@@ -13,6 +13,7 @@ import { applyPinRaise, PIN_WHY_PLACEHOLDER, pinRaiseOf } from './pin-edit';
 import type { RatchetSpec } from './ratchet';
 import { RATCHET_FLAGS, ratchetGaps, ratchetMain } from './ratchet';
 import { repoRoot } from './run';
+import { refuseBoth } from './script-argv';
 import { ScriptError } from './script-error';
 
 export interface PinEditSpec<S extends { readonly path: string }> extends RatchetSpec<S> {
@@ -44,18 +45,26 @@ export async function writePins<S extends { readonly path: string }>(
   return raises;
 }
 
-/** A ratchet's two flags and the draft's. A bare `--write-pin` has its own refusal, below. */
+/** A ratchet's two flags and the draft's. */
 export const PIN_EDIT_FLAGS = {
   names: [...RATCHET_FLAGS.names, 'write-pin'],
-  values: RATCHET_FLAGS.values,
+  values: [...RATCHET_FLAGS.values, 'write-pin'],
 } satisfies KnownFlags;
+
+/** `--write-pin` raises and `--unpin` lowers: a line that asks for both would have done one. */
+export function draftsPins(args: ScriptArgs): boolean {
+  if (flagString(args, 'write-pin') === undefined) return false;
+  if (flagString(args, 'unpin') !== undefined) refuseBoth(args.argv, ['write-pin', 'unpin']);
+  if (flagBool(args, 'explain')) refuseBoth(args.argv, ['write-pin', 'explain'], 'explain');
+  return true;
+}
 
 /** A ratchet's command: `--write-pin` drafts, everything else is `ratchetMain`. */
 export async function ratchetPinMain<S extends { readonly path: string }>(
   spec: PinEditSpec<S>,
 ): Promise<never> {
   const args = parseScriptArgs(Bun.argv.slice(2), PIN_EDIT_FLAGS);
-  if (!args.flags.has('write-pin')) return ratchetMain(spec);
+  if (!draftsPins(args)) return ratchetMain(spec);
   return report(await writePinResult(spec, args, repoRoot()), args.json);
 }
 

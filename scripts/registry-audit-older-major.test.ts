@@ -40,6 +40,18 @@ describe('unit · registry-audit · a tree on an older major', () => {
     expect(finding?.fix).not.toContain('dist-tag add');
   });
 
+  test('whatever npm holds of its version: missing and unattested are told the same', async () => {
+    const plain = { dist: {}, _npmUser: { name: 'somebody' } };
+    for (const versions of [{ '30.2.0': attested }, { ...published, '29.4.1': plain }]) {
+      const [finding, ...rest] = await audit('29.4.1', serve({ latest: '30.2.0' }, versions));
+      expect(rest).toEqual([]);
+      expect(finding?.code).toBe('X_REGISTRY_LATEST_DRIFT');
+      expect(finding?.fix).toStartWith('git switch main && git pull --ff-only');
+      expect(finding?.fix).not.toContain('npm publish');
+      expect(finding?.fix).not.toContain('release.ts');
+    }
+  });
+
   test('a maint tag an old release left on npm changes nothing: no reader asks for one', async () => {
     const tags = { latest: '30.2.0', 'maint-29': '29.4.1' };
     const [finding] = await audit('29.4.1', serve(tags, published));

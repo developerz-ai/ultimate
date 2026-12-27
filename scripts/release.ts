@@ -401,6 +401,7 @@ if (import.meta.main) {
   // declare is a mistake, and the mistake this guard exists for wrote 47 manifests.
   const args = parseScriptArgs(Bun.argv.slice(2), {
     names: RELEASE_FLAGS,
+    values: ['version', 'bump', 'check', 'security'],
     refuse: (unknown, flags) => report(unknownFlagsResult(unknown), flags.get('json') === true),
   });
   report(await releaseResult(args, { root: repoRoot(), run, now: new Date() }), args.json);

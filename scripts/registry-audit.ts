@@ -18,7 +18,7 @@
 // a fix line pastes, which is what `fix-shell-arg` asks for.
 import { quoteArg } from '../packages/cli/src/shell-quote';
 import { timingSafeEqual } from '../packages/core/src/timing-safe-equal';
-import { parseScriptArgs } from './lib/args';
+import { flagBool, parseScriptArgs } from './lib/args';
 import { olderMajor, servingTag } from './lib/dist-tag';
 import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
@@ -292,18 +292,16 @@ const unreachableFinding = (state: PublishState): Finding => ({
  * `Finding | undefined`, so nothing downstream changes shape.
  */
 const latestSplitFinding = (state: PublishState): Finding | undefined =>
-  olderMajor(state.version, state.latest)
-    ? olderMajorFinding(state)
-    : state.tag !== undefined
-      ? servingTagFinding(state, state.tag)
-      : timingSafeEqual(state.latest ?? '', state.version)
-        ? undefined
-        : {
-            code: 'X_REGISTRY_LATEST_DRIFT',
-            at: state.name,
-            cause: `${state.name}@${state.version} is on the registry and attested, but npm's default latest tag is ${state.latest ?? 'none'} — so npm install and bunx create-ultimate resolve ${state.latest ?? 'none'}, not the version this tree stamps`,
-            fix: `npm dist-tag add ${quoteArg(state.name)}@${quoteArg(state.version)} latest   # when ${state.latest ?? 'none'} is the real release instead, bump the tree: bun run scripts/release.ts --bump patch`,
-          };
+  state.tag !== undefined
+    ? servingTagFinding(state, state.tag)
+    : timingSafeEqual(state.latest ?? '', state.version)
+      ? undefined
+      : {
+          code: 'X_REGISTRY_LATEST_DRIFT',
+          at: state.name,
+          cause: `${state.name}@${state.version} is on the registry and attested, but npm's default latest tag is ${state.latest ?? 'none'} — so npm install and bunx create-ultimate resolve ${state.latest ?? 'none'}, not the version this tree stamps`,
+          fix: `npm dist-tag add ${quoteArg(state.name)}@${quoteArg(state.version)} latest   # when ${state.latest ?? 'none'} is the real release instead, bump the tree: bun run scripts/release.ts --bump patch`,
+        };
 
 /** Whether the audited tag names the stamped version — two public version strings, no secret. */
 const servedStamped = ({ served, version }: PublishState): boolean => served === version;
@@ -341,8 +339,11 @@ const FINDINGS: Readonly<Record<PublishStateKind, FindingBuilder | undefined>> =
   } satisfies Record<PublishStateKind, FindingBuilder | undefined>,
 );
 
+/** An older major is told so before anything its version lacks: every other fix would release it. */
 export const findingFor = (state: PublishState): Finding | undefined =>
-  FINDINGS[state.kind]?.(state);
+  olderMajor(state.version, state.latest)
+    ? olderMajorFinding(state)
+    : FINDINGS[state.kind]?.(state);
 
 export const registryFindings = (states: readonly PublishState[]): readonly Finding[] =>
   states.flatMap((state) => {
@@ -450,7 +451,7 @@ export async function registryAuditResult(
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   // `--tarballs`: also HEAD every listed tarball — release.yml's wait, before it installs any.
-  const tarballs = args.flags.get('tarballs') === true;
+  const tarballs = flagBool(args, 'tarballs');
   const workspaces = await listWorkspaces(repoRoot());
   report(
     await registryAuditResult(workspaces, defaultFetch, remoteTagProbe(repoRoot()), tarballs),

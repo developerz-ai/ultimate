@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { exec, type Runner } from '@ultimat3/cli';
-import { parseScriptArgs } from '../lib/args';
+import { flagBool, flagString, parseScriptArgs } from '../lib/args';
 import { serviceKeys } from '../lib/coverage-schedule';
 import { report } from '../lib/log';
 import { asOverlay, strangerChild } from '../lib/stranger-env';
@@ -201,15 +201,15 @@ export async function runAll(
 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  const version = String(args.flags.get('version') ?? 'latest');
-  const image = args.flags.get('image') === true;
-  const count = readCount(args.flags.get('runs'), 1, { flag: 'runs', min: 1, max: 10 });
+  const version = String(flagString(args, 'version') ?? 'latest');
+  const image = flagBool(args, 'image');
+  const count = readCount(flagString(args, 'runs'), 1, { flag: 'runs', min: 1, max: 10 });
   if (typeof count !== 'number') {
     report({ ok: false, script: 'first-hour', summary: 'no run', findings: [count] }, args.json);
   }
   const runs = await runAll(typeof count === 'number' ? count : 1, version, image);
   const data = { version, box: boxFacts(Bun.env), runs, spread: spreads(runs.map(figuresOf)) };
-  const out = args.flags.get('out');
+  const out = flagString(args, 'out');
   if (typeof out === 'string') await Bun.write(out, `${JSON.stringify(data, null, 2)}\n`);
   const broken = runs.find((run) => !firstHourOk(run.steps));
   const failed = broken?.steps.find((step) => step.status === 'failed');

@@ -2,6 +2,12 @@
 // missing command here is a command that does not exist as far as the reader is concerned.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+// why: Bun has no temp-directory native; one case needs a throwaway repo root on disk.
+import { mkdtemp, rm } from 'node:fs/promises';
+// why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
+import { tmpdir } from 'node:os';
+// why: Bun ships no path-join primitive; Bun.write takes one already joined.
+import { join } from 'node:path';
 import { VERIFY_STEP_NAMES } from '@ultimat3/cli';
 import { findScripts, SCRIPTS } from './help';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
@@ -66,6 +72,42 @@ describe('live tree · which script is for what', () => {
     // `X_PREFLIGHT_BASE_MISSING` is a code; the start of one is not.
     expect(await commands('X_PREFLIGHT_BASE_MISSING')).not.toEqual([]);
     expect(await commands('X_PREFLIGHT_BASE_MISS')).toEqual([]);
+  });
+
+  test('a code its helper raises finds the script, and one a comment names does not', async () => {
+    // Raised in `lib/pin-edit.ts`, which every ratchet that places a pin reaches.
+    expect(await commands('X_PIN_EDIT_UNPLACED')).toContain('bun run scripts/fix-prose.ts');
+    const root = await mkdtemp(join(tmpdir(), 'help-codes-'));
+    try {
+      const script = (body: string): string =>
+        `// Says what it does.\n${body}\nimport.meta.main;\n`;
+      for (const [path, text] of [
+        ['package.json', '{}'],
+        ['scripts/lib/rule.ts', "export const judge = () => 'X_FAKE_RULE';\n"],
+        ['scripts/raises.ts', script("import { judge } from './lib/rule';\njudge();")],
+        ['scripts/speaks.ts', script("// 'X_FAKE_RULE' is the code of another one.")],
+      ] as const)
+        await Bun.write(join(root, path), text);
+      expect((await findScripts(root, ['X_FAKE_RULE'])).map((entry) => entry.command)).toEqual([
+        'bun run scripts/raises.ts',
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('a runnable script in a folder is found, its child process and its helpers are not', async () => {
+    expect(await commands('boot-large-app')).toContain(
+      'bun run scripts/bench/boot-large-app.bench.ts',
+    );
+    expect(await commands('restart-bench-server')).toEqual([]);
+    expect(await commands('scripts/lib/ratchet.ts')).toEqual([]);
+  });
+
+  test('what a script refuses to run without is in its command', async () => {
+    const [distTag] = (await commands('dist-tag')).filter((one) => one.includes('dist-tag.ts'));
+    expect(distTag).toBe('bun run scripts/dist-tag.ts --version 33.2.1');
+    expect(await commands('scripts/pr-ready.ts')).toEqual(['bun run scripts/pr-ready.ts <number>']);
   });
 
   test('a script that writes by default is listed in the form that reports', async () => {

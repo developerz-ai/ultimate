@@ -20,7 +20,7 @@ import {
 } from '../../packages/realtime/src/channel-publish';
 import type { Transport } from '../../packages/realtime/src/fanout';
 import { NatsTransport } from '../../packages/realtime/src/nats-transport';
-import { parseScriptArgs } from '../lib/args';
+import { flagString, parseScriptArgs } from '../lib/args';
 import { ScriptError } from '../lib/script-error';
 import type { FanoutFinal } from './fanout-node-child';
 import {
@@ -192,14 +192,14 @@ export function fanoutArgs(
   env: Readonly<Record<string, string | undefined>>,
 ) {
   const args = parseScriptArgs(argv);
-  const nats = args.flags.get('nats') ?? env['TEST_NATS_URL'];
-  const subscribers = readCount(args.flags.get('subscribers'), 10_000, {
+  const nats = flagString(args, 'nats') ?? env['TEST_NATS_URL'];
+  const subscribers = readCount(flagString(args, 'subscribers'), 10_000, {
     flag: 'subscribers',
     min: NODES,
     max: 300_000,
   });
-  const events = readCount(args.flags.get('events'), 20, { flag: 'events', min: 1, max: 1_000 });
-  const intervalMs = readCount(args.flags.get('interval-ms'), 250, {
+  const events = readCount(flagString(args, 'events'), 20, { flag: 'events', min: 1, max: 1_000 });
+  const intervalMs = readCount(flagString(args, 'interval-ms'), 250, {
     flag: 'interval-ms',
     min: 10,
     max: 10_000,
@@ -217,7 +217,7 @@ export function fanoutArgs(
       fix: 'bun run scripts/bench/fanout-3-nodes.bench.ts --nats nats://127.0.0.1:4222 --subscribers 10000',
     });
   }
-  const out = args.flags.get('out');
+  const out = flagString(args, 'out');
   return {
     nats,
     subscribers,

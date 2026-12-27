@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { VERIFY_STEP_NAMES } from '../../packages/cli/src/verify-step';
 import { parseScriptArgs } from './args';
-import { REPO_GATE, readVerifyArgs, VERIFY_FLAGS, VERIFY_SUBCOMMANDS } from './verify-args';
+import {
+  REPO_GATE,
+  readVerifyArgs,
+  refuseRunFlags,
+  VERIFY_FLAGS,
+  VERIFY_KNOWN,
+  VERIFY_SUBCOMMANDS,
+} from './verify-args';
 
 const read = (...argv: string[]) => readVerifyArgs(parseScriptArgs(argv));
 
@@ -83,6 +90,24 @@ describe('unit · bun run verify --only narrows, and refuses what it cannot read
     expect(r.code).toBe('X_CLI_BAD_FLAG');
     expect(r.cause).toContain('unknown flag --onyl');
     expect(r.fix).toBe('bun run verify --only lint');
+  });
+});
+
+describe('unit · bun run verify merge folds parts, and runs nothing', () => {
+  const merged = (...argv: string[]) =>
+    refuseRunFlags(parseScriptArgs(['merge', 'a.json', ...argv]));
+
+  test('a flag of a run beside it is refused, and one of the report is not', () => {
+    for (const argv of [['--only', 'lint'], ['--workers', '4'], ['--within', '60'], ['--shard']])
+      expect(() => merged(...argv), argv.join(' ')).toThrow(
+        `${argv[0] ?? ''} is for a run of the gate`,
+      );
+    expect(() => merged('--verbose', '--json')).not.toThrow();
+  });
+
+  test('every flag that is no switch is one of a run', () => {
+    const run = VERIFY_FLAGS.filter((name) => name !== 'json' && name !== 'verbose');
+    expect([...VERIFY_KNOWN.values].sort()).toEqual([...run].sort());
   });
 });
 

@@ -11,7 +11,7 @@ import { postgresJobDriver } from '../../packages/jobs/src/driver-pg';
 import { getJob, job } from '../../packages/jobs/src/job';
 import { jobWorker } from '../../packages/jobs/src/worker';
 import type { Worker } from '../../packages/jobs/src/worker-types';
-import { parseScriptArgs } from '../lib/args';
+import { flagString, parseScriptArgs } from '../lib/args';
 import { ScriptError } from '../lib/script-error';
 import { benchJobInput, NOOP_JOB } from './worker-throughput-shape';
 
@@ -24,9 +24,9 @@ export interface WorkerPodArgs {
 /** The three flags the bench spawns a pod with, or the refusal naming them. */
 export function workerPodArgs(argv: readonly string[]): WorkerPodArgs {
   const args = parseScriptArgs(argv);
-  const url = args.flags.get('url');
-  const concurrency = Number(args.flags.get('concurrency'));
-  const pollIntervalMs = Number(args.flags.get('poll-ms'));
+  const url = flagString(args, 'url');
+  const concurrency = Number(flagString(args, 'concurrency'));
+  const pollIntervalMs = Number(flagString(args, 'poll-ms'));
   if (typeof url !== 'string' || !(concurrency >= 1) || !(pollIntervalMs >= 1)) {
     throw new ScriptError({
       code: 'X_CLI_BAD_FLAG',

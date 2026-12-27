@@ -2,7 +2,7 @@
 // flag it misses is refused to somebody who typed it right, a flag it invents is silently dropped.
 
 import { describe, expect, test } from 'bun:test';
-import { headerSentence, headerText, INERT, misuseOf, usageOf } from './script-usage';
+import { headerSentence, headerText, INERT, misuseOf, rawReads, usageOf } from './script-usage';
 
 const SCRIPT = [
   '#!/usr/bin/env bun',
@@ -29,11 +29,22 @@ describe('unit · usageOf reads what a script takes off the calls that read it',
   test('every reading form, with its kind; prose and --json are not flags', () => {
     expect(usage.flags).toEqual([
       { name: 'base', kind: 'value' },
-      { name: 'keep', kind: 'unknown' },
-      { name: 'package', kind: 'unknown' },
+      { name: 'keep', kind: 'boolean' },
+      { name: 'package', kind: 'value' },
       { name: 'unpin', kind: 'value' },
       { name: 'write', kind: 'boolean' },
     ]);
+  });
+
+  test('a flag read off the map is what it is held against, and is listed as read raw', () => {
+    const raw =
+      "const a = args.flags.get('tarballs') === true; flags.get('rows'); flags.has('rows');";
+    expect([...rawReads(raw)]).toEqual([
+      ['tarballs', 'boolean'],
+      ['rows', 'value'],
+    ]);
+    expect([...rawReads(SCRIPT).keys()]).toEqual(['package', 'keep']);
+    expect(usageOf(raw).flags).toContainEqual({ name: 'tarballs', kind: 'boolean' });
   });
 
   test('a call Biome wrapped over lines is the same read', () => {
@@ -60,6 +71,11 @@ test('unit · a git revision is one shell word, a home directory is not', () => 
     expect(INERT.test(word), word).toBe(false);
 });
 
+test('unit · a script that writes args.argv out again in a fix has read none of it', () => {
+  expect(usageOf("rerunWith(args.argv, { jobs: '4' })").raw).toBe(false);
+  expect(usageOf('rerunWith(args.argv, {}); args.argv.at(0)').raw).toBe(true);
+});
+
 test('unit · a script that reads args.argv reads every occurrence of a flag', () => {
   expect(usage.raw).toBe(false);
   expect(usageOf("args.argv.flatMap((word) => (word === '--app' ? [word] : []))").raw).toBe(true);
@@ -74,7 +90,9 @@ describe('unit · misuseOf names the first thing nobody would have read', () => 
   test('a near miss is corrected to the flag it was meant to be', () => {
     const misuse = misuseOf(usage, parsed({ wirte: true }));
     expect(misuse?.cause).toContain('--wirte');
-    expect(misuse?.cause).toContain('--base <value>, --keep, --package, --unpin <value>, --write');
+    expect(misuse?.cause).toContain(
+      '--base <value>, --keep, --package <value>, --unpin <value>, --write',
+    );
     expect(misuse?.rename).toEqual({ from: 'wirte', to: 'write' });
   });
 
@@ -91,7 +109,9 @@ describe('unit · misuseOf names the first thing nobody would have read', () => 
 
   test('a value flag typed bare is refused, never read as absent', () => {
     expect(misuseOf(usage, parsed({ base: true }))?.cause).toContain('--base takes a value');
-    expect(misuseOf(usage, parsed({ package: true }))).toBeUndefined();
+    expect(misuseOf(usage, parsed({ package: true }))?.cause).toContain('--package takes a value');
+    // `--unpin=`: a ratchet that read it as absent answered green, and had lowered nothing.
+    expect(misuseOf(usage, parsed({ unpin: '' }))?.cause).toContain('--unpin takes a value');
   });
 
   test('a word is refused where none is read, and taken where one is', () => {

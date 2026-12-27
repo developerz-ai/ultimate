@@ -409,7 +409,7 @@ if (import.meta.main) {
   const requested = flagString(args, 'unpin');
   // The edit, not the gate: running both would report the ratchet as it was a moment ago.
   if (requested !== undefined) report(await unpin(root, requested), args.json);
-  const apps = selectApps(args.flags.get('app'), GATED_APPS);
+  const apps = selectApps(flagString(args, 'app'), GATED_APPS);
   if ('code' in apps) report(badFlag(apps.cause, apps.fix), args.json);
   const findings: Finding[] = [];
   const lines: string[] = [];
@@ -422,7 +422,7 @@ if (import.meta.main) {
   // appJobs divides bytes by its own app footprint, so its CPU bound stays authoritative too.
   const input = budgetReadings();
   const jobs = appJobs(
-    args.flags.get('jobs'),
+    flagString(args, 'jobs'),
     input.cpu.cpus,
     input.budget.availableBytes,
     widths(input).appGates,
@@ -430,7 +430,7 @@ if (import.meta.main) {
   if (jobs === undefined) {
     report(
       badFlag(
-        `--jobs needs a positive integer, got ${String(args.flags.get('jobs'))}`,
+        `--jobs needs a positive integer, got ${String(flagString(args, 'jobs'))}`,
         'bun run scripts/reference-app-gate.ts --jobs 1',
       ),
       args.json,
