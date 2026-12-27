@@ -20,7 +20,15 @@ import { refuseUnknownFlags } from './args';
 export const REPO_GATE = 'bun run verify';
 
 /** Every flag `scripts/verify.ts` reads. Anything else is refused before a step starts. */
-export const VERIFY_FLAGS = ['json', 'verbose', 'workers', 'only', 'shard', 'timings'] as const;
+export const VERIFY_FLAGS = [
+  'json',
+  'verbose',
+  'workers',
+  'only',
+  'shard',
+  'timings',
+  'within',
+] as const;
 
 /**
  * The one word that may follow the script: `merge <part.json…>` folds the parts CI ran on separate
@@ -36,7 +44,12 @@ export interface VerifyArgs {
   readonly shard?: ShardSpec;
   /** `--timings <file>`, with `--shard`: the caller reads it, so this stays synchronous. */
   readonly timings?: string;
+  /** `--within <seconds>`: all the time this run has, so a CI job sees the gate end before it does. */
+  readonly withinMs?: number;
 }
+
+/** No CI job runs longer, and a number past it was meant as milliseconds. */
+const DAY_SECONDS = 86_400;
 
 const isStep = (raw: string): raw is VerifyStepName =>
   (VERIFY_STEP_NAMES as readonly string[]).includes(raw);
@@ -58,21 +71,25 @@ const unknownFlagFix = (name: string, value: string | boolean | undefined): stri
   if (near === 'only') return fixFor(typeof value === 'string' ? value.split(',') : ['']);
   if (near === 'workers') return 'bun run verify --workers 4';
   if (near === 'shard') return 'bun run verify --only unit --shard 1/3 --json';
+  if (near === 'within') return 'bun run verify --only live --within 420 --json';
   if (near === 'timings') return 'bun run verify --only unit --shard 1/3 --json';
   return near === undefined ? 'bun run verify --json' : `bun run verify --${near}`;
 };
 
 /** The flags `verify` reads; the first unknown one is refused with the nearest flag's command. */
-const VERIFY_KNOWN: KnownFlags = {
+export const VERIFY_KNOWN = {
   names: VERIFY_FLAGS,
-  refuse: ([name = ''], flags) =>
+  values: ['workers', 'only', 'shard', 'timings', 'within'],
+  // It folds the parts it is handed and runs no step.
+  modes: { merge: { takes: ['verbose'] } },
+  refuse: ([name = '']: readonly string[], flags: ScriptArgs['flags']) =>
     new BadFlagError({
       flag: name,
       command: 'verify',
       reason: `unknown flag --${name}`,
       fix: unknownFlagFix(name, flags.get(name)),
     }),
-};
+} satisfies KnownFlags;
 
 /**
  * `--only a,b,c`: the same comma list `x verify --only` takes, refused item by item. An empty item
@@ -110,6 +127,18 @@ export function readVerifyArgs(args: ScriptArgs): VerifyArgs {
           example: 'bun run verify --workers 4',
         });
 
+  const rawWithin = args.flags.get('within');
+  const within =
+    rawWithin === undefined
+      ? undefined
+      : parseIntFlag(typeof rawWithin === 'string' ? rawWithin : '', {
+          name: 'within',
+          command: 'verify',
+          min: 1,
+          max: DAY_SECONDS,
+          example: 'bun run verify --only live --within 420 --json',
+        });
+
   const rawShard = args.flags.get('shard');
   const timings = args.flags.get('timings');
   if (rawShard === undefined && timings !== undefined) {
@@ -131,5 +160,6 @@ export function readVerifyArgs(args: ScriptArgs): VerifyArgs {
     ...(workers === undefined ? {} : { workers }),
     ...(shard === undefined ? {} : { shard }),
     ...(typeof timings === 'string' ? { timings } : {}),
+    ...(within === undefined ? {} : { withinMs: within * 1000 }),
   };
 }

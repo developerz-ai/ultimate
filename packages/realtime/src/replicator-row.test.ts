@@ -72,6 +72,12 @@ describe('a row across the replicator bus', () => {
     expect(after).toEqual({ id: 'b1', note: 'n', body: null, extra: { a: 1 } });
   });
 
+  test('a property named __proto__ is one like any other', () => {
+    ensureBlobs();
+    const sent = JSON.parse('{"id":"b1","__proto__":{"a":1}}') as Record<string, unknown>;
+    expect(JSON.stringify(across(change(sent))?.after)).toBe('{"id":"b1","__proto__":{"a":1}}');
+  });
+
   test('a table with no entity on this node crosses unrevived rather than being dropped', () => {
     const row = { id: 'x', at: '2026-08-09T12:00:00.000Z' };
     expect(reviveBusRow('no_such_table', asRow(row))).toEqual(row);

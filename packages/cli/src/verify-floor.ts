@@ -43,15 +43,15 @@ export interface VerifyFloor {
    */
   readonly agentsMdMaxBytes?: number;
   /**
-   * The binary the `typecheck` step invokes in place of `tsc` — `bunx <typecheckBin> -b --pretty
-   * false`, unchanged otherwise. Absent means `tsc`, which is the only binary every app already
+   * The binary the `typecheck` step invokes in place of `tsc` — `bunx --no-install <typecheckBin> -b
+   * --pretty false`, unchanged otherwise. Absent means `tsc`, which is the only binary every app already
    * has: `typescript` is a framework dependency, not one this file can assume an app added.
    *
    * Here for the same reason `agentsMdMaxBytes` is: this is the file that configures the GATE,
    * and it is read by the very step the key names. A drop-in `tsc -b` compatible checker (Microsoft's
    * `tsgo`, `@typescript/native-preview`) is a devDependency + a one-line commit here, never a
-   * hardcoded default — an app that has not installed the binary this names gets `command not
-   * found` from its own shell, not a framework opinion about which compiler is correct.
+   * hardcoded default — an app that has not installed the binary this names is told so, and
+   * nothing is fetched in its place.
    */
   readonly typecheckBin?: string;
   /**

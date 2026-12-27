@@ -172,3 +172,32 @@ describe('devNotices is consulted on the overlay path and nowhere else', () => {
     }
   });
 });
+
+test('devHead rides the same overlay: a local browser in dev, never an agent, a LAN peer or production', async () => {
+  const tag = '<script defer src="/_x/refresh.js"></script>';
+  let calls = 0;
+  const boom = async (dev: boolean, accept: string, ip = '127.0.0.1'): Promise<string> => {
+    const pipeline = httpPipeline({
+      table: httpRouter(routes),
+      config: defineHttpConfig({ rateLimit: { scope: 'process' }, dev, buildId: null }),
+      hooks: {
+        devHead: () => {
+          calls += 1;
+          return tag;
+        },
+      },
+    });
+    const response = await pipeline.handle(get('/boom/7', { headers: { accept } }), {
+      role: 'web',
+      ip,
+    });
+    expect(response.status).toBe(500);
+    return response.text();
+  };
+  expect(await boom(true, 'text/html')).toContain(`${tag}\n</head>`);
+  expect(calls).toBe(1);
+  expect(await boom(true, 'application/json')).not.toContain(tag);
+  expect(await boom(true, 'text/html', '192.168.1.20')).not.toContain(tag);
+  expect(await boom(false, 'text/html')).not.toContain(tag);
+  expect(calls).toBe(1);
+});

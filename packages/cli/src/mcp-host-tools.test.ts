@@ -339,7 +339,7 @@ describe('verify.run is the gate, run through the injected runner', () => {
     calls.length = 0;
     await call('verify.run', { fix: true });
     expect(calls[0]).toEqual({
-      command: ['bunx', 'biome', 'check', '--write', '.'],
+      command: ['bunx', '--no-install', 'biome', 'check', '--write', '.'],
       cwd: ROOT,
     });
   }, 60_000);

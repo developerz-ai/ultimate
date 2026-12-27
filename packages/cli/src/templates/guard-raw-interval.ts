@@ -24,7 +24,7 @@ const source =
 // the call's line or the line above it — an animation tick is not a read. Not read: a bare
 // \`setInterval(\` in a file that binds its own (declared, imported, a parameter, destructured).
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -50,11 +50,14 @@ const blank = (text: string): string =>
     );
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function rawIntervals(files: readonly SourceFile[]): readonly Finding[] {
+export function rawIntervals(
+  files: readonly SourceFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
     const lines = file.source.split('\\n');
-    const text = blank(file.source);
+    const text = memo?.(blank, file.source, 'x:two-pass-code:v1') ?? blank(file.source);
     const local = bindsLocally(text, 'setInterval');
     for (const match of text.matchAll(CALL)) {
       // A bare call to the file's own \`setInterval\` is not the timer; \`window.\` always is.
@@ -82,6 +85,7 @@ export const guard: Guard = {
       code
         .filter((file) => file.path.endsWith('.island.tsx'))
         .map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
     );
   },
 };

@@ -65,23 +65,18 @@ describe('unit · a checkout whose local main lags origin', () => {
     await using tree = tempTree('ultimate-affected-base-');
     const dir = tree.path;
     const git = gitIn(tree);
-    const upstream = join(dir, 'upstream.git');
+    const upstream = join(dir, 'upstream');
     const clone = join(dir, 'clone');
-    const peer = join(dir, 'peer');
-    await git(dir, 'init', '--quiet', '--bare', '-b', 'main', upstream);
-    await git(dir, 'clone', '--quiet', upstream, peer);
-    await Bun.write(join(peer, 'a.ts'), 'export const a = 1;\n');
-    await git(peer, 'add', '-A');
-    await git(peer, 'commit', '--quiet', '-m', 'one');
-    await git(peer, 'push', '--quiet', 'origin', 'HEAD:main');
+    await git(dir, 'init', '--quiet', '-b', 'main', upstream);
+    await git(upstream, 'commit', '--quiet', '--allow-empty', '-m', 'one');
+    await Bun.write(join(upstream, 'merged.ts'), 'export const m = 1;\n');
+    await git(upstream, 'add', '-A');
+    await git(upstream, 'commit', '--quiet', '-m', 'merged upstream');
+    // A real clone: it sets `origin/HEAD`. Its local main is where a checkout stands that fetched the
+    // merge and never pulled, set by name: with a push and a fetch the test started 39 processes, not 14.
     await git(dir, 'clone', '--quiet', upstream, clone);
-    // Someone merges upstream; this checkout fetches but never pulls, so local main is stale.
-    await Bun.write(join(peer, 'merged.ts'), 'export const m = 1;\n');
-    await git(peer, 'add', '-A');
-    await git(peer, 'commit', '--quiet', '-m', 'merged upstream');
-    await git(peer, 'push', '--quiet', 'origin', 'HEAD:main');
-    await git(clone, 'fetch', '--quiet', 'origin');
-    await git(clone, 'checkout', '--quiet', '-b', 'feature', 'origin/main');
+    await git(clone, 'checkout', '--quiet', '-b', 'feature');
+    await git(clone, 'branch', '--quiet', '--force', 'main', 'origin/main~1');
     await Bun.write(join(clone, 'mine.ts'), 'export const x = 1;\n');
     await git(clone, 'add', '-A');
     await git(clone, 'commit', '--quiet', '-m', 'mine');

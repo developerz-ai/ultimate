@@ -3,11 +3,8 @@
 // `x deploy --method compose` runs, and the single-node rung of the scale ladder.
 
 import type { NameSet } from './naming';
+import { POSTGRES_IMAGE } from './pinned-images';
 import { RUNTIME_UID } from './scaffold-helm';
-
-/** The compose database: the tag and its multi-arch index digest, as `docker/*.yml` pin theirs. */
-export const POSTGRES_IMAGE =
-  'postgres:18-alpine@sha256:ff64c9e3bdf8e2120107d3559de8db314e8305f7e38c5105903c6295876738ff';
 
 /**
  * The production env file, relative to the app root. Named once because two readers must agree:

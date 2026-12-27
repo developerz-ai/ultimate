@@ -43,7 +43,7 @@ import. The CLI wires it.
 | `url-elicitation.ts` | `withUrlElicitation`, `input_required` |
 | `query-limits.ts` | layer 4 of `db.query` — the row, byte and timeout ceilings, and what truncation reports |
 | `meta-surface.ts` · `meta-catalog-render.ts` | `surface: 'meta'` catalog, `groups:` boot checks (dispatch: `server.ts`) · its text, `catalogDetail` |
-| `meta-split*.ts` · `meta-host.ts` | `'meta-split'`: dispatchers, effect boot check · `split:` (fields, `stricter`) · dispatch (wrong tool, stricter door, preview) · the server half both meta doors call |
+| `meta-split*.ts` · `meta-host.ts` | `'meta-split'`: dispatchers, effect boot check · `split:` (fields, hooks) · dispatch (wrong tool, stricter door, preview) · the server half both meta doors call |
 | `list-params.ts` | `listParams` whitelist → the schema `manage_resource` enforces (flat keys: `status_eq`) |
 | `meta-errors.ts` · `framework-error.ts` · `failure-report.ts` | meta boot refusals · a thrown value rendered · logged, and reported once |
 | `retry-call.ts` | the call a refusal spells: `fix` text and `meta` off ONE argument list (#1875) |
@@ -72,18 +72,17 @@ import. The CLI wires it.
   **`'meta-split'` is three more doors on the same path** (`As of 2026-10-18`): the effect picks the
   door and is never defaulted (`X_MCP_EFFECT_UNDECLARED` at boot); a wrong door runs nothing
   (`X_MCP_WRONG_TOOL`, after visibility, before scope); `delete_resource` previews unless `live:
-  true` and commits only on `confirmed_by_user: true`, both after the policy's actor half.
+  true`, commits only on `confirmed_by_user: true`, both after the actor half (`previewing` may refuse first).
 
 - `src/index.ts` re-exports `t` from `@ultimat3/schema` **verbatim**, so a `defineAppMcp` file
   imports one package. Never wrap, spread or re-declare it: `t` delegates to `schemaProvider()` on
   every access, and a copy would freeze the provider at import time. `index.test.ts` asserts identity.
 - **Every refusal carries its instruction** (`As of 2026-09-07`). The 413 and the batch refusal
-  were bare `-32600`s; both now carry `data: { code, fix }` built by the error class that owns the
-  wording (`McpBodyTooLargeError`, shared with the stdio line cap; `McpProtocolError`). The
-  `-32601` for a tool carries no `data` — see the next rule — so its instruction rides in the
-  MESSAGE, and it is `TOOL_UNKNOWN_FIX`, the same sentence on the absent and the hidden branch.
-- **`ping` answers `{}` and `prompts/get` resolves, `As of 2026-09-23`.** Both answered `-32601`
-  while `initialize` advertised `prompts` and `prompts/list` listed them. A prompt's body is an
+  carry `data: { code, fix }` built by the error class that owns the wording
+  (`McpBodyTooLargeError`, shared with the stdio line cap; `McpProtocolError`). The `-32601` for a
+  tool carries no `data`, so its instruction rides in the MESSAGE, and it is `TOOL_UNKNOWN_FIX`, or `META_UNKNOWN_FIX` for a meta caller:
+  the same sentence on the absent and the hidden branch.
+- **`ping` answers `{}` and `prompts/get` resolves, `As of 2026-09-23`.** A prompt's body is an
   injected `read(args)` (`promptFromPath` reads its file on each call); a prompt with none, an
   unknown name or a missing name is `-32602`. `prompts/list` sends `promptListEntry` — never the
   object, whose reader is a function. `METHODS` and `classify` move with every new method.
@@ -97,11 +96,11 @@ import. The CLI wires it.
   `McpCaller` per HTTP request, one per stdio connection.
 - `visibleTo` declared in a primitive's `mcp` block is carried through `exposed.ts`'s
   `exposureOf` to the projected tool — outcome 1's only declaration surface for a projected
-  primitive. Dropping it there silently disables outcome 1 for every projected tool: nothing
-  fails, every caller simply sees every tool.
+  primitive. Dropped there, every caller sees every tool.
 - **A thrown value is a framework error only when its `code` matches core's `FRAMEWORK_CODE`**,
   never `code.startsWith('X_')` (`asFrameworkError` puts the code in a command). Full rule: `docs/history/mcp.md`.
-- **`catalog(caller)` runs per `tools/list`/`tools/call`**, never cached; a duplicate or a throw fails
+- **`catalog(caller)` runs per `tools/list`/`tools/call`**, never cached; its view is kept per SET of
+  tools (`app-catalog.ts`): nothing of a caller may enter it. A duplicate or a throw fails
   the REQUEST (`X_MCP_CATALOG_*`), never a smaller list. **`tenant` runs first on a call**: `null` =
   the hidden-tool answer; a thrown 4xx of the APP's own, never 404, is the answer, audited `refused`
   (`isTenantRefusal`), any other throw `X_MCP_TENANT_UNRESOLVED`. Its actor is the caller from there on.
@@ -183,7 +182,6 @@ import. The CLI wires it.
   `ActionDescriptor.mcp.tool` owe the same string (`cross-surface.test.ts`).
 - **`toolFrom` is THE tool projection** (O-tool, 25.0.0), over a real action/query or a
   `ProjectablePrimitive`; `toolListEntry(toolFrom(x))` deep-equals the `tools/list` entry.
-  action/query `.tool()` and the `toolFromQuery` alias are deleted.
 - Every boot-time refusal in `defineAppMcp` is an `UltimateError` with a code, never a bare
   throw: `X_MCP_TOOL_UNDECLARED`, `X_MCP_TOOL_UNSAFE`, `X_MCP_TOOL_DUPLICATE`,
   `X_MCP_SCOPE_UNKNOWN`, `X_MCP_SCOPE_CONFLICT`, `X_MCP_SCOPE_UNCOVERED`. The caller reading them is usually an agent
@@ -256,8 +254,8 @@ import. The CLI wires it.
 - `transport-stdio.ts` never writes stdout except the wire (diagnostics → stderr) and caps one
   message at `DEFAULT_STDIO_LINE_LIMIT` (1 MiB, bytes): one `-32600` frame, the rest of that line discarded.
   Full rule: `docs/history/mcp.md`.
-- **`mcpOAuthClient().begin` refuses an endpoint that is not `https:`** (loopback `http:` aside,
-  RFC 8252): the authorize URL is rendered as a link, so `javascript:` would run in the app's origin.
+- **`mcpOAuthClient()`: `begin` refuses an endpoint that is not `https:`** (loopback aside), as a
+  `javascript:` link would run in the app's origin; `exchange` judges `iss`: `docs/history/mcp.md`.
 - New mutating tool ⇒ set `destructive: true`, or it is metered as cheap read chatter.
 - **Invalid arguments are an `isError` RESULT (`X_INPUT_INVALID`), `As of 22.10`** — clients hide a
   `-32602` from the model. Audit outcome stays `invalid-args`. `-32602` only for a call that is not

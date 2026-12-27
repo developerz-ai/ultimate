@@ -69,7 +69,7 @@ import { asset, defineRoute } from '@ultimat3/render';
 
 export const config = defineRoute({
   render: 'static',
-  offline: 'precache',
+  offline: 'runtime',
   meta: () => ({
     title: 'Acme',
     description: 'Notificaciones electrónicas con constancia de entrega',
@@ -168,7 +168,7 @@ card page, `page.screenshot()`, `disk.put()`, then `og: { image }` with the stor
 | `renderMeta()` | the head tags: title (a `$` in a title is kept verbatim), canonical, robots, `og:*`, `twitter:*`, hreflang + `x-default`, `theme-color` per scheme, `links`, and `refresh: { seconds, url? }` as `<meta http-equiv="refresh">` — a page that polls a short server-side process (a return page after an external checkout) with no script, toward a path on its own origin only. A document that may not be indexed carries no `og:*`/`article:*`/`twitter:*` tag unless the route declares `socialCard: true` — [The social card](#the-social-card) |
 | `buildSitemap()` | from the route table and each route's `prerender()`, per-locale alternates; one urlset, an index of named `sections`, or a split past a cap (50,000 URLs, 50 MB) |
 | `buildRobots()` | **fail-closed**: only the literal `production` environment opts into indexing; anything else — staging, a laptop, an unset variable — is `Disallow: /` with no sitemap line. In production `disallow` is added to **every** group, and a `User-agent: *` group is emitted to carry it when none is declared |
-| `buildFeed()` | RSS 2.0, Atom and JSON Feed from one item list. The channel's `author`, `copyright` and `icon` reach Atom as `<author>`, `<rights>` and `<icon>`; an item's `author` is `<author>` in Atom and, in RSS, `<author>` with an email or `<dc:creator>` without one; an item's `image` is an Atom enclosure link and an RSS `<media:content>`. A site-relative item `url` or `image` is made absolute in all three. An item date must be ISO-8601 with an offset or `Z`; one that is not is treated as absent (and an offsetless one is logged as `seo.feed.date_offsetless`), never read through the server's zone |
+| `buildFeed()` | RSS 2.0, Atom and JSON Feed from one item list. `feedUrls: { rss, atom, json }` gives each document its own address; `feedUrl` is the address of one left out. No route option makes a feed: [serve and export one](Routes-And-Render-Modes#publish-feeds-explicitly). The channel's `author`, `copyright` and `icon` reach Atom as `<author>`, `<rights>` and `<icon>`; an item's `author` is `<author>` in Atom and, in RSS, `<author>` with an email or `<dc:creator>` without one; an item's `image` is an Atom enclosure link and an RSS `<media:content>`. A site-relative item `url` or `image` is made absolute in all three. An item date must be ISO-8601 with an offset or `Z`; one that is not is treated as absent (and an offsetless one is logged as `seo.feed.date_offsetless`), never read through the server's zone |
 | `builtinImageDriver({ read })` | resize and blur placeholder over core's pipeline — decodes `png`, `jpeg`, `webp`, `gif`; encodes `png`, `jpeg`, `webp`. `avif` needs a CDN driver (`X_IMAGE_UNSUPPORTED`), so `responsiveImage()` offers `webp` only unless given `formats`, and no width past 8192 (`MAX_IMAGE_WIDTH`). `As of 2026-10` |
 | `parseImageQuery()` | the one reader of the `?w=&f=&q=` a responsive image URL carries (`X_IMAGE_QUERY_INVALID`) |
 | `setStaticExport()` | the static build's seam: while it renders, `responsiveImage()` names `/_img/<variant hash>-<width>.<ext>` files (source bytes, width, format and encoder) and `og.capture` names `/_og/<path>.png`. Unset in a served process — [Static assets](Static-Assets#responsive-images-in-a-static-export) |
@@ -310,7 +310,7 @@ seo: { sitemap: { extra: ['/verificar', '/estado'], lastmod: 'git' } },
 | Key | Does |
 |---|---|
 | `extra` | lists public `app/` pages beside the `site/` ones — each path must be answered by an `app/` route declaring no `policy`, and is listed per routed locale with the same hreflang cluster and `x-default`. A path no route answers, an `api/` route, a gated page or a `site/` page (listed already) is `X_SITEMAP_EXTRA_INVALID` — refused, never skipped |
-| `lastmod` | `'none'` (default, no `<lastmod>`), `'git'` (the route file's last commit, recorded for the image by `x build --target docker`; no `<lastmod>` when unknown), `'mtime'`, `'build'` (one timestamp) |
+| `lastmod` | `'none'` (default, no `<lastmod>`), `'git'` (the route file's last commit, recorded for the image by `x build --target docker`, or by [`x build --record-lastmod`](CLI-Reference-Ship#an-image-x-does-not-build) before a build `x` does not run; no `<lastmod>` when unknown), `'mtime'`, `'build'` (one timestamp) |
 
 The scaffolded `prerender.ts` passes `sitemap` and `root` from `loadSiteSettings(root)`; an app with
 its own `prerender.ts` adds `sitemap: settings.sitemap, root` to its `siteSeo({ … })` call.

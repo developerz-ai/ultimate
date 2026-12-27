@@ -18,7 +18,7 @@ x test unit --workers 4        # one bun test --parallel=4: Bun's workers 1..4
 | Step | Mechanism |
 |---|---|
 | Once per run | `pg_advisory_lock`, then the template database is created and migrated; the first worker builds it, the rest wait on the lock and reuse it |
-| Per worker | `DROP DATABASE IF EXISTS … WITH (FORCE)`, then `CREATE DATABASE … TEMPLATE` the template — Postgres file-copies |
+| Per worker | the clone an earlier run left is dropped, [once its mark proves it is one](#whose-a-workers-database-is), then `CREATE DATABASE … TEMPLATE` the template — Postgres file-copies |
 | Per test file | the worker's database with its DATA reset to the template's (`reusableDatabase`, below) |
 | No `TEST_DATABASE_URL` / `DATABASE_URL` | PGlite in memory behind the same handle |
 | Teardown | `drop()` on the worker's handle. There is no keep-the-database flag, `As of 2026-11` |
@@ -117,6 +117,18 @@ It is renamed to `ultimate_dropped_template_<oid>` in one step, then dropped. Yo
 **One acquire of a template at a time, on the whole server.** Runs take turns, first come first served, also when one reaches the server through another database than the other: the lock is taken in the database `postgres`. Where your role may not open that one, runs through the same database still take turns, and two databases do not exclude each other, as before 33.3.0. A run that waits 4 seconds prints one line naming the connection it waits for; after 10 minutes the wait ends with `X_TEST_DB_UNAVAILABLE`, which names it too.
 
 `x clean --dry-run` names what would go. A template created before 33.3.0 has no mark: `x clean --services` stops the stack and everything in it.
+
+### Whose a worker's database is
+
+A worker's database is dropped with every session on it, before its next clone and by `drop()`. So the framework proves first that it made it: a comment on the clone (`ultimate:test-clone:…`) holds the server's identity, the database's `oid` and its name. A name alone proves nothing.
+
+| A database with a worker's name | What happens |
+|---|---|
+| carries that mark | dropped and cloned again |
+| is a clone whose run was killed before it was marked | dropped: until then it takes no connection, so nobody can have put anything in it |
+| anything else: made by hand, renamed, restored from a dump, or **left by 33.3.0 or older** | it stays as it is, sessions included, and the acquire fails with `X_TEST_DB_NOT_OURS`. The fix is the line that drops it by hand. A run that releases its databases leaves none behind; one that was killed did |
+
+`TEST_DATABASE_URL` may name its database in `?dbname=` or `?database=`: that is where the framework connects to make the clones, and no worker's URL carries it on. With `database.rowSecurity` the same holds for `?user=` and `?password=`.
 
 **`53100 could not resize shared memory segment` while the disk is not full** is a server holding hundreds of databases: Postgres keeps statistics per database in `/dev/shm`, 64 MB in a container by default. The stack `x new` writes sets `shm_size: 256mb` on `postgres`. In an older app, add that line to `docker/docker-compose.test.yml` **in every checkout of the app, before the next `x verify` in any of them**. They share one stack, and `up` replaces a container whose file differs: two checkouts that disagree empty the Postgres under each other's runs, in turn.
 
@@ -259,6 +271,24 @@ that will not come up is `X_E2E_APP_FAILED`.
 | the liveness probe | between tests the preload asks the browser to answer (`answersWithin`) and relaunches one that stopped, so one crashed tab fails one test, not the rest of the suite |
 
 Each type is a first-class runner with its own fixture shape — not a naming convention on top of one runner. Every command supports `--json`.
+
+### One e2e file by name
+
+```bash
+bunx x test e2e --filter apps/web/e2e/checkout.e2e.test.ts
+```
+
+`x test` starts the app and the browser; `bun test ./apps/web/e2e/checkout.e2e.test.ts` starts neither, so every `e2eTest` in the file is skipped, each skip's name carrying the command above. `As of 2026-12` a run like that is red, where it exited 0 having tested nothing:
+
+| The run | A file whose tests were all skipped for want of a browser |
+|---|---|
+| `bun test <the file>`, one or several, `--parallel` too | exit 1, `X_TEST_FIXTURE_UNAVAILABLE` naming the file and the command |
+| `bun test`, `bun test <a directory>`, a part of a name | a skip: the run found the file, nobody asked for it |
+| `x test`, `x verify` | a skip, and the step says so ([exit codes](CLI-Reference-Gate)); red as `X_VERIFY_E2E_BROWSER_MISSING` or `X_VERIFY_SUITE_VANISHED` where `x.verify.json` requires `e2e` |
+| the file named, and another test in it ran | a skip in the counts |
+| Windows, where a process's command line cannot be read, and macOS, where its spaces are lost, for a file named after `-t` or beside a word that is no option, no value of one and no path that is there | a skip, its name carrying the command |
+
+A script of yours that names e2e files and reads the counts itself sets `ULTIMATE_TEST_COUNTED=1`, as `x test` and `x verify` do. The verdict comes with `@ultimat3/testing/preload`.
 
 ### Evals
 
@@ -485,6 +515,32 @@ await invitee.close();
 | `addVirtualAuthenticator(tab, { transport?, residentKey?, userVerified? })` | CDP `WebAuthn` on that tab: `{ id, credentials(), setUserVerified(verified), remove() }`. Per tab, presence simulated; `userVerified: false` makes every user-verification fail. The rp id the ceremony names must be the page's host or a parent domain of it (`login.example.com` may register for `example.com`) and never an IP; locally, serve on `localhost`. `remove()` detaches that authenticator only |
 | `newBrowserContext(session)` | `Target.createBrowserContext`: `{ id, newTab(), close() }`. Its tabs are attached, configured (offline switch, init scripts, `Accept-Language`) and audited as `session.newTab()`'s are; `close()` disposes every tab in it |
 | a tab or session the harness did not build | `X_TEST_FIXTURE_UNAVAILABLE`, naming what it needs |
+
+## Counting what the e2e browser sent
+
+`As of 2026-12`. `session.requests()` answers each request the driver saw as `METHOD url` and `session.sockets()` each WebSocket url, from pages and from dedicated, shared and service workers, in the order Chrome first reported them: one page's or worker's own is the order it sent them, and between two of them it proves nothing. Both logs run for the whole browser, across files: read them from a mark. What the driver does not see is in the last rows of the table: an empty list is no proof that nothing was sent.
+
+```ts
+import { e2eBaseUrl, e2eBrowser, expect } from '@ultimat3/testing';
+
+const { page, session } = e2eBrowser();
+await page.goto(`${e2eBaseUrl()}/feed`);
+const mark = session.requests().length;
+await page.click('#like');
+await page.waitFor(`document.querySelector('#like').ariaPressed === 'true'`, 'the like to land');
+const sent = session.requests().slice(mark);
+expect(sent.filter((line) => line.startsWith('POST '))).toHaveLength(1);
+```
+
+| Sent | In the log |
+|---|---|
+| a request of a service worker | one line, however many tabs of its origin are open. Up to 33.3.0 it was one line for the browser and one more for each open tab: a test that divided the count stops doing so |
+| the same address again | another line |
+| a redirect | one line per hop |
+| a page's request that its service worker answers | the page's line, whether or not the network was asked; a `fetch` the worker makes for it is a second line, the worker's |
+| the offline switch's own probe | none |
+| a service worker's own script; what a worker started by another worker sends | none |
+| the first request of a dedicated worker or of a cross-site frame | may be missing: both run before they are watched. Count a later one, or count at the server |
 
 ## A push message in the e2e browser
 
@@ -1309,8 +1365,8 @@ coverage floor counts that suite alone, so a body only a typed suite reaches is 
 | `x g query` | the SQL's bound, total order and direction; the read through `.as()` — no grant refused, an empty org reads empty, stored rows read back newest first and never another org's — a read through the slice's `<Feature>View` answers exactly its keys, no `orgId` — the read costing one `statements` count however many rows it answers | `--live`: the declaration in `.live.test.ts` |
 | `x g job` · `x g task` | the body under `runJobs`: which steps one run takes, what it answers, and how it ends | `job`: key, tenant, retry policy, enqueue dedupe |
 | `x g backfill` | one whole pass over rows in two tenants; the projection replayed | `job`: durable name, dedupe |
-| `x g route` | the page rendered (`renderRoute`): heading, metadata, mode, budget, islands | `e2e`: the offline fallback |
-| `x g resource` | every row above for its slice, plus `page.test.ts`: the page rendered as the request's actor — the org's rows newest first beside the form island, the empty state, a member of another org reading none of them, the refusal rendered inside the page, and the list sorted and paged by link; `page-db.test.ts` asks the same sort and pages of the app's migrated database (`migratedDatabase` + `setDbClient`), the read's SQL path | `e2e`: the offline fallback |
+| `x g route` | the page rendered (`renderRoute`): heading, metadata, mode, budget, islands | `e2e`: the page by its address, and by its heading in an app that has `packages/i18n`; then, with no network, the page itself on `site/`, and on `app/` the offline document, or the page's own copy where `pwa.offline.personalPages` is `'last-member'`. An app without `pwa` ends at the first |
+| `x g resource` | every row above for its slice, plus `page.test.ts`: the page rendered as the request's actor — the org's rows newest first beside the form island, the empty state, a member of another org reading none of them, the refusal rendered inside the page, and the list sorted and paged by link; `page-db.test.ts` asks the same sort and pages of the app's migrated database (`migratedDatabase` + `setDbClient`), the read's SQL path | `e2e`: `x g route`'s for a page on `app/` |
 | `x g island` | a `describeIslandState` block per state the `.island.states.ts` declares | — |
 | `llm` prompt | — | `eval`: an evals file (missing evals fails `x verify`) |
 
@@ -1876,7 +1932,9 @@ finished. To investigate a possible hang, run the suggested file command on its 
 tells you what was running, not why it had not finished. Only workers the gate itself killed
 count: a worker SIGKILLed before the deadline (an OOM kill) keeps bun's own
 `✗ <file> (worker crashed: SIGKILL)` line in the output and is not named. A serial run has no
-worker to stop, so the last file it printed stays a hang lead in `meta.inFlight[].stuck`.
+worker to stop, so the last file it printed stays a hang lead in `meta.inFlight[].stuck`. How far
+the files of the stopped suite got is in `meta.fileOutcomes` and on one line of the cause: [x verify](CLI-Reference-Gate#x-verify).
+Read `meta.fileInventoryComplete` first: only with `true` is a file that is not listed no file of the suite.
 
 For an assertion failure, look beside the timeout for `X_TEST_FAILED`: its `at` names the file.
 Check the step output for the `(fail)` line and assertion diff. A completed batch or an interrupted

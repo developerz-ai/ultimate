@@ -13,6 +13,7 @@ import { REPO_SCAN_TIMEOUT_MS, repoRoot, run } from './lib/run';
 import {
   BREAK_CODE,
   type PublicApiReport,
+  publicApiFindings,
   publicApiReport,
   REFUSE_ON_BRANCHES,
   refuses,
@@ -418,10 +419,30 @@ describe('public API lock · a format-1 lock', () => {
   });
 });
 
-describe('public API lock · report-only this release', () => {
-  test('no branch refuses yet; --strict does, and naming next in the table would', () => {
-    expect(REFUSE_ON_BRANCHES).toEqual([]);
-    expect(refuses(false, { GITHUB_BASE_REF: 'next' })).toBe(false);
+describe('public API lock · who refuses', () => {
+  // #1958 changed `McpOAuthClient.exchange`; its own gate printed the warning and passed, and every
+  // pull request after it that rehearses a release was red in its place.
+  test('a change into main or next meets the rule in its own gate, one elsewhere is told', async () => {
+    const dir = await locked();
+    const gate = async (env: Record<string, string>) =>
+      (await publicApiFindings(dir, env, OPTIONS)).map((one) => one.code);
+    const pull = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_BASE_REF: 'main' };
+    expect(await gate(pull)).toEqual([]);
+    await edit(dir, 'sub.ts', 'width: number', 'width: string');
+    expect(await gate(pull)).toEqual([BREAK_CODE]);
+    expect(await gate({ ...pull, GITHUB_BASE_REF: 'next' })).toEqual([BREAK_CODE]);
+    expect(await gate({ GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'main' })).toEqual([
+      BREAK_CODE,
+    ]);
+    expect(await gate({ ...pull, GITHUB_BASE_REF: 'feat/stacked' })).toEqual([]);
+    expect(await gate({})).toEqual([]);
+    await unreleased(dir, '- **BREAKING —** (#1) `render` takes its width as a string.');
+    expect(await gate({ ...pull, GITHUB_BASE_REF: 'next' })).toEqual([]);
+  });
+
+  test('--strict refuses anywhere', () => {
+    expect(REFUSE_ON_BRANCHES).toEqual(['main', 'next']);
     expect(refuses(true, {})).toBe(true);
+    expect(refuses(false, {})).toBe(false);
   });
 });

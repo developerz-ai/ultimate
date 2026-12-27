@@ -1,6 +1,7 @@
 // What a suite printed, cut to what a reader can use. Counts and file names are read from the raw
 // text first: this one is for the step's `output`, on screen and in `--json`.
 
+import { TEST_COUNTED_ENV } from '@ultimat3/testing';
 import { isGroupEnd, plainBunOutput, testFileHeader } from './bun-output';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -16,13 +17,16 @@ export const failuresOnly = (env: Env): boolean =>
   });
 
 /**
- * The child's overrides that make bun name every file, whoever reads: the run needs the names, and
- * `forReader` hides from an agent what bun would have.
+ * The child's overrides of a run whose output this process reads: bun names every file, whoever the
+ * reader is (`forReader` hides from an agent what bun would have), and the child is told its counts
+ * are read here, so a named e2e file with no browser is the skipped step the counts make of it.
  */
-export const everyFileEnv = (env: Env): Record<string, undefined> =>
-  Object.fromEntries(
+export const everyFileEnv = (env: Env): Record<string, string | undefined> => ({
+  ...Object.fromEntries(
     REPORTER_KEYS.filter((key) => env[key] !== undefined).map((key) => [key, undefined]),
-  );
+  ),
+  [TEST_COUNTED_ENV]: '1',
+});
 
 const QUIET = /^\((?:pass|skip|todo)\) /;
 

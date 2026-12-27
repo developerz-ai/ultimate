@@ -22,7 +22,7 @@ const source =
 // has no request to outlive). Options passed as a variable read as unsignalled: spread them and add
 // the key.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -73,10 +73,13 @@ const hasSignal = (args: string): boolean => {
 };
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function rawFetches(files: readonly SourceFile[]): readonly Finding[] {
+export function rawFetches(
+  files: readonly SourceFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const text = blank(file.source);
+    const text = memo?.(blank, file.source, 'x:two-pass-code:v1') ?? blank(file.source);
     const local = bindsLocally(text, 'fetch');
     for (const match of text.matchAll(CALL)) {
       // A bare call to the file's own \`fetch\` is an injected client; \`globalThis.fetch(\` never is.
@@ -112,6 +115,7 @@ export const guard: Guard = {
           (file) => !/\\.(?:test|d)\\.tsx?$/.test(file.path) && !file.path.endsWith('.island.tsx'),
         )
         .map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
     );
   },
 };

@@ -1,6 +1,6 @@
 // `SearchableSelect` in a real Chrome, a pick made in the server's `<select>` before the island
 // mounts: the combobox that replaces it shows it, posts it, and the caller hears it once. A select
-// nobody touched says nothing, though the browser shows its first option as picked.
+// nobody touched sends nothing, before the mount as after it.
 // Skips with no Chrome, unless E2E_BROWSER_REQUIRED=1.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { SleepClock } from '@ultimat3/core';
@@ -25,8 +25,10 @@ const OPTIONS = [
 ];
 const VIEWS = {
   one: { name: 'tz', id: 'tz', options: OPTIONS, value: 'utc' },
-  bare: { name: 'tz', id: 'tz', options: OPTIONS },
+  bare: { name: 'tz', id: 'tz', options: OPTIONS, required: true },
   many: { name: 'tz', id: 'tz', options: OPTIONS, multiple: true as const, value: ['utc'] },
+  /** Given against the list's order. */
+  pair: { name: 'tz', id: 'tz', options: OPTIONS, multiple: true as const, value: ['jst', 'utc'] },
 };
 type View = keyof typeof VIEWS;
 
@@ -36,11 +38,11 @@ const ISLAND = `import { ${RUNTIME} } from 'solid-js';
 import { render } from '@solidjs/web';
 import { mountOver } from '@ultimat3/render/client';
 import { SearchableSelect, setSolidRuntime } from '@ultimat3/ui';
-const VIEWS: any = ${JSON.stringify(VIEWS)};
-export function mount(el: HTMLElement, props: { view: string }): () => void {
+const VIEWS = ${JSON.stringify(VIEWS)};
+export function mount(el: HTMLElement, props: { view: keyof typeof VIEWS }): () => void {
   setSolidRuntime({ ${RUNTIME} });
   return mountOver(el, (root) => render(() => (
-    <SearchableSelect {...VIEWS[props.view]} onChange={(v: any) => (window as any).__heard.push(v)} />
+    <SearchableSelect {...VIEWS[props.view]} onChange={(v: unknown) => Reflect.get(window, '__heard').push(v)} />
   ), root));
 }
 `;
@@ -165,12 +167,44 @@ addEventListener('error', (event) => __errors.push(String(event.message)));
   );
 
   test(
-    'an untouched select chooses nothing, whatever the browser shows as its first option',
+    'several are sent in the list’s order: before the mount, after it, picked again, and after a reset',
+    async () => {
+      await visit('pair');
+      const pair = ['utc', 'jst'];
+      expect(await posts()).toEqual(pair);
+      await mounted();
+      expect(await posts()).toEqual(pair);
+      await page().focus('[role="combobox"]');
+      for (const key of ['Backspace', 'Backspace']) await page().press(key);
+      expect(await posts()).toEqual([]);
+      for (const typed of ['Tok', 'Ber', 'UTC']) {
+        await page().type('[role="combobox"]', typed);
+        await page().press('Enter');
+      }
+      expect(await posts()).toEqual(['utc', 'cet', 'jst']);
+      expect(
+        await read(`(() => {
+          const form = document.querySelector('form');
+          form.reset();
+          return new FormData(form).getAll('tz');
+        })()`),
+      ).toEqual(pair);
+      expect(await read('window.__errors')).toEqual([]);
+    },
+    HOOK_TIMEOUT_MS,
+  );
+
+  test(
+    'an untouched select sends nothing, and a required one refuses the submit, before the mount as after',
     async () => {
       await visit('bare');
-      expect(await posts()).toEqual(['utc']);
+      const state = async () => [
+        await posts(),
+        await read(`document.querySelector('form').checkValidity()`),
+      ];
+      expect(await state()).toEqual([[], false]);
       await mounted();
-      expect(await posts()).toEqual([]);
+      expect(await state()).toEqual([[], false]);
       expect(await read('window.__heard')).toEqual([]);
     },
     HOOK_TIMEOUT_MS,

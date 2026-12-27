@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { VERIFY_STEP_NAMES } from '../../packages/cli/src/verify-step';
 import { parseScriptArgs } from './args';
-import { REPO_GATE, readVerifyArgs, VERIFY_FLAGS, VERIFY_SUBCOMMANDS } from './verify-args';
+import {
+  REPO_GATE,
+  readVerifyArgs,
+  VERIFY_FLAGS,
+  VERIFY_KNOWN,
+  VERIFY_SUBCOMMANDS,
+} from './verify-args';
 
 const read = (...argv: string[]) => readVerifyArgs(parseScriptArgs(argv));
 
@@ -86,6 +92,18 @@ describe('unit · bun run verify --only narrows, and refuses what it cannot read
   });
 });
 
+describe('unit · bun run verify merge folds parts, and runs nothing', () => {
+  test('every flag of a run is refused beside it, and one of the report is not', () => {
+    const merged = (...argv: string[]) =>
+      parseScriptArgs(['merge', 'a.json', ...argv], VERIFY_KNOWN);
+    const run = VERIFY_FLAGS.filter((name) => name !== 'json' && name !== 'verbose');
+    expect(run.length).toBeGreaterThan(3);
+    for (const name of run)
+      expect(() => merged(`--${name}`, '1'), name).toThrow(`merge takes no --${name}`);
+    expect(() => merged('--verbose', '--json')).not.toThrow();
+  });
+});
+
 describe('unit · bun run verify --shard is one CI runner’s slice, and only of a parallel suite', () => {
   test('i/n beside a shardable --only is forwarded', () => {
     expect(read('--only', 'unit', '--shard', '2/3')).toEqual({
@@ -123,8 +141,28 @@ describe('unit · bun run verify --shard is one CI runner’s slice, and only of
     expect(r.fix).toBe('bun run verify --only unit --shard 1/3 --json');
   });
 
+  test('--within is whole seconds, and what no job can have left is refused', () => {
+    expect(read('--only', 'live', '--within', '420')).toEqual({
+      only: ['live'],
+      withinMs: 420_000,
+    });
+    for (const bad of ['0', '-5', '420s', '', '420000']) {
+      const r = refusal(['--only', 'live', '--within', bad]);
+      expect([bad, r.code]).toEqual([bad, 'X_CLI_BAD_FLAG']);
+      expect(r.fix).toContain('--within 420');
+    }
+  });
+
   test('the flags and the one subcommand are a closed list CI is held to', () => {
-    expect([...VERIFY_FLAGS]).toEqual(['json', 'verbose', 'workers', 'only', 'shard', 'timings']);
+    expect([...VERIFY_FLAGS]).toEqual([
+      'json',
+      'verbose',
+      'workers',
+      'only',
+      'shard',
+      'timings',
+      'within',
+    ]);
     expect([...VERIFY_SUBCOMMANDS]).toEqual(['merge']);
   });
 });

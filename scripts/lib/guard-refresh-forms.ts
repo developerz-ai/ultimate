@@ -6,7 +6,7 @@
 //   bun run scripts/lib/guard-refresh-forms.ts [--write] [--json]
 
 // why: Bun ships no temp-directory or recursive-remove API.
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { guardFormHash } from '../../packages/cli/src/guards-vendored';
@@ -18,6 +18,7 @@ import {
   reportOnlyForm,
   SHIPPED_GUARD_NAMES,
 } from '../../packages/cli/src/templates/scaffold-guards';
+import { asksToWrite, parseScriptArgs } from './args';
 import { ENTRY, extractTemplates, gitTreeSource, SCRATCH } from './guard-refresh-archive';
 import { git } from './release-due-git';
 import { repoRoot } from './run';
@@ -85,8 +86,10 @@ export async function releasedForms(
 ): Promise<{ readonly forms: Forms; readonly tests: TestForms }> {
   const forms: Forms = {};
   const tests: TestForms = {};
-  const scratch = join(root, SCRATCH);
-  rmSync(scratch, { recursive: true, force: true });
+  const cache = join(root, SCRATCH);
+  mkdirSync(cache, { recursive: true });
+  // A simultaneous refresh must never delete this run's extracted release trees.
+  const scratch = mkdtempSync(join(cache, 'run-'));
   try {
     for (const tag of await releaseTags(root)) {
       const dir = join(scratch, tag);
@@ -175,17 +178,20 @@ ${testRows.join('\n')}
 };
 
 if (import.meta.main) {
+  const args = parseScriptArgs(Bun.argv.slice(2));
+  // A refused command must not even create a scratch tree.
+  const write = asksToWrite(args);
   const root = repoRoot();
   const rendered = renderForms(
     withRecorded(await releasedForms(root), RELEASED_GUARD_FORMS, RELEASED_GUARD_TEST_FORMS),
   );
-  if (process.argv.includes('--write')) await Bun.write(join(root, FORMS_FILE), rendered);
+  if (write) await Bun.write(join(root, FORMS_FILE), rendered);
   const current = await Bun.file(join(root, FORMS_FILE))
     .text()
     .catch(() => '');
   const ok = current === rendered;
   console.log(
-    process.argv.includes('--json')
+    args.json
       ? JSON.stringify({ ok, file: FORMS_FILE })
       : ok
         ? `✓ ${FORMS_FILE} holds every released guard form`

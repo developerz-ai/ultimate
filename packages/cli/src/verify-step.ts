@@ -134,6 +134,12 @@ export interface VerifyContext {
    */
   readonly stepTimeoutMs?: StepTimeouts;
   /**
+   * All the time this run has, in milliseconds from its start: what is left of the CI job around it.
+   * No step's deadline lies past it, whatever its own number or `pace` says, so a step that hangs or
+   * crawls is stopped and named here, before the job is cancelled over a log that names nothing.
+   */
+  readonly withinMs?: number;
+  /**
    * How much slower this machine runs than the 4-core runner the declared deadlines were measured
    * on (`verify-pace.ts`): each step class's deadline, Bun's per-test default and a test's own
    * declared timeout (`ULTIMATE_TEST_PACE`) are multiplied by it. Measured by the entry point —

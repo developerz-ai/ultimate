@@ -3,8 +3,8 @@
 //
 // One route serves them in `x dev` and the container. The sync worker is
 // `@ultimat3/realtime/sync-worker` (slice 11); the page boot is `@ultimat3/realtime/boot` — the
-// disk restore and the outbox, once per page instead of once per island. A new deploy is a new URL,
-// so an old tab keeps what it started with.
+// disk restore and the outbox, once per page instead of once per island — or `boot-reader`, without
+// the outbox (`island-outputs.ts`). A new deploy is a new URL, so an old tab keeps what it started with.
 
 // why: Bun ships no path API; the entry is resolved to a file and named in the cause.
 
@@ -38,6 +38,9 @@ export const PAGE_BOOT_BASE_PATH = `${FRAMEWORK_ASSET_BASE_PATH}/page-boot`;
 
 /** Realtime's page boot, from the APP's install. */
 export const PAGE_BOOT_SPECIFIER = '@ultimat3/realtime/boot';
+
+/** The same boot without the outbox: what the pages of an app that queues no write name. */
+export const READER_BOOT_SPECIFIER = '@ultimat3/realtime/boot-reader';
 
 /** The client router, one per document whose surface opted into client navigation. */
 export const NAVIGATION_BASE_PATH = `${FRAMEWORK_ASSET_BASE_PATH}/navigation`;
@@ -91,6 +94,20 @@ export function buildPageBoot(
     root,
     'page boot',
     PAGE_BOOT_SPECIFIER,
+    PAGE_BOOT_BASE_PATH,
+    options.entry,
+  );
+}
+
+/** The reader's page boot; `undefined` as `buildPageBoot`, or for a realtime that predates it. */
+export function buildReaderBoot(
+  root: string,
+  options: BuildSyncWorkerOptions = {},
+): Promise<FrameworkScript | undefined> {
+  return buildFrameworkScript(
+    root,
+    'page boot',
+    READER_BOOT_SPECIFIER,
     PAGE_BOOT_BASE_PATH,
     options.entry,
   );
@@ -191,8 +208,9 @@ export function syncWorkerRoutes(source: SyncWorkerSource): readonly Route[] {
   return [scriptRoute(SYNC_WORKER_BASE_PATH, 'assets.sync-worker', 'sync worker', source)];
 }
 
-export function pageBootRoutes(source: SyncWorkerSource): readonly Route[] {
-  return [scriptRoute(PAGE_BOOT_BASE_PATH, 'assets.page-boot', 'page boot', source)];
+/** Both boots under one path, each at the URL of its bytes. */
+export function pageBootRoutes(...sources: readonly SyncWorkerSource[]): readonly Route[] {
+  return [scriptRoute(PAGE_BOOT_BASE_PATH, 'assets.page-boot', 'page boot', ...sources)];
 }
 
 export function navigationRoutes(source: SyncWorkerSource): readonly Route[] {
@@ -203,15 +221,17 @@ function scriptRoute(
   basePath: string,
   name: string,
   what: string,
-  source: SyncWorkerSource,
+  ...sources: readonly SyncWorkerSource[]
 ): Route {
   return {
     method: 'GET',
     path: `${basePath}/:file`,
     meta: assetRouteMeta({ name, auth: 'public' }),
     handler: (request: UltimateRequest): Response => {
-      const script = source();
-      if (script === undefined || script.url !== request.pathname) {
+      const script = sources
+        .map((source) => source())
+        .find((built) => built?.url === request.pathname);
+      if (script === undefined) {
         const missing = jsonResponse(
           {
             ok: false,

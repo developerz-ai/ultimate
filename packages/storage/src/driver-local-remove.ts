@@ -13,6 +13,13 @@ export const isGone = (error: unknown): boolean =>
   isMissingFile(error) || stringField(error, 'code') === 'ENOTDIR';
 
 /**
+ * `isGone` for the path of ONE file: a name no file may have is nowhere on the disk either. Not for
+ * a walk, where a path too long to open is a directory left unread.
+ */
+export const isNowhere = (error: unknown): boolean =>
+  isGone(error) || stringField(error, 'code') === 'ENAMETOOLONG';
+
+/**
  * A directory at an object's path is OTHER keys' parent (`c` beside `c/d`), never an object: no
  * bytes are stored at the key, so deleting it is deleting an absent key. Asked only after an
  * unlink failed, because the errno for "that is a directory" is `EISDIR` on Linux and `EPERM` on
@@ -31,7 +38,7 @@ export async function removeIfPresent(root: string, path: string, key: string): 
   try {
     await Bun.file(path).delete();
   } catch (error) {
-    if (isMissingFile(error) || (await isDirectory(path))) return;
+    if (isNowhere(error) || (await isDirectory(path))) return;
     throw deleteFailed(
       'local',
       key,

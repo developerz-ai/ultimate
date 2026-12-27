@@ -206,6 +206,23 @@ withheld on a page that loads a shared chunk: some of its islands are one build 
 | shared code cached across pages is worth more than each page's first-visit bytes | an island is small and plain-DOM, or the islands share little |
 | `x build --target static`, then `x verify --only budgets`, shows no route growing | any route's `budget.js` grows past its budget |
 
+**`islands: { sharedChunks: true, minChunkSize: 16_384 }` folds the small ones.** One split build of
+many islands leaves chunks of a few hundred bytes, each a request. Under this many source bytes, a
+chunk goes into one that is loaded wherever it is, if its modules run nothing at the top level:
+nothing lazy becomes eager. 16,384 is the value Bun's documentation gives for browsers. Measured
+`As of 2026-12-25` on `examples/dummy` (Bun 1.5.0; each page's islands and all they import,
+minified, before compression):
+
+| page | scripts, `0` | scripts, `16_384` | bytes |
+|---|---|---|---|
+| `/feed` | 21 | 17 | +1,404 to 226,182 |
+| `/posts/board` | 18 | 14 | +2,782 to 137,205 |
+| `/posts/:id` | 18 | 16 | -138 to 174,594 |
+| `/settings` | 15 | 11 | +2,182 to 115,709 |
+
+Set it where requests are what costs (HTTP/1.1, a proxy that limits requests per address), never to
+save bytes. Without `sharedChunks` those pages load the same files at either size.
+
 Layering: the last config layer that states `sharedChunks` wins; absent everywhere is `false`
 (`mergeIslands`). A value that is not a boolean is refused at boot (`X_CONFIG_INVALID`). `As of
 2026-11`.

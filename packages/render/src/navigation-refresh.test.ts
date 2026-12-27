@@ -18,9 +18,11 @@ import {
   type FakeForm,
   h,
   htmlAnswer,
+  parsed,
   routerHead,
   settle,
 } from './navigation-dom-fixture';
+import { STREAM_FLUSH_MARK } from './stream-scripts';
 
 afterEach(stopRouter);
 
@@ -225,8 +227,176 @@ describe('refresh()', () => {
   });
   test('a refresh that fails on the network fails quietly: no reload under the reader', async () => {
     const { win } = tab({});
-    expect(await currentRouter()?.refresh()).toBe(true);
+    expect(await currentRouter()?.refresh()).toBe('failed');
     await settle();
     expect(win.assigned).toEqual([]);
+  });
+
+  // With a service worker a failed request never rejects: the worker answers it.
+  test.each([
+    ['an offline worker, with an empty 503', () => new Response('', { status: 503 })],
+    ['a server too busy, with JSON', () => Response.json({ code: 'X_BUSY' }, { status: 503 })],
+    [
+      'a server that failed, with its error page',
+      () => htmlAnswer('page:500', page('Oops'), { status: 500 }),
+    ],
+    ['a rate limit, with a 429', () => Response.json({ code: 'X_RATE' }, { status: 429 })],
+  ])('a refresh answered by %s keeps the page, and the next one is taken', async (_by, answer) => {
+    let broken = true;
+    const { doc, win, calls } = tab({
+      '/a': () => (broken ? answer() : htmlAnswer('page:A2', page('A2'))),
+    });
+    const before = doc.body;
+    expect(await currentRouter()?.refresh()).toBe('failed');
+    await settle();
+    expect([win.assigned, doc.body === before, doc.title]).toEqual([[], true, 'A']);
+    broken = false;
+    await refresh();
+    expect(doc.title).toBe('A2');
+    expect(calls).toEqual(['GET /a refresh', 'GET /a refresh']);
+  });
+
+  test('a page that is gone is the answer: the refresh shows it', async () => {
+    const { doc, win } = tab({
+      '/a': () => htmlAnswer('page:404', page('Not found'), { status: 404 }),
+    });
+    await refresh();
+    expect([doc.title, win.assigned]).toEqual(['Not found', []]);
+  });
+
+  test('a click that is answered by a failure is still the browser’s to load', async () => {
+    const { win, calls } = tab({ '/b': () => new Response('', { status: 503 }) });
+    await currentRouter()?.navigate('https://app.test/b');
+    await settle();
+    expect(calls).toEqual(['GET /b soft']);
+    expect(win.assigned).toEqual(['https://app.test/b']);
+  });
+
+  describe('handed on by a redirect', () => {
+    const moved = () =>
+      new Response(null, { status: 204, headers: { 'x-ultimate-location': '/b' } });
+
+    test('is still a refresh there: a target that fails keeps the page', async () => {
+      const { doc, win, calls } = tab({
+        '/a': moved,
+        '/b': () => new Response('', { status: 503 }),
+      });
+      const before = doc.body;
+      expect(await currentRouter()?.refresh()).toBe('failed');
+      await settle();
+      expect(calls).toEqual(['GET /a refresh', 'GET /b refresh']);
+      expect([win.assigned, doc.body === before, doc.title]).toEqual([[], true, 'A']);
+    });
+
+    test('lands as a visit does: the title read out, the focus on <main>', async () => {
+      const { doc, win } = tab(
+        { '/a': moved, '/b': () => htmlAnswer('page:B', withInput('B')) },
+        withInput('A'),
+      );
+      doc.getElementById('q')?.focus();
+      expect(await currentRouter()?.refresh()).toBe(true);
+      await settle();
+      expect([doc.title, doc.activeElement?.tagName]).toEqual(['B', 'MAIN']);
+      expect([win.assigned, win.location.href]).toEqual([[], 'https://app.test/b']);
+      expect(doc.body.querySelector('[aria-live]')?.textContent).toBe('B');
+    });
+
+    /** The update a view transition would run once the browser has its picture of the old page. */
+    const waiting = (doc: FakeDocument): { update: () => void } => {
+      const held = {
+        update: (): void => expect.unreachable('the refresh never came to its transition'),
+      };
+      doc.startViewTransition = (apply) => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        held.update = () => {
+          apply();
+          resolve();
+        };
+        return { ready: promise, updateCallbackDone: promise, finished: promise };
+      };
+      return held;
+    };
+
+    test('is held while its view transition waits, too', async () => {
+      let typing = false;
+      const { doc } = tab(
+        { '/a': moved, '/b': () => htmlAnswer('page:B', withInput('B')) },
+        withInput('A'),
+      );
+      const transition = waiting(doc);
+      const ran = currentRouter()?.refresh(() => typing);
+      await settle();
+      typing = true;
+      transition.update();
+      expect(await ran).toBe(false);
+      await settle();
+      expect(doc.title).toBe('A');
+    });
+
+    test('is held while the rest of the modal it was sent to is read', async () => {
+      let typing = false;
+      parsed.set('page:M', modalOf('M'));
+      const chunk = new TextEncoder();
+      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+      const writer = writable.getWriter();
+      void writer.write(chunk.encode(`page:M${STREAM_FLUSH_MARK}`));
+      const headers = { 'content-type': 'text/html; charset=utf-8' };
+      const { doc } = tab(
+        { '/a': moved, '/b': () => new Response(readable, { headers }) },
+        withInput('A'),
+      );
+      const ran = currentRouter()?.refresh(() => typing);
+      await settle();
+      typing = true;
+      parsed.set(`page:M${STREAM_FLUSH_MARK}`, modalOf('M'));
+      await writer.close();
+      expect(await ran).toBe(false);
+      await settle();
+      expect([doc.title, doc.body.querySelector('dialog')]).toEqual(['A', null]);
+    });
+
+    test('has not landed when a click takes over while its view transition waits', async () => {
+      const { doc, win } = tab(
+        {
+          '/a': moved,
+          '/b': () => htmlAnswer('page:B', withInput('B')),
+          '/c': () => htmlAnswer('page:C', page('C')),
+        },
+        withInput('A', [h('a', { id: 'to-c', href: '/c' }, 'C')]),
+      );
+      const transition = waiting(doc);
+      const ran = currentRouter()?.refresh();
+      await settle();
+      delete doc.startViewTransition;
+      click(win, 'to-c');
+      await settle();
+      transition.update();
+      expect(await ran).toBe(false);
+      await settle();
+      expect(doc.title).toBe('C');
+    });
+
+    test.each([
+      ['a page', () => withInput('B')],
+      ['a modal', () => modalOf('B')],
+    ])('is held where %s would land, once the visitor types', async (_what, target) => {
+      const { promise, resolve } = Promise.withResolvers<Response>();
+      let typing = false;
+      const { doc, calls } = tab({ '/a': moved, '/b': () => promise }, withInput('A'));
+      const ran = currentRouter()?.refresh(() => typing);
+      await settle();
+      expect(calls).toEqual(['GET /a refresh', 'GET /b refresh']);
+      typing = true;
+      resolve(htmlAnswer('page:B', target()));
+      expect(await ran).toBe(false);
+      await settle();
+      expect([doc.title, doc.body.querySelector('dialog')]).toEqual(['A', null]);
+    });
+
+    test('has landed once the modal it was sent to is open', async () => {
+      const { doc } = tab({ '/a': moved, '/b': () => htmlAnswer('page:B', modalOf('B')) });
+      expect(await currentRouter()?.refresh()).toBe(true);
+      expect(doc.body.querySelector('dialog')).not.toBeNull();
+    });
   });
 });

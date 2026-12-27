@@ -71,6 +71,16 @@
       "request": "cerere"
     }
   },
+  "leave": {
+    "title": "Mergem mai departe la {host}",
+    "body": "Părăsești acest site. Dacă nu se întâmplă nimic, urmează linkul.",
+    "action": "Continuă la {host}",
+    "over": {
+      "title": "Acest pas s-a încheiat",
+      "body": "Nu mai este unde să mergi mai departe. Dacă ai trimis un formular, a ajuns: uită-te la pagina de unde vii înainte să îl trimiți din nou.",
+      "action": "Mergi la pagina de start"
+    }
+  },
   "validation": {
     "required": "Obligatoriu",
     "tooShort": "Folosește cel puțin {min} caractere",

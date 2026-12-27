@@ -2896,6 +2896,11 @@
       "at": "packages/cli/src/error-codes-tooling.ts"
     },
     {
+      "code": "X_HEAVY_NOT_SHORT",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes.ts"
+    },
+    {
       "code": "X_HEAVY_WAIT_EXPIRED",
       "owner": "cli",
       "at": "packages/cli/src/error-codes-agents.ts"
@@ -4076,6 +4081,11 @@
       "at": "packages/db/src/errors.ts"
     },
     {
+      "code": "X_MIGRATION_SNAPSHOT_EDITED",
+      "owner": "db",
+      "at": "packages/db/src/errors.ts"
+    },
+    {
       "code": "X_MIGRATION_SNAPSHOT_MISSING",
       "owner": "db",
       "at": "packages/db/src/errors.ts"
@@ -4626,6 +4636,11 @@
       "at": "scripts/pr-ready-verdict.ts"
     },
     {
+      "code": "X_PR_COMMENT_UNREAD",
+      "owner": "scripts",
+      "at": "scripts/pr-ready-comment.ts"
+    },
+    {
       "code": "X_PR_NOT_FOUND",
       "owner": "cli",
       "at": "packages/cli/src/error-codes.ts"
@@ -4673,7 +4688,7 @@
     {
       "code": "X_PREFLIGHT_STEP_FAILED",
       "owner": "scripts",
-      "at": "scripts/preflight.ts"
+      "at": "scripts/preflight-step.ts"
     },
     {
       "code": "X_PREFLIGHT_TOOLCHAIN_MISSING",
@@ -6636,6 +6651,11 @@
       "at": "scripts/bus-subscribed.ts"
     },
     {
+      "code": "X_TEST_DB_NOT_OURS",
+      "owner": "testing",
+      "at": "packages/testing/src/errors.ts"
+    },
+    {
       "code": "X_TEST_DB_UNAVAILABLE",
       "owner": "testing",
       "at": "packages/testing/src/errors.ts"
@@ -6714,6 +6734,11 @@
       "code": "X_TEST_FIXTURE_UNKNOWN",
       "owner": "testing",
       "at": "packages/testing/src/errors.ts"
+    },
+    {
+      "code": "X_TEST_FROZEN_CLOCK_SPAN",
+      "owner": "scripts",
+      "at": "scripts/test-frozen-clock-span.ts"
     },
     {
       "code": "X_TEST_ISLAND_BUILD_REUSED",

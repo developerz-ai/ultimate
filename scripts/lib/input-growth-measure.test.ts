@@ -52,6 +52,15 @@ describe('what is a finding', () => {
     expect(await found((n) => 20 * n ** 1.5, 16_384)).toHaveLength(1);
   });
 
+  test('a square that a dear reader only starts to show at 32,768 characters', async () => {
+    // 5 and 8 times the cost over the last two steps of four, 11 over the next one.
+    expect(await found((n) => 400 * n + (n * n) / 50)).toHaveLength(1);
+  });
+
+  test('a dear reader that costs n^1.5, with a cache left on the way', async () => {
+    expect(await found((n) => 3 * n ** 1.5 * (n > 10_000 ? 1.8 : 1))).toHaveLength(1);
+  });
+
   test('a reader that remembers the texts it has read', async () => {
     const read = new Set<string>();
     const cost = (n: number, text: string): number => {
@@ -81,8 +90,8 @@ describe('what is not', () => {
     expect(await found(cost)).toEqual([]);
   });
 
-  test('a step: a buffer outgrown costs once, however large', async () => {
-    expect(await found((n) => 20 * n + (n > 20_000 ? 50 * STEPS_PER_MS : 0))).toEqual([]);
+  test.each([50, 100])('a step: a buffer outgrown costs once, however large: %d ms', async (ms) => {
+    expect(await found((n) => 20 * n + (n > 20_000 ? ms * STEPS_PER_MS : 0))).toEqual([]);
   });
 
   test('a table that pads its rows until it stops at a cap', async () => {
@@ -129,6 +138,28 @@ describe('what is not', () => {
     };
     expect(await found(cost)).toEqual([]);
     expect(long).toBeGreaterThan(7);
+  });
+
+  test('a slow spell over two rounds of it', async () => {
+    let far = 0;
+    const cost = (n: number): number => {
+      const slow = far < 2;
+      far += n >= 131_072 ? 1 : 0;
+      return 400 * n * (slow && n > 15_000 ? 2.2 : 1) * (slow && n >= 131_072 ? 2 : 1);
+    };
+    expect(await found(cost)).toEqual([]);
+    expect(far).toBe(2);
+  });
+
+  // 2026-12-25, CI: the same page, 143 ms at 32,768 characters and 37 times a shorter one, in both
+  // rounds. No spell: its text leaves a cache on the way there, 7 times the cost over that step and
+  // 4 over every other, and beside busy neighbours the step is higher still, for as long as they run.
+  test.each([
+    ['one cache left', (n: number) => (n > 10_000 ? 2.45 : 1)],
+    ['two, one after the other', (n: number) => (n > 10_000 ? 2.45 : 1) * (n > 100_000 ? 1.5 : 1)],
+  ])('a step in a linear reader that does not go away, dear or not: %s', async (_name, step) => {
+    expect(await found((n) => 190 * n * step(n))).toEqual([]);
+    expect(await found((n) => 40 * n * step(n))).toEqual([]);
   });
 
   test.each([3, 7, 9, 11, 42, 99, 1234, 5555])(

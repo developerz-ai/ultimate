@@ -452,5 +452,22 @@
  * `query/src/cache-fill.ts`: what may fill the shared cache.
  * raised 1721 → 1722, measured 1722 (2026-12-25, #1891): the one on `MIGRATE_CEILING`.
  * raised 1722 → 1723, measured 1723 (2026-12-25, #1919): the one on `MIGRATE_CEILING`.
+ * raised 1723 → 1725, measured 1725 (2026-12-25, #1938): the two on `MIGRATE_CEILING`.
+ * raised 1725 → 1726, measured 1726 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
+ * raised 1726 → 1765, measured 1765 (2026-12-26, sweep round 4): the twenty-four on `MIGRATE_CEILING`, and
+ * fifteen. query ×5: a row its rule failed on (`row-tally.ts`), a rule that narrows nothing said once
+ * (`policy-warnings.ts`), how long a `null` is kept (`cache-lease.ts`), a `null` in a list refused where it is
+ * sent (`input-null-error.ts`), which commits a read holds (`seen-commits.ts`). realtime ×8: a live window
+ * read again, and what changed in it (`live-reread.ts`, `window-diff.ts`, `net-patches.ts`), the one version
+ * its viewers are behind or at (`window-version.ts`), sent by `live-send.ts`; a change waits for its commit
+ * (`commit-door.ts`), a failed read comes back soon (`live-retry.ts`), a hung one takes its query's places
+ * only (`read-places.ts`). `storage/src/driver-local-object.ts`: a file the OS refuses is no
+ * missing one. `cli/src/messages-refresh.ts`: words of `x dev`, part of the one catalog.
+ * Raised 1765 to 1766 (2026-12-26, #2043 combined merge): `realtime/src/channel-position.ts`, the shared
+ * invalidation token that closes the page-read/join gap without retaining application events.
+ * Keeps #2054's reserved modules for the open parts of #2004, plus this separate module.
+ * raised 1766 → 1768, measured 1768 with every open part of #2004 merged (2026-12-27, #2044): query ×2, what
+ * a read asks its rule with (`read-context.ts`) and whether the actor's facts held still under it
+ * (`actor-moved.ts`).
  */
-export const SERVING_ROLE_CEILING = 1723;
+export const SERVING_ROLE_CEILING = 1768;

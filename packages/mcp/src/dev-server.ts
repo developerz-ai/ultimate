@@ -10,6 +10,7 @@
 // packages of this same tier, and the shell-side capabilities (db, tests, logs) belong to
 // the CLI, so this file defines the interface and the CLI satisfies it.
 
+import { spellFix } from '@ultimat3/core';
 import type { DevAgentHost } from './dev-agent-tools';
 import { agentHostOf, agentTools } from './dev-agent-tools';
 import type { DevGraphHost } from './dev-graph-tool';
@@ -278,7 +279,7 @@ export function devTools(host: DevHost): readonly AnyMcpTool[] {
         const explanation = host.explainError(code);
         return explanation === undefined
           ? textResult(`unknown error code: ${code}`, true)
-          : jsonResult(explanation);
+          : jsonResult({ ...explanation, fix: spellFix(explanation.fix) });
       },
     ),
 

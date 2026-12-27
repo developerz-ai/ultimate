@@ -88,6 +88,13 @@ export interface RouteMeta {
    */
   readonly rateLimitedBy?: 'handler';
   /**
+   * `'process'`: this route's bucket is counted in the memory of the process that serves it, whatever
+   * store the app installed. For a route that answers from memory and reads nothing, a built file:
+   * a write to the shared store costs more than the answer, and fails when the database does. Each
+   * replica then allows the bucket's numbers. Absent, a request spends the installed store.
+   */
+  readonly rateLimitScope?: 'process';
+  /**
    * The primitive this route projects, written by `@ultimat3/action`'s `toRoute` and
    * `@ultimat3/query`'s `toQueryRoute`; absent on a plain route. Read by the bucket check
    * (`rate-limit-buckets.ts`): since 25.0.0 a `rateLimit.buckets.<name>` named after a primitive

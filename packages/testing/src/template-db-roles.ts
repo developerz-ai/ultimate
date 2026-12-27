@@ -8,6 +8,7 @@ import {
   ROW_SECURITY_ROLES_LOCK,
   rowSecurityRolesSql,
 } from '@ultimat3/db';
+import { urlForUser } from '@ultimat3/db/url-target';
 import type { SqlRunner } from './template-db';
 import type { TemplateLock } from './template-db-lock';
 
@@ -20,13 +21,8 @@ type RowSecurityRole = typeof APP_ROLE | typeof MIGRATOR_ROLE;
 export const loginSql = (role: RowSecurityRole): string =>
   `ALTER ROLE "${role}" LOGIN PASSWORD '${role}'`;
 
-/** `url` with its credentials swapped for `role`'s, database and parameters kept. */
-export function asRole(url: string, role: RowSecurityRole): string {
-  const next = new URL(url);
-  next.username = role;
-  next.password = role;
-  return next.toString();
-}
+/** `url` with its credentials swapped for `role`'s, database and other parameters kept. */
+export const asRole = (url: string, role: RowSecurityRole): string => urlForUser(url, role, role);
 
 /**
  * Run in the TEMPLATE, before it is migrated: roles are the cluster's, but the schema grants and

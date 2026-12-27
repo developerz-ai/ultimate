@@ -225,14 +225,17 @@ const RELEASE_STEPS: readonly {
 
 /**
  * One file a bump rewrites: its path, and the text it becomes. `optional` may be absent; `create`
- * is new in this release (its `docs/changelog/X.Y.Z.md`) and is written without being read.
+ * is new in this release (its `docs/changelog/X.Y.Z.md`) and is written without being read. `remove`
+ * is a pending note the release's own file now holds.
  */
-export interface StampEdit {
-  readonly path: string;
-  readonly rewrite: (raw: string) => string;
-  readonly optional?: boolean;
-  readonly create?: boolean;
-}
+export type StampEdit =
+  | {
+      readonly path: string;
+      readonly rewrite: (raw: string) => string;
+      readonly optional?: boolean;
+      readonly create?: boolean;
+    }
+  | { readonly path: string; readonly remove: true };
 
 /**
  * The files a bump rewrites ITSELF — every manifest, the chart, the changelog — in order, STOPPING
@@ -250,6 +253,11 @@ export async function stampReleaseFiles(
     const at = posixRelative(root, edit.path);
     try {
       const file = Bun.file(edit.path);
+      if ('remove' in edit) {
+        await file.delete();
+        written.push(at);
+        continue;
+      }
       if (edit.optional === true && !(await file.exists())) continue;
       await Bun.write(edit.path, edit.rewrite(edit.create === true ? '' : await file.text()));
       written.push(at);

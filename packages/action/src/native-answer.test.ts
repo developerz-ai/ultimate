@@ -230,7 +230,9 @@ describe('native: never a 303 off this origin', () => {
     expect(locationOf(same)).toBe('/a?b=1');
     const away = 'https://client.example/callback?code=1';
     const oauth = await post(landsOn('/x'), `title=${encodeURIComponent(away)}`, FORM);
-    expect(locationOf(oauth)).toBe(away);
+    // By a page: `form-action 'self'` stops the 303 itself (`@ultimat3/http`, form-leave.ts).
+    expect(oauth.status).toBe(200);
+    expect(await oauth.text()).toContain(`<a href="${away}">`);
     expect(submissionOf(oauth)).toBeNull();
     expect(answerCookies(oauth)).toEqual([]);
   });

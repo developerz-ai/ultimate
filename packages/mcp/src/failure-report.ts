@@ -1,9 +1,9 @@
 // Single responsibility: what a throw owes the OPERATOR once the caller has been told a fixed
 // sentence. The cause goes on the one line the call already writes (`causeFields`), a server fault
-// goes to the error monitor once (`reportServerFault`), and app code whose throw only narrows an
-// answer — a visibility rule, a surface choice, instructions — is said rarely (`narrowed`).
+// goes to the error monitor once (`reportServerFault`),
+// and app code whose throw only narrows an answer, such as a visibility rule, is said rarely.
 //
-// Never the arguments, on any of the three: what was thrown, and the names of what threw it.
+// Never the arguments, on any of them: what was thrown, and the names of what threw it.
 
 import type { OutageLog } from '@ultimat3/core';
 import {
@@ -33,6 +33,13 @@ export function callerLeft(error: unknown): boolean {
 }
 
 /**
+ * The request's own hang-up where `error` is it surfacing. What a route may raise in place of an error made
+ * of the answer: HTTP answers it 499 and reports it to nobody, and it holds nothing of what threw.
+ */
+export const hangUpOf = (error: unknown): Thrown | undefined =>
+  callerLeft(error) ? { error: tryUseContext()?.signal.reason } : undefined;
+
+/**
  * This server's fault, by the rule `@ultimat3/http` reports by: a 5xx, or a throw with no code.
  * A denial or a 4xx is the caller's, and a client that hung up is nobody's.
  */
@@ -43,7 +50,7 @@ function isServerFault(error: unknown, code: string | undefined): boolean {
 
 export interface FaultPlace {
   /** The JSON-RPC method: a monitor's facet, so never a name a caller sent. */
-  readonly method: 'tools/call' | 'resources/read' | 'prompts/get';
+  readonly method: 'tools/call' | 'tools/list' | 'resources/read' | 'prompts/get';
   readonly caller: McpCaller;
   /** The `X_*` code the throw was read as, when it was. */
   readonly code?: string | undefined;

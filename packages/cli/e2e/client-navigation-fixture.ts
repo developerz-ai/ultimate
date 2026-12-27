@@ -178,6 +178,9 @@ export function hold(line: string): () => void {
   return open;
 }
 
+/** `hold` for the next REQUEST of `line`, one the navigation gate refuses before any route runs too. */
+export const holdRequest = (line: string): (() => void) => hold(`request ${line}`);
+
 const html = (body: string, status = 200, headers: Record<string, string> = {}): Response =>
   new Response(body, {
     status,
@@ -310,6 +313,13 @@ const routes: Route[] = [
   page('/done', (url) => ({ title: `Done ${url.searchParams.get('name') ?? ''}`, path: '/done' })),
   // A page that must be a real document load — a recipient's open, a token consumed.
   page('/doc', () => ({ title: 'Doc', path: '/doc', router: false }), null),
+  // On screen and with its router up long before it has finished loading: the test holds the image.
+  page('/unfinished', () => ({
+    title: 'Unfinished',
+    path: '/unfinished',
+    body: '<img src="/last.png" alt="">',
+  })),
+  route('GET', '/last.png', () => new Response(null, { status: 204 })),
   // Not pages at all: an evidence GET, a download, JSON.
   route(
     'GET',
@@ -380,12 +390,14 @@ const pipeline = httpServer({
 export const requests: string[] = [];
 const server = Bun.serve({
   port: 0,
-  fetch: (request) => {
+  fetch: async (request) => {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/_x/') && !/\.(js|css)$/.test(url.pathname)) {
-      requests.push(
-        `${request.method} ${url.pathname} ${request.headers.get('x-ultimate-navigation') ?? 'full'}`,
-      );
+      const line = `${request.method} ${url.pathname} ${request.headers.get('x-ultimate-navigation') ?? 'full'}`;
+      requests.push(line);
+      const gate = gates.get(`request ${line}`);
+      gates.delete(`request ${line}`);
+      await gate?.opened;
     }
     return pipeline.fetch(request);
   },

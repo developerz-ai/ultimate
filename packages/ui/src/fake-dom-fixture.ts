@@ -21,9 +21,12 @@ function compoundMatches(element: FakeElement, compound: string): boolean {
   const tag = compound.split(/[[:]/, 1)[0] ?? '';
   if (tag !== '' && tag !== element.tagName.toLowerCase()) return false;
   for (const part of compound.slice(tag.length).match(PART) ?? []) {
-    const ok = part.startsWith(':not(')
-      ? !attrMatches(element, part.slice(5, -1))
-      : attrMatches(element, part);
+    const ok =
+      part === ':not(:disabled)'
+        ? !element.disabledNow()
+        : part.startsWith(':not(')
+          ? !attrMatches(element, part.slice(5, -1))
+          : attrMatches(element, part);
     if (!ok) return false;
   }
   return true;
@@ -58,6 +61,8 @@ export class FakeElement extends Listeners {
   readonly tagName: string;
   readonly children: FakeElement[] = [];
   parent: FakeElement | null = null;
+  /** The text this element was given in place of children. */
+  text = '';
   readonly attrs: Record<string, string>;
   /** Test assertion surface: how many times focus actually landed here. */
   focusCount = 0;
@@ -93,24 +98,52 @@ export class FakeElement extends Listeners {
   }
 
   append(...children: readonly FakeElement[]): FakeElement {
-    for (const child of children) {
-      child.parent = this;
-      this.children.push(child);
-    }
+    for (const child of children) this.appendChild(child);
     return this;
   }
+
+  appendChild(child: FakeElement): void {
+    child.remove();
+    child.parent = this;
+    this.children.push(child);
+  }
+
+  remove(): void {
+    const siblings = this.parent?.children;
+    siblings?.splice(siblings.indexOf(this), 1);
+    this.parent = null;
+  }
+
+  /** Write-only, as the DOM's own does it: the children go. */
+  set textContent(text: string) {
+    for (const child of [...this.children]) child.remove();
+    this.text = text;
+  }
+
+  readonly classList = {
+    contains: (name: string): boolean => (this.attrs['class'] ?? '').split(' ').includes(name),
+  };
 
   /** The bug's mechanism, faithfully: focusing a disabled control does NOTHING and reports nothing.
    * A tag that is not natively focusable and carries no `tabindex` refuses in exactly the same
    * silence — `<div>.focus()` is the no-op behind the focus trap's empty-panel fallback. */
   focus(): void {
-    if (this.getAttribute('disabled') !== null) return;
+    if (this.disabledNow()) return;
     // `tabindex="-1"` IS focusable programmatically; it is only out of the TAB order.
     const declared = this.getAttribute('tabindex') !== null;
     if (!declared && !this.nativelyFocusable()) return;
     this.focusCount += 1;
     const doc = this.document();
     if (doc !== null) doc.activeElement = this;
+  }
+
+  /** `:disabled`: by its own attribute, or by a fieldset around it. */
+  disabledNow(): boolean {
+    if (this.getAttribute('disabled') !== null) return true;
+    for (let at = this.parent; at !== null; at = at.parent) {
+      if (at.tagName === 'FIELDSET' && at.getAttribute('disabled') !== null) return true;
+    }
+    return false;
   }
 
   contains(node: unknown): boolean {
@@ -177,6 +210,10 @@ export function keydown(key: string, shiftKey = false): FakeKeyboardEvent {
 
 export class FakeDocument extends Listeners {
   activeElement: FakeElement | null = null;
+
+  createElement(tagName: string): FakeElement {
+    return new FakeElement(tagName);
+  }
 }
 
 export interface InstalledDom {

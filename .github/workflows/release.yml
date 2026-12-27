@@ -359,7 +359,7 @@ jobs:
                 echo "::endgroup::"
                 # npm STAGES a publish before `npm view` can see it, so an attempt that raced a
                 # previous one meets its own staged copy. That version is already this release's.
-                if printf '%s' "$out" | grep -q 'previously staged version'; then
+                if grep -q 'previously staged version' <<< "$out"; then
                   echo "::notice::${name}@${VERSION} is staged by an earlier attempt — npm will publish it"
                   break
                 fi

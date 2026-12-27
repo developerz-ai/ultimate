@@ -34,12 +34,7 @@ export {
   isTransientRefusal,
 } from './client-channel-entry';
 
-/**
- * Frames held behind a catch-up read, and applied seqs above a hole, at most: the node's own ring
- * (`DEFAULT_CHANNEL_RING`, held equal by a test — not imported, that module is the server's). Past
- * it the node could not replay them either, so the read answers instead: held, a read failing
- * for an hour held every frame of the hour, and one lost frame grew `above` for the session.
- */
+/** Bounded by the server ring: older holes require a read, not unbounded retention. */
 export const CHANNEL_HELD_FRAMES = 256;
 
 /** Everything the book reaches on the client. Narrow, like `ClientFrameTarget`. */
@@ -58,10 +53,7 @@ export interface ChannelBookDeps {
     params: Readonly<Record<string, string>>,
   ): Promise<CatchUpRecords | undefined>;
   report(error: unknown): void;
-  /**
-   * When a failed catch-up tries again on its own, on the client's reconnect curve. Absent, a
-   * failed read waits for the next open of the socket or the next gap.
-   */
+  /** Failed catch-ups retry on the reconnect curve; absent, wait for an open or gap. */
   readonly retry?: ((attempt: number, run: () => void) => () => void) | undefined;
 }
 
@@ -73,7 +65,7 @@ export class ChannelBook {
     this.#deps = deps;
   }
 
-  /** Join (or share) one channel. N holders on one topic are ONE subscribe frame. */
+  /** One membership per topic, with a comparison for each distinct held page read. */
   hold<K extends string>(
     ref: ChannelRef<K>,
     params: Readonly<Record<K, string>>,
@@ -92,6 +84,7 @@ export class ChannelBook {
         listeners: new Set(),
         state: refusal !== undefined ? 'failed' : this.#deps.connected() ? 'joining' : 'offline',
         error: refusal,
+        positions: new Map(),
         epoch: null,
         contiguous: null,
         above: new Set(),
@@ -103,16 +96,34 @@ export class ChannelBook {
         landing: null,
       };
       this.#byTopic.set(topic, entry);
-      if (this.#deps.connected()) this.#deps.send(this.#frame(entry, 'add', true));
     }
+    const position = handlers.position;
+    const compare = position !== undefined && !entry.positions.has(position);
+    if (compare) entry.positions.set(position, 'pending');
     const held = entry;
     const token = {};
     held.holders.set(token, handlers);
+    if (compare && held.state !== 'failed') {
+      this.#set(held, this.#deps.connected() ? 'joining' : 'offline');
+      this.#compared(held);
+    }
+    if (this.#deps.connected() && (compare || held.holders.size === 1)) {
+      this.#deps.send(this.#frame(held, 'add', true, position));
+    }
+    if (position !== undefined && held.positions.get(position) === 'gap') handlers.onGap?.();
     let open = true;
     const release = (): void => {
       if (!open) return;
       open = false;
       held.holders.delete(token);
+      if (
+        position !== undefined &&
+        ![...held.holders.values()].some((h) => h.position === position)
+      ) {
+        held.positions.delete(position);
+        this.#deps.send(this.#frame(held, 'drop', false, position));
+        this.#compared(held);
+      }
       if (held.holders.size > 0) return;
       this.#byTopic.delete(topic);
       held.disarm?.();
@@ -141,19 +152,20 @@ export class ChannelBook {
   resubscribe(): void {
     for (const entry of this.#byTopic.values()) {
       // A catch-up that failed retries on the new socket: the read is what it was waiting for.
+      for (const position of entry.positions.keys()) entry.positions.set(position, 'pending');
       if (entry.waiting) {
-        this.#deps.send(this.#frame(entry, 'add', true));
+        this.#subscribe(entry, true);
         this.#read(entry);
         continue;
       }
       this.#set(entry, 'joining');
-      this.#deps.send(this.#frame(entry, 'add', true));
+      this.#subscribe(entry, true);
     }
   }
 
   /** The presence heartbeat: repeat each membership with NO `since`, so the node replays nothing. */
   beat(): void {
-    for (const entry of this.#byTopic.values()) this.#deps.send(this.#frame(entry, 'add', false));
+    for (const entry of this.#byTopic.values()) this.#subscribe(entry, false);
   }
 
   offline(): void {
@@ -207,26 +219,45 @@ export class ChannelBook {
     }
     this.#apply(entry, frame);
   }
-
   gap(frame: ReplayGapFrame): void {
     const entry = this.#byTopic.get(frame.channel);
     if (entry === undefined) return;
+    if (frame.eventPosition !== undefined) {
+      this.#positionGap(entry, frame.eventPosition);
+      return;
+    }
     this.#catchUp(entry, [], frame.epoch);
   }
-
+  #positionGap(entry: ChannelEntry, position: string): void {
+    const status = entry.positions.get(position);
+    if (status === undefined || status === 'gap') return;
+    entry.positions.set(position, 'gap');
+    this.#set(entry, 'catching-up');
+    for (const holder of entry.holders.values()) {
+      if (holder.position === position) holder.onGap?.();
+    }
+  }
   event(frame: ChannelEventsFrame): void {
     const entry = this.#byTopic.get(frame.channel);
     const presence = readPresence(frame.event);
-    // The node delivers an event only to a member it has seated, and for an events-only channel
-    // (no rows, so no `records` and no `replay-gap`) the roster is the one answer a subscribe
-    // gets. Only from `joining`: a read in flight, a refusal and a dead socket are not undone.
-    if (entry?.state === 'joining') this.#set(entry, 'live');
+    if (entry !== undefined) {
+      const { eventPosition, comparisonVerdict } = frame;
+      if (presence?.presence === 'sync' && eventPosition !== undefined) {
+        if (comparisonVerdict === 'unchanged' && entry.positions.get(eventPosition) === 'pending') {
+          entry.positions.set(eventPosition, 'current');
+        } else if (comparisonVerdict === 'changed' || comparisonVerdict === 'unknown') {
+          // Shared workers recheck held tokens on beats, even after the page accepted one.
+          this.#positionGap(entry, eventPosition);
+        }
+      }
+      if (entry.positions.size > 0) this.#compared(entry);
+      else if (entry.state === 'joining') this.#set(entry, 'live');
+    }
     for (const holder of entry?.holders.values() ?? []) {
       if (presence !== null) holder.onPresence?.(presence);
       else holder.onEvent?.(frame.event);
     }
   }
-
   /** Where a resubscribe resumes: the highest contiguous seq, in the epoch it counts in. */
   since(topic: string): { readonly epoch: string; readonly seq: number } | undefined {
     const entry = this.#byTopic.get(topic);
@@ -275,13 +306,7 @@ export class ChannelBook {
     if (entry.state !== 'live') this.#set(entry, 'live');
   }
 
-  /**
-   * Re-read the channel through its catch-up query, holding every frame that arrives meanwhile;
-   * then apply those, in order, over the read. The cursor restarts in the new epoch.
-   *
-   * A gap that lands DURING the read is not dropped: it earns one more read after this one (it
-   * was ignored, and the hole it announced was never repaired).
-   */
+  /** Hold frames behind a read; a gap during it earns another read in the new epoch. */
   #catchUp(entry: ChannelEntry, pending: ChannelRecordsFrame[], epoch?: string): void {
     if (entry.buffered !== null) {
       this.#hold(entry, entry.buffered, pending);
@@ -423,12 +448,36 @@ export class ChannelBook {
     });
   }
 
-  #set(entry: ChannelEntry, state: ChannelState): void {
-    entry.state = state;
+  #set(entry: ChannelEntry, nextState: ChannelState): void {
+    if (nextState === 'live' && entry.positions.size > 0)
+      nextState = [...entry.positions.values()].includes('gap')
+        ? 'catching-up'
+        : [...entry.positions.values()].includes('pending')
+          ? 'joining'
+          : 'live';
+    if (entry.state === nextState) return;
+    entry.state = nextState;
     for (const listener of entry.listeners) listener();
   }
 
-  #frame(entry: ChannelEntry, op: 'add' | 'drop', resume: boolean): SubscribeFrame {
+  #subscribe(entry: ChannelEntry, resume: boolean): void {
+    if ((resume || [...entry.positions.values()].includes('pending')) && entry.positions.size > 0) {
+      for (const position of entry.positions.keys())
+        this.#deps.send(this.#frame(entry, 'add', resume, position));
+    } else this.#deps.send(this.#frame(entry, 'add', resume));
+  }
+
+  #compared(entry: ChannelEntry): void {
+    if (entry.state === 'failed' || entry.state === 'offline' || entry.buffered !== null) return;
+    this.#set(entry, 'live');
+  }
+
+  #frame(
+    entry: ChannelEntry,
+    op: 'add' | 'drop',
+    resume: boolean,
+    position?: string,
+  ): SubscribeFrame {
     const since = resume && op === 'add' ? this.since(entry.topic) : undefined;
     return {
       type: 'subscribe',
@@ -440,6 +489,7 @@ export class ChannelBook {
         channel: entry.name,
         params: entry.params,
         ...(since === undefined ? {} : { since }),
+        ...(position === undefined ? {} : { eventPosition: position }),
       },
     };
   }

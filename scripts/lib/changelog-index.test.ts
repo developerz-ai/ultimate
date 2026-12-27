@@ -92,7 +92,7 @@ describe('unit · changelog-index · the findings', () => {
     const stray = good.replace('## Releases', '## [Unreleased]\n\n- lost\n\n## Releases');
     const [finding] = indexFindings(stray, moved);
     expect(finding?.at).toBe('CHANGELOG.md:5');
-    expect(finding?.fix).toContain('docs/changelog/unreleased.md');
+    expect(finding?.fix).toContain('docs/changelog/unreleased/');
   });
 
   test('a file whose heading is not its name, or holds two sections, is refused', () => {

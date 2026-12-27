@@ -81,7 +81,7 @@ export interface DueInput {
   /** The version the publishable manifests are stamped at. */
   readonly stamped: string;
   readonly commits: readonly WindowCommit[];
-  /** The pending notes: the body of `docs/changelog/unreleased.md`. */
+  /** The pending notes, those of every change's own file included. */
   readonly unreleased: string;
   readonly nowMs: number;
   readonly settleHours: number;
@@ -177,11 +177,11 @@ function changelogNotes(unreleased: string, shipping: readonly ShippingCommit[])
   if (unreleased !== '') return [];
   if (isDependabotOnly(shipping)) {
     return [
-      'Dependabot-only window: docs/changelog/unreleased.md says nothing. Before bumping, add a `### Changed` entry there naming each bumped dependency and the version it moved to.',
+      'Dependabot-only window: no note is pending. Before bumping, add a .md file in docs/changelog/unreleased/ with a `### Changed` entry naming each bumped dependency and the version it moved to.',
     ];
   }
   return [
-    'docs/changelog/unreleased.md is empty, so the release notes would be the commit subjects alone. Write them there before bumping.',
+    'No note is pending, so the release notes would be the commit subjects alone. Write them in a .md file in docs/changelog/unreleased/ before bumping.',
   ];
 }
 
@@ -269,7 +269,7 @@ export function releaseDue(input: DueInput): DueDecision {
       due: false,
       reason: 'major_needs_a_maintainer',
       ...(closed ? { windowOpensOn: opensOn } : {}),
-      detail: `a breaking change is pending (a \`BREAKING —\` line in docs/changelog/unreleased.md, or a \`!:\` subject): ${next} needs a maintainer to judge its wiki/Upgrading.md walkthrough${windowNote}${majorNote}`,
+      detail: `a breaking change is pending (a \`BREAKING —\` line in the pending notes, or a \`!:\` subject): ${next} needs a maintainer to judge its wiki/Upgrading.md walkthrough${windowNote}${majorNote}`,
       command: `bun run scripts/release.ts --version ${next} --dry-run --json`,
     };
   }

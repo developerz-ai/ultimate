@@ -239,7 +239,7 @@ test('x build runs the static gate FIRST and only then the builder', async () =>
     expect(result.command).toBe('build');
     // The gate's own two subprocesses come first; the docker build is last.
     // `-p .`: the fixture root declares no `references`, so the typecheck is content-hashed (#450).
-    expect(ran[0]).toEqual(['bunx', 'tsc', '-p', '.', '--pretty', 'false']);
+    expect(ran[0]).toEqual(['bunx', '--no-install', 'tsc', '-p', '.', '--pretty', 'false']);
     expect(ran.at(-1)?.slice(0, 2)).toEqual(['docker', 'build']);
     expect(ran.at(-1)).toContain('app:ci');
     expect(ran.at(-1)?.some((arg) => /^BUILD_ID=\S+$/.test(arg))).toBe(true);

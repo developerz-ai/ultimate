@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { staticFix } from '../packages/cli/src/error-contract';
 import { createHelperResolver } from '../packages/cli/src/fix-imports';
 import { scanFixSites } from '../packages/cli/src/fix-scan';
-import { runnableFix } from '../packages/cli/src/output-findings';
+import { LINKED_RUNNER, runnableFix } from '../packages/cli/src/output-findings';
 import { eachSourceFile, isGenerated, isTest } from '../packages/cli/src/source-files';
 import {
   SHIPPED_GUARD_NAMES,
@@ -46,7 +46,7 @@ export type FixTailProblem = 'bare' | 'whole-run';
 export function fixTailProblem(raw: string): FixTailProblem | undefined {
   const fix = staticFix(raw);
   if (WHOLE_RUN.test(fix)) return 'whole-run';
-  return BARE.test(runnableFix(fix).replace(QUOTED, '$1')) ? 'bare' : undefined;
+  return BARE.test(runnableFix(fix, LINKED_RUNNER).replace(QUOTED, '$1')) ? 'bare' : undefined;
 }
 
 const scanned = (at: string, source: string, imported: Parameters<typeof scanFixSites>[2]) =>

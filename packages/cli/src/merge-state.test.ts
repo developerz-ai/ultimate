@@ -67,7 +67,7 @@ describe('unit · catalogFileFindings', () => {
     const [found] = await catalogFileFindings(root);
     expect(found?.code).toBe('X_CATALOG_UNPARSEABLE');
     expect(found?.at).toBe(EN);
-    expect(found?.fix).toBe(`bunx biome check ${EN}   # names the line to correct`);
+    expect(found?.fix).toBe(`bunx @biomejs/biome check ${EN}   # names the line to correct`);
   });
 });
 

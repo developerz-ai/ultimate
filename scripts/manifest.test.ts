@@ -4,7 +4,6 @@ import { mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp and n
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
-import { registeredErrorCodes } from '@ultimat3/cli';
 import { canonicalJson as canonical } from '@ultimat3/core';
 import type { FrameworkManifest } from './lib/framework-manifest';
 import {
@@ -14,7 +13,7 @@ import {
   manifestDrift,
   readFrameworkManifest,
 } from './lib/framework-manifest';
-import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot, run } from './lib/run';
 import { buildManifest, DEFAULT_OUT, frameworkManifestDrift, ownerOf } from './manifest';
 
 let dir = '';
@@ -156,16 +155,23 @@ describe('unit · every code, not the ones in one filename per package', () => {
    * exactly the drift the old scan shipped — 17 of them, `X_ROLE_INVALID` and friends.
    *
    * `registeredErrorCodes()` dynamically imports every @ultimat3/* package — the same real,
-   * unavoidable import-graph cost the rest of these scans pay, so `REPO_SCAN_TIMEOUT_MS`.
+   * unavoidable import-graph cost the rest of these scans pay, so `REPO_SCAN_TIMEOUT_MS`. In a
+   * process of its own: this one's registry also has what a test file beside this one registered.
    */
   test(
     'every code x errors explain answers for is in the manifest',
     async () => {
       const listed = new Set(fresh.errorCodes.map((entry) => entry.code));
-      const missing = [...(await registeredErrorCodes())]
-        .filter((code) => !listed.has(code))
-        .sort();
-      expect(missing).toEqual([]);
+      const print =
+        "import { registeredErrorCodes } from './packages/cli/src/index.ts'; console.log([...(await registeredErrorCodes())].join(' '));";
+      const asked = await run([process.execPath, '-e', print], {
+        cwd: repoRoot(),
+        timeoutMs: REPO_SCAN_TIMEOUT_MS,
+      });
+      expect(asked.ok, asked.output).toBe(true);
+      const registered = asked.output.match(/\bX_[A-Z0-9_]+/g) ?? [];
+      expect(registered.length).toBeGreaterThan(1_000);
+      expect(registered.filter((code) => !listed.has(code)).sort()).toEqual([]);
     },
     REPO_SCAN_TIMEOUT_MS,
   );

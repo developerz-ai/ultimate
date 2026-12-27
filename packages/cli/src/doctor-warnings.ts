@@ -3,6 +3,7 @@
 // (`X_BREAKING_ON_MAIN`); on `next` these move into `runDoctor`'s findings and the verdict.
 
 import { errorDocsUrl } from '@ultimat3/core';
+import { ciCheckoutWarnings } from './doctor-ci-checkout';
 import { reservedEnvFindings } from './doctor-env-reserved';
 import { unflooredStepFindings } from './doctor-floor';
 import { pinMixedFindings, pinRangeFindings } from './doctor-pins';
@@ -13,11 +14,13 @@ import { signInFindings } from './doctor-sign-in';
 import { REGISTRY_DRIVER } from './merge-driver-config';
 import { msg } from './messages';
 import type { CommandResult, Finding, JsonValue } from './output';
+import type { ReaderOptions } from './output-findings';
+import { fixForReader } from './output-findings';
 
 const MERGE_DRIVER_UNSET: Finding = {
   code: 'X_MERGE_DRIVER_UNSET',
   cause: `.gitattributes names merge=${REGISTRY_DRIVER}, and this clone has no such driver, so two branches' generated features conflict`,
-  fix: 'bunx x merge-driver install',
+  fix: 'x merge-driver install',
   docs: errorDocsUrl('X_MERGE_DRIVER_UNSET'),
   at: '.gitattributes',
 };
@@ -42,6 +45,8 @@ export async function doctorWarnings(probe: DoctorProbe): Promise<readonly Findi
     ...(await portWarnings(probe)),
     // Served by the scan, so never refused: an action or query the typed client cannot see.
     ...((await probe.unlistedPrimitives?.()) ?? []),
+    // Read off the tree here, not through the probe: the app's workflow, green over nothing.
+    ...(await ciCheckoutWarnings(probe.root)),
     // Pages behind a wall with no door in it: the app works, its visitors are left at a 401.
     ...signInFindings((await probe.signIn?.()) ?? { signInPath: null, gated: undefined }),
   ];
@@ -53,25 +58,29 @@ const asJson = (warning: Finding): JsonValue => ({
   fix: warning.fix,
   ...(warning.docs === undefined ? {} : { docs: warning.docs }),
   ...(warning.at === undefined ? {} : { at: warning.at }),
+  ...(warning.meta?.['advice'] === true ? { advice: true } : {}),
 });
 
 /**
  * The warnings, on a result `x doctor` already decided: `data.warnings[]` (`{ code, cause, fix,
- * docs, at }`) for a machine, a line each for a person. `ok`, the summary and findings stay.
+ * docs, at, advice? }`) for a machine, a line each for a person. `ok`, the summary and findings stay.
  */
 export function withDoctorWarnings(
   result: CommandResult,
   warnings: readonly Finding[],
+  reader?: ReaderOptions,
 ): CommandResult {
   if (warnings.length === 0) return result;
   const data = typeof result.data === 'object' && result.data !== null ? result.data : {};
+  // Neither place is a finding, so no renderer spells these.
+  const told = warnings.map((warning) => ({ ...warning, fix: fixForReader(warning.fix, reader) }));
   return {
     ...result,
-    data: { ...(data as Record<string, JsonValue>), warnings: warnings.map(asJson) },
+    data: { ...(data as Record<string, JsonValue>), warnings: told.map(asJson) },
     lines: [
       ...(result.lines ?? []),
       msg('cli.doctor.warnings', { count: warnings.length }),
-      ...warnings.map(({ code, cause, fix }) => msg('cli.doctor.warning', { code, cause, fix })),
+      ...told.map(({ code, cause, fix }) => msg('cli.doctor.warning', { code, cause, fix })),
     ],
   };
 }

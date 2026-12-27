@@ -9,6 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
+import { runnableHere } from './cli-runner';
 import type { ExecOptions, ExecResult, Runner } from './exec';
 import { withTestServices } from './verify-live';
 import { runVerify } from './verify-run';
@@ -218,7 +219,7 @@ describe('one line says which stack the suites got', () => {
     const { said } = await run('up');
     expect(said).toHaveLength(1);
     expect(said[0]).toStartWith('services: reused shop-test');
-    expect(said[0]).toContain('x clean --services');
+    expect(said[0]).toContain(`${runnableHere('x clean --services')} stops it`);
   });
 
   // Once: a warning beside the line ended a new app's first green gate on "with 1 warning(s)".
@@ -226,7 +227,7 @@ describe('one line says which stack the suites got', () => {
     const { said, warnings } = await run('cold');
     expect(said).toHaveLength(1);
     expect(said[0]).toStartWith('services: started shop-test');
-    expect(said[0]).toContain('x clean --services');
+    expect(said[0]).toContain(`${runnableHere('x clean --services')} stops it`);
     expect(warnings).toEqual([]);
   });
 });

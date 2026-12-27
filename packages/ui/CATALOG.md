@@ -56,7 +56,7 @@ The page frame every app screen sits in: skip link, banner, navigation, main, co
 | `header` | `JSX.Element` | — |  |
 | `sidebar` | `JSX.Element` | — | Rendered inside a `<nav>` landmark: the inline-start column at `md` and up, a panel below. |
 | `footer` | `JSX.Element` | — |  |
-| `bottomNav` | `JSX.Element` | — | A `<BottomNav>`: shown below `md` only, pinned to the bottom edge in thumb reach, and in flow, so the page reserves its height and no content scrolls under it. What sticks to the bottom edge of the page rests on top of it: `BulkBar` and `Toaster` by themselves, a bar of yours at `inset-block-end: var(--shell-bottom, 0px)`. The menu button stays for everything that does not fit five destinations. |
+| `bottomNav` | `JSX.Element` | — | A `<BottomNav>`: shown below `md` only, pinned to the bottom edge in thumb reach, and in flow, so the page reserves its height and no content scrolls under it. What sticks to the bottom edge of the page rests on top of it: `BulkBar` and `Toaster` by themselves, a bar of yours at `inset-block-end: var(--shell-bottom, 0px)`. Focus and fragments stop clear of all of them; a bar of yours says how high it is with `--edge-selection` on `html`. The menu button stays for everything that does not fit five destinations. |
 | `sidebarLabel` | `string` | — | Accessible name for the sidebar landmark. Defaults to the translated `ui.navigation`. |
 | `skipLabel` | `string` | — | Skip-link text. Defaults to the translated `ui.skip`. |
 | `menuLabel` | `string` | — | The menu button's text below `md`. Defaults to the translated `ui.menu`. |
@@ -209,7 +209,7 @@ A month you can pick a day from. Server-rendered and correct with no effect run:
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
-| `value` | `string` | — | The chosen day, `YYYY-MM-DD`. |
+| `value` | `string` | — | The chosen day, `YYYY-MM-DD`. A change of it shows its month. |
 | `range` | `DateRange` | — | A span to mark selected — what `DateRangePicker` passes. |
 | `month` | `string` | — | The month shown first; defaults to `value`'s, then `min`'s, then today's in `useUi().timeZone`. |
 | `min` | `string` | — |  |
@@ -260,7 +260,7 @@ Native checkbox with a token-drawn indicator. The label element wraps the input,
 | `name` | `string` | — |  |
 | `value` | `string` | — |  |
 | `form` | `string` | — | The id of the `<form>` this box submits with, when it cannot sit inside it — a row checkbox in a table whose page already holds another form. The platform's own association, no script. |
-| `checked` | `boolean` | — |  |
+| `checked` | `boolean` | — | Written when it changes; a tick stays until then. |
 | `indeterminate` | `boolean` | — | Tri-state for "some children selected". The ONLY thing mirrored to `aria-checked`. |
 | `disabled` | `boolean` | — |  |
 | `required` | `boolean` | — |  |
@@ -345,6 +345,7 @@ A destructive confirmation, the one way: a trigger that opens a modal `<dialog>`
 | `id` | `string` | — |  |
 | `class` | `string` | — |  |
 | `action` | `string` | — |  |
+| `confirmContent` | `JSX.Element` | — | What the confirm button shows in place of `confirmLabel`, for words that follow a choice in the dialog: two spans, and a `:has(:checked)` rule that hides one, need no script. The text that shows is the button's name. Read once, as the label is; what is reactive inside it stays so. |
 | `formId` | `string` | — | The inner form's `id`. A control outside the dialog — the ticked rows of a table — joins the form with `form="<formId>"`, so a selected batch is confirmed on the page it was selected on. With `action` the form posts natively and those controls go with the post; with `onConfirm` nothing posts natively: the submit handler cancels the browser's POST and `onConfirm` receives their values in its `FormData`. |
 | `reload` | `boolean` | — | Post as a full document load (`data-x-reload` on the form), for a result that must reload. Only where the form posts natively: with `onConfirm` an island runs the act and nothing submits, so there is no load to ask for. |
 | `onConfirm` | `(data: FormData) => Promise<string \| undefined>` | — |  |
@@ -414,7 +415,7 @@ A date field that is a native `<input type="date">` first, always: on the server
 |---|---|---|---|
 | `name` | `string` | yes | The form field name: the post is the native input's, `YYYY-MM-DD`. |
 | `id` | `string` | — |  |
-| `value` | `string` | — | `YYYY-MM-DD`; anything else is `X_UI_INVALID_VALUE`. |
+| `value` | `string` | — | `YYYY-MM-DD`; anything else is `X_UI_INVALID_VALUE`. A change of it is written, and the calendar opens on it; what is typed or picked stays until then. |
 | `min` | `string` | — |  |
 | `max` | `string` | — |  |
 | `isDisabled` | `((date: PlainDate) => boolean)` | — | Days the calendar refuses. The native input cannot express it; validate on the server too. |
@@ -437,7 +438,7 @@ A date range as two native date inputs — `fromName` and `toName` — so a GET 
 | `legend` | `string` | yes | Already-translated name for the pair, rendered as the `<legend>`. |
 | `fromName` | `string` | yes |  |
 | `toName` | `string` | yes |  |
-| `from` | `string` | — | `YYYY-MM-DD` each; anything else is `X_UI_INVALID_VALUE`. |
+| `from` | `string` | — | `YYYY-MM-DD` each; anything else is `X_UI_INVALID_VALUE`. A change of one is written, and the calendar follows it; what is typed or picked stays until then. |
 | `to` | `string` | — |  |
 | `min` | `string` | — |  |
 | `max` | `string` | — |  |
@@ -776,7 +777,7 @@ Single-line text control. No `type="number"` convenience wrapper: numeric input 
 | `id` | `string` | — |  |
 | `name` | `string` | — |  |
 | `type` | `InputType` | — |  |
-| `value` | `string` | — |  |
+| `value` | `string` | — | Written when it changes; what is typed stays until then. |
 | `placeholder` | `string` | — |  |
 | `size` | `Size` | — |  |
 | `required` | `boolean` | — |  |
@@ -1080,7 +1081,7 @@ Radio group. Rendered as a <fieldset>/<legend> so the group has a name, and as o
 | `legend` | `string` | yes | Already-translated group label, rendered as the <legend>. |
 | `name` | `string` | yes |  |
 | `options` | `readonly RadioOption[]` | yes |  |
-| `value` | `string` | — |  |
+| `value` | `string` | — | Picked when it changes; the reader's own pick stays until then. |
 | `disabled` | `boolean` | — |  |
 | `required` | `boolean` | — |  |
 | `direction` | `'row' \| 'column'` | — |  |
@@ -1105,7 +1106,7 @@ Radio group. Rendered as a <fieldset>/<legend> so the group has a name, and as o
 
 ### SearchableSelect
 
-One — or many — of a long, closed list, chosen by typing, where the posted value is not the label. Without script it IS a native `<select>` (`multiple`, `<optgroup>`), which posts the same `name` and values; with script an effect swaps in a WAI-ARIA combobox whose text is never posted: hidden inputs carry the chosen values, so a half-typed name cannot reach the server.
+One — or many — of a long, closed list, chosen by typing, where the posted value is not the label. Without script it IS a native `<select>` (`multiple`, `<optgroup>`), which posts the same `name` and values; with script an effect swaps in a WAI-ARIA combobox whose text is never posted: a second native select, unseen, holds the picks, so a half-typed name cannot reach the server.
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
@@ -1114,7 +1115,7 @@ One — or many — of a long, closed list, chosen by typing, where the posted v
 | `onSearch` | `((query: string) => void)` | — | The caller searches: called `debounceMs` after typing stops, and hands back `options`. The list is then shown as given, never filtered again here; keep the chosen options in it. |
 | `debounceMs` | `number` | — | Debounce window for `onSearch`, in ms. Read once. |
 | `limit` | `number` | — | Rows shown at most; past it the control says "first N of M". Default `COMBOBOX_LIMIT`. |
-| `placeholder` | `string` | — | Already translated: the no-script placeholder option and the empty field's hint. |
+| `placeholder` | `string` | — | Already translated: what an empty one says. Without it, `ui.select.none`. |
 | `id` | `string` | — | Lands on whichever control is live, so `Field`'s `<label for>` names it in both modes. |
 | `required` | `boolean` | — |  |
 | `disabled` | `boolean` | — |  |
@@ -1180,7 +1181,7 @@ Native <select>. Deliberately not a custom listbox: the platform control wins on
 | `options` | `readonly SelectOption[]` | yes |  |
 | `id` | `string` | — |  |
 | `name` | `string` | — |  |
-| `value` | `string` | — |  |
+| `value` | `string` | — | Picked when it changes; the reader's own pick stays until then. |
 | `placeholder` | `string` | — | Rendered as a disabled first option, so it is never a submittable value. |
 | `size` | `Size` | — |  |
 | `required` | `boolean` | — |  |
@@ -1224,7 +1225,7 @@ A bounded number: a native `<input type="range">` with its label and an `<output
 | `min` | `number` | — |  |
 | `max` | `number` | — |  |
 | `step` | `number` | — |  |
-| `value` | `number` | — |  |
+| `value` | `number` | — | Written when it changes; where the thumb was moved to stays until then. |
 | `format` | `((value: number) => string)` | — | The output's text and the control's `aria-valuetext`, in the caller's locale and unit. |
 | `disabled` | `boolean` | — |  |
 | `aria-describedby` | `string` | — |  |
@@ -1339,7 +1340,7 @@ Boolean toggle with immediate effect (as opposed to Checkbox, which is part of a
 | Prop | Type | Required | Notes |
 |---|---|---|---|
 | `label` | `string` | yes | Already-translated label. Required — the state alone is not a name. |
-| `checked` | `boolean` | — |  |
+| `checked` | `boolean` | — | Written when it changes; a tick stays until then. |
 | `id` | `string` | — |  |
 | `name` | `string` | — |  |
 | `disabled` | `boolean` | — |  |
@@ -1412,7 +1413,7 @@ Multi-line text control. `field-sizing: content` grows the box natively where su
 |---|---|---|---|
 | `id` | `string` | — |  |
 | `name` | `string` | — |  |
-| `value` | `string` | — |  |
+| `value` | `string` | — | Written when it changes; what is typed stays until then. |
 | `placeholder` | `string` | — |  |
 | `rows` | `number` | — |  |
 | `required` | `boolean` | — |  |

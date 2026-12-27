@@ -84,6 +84,10 @@ describe.skipIf(!hasStandby)('live · standby · a paused replay', () => {
         const pair = replicatedClient(primary, standby, { positionCacheMs: 0 });
         await withReplicaReads(() => pair.query(sql`select 1`), { minPosition: written });
         expect(pair.stats.replica).toBe(0);
+        // `written` is an INSERT position, and only flushed WAL is sent: what another session wrote
+        // before it and has not committed waits for a server with nothing else to do, up to 15 s
+        // (measured: not there after 14 s, there after 0.2 s with one more commit).
+        await primary.execute(raw('insert into x_position_live values (2)'));
         await standby.execute(raw('select pg_wal_replay_resume()'));
         // The standby replays in its own process, at the machine's pace: wait on its own position,
         // up to a paced deadline, rather than a fixed count of polls a loaded runner outlasts.

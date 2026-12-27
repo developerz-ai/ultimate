@@ -27,10 +27,12 @@ import {
   weekStartOf,
 } from './calendar-view';
 import { type DateRange, spanPosition } from './date-range-view';
+import { followed } from './field-state';
+import { keepFocus } from './focus-kept';
 import { Icon } from './Icon';
 
 interface CalendarBaseProps {
-  /** The chosen day, `YYYY-MM-DD`. */
+  /** The chosen day, `YYYY-MM-DD`. A change of it shows its month. */
   value?: string | undefined;
   /** A span to mark selected — what `DateRangePicker` passes. */
   range?: DateRange | undefined;
@@ -82,10 +84,16 @@ export function Calendar(props: CalendarProps): JSX.Element {
     value() ??
     bounds().min ??
     plainDateIn(now(), ui.timeZone);
-  const [month, setMonth] = rt.createSignal<PlainDate>(firstOfMonth(start));
+  const [month, setMonth] = rt.createSignal<PlainDate>(firstOfMonth(start), { ownedWrite: true });
+  // A day given from outside is shown, whichever month was open.
+  followed(value, (date) => {
+    if (date !== undefined) setMonth(firstOfMonth(date));
+  });
   const [focused, setFocused] = rt.createSignal<PlainDate | undefined>(undefined);
   const weekStart = (): Weekday => weekStartOf(ui.locale, props.weekStart);
-  const grid = (): readonly (readonly CalendarDay[])[] => monthGrid(month(), weekStart(), bounds());
+  const grid = rt.createMemo((): readonly (readonly CalendarDay[])[] =>
+    monthGrid(month(), weekStart(), bounds()),
+  );
   const stop = (): PlainDate | undefined =>
     rovingDay(grid(), [focused(), value(), props.range?.from]);
   let table: HTMLTableElement | undefined;
@@ -94,12 +102,33 @@ export function Calendar(props: CalendarProps): JSX.Element {
     date === value() ||
     (props.range !== undefined && spanPosition(date, props.range) !== undefined);
 
+  const dayButton = (date: string | undefined): HTMLElement | undefined =>
+    [...(table?.querySelectorAll<HTMLElement>('button') ?? [])].find(
+      (button) => button.dataset['date'] === date,
+    );
+
   const moveTo = (date: PlainDate): void => {
-    if (firstOfMonth(date) !== month()) setMonth(firstOfMonth(date));
     setFocused(date);
-    const buttons = table === undefined ? [] : [...table.querySelectorAll<HTMLElement>('button')];
-    buttons.find((button) => button.dataset['date'] === date)?.focus();
+    if (firstOfMonth(date) === month()) dayButton(date)?.focus();
+    else setMonth(firstOfMonth(date));
   };
+  // Another month, or bounds that changed with a pick, draws every day again. The reader goes on
+  // from the day they moved to, or from the grid's tab stop when that one cannot be picked, or at the
+  // month buttons when none can.
+  keepFocus(
+    rt,
+    () => table,
+    grid,
+    (el, lost) => {
+      const day = dayButton(focused() ?? lost.dataset['date']);
+      if (day?.matches(':enabled')) return day;
+      return (
+        el.querySelector<HTMLElement>('button[tabindex="0"]') ??
+        el.parentElement?.querySelector('button') ??
+        null
+      );
+    },
+  );
 
   const onKeyDown = (event: KeyboardEvent): void => {
     const from = (event.target as HTMLElement | null)?.dataset?.['date'];

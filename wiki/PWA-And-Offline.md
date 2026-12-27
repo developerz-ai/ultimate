@@ -68,7 +68,7 @@ export const config = defineRoute({
   render:     'isr',                  // static | isr | ssr | stream
   revalidate: { tags: [tag.post] },
   prerender:  () => listPostSlugs(),
-  offline:    'precache',             // precache | runtime | network-only
+  offline:    'runtime',              // runtime | precache (every visitor fetches it) | network-only
   hydrate:    'visible',              // idle | visible | interaction | never
   budget:     { js: '40kb' },
   load:       ({ params }) => loadPost(params['slug'] ?? ''),
@@ -89,15 +89,28 @@ export const config = defineRoute({
 
 | Included | Source |
 |---|---|
-| Every route with `offline: 'precache'` | route table + its `prerender()` URLs |
-| The island chunks those routes boot, every surface stylesheet, the framework scripts | rendered documents / declared islands, `As of 22.3.3` |
-| Fonts, icons, and `priority` images they reference | asset graph |
-| The offline fallback route | required (see below) |
+| Every route with `offline: 'precache'`, once per routed locale | route table. One with params has no single address: each of its pages is kept at the first visit |
+| The island chunks those routes boot | rendered documents / declared islands, `As of 22.3.3` |
+| The stylesheet of each surface with such a route, and the offline document's | the route's surface, `As of 2026-12-25`; every surface's before |
+| The client router, where such a page or the offline document is on a surface that uses it (`navigation.client`) | the route's surface in a served app, `As of 2026-12-26`, a page with `navigation: 'document'` included; the rendered documents in a static export |
+| The placeholders `pwa.offline.image` and `pwa.offline.font` | `app.config.ts` |
+| The offline fallback route, once per routed locale | required (see below) |
+
+**`precache` is a download for every visitor**, on the first visit, whether anybody opens the page or
+not, and once per routed locale: 18 pages in two languages were 36 documents for a visitor who had
+opened one. Write `offline: 'runtime'`: the page opens offline once somebody has opened it, the first
+page of the visit included. Keep `'precache'` for a page that has to open unvisited; the
+offline document is fetched ahead with either. `x g route --surface site` and `x new` write `'runtime'`, `As of 2026-12-25`; the pages you
+have keep what they say. `x build --target static` prints the number of files fetched ahead
+(`data.precached`) for an export with a generated `sw.js`.
 
 **The worker answers a precached asset from the precache**, ahead of every route rule
 (`packages/pwa/src/precached-asset-source.ts`): a content-addressed URL (an island chunk, a
 `/styles/<hash>.css`) from the cache, the network only on a miss; any other precached asset from the
-network, the precache answering offline. Before `31.15.0` nothing read them: an offline document
+network, the precache answering offline. `Vary`, `As of 2026-12-26`: a content-addressed asset is
+answered whatever it says, any other one offline as it says, `Origin` excepted: under a CORS policy
+the server says `vary: origin`, and an island's module asks with an `Origin` the worker's own request
+never had. Before `31.15.0` nothing read them: an offline document
 rendered unstyled beside its own stylesheet, and a precached chunk was downloaded twice.
 
 **Each build's pages cache keeps at most 50 documents** (`PAGES_CACHE_MAX`), the oldest WRITTEN out
@@ -107,7 +120,7 @@ the next deploy or the browser's quota, and a quota eviction takes the origin's 
 
 Excluded always: `api/` responses and every personal route (a policy, a `stream`, a `no-store`/`private` cache) — even with `offline: 'precache'`, `As of 22.3.3`.
 
-Total precache size is a **warning, not a budget, `As of 2026-08`**: `buildPrecacheManifest` puts `DEFAULT_PRECACHE_WARN_BYTES` overruns on `PrecacheManifest.warnings`, and **nothing reads that field** — no `x verify` step loads a precache manifest, because nothing builds one. Designed as a budget; not one today.
+Total precache size is a **warning, not a budget**: past 5 MB (`DEFAULT_PRECACHE_WARN_BYTES`), `x build --target static` prints it (`data.serviceWorkerWarnings`). No `x verify` step fails on it.
 
 ### Runtime strategy from render mode
 
@@ -122,13 +135,15 @@ are both compile errors, `As of 2026-08`.
 | `ssr` | `network-first` | caching a per-request render is a correctness bug; the offline fallback answers on failure |
 | `stream` | `network-first` | the shell names this deploy's chunks; the cached copy is the offline answer |
 
-**Every document is network-first, `As of 22.3.2`.** Every rule the worker routes is a document —
-content-hashed chunks get none and live in the browser's HTTP cache (`immutable`). Until 22.3.2
-`static` was `cache-first` and `isr`/`stream` `stale-while-revalidate`, so an online navigation got
-the HTML the old worker held, naming the old deploy's CSS and islands, until the visitor pressed
-Shift+F5. `offline: 'precache'` still precaches the document: precache decides what answers
-offline, not what answers while the network does. A per-route `strategy` can still ask for
-`cache-first` or `stale-while-revalidate`.
+**Every render mode is network-first by default, `As of 22.3.2`.** A route that says `offline:
+'network-only'` is answered by the network alone, and so is a personal one unless the app declares
+`personalPages: 'last-member'` (both below); a per-route `strategy` overrides the mode. The table is for documents; a content-hashed asset has a
+`cache-first` rule of its own, ahead of them (below). Until 22.3.2 `static` was
+`cache-first` and `isr`/`stream` `stale-while-revalidate`, so an online navigation got the HTML the old
+worker held, naming the old deploy's CSS and islands, until the visitor pressed Shift+F5.
+`offline: 'precache'` still precaches the document: precache decides what answers offline, not what
+answers while the network does. A per-route `strategy` can still ask for `cache-first` or
+`stale-while-revalidate`.
 
 **Navigation preload**, `As of 2026-09`: on `activate` the worker enables
 `registration.navigationPreload`, so the browser sends a navigation's request while the worker is
@@ -137,6 +152,16 @@ start-up is off the critical path of every navigation; a browser without the API
 resolves empty, is the worker's own fetch as before. The preload is the browser's request and
 carries no `X-Ultimate-Build`, so skew is read off the answer: another build's document posts
 `AppUpdateAvailable` and the worker stops stamping its id — what a `409` did, in one round trip.
+
+**The notice is posted once, so a banner asks as it mounts**, `As of 2026-12`. An island whose script
+came late had no listener yet when the worker took over, and its page was never offered the reload.
+Post `{ type: APP_UPDATE_MESSAGE }` to `navigator.serviceWorker.controller` after adding the `message`
+listener; the worker answers that page with the same message, naming the build the server answered
+with last. Compare `to` with the page's own build as before: a page that is current is told its own.
+
+The banner's own script can be the one a deploy took away. The hydration runtime then marks the island
+`data-x-failed="404"`, and nothing else on the page can speak: render the offer to reload inside the
+banner's island, hidden, and let a stylesheet show it under `[data-x-failed='404']`.
 
 **The install fill is throttled**, `As of 2026-09`: `PRECACHE_CONCURRENCY` (4) entries in flight,
 never every entry at once — the fill runs on the first visit, on the connection the first click needs.
@@ -165,7 +190,10 @@ what is missing, after the page has its answer:
 
 A precached page visited with a query it may read is kept with the visited pages, inside their 50.
 Before, each address was a copy of its own in the precache, which has no limit: a hundred click ids
-were a hundred copies, and a campaign link had no offline answer beside the page itself.
+were a hundred copies, and a campaign link had no offline answer beside the page itself. The copy is
+the one answered last, `As of 2026-12-26`, whichever body ended last and whatever its `Vary` names:
+after a change of language, offline shows an address in the language it was last opened in
+(`/en/precios` is an address of its own). A refresh the device has no room for leaves the copy it had.
 
 **A rule matches the pathname the browser sends**, `As of 2026-10-02`: a literal segment is
 percent-encoded the way `url.pathname` spells it (`/precios-españa`, `/a b` were never handled), and a
@@ -192,6 +220,14 @@ at runtime (`X_ROUTE_OFFLINE_MISSING`). It is read *before* the mode: `offline: 
 declaration that this URL is never answered from a cache, and `strategyFor` returns `network-only`
 without consulting the table. A per-route `strategy` overrides both.
 
+**`network-only` asks past the browser's own cache too**, `As of 2026-12-27`. The worker kept no copy,
+but its request could be answered by the HTTP cache: an `isr` or public `ssr` page is sent with
+`stale-while-revalidate`, so a page visited before opened without a connection. One thing stays the
+browser's to decide: a page whose own `cache` gives it a `maxAgeSeconds` may be answered by the browser
+for that long, online and offline. The browser sends the navigation's preload before the worker is asked,
+and to pass it over would ask the server for every such page twice. No render mode sends a
+`maxAgeSeconds` unless the route says so: leave it out of a `network-only` route.
+
 Overriding `offline` is allowed. Contradictions are **not** rejected `As of 2026-08`: `offline: 'precache'` on a `render: 'ssr'` route is accepted, and `X_SW_UNCACHEABLE` is a reserved name nothing raises ([Error codes → Not thrown yet](Error-Codes#not-thrown-yet)). The scope half *is* enforced — `X_SW_SCOPE_INVALID`, when the service-worker scope cannot serve the routes it precaches. Until the coherence check ships, review the pairing yourself: a per-request render has no cacheable body, so `precache` on `ssr` means the shell is served stale.
 
 **A page rendered for someone is never cached**, `As of 22.3.3` (a security fix). A route is
@@ -207,8 +243,22 @@ An offline-first app can take 21.0.0's mode back, explicitly: `pwa.offline.perso
 'last-member'` routes a personal page by its render mode again and keeps the most recent member's
 own copy in a per-principal partition that only the offline path reads (never answered online,
 never precached — one declaring `offline: 'precache'` lands in the partition too, `As of 2026-10-02`;
-it got a `precache` rule and was never kept). Declare it only with a sign-out that clears it — `clear-pages` below, or
+it got a `precache` rule and was never kept). Whose pages the device keeps is noted beside them, so it
+holds after the browser has stopped and started the worker. Without that note, offline shows the
+offline document in place of a private page. On a device that takes no note any more, a member whose
+own note is there already keeps their pages once the worker has heard an answer for them; a member
+whose note could not be written has none offline. Declare it only with a sign-out that clears it — `clear-pages` below, or
 `signOutHeaders()`' `Clear-Site-Data`. `examples/dummy` does, for its offline feed.
+
+What the first answer for another member does to the pages of the one before, `As of 2026-12-26`:
+
+| Question | Answer |
+|---|---|
+| Which answer | any the worker hears: also a page it never stores (`offline: 'network-only'`), a `404` or a `500`, and one that breaks off on its way |
+| Offline | none of them is shown from then on |
+| On the disk | the worker deletes them. A deletion the browser refuses leaves the bytes there, read by no page, and is tried again with the member's next answer. One limit: where the storage refuses the note, the deletion of the old note and the deletion of the pages, all three as the member changes, and works again after the worker was restarted, offline shows the pages of the member before until the worker hears the next answer for another. Where that is not enough for a page: `offline: 'network-only'`, which is kept nowhere |
+| The member before comes back | with a cache of their own that is new: a page of before is not shown, also where the browser refused to delete it |
+| What the worker does not hear | a `POST`, a hard reload, and what a script fetches from `api/` or a path under `neverCache`. A navigation there is heard when the browser preloaded it. The pages before stay until the next page, so sign-out is what ends them for certain |
 
 | Message | Sent by | Worker does |
 |---|---|---|
@@ -230,15 +280,22 @@ An offline navigation under `/en/` gets `/en/offline` when that is precached, el
 **A client-router visit is a navigation**, `As of 2026-10-05`. A `navigation.client` link fetches
 its page (`x-ultimate-navigation: soft`), which is no browser navigation, so offline it got an empty
 `503` and the tab landed on a `blob:` URL. The worker now answers it with the offline document; a
-`prefetch` still gets the `503`, so the offline page is never cached as a later click's answer.
+`prefetch` still gets the `503`, so the offline page is never cached as a later click's answer. So
+does a `refresh()`: the page on screen stays, and is not replaced by the offline one unasked.
 
 **Islands are precached only for precached pages**, `As of 22.3.3`. Every island chunk was precached,
 so a first anonymous visit downloaded every island the app has (~1 MB on one adopter). Now a chunk
 is precached only when a precached page (or the offline document) boots it — the static export reads
 the rendered documents, the container each route's declared `island()`s. Every other chunk is cached
-the first time a page asks for it: `/islands/` is a `cache-first` runtime rule.
+the first time a page asks for it.
 
-**The installing page is cached too**, `As of 2026-09-22` (21.0.0). The page that registers the worker loaded before the worker controlled it, so no strategy saw it, and an `offline: 'runtime'` route was unavailable offline until a second online visit. On `activate`, the worker now runs each open window's URL through its route's own strategy, the same rule every later visit follows. It is best effort: a failure costs the warm-up only.
+**What the precache leaves out is kept at the first request**, `As of 2026-12-25`: a stylesheet
+(`/styles/`), an island (`/islands/`) and a framework script (`/_x/assets/`) are `cache-first` runtime
+rules, one copy each, because the URL is the content's hash. Without a rule the worker would not keep
+them, and a page opened before would open offline without its style. A container builds its worker
+before any page has rendered, so of these scripts it precaches the client router alone.
+
+**The installing page is cached too**, `As of 2026-09-22` (21.0.0). The page that registers the worker loaded before the worker controlled it, so no strategy saw it, and an `offline: 'runtime'` route was unavailable offline until a second online visit. On `activate`, the worker now runs each open window's URL through its route's own strategy, the same rule every later visit follows. It is best effort: a failure costs the warm-up only. The stylesheet and the framework scripts that page names are kept with it, `As of 2026-12-25`: they arrived before the worker did too. So they are for a precached page, whose document is on the device already, and a precached file the install could not have is asked for again. An island's chunk is kept with it where the page preloads it (`rel="modulepreload"`). One the page only names in `data-x-entry` is kept when the page asks the worker for it, so on that first page not yet.
 
 Mutations are never cached. **Offline writes go through the tier-3 mutator queue ([Realtime](Realtime)), not through Background Sync guesswork** — a durable queue with a declared `conflict` strategy per mutator, replayed on reconnect and rebased against server truth. Background Sync, when enabled, is only a wake-up trigger for that queue; it is never the queue. **One outbox, and it is realtime's**, in the page's IndexedDB, keyed by principal. On a `sync` event the worker posts `OUTBOX_DRAIN_MESSAGE` (`'x-outbox-drain'`, from `@ultimat3/core`) to every open tab and sends nothing itself. With no tab open the queue waits on disk for the next page load. `As of 2026-09-22` (21.0.0) both halves are in the tree: the page's outbox listens for the message. Until 21.0.0 the worker POSTed `/_x/outbox/flush`, a route nothing ever mounted.
 
@@ -391,7 +448,7 @@ travel as RFC 8030 headers.
 | SW scope | `@ultimat3/pwa` | the service-worker scope cannot serve the routes it precaches (`X_SW_SCOPE_INVALID`) | **shipped** |
 | SW checksum | — | nothing computes one; `X_SW_HAND_EDITED` is reserved | **not built** |
 | Strategy coherence | — | an `offline` value contradicting the route's `render` is accepted; `X_SW_UNCACHEABLE` is reserved | **not built** |
-| Precache budget | — | no step reads precache bytes | **not built** |
+| Precache budget | `x build --target static` | warns past 5 MB and prints the number of files; no `x verify` step reads either | **a warning** |
 | Retention config | `@ultimat3/core` | `defineConfig` refuses an `assets.retain` of the wrong shape or with `builds` under 1 (`X_CONFIG_INVALID`); the web role checks `disk` against the app's `defineStorage({ disks })` when it boots | **shipped** |
 | Build ID present | `@ultimat3/pwa` | `generateServiceWorker` was handed an empty build id, so caches cannot be keyed and skew cannot be detected (`assertBuildId`) | **shipped** |
 | Build ID *shape* | — | only emptiness is rejected. A timestamp or `latest` is accepted, and both defeat the immutable-namespace guarantee | **not built** |

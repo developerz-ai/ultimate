@@ -228,6 +228,7 @@ export class DeviceBus {
         path: this.#options.path,
         deviceId,
         reason: 'no node holds a socket for it',
+        delivered: false,
       });
     }
     const id = this.#options.newId();
@@ -310,6 +311,9 @@ export class DeviceBus {
           path: this.#options.path,
           deviceId: pending.deviceId,
           reason: reply.reason,
+          // A reply with no flag (an older node, or this bus's own `stop()`) means the frame may
+          // already have run. Only an explicit false says the device never saw it.
+          delivered: reply.delivered ?? true,
         }),
       );
     }

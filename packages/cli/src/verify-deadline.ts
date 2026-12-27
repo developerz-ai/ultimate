@@ -8,11 +8,9 @@ import { execOutput } from './exec';
 import { heavyWaitClock } from './heavy';
 import type { ProcessEnviron } from './process-listing';
 import { PS_TIMEOUT_MS, procfsProcesses, psProcesses } from './process-listing';
-import type { FailedRuns } from './verify-failed-runs';
-import { failedRunsTally } from './verify-failed-runs';
-import { redactedArgv, shownCommandLine } from './verify-stalled-redact';
+import { knowSecretsOf, redactedArgv, shownCommandLine } from './verify-stalled-redact';
 import { STEP_TAG_ENV, taggedPids } from './verify-tagged';
-import { gateStops } from './verify-worker-stops';
+import { gateStops, unnamedStops } from './verify-worker-stops';
 
 export { STEP_TAG_ENV, taggedPids } from './verify-tagged';
 
@@ -42,6 +40,8 @@ export interface InFlightRun {
    * killing its own worker — is the run's own crash. Absent is none.
    */
   readonly gateStops?: readonly string[];
+  /** Of the workers that kill found under this run, how many it printed no word of. Absent is none. */
+  readonly unnamedStops?: number;
 }
 
 /**
@@ -62,11 +62,6 @@ export interface StepExpiry {
   readonly inFlight: readonly InFlightRun[];
   /** Absent is none: a step that never started a child, or a fixture that does not say. */
   readonly finished?: StepProgress;
-  /**
-   * The runs that settled red BEFORE the deadline: their own failures, which the step's verdict
-   * replaced by the timeout would otherwise drop — bounded, however many there were. Absent is none.
-   */
-  readonly failed?: FailedRuns;
 }
 
 /** A killed child's pipes close with it; this is only the bound on a runner that is not `exec`. */
@@ -93,16 +88,12 @@ export interface StepActivity {
   readonly pids: readonly number[];
   /** Runs still in flight, spawned or not. */
   readonly inFlight: number;
-  /** The children's latest output, both streams, its last `TAIL_CHARS`: where the last line is. */
-  readonly tail: string;
 }
-
-const TAIL_CHARS = 2_048;
 
 export interface StepGuard {
   /** `runner`, with every child tagged — and refusing to start one once the step has expired. */
   readonly runner: Runner;
-  /** What the children are doing now: when they last did anything, and what they last printed. */
+  /** What the children are doing now, and when they last did anything. */
   activity(): StepActivity;
   /** Stop the step: no further child starts, every tagged process is killed, and what was in flight is told. */
   expire(): Promise<StepExpiry>;
@@ -132,10 +123,8 @@ export function guardStep(
   // Settled runs, counted only before the deadline: a kill settles the rest, and those are not
   // progress.
   let finished = { runs: 0, slowestMs: 0 };
-  const failed = failedRunsTally();
   // real-clock: the idle limit judges a child's silence on the clock a test cannot pin.
   let lastAt = realPerformanceNow();
-  let tail = '';
   // Every child's pid, recorded the moment it exists and dropped when its run settles (a settled
   // pid may be reused). Windows reads no process's environment, so this is the step's only handle.
   const spawned = new Map<number, readonly string[]>();
@@ -156,6 +145,8 @@ export function guardStep(
           durationMs: 0,
         };
       }
+      // Before it runs: what it prints is shown once it has settled, or the step was stopped.
+      knowSecretsOf(options.env, command);
       let pid: number | undefined;
       const printed = { stdout: 0, stderr: 0 };
       const run = runner(command, {
@@ -170,7 +161,6 @@ export function guardStep(
         onOutput: (stream, text) => {
           printed[stream] += text.length;
           lastAt = realPerformanceNow();
-          tail = (tail + text).slice(-TAIL_CHARS);
           options.onOutput?.(stream, text);
         },
       });
@@ -187,7 +177,6 @@ export function guardStep(
             runs: finished.runs + 1,
             slowestMs: Math.max(finished.slowestMs, result.durationMs),
           };
-          if (!result.ok) failed.add(command, execOutput(result));
         }
         return result;
       } finally {
@@ -200,15 +189,10 @@ export function guardStep(
       lastAt,
       pids: [...spawned.keys()],
       inFlight: inFlight.size,
-      tail,
     }),
     async expire(): Promise<StepExpiry> {
       expired = true;
-      const red = failed.read();
-      const progress = {
-        ...(finished.runs === 0 ? {} : { finished }),
-        ...(red === undefined ? {} : { failed: red }),
-      };
+      const progress = finished.runs === 0 ? {} : { finished };
       // Before the kill: a killed child settles its runner call, which takes it off the map.
       const at = performance.now();
       const waiting = [...inFlight].map(
@@ -281,8 +265,14 @@ function settleAll(
       const after = `${result.stdout.slice(mark.stdout)}\n${result.stderr.slice(mark.stderr)}`;
       const alive = pid === undefined ? 0 : workers.filter((one) => one.parent === pid).length;
       const stops = gateStops(after, alive);
-      const own = stops.length === 0 ? {} : { gateStops: stops };
-      return { command, output: execOutput(result), runningMs, ...own };
+      const unnamed = unnamedStops(after, alive);
+      return {
+        command,
+        output: execOutput(result),
+        runningMs,
+        ...(stops.length === 0 ? {} : { gateStops: stops }),
+        ...(unnamed === 0 ? {} : { unnamedStops: unnamed }),
+      };
     }),
   );
 }

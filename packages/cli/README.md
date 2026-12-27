@@ -132,6 +132,11 @@ command. It opens no second registry: it loads no app, and its gate is the insta
 `ULTIMATE_KEEP_GLOBAL_CLI=1` keeps the CLI that was invoked, for the one deliberate case: running a
 checkout's `x` against an app pinned to an older release to see what the next one would say.
 
+**A printed command runs where it is pasted.** `x …` in a `fix:` or a hint is spelled for the reader
+as it is printed (`cli-runner.ts`): `bunx x …` where an install at or above their directory links
+this CLI, and anywhere else `bun <full path>/bin.ts …`, because without that link `bunx x` is an
+unrelated npm package. A wrapper that sets `ULTIMATE_CLI_COMMAND` is named instead of both.
+
 ## The output contract
 
 Every command returns one `CommandResult`; the human renderer and the JSON renderer are

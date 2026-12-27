@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Enforce, as a gate rule, that the changelog's sections are well-formed — pending notes in
-// `docs/changelog/unreleased.md` (`lib/changelog-pending.ts`), one `docs/changelog/<version>.md` per
+// `docs/changelog/unreleased/`, a file per change (`lib/changelog-notes.ts`), one `docs/changelog/<version>.md` per
 // release, CHANGELOG.md the index (`lib/changelog-index.ts`) — that
 // every migration count in wiki/Upgrading.md is read out of that major's OWN section, that each
 // `BREAKING —` line names its Upgrading row one-to-one (`lib/changelog-pairing.ts`), and that each
@@ -29,12 +29,12 @@
 //   is empty, so it moved on every PR that landed a breaking change and moved BACK when the release
 //   promoted the section. Corrected 2026-08-26, after it failed exactly that way.
 // - Since the split (31.3.0) the grep reads `docs/changelog/*.md`, which holds released sections
-//   only, so the awk is gone. The pending notes are `unreleased.md` beside them, so the grep reads
+//   only, so the awk is gone. `unreleased.md` still stands beside them, so the grep reads
 //   `docs/changelog/[0-9]*.md` and never counts one.
 // - The total is SMALLER than the entries that page walks: docs/changelog/ keeps 11.0.0 onwards
 //   (`git show v10.0.0:CHANGELOG.md` has the rest) and the page keeps every major's row. The oldest
 //   release file is the retention boundary (`retentionBoundary`); no count is asked for below it.
-// - At a TAGGED commit `unreleased.md` holds no `BREAKING —` line
+// - At a TAGGED commit the pending notes hold no `BREAKING —` line
 //   (X_DOC_CHANGELOG_UNRELEASED_BREAKING): the release promotes the section, never appends one.
 // - One row's count: `grep -cE '^(- \*\*|### )BREAKING —' docs/changelog/<version>.md`.
 // - Both directions are compared: each row against its OWN section, the total against the file.
@@ -44,9 +44,10 @@
 import { SUPERSEDED_WORKAROUNDS } from '../packages/cli/src/superseded';
 import { workaroundFinding, workaroundGaps } from './changelog-check-workarounds';
 import { parseScriptArgs } from './lib/args';
-import { CHANGELOG_PATH, UNRELEASED_PATH, UPGRADING_PATH } from './lib/changelog-format';
+import { CHANGELOG_PATH, UPGRADING_PATH } from './lib/changelog-format';
 import { indexFindings } from './lib/changelog-index';
-import { checkPairing, pairingFinding } from './lib/changelog-pairing';
+import { noteFindings } from './lib/changelog-notes';
+import { breakingBySection, checkPairing, pairingFinding } from './lib/changelog-pairing';
 import { pendingFindings } from './lib/changelog-pending';
 import type { Changelog, ChangelogSection } from './lib/changelog-sections';
 import {
@@ -175,13 +176,13 @@ export function checkChangelog(input: ChangelogInput): readonly ChangelogGap[] {
     });
   }
 
-  const unreleased = byVersion.get(UNRELEASED);
-  const stranded = unreleased?.breaking ?? 0;
-  if (input.taggedVersion !== undefined && stranded > 0) {
+  const pending = breakingBySection(input.changelog).get(UNRELEASED) ?? [];
+  const [stranded] = pending;
+  if (input.taggedVersion !== undefined && stranded !== undefined) {
     gaps.push({
       kind: 'unreleased-breaking',
-      at: `${UNRELEASED_PATH}:${unreleased?.line ?? 1}`,
-      detail: `${stranded} \`BREAKING —\` ${stranded === 1 ? 'entry sits' : 'entries sit'} in ${UNRELEASED_PATH} at tag ${input.taggedVersion}, so the migration is not in ${input.taggedVersion}'s own section`,
+      at: `${stranded.file}:${stranded.line}`,
+      detail: `${pending.length} \`BREAKING —\` ${pending.length === 1 ? 'entry sits' : 'entries sit'} in the pending notes at tag ${input.taggedVersion}, so the migration is not in ${input.taggedVersion}'s own section`,
     });
   }
 
@@ -221,14 +222,13 @@ export function checkChangelog(input: ChangelogInput): readonly ChangelogGap[] {
   }
 
   // The in-flight major's row: skipped until 2026-09-22, so "**10** so far" was checked by nobody
-  // until the release. Its section IS `unreleased.md`, and it must say what that file holds now.
-  const pending = byVersion.get(UNRELEASED)?.breaking ?? 0;
+  // until the release. Its section IS the pending notes, and it must say what they hold now.
   for (const row of rows.filter((candidate) => candidate.unreleased)) {
-    if (row.claimed === pending) continue;
+    if (row.claimed === pending.length) continue;
     gaps.push({
       kind: 'count',
       at: `${UPGRADING_PATH}:${row.line}`,
-      detail: `claims ${row.claimed} breaking entries so far; ${UNRELEASED_PATH} holds ${pending}`,
+      detail: `claims ${row.claimed} breaking entries so far; the pending notes hold ${pending.length}`,
     });
   }
 
@@ -329,7 +329,7 @@ export function changelogFinding(gap: ChangelogGap): Finding {
       // `--dry-run` writes NOTHING (release.ts, `if (!dryRun)`), so naming it here handed the
       // reader a command that validates the promotion and does not perform it. Axiom 4 at the one
       // point it is read: state the edit, and say which command performs it and which only checks.
-      fix: "grep -n 'BREAKING' docs/changelog/unreleased.md   # move those entries into the docs/changelog/ file of the tagged release the cause names, then: bun run scripts/changelog-check.ts --json — never --bump major, which cuts the NEXT major",
+      fix: "grep -rn 'BREAKING' docs/changelog/unreleased*   # move those entries into the docs/changelog/ file of the tagged release the cause names, then: bun run scripts/changelog-check.ts --json — never --bump major, which cuts the NEXT major",
       at: gap.at,
     };
   }
@@ -378,7 +378,7 @@ export function changelogFinding(gap: ChangelogGap): Finding {
   };
 }
 
-/** The tag on THIS commit, when there is one — the only moment `unreleased.md` must be migration-free. */
+/** The tag on THIS commit, when there is one — the only moment the pending notes must be migration-free. */
 export async function taggedVersion(root: string): Promise<string | undefined> {
   const tags = await run(['git', 'tag', '--points-at', 'HEAD'], { cwd: root });
   if (!tags.ok) return undefined;
@@ -402,13 +402,15 @@ export async function changelogGaps(root: string): Promise<readonly ChangelogGap
  * (`lib/changelog-pairing.ts`), and the unreleased-claim rule.
  */
 export const changelogFindings = async (root: string): Promise<readonly Finding[]> => {
-  const { index, unreleased, files } = await readChangelogFiles(root);
-  const changelog = assembleChangelog(unreleased, files);
+  const read = await readChangelogFiles(root);
+  const { index, unreleased, files } = read;
+  const changelog = assembleChangelog(unreleased, files, read.notes);
   const upgrading = await Bun.file(`${root}/${UPGRADING_PATH}`).text();
   // Each file read ONCE, and every rule handed the same sections: two reads could see two versions.
   return [
     ...indexFindings(index, files),
     ...pendingFindings(unreleased),
+    ...noteFindings(read),
     ...strayNotes(root),
     ...checkChangelog({ changelog, upgrading, taggedVersion: await taggedVersion(root) }).map(
       changelogFinding,
@@ -437,7 +439,7 @@ export function strayNotes(root: string): readonly Finding[] {
     {
       code: 'X_DOC_CHANGELOG_SECTION_INVALID',
       cause: `${names.join(', ')}: nothing reads .changes/, so a note there would never reach a release`,
-      fix: `cat .changes/*   # put each bullet under the same heading in docs/changelog/unreleased.md, then: git rm -r .changes && ${RERUN}`,
+      fix: 'git mv .changes/*.md docs/changelog/unreleased/   # then: bun run scripts/changelog-check.ts --json',
       at: names[0] ?? '.changes',
     },
   ];

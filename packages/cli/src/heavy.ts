@@ -7,29 +7,41 @@ import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { isUltimateError } from '@ultimat3/core';
+import { runnableHere } from './cli-runner';
+import { ageMsOf, ageText, machineUpMs } from './heavy-age';
 import { coreCap, nativeToolEnv } from './heavy-cores';
 import type { HeavyEnv } from './heavy-env';
 import { ciRunner, HEAVY_DIR_ENV, HEAVY_HOLD_ENV } from './heavy-env';
-import { HeavyLedgerUnavailableError, HeavyWaitExpiredError } from './heavy-errors';
+import {
+  HeavyLedgerUnavailableError,
+  HeavyNotShortError,
+  HeavyWaitExpiredError,
+} from './heavy-errors';
+import type { Held, LedgerEntry } from './heavy-files';
+import { isHeld, lockPath, prepareLedger, readEntry } from './heavy-files';
 import type { TryLock } from './heavy-flock';
 import { flockBinding } from './heavy-flock';
-import type { Held, LedgerEntry, LedgerWait, Reservation } from './heavy-ledger';
-import { isHeld, lockPath, prepareLedger, reserve } from './heavy-ledger';
+import type { LedgerWait, Reservation, ReserveInput } from './heavy-ledger';
+import { reserve } from './heavy-ledger';
 import { ledgerCapacityMb } from './heavy-memory';
 import { cpuGateOn, cpuText, readCpuPressure } from './heavy-pressure';
+import type { LedgerLines, ShortRequest } from './heavy-short';
+import { ledgerLines, shortReservation } from './heavy-short';
 import { msg } from './messages';
 import { writeErrorLine } from './write-line';
 
 export type HeavyOff = 'ci' | 'test-run' | 'disabled' | 'nested' | 'unsupported';
 
+/** `capacityMb` is the main line's; `short` is there where the capacity has room for two lines. */
 export type HeavyState =
+  | ({ readonly on: true; readonly dir: string; readonly tryLock: TryLock } & LedgerLines)
   | {
-      readonly on: true;
-      readonly dir: string;
-      readonly capacityMb: number;
-      readonly tryLock: TryLock;
-    }
-  | { readonly on: false; readonly off: HeavyOff; readonly detail?: string };
+      readonly on: false;
+      readonly off: HeavyOff;
+      readonly detail?: string;
+      /** Nested in a short run: whose, and how it is started in the main line instead. */
+      readonly within?: { readonly label: string; readonly again: string };
+    };
 
 /** One per machine and uid. A FIXED path: `TMPDIR` differs per session, and two ledgers are no bound. */
 export const defaultLedgerDir = (uid: number | undefined = process.getuid?.()): string =>
@@ -54,7 +66,7 @@ const warnOnce = (line: string): void => {
 
 const describe = (error: unknown): string =>
   isUltimateError(error)
-    ? `${error.code}: ${error.cause}\n  fix: ${error.fix}`
+    ? `${error.code}: ${error.cause}\n  fix: ${runnableHere(error.fix)}`
     : new HeavyLedgerUnavailableError(error instanceof Error ? error.message : 'unknown').message;
 
 /** Whether admission applies here. Throws only coded errors; `admission` turns them into a line. */
@@ -73,11 +85,17 @@ export async function heavyState(env: HeavyEnv): Promise<HeavyState> {
   if (!binding.ok) return { on: false, off: 'unsupported', detail: binding.reason };
   const hold = env[HEAVY_HOLD_ENV];
   if (hold !== undefined && hold !== '' && isHeld(hold, binding.tryLock)) {
-    return { on: false, off: 'nested' };
+    const outer = readEntry(hold);
+    return {
+      on: false,
+      off: 'nested',
+      // Only a short run's hold has it (`heavy-short.ts`).
+      ...(outer?.again === undefined ? {} : { within: { label: outer.label, again: outer.again } }),
+    };
   }
   const dir = explicitDir ?? defaultLedgerDir();
   requireOwnDir(dir);
-  return { on: true, dir, capacityMb, tryLock: binding.tryLock };
+  return { on: true, dir, tryLock: binding.tryLock, ...ledgerLines(capacityMb) };
 }
 
 async function admission(env: HeavyEnv): Promise<HeavyState> {
@@ -92,19 +110,16 @@ async function admission(env: HeavyEnv): Promise<HeavyState> {
 const PATH_SHOWN = 48;
 const printable = (text: string): string => text.replace(/\p{Cc}/gu, ' ').slice(0, 120);
 
-export const ageOf = (ms: number): string => {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  return seconds < 60
-    ? `${String(seconds)}s`
-    : `${String(Math.floor(seconds / 60))}m${String(seconds % 60).padStart(2, '0')}s`;
-};
-
 /** A directory's END names the checkout; a long path keeps that and loses its start. */
 const shortPath = (path: string): string =>
   path.length <= PATH_SHOWN ? printable(path) : `…${printable(path.slice(-PATH_SHOWN))}`;
 
-export const describeEntry = (entry: LedgerEntry, now: number): string =>
-  `${printable(entry.label)} (${shortPath(entry.cwd)}, ${String(entry.mb)} MB, ${ageOf(now - entry.at)})`;
+export const describeEntry = (
+  entry: LedgerEntry,
+  now: number,
+  up: number | undefined = machineUpMs(),
+): string =>
+  `${printable(entry.label)} (${shortPath(entry.cwd)}, ${String(entry.mb)} MB, ${ageText(ageMsOf(entry, now, up))})`;
 
 /** The waiter's one line. Stderr always: stdout may be a `--json` document. */
 export const waitLine = (label: string, wait: LedgerWait, now: number = Date.now()): string =>
@@ -124,6 +139,7 @@ export const waitLine = (label: string, wait: LedgerWait, now: number = Date.now
       capacity: wait.capacityMb,
       holders: wait.holds.map((entry) => describeEntry(entry, now)).join('; '),
       cpu: wait.cpu === undefined ? '' : cpuText(wait.cpu),
+      status: runnableHere('x heavy status'),
     },
   );
 
@@ -159,28 +175,73 @@ export interface HeavyRequest {
   readonly minUnits?: number;
   /** Give up after this long in the queue (`x heavy run --max-wait`). */
   readonly maxWaitMs?: number;
+  /** For the short line (`x heavy run --short`), where there is one; elsewhere `unitMb` stands. */
+  readonly short?: ShortRequest;
+}
+
+/** What the short line is called where a line of text is about it. */
+export const SHORT_LINE = msg('cli.heavy.shortLine');
+
+/** What `request` asks `reserve` for, and of which line. */
+export function reservationFor(
+  request: HeavyRequest,
+  state: HeavyState & { readonly on: true },
+): ReserveInput {
+  const { label, cwd, maxWaitMs, unitMb } = request;
+  const { capacityMb, dir, short, tryLock } = state;
+  const common = {
+    dir,
+    tryLock,
+    label,
+    cwd,
+    ...(maxWaitMs === undefined ? {} : { maxWaitMs }),
+  };
+  if (request.short !== undefined && short !== undefined) {
+    return {
+      ...common,
+      ...shortReservation({ ...request.short, mainMb: capacityMb, line: short, label }),
+      onWait: (wait) => writeErrorLine(waitLine(`${label} (${SHORT_LINE})`, wait)),
+    };
+  }
+  return {
+    ...common,
+    capacityMb,
+    besideShort: short !== undefined,
+    unitMb,
+    ...(request.baseMb === undefined ? {} : { baseMb: request.baseMb }),
+    units: request.units ?? 1,
+    minUnits: request.minUnits ?? request.units ?? 1,
+    ...(cpuGateOn(request.env) ? { cpu: () => readCpuPressure() } : {}),
+    onWait: (wait) => writeErrorLine(waitLine(label, wait)),
+  };
+}
+
+/**
+ * A short run holds a place many wait for: its own wait for the main line would be spent in it. And
+ * another short run inside it has no memory of its own: two at once would each count on that place.
+ */
+function refuseWithinShort(request: HeavyRequest, state: HeavyState): void {
+  if (state.on || state.within === undefined) return;
+  const { label, again } = state.within;
+  const mainMb = (request.baseMb ?? 0) + (request.units ?? 1) * request.unitMb;
+  const asks =
+    request.short === undefined
+      ? `reserves ${String(mainMb)} MB in the main line, and a short run never waits for that`
+      : `asks for ${String(request.short.mb)} MB of its own, and a short run's place is for one run`;
+  throw new HeavyNotShortError({
+    label,
+    again,
+    why: `${JSON.stringify(request.label)} inside it ${asks}; it did not start`,
+  });
 }
 
 /** A reservation, or nothing when admission does not apply or could not work. */
 async function enter(request: HeavyRequest, state: HeavyState): Promise<Reservation | undefined> {
+  refuseWithinShort(request, state);
   if (!state.on) return undefined;
+  const input = reservationFor(request, state);
   try {
-    return await timedWait(() =>
-      reserve({
-        dir: state.dir,
-        capacityMb: state.capacityMb,
-        tryLock: state.tryLock,
-        unitMb: request.unitMb,
-        ...(request.baseMb === undefined ? {} : { baseMb: request.baseMb }),
-        units: request.units ?? 1,
-        minUnits: request.minUnits ?? request.units ?? 1,
-        ...(request.maxWaitMs === undefined ? {} : { maxWaitMs: request.maxWaitMs }),
-        ...(cpuGateOn(request.env) ? { cpu: () => readCpuPressure() } : {}),
-        label: request.label,
-        cwd: request.cwd,
-        onWait: (wait) => writeErrorLine(waitLine(request.label, wait)),
-      }),
-    );
+    return await timedWait(() => reserve(input));
   } catch (error) {
     // The caller set this bound: running anyway, unadmitted, is what it asked not to happen.
     if (error instanceof HeavyWaitExpiredError) throw error;
@@ -193,6 +254,8 @@ async function enter(request: HeavyRequest, state: HeavyState): Promise<Reservat
 export interface HeavyChild {
   readonly env: Readonly<Record<string, string>>;
   readonly fds: readonly number[];
+  /** Set inside a place of the short line: the hold, for whoever keeps its limit. */
+  readonly short?: string;
 }
 
 const childOf = (env: HeavyEnv, state: HeavyState, held: Held | undefined): HeavyChild => ({
@@ -231,8 +294,10 @@ export async function withHeavy<T>(
 ): Promise<T> {
   const state = await admission(request.env);
   const held = await enter(request, state);
+  const short = request.short !== undefined && state.on && state.short !== undefined;
   try {
-    return await work(childOf(request.env, state, held));
+    const child = childOf(request.env, state, held);
+    return await work(short && held !== undefined ? { ...child, short: held.path } : child);
   } finally {
     held?.release();
   }

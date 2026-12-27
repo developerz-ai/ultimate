@@ -3,7 +3,7 @@
 // restore AND the outbox it opened, so the first render already carries the overlays a reload
 // rebuilds from the queue. Capped, because an IndexedDB that hangs must cost the hold, never the island.
 
-import { peekOutbox } from './outbox-slot';
+import { seatedOutbox } from './outbox-slot';
 import { pageRealtime } from './page-store';
 
 /**
@@ -41,7 +41,7 @@ async function restored(): Promise<FirstPaintHold> {
   try {
     await pageRealtime().booted;
     // Read after the boot, never before: the boot seats the outbox as its last step.
-    await peekOutbox()?.ready;
+    await seatedOutbox()?.ready;
   } catch {
     // The boot already reported what the disk refused (`boot.ts`); the hold only stops waiting.
   }

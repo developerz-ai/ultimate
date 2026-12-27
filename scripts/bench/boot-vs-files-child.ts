@@ -5,7 +5,7 @@
 //   bun run scripts/bench/boot-vs-files-child.ts --dir <fixture dir> --mode serial|batched
 
 import { importInOrder } from '../../packages/cli/src/app-load-batch';
-import { parseScriptArgs } from '../lib/args';
+import { flagString, parseScriptArgs } from '../lib/args';
 import { ScriptError } from '../lib/script-error';
 
 export type BootMode = 'serial' | 'batched';
@@ -13,8 +13,8 @@ export type BootMode = 'serial' | 'batched';
 /** `--dir` and `--mode`, or the refusal naming both. */
 export function bootChildArgs(argv: readonly string[]): { dir: string; mode: BootMode } {
   const args = parseScriptArgs(argv);
-  const dir = args.flags.get('dir');
-  const mode = args.flags.get('mode');
+  const dir = flagString(args, 'dir');
+  const mode = flagString(args, 'mode');
   if (typeof dir !== 'string' || (mode !== 'serial' && mode !== 'batched')) {
     throw new ScriptError({
       code: 'X_CLI_BAD_FLAG',

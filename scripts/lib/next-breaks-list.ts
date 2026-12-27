@@ -47,6 +47,42 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
     ],
   },
   {
+    ids: 'json() operand',
+    title: 'a string on a `json()` column is only that string',
+    change:
+      "`andWhere('settings', 'eq', JSON.stringify(value))` finds rows that hold that very string and no longer the value it spells; 33.x logs `entity.json.text_operand` once per column, so search for every such call and pass the value itself, on 33.x already. Two values cannot stand by themselves there: JSON's `null` is `{ toJSON: () => null }`, on 34 too, and a string that is JSON text, such as `'5'`, is `{ toJSON: () => '5' }` on 33.x and `'5'` once you are on 34",
+    sources: [
+      {
+        path: 'packages/entity/src/json-operand.ts',
+        anchor: 'Removed in 34.0.0: a string is then only that string.',
+      },
+    ],
+    removes: [{ path: 'packages/entity/src/json-operand.ts', symbol: 'spelledBy' }],
+  },
+  {
+    ids: 'seed null key',
+    title: 'a seed whose key holds a `null` and matches two rows is refused',
+    change:
+      '33.x keeps the row with the lowest id up to date and logs `entity.seed.two_rows` with both; where that one is soft-deleted it writes neither and logs nothing. Remove the other row before you upgrade',
+    sources: [
+      { path: 'packages/entity/src/seed-null-key.ts', anchor: '34.0.0 refuses such a seed' },
+    ],
+    removes: [{ path: 'packages/entity/src/seed-null-key.ts', symbol: 'sayTwoRows' }],
+  },
+  {
+    ids: 'json() unset key',
+    title: 'a key that is `undefined` in a filter on a `json()` column is refused',
+    change:
+      "`andWhere('settings', 'contains', { theme, lang: undefined })` is `X_INVARIANT_VIOLATED`, where 33.x leaves the key out, asks for less than it looks and logs `entity.json.unset_key` once per column; leave the key out yourself, `{ theme, ...(lang === undefined ? {} : { lang }) }`, or write `null` where JSON's null is meant",
+    sources: [
+      {
+        path: 'packages/entity/src/json-operand.ts',
+        anchor: 'Removed in 34.0.0: such a key is then refused, as every other loss is.',
+      },
+    ],
+    removes: [{ path: 'packages/entity/src/json-operand.ts', symbol: 'isUnset' }],
+  },
+  {
     ids: '101-08 Sass',
     title: 'the ui effect mixins take an `fx-` prefix',
     change:

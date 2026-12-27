@@ -57,6 +57,6 @@ Then `bun install` and `bun run lockfile`.
 
 | # | Step |
 |---|---|
-| 1 | `docs/changelog/unreleased.md` on `next`: `- **BREAKING — (#N) solid-js <major> is the peer.**`, its `wiki/Upgrading.md` row; `bun run changelog-check` |
+| 1 | a note in `docs/changelog/unreleased/` on `next`: `- **BREAKING — (#N) solid-js <major> is the peer.**`, its `wiki/Upgrading.md` row; `bun run changelog-check` |
 | 2 | `bun run verify` |
 | 3 | `bun run scripts/reference-app-gate.ts` |

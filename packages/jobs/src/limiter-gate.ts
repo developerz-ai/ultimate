@@ -19,7 +19,7 @@ import { onHeldAdmission, whileHolding } from './limiter-held';
 import type { Limiter } from './limits';
 import { concurrencyLimiter } from './limits';
 import { type IntervalScheduler, type RenewalTimer, startRenewalTimer } from './renewal-timer';
-import { awaitBody, onGivenUp, refuseIfOver } from './step-scope';
+import { awaitBody, holdingForSteps, onGivenUp, refuseIfOver } from './step-scope';
 import type { StepStore } from './steps-store';
 
 export interface LimiterGateOptions {
@@ -264,12 +264,17 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
     // Past its deadline the job has cancelled the body and stopped waiting for it. One that never
     // reads its signal may never settle, and a slot renewed under it would refuse every other run
     // on every worker until this process ends. Until a deadline, a cancelled call keeps its slot.
-    const unhear = onGivenUp(() => void release());
+    let unhear = (): void => undefined;
     try {
-      return await whileHolding(limiter, body);
+      return await holdingForSteps((close) => {
+        unhear = onGivenUp(() => {
+          close();
+          void release();
+        });
+        return whileHolding(limiter, body);
+      }, release);
     } finally {
       unhear();
-      await release();
     }
   };
 

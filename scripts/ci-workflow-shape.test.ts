@@ -7,6 +7,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { NEW_SHAPES } from '../packages/cli/src/new-shapes';
 import { BESIDE_SERIAL_SUITES } from '../packages/cli/src/verify-run';
 import { SHARDABLE_STEPS } from '../packages/cli/src/verify-shard';
+import { STOPPED_OUTPUT_DIR } from '../packages/cli/src/verify-stalled-output';
 import { VERIFY_STEP_NAMES } from '../packages/cli/src/verify-step';
 import { gateRows, WRITE_MATRIX } from './ci-gate-matrix';
 import { SCAFFOLD_ROWS } from './lib/ci/scaffold-matrix';
@@ -14,7 +15,7 @@ import type { GatePart } from './lib/ci-parts';
 import { partGaps, scriptCalls, shardSetGaps } from './lib/ci-parts';
 import { expr, type Job, jobOf, planRows, readWorkflow, text } from './lib/ci-workflow-read';
 import { PARTS_DIR } from './lib/coverage-parts';
-import { pipesIntoHead, runScripts } from './lib/early-pipe';
+import { pipesIntoEarlyReader, runScripts } from './lib/early-pipe';
 import { GATED_APPS } from './lib/gated-apps';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import * as verifyArgs from './lib/verify-args';
@@ -81,6 +82,18 @@ describe('unit · ci.yml · the gate in parts is still the gate', () => {
     expect(step?.env?.['ONLY']).toBe(expr('matrix.only'));
     expect(step?.env?.['SHARD']).toBe(expr('matrix.shard'));
     expect(step?.env?.['PART']).toBe(expr('matrix.part'));
+  });
+
+  // 2026-12-25: a runner eight times slower than the others. The limit of `live` was 15 minutes and
+  // the job's 10, so GitHub cancelled the part, and it looked like a test that hangs: its log named
+  // neither a file nor the pace of the machine.
+  test('each part ends itself before its job does, counted from the start of the job', () => {
+    const gate = job('gate');
+    const [first] = gate.steps ?? [];
+    const seconds = Number(gate['timeout-minutes']) * 60;
+    expect(first?.run).toBe(`echo "JOB_ENDS=$(($(date +%s) + ${seconds}))" >> "$GITHUB_ENV"`);
+    // A minute: the kill, the document and its upload take a few seconds of it.
+    expect(runsOf(gate)).toContain('--within "$((JOB_ENDS - $(date +%s) - 60))"');
   });
 
   test('a red part still hands the verdict its document, and does not cancel the others', () => {
@@ -192,6 +205,8 @@ describe('unit · ci.yml · every reader of a job name still finds it', () => {
     expect(text(upload?.with?.['path'])).toBe(`${PARTS_DIR}/`);
     expect(upload?.with?.['include-hidden-files']).toBe(true);
     expect(text(upload?.with?.['name'])).toStartWith('coverage-part-');
+    // Every shard that measured leaves its receipt at least, so no file is a shard that never did.
+    expect(upload?.with?.['if-no-files-found']).toBe('error');
     const merge = job('packages-merge');
     const download = (merge.steps ?? []).find((step) =>
       text(step.uses).startsWith('actions/download-artifact@'),
@@ -202,6 +217,24 @@ describe('unit · ci.yml · every reader of a job name still finds it', () => {
     );
   });
 
+  // The finding of a stopped step or unit names `.x/verify-stopped/…`, a file on a runner that is
+  // gone a minute later.
+  test('a red gate part or packages shard uploads what a stopped run had printed', () => {
+    for (const name of ['gate', 'packages']) {
+      const kept = (job(name).steps ?? []).filter(
+        (step) => step.with?.['path'] === `${STOPPED_OUTPUT_DIR}/`,
+      );
+      expect(kept, name).toHaveLength(1);
+      expect(text(kept[0]?.if), name).toContain('failure()');
+      expect(kept[0]?.with?.['include-hidden-files'], name).toBe(true);
+      // Red for another reason is the usual case, and it leaves none.
+      expect(kept[0]?.with?.['if-no-files-found'], name).toBe('ignore');
+      expect(kept[0]?.with?.['retention-days'], name).toBeLessThanOrEqual(3);
+      // Never under a name `verify` or `packages (merge)` downloads.
+      expect(text(kept[0]?.with?.['name']), name).toStartWith('stopped-');
+    }
+  });
+
   // Run 42941773147: `packages (2/3)` had no origin/main, so every `scripts/*.test.ts` worker that
   // calls `baseRef()` fetched it AT ONCE; the losers died on `.git/shallow.lock` and one test read
   // `undefined`. Each job running those tests fetches the base ONCE, before any test starts.
@@ -210,6 +243,24 @@ describe('unit · ci.yml · every reader of a job name still finds it', () => {
       const uses = (job(name).steps ?? []).map((step) => text(step.uses));
       expect(uses, name).toContain(FETCH_BASE);
     }
+  });
+
+  // A git command that replaces a file waits for the disk to write it. On a runner whose disk takes
+  // half a second for a write, a test that makes a few repositories is past its 5 s (2026-12-25).
+  // Right after the checkout: what a later step had left in /tmp would be hidden by it.
+  test('every job that runs the framework`s own tests keeps /tmp in memory', async () => {
+    const jobs = {
+      ...Object.fromEntries(
+        ['flaky', 'release-rehearsal', 'gate', 'packages'].map((name) => [name, job(name)]),
+      ),
+      'flake-hunt': jobOf(await read('flake-hunt.yml'), 'round'),
+    };
+    for (const [name, { steps = [] }] of Object.entries(jobs)) {
+      const checkout = steps.findIndex((step) => text(step.uses).startsWith('actions/checkout@'));
+      expect(text(steps[checkout + 1]?.uses), name).toBe('./.github/actions/tmp-in-memory');
+    }
+    const action = await Bun.file(`${repoRoot()}/.github/actions/tmp-in-memory/action.yml`).text();
+    expect(action).toMatch(/^\s*run: sudo mount -t tmpfs -o mode=1777 tmpfs \/tmp$/m);
   });
 
   // #1328: the base was main's tip at fetch time, so a pull request merged mid-run put its files
@@ -242,7 +293,7 @@ describe('unit · ci.yml · every reader of a job name still finds it', () => {
     expect(action).toContain(`base="$(git cat-file -p HEAD | sed -n 's/^parent //p')"`);
     expect(action).toContain(`base="\${base%%$'\\n'*}"`);
     expect(action).toContain(
-      'git fetch --no-tags --depth=1 origin "+$base:refs/remotes/origin/main"',
+      'git-again.sh" fetch --no-tags --depth=1 origin "+$base:refs/remotes/origin/main"',
     );
   });
 });
@@ -390,14 +441,31 @@ describe('unit · ci.yml · what a red part prints', () => {
   });
 });
 
-describe('unit · .github · no step pipes into a reader that stops early', () => {
-  // `pipesIntoHead` (`lib/early-pipe.ts`) reads each step's shell, never the raw YAML lines.
+describe('unit · shell · nothing pipes into a reader that stops early', () => {
+  // `pipesIntoEarlyReader` (`lib/early-pipe.ts`) reads each step's shell, never the raw YAML lines. A
+  // `grep` that stops at its first hit (`| grep -q`, `| grep -m`) is the same reader, and counts too.
   test('no workflow or action step runs `| head`', async () => {
     const piped: string[] = [];
     for await (const path of new Bun.Glob('.github/**/*.{yml,yaml}').scan({ cwd: repoRoot() })) {
       const parsed: unknown = Bun.YAML.parse(await Bun.file(`${repoRoot()}/${path}`).text());
-      if (runScripts(parsed).some(pipesIntoHead)) piped.push(path);
+      if (runScripts(parsed).some(pipesIntoEarlyReader)) piped.push(path);
     }
+    expect(piped).toEqual([]);
+  });
+
+  test('no shell script does either', async () => {
+    const piped: string[] = [];
+    let read = 0;
+    for (const folder of ['docker', '.claude/hooks']) {
+      for await (const path of new Bun.Glob(`${folder}/**/*.sh`).scan({
+        cwd: repoRoot(),
+        dot: true,
+      })) {
+        read += 1;
+        if (pipesIntoEarlyReader(await Bun.file(`${repoRoot()}/${path}`).text())) piped.push(path);
+      }
+    }
+    expect(read).toBeGreaterThan(4);
     expect(piped).toEqual([]);
   });
 });

@@ -7,6 +7,7 @@
 import { join } from 'node:path';
 import type { DbClient, LinkedExtensions, Migration } from '@ultimat3/db';
 import { DbError, linkPgliteExtensions, pgliteClient, postgresClient, raw } from '@ultimat3/db';
+import { urlForDatabase } from '@ultimat3/db/url-target';
 import { reapScratch, stampScratch } from './db-replay-scratch-reap';
 import { migrationExtensions } from './migration-extensions';
 
@@ -76,9 +77,7 @@ async function withPostgresScratch<T>(
     // would be dumped as the app's.
     await admin.execute(raw(`create database ${database} template template0`));
     await stampScratch(admin, database);
-    const target = new URL(adminUrl);
-    target.pathname = `/${database}`;
-    const client = postgresClient({ url: target.toString() });
+    const client = postgresClient({ url: urlForDatabase(adminUrl, database) });
     try {
       return await work(client);
     } finally {

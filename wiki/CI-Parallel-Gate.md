@@ -63,7 +63,8 @@ x verify --only unit --shard 2/4 --json > part-unit-2.json
   (`x.verify.json`) is applied by `merge`, on the counts summed over every shard.
 - An app's coverage floor is not judged by a shard — one slice cannot hold it. The shard is green
   on coverage and carries what it covered in `data.coverage.unit.facts`; `merge` folds every shard and judges
-  once (`X_COVERAGE_BELOW_FLOOR`). Shards that carry nothing fold to 0%, never to a skip.
+  once (`X_COVERAGE_BELOW_FLOOR`). Shards that carry nothing fold to 0%, never to a skip. The merged
+  document has the numbers of a split `unit` step in `data.coverage.unit`.
 - Under `--json` each finished step is one line on stderr (`{"step":"unit","ok":true,"ms":61250}`),
   so a cancelled job's log ends on the last step that finished. Redirect stdout only.
 - A red shard reproduces locally with the same flags.
@@ -83,7 +84,8 @@ answers the gate:
 - and their `files` partition that corpus: a file in two shards, or in none (the union does not
   hash to `corpusHash` — shards split by two rules, one with `--timings` and one without), is named;
 - the zero-tests floor is applied to each sharded step's summed counts;
-- an app's coverage floor is applied to the fold of a sharded `unit` step's `data.coverage.unit.facts`;
+- an app's coverage floor is applied to the fold of a sharded `unit` step's `data.coverage.unit.facts`,
+  once the set is whole: over a gap named above, no coverage is given or judged;
 - a red step in any part is red here, with its findings and output kept.
 
 The merged document has no `notAGateRun` — it is the gate's answer — and its `durationMs` is the
@@ -217,17 +219,19 @@ pass: its steps are missing and `merge` names them.
 
 ## A push a green PR run already tested
 
-Merging an up-to-date green pull request pushes a tree CI has already tested. `x ci tested` says
-so — `data.tested` — and every job that run answered skips. As of 2026-11, 55 of this repository's
-last 81 pushes to `main` were such a tree.
+Merging a green pull request whose base has not moved since its run pushes a tree CI has already
+tested. `x ci tested` says so — `data.tested` — and every job that run answered skips. As of 2026-11, 55
+of this repository's last 81 pushes to `main` were such a tree.
 
 | `tested: true` needs | Why |
 |---|---|
 | the subject ends `(#N)` | only a merge of PR N is a candidate |
 | PR N merged as **this** commit | a `(#N)` typed by hand proves nothing |
 | its head is in this repository | a fork writes its own workflow; its green is not reused |
-| its head tree is this tree | a base that moved after the run is an untested merge |
-| the newest same-repository run on that head concluded `success`, under `--max-age` (default `24h`) | the runner image and the registry move |
+| the newest same-repository run on that head that did not conclude `skipped` concluded `success`, under `--max-age` (default `24h`) | a run that skipped every job judged nothing, so the one before it decides; the runner image and the registry move |
+| the tree that run tested is this tree | a base that moved after the run is an untested merge. The run says its tree with an artifact, below; without one the head's tree is compared, which a branch behind its base never matches |
+| the base that run named, `-on-<tree>` in the artifact, is this commit's parent, tree for tree | the run skipped jobs by what the pull request changed on THAT base; over another one the push changes more than it looked at. A run that named no base skipped nothing by a diff, and is not asked |
+| what the run recorded was read whole | past 100 artifacts, or with a `tested-tree-` name that holds no tree, the part not read may name another one |
 
 Any doubt — a condition unmet, `gh` absent, an API that did not answer — is `false`: a full run.
 The command exits 0 on every answer.
@@ -262,7 +266,26 @@ jobs:
   check:
     needs: [tested, part]
     if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' }}
-    # … unchanged
+    # … unchanged, and after the merge the tree this run tested (`As of 33.4`):
+    steps:
+      - id: tree
+        if: github.event_name != 'push'
+        # A pull request's run may skip jobs by its diff, so it names the base's tree too. `HEAD^1`
+        # needs `fetch-depth: 2` on this job's checkout.
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then tree="$tree-on-$(git rev-parse 'HEAD^1^{tree}')"; fi
+          echo "$tree" > tested-tree.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - if: github.event_name != 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: tested-tree.txt
+          overwrite: true
+          # Past the 30 days in which a run can be re-run: a re-run of one failed job makes the run
+          # a fresh green one, and without the artifact it is read by its head's tree.
+          retention-days: 31
 ```
 
 Each reused job carries that **one** `if` and nothing else, so a skip has exactly one cause:
@@ -292,16 +315,18 @@ sizes one admitted lane. Its pool widths are ceilings, not four simultaneous res
 including the tracked app's whole build and verify tree. The startup report gives available bytes,
 lane ceilings and a worker plan for each selected parallel suite before the first step runs.
 
-**An overlap also has to fit the limit at its measured peak**, `As of 2026-12-23`. The lanes above
-share the run's budget, a courtesy to the machine; past the LIMIT (the lower of cgroup `memory.high` and
-`memory.max`, else RAM) the kernel stalls the run or kills it. A step runs beside `live` only while the gate's parent, the serial suite and every
-admitted step's peak sum to no more than it. A step that does not fit runs in its turn.
+**An overlap also has to fit its mode's peak ceiling**, `As of 2026-12`.
+The lane bookings divide the run's spendable budget. Separately, the sum of the parent, the serial
+suite and the admitted steps must fit the lower of 12 GiB and the effective memory limit in shared
+mode. CI uses the effective memory limit alone: the lower of cgroup `memory.high` and `memory.max`,
+or host RAM without a finite cgroup cap. A step that does not fit runs in its turn. Passing this
+admission check does not prove that a run fits the fleet reservation ceiling, which includes headroom.
 
 | Peak (`packages/cli/src/heavy-weights.ts`) | MiB | What |
 |---|---|---|
 | `REPO_E2E_PEAK_MB` | 7,680 | `e2e` at this repository's root, whole process tree |
 | `MANIFEST_PEAK_MB` | 4,864 | the `manifest` step, one `tsc` over every test source |
-| `LINT_PEAK_MB` | 2,112 | `biome check .` |
+| `LINT_PEAK_MB` | 2,624 | `biome check .` at this repository's root, 2,564 as measured (`As of 2026-12-25`) |
 | `EXERCISE_PEAK_MB` | 1,024 | an app's `exercise` beside its serial suites |
 | `GATE_PARENT_PEAK_MB` | 1,024 | the gate's own process |
 
@@ -321,23 +346,14 @@ the sum of independent pool maxima.
 
 ## Matched local profile
 
-The change is on `main` (commit `91fe4b0a8`, PR #1646, an ancestor of HEAD `f2ad1dca5`). The
-before revision is `fb37ecdcd`, its parent; both trees are local. The gate sizes concurrent work
-from the effective cgroup cap (`memory-limit.ts:30`, `test-workers.ts:225`), reports the plan before
-step 1 (`verify-memory.ts:99`), and samples whole-tree RSS (`process-tree.ts:159`).
+Historical diagnostics from the earlier sizing change (`91fe4b0a8`, PR #1646). None is a matched
+full-gate baseline for the current scheduler.
 
 | Reading | Value | Conditions |
 |---|---|---|
 | Fleet maximum | 17,057 MiB | Max over 34 manual-mode runs of the deployed gate; no worker attribution, not a local baseline |
 | Unmatched local diagnostic sample | 7775.17578125 MiB at `2026-12-03T23:44:02.582Z` | 4 CPUs; `e2e` and `live` active; workers 6889.09375 MiB, parent 886.08203125 MiB, unclassified 0 MiB; revision, cgroup cap, services and cache state not recorded |
 | Diagnostic run outcome | exit 1, seven steps skipped | lint red; not a gate verdict, so its peak is diagnostic only |
-| Diagnostic peak minus 10,240 MiB target | -2464.82421875 MiB | Signed difference only; this unmatched sample does not establish that the target was met |
-| After matched gate run | not established | No green, matched pair exists; see below |
-
-A matched pair needs the complete gate on both revisions with identical setup: a cold `.x` cache,
-CPU allowance, cgroup cap, selections and the services from
-`docker/docker-compose.test.yml`/`docker/test-services.env`. The revision under test is built by
-the repo's own setup; two source trees alone are not enough. `As of 2026-12`.
 
 An archive pair was attempted on this box: both revisions were exported, installed, and run with
 8 CPUs, the services up and `ULTIMATE_TEST_MEMORY_BUDGET=10g`. Neither run was a gate run:
@@ -345,17 +361,23 @@ unbuilt workspace `.d.ts` files and cross-linked package types produced thousand
 both sides failed typecheck before the remaining steps. Those peaks (about 5.6 GB before and
 2.5 GB after, one step each) are not comparable and are not evidence of the gate's peak.
 
-The sizing limits are pinned by CLI tests: `memoryLimit()` reads the effective cgroup cap,
-`shareBytes()` caps non-CI sizing at 10 GiB without an effective cgroup cap and 16 GiB with one;
-CI uses the whole memory limit. The startup lines report
-the memory source, usable budget and each suite's planned width before work starts. To close the
-measurement, run `bun run setup` on each revision in turn on the same box, then the complete gate
-(no `--only`, no `--workers` override) with the same CPU allowance and cgroup cap. Record each
-stderr tail: the timestamped `peak memory … MiB` line, its simultaneous phases and pools, exit
-status and skip count. Publish the pair only when the candidate exits 0 with no skips, then report
-both peaks, confirm the after peak is below 16,384 MiB, and give after peak minus 10,240 MiB with
-its sign. The 16 GiB ceiling and 10 GiB target are profiling thresholds for whole-tree RSS, not
-enforced RSS bounds. The sizing limits do not establish a measured gate result.
+Capture the unmodified base before tuning. Run `bun run setup` on each revision, verify that required
+workspace declarations and links are present, and use the test-service recipe it prints. Match tool
+versions, CPU allowance, effective cgroup limit, service topology, ledger state and initial `.x`
+cache and compiler build-info state. Run the full `bun run verify` in manual mode, with default
+workers and no step selection or shard.
+
+Keep the verdict and stderr outside the checkout. Record the startup memory source, budget and
+widths, plus the timestamped peak, same-sample phases and pools, and elapsed time.
+`scripts/heavy-peak.ts` samples a command's whole-tree RSS every 200 ms for a separate RSS reading.
+Confirm the fleet metric, headroom and rounding before translating either peak to a reservation.
+If the fleet charges cgroup memory, use a fresh per-run cgroup peak for each reservation and keep
+the RSS breakdown for attribution only.
+
+Require a green candidate with unchanged check coverage. Compare step and suite counts, separating
+the existing app-only exemptions in `x.verify.json` from new skips. Report both peaks, both fleet
+reservations and the elapsed-time change. The candidate reservation must be strictly below
+16,384 MiB; report its signed difference from 10,240 MiB. These reservation thresholds do not cap RSS.
 
 ## Skipping the build's duplicate preflight
 

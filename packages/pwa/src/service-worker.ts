@@ -57,8 +57,8 @@ export interface ServiceWorkerConfig {
   readonly offlineFallbackBytes?: number;
   readonly vapid?: VapidConfig;
   /**
-   * Path prefixes of content-addressed assets the precache leaves out (`/islands/`), cached the
-   * first time a page asks for one — `cache-first`, runtime cache. See `assetRules`.
+   * Path prefixes of content-addressed assets the precache leaves out (`/islands/`, `/styles/`),
+   * cached the first time a page asks for one — `cache-first`, runtime cache. See `assetRules`.
    */
   readonly runtimeAssets?: readonly string[];
   /**
@@ -200,11 +200,13 @@ const PRECACHE=${JSON.stringify(cacheNamespace(buildId, 'precache'))};
 const RUNTIME=${JSON.stringify(cacheNamespace(buildId, 'runtime'))};
 const PAGES=${JSON.stringify(cacheNamespace(buildId, 'pages'))};
 const PAGES_PREFIX=${JSON.stringify(PAGES_CACHE_PREFIX)};
+const PRECACHE_PREFIX='x-precache-';
 const RETAINED=${JSON.stringify(retainedCaches(retained))};
 const NEVER_CACHE=${JSON.stringify(neverCache)};
 const BUILD_HEADER=${JSON.stringify(BUILD_ID_HEADER)};
 const SCOPE_HEADER=${JSON.stringify(CLIENT_SCOPE_HEADER)};
-let SKEWED=false;`.trim();
+let SKEWED='';
+let SERVER=BUILD_ID;`.trim();
 }
 
 function retainedCaches(buildIds: readonly string[]): readonly string[] {
@@ -256,14 +258,54 @@ async function warm(href){
   const url=new URL(href);
   if(url.origin!==self.location.origin||NEVER_CACHE.some((p)=>url.pathname.startsWith(p)))return;
   const rule=ruleFor(url);
-  if(!rule||rule.c!=='pages')return;
+  if(!rule||rule.c==='runtime')return;
   const fn=STRATEGIES[rule.s];
   if(!fn)return;
   const req=new Request(url.href,{headers:withBuild(new Headers())});
   const copies=[];
-  // The plain offline document, never pageOffline: that one waits for THIS warm-up to finish.
-  try{await fn(req,cacheName(rule.c),()=>offlineFallback(req),(p)=>copies.push(p))}catch(e){}
+  // A precached page is here already: what it names is read off that copy. Any other gets the plain
+  // offline document, never pageOffline: that one waits for THIS warm-up to finish.
+  try{
+    const page=rule.c==='precache'?await(await openCache(PRECACHE)).match(req):
+      await fn(req,cacheName(rule.c),()=>offlineFallback(req),(p)=>copies.push(p));
+    // Beside the page it was redirected to; of one that ended on another origin nothing is read.
+    const at=page&&new URL(page.url||url);
+    if(at&&at.origin===url.origin&&page.ok&&ours(page))await keepNamed(await page.text(),at);
+  }catch(e){}
   await Promise.all(copies);
+}
+// And what that page was loaded with, its stylesheet first of all: it arrived before the worker did
+// too, and a page answered offline without it has no style. Each by the asset rule it falls under,
+// one at a time; the browser's own cache usually has the bytes. NAMED is a guess at the tags that load
+// one: any link (the preload of an island's chunk is one), script or meta (one says where a worker
+// is), and the asset rule decides. Not an island's data-x-entry: that chunk is kept when it is asked
+// for, and one that waits to be seen or pressed may never be. Judged by its path, as the fetch
+// handler judges it, however it is spelled.
+const NAMED=/<(?:link|script|meta)(?=\\s)[^>]*?\\s(?:href|src|content)\\s*=\\s*["']?([^"'\\s>]+)/gi;
+// Not a parser: comments are out and so is a script's text, whichever starts first, and an address is one
+// under the page's <base>, where it has one.
+const TEXT=/<!--[\\s\\S]*?(?:-->|$)|(<script(?=[\\s/>])[^>]*>)[\\s\\S]*?(?:<\\/script(?=[\\s/>])|$)/gi;
+const BASE=/<base(?=\\s)[^>]*?\\shref\\s*=\\s*["']?([^"'\\s>]+)/i;
+async function keepNamed(markup,at){
+  const html=markup.replace(TEXT,'$1');
+  const base=BASE.exec(html);let page=at;
+  if(base)try{page=new URL(base[1],at)}catch(e){}
+  const listed=await caches.open(PRECACHE);const missing=new Set();
+  for(const u of new Set([...html.matchAll(NAMED)].map((m)=>m[1]))){
+    let url;try{url=new URL(u,page)}catch(e){continue}
+    if(url.origin!==self.location.origin||NEVER_CACHE.some((p)=>url.pathname.startsWith(p)))continue;
+    const rule=ROUTE_RULES.find((r)=>r.a&&new RegExp(r.p).test(url.pathname));
+    if(!rule)continue;
+    const req=new Request(url.href);const copies=[];
+    if(PRECACHED_ASSETS.has(req.url)){
+      if(!await listed.match(req,{ignoreVary:true}))missing.add(req.url);
+      continue
+    }
+    try{await STRATEGIES[rule.s](req,cacheName(rule.c),undefined,(p)=>copies.push(p))}catch(e){}
+    await Promise.all(copies);
+  }
+  // The install's to keep, and asked for again where it could not.
+  if(missing.size)await fill(PRECACHE_MANIFEST.filter((e)=>missing.has(new Request(e.url).url)));
 }`.trim();
 }
 
@@ -296,6 +338,8 @@ const SKEW_STATUS = 409;
  * worker from before 22.3.2 is the one answering in between.
  */
 function fetchBlock(personalPages: PersonalPages): string {
+  // Only the mode that keeps a member's pages has to know who answered.
+  const told = personalPages === 'last-member' ? '.then(whose(event))' : '';
   return `
 function ruleFor(url){
   for(const r of ROUTE_RULES){if(new RegExp(r.p).test(url.pathname))return r}
@@ -326,7 +370,7 @@ self.addEventListener('fetch',(event)=>{
   // A navigation's preload is the browser's own request, so it carries no build id: skew is read
   // off the ANSWER instead (seenBuild), which is the new build's document in one round trip.
   const pre=req.mode==='navigate'&&event.preloadResponse?Promise.resolve(event.preloadResponse).then((r)=>{if(r)seenBuild(r);return r}):undefined;
-  const answer=fn(tagged,cacheName(rule.c),fallbackFor(rule,req),(p)=>event.waitUntil(p),pre).then((res)=>healSkew(req,res));
+  const answer=fn(tagged,cacheName(rule.c),fallbackFor(rule,req),(p)=>event.waitUntil(p),pre).then((res)=>{if(!rule.a&&FROM_NETWORK.has(res))heard(res);return healSkew(req,res)})${told};
   event.respondWith(answer);
   // After the answer, never before it: a visit THIS build served is when a missing entry can be had.
   if(isVisit(req))event.waitUntil(answer.then((res)=>{if(res.ok&&ours(res))return refill(FROM_NETWORK.has(res))}).catch(()=>{}));
@@ -337,12 +381,19 @@ self.addEventListener('fetch',(event)=>{
 // sign-in. Answer from the preload (net: an empty or failed one is the single fetch instead).
 function passThrough(event){
   if(event.request.mode!=='navigate'||!event.preloadResponse)return;
-  event.respondWith(net(event.request,event.preloadResponse));
+  event.respondWith(net(event.request,event.preloadResponse)${told});
+}
+// The build of the server's latest answer. Never a cached copy's, nor an asset's: the browser's own
+// cache hands those over with the headers they were stored with.
+function heard(res){
+  const server=res.headers.get(BUILD_HEADER);
+  if(server!==null)SERVER=server;
+  return server
 }
 function seenBuild(res){
-  const server=res.headers.get(BUILD_HEADER);
+  const server=heard(res);
   if(SKEWED||server===null||server===BUILD_ID)return;
-  SKEWED=true;
+  SKEWED=server;
   self.clients.matchAll({type:'window'}).then((cs)=>{for(const c of cs)c.postMessage({type:${JSON.stringify(APP_UPDATE_MESSAGE)},to:server})}).catch(()=>{});
 }
 function withBuild(headers){
@@ -360,10 +411,10 @@ async function healSkew(req,res){
   // waiting worker takes over only when every client is released, and the refusal page is
   // what the client is now holding, so the app that would post skip-waiting never runs.
   // Answering the request for real is what breaks that loop.
-  SKEWED=true;
+  SKEWED=server;
   const cs=await self.clients.matchAll({type:'window'});
   for(const c of cs)c.postMessage({type:${JSON.stringify(APP_UPDATE_MESSAGE)},to:server});
-  return fetch(new Request(req,{headers:withBuild(req.headers)}));
+  return net(new Request(req,{headers:withBuild(req.headers)}));
 }`.trim();
 }
 
@@ -374,6 +425,12 @@ async function healSkew(req,res){
  * the offline mutation queue was never drained on exactly the browsers the fallback exists for.
  * Silent, too: no rejection, no request, no log. The worker answers it by telling EVERY open tab
  * to drain (`drainOutbox`), because the outbox lives in the pages, not here.
+ *
+ * `AppUpdateAvailable` is a QUESTION here, answered with the build the server named last (`SERVER`),
+ * this worker's own until it names one. The notice itself goes out once, and an island that mounted
+ * after it never heard that its page was stale. Not `SKEWED`, which holds the first other build for
+ * good: while a deploy rolls, a server on its way out answers too, and every page of the new build
+ * would be offered a reload that leads to itself.
  *
  * Gated on the capability, because `drainOutbox` is only emitted with `backgroundSyncSource`. An
  * unconditional branch would answer the message with a `ReferenceError` inside `waitUntil`, which
@@ -387,6 +444,7 @@ function messageBlock(backgroundSync: boolean): string {
 self.addEventListener('message',(event)=>{
   const d=event.data||{};
   if(d.type==='skip-waiting')self.skipWaiting();
+  if(d.type===${JSON.stringify(APP_UPDATE_MESSAGE)})event.source&&event.source.postMessage({type:${JSON.stringify(APP_UPDATE_MESSAGE)},to:SERVER});
   if(d.type==='build-id')event.source&&event.source.postMessage({type:'build-id',buildId:BUILD_ID});
   if(d.type===${JSON.stringify(CLEAR_PAGES_MESSAGE)})event.waitUntil(clearPages().then(()=>event.source&&event.source.postMessage({type:${JSON.stringify(PAGES_CLEARED_MESSAGE)}})));${flush}
 });`.trim();

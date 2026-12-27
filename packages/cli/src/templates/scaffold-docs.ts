@@ -9,7 +9,7 @@
 import { LINE_CEILING } from '../workspace-checks';
 import { githubFiles } from './github/ci.yml';
 import type { GeneratedFile, NameSet } from './naming';
-import { S3_GATEWAY_IMAGE } from './pinned-images';
+import { NATS_IMAGE, POSTGRES_IMAGE, S3_GATEWAY_IMAGE } from './pinned-images';
 import { binFiles } from './scaffold-bin';
 import { claudeFiles } from './scaffold-claude';
 import { containerFiles } from './scaffold-container';
@@ -29,8 +29,11 @@ import { testServicesFiles } from './scaffold-test-services';
  * 13,595 B and `saas` to 13,870 B.
  * Then +97 B: the jobs row naming `unawaited-enqueue` took the default to 13,692 B and `saas` to
  * 13,967 B.
+ * Then +198 B: the test-time row naming `frozen-clock-limit`, gated in a new app. For the name the
+ * budget tests use (`dashboardapp`) the default went from 13,706 B to 13,904 B and `saas`, still the
+ * largest, from 13,981 B to 14,179 B, so the cap went from 14,000.
  */
-export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 14_000;
+export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 14_200;
 
 /**
  * The one convention file, under two names: `CLAUDE.md` holds it and `AGENTS.md` is a relative
@@ -71,6 +74,7 @@ queries, jobs, MCP tools, published operations and tests it touches, each with p
 | Errors | never \`throw new Error\` — declare each code once, \`defineError({ code, title, status, cause, fix })\` from \`@ultimat3/core/page\`, and throw its class; never a handwritten \`UltimateError\` subclass | \`bare-error\`, \`error-declared\` |
 | Money | \`{ minor, currency }\`, never a float — \`money()\` on the column | the type: \`price: 19.99\` is TS2322, \`number\` is not \`MoneyInput\` |
 | Time | store UTC, format with an explicit IANA time zone | \`unzoned-date\` |
+| Test time | \`Date.now()\` is frozen in a test, so \`Date.now() - started\` does not measure the work: read \`performance.now()\`, or \`advanceClock(ms)\` and expect the exact value | \`frozen-clock-limit\` |
 | Strings | every user-facing string goes through \`t()\` | \`untranslated-string\` |
 | Colour | semantic tokens only, never a raw hex | \`raw-colour\` |
 | Lengths | a length is a token or \`rem()\`, never a raw \`px\` | \`raw-length\` |
@@ -261,7 +265,7 @@ const composeDev = (
 # production topology is docker-compose.prod.yml, and it is a different file for a reason.
 ${devProjectBlock(app)}services:
   db:
-    image: postgres:18-alpine
+    image: ${POSTGRES_IMAGE}
     environment:
       POSTGRES_PASSWORD: ${app.kebab}
       POSTGRES_DB: ${app.kebab}
@@ -270,7 +274,7 @@ ${devProjectBlock(app)}services:
       test: ['CMD-SHELL', 'pg_isready -U postgres']
       interval: 5s
   nats:
-    image: nats:2-alpine
+    image: ${NATS_IMAGE}
     command: ['-js']
     ports: ['127.0.0.1:4222:4222']
   # Versity S3 Gateway over a directory: a directory under /data is a bucket, so the volume mounted

@@ -3,7 +3,16 @@
 // inside `args.input`. A denied row is still dropped rather than raised.
 
 import { describe, expect, test } from 'bun:test';
-import { ctxOf } from '@ultimat3/core';
+import {
+  type Actor,
+  ctxOf,
+  memoryErrorReporter,
+  resetErrorReporting,
+  UltimateError,
+  userActor,
+  uuidV7,
+} from '@ultimat3/core';
+import { installErrorReporter } from '@ultimat3/core/adapter';
 import { isRow, type LiveRow } from './json';
 import { authorizeWithPolicy, visibleWithPolicy } from './policy-gate';
 
@@ -49,7 +58,7 @@ describe('visibleWithPolicy', () => {
 
     await expect(visible({ actor: null, row, input })).resolves.toBe(true);
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.row).toEqual(row);
+    expect(seen[0]?.row).toBe(row);
     expect(seen[0]?.input).toEqual(input);
   });
 
@@ -83,26 +92,36 @@ describe('visibleWithPolicy', () => {
     await expect(visible({ actor: null, row, input })).resolves.toBe(false);
   });
 
-  test('a rule that throws is a failure, not a denial — it reaches the caller', async () => {
-    // The bug this pins: a bare `catch { return false }` read a dead database as "you may not see
-    // this row". The rows leave the screen, `live.rows_denied` counts the drop, and no error ever
-    // reaches the node — an outage published as a permission change.
+  test('a row the rule throws on is not admitted, and the error is reported once', async () => {
+    // A rule is pure, so what it throws on is that row: every subscriber to a list with it in would
+    // be refused. Never in silence: a bare `catch { return false }` is an outage read as a denial.
+    const reporter = memoryErrorReporter();
+    installErrorReporter(reporter);
+    // Once per process and query, so a name no other run has used.
+    const name = `posts.${uuidV7()}`;
     const visible = visibleWithPolicy(
       {
         kind: 'permission' as const,
         label: 'row:read',
         permissions: [],
         children: [],
-        run: () => {
-          // A `TypeError` on purpose: what the gate must not do is read *any* non-denial as one,
-          // and a framework error would leave "it matched a code" as an explanation for passing.
-          throw new TypeError('connection pool exhausted');
+        run: (args: SeenArgs) => {
+          // Throws on 'row-42' as an app's own rule does: that row has no `author`.
+          if (isRow(args.row) && args.row.id !== 'row-7')
+            Reflect.ownKeys(args.row['author'] as object);
+          return ALLOWED;
         },
       },
-      options(),
+      { ...options(), query: name },
     );
 
-    await expect(visible({ actor: null, row, input })).rejects.toThrow('connection pool exhausted');
+    await expect(visible({ actor: null, row, input })).resolves.toBe(false);
+    await expect(visible({ actor: null, row, input })).resolves.toBe(false);
+    await expect(visible({ actor: null, row: { id: 'row-7' }, input })).resolves.toBe(true);
+    expect(reporter.events.map((event) => [event.source, event.scope.operation])).toEqual([
+      ['realtime', `query.${name}`],
+    ]);
+    resetErrorReporting();
   });
 });
 
@@ -126,5 +145,52 @@ describe('authorizeWithPolicy', () => {
       options(),
     );
     await expect(authorize({ actor: null, input })).rejects.toThrow(/row:read denied/);
+  });
+});
+
+describe('a scope the live window cannot serve', () => {
+  const tree = [{ or: [{ column: 'authorId', op: 'eq' as const, value: 'u-1' }] }];
+  const member = userActor({ id: 'u-1' });
+  const admin = userActor({ id: 'u-2', roles: ['admin'] });
+  const scopedPolicy = () => ({
+    ...spyPolicy([], () => true),
+    scope: (actor: Actor | null) => (actor?.roles.includes('admin') === true ? [] : tree),
+  });
+
+  test('admits no row, so an actor that changes under an open subscription is served none', async () => {
+    const visible = visibleWithPolicy(scopedPolicy(), options());
+    await expect(visible({ actor: member, row, input })).resolves.toBe(false);
+    await expect(visible({ actor: null, row, input })).resolves.toBe(false);
+    await expect(visible({ actor: admin, row, input })).resolves.toBe(true);
+  });
+
+  test('a gate with no relation compares by what the values are, and still asks the scope', async () => {
+    const own = {
+      ...spyPolicy([], () => true),
+      scope: (actor: Actor | null) => [{ column: 'authorId', op: 'eq' as const, value: actor?.id }],
+    };
+    const visible = visibleWithPolicy(own, options());
+    await expect(visible({ actor: member, row: { ...row, authorId: 'u-1' }, input })).resolves.toBe(
+      true,
+    );
+    await expect(visible({ actor: member, row, input })).resolves.toBe(false);
+    await expect(visible({ actor: null, row, input })).resolves.toBe(false);
+  });
+
+  test('a scope that throws is a failure, not a denial', async () => {
+    const visible = visibleWithPolicy(
+      {
+        ...spyPolicy([], () => true),
+        scope: () => {
+          throw new UltimateError({
+            code: 'X_DB_UNAVAILABLE',
+            cause: 'the graph did not load',
+            fix: 'x doctor --json',
+          });
+        },
+      },
+      options(),
+    );
+    await expect(visible({ actor: member, row, input })).rejects.toThrow('the graph did not load');
   });
 });

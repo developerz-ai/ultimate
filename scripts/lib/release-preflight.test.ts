@@ -51,6 +51,8 @@ describe('unit · a release refuses a working tree with changes in it', () => {
 
   test('the release notes alone are not dirt: the bump promotes them', () => {
     expect(treeDirtyFindings(' M docs/changelog/unreleased.md', RERUN)).toEqual([]);
+    expect(treeDirtyFindings('?? docs/changelog/unreleased/', RERUN)).toEqual([]);
+    expect(treeDirtyFindings(' M docs/changelog/unreleased/form.md', RERUN)).toEqual([]);
   });
 
   test('the release notes do not excuse anything beside them', () => {

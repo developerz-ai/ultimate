@@ -4,6 +4,7 @@
 
 import { t, validate } from '@ultimat3/schema';
 import { storeAttachments } from './inbound-attachments';
+import { inboundDate } from './inbound-date';
 import type {
   InboundAttachmentOptions,
   InboundMessage,
@@ -36,12 +37,6 @@ export interface ReadInboundInput {
   readonly attachments: InboundAttachmentOptions | false;
 }
 
-function dateOf(value: string | undefined): Date | undefined {
-  if (value === undefined) return undefined;
-  const at = new Date(value);
-  return Number.isNaN(at.getTime()) ? undefined : at;
-}
-
 export async function readInbound(input: ReadInboundInput): Promise<InboundMessage> {
   const parsedRow = validate(rowSchema, input.payload);
   if (parsedRow.issues !== undefined) throw inboundMalformed('row');
@@ -72,7 +67,7 @@ export async function readInbound(input: ReadInboundInput): Promise<InboundMessa
     cc: addresses('cc'),
     replyTo: addresses('reply-to'),
     subject: header('subject') ?? '',
-    date: dateOf(header('date')),
+    date: inboundDate(header('date')),
     text: parsed.text,
     html: parsed.html,
     headers: parsed.headers,

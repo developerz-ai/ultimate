@@ -293,6 +293,18 @@ describe('stampReleaseFiles', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  test('a note the release took is removed, and named as written', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'release-stamp-'));
+    await Bun.write(join(dir, 'note.md'), '- a');
+    const edits = [{ path: join(dir, 'note.md'), remove: true }] as const;
+    expect(await stampReleaseFiles(dir, edits)).toEqual({ written: ['note.md'], findings: [] });
+    expect(await Bun.file(join(dir, 'note.md')).exists()).toBe(false);
+    expect((await stampReleaseFiles(dir, edits)).findings[0]?.cause).toContain(
+      'stopped at note.md',
+    );
+    await rm(dir, { recursive: true, force: true });
+  });
+
   // The manifest loop in `release.ts` wrote 48 files with no `try`: a throw on the 20th left 19
   // bumped and a stack trace, and the operator had to diff the tree to learn which.
   test('a write that throws stops the bump and names what was already written', async () => {

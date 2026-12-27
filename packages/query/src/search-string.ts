@@ -3,6 +3,7 @@
 // browser client imports it, and it imports nothing that registers a code table.
 
 import { isJsonObject } from '@ultimat3/core/page';
+import { QueryInputNullItemError } from './input-null-error';
 import type { PageControls } from './page-controls';
 import { PAGE_AFTER_KEY, PAGE_FIRST_KEY } from './page-keys';
 
@@ -23,6 +24,10 @@ export const NULL_NAMES = '_null';
  * key, and `searchInputOf` (`input-shape.ts`) puts it back. Sending nothing read as "no filter":
  * `{ teams: [] }`, a member of no team, was answered every team's rows. A server from before the
  * two keys refuses them as undeclared input (`X_INPUT_INVALID`), so it never answers the wider read.
+ *
+ * A `null` or `undefined` INSIDE a list has no name to go under: it arrived as that word and matched
+ * other rows than the same call in process. Refused here, when one is sent, so a declaration that admits
+ * one still serves every call without it.
  */
 export function searchOf(input: unknown, page?: PageControls): string {
   const params = new URLSearchParams();
@@ -32,7 +37,10 @@ export function searchOf(input: unknown, page?: PageControls): string {
       if (value === undefined) continue;
       const items = value === null ? [] : Array.isArray(value) ? value : [value];
       if (items.length === 0) params.append(value === null ? NULL_NAMES : EMPTY_NAMES, key);
-      for (const item of items as readonly unknown[]) params.append(key, wireText(item));
+      for (const item of items as readonly unknown[]) {
+        if (item === null || item === undefined) throw new QueryInputNullItemError(key);
+        params.append(key, wireText(item));
+      }
     }
   }
   if (page !== undefined) {

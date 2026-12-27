@@ -9,7 +9,7 @@ export const UPGRADE_MESSAGES = {
     'agent kit: {created} written, {updated} refreshed, {unchanged} already current',
   'cli.upgrade.kit.file': '  {action} {path}',
   'cli.upgrade.kit.unreported':
-    'agent kit: the installed CLI has no x kit, so nothing was written — after the next hop run: bunx x kit',
+    'agent kit: the installed CLI has no x kit, so nothing was written — after the next hop run: {kit}',
   'cli.upgrade.kit.finding': 'agent kit, yours to resolve: {code} {at} — fix: {fix}',
   'cli.upgrade.atLatest': 'already at {version}, the newest release',
   'cli.upgrade.atTarget': 'already at {version}; {next} is the next release',
@@ -64,6 +64,7 @@ export const UPGRADE_MESSAGES = {
   'cli.upgrade.plan.searchFailed':
     'files unknown: git grep could not search the tree — run git grep -n -w <name> -- . yourself',
   'cli.upgrade.guard': 'guard, yours to take or leave: {fix}',
+  'cli.upgrade.advice': 'advice, no edit is owed: {cause} — to have it: {fix}',
   'cli.upgrade.doctorWarning': 'doctor warning: {code}, red on the next major — fix: {fix}',
   'cli.upgrade.guardInstalled':
     'guard installed: guards/{name}.ts, from this release (delete the file to drop the rule)',

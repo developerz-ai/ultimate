@@ -3,6 +3,7 @@
 // work back to the reader.
 
 import { ENV_EXAMPLE_PATH, errorDocsUrl } from '@ultimat3/core';
+import { misplacedRouteFindings } from './app-boundaries-route-files';
 import { REQUIRED_BUN, versionAtLeast } from './app-root';
 import { doctorSpec } from './cmd-doctor-spec';
 import { pendingCodemodFindings } from './codemods/pending';
@@ -35,6 +36,7 @@ import { doctorWarnings, withDoctorWarnings } from './doctor-warnings';
 import { ICON_SOURCE } from './icon-assets';
 import { msg } from './messages';
 import type { CommandResult, Finding } from './output';
+import type { ReaderOptions } from './output-findings';
 import { cliVersion } from './registry';
 import { withAppTls } from './runtime-database-ssl';
 import { quoteArg } from './shell-quote';
@@ -192,7 +194,10 @@ export interface DoctorReportProbe extends DoctorProbe {
 }
 
 /** The whole report over one probe: the verdict, then the listings and warnings beside it. */
-export async function reportDoctor(probe: DoctorReportProbe): Promise<CommandResult> {
+export async function reportDoctor(
+  probe: DoctorReportProbe,
+  reader?: ReaderOptions,
+): Promise<CommandResult> {
   // A listing that throws costs that listing, reported beside the rest (`doctor-guarded.ts`).
   const failed: Finding[] = [];
   const inApp = <T>(name: string, read: (root: string) => Promise<T>, none: T): Promise<T> => {
@@ -253,6 +258,8 @@ export async function reportDoctor(probe: DoctorReportProbe): Promise<CommandRes
   const superseded = await inApp('superseded workarounds', supersededFindings, []);
   const floors = await inApp('advisory floors', advisoryFloorFindings, []);
   const kit = await inApp('agent kit', kitWarnings, []);
+  // A page the scan never reads: its URL is a 404, and nothing else here lists pages.
+  const misplaced = await inApp('misplaced pages', misplacedRouteFindings, []);
   // An `x upgrade` driven by a CLI older than the codemod engine left files it owed.
   const codemods = await inApp(
     'pending codemods',
@@ -260,8 +267,9 @@ export async function reportDoctor(probe: DoctorReportProbe): Promise<CommandRes
     [],
   );
   const reported = counted === undefined ? reminded : withProcessesReport(reminded, counted);
-  return withDoctorWarnings(withBrowserReport(reported, browser), [
+  const told = [
     ...warnings,
+    ...misplaced,
     ...(counted === undefined ? [] : processesWarnings(counted)),
     ...vendoredGuardWarnings(guardEntries),
     ...browserWarnings(browser),
@@ -270,7 +278,8 @@ export async function reportDoctor(probe: DoctorReportProbe): Promise<CommandRes
     ...kit,
     ...codemods,
     ...failed,
-  ]);
+  ];
+  return withDoctorWarnings(withBrowserReport(reported, browser), told, reader);
 }
 
 export const doctorCommand: CliCommand = {
@@ -280,7 +289,7 @@ export const doctorCommand: CliCommand = {
     const probe = probeFor(ctx.cwd, ctx.bunVersion, port, ctx.env);
     const { root } = probe;
     const databaseUrl = () => withAppTls(root, ctx.env['DATABASE_URL'], ctx.env);
-    return reportDoctor({
+    const asked: DoctorReportProbe = {
       ...probe,
       browser: () => browserProbe(root, ctx.env),
       release: cliVersion(),
@@ -288,6 +297,7 @@ export const doctorCommand: CliCommand = {
       ...(root === undefined
         ? {}
         : { processes: () => processesFact(hostProcessesSources(root, ctx.env, databaseUrl)) }),
-    });
+    };
+    return reportDoctor(asked, ctx.reader);
   },
 };

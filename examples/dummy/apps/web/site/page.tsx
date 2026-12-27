@@ -17,7 +17,10 @@ import styles from './page.module.scss';
 
 export const config = defineRoute({
   render: 'static',
-  offline: 'precache',
+  // Kept from the first visit on that the service worker sees, and the one that installs it counts.
+  // 'precache' is a download for every visitor, opened or not, and once per locale: for the offline
+  // document, and a page that has to open unvisited.
+  offline: 'runtime',
   /** Nothing here needs JavaScript: the nav toggle is CSS, the form posts natively. */
   hydrate: 'never',
   // measured: 0 B (2026-11-28; x build --target static) — why: unchanged. `Aurora` is its CSS

@@ -311,6 +311,7 @@ export function deviceSocket(options: DeviceSocketOptions): DeviceSocket {
           deviceId,
           reason:
             'this process never attached the declaration to a bus (the boot attaches every declared deviceSocket)',
+          delivered: false,
         });
       }
       return await bus.request(
@@ -335,6 +336,7 @@ export function deviceSocket(options: DeviceSocketOptions): DeviceSocket {
           deviceId,
           reason:
             'this process never attached the declaration to a bus (the boot attaches every declared deviceSocket)',
+          delivered: false,
         });
       }
       return await bus.disconnect(

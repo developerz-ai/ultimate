@@ -53,12 +53,11 @@ export const config = defineRoute({
   offline: 'runtime',
   hydrate: 'idle',
   // What each earlier raise bought is in this file's `git log`.
-  // measured: 304,229 B (2026-12-24; x build --target static; was 299,476) — why: the page boot
-  // +4,405 B (90,397 → 94,802): a queued write is asked about by whichever tab is still open, a
-  // replay nobody answers is given up on after 60 s, a write that may have been saved in spite of an
-  // error is said to the person, and a hidden tab stays connected. The run console +175 B: its two
-  // fields have labels a person can see. Raised 293kb → 297.5kb.
-  budget: { js: '297.5kb' },
+  // measured: 310,407 B (2026-12-27; x build --target static; main built the same way: 309,383) — why:
+  // the page boot +1,024 B: rows that share an id are told apart by their record key, in a live window
+  // and in the place a page comes back with, and `core`'s actor says which facts it knows by name
+  // alone. Raised 303kb → 303.5kb.
+  budget: { js: '303.5kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.
   load: async ({ url }) => ({
     connections: await runConnections({ orgId: useActor().orgId }),

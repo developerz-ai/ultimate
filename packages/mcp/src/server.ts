@@ -8,6 +8,7 @@ import { outcomeForResult } from './audit';
 import type { McpAuditor } from './audit-hook';
 import { LOG_ONLY_AUDITOR, mcpAuditor } from './audit-hook';
 import { McpProtocolError, McpScopeDeniedError, TOOL_UNKNOWN_FIX } from './errors';
+import { callerLeft } from './failure-report';
 import { metaCall } from './meta-call';
 import { META_UNKNOWN_FIX } from './meta-errors';
 import type { MetaResource } from './meta-surface';
@@ -46,7 +47,7 @@ import {
 } from './server-voice';
 import { assertTenant, listTenantsTool, tenantStep, withTenantArg } from './tenant';
 import { tenantDoor, tenantsCall } from './tenant-discover';
-import { admitted, thrownResponse } from './tool-thrown';
+import { admitted, thrownResponse, transferToolError } from './tool-thrown';
 import { inputRequiredFor } from './url-elicitation';
 import type { JsonRpcId, JsonRpcRequest, JsonRpcResponse, McpWire, ServerInfo } from './wire';
 import {
@@ -99,10 +100,9 @@ export function mcpServer(input: McpServerInput = {}): McpServer {
     {
       catalog: input.catalog,
       tenant,
-      tools: all,
       surface: input.surface,
-      groups: input.groups,
       split: input.split,
+      views: new WeakMap(),
     },
   );
 }
@@ -184,7 +184,9 @@ export class McpServer {
         supported: METHODS[era],
       });
     }
-    return era === 'modern' ? stamped(answer, body.method, this.serverInfo) : answer;
+    return era === 'modern'
+      ? transferToolError(answer, stamped(answer, body.method, this.serverInfo))
+      : answer;
   }
 
   /** One method of `METHODS[era]`, answered. */
@@ -212,7 +214,9 @@ export class McpServer {
         return resultResponse(id, { resourceTemplates: [] });
       case 'tools/list': {
         const view = await this.viewFor(caller);
-        if ('error' in view) return catalogRefusal(id, view.error, this.voice.errorAudience);
+        if ('error' in view) {
+          return catalogRefusal(id, view.error, this.voice.errorAudience, caller);
+        }
         return resultResponse(id, { tools: this.listIn(view, caller) });
       }
       case 'tools/call':
@@ -333,7 +337,10 @@ export class McpServer {
     }
     const view = await this.viewFor(who);
     if ('error' in view) {
-      return thrownResponse(id, name, view.error, who, this.voice.errorAudience, this.audit);
+      // A resolver cut short by the caller's hang-up is that, and no fault of the catalog's.
+      const { error } = view;
+      const thrown = callerLeft(error.sourceError) ? error.sourceError : error;
+      return thrownResponse(id, name, thrown, who, this.voice.errorAudience, this.audit);
     }
     const meta = metaServed(view.meta, who);
     if (meta !== undefined) {
@@ -349,7 +356,7 @@ export class McpServer {
             thrownResponse(at, tool, error, who, this.voice.errorAudience, this.audit),
         },
         meta,
-        { id, name, rawArgs, caller: who },
+        { id, name, rawArgs, caller: who, signal },
       );
       if (answered !== undefined) return answered;
     }

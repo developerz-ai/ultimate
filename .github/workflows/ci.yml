@@ -17,7 +17,8 @@ name: ci
 # beside it: can this diff reach the jobs that read no prose at all (`changes`)? A diff of wiki,
 # docs and root markdown alone skips those six and `packages`; the gate, its verdict and the app
 # gates always run. `changes` also hands `scaffold-smoke` its rows: three on a pull request away
-# from the scaffold code, every one otherwise — and every one each week (`schedule`, below).
+# from the scaffold code, every one otherwise — and every one each week (`schedule`, below). The
+# push of such a pull request runs the rows that were left out.
 #
 # There is still no `lint`, `typecheck`, `boundaries` or `test` job BESIDE the gate — that is the
 # second path axiom 1 forbids, and it once cost ~2.2 runner-minutes for checks the gate then ran
@@ -42,8 +43,7 @@ on:
   # The weekly full run on main (Monday): every job a `schedule` run is eligible for (not the
   # pull-request-only `flaky` and `release-rehearsal`, nor `deploy-proof`), every scaffold row. A pull request away from the
   # scaffold code runs three of `scaffold-smoke`'s rows (`scripts/lib/ci/scaffold-matrix.ts`), so a
-  # shape-only regression from elsewhere is caught on a push `tested` did not skip, here at the
-  # latest, and in any case on the release commit, which `tested` never skips. Weekly,
+  # shape-only regression from elsewhere is caught on the push that merges it. Weekly,
   # not nightly, since 2026-11-28: ~100 runner-minutes a night for a matrix most nights repeated
   # unchanged. A red run opens or updates one `ci-nightly` issue (`ci-nightly.yml`, the name kept
   # so the open issue still matches) and a green one closes it. Clear of flake-hunt (02:23),
@@ -52,8 +52,7 @@ on:
     - cron: '11 3 * * 1'
 
 # A newer push to a PULL REQUEST supersedes the in-flight run for that branch: CI is a signal, not
-# an archive. A push to `main` never supersedes anything, and the group is keyed by SHA there so it
-# cannot.
+# an archive. Every other run is in a group of its own, by its run id, and supersedes nothing.
 #
 # It was `group: …-${{ github.ref }}` with `cancel-in-progress: true` unconditionally, and every
 # push to main shares one ref. Merge two PRs ninety seconds apart and the FIRST commit's run was
@@ -62,16 +61,20 @@ on:
 # `success`. The image for the first commit never shipped, and the log read like a red gate on a
 # commit whose gate never ran.
 #
-# Keying pushes by SHA rather than setting `cancel-in-progress: false` for them: a shared group with
-# no cancellation SERIALISES, so the second merge would wait out the first's full run before
-# starting. Per-SHA groups let both run, and neither can cancel the other.
+# A group of its own rather than a shared one with `cancel-in-progress: false`: that SERIALISES, so the
+# second merge would wait out the first's full run before starting. And it still loses runs: a group
+# holds one running and one PENDING run, and a newer one takes the pending one's place. Keyed by SHA, as
+# it was until 2026-12-27, the weekly run and one asked for by hand behind the push of the same commit
+# were three in one group. Nothing asks two runs of one commit to wait for each other: the timings are
+# saved by run id, the deploys and the release have groups of their own.
 #
 # Only a FIRST attempt cancels. A pull request's group is its ref, so `gh run rerun` of an older run
 # (a job GitHub never acquired a runner for, say) joined the group as the newest member and
 # cancelled the run of the commit actually at the head of the branch. A new push is always attempt
-# 1 and still supersedes the stale run; a rerun waits its turn and never cancels anything.
+# 1 and still supersedes the stale run. A rerun is not in that group at all but in one of its own:
+# waiting there, it took the place of the newest commit's run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 permissions:
@@ -94,12 +97,16 @@ jobs:
   # Did a green pull-request run already test THIS tree? Plan 101, 33-ops-ci: 55 of 81 pushes to
   # main (2026-10-24 to 11-02) carried a tree a green PR run had already tested, and each re-ran
   # ~34 runner-minutes and held the demo image ~5 minutes. `x ci tested` answers it, and every job
-  # that run already answered carries ONE `if` on the answer — `deploy-proof` keeps its own rule.
+  # that run already answered carries ONE `if` on the answer — `deploy-proof` keeps its own rule, and
+  # `scaffold-smoke` runs the rows the reused run left out: a sample of three proves three.
   #
   # `tested: true` needs all of: the subject ends `(#N)`, PR N merged as this commit, its head is
-  # in this repository, its head tree is this tree, and the newest same-repository ci.yml run on
-  # that head concluded `success` under 24 h ago (wiki/CLI-Reference-Tools.md#x-pr--x-ci). Any doubt,
-  # an API failure included, is `false`: a full run. The command exits 0 on every answer, and each
+  # in this repository, the newest same-repository ci.yml run on that head concluded `success` under
+  # 24 h ago, and the tree that run tested is this tree (wiki/CLI-Reference-Tools.md#x-pr--x-ci). A
+  # pull request's run tests the MERGE of its head into the base of that moment, so `verify` records
+  # that tree and the base's, and the push has to be the same change of the same tree; a run that
+  # recorded none is read by its head's. Any doubt, an API failure included,
+  # is `false`: a full run. The command exits 0 on every answer, and each
   # `gh` call is killed past its own deadline (`x ci tested`'s `api` answer), so this job goes red
   # only on a broken step. Red, timed out or cancelled, it never skips anything: each job below
   # opens its `if` with `!cancelled()` — a bare `needs.…` test implies `success()`, and every job
@@ -122,6 +129,9 @@ jobs:
       pull-requests: read
     outputs:
       tested: ${{ steps.tested.outputs.tested }}
+      # The scaffolds the reused run left out, as a matrix, or `all` when it passed every one. Empty is
+      # no answer: no run is reused, or the step that asks died, and every scaffold of a diff of code runs.
+      scaffold: ${{ steps.scaffold.outputs.verdict }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -155,6 +165,26 @@ jobs:
           bun run x -- ci tested --repo "$GITHUB_REPOSITORY" --json > "$RUNNER_TEMP/tested.json"
           jq -r '.summary' "$RUNNER_TEMP/tested.json"
           echo "tested=$(jq -r '.data.tested' "$RUNNER_TEMP/tested.json")" >> "$GITHUB_OUTPUT"
+          echo "run=$(jq -r '.data.run // empty' "$RUNNER_TEMP/tested.json")" >> "$GITHUB_OUTPUT"
+      # A pull request away from the scaffold code runs three rows of eleven, and its green run was a
+      # push's evidence for all of them. What ran and passed is GitHub's own list of that run's jobs, a
+      # re-run's included, so no job records it and none is slower for it. No list is every row, and a
+      # push that `changes` read as prose alone still runs none (`scaffold-smoke`'s `if`).
+      - name: the scaffolds that run left out
+        id: scaffold
+        if: steps.tested.outputs.tested == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ steps.tested.outputs.run }}
+        run: |
+          set -euo pipefail
+          passed="$RUNNER_TEMP/passed-jobs.txt"
+          timeout 60 gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "success") | .name' > "$passed" || rm -f "$passed"
+          bun run scripts/ci-scaffold-rows.ts "$passed" --json > "$RUNNER_TEMP/scaffold.json"
+          jq -r '.summary' "$RUNNER_TEMP/scaffold.json"
+          verdict="$(jq -er '.data.verdict' "$RUNNER_TEMP/scaffold.json")"
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
 
   # Can this diff reach the heavy jobs at all? A pull request or push that moves only prose —
   # `wiki/`, `docs/` markdown and a plan's `status.yml`, root markdown (`scripts/ci-changes.ts`,
@@ -167,6 +197,7 @@ jobs:
   # (`packages/db/src/errors.test.ts` reads wiki/Error-Codes-db.md), but every one of those files is
   # also a `unit` file the gate runs on every diff — `packages` re-runs them under coverage, and a
   # page moves no line of source, so the prose verdict is the gate's and only the bar is skipped.
+  # Its shards do not wait for this job: each asks the same action itself (above `packages`).
   #
   # NOT a workflow `paths:` filter: that leaves every check of a skipped workflow pending forever.
   # Each skipped job still concludes — `skipped`, which no reader takes for a verdict (release.yml
@@ -186,11 +217,10 @@ jobs:
   # `bun.lock`, this file — runs three rows (~19 runner-minutes less a run); anything else, and any
   # doubt, runs every row.
   #
-  # Eight jobs wait on this one, so it fetches and installs only what the question reads: trees and
+  # Seven jobs wait on this one, so it fetches and installs only what the question reads: trees and
   # the classifier's own sources (`sparse-checkout` fetches no other blob), and Bun without the
   # dependency cache. It took 12-20 s with a whole checkout and the setup composite, ~8 s of it
-  # those two. `--no-install`: Bun resolves the workspace imports through tsconfig `paths`, and a
-  # new import from npm is red here instead of a silent download.
+  # those two. The question itself is `.github/actions/changes`.
   # `scripts/ci-workflow-shape-critical-path.test.ts` holds the sparse list to what the script loads.
   changes:
     runs-on: ubuntu-latest
@@ -205,58 +235,43 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
           sparse-checkout: |
+            .github/actions
             scripts
             packages/cli/src
             packages/core/src
             packages/schema/src
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      # Bun alone, never the setup composite: this job installs nothing.
+      - id: bun
+        run: echo "version=$(tr -d '[:space:]' < .bun-version)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/bun
         with:
-          bun-version-file: .bun-version
-          no-cache: true
-      - name: the paths this diff changed
-        env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          list="$RUNNER_TEMP/changed.txt"
-          case "$EVENT" in
-            pull_request)
-              git diff --no-renames --name-only HEAD^1 HEAD > "$list" || rm -f "$list" ;;
-            push)
-              if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
-                && git fetch --no-tags --depth=1 origin "$BEFORE"; then
-                git diff --no-renames --name-only "$BEFORE" HEAD > "$list" || rm -f "$list"
-              fi ;;
-          esac
-          if [ -f "$list" ]; then wc -l < "$list"; else echo "no list: a full run"; fi
+          bun-version: ${{ steps.bun.outputs.version }}
       - name: is every changed path prose? which scaffolds run?
         id: classify
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          bun --no-install run scripts/ci-changes.ts "$RUNNER_TEMP/changed.txt" --event "$EVENT" --json > "$RUNNER_TEMP/changes.json"
-          jq -r '.summary, (.data.code[:20][] | "  " + .)' "$RUNNER_TEMP/changes.json"
-          echo "heavy=$(jq -r '.data.heavy' "$RUNNER_TEMP/changes.json")" >> "$GITHUB_OUTPUT"
-          echo "scaffold=$(jq -c '.data.scaffold.matrix' "$RUNNER_TEMP/changes.json")" >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/changes
 
   # Does every test this pull request changed pass EVERY time? Retries and quarantine are decided
   # out (docs/architecture/14-testing-internals.md), so a flaky test is found before it merges or
-  # not at all: each changed test file of the suites the unit parts run is run five times
-  # (`bun test --rerun-each`, every run a fresh module), and any run failing is this job's red.
-  # `scripts/lib/ci/rerun-changed.ts` picks the files, at most 40 (`RERUN_CAP`; the rest are a
-  # `::notice` naming the count); no test file changed skips every step past
-  # the diff, the install included. A pull request only — a push re-runs what its PR already ran —
+  # not at all: each changed test file of the suites the unit parts run is run again in
+  # one process (`bun test --rerun-each`, every run a fresh module), and any run failing is this
+  # job's red. ALL of them, at least twice: what a test leaves behind shows on its second run. Five
+  # times while the whole stays inside about four minutes by the committed weights, the cheap files
+  # first (`scripts/lib/ci/rerun-changed.ts`). It was the first 40 of the list until 2026-12-26: they
+  # took 83 s of these minutes, and 210 more files of that pull request were never run again. The
+  # timeout is room for about 1,900 changed test files, twice each. No test file changed skips every
+  # step past the diff, the install included. A pull request only — a push re-runs what its PR already ran —
   # and beside the gate rather than in it: nothing waits on this job.
   flaky:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       # Depth 2: a pull request checks out its merge commit, whose first parent is the base tip.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
+      - uses: ./.github/actions/tmp-in-memory
       - name: the test files this pull request changed
         id: diff
         run: |
@@ -280,34 +295,34 @@ jobs:
         if: steps.diff.outputs.tests == 'true'
         run: |
           bun run scripts/lib/ci/rerun-changed.ts "$RUNNER_TEMP/changed.txt" --json > "$RUNNER_TEMP/rerun.json"
-          jq -r '.summary, (.data.paths[] | "  " + .)' "$RUNNER_TEMP/rerun.json"
-          jq -r '.data.paths[]' "$RUNNER_TEMP/rerun.json" > "$RUNNER_TEMP/rerun.txt"
-          skipped="$(jq -r '.data.skipped' "$RUNNER_TEMP/rerun.json")"
-          if [ "$skipped" -gt 0 ]; then
-            echo "::notice title=Flaky rerun capped::${skipped} changed test file(s) past the first $(jq -r '.data.cap' "$RUNNER_TEMP/rerun.json") (sorted) were not rerun. fix: bun test --rerun-each 5 <path> for each one you changed"
-          fi
-          echo "any=$(jq -r '.data.paths | length > 0' "$RUNNER_TEMP/rerun.json")" >> "$GITHUB_OUTPUT"
+          jq -r '.summary, (.data.groups[] | .times as $times | .paths[] | "  \($times)x \(.)")' "$RUNNER_TEMP/rerun.json"
+          echo "any=$(jq -r '.data.files > 0' "$RUNNER_TEMP/rerun.json")" >> "$GITHUB_OUTPUT"
       # What a unit part has before its tests: the test Postgres, origin/main as the run's base and
       # the two newest release tags (the gate's own steps say why each is fetched once, up front).
       - if: steps.select.outputs.any == 'true'
         uses: ./.github/actions/fetch-base
-      - name: test Postgres, in RAM, and the refs the scripts tests read
+      - if: steps.select.outputs.any == 'true'
+        uses: ./.github/actions/fetch-release-tags
+      - name: test Postgres, in RAM
         if: steps.select.outputs.any == 'true'
         run: |
-          docker compose -f docker/docker-compose.test.yml up -d --wait postgres
+          docker/ci/test-services.sh postgres
           grep -E '^TEST_DATABASE_URL=' docker/test-services.env >> "$GITHUB_ENV"
-          refs=""
-          for tag in $(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -2); do
-            refs="$refs +refs/tags/$tag:refs/tags/$tag"
-          done
-          # shellcheck disable=SC2086
-          [ -z "$refs" ] || git fetch --no-tags --depth=1 origin $refs
-      - name: each changed test file, five times — red if any run fails
+      # One `bun test` per group of equal runs. Every group runs, so a red one hides no other's. Both
+      # lists are read before they are used: as `< <(jq …)`, a reader that failed was a list of nothing,
+      # and the step ran no test and was green.
+      - name: every changed test file, two to five times — red if any run fails
         if: steps.select.outputs.any == 'true'
         run: |
-          mapfile -t paths < "$RUNNER_TEMP/rerun.txt"
-          bun test --parallel --rerun-each 5 "${paths[@]}"
+          failed=0
+          groups="$(jq -er '.data.groups | to_entries[] | [.key, .value.times] | @tsv' "$RUNNER_TEMP/rerun.json")"
+          while IFS=$'\t' read -r at times; do
+            files="$(jq -er --argjson at "$at" '.data.groups[$at].paths[]' "$RUNNER_TEMP/rerun.json")"
+            mapfile -t paths <<< "$files"
+            echo "${#paths[@]} file(s), $times times"
+            bun test --parallel --rerun-each "$times" "${paths[@]}" < /dev/null || failed=1
+          done <<< "$groups"
+          exit "$failed"
 
   # Would the release PR's own bump red a test this pull request leaves behind? A test that bakes
   # in the current version passes every feature PR and reds only the release PR: 31.28.0 (#1153)
@@ -339,6 +354,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - uses: ./.github/actions/tmp-in-memory
       - uses: ./.github/actions/setup
       - name: does this diff reach a version stamp
         id: due
@@ -354,18 +370,13 @@ jobs:
       # clean-tree rule a service's files could never break but whose commit range a fetch would.
       - if: steps.due.outputs.due == 'true'
         uses: ./.github/actions/fetch-base
-      - name: test Postgres, in RAM, and the refs the scripts tests read
+      - if: steps.due.outputs.due == 'true'
+        uses: ./.github/actions/fetch-release-tags
+      - name: test Postgres, in RAM
         if: steps.due.outputs.due == 'true'
         run: |
-          docker compose -f docker/docker-compose.test.yml up -d --wait postgres
+          docker/ci/test-services.sh postgres
           grep -E '^TEST_DATABASE_URL=' docker/test-services.env >> "$GITHUB_ENV"
-          refs=""
-          for tag in $(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -2); do
-            refs="$refs +refs/tags/$tag:refs/tags/$tag"
-          done
-          # shellcheck disable=SC2086
-          [ -z "$refs" ] || git fetch --no-tags --depth=1 origin $refs
       - name: the version-sensitive suites, on the stamped tree
         if: steps.due.outputs.due == 'true'
         env:
@@ -424,8 +435,8 @@ jobs:
   # `fail-fast: false`: a red part must not cancel the others. An agent fixing three things needs
   # all three findings from one run, which is the rule `x verify` itself runs every step under.
   #
-  # SERVICES are started by `docker compose` from docker/docker-compose.test.yml, not declared as
-  # `services:` here, for three reasons. A `services:` container takes no command, so `wal_level`
+  # SERVICES are started by `docker/ci/test-services.sh` from docker/docker-compose.test.yml, not
+  # declared as `services:` here, for three reasons. A `services:` container takes no command, so `wal_level`
   # and JetStream had to be `docker run` by hand in a step anyway — two mechanisms for one job. A
   # part starts only what its steps read, and `services:` cannot be conditional on a matrix value.
   # And it is the file a laptop starts, so a suite cannot be green here against a server nobody
@@ -551,9 +562,14 @@ jobs:
             needs: none
           # gate-matrix:end
     steps:
+      # First, so nothing that follows is missing from it. The gate below ends itself a minute before
+      # this job does, and says in which test, at what pace of the machine. One GitHub cancels does not.
+      - name: when this job ends
+        run: echo "JOB_ENDS=$(($(date +%s) + 600))" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/tmp-in-memory
       # The services are mostly an image pull, and the setup below is mostly a cache restore:
       # neither waits on the other, so the pull starts first and runs BEHIND setup. A background
       # process outlives its step (the runner reaps orphans at the end of the JOB), and the step
@@ -566,7 +582,7 @@ jobs:
           # $SERVICES is a list of compose service names, split on purpose; the inner script is
           # single-quoted because ITS shell expands "$@" and $RUNNER_TEMP, not this one.
           # shellcheck disable=SC2086,SC2016
-          nohup bash -c 'time docker compose -f docker/docker-compose.test.yml up -d --wait "$@"; echo $? > "$RUNNER_TEMP/services.exit"' \
+          nohup bash -c 'time docker/ci/test-services.sh "$@"; echo $? > "$RUNNER_TEMP/services.exit"' \
             services $SERVICES > "$RUNNER_TEMP/services.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/services.pid"
       # `scripts/budget-raises.ts` compares every route budget with origin/main, this run's base
@@ -577,18 +593,7 @@ jobs:
       - name: fetch origin/main as this run's base, for budget-raises
         if: github.ref != 'refs/heads/main'
         uses: ./.github/actions/fetch-base
-      # `changelog-check` diffs the guard templates between the two newest release tags and since
-      # the newest (`scripts/lib/guard-refresh-git.ts`): both tags once, at depth 1, before the
-      # parallel tests that would otherwise each fetch them and race on `.git/shallow.lock`.
-      - name: fetch the two newest release tags for the guard-refresh rule
-        run: |
-          refs=""
-          for tag in $(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -2); do
-            refs="$refs +refs/tags/$tag:refs/tags/$tag"
-          done
-          # shellcheck disable=SC2086
-          [ -z "$refs" ] || git fetch --no-tags --depth=1 origin $refs
+      - uses: ./.github/actions/fetch-release-tags
       - uses: ./.github/actions/setup
       # `time` in the log above prints what the services cost this part to start; the wait here is
       # what they cost it on top of setup — the line to read when this step is suspected of being
@@ -650,8 +655,8 @@ jobs:
           mkdir -p "$parts"
           doc="$parts/${PART}.attempt-${GITHUB_RUN_ATTEMPT}.json"
           status=0
-          bun run scripts/verify.ts --only "$ONLY" ${SHARD:+--shard "$SHARD" --timings "$TIMINGS"} --json \
-            > "$doc" || status=$?
+          bun run scripts/verify.ts --only "$ONLY" ${SHARD:+--shard "$SHARD" --timings "$TIMINGS"} \
+            --within "$((JOB_ENDS - $(date +%s) - 60))" --json > "$doc" || status=$?
           echo "the part's document: $(wc -c < "$doc") bytes, uploaded as verify-part-${PART}-attempt-${GITHUB_RUN_ATTEMPT}"
           table="$(jq -r '
             (.steps // [])[]
@@ -680,7 +685,9 @@ jobs:
           name: verify-part-${{ matrix.part }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/parts/${{ matrix.part }}.attempt-${{ github.run_attempt }}.json
           if-no-files-found: error
-          retention-days: 7
+          # As long as one job of the run can be re-run, 30 days: `verify` folds the parts of the jobs that
+          # were not. ~90 KB a run.
+          retention-days: 31
       # This part's durations, for `verify` to merge into the next run's cache. Red parts too: a
       # duration measures the clock, not the verdict. A part that wrote none uploads nothing.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -693,6 +700,16 @@ jobs:
           if-no-files-found: ignore
           # As long as the part's document: the weights are the median of the last ten or so runs.
           retention-days: 7
+      # Everything a step stopped at its deadline had printed, credentials cut
+      # (`verify-stalled-output.ts`): the finding above names the file and shows its last lines alone.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: stopped-${{ matrix.part }}-attempt-${{ github.run_attempt }}
+          path: .x/verify-stopped/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 3
 
   # THE VERDICT. Green here means shippable, and this is the only job that says so: it folds every
   # part back into one gate result with `x verify merge`, which is green only when the parts are
@@ -715,9 +732,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # Depth 2: the base a pull request's run was a change of is named below, with its tree.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: ./.github/actions/setup
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -780,6 +799,42 @@ jobs:
             "{shown} of {total} finding(s) shown. Every finding and each red step's output: this job's log, and this run's verify-part-* artifacts." \
             >> "$GITHUB_STEP_SUMMARY" || echo "the step summary could not be rendered; the verdict is the log above"
           exit "$status"
+      # The newest result of each part: one that is re-run and dies before its upload leaves the document
+      # of the attempt before it, and the merge above read that. Before the tree below is recorded.
+      - name: every gate part is green
+        if: ${{ !cancelled() && needs.gate.result != 'success' }}
+        env:
+          RESULT: ${{ needs.gate.result }}
+        run: |
+          echo "::error title=A gate part is not green::gate ended $RESULT, whatever the merge above says: it may have read an attempt before it. fix: gh run rerun $GITHUB_RUN_ID --failed   # once the red gate job's own log says why"
+          exit 1
+      # The tree this run tested, as the name of an artifact, for the push that merges it: `x ci
+      # tested` skips that push's run when it pushes this very tree. Past a green verdict alone; the
+      # rest of the run is judged there too, by its conclusion. Every job of the run, a re-run's
+      # included, checked out this one commit. A pull request's run skips by its diff (`changes`, every
+      # `packages` shard, the scaffold rows), so it says the base too: that tree as a change of
+      # another one is a push nobody has run those jobs for.
+      - name: the tree this run tested
+        id: tree
+        if: github.event_name != 'push'
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base="$(git rev-parse 'HEAD^1^{tree}')"
+            tree="$tree-on-$base"
+          fi
+          echo "$tree" > "$RUNNER_TEMP/tested-tree.txt"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'push'
+        with:
+          name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: ${{ runner.temp }}/tested-tree.txt
+          if-no-files-found: error
+          overwrite: true
+          # Past the 30 days in which a run can be re-run: a re-run of one failed job makes the run a
+          # fresh green one without this job, and with no record it is read by its head's tree.
+          retention-days: 31
 
   # Each tracked app — `examples/dummy` and the deployed `dummy/social-media-clone` — on its own
   # runner: BUILT (`x build --target static`, so `budgets` reads fresh stats and never builds a
@@ -892,7 +947,8 @@ jobs:
   # handed over by `changes` as `fromJSON`. Eleven rows were ~28 billed minutes a run, so since
   # 2026-11-27 a pull request that touches no scaffold code runs three of them (`SCAFFOLD_SAMPLE`:
   # `demoapp`, `bareapp`, `saasapp`); a push, a dispatch and the weekly `schedule` run all eleven,
-  # and so does every doubt. `--no-example` is an app with no islands and no example slice — some thirty files
+  # and so does every doubt. The push of such a pull request, reusing its run (`tested`), runs the eight
+  # that run left out: ~18 runner-minutes and ~3 of wall on main, and nothing on a pull request. `--no-example` is an app with no islands and no example slice — some thirty files
   # fewer, a count `scripts/generator-counts.ts` derives and this comment does not restate — which
   # is precisely why it stayed green through a default scaffold whose fix chain was a loop: the
   # steps that read emitted island and feature files had nothing to read.
@@ -902,14 +958,16 @@ jobs:
   scaffold-smoke:
     name: scaffold-smoke (${{ matrix.app }})
     needs: [tested, changes]
-    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && needs.changes.outputs.heavy != 'false' }}
+    if: ${{ !cancelled() && needs.tested.outputs.scaffold != 'all' && needs.changes.outputs.heavy != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       # `{ include: [{ app, flags }, …] }`. The monorepo row (`multiapp`, plan 101 slice 22, M1) is
       # web + admin + a third app, domain + ui + a third package, gated by the same two passes.
-      matrix: ${{ fromJSON(needs.changes.outputs.scaffold) }}
+      # The last is `SCAFFOLD_ROWS` written out, for a run in which neither job answered: an empty
+      # string is no matrix. Held to the list by `scripts/ci-scaffold-rows.test.ts`.
+      matrix: ${{ fromJSON(needs.tested.outputs.scaffold || needs.changes.outputs.scaffold || '{"include":[{"app":"demoapp","flags":""},{"app":"bareapp","flags":"--no-example"},{"app":"apiapp","flags":"--shape api"},{"app":"blogapp","flags":"--shape blog"},{"app":"dashboardapp","flags":"--shape dashboard"},{"app":"saasapp","flags":"--shape saas"},{"app":"agentapp","flags":"--shape agent"},{"app":"realtimeapp","flags":"--shape realtime"},{"app":"contentapp","flags":"--shape content"},{"app":"offlineapp","flags":"--shape offline"},{"app":"multiapp","flags":""}]}') }}
     env:
       APP: ${{ matrix.app }}
       # Every scaffold's floor holds `e2e` (templates/scaffold-verify-floor.ts): ubuntu-latest ships
@@ -949,6 +1007,10 @@ jobs:
         with: # zizmor: ignore[cache-poisoning]
           path: ${{ runner.temp }}/${{ matrix.app }}/.x/cache/pglite-*.snapshot
           key: pglite-snapshot-${{ matrix.app }}-${{ steps.pglite.outputs.version }}-${{ hashFiles('packages/db/src/pglite-snapshot.ts') }}
+      # The app's gate starts these itself, below, from Docker Hub: twice in two weeks its limit for
+      # anonymous pulls was reached there (429). A download, and nothing that is tested.
+      - name: the images of the app's own test services, through the mirror
+        run: COMPOSE_FILE="$RUNNER_TEMP/$APP/docker/docker-compose.test.yml" docker/ci/test-services.sh --pull
       # THE CONTRACT, and the only step in this repo that runs it. `bun run setup` installs, generates
       # and applies the first migration, SEEDS and writes the manifest; `bun run verify` is the gate,
       # and its `budgets` step builds first because no stats exist yet. Both are the scaffold's own
@@ -1510,7 +1572,7 @@ jobs:
         run: |
           # Single-quoted on purpose: the inner shell expands $RUNNER_TEMP, not this one.
           # shellcheck disable=SC2016
-          nohup bash -c 'docker compose -f docker/docker-compose.test.yml up -d --wait postgres postgres-tls nats; echo $? > "$RUNNER_TEMP/services.exit"' \
+          nohup bash -c 'docker/ci/test-services.sh postgres postgres-tls nats; echo $? > "$RUNNER_TEMP/services.exit"' \
             > "$RUNNER_TEMP/services.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/services.pid"
       - uses: ./.github/actions/setup
@@ -1595,12 +1657,20 @@ jobs:
   # with no Postgres, no Redis and no NATS so the number is identical on a laptop and on a runner.
   # The live paths are the gate's `live` step, which does have them.
   #
-  # Skipped beside the six heavy jobs when `changes` proved the diff prose (the argument is above
-  # `changes`): every suite here that reads a page is a `unit` file the gate runs on every diff.
+  # A diff of prose alone measures nothing here, as it skips the six heavy jobs (the argument is above
+  # `changes`): every suite here that reads a page is a `unit` file the gate runs on every diff. Each
+  # shard asks that itself, like `deploy-proof`, and never through `needs`: a job that waits for
+  # another joins the queue for a runner only when that one has ended. `changes` works 11 s and queued
+  # up to 518 (run 51805645663), and these shards end nearly every run. Such a diff now starts eight
+  # runners for ~8 s each: Bun alone is there before the question, and the install (~6 s) after it.
+  #
+  # A shard that measured nothing never reads as one that did. Every shard leaves a receipt: the units
+  # it ran, or that the diff is prose. `packages (merge)` is red for each unit that is on none, unless
+  # every shard says prose.
   packages:
     name: packages (${{ matrix.shard }})
-    needs: [tested, changes]
-    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && needs.changes.outputs.heavy != 'false' }}
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -1608,39 +1678,55 @@ jobs:
       matrix:
         shard: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]
     steps:
+      # Depth 2: the question below diffs a pull request's merge commit against its first parent.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/tmp-in-memory
+      # Bun alone, as in `changes`: it is all the question needs, and prose needs nothing after it.
+      - id: bun
+        run: echo "version=$(tr -d '[:space:]' < .bun-version)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/bun
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+      - name: is every changed path prose?
+        id: changes
+        uses: ./.github/actions/changes
+      # On its receipt, not by its silence: a shard with none may have died before it ran anything.
+      - name: nothing to measure
+        if: steps.changes.outputs.heavy == 'false'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          echo "Every changed path is prose, so no package was measured. The gate's unit parts ran every suite that reads a page." | tee -a "$GITHUB_STEP_SUMMARY"
+          bun --no-install -e "const { writeReceipt } = await import('./scripts/lib/coverage-receipt-write.ts'); await writeReceipt('.x/coverage-parts', process.env.SHARD ?? '', [], 'prose');"
+      - uses: ./.github/actions/setup
+        if: steps.changes.outputs.heavy != 'false'
+        with:
+          bun: present
       # Once, before any test: the `scripts` unit runs on parallel workers, and each `baseRef()`
       # that found no origin/main fetched it at the same moment — the losers died on
       # `.git/shallow.lock` and `pin-raises.test.ts` read `undefined` (run 42941773147). Skipped on
       # a push to main for the reason the gate's identical step gives.
       - name: fetch origin/main as this run's base, for the base-ref tests
-        if: github.ref != 'refs/heads/main'
+        if: steps.changes.outputs.heavy != 'false' && github.ref != 'refs/heads/main'
         uses: ./.github/actions/fetch-base
-      # `changelog-check` diffs the guard templates between the two newest release tags and since
-      # the newest (`scripts/lib/guard-refresh-git.ts`): both tags once, at depth 1, before the
-      # parallel tests that would otherwise each fetch them and race on `.git/shallow.lock`.
-      - name: fetch the two newest release tags for the guard-refresh rule
-        run: |
-          refs=""
-          for tag in $(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -2); do
-            refs="$refs +refs/tags/$tag:refs/tags/$tag"
-          done
-          # shellcheck disable=SC2086
-          [ -z "$refs" ] || git fetch --no-tags --depth=1 origin $refs
-      - uses: ./.github/actions/setup
+      - if: steps.changes.outputs.heavy != 'false'
+        uses: ./.github/actions/fetch-release-tags
       - name: tests + coverage per package, each in its own process, all cores
+        if: steps.changes.outputs.heavy != 'false'
         env:
           SHARD: ${{ matrix.shard }}
         # --unit-timeout under the job's own 10 minutes: GitHub keeps no log of a job it cancels, so
         # a unit that hung past the job's limit was never named (31.42.0's release, twice).
-        run: bun run scripts/coverage-gate.ts --all --shard "$SHARD" --unit-timeout 450
-      # The parts this shard measured, for `packages (merge)`. Uploaded red too: a part whose suite
-      # failed wrote nothing, and the merge names it missing rather than folding the rest. Named by
-      # the shard's index and the run attempt, so a re-run's part sits beside the first and the
-      # merge reads the newer (`readParts`). A shard holding no part uploads nothing.
+        # `machine-beat.ts` adds one line when the runner stood still meanwhile, with the test files
+        # that ran then: the disk of one in 21 did, for 100 s, while git over a temp tree has 5 s.
+        run: bun run scripts/machine-beat.ts bun run scripts/coverage-gate.ts --all --shard "$SHARD" --unit-timeout 450
+      # This shard's receipt, the units it ran or none for prose, and the parts it measured, for
+      # `packages (merge)`. Uploaded red too: a part whose suite failed wrote nothing, and the merge names
+      # it missing rather than folding the rest. Named by the shard's index and the run attempt, so a
+      # re-run's sits beside the first, and the merge reads the newest alone (`newestDocuments`).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -1648,13 +1734,37 @@ jobs:
           path: .x/coverage-parts/
           # `.x/` is a dot-directory, and upload-artifact skips those unless told (v4.4 onwards).
           include-hidden-files: true
+          if-no-files-found: error
+          # As long as one job of the run can be re-run, 30 days. After one day a shard that was re-run
+          # alone met a merge without the receipts of the other seven. ~280 KB a run, so ~1 GB at 90 runs a
+          # day, which a public repository is not billed for.
+          retention-days: 31
+      # What a unit stopped at its `--unit-timeout` had printed, credentials cut: the finding names the
+      # file, and a runner takes it along. Nothing was stopped, nothing is uploaded.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() && steps.changes.outputs.heavy != 'false' }}
+        with:
+          name: stopped-packages-${{ strategy.job-index }}-attempt-${{ github.run_attempt }}
+          path: .x/verify-stopped/
+          include-hidden-files: true
           if-no-files-found: ignore
-          retention-days: 1
+          retention-days: 3
 
   # The verdict on every unit `packages` cut into parts: `coverage-gate.ts --merge` folds the parts'
   # lcov with `mergeCoverage` (`packages/cli/src/coverage-lcov.ts`, the fold `x verify merge` uses)
   # and judges the fold against the same bar and pins as a whole unit. A part that never reported,
-  # or one cut from another plan, is `X_COVERAGE_UNMEASURED` — never a reading of the rest.
+  # or one cut from another plan, is `X_COVERAGE_UNMEASURED` — never a reading of the rest. So is any
+  # unit on no shard's receipt: a shard judges its whole units itself, and one that never ran them
+  # would otherwise be green here and there.
+  #
+  # It runs whenever the shards did, over their receipts, and asks nobody else. All of them say prose:
+  # green, nothing to fold (~20 s of a runner beside a gate that takes minutes). Some do and one could
+  # not read the diff and ran: red, with the units nobody ran. Until 2026-12-27 it was skipped on the
+  # answer `changes` had found for itself, and what that one shard had measured was judged by nobody.
+  #
+  # What was uploaded says what was measured, never that every shard ended: one that is re-run and dies
+  # leaves the receipt of the attempt before. GitHub knows that, in the result of `packages`, so this job
+  # is green only beside a green one. It folds first, for what there is to say.
   #
   # What the fold can and cannot know: Bun's lcov has per-line hits and only COUNTS of functions
   # (`FNF`/`FNH`, no `FN:` names). Lines union exactly (`cli` 61805 whole, 61809 folded, of 63978).
@@ -1662,10 +1772,14 @@ jobs:
   # unit can only read low, and its pin says by how much (`scripts/lib/coverage-pins.ts`).
   packages-merge:
     name: packages (merge)
-    needs: [tested, changes, packages]
-    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && needs.changes.outputs.heavy != 'false' }}
+    needs: [tested, packages]
+    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # `actions: read` is this run's job list, read for the name of a red shard and only then.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1677,6 +1791,32 @@ jobs:
           path: ${{ runner.temp }}/coverage-parts
       - name: fold every cut unit's parts and judge it against the bar
         run: bun run scripts/coverage-gate.ts --merge "$RUNNER_TEMP/coverage-parts"
+      # The newest result of each shard, whichever of them were re-run (above this job).
+      - name: every packages shard is green
+        if: ${{ !cancelled() && needs.packages.result != 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.packages.result }}
+        run: |
+          red="$(timeout 60 gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select((.name | test("^packages \\([0-9]")) and .conclusion != "success") | "\(.name): \(.conclusion)"')" || red=''
+          red="${red//$'\n'/, }"
+          echo "::error title=A packages shard is not green::packages ended $RESULT: ${red:-GitHub did not say which shard}. What the fold above read may be of an attempt before it. fix: gh run rerun $GITHUB_RUN_ID --failed   # once the shard's own log says why"
+          exit 1
+      # The deal above and the gate's stand on measured weights, and those age without a word: a file
+      # five weeks old gave `packages (4/8)` twice its share (docs/history/ci-split.md, 2026-12-25).
+      # The weekly run on main alone: red, it opens the `ci-nightly` issue, and no pull request turns
+      # red because of a date.
+      - name: the test weights are at most three weeks old
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        run: |
+          measured="$(jq -r .measuredAt scripts/lib/ci/test-weights.json)"
+          age=$(($(date +%s) - $(date -d "$measured" +%s)))
+          echo "scripts/lib/ci/test-weights.json was measured $((age / 86400)) d $((age % 86400 / 3600)) h ago"
+          if [ "$age" -gt $((21 * 86400)) ]; then
+            echo "::error title=Test weights are over 21 days old::The shards are dealt on what the test files took then, and every file since weighs the median. fix: for run in \$(gh run list -R developerz-ai/ultimate -w ci.yml -b main -s success -L 20 --json databaseId --jq '.[].databaseId'); do gh run download \"\$run\" -R developerz-ai/ultimate -p 'verify-part-unit-*' -p 'test-timings-*' -D \".x/ci-run/\$run\"; done; bun run scripts/test-weights.ts .x/ci-run/*   # a run that reused a pull request's has no parts and is passed over; then UNIT_SECONDS (scripts/lib/coverage-schedule.ts) from the same runs' packages logs"
+            exit 1
+          fi
 
   # Does the framework work on NATIVE Windows — PowerShell, no WSL — for a contributor and for an
   # app developer? Plan 101 sweep 8 (docs/plans/2026/10/04/101-squeaky-clean-sweep/08-windows.md,
@@ -1739,12 +1879,14 @@ jobs:
       # four files at once on this runner's disk pushed two different multi-second tests past bun's
       # 5 s default on consecutive runs (a repo-wide scan, an openssl mint). This job proves paths,
       # not speed; the Linux gate keeps the 5 s bound that catches a slow test.
+      # `machine-beat.ts` runs it, and says beside a red one whether the runner stood still: for 40 s
+      # everything that starts a process did, and one test ran out of its 30 (2026-12-23).
       #   W3: a CRLF migration must hash to the checksum its LF twin wrote (`./packages/db/...`).
       #   The setup composite's pwsh `lock_windows` digest runs only here, on its own OS, held to the
       #   committed hex the bash step is held to on Linux (`./scripts/ci-workflow-shape-caches...`).
       - name: unit · the path-heavy subset, every core
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: bun test --isolate --parallel --timeout=30000 ./packages/core ./packages/db/src/migrate.test.ts ./packages/db/src/migration-ledger.test.ts ./packages/policy ./packages/render ./scripts/lib ./packages/cli/src/app-load.test.ts ./packages/cli/src/drift.test.ts ./packages/cli/src/app-boundaries.test.ts ./packages/cli/src/path-segments.test.ts ./packages/cli/src/templates/scaffold-gitattributes.test.ts ./packages/scraping/src/cdp-launch.test.ts ./packages/scraping/src/cdp-launch-wire.test.ts ./packages/scraping/src/cdp-launch-reap.test.ts ./packages/scraping/src/cdp-launch-probe.test.ts ./scripts/ci-workflow-shape-caches.test.ts
+        run: bun run scripts/machine-beat.ts bun test --isolate --parallel --timeout=30000 ./packages/core ./packages/db/src/migrate.test.ts ./packages/db/src/migration-ledger.test.ts ./packages/policy ./packages/render ./scripts/lib ./packages/cli/src/app-load.test.ts ./packages/cli/src/drift.test.ts ./packages/cli/src/app-boundaries.test.ts ./packages/cli/src/path-segments.test.ts ./packages/cli/src/templates/scaffold-gitattributes.test.ts ./packages/scraping/src/cdp-launch.test.ts ./packages/scraping/src/cdp-launch-wire.test.ts ./packages/scraping/src/cdp-launch-reap.test.ts ./packages/scraping/src/cdp-launch-probe.test.ts ./scripts/ci-workflow-shape-caches.test.ts
       - name: x new winapp
         id: new
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}

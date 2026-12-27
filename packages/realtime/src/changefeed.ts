@@ -33,6 +33,10 @@ export interface ChangeEvent<R extends LiveRow = LiveRow> {
   readonly after: R | null;
   /** Lexicographically comparable position. Use `formatLsn` / `parseLsn`, never a raw pg string. */
   readonly lsn: string;
+  /**
+   * The transaction, as the feed spells it. A live window waits for its commit to be readable
+   * (`commit-door.ts`); `''` is a write that was over before anyone told of it.
+   */
   readonly txid: string;
   /** Tenant column, hoisted out of the row so fanout can filter without parsing it. */
   readonly orgId: string | null;

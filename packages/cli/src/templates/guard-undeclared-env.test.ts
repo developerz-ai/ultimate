@@ -51,6 +51,8 @@ describe('unit · shipped guard · undeclared-env', () => {
     expect(first?.fix).toContain("STRIPE_KEY: { type: 'string'");
     expect(first?.fix).toContain('app.config.ts');
     expect(first?.fix).toContain('env.STRIPE_KEY');
+    // The import the read needs, from the file it is in: `env` alone was an undefined name.
+    expect(first?.fix).toContain("import { env } from '../../../../app.config'");
     // Opened by the line to paste into envSchema (X_FIX_PROSE: a fix opens with code).
     expect(first?.fix?.startsWith("STRIPE_KEY: { type: 'string'")).toBe(true);
     // A build-time constant (`bun build --define process.env.X=…`, an adopter's agent version) is
@@ -146,9 +148,60 @@ describe('unit · shipped guard · undeclared-env', () => {
       ['packages/domain/src/named.ts', 'packages/domain/src/named.ts:2'],
     ]);
     expect(findings[0]?.cause).toContain('PING_TOKEN');
-    expect(findings[0]?.fix).toContain("PING_TOKEN: { type: 'string'");
+    // The one entry to write, by its name: `envSchema.PING_TOKEN` alone is no record.
+    expect(findings[0]?.fix).toStartWith('PING_TOKEN: envSchema.PING_TOKEN,   // in place of ');
+    expect(findings[0]?.fix).toContain("import { envSchema } from '../../../app.config'");
     expect(findings[1]?.cause).toContain('HIDDEN_KEY');
     expect(findings[1]?.cause).not.toContain('PLAN');
+  });
+
+  // Printed as `{ type: 'string' }`, the entry a boolean was declared by broke who reads the boolean.
+  test('the entry a record declares moves as it is: the fix states no type of its own', async () => {
+    const [finding] = await shippedGuardFindings('undeclared-env', {
+      'app.config.ts': SCHEMA,
+      'apps/web/api/ping.ts':
+        "import { envSchema } from '../../../app.config';\nexport const env = defineEnv({ PLAN: envSchema.PLAN, FEATURE: { type: 'boolean' } });\n",
+    });
+    expect(finding?.fix).toStartWith(
+      "take FEATURE from the envSchema that '../../../app.config' exports, in place of ",
+    );
+    expect(finding?.fix).toContain('the entry there now moves as it is into envSchema');
+    expect(finding?.fix).not.toContain("'string'");
+    // The file has the import: a second one is a duplicate name.
+    expect(finding?.fix).not.toContain('import {');
+  });
+
+  // An import beside a name the file has is a duplicate, and one of a type is no value to read.
+  test('a file that says env already is told where to read, and prints no import', async () => {
+    const fixOf = async (source: string): Promise<string> =>
+      (
+        await shippedGuardFindings('undeclared-env', {
+          'app.config.ts': SCHEMA,
+          'apps/web/app/a.ts': `${source}\nexport const key = process.env.STRIPE_KEY;\n`,
+        })
+      )[0]?.fix ?? '';
+    for (const own of [
+      'const env = defineEnv(envSchema);',
+      'const env = {}; const appEnv = {};',
+      'export const read = (env: Env) => env.PLAN;',
+      "import { env } from './other';",
+      "import { env } from '../../../app.config';",
+      "import { type env } from '../../../app.config';",
+      "import type { env } from '../../../app.config';",
+      "import { env as settings } from '../../../app.config';",
+    ]) {
+      const fix = await fixOf(own);
+      expect(fix, own).not.toContain('import {');
+      expect(fix, own).toContain(
+        "in apps/web/app/a.ts read STRIPE_KEY from the env that '../../../app.config' exports, then: x env example",
+      );
+    }
+    // A member and a word of a text are no name of the file.
+    for (const other of ['const a = import.meta.env;', "const a = 'env';", '// env']) {
+      expect(await fixOf(other), other).toContain(
+        "import { env } from '../../../app.config' and read env.STRIPE_KEY",
+      );
+    }
   });
 
   test('a defineEnv record built from envSchema, or envSchema itself, is not reported', async () => {

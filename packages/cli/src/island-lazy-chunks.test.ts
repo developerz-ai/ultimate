@@ -1,5 +1,6 @@
 // What an island defers with `import()` is a file it fetches when it asks for it: never inlined
-// into a lone island's chunk, and never preloaded with the ones booting needs. Real builds.
+// into a lone island's chunk, and never preloaded with the ones booting needs. When it asks, every
+// address the browser is given is one the build serves. Real builds.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no recursive delete; `rm(…, { force: true })` removes a root that may not exist.
@@ -17,6 +18,8 @@ const DRAW = 'apps/web/app/draw/draw.island.tsx';
 const PLAIN = 'apps/web/app/plain/plain.island.tsx';
 const LEFT = 'apps/web/app/pair/left.island.tsx';
 const RIGHT = 'apps/web/app/pair/right.island.tsx';
+const DEEP = 'apps/web/app/deep/deep.island.tsx';
+const SIGNAL = 'apps/web/app/signal/signal.island.tsx';
 
 /** ~20 kB that survives the minifier: a string literal is emitted as written. */
 const preset = (name: string): string => `export const paint = '${name}:${'p'.repeat(20_000)}';\n`;
@@ -59,6 +62,48 @@ beforeAll(async () => {
   await write('apps/web/app/pair/later.ts', preset('later'));
   await write(LEFT, `export const mount = () => import('./later').then((m) => m.paint);\n`);
   await write(RIGHT, `export const mount = () => 'right';\n`);
+  // A part that loads a further part, each with a file the island itself never needs: those are what
+  // a browser is told to preload. On Solid, as a second island is: with `vendorSolid` that is one
+  // file for both, and every file of the island is renamed a second time.
+  await write(
+    DEEP,
+    `import { createSignal } from 'solid-js';
+export async function mount(el: { textContent: string }, props: { third?: boolean }) {
+  if (props.third) return import('./third').then((m) => m.third());
+  el.textContent = typeof createSignal + (await (await import('./outer')).outer());
+}
+`,
+  );
+  await write(
+    'apps/web/app/deep/ring.ts',
+    `export const ring = (name: string) => '<ring>' + name;\n`,
+  );
+  await write(
+    'apps/web/app/deep/core.ts',
+    `export const core = (name: string) => '<core>' + name;\n`,
+  );
+  await write(
+    'apps/web/app/deep/outer.ts',
+    `import { ring } from './ring';
+export const outer = async () => ring('outer') + (await import('./inner')).inner();
+`,
+  );
+  await write(
+    'apps/web/app/deep/inner.ts',
+    `import { createMemo } from 'solid-js';
+import { core } from './core';
+import { ring } from './ring';
+export const inner = () => ring('inner') + core(typeof createMemo);
+`,
+  );
+  await write(
+    'apps/web/app/deep/third.ts',
+    `import { core } from './core';\nexport const third = () => core('third');\n`,
+  );
+  await write(
+    SIGNAL,
+    `import { createSignal } from 'solid-js';\nexport const mount = () => typeof createSignal;\n`,
+  );
   bundle = await buildIslands(ROOT, { reuse: false });
 }, 60_000);
 
@@ -128,4 +173,68 @@ test('an island of a group preloads nothing it defers either', () => {
   expect(later).toHaveLength(1);
   const preloaded = bundle.resolverFor('apps/web/app/pair/page.tsx').importsOf?.(left?.url ?? '');
   expect(preloaded).not.toContain(later[0] ?? '');
+});
+
+describe('the addresses a browser is given for what an island defers', () => {
+  /**
+   * Mounts the exported island in a document that writes down each file it is told to preload. From a
+   * folder of its own each time: a file is asked for ahead once for each page, and a module imported
+   * again from the same path is the same page still (`bun test --rerun-each`).
+   */
+  const asked = async (built: IslandBundle): Promise<readonly string[]> => {
+    const out = join(ROOT, `asked-${Bun.randomUUIDv7()}`);
+    await writeIslands(built, out);
+    const hrefs: string[] = [];
+    const head = { appendChild: (link: { href: URL }) => hrefs.push(link.href.href) };
+    const page = { head, querySelector: () => null, createElement: () => ({}) };
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    Object.defineProperty(globalThis, 'document', { value: page, configurable: true });
+    try {
+      const url = built.chunks.find((one) => one.file === DEEP)?.url ?? '';
+      const { mount } = (await import(join(out, url.slice(1)))) as {
+        mount: (el: { textContent: string }, props: object) => Promise<void>;
+      };
+      const el = { textContent: '' };
+      await mount(el, {});
+      expect(el.textContent).toBe('function<ring>outer<ring>inner<core>function');
+    } finally {
+      if (before === undefined) Reflect.deleteProperty(globalThis, 'document');
+      else Object.defineProperty(globalThis, 'document', before);
+    }
+    const root = Bun.pathToFileURL(out).href;
+    // What lies outside the exported files is shown whole: no URL of the build has that name.
+    return hrefs.map((href) => (href.startsWith(root) ? href.slice(root.length) : href));
+  };
+
+  for (const [how, options] of Object.entries({
+    'built alone': {},
+    'one build for every island': { sharedChunks: true },
+    'renamed again for a shared Solid': { vendorSolid: true },
+  })) {
+    test(`each is served, also what a part's own part needs: ${how}`, async () => {
+      clearIslandChunkCache();
+      const built = await buildIslands(ROOT, { reuse: false, ...options });
+      const hrefs = await asked(built);
+      expect(hrefs.filter((href) => built.assetAt(href) === undefined)).toEqual([]);
+      // `ring` with the outer part, `core` with the inner one: the parts themselves are imported.
+      for (const part of ['<ring>', '<core>']) {
+        const holding = hrefs.filter((href) => built.assetAt(href)?.code.includes(part));
+        expect(holding).toHaveLength(1);
+      }
+    });
+  }
+
+  test('a late import() of another island is refused at build: it is served to pages only', async () => {
+    const file = join(ROOT, 'apps/web/app/pair/later.ts');
+    const kept = await Bun.file(file).text();
+    await Bun.write(file, `export const paint = () => import('./right.island');\n`);
+    clearIslandChunkCache();
+    try {
+      await expect(buildIslands(ROOT, { reuse: false, sharedChunks: true })).rejects.toThrow(
+        /X_BUILD_FAILED.*loads the island apps\/web\/app\/pair\/right\.island\.tsx with import\(\)/,
+      );
+    } finally {
+      await Bun.write(file, kept);
+    }
+  });
 });

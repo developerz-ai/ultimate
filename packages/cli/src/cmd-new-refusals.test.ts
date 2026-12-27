@@ -12,6 +12,7 @@ import { REQUIRED_BUN } from './app-root';
 import { newCommand } from './cmd-new';
 import type { CommandContext } from './command';
 import type { Runner } from './exec';
+import { NAMED_BROWSER } from './named-browser-fixture';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 
@@ -29,7 +30,7 @@ const contextFor = (argv: readonly string[], cwd: string, runner: Runner = noShe
     args: parseArgs(argv, SPECS),
     cwd,
     runner,
-    env: {},
+    env: NAMED_BROWSER,
     bunVersion: REQUIRED_BUN,
   }) satisfies CommandContext;
 

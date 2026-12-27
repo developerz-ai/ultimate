@@ -79,9 +79,17 @@ export interface ResettableOutbox extends OutboxHandle {
 export const OUTBOX_KEY: unique symbol = Symbol.for('ultimate.outbox');
 export type OutboxHost = { [OUTBOX_KEY]?: ResettableOutbox };
 
-/** The outbox the page boot opened, or `undefined` on a page with no boot (nothing persisted). */
+/**
+ * The outbox the page boot opened, or `undefined` on a page with no boot (nothing persisted). For a
+ * hook that needs one: on a page of `boot-reader.ts` this look is what has it fetched.
+ */
 export function peekOutbox(): ResettableOutbox | undefined {
   return (globalThis as OutboxHost)[OUTBOX_KEY];
+}
+
+/** The one that is there, and no look for one: what replays or awaits an open outbox needs no other. */
+export function seatedOutbox(): ResettableOutbox | undefined {
+  return Object.getOwnPropertyDescriptor(globalThis, OUTBOX_KEY)?.value;
 }
 
 /**

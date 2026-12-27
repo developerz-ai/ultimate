@@ -16,8 +16,8 @@
 // `--shard i/n` is one CI runner's share of `--all`, dealt by each unit's measured core-seconds
 // (`UNIT_SECONDS`), so shard 1/2 is the same units on every runner. A unit too heavy for one runner
 // is measured as parts (`lib/coverage-parts.ts`): a shard holding a part leaves its coverage in
-// `.x/coverage-parts/`, and `--merge` folds every part into the one reading the bar judges. The lcov
-// reader is the CLI's (`coverage-lcov.ts`), the one an app's `x verify` reads its own floor through.
+// `.x/coverage-parts/`, and `--merge` folds every part into the one reading the bar judges, and is red
+// for a unit no shard ran, unless every shard says that the diff is prose (`lib/coverage-receipts.ts`). The lcov reader is the CLI's (`coverage-lcov.ts`), the one an app's `x verify` reads its own floor through.
 
 // why: mkdirSync/rmSync — Bun has no recursive directory creation or removal; `join`/`resolve` —
 // Bun ships no path joiner.
@@ -28,8 +28,11 @@ import { BadFlagError } from '../packages/cli/src/errors';
 import { withHeavy } from '../packages/cli/src/heavy';
 import { TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from '../packages/cli/src/heavy-weights';
 import { quoteArg } from '../packages/cli/src/shell-quote';
-import { E2E_PATH_GLOBS } from '../packages/cli/src/verify-tests';
-import { flagBool, flagString, parseScriptArgs } from './lib/args';
+import { redactedText } from '../packages/cli/src/verify-stalled-redact';
+import { failedTests } from './flake-hunt-parse';
+import { flagBool, flagString, parseScriptArgs, rerunWith } from './lib/args';
+import { testCommand } from './lib/coverage-command';
+import { readingLines } from './lib/coverage-lines';
 import type { PartDocument, UnitPart } from './lib/coverage-parts';
 import {
   foldParts,
@@ -43,9 +46,17 @@ import {
   unitOfName,
 } from './lib/coverage-parts';
 import type { CoveragePin } from './lib/coverage-pins';
-import { COVERAGE_PINS, COVERAGE_TARGET, PIN_SLACK, PINS_FILE } from './lib/coverage-pins';
+import {
+  COVERAGE_PINS,
+  COVERAGE_TARGET,
+  PIN_SLACK,
+  PINS_FILE,
+  TARGET_CLEARED,
+} from './lib/coverage-pins';
 import type { CoverageReading } from './lib/coverage-reading';
 import { ownSourceOf, readingOf } from './lib/coverage-reading';
+import { writeReceipt } from './lib/coverage-receipt-write';
+import { readReceipts, unreportedFindings } from './lib/coverage-receipts';
 import {
   concurrency,
   leasePool,
@@ -57,8 +68,20 @@ import {
   unitTimeoutOf,
   workersFor,
 } from './lib/coverage-schedule';
-import type { CoverageUnit } from './lib/coverage-units';
-import { atOf, testFilesOf, unitOf, unitPlan, unitsFor } from './lib/coverage-units';
+import { keptWords } from './lib/coverage-stopped';
+import type { Weights } from './lib/coverage-units';
+import {
+  atOf,
+  COVERAGE_KNOWN,
+  readWeights,
+  scheduledNames,
+  testFilesOf,
+  timingsFile,
+  unitOf,
+  unitPlan,
+  unitsFor,
+  unitsToGate,
+} from './lib/coverage-units';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import type { RunResult } from './lib/run';
@@ -106,11 +129,7 @@ export function judge(reading: CoverageReading, pin: CoveragePin | undefined): C
     });
   }
 
-  // Screened, not trusted. A pin is hand-written, so `lines: NaN` is a typo away — and
-  // `reading.lines < NaN` is FALSE for every reading, so the floor stops enforcing rather than
-  // enforcing the wrong number. That is this repo's most repeated defect and the direction that
-  // hides: a coverage gate that passes everything, reporting green. `finiteOption` is the tier-0
-  // check every package uses; `scripts/` reaches it the same way `boundaries.ts` reaches core.
+  // A pin is hand-written, and no reading is under a mistyped NaN: the gate would pass everything.
   const floorLines = finiteOption('the coverage pin', 'lines', pin?.lines ?? COVERAGE_TARGET);
   const floorFuncs = finiteOption('the coverage pin', 'funcs', pin?.funcs ?? COVERAGE_TARGET);
   if (reading.lines < floorLines || reading.funcs < floorFuncs) {
@@ -127,7 +146,7 @@ export function judge(reading: CoverageReading, pin: CoveragePin | undefined): C
     });
   }
 
-  if (pin !== undefined && reading.lines >= COVERAGE_TARGET && reading.funcs >= COVERAGE_TARGET) {
+  if (pin !== undefined && reading.lines >= TARGET_CLEARED && reading.funcs >= TARGET_CLEARED) {
     findings.push({
       code: 'X_COVERAGE_PIN_STALE',
       at,
@@ -136,13 +155,15 @@ export function judge(reading: CoverageReading, pin: CoveragePin | undefined): C
     });
   } else if (
     pin !== undefined &&
+    // At the target in both, there is no pin to raise it to: the one it has holds it until it is clear.
+    Math.min(reading.lines, reading.funcs) < COVERAGE_TARGET &&
     reading.lines >= pin.lines + PIN_SLACK &&
     reading.funcs >= pin.funcs + PIN_SLACK
   ) {
     findings.push({
       code: 'X_COVERAGE_PIN_STALE',
       at,
-      cause: `${at} is at ${reading.lines}% / ${reading.funcs}%, more than ${PIN_SLACK} points above its pin of ${pin.lines}% / ${pin.funcs}%`,
+      cause: `${at} is at ${reading.lines}% / ${reading.funcs}%, ${PIN_SLACK} points or more above its pin of ${pin.lines}% / ${pin.funcs}%`,
       fix: `grep -nE "^  '?${renderFixShellArg(reading.pkg, '<pkg>')}'?:" ${PINS_FILE}   # raise that entry of COVERAGE_PINS to lines: ${String(Math.floor(reading.lines))}, funcs: ${String(Math.floor(reading.funcs))}, so the next regression is caught against today rather than against last quarter; then: ${README_FACTS_FIX} — ${README_FILE}'s facts table quotes every pin (X_README_FACTS_DRIFT)`,
     });
   }
@@ -163,13 +184,17 @@ export function suiteFailure(
   name: string,
   exitCode: number,
   stderr: string,
+  red: readonly string[] = failedTests(stderr).map(({ file }) => file),
 ): { code: string; cause: string; fix: string } | undefined {
   if (exitCode === 0) return undefined;
   const unit = unitOf(name);
   const lines = stderr.split('\n').map((line) => line.trim());
-  const failed = lines
-    .filter((line) => /^\(fail\)|^error:|^::error\b|\btimed out\b/.test(line))
-    .slice(0, 12);
+  const names = /^\(fail\)|^error:|^::error\b|^(?!\(pass\)).*\btimed out\b/;
+  // Once each: Bun says every failure again at the end of a run.
+  const failed = [...new Set(lines.filter((line) => names.test(line)))].slice(0, 12);
+  // A test's name does not say its file, and a hook that ran out of time has only `(unnamed)`: with
+  // hundreds of files in one run, nobody finds that one again.
+  const files = [...new Set(red)].slice(0, 5);
   // The assertion's own diff — what the test RECEIVED — is the half that names the cause; a CI
   // flake reported as `error: expect(received).toEqual(expected)` alone cannot be root-caused.
   const diff = lines.filter((line) => /^(?:[-+]\s|Expected:|Received:)/.test(line)).slice(0, 24);
@@ -181,61 +206,9 @@ export function suiteFailure(
       : [];
   return {
     code: 'X_TEST_FAILED',
-    cause: `bun test ${unit.test} failed when run alone${failed.length > 0 ? `: ${failed.join('; ')}` : ''}${diff.length > 0 ? ` — the assertion's diff: ${diff.join(' | ')}` : ''}${tail.length > 0 ? ` — exit ${String(exitCode)}, and the run ended: ${tail.join(' | ')}` : ''}`,
+    cause: `bun test ${unit.test} failed when run alone${files.length > 0 ? ` in ${files.join(', ')}` : ''}${failed.length > 0 ? `: ${failed.join('; ')}` : ''}${diff.length > 0 ? ` — the assertion's diff: ${diff.join(' | ')}` : ''}${tail.length > 0 ? ` — exit ${String(exitCode)}, and the run ended: ${tail.join(' | ')}` : ''}`,
     fix: `bun test ${quoteArg(unit.test)}   # fix what it reports — a suite green only beside other packages depends on something another package registered first`,
   };
-}
-
-/**
- * The `bun test` one unit is measured by. One worker is the command this gate always ran: ONE
- * process, every file sharing it. More is `--parallel=<n>`, which implies `--isolate`: n processes,
- * every FILE in a fresh global, the way `x verify`'s `unit` step already runs every one of them —
- * and Bun folds the coverage of every file and worker into one lcov by FUNCTION IDENTITY, which
- * this gate cannot do itself (its lcov carries counts, no `FN:` lines).
- * `coverage-gate-parallel.test.ts` holds that premise against the real `bun`.
- *
- * Measured 2026-11-05, Bun 1.4.4, one process against isolated workers on the same tree, same
- * denominators: `cli` 96.54% / 95.51% one process, 96.51% / 95.50% on four; `scripts`, `core`,
- * `db`, `testing`, `admin`, `http`, `ai`, `action`, `auth`, `scraping`, `entity`, `jobs`
- * identical to the hundredth. Lower, and the same at 1, 2 and 4 workers: `render` functions
- * 97.12% → 96.87% (`registry.ts`), `ui` 97.45% → 97.34% — functions reached only through state
- * an EARLIER file left in the one process, which no test of their own calls. A number that
- * depends on which file ran first is not one this gate should report. (`render` and `ui` stay one
- * process under `FILES_PER_WORKER` today; the number is what they would read widened.)
- *
- * Isolated and not `--no-isolate`, which costs a third less CPU: with files sharing a worker's
- * registry, WHICH files share one is decided by the clock, and two suites green in one process
- * went red that way, every run (`entity`'s `test-driver.test.ts`, `cli`'s
- * `unscanned-admin.test.ts`) — a failure a rerun can move is a flake this gate would mint.
- * `--isolate` alone was refused on 2026-09-05 because Bun's lcov then kept the last file's record,
- * not the union (`packages/admin` 92.04% against 99.73%); Bun 1.4.4 unions them, and the premise
- * test above fails if a Bun stops.
- *
- * Every e2e path is left out (`E2E_PATH_GLOBS`, the one definition the e2e step selects by). An
- * e2e suite drives a built app through a browser and child processes, which no in-process lcov
- * sees, and it already runs in its own gate step: here it was `cli`'s long pole twice over.
- * Measured 2026-11-09, one tree, four workers: `cli` 285 s → 195 s, 96.15/95.46 → 96.14/95.42;
- * the five other units carrying e2e suites unmoved against their bars. Contract, live and job
- * suites stay in: `jobs` is measured by its job suites, and without them read 92.13/91.22.
- */
-export function testCommand(
-  unit: CoverageUnit,
-  dir: string,
-  workers: number,
-  files?: readonly string[],
-): readonly string[] {
-  const wide = workers > 1 ? [`--parallel=${String(workers)}`] : [];
-  return [
-    'bun',
-    'test',
-    '--coverage',
-    '--coverage-reporter=lcov',
-    `--coverage-dir=${dir}`,
-    ...wide,
-    ...E2E_PATH_GLOBS.map((glob) => `--path-ignore-patterns=${glob}`),
-    // A part names its files, each `./`-prefixed: a bare path is a substring filter to `bun test`.
-    ...(files === undefined ? [unit.test] : files.map((file) => `./${file}`)),
-  ];
 }
 
 /** A finished run's verdict: the deadline's own coded line, a failing suite, or `undefined`. */
@@ -245,8 +218,27 @@ export function unitFailure(
   timeoutMs: number = UNIT_TIMEOUT_MS,
   files: readonly string[] = [],
 ): { code: string; cause: string; fix: string } | undefined {
+  if (!ran.timedOut && ran.code === 0) return undefined;
   if (ran.timedOut) return timedOutFinding(name, unitOf(name).test, ran.output, timeoutMs, files);
-  return suiteFailure(name, ran.code ?? 1, ran.output);
+  // Whole, before a line is taken from it: the finding stands in a public CI log. That hides all after a
+  // credential with no end, as a test's title can look, so the raw output says which of our files are red.
+  const said = failedTests(ran.output).map(({ file }) => file);
+  const ours = files.filter((own) => said.some((file) => `/${own}`.endsWith(`/${file}`)));
+  const red = ours.length > 0 ? ours.map((file) => redactedText(file)) : undefined;
+  return suiteFailure(name, ran.code ?? 1, redactedText(ran.output), red);
+}
+
+/** A green run that left no lcov: nothing was measured. */
+export function noReport(
+  name: string,
+  ran: Pick<RunResult, 'output'>,
+): { code: string; cause: string; fix: string } {
+  const { test } = unitOf(name);
+  return {
+    code: 'X_COVERAGE_UNMEASURED',
+    cause: `bun test wrote no lcov report for ${test}: ${redactedText(ran.output).trim().split('\n').at(-1) ?? 'no output'}`,
+    fix: `bun test ${quoteArg(test)}   # fix the failure it reports; coverage cannot be read from a suite that did not finish`,
+  };
 }
 
 /** One scheduled name: a whole unit, or one part of a unit's plan. */
@@ -262,16 +254,23 @@ type Measured =
   | { readonly kind: 'part'; readonly doc: PartDocument }
   | { readonly kind: 'finding'; readonly finding: Finding };
 
+interface MeasureOptions {
+  readonly workers: number;
+  readonly timeoutMs: number;
+  /** What each file takes, one file for every unit of the run (`timingsFile`). */
+  readonly timings: string | undefined;
+}
+
 /** Runs one suite with coverage — a whole unit, or a part's files — and answers its lcov. */
 async function measure(
   root: string,
   item: Scheduled,
-  workers: number,
-  timeoutMs: number,
+  { workers, timeoutMs, timings }: MeasureOptions,
 ): Promise<{ readonly lcov: string; readonly seconds: number }> {
   const unit = unitOf(item.unit);
   const dir = join(root, '.x', 'coverage', item.name.replace(/[#/]/g, '-'));
   rmSync(dir, { recursive: true, force: true });
+  const command = testCommand(unit, dir, workers, { files: item.part?.files, timings });
   const started = performance.now();
   // Both pipes are read: under GitHub Actions Bun reports a failing test as an `::error`
   // annotation on stdout, so stderr alone named three failures as "3 tests failed:" and nothing
@@ -287,7 +286,7 @@ async function measure(
       units: workers,
     },
     (child) =>
-      run(testCommand(unit, dir, workers, item.part?.files), {
+      run(command, {
         cwd: root,
         env: { ...unitEnv(Bun.env, serviceKeys(root)), ...child.env },
         inheritFds: child.fds,
@@ -296,15 +295,14 @@ async function measure(
   );
   const files = item.part?.files ?? testFilesOf(root, unit);
   const failure = unitFailure(item.unit, ran, timeoutMs, files);
-  if (failure !== undefined) throw new ScriptError(failure);
-  const file = Bun.file(join(dir, 'lcov.info'));
-  if (!(await file.exists())) {
-    throw new ScriptError({
-      code: 'X_COVERAGE_UNMEASURED',
-      cause: `bun test wrote no lcov report for ${unit.test}: ${ran.output.trim().split('\n').at(-1) ?? 'no output'}`,
-      fix: `bun test ${quoteArg(unit.test)}   # fix the failure it reports; coverage cannot be read from a suite that did not finish`,
-    });
+  if (failure !== undefined) {
+    const kept = ran.timedOut
+      ? await keptWords({ root, name: item.name, command, output: ran.output, timeoutMs })
+      : '';
+    throw new ScriptError({ ...failure, cause: `${failure.cause}${kept}` });
   }
+  const file = Bun.file(join(dir, 'lcov.info'));
+  if (!(await file.exists())) throw new ScriptError(noReport(item.unit, ran));
   const lcov = await file.text();
   rmSync(dir, { recursive: true, force: true });
   return { lcov, seconds: Math.round((performance.now() - started) / 100) / 10 };
@@ -325,9 +323,10 @@ function foldAll(
   root: string,
   units: readonly string[],
   docs: readonly PartDocument[],
+  weights: Weights,
 ): readonly (CoverageVerdict | Finding)[] {
   return units.map((name) => {
-    const folded = foldParts(unitPlan(root, name), docs);
+    const folded = foldParts(unitPlan(root, name, weights), docs);
     if ('code' in folded) return { ...folded, at: atOf(unitOf(name)) };
     return verdictOf(root, name, folded.lcov, {
       seconds: folded.seconds,
@@ -339,12 +338,13 @@ function foldAll(
 if (import.meta.main) {
   // Stopped, it stops the suites it started: an orphan kept the ledger reservation it inherited.
   stopTreeOnSignal('coverage-gate');
-  const args = parseScriptArgs(Bun.argv.slice(2));
+  const args = parseScriptArgs(Bun.argv.slice(2), COVERAGE_KNOWN);
   const json = flagBool(args, 'json');
   const root = repoRoot();
+  const weights = readWeights(root);
   let names: readonly string[];
   try {
-    names = unitsFor(root, args.flags);
+    names = unitsFor(root, args.flags, weights);
   } catch (error) {
     if (!(error instanceof BadFlagError)) throw error;
     report(
@@ -360,15 +360,24 @@ if (import.meta.main) {
   const unitTimeout = unitTimeoutOf(flagString(args, 'unit-timeout'));
   const jobs = concurrency(flagString(args, 'jobs'));
   if (jobs === undefined || unitTimeout === undefined) {
+    const finding: Finding = {
+      code: 'X_CLI_BAD_FLAG',
+      cause:
+        jobs === undefined
+          ? '--jobs takes a positive integer — the number of unit suites run at once'
+          : "--unit-timeout takes whole seconds — one unit's deadline, below the CI job's own",
+      // The same run, with each of the two that cannot be read put right.
+      fix: rerunWith(args.argv, {
+        ...(jobs === undefined ? { jobs: '4' } : {}),
+        ...(unitTimeout === undefined ? { 'unit-timeout': '450' } : {}),
+      }),
+    };
     report(
       {
         ok: false,
         script: 'coverage-gate',
-        summary:
-          jobs === undefined
-            ? '--jobs takes a positive integer — the number of unit suites run at once'
-            : "--unit-timeout takes whole seconds — one unit's deadline, below the CI job's own",
-        findings: [],
+        summary: 'refused',
+        findings: [finding],
       },
       json,
     );
@@ -377,14 +386,22 @@ if (import.meta.main) {
   const outcomes: (CoverageVerdict | Finding)[] = [];
   const parts: PartDocument[] = [];
   if (merge !== undefined) {
-    outcomes.push(...foldAll(root, names, await readParts(resolve(root, merge))));
+    const dir = resolve(root, merge);
+    const receipts = await readReceipts(dir);
+    if (receipts.prose) {
+      const summary = `every changed path is prose, say all ${String(receipts.shards)} shards: nothing was measured, and there is nothing to fold`;
+      report({ ok: true, script: 'coverage-gate', summary, findings: [], data: [] }, json);
+    }
+    outcomes.push(...foldAll(root, names, await readParts(dir), weights));
+    const scheduled = scheduledNames(root, unitsToGate(root), weights);
+    outcomes.push(...unreportedFindings(scheduled, receipts));
   } else {
     // Each name resolved once: a part carries its files, dealt by the plan every runner computes.
     const plans = new Map<string, readonly UnitPart[]>();
     const items: Scheduled[] = names.map((name) => {
       const unit = unitOfName(name);
       if (unit === name) return { name, unit };
-      const plan = plans.get(unit) ?? unitPlan(root, unit);
+      const plan = plans.get(unit) ?? unitPlan(root, unit, weights);
       plans.set(unit, plan);
       return { name, unit, part: plan.find((one) => partName(one) === name) as UnitPart };
     });
@@ -398,6 +415,7 @@ if (import.meta.main) {
           : partWorkersFor(item.part.files.length, jobs),
       ]),
     );
+    const timings = await timingsFile(root, weights, [...width.values()]);
     const settled = await leasePool(
       items,
       jobs,
@@ -405,7 +423,8 @@ if (import.meta.main) {
       async (item): Promise<Measured> => {
         try {
           const workers = width.get(item.name) ?? 1;
-          const ran = await measure(root, item, workers, unitTimeout ?? UNIT_TIMEOUT_MS);
+          const timeoutMs = unitTimeout ?? UNIT_TIMEOUT_MS;
+          const ran = await measure(root, item, { workers, timeoutMs, timings });
           if (item.part === undefined) {
             return {
               kind: 'verdict',
@@ -426,17 +445,20 @@ if (import.meta.main) {
         }
       },
     );
+    if (timings !== undefined) rmSync(timings, { force: true });
     for (const outcome of settled) {
       if (outcome.kind === 'verdict') outcomes.push(outcome.verdict);
       else if (outcome.kind === 'finding') outcomes.push(outcome.finding);
       else parts.push(outcome.doc);
     }
     const whole = judgedHere(plans, parts, flagString(args, 'shard') !== undefined);
-    outcomes.push(...foldAll(root, whole, parts));
+    outcomes.push(...foldAll(root, whole, parts, weights));
     const left = parts.filter((doc) => !whole.includes(doc.unit));
     if (left.length > 0) mkdirSync(join(root, PARTS_DIR), { recursive: true });
     for (const doc of left)
       await Bun.write(join(root, PARTS_DIR, partFile(doc)), JSON.stringify(doc));
+    const own = flagString(args, 'shard');
+    if (own !== undefined) await writeReceipt(join(root, PARTS_DIR), own, names);
   }
   const verdicts: CoverageVerdict[] = [];
   const findings: Finding[] = [];
@@ -453,6 +475,7 @@ if (import.meta.main) {
   );
 
   const ok = findings.length === 0;
+  const readings = verdicts.map((verdict) => verdict.reading);
   const shard = flagString(args, 'shard');
   const scope =
     merge !== undefined
@@ -468,23 +491,8 @@ if (import.meta.main) {
         ? `${verdicts.length} unit(s)${scope} at or above their bar — target ${COVERAGE_TARGET}%, ${Object.keys(COVERAGE_PINS).length} pinned`
         : `${findings.length} coverage finding(s) across ${names.length} unit(s)`,
       findings,
-      // Slowest first: the line to read when a shard is the slow one and the split needs moving.
-      // A part measured here and judged by `--merge` is listed with its time and no verdict.
-      lines: [
-        ...[...verdicts]
-          .sort((a, b) => (b.reading.seconds ?? 0) - (a.reading.seconds ?? 0))
-          .map(
-            (verdict) =>
-              `  ${String(verdict.reading.seconds ?? 0).padStart(6)}s  ${verdict.reading.pkg}  ${verdict.reading.lines}% / ${verdict.reading.funcs}%${(verdict.reading.workers ?? 1) > 1 ? `  (${String(verdict.reading.workers)} workers)` : ''}`,
-          ),
-        ...parts
-          .filter((doc) => !verdicts.some((verdict) => verdict.reading.pkg === doc.unit))
-          .map(
-            (doc) =>
-              `  ${String(doc.seconds).padStart(6)}s  ${partName(doc)}  (${String(doc.workers)} workers) — judged by --merge, written to ${PARTS_DIR}/${partFile(doc)}`,
-          ),
-      ],
-      data: verdicts.map((verdict) => verdict.reading),
+      lines: readingLines(readings, parts),
+      data: readings,
     },
     json,
   );

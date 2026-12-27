@@ -6,14 +6,17 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'; // why: Bun has no mkdtemp.
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
+import { join } from 'node:path'; // why: Bun ships no path-join primitive.
 import { currentLogStream, setLogStream, spellFix } from '@ultimat3/core';
 import { REQUIRED_BUN } from './app-root';
+import { CLI_COMMAND_ENV } from './cli-runner';
 import { dispatch, sinkFor, typedWords } from './dispatch';
 import { loadErrorCatalog } from './error-catalog';
 import { loadCodeFixes } from './error-fixes';
 import type { CommandResult } from './output';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
+import { quoteArg } from './shell-quote';
 
 /** Every temp dir this file makes, removed after it: a fixture that outlives its run is a leftover (#738). */
 const madeDirs: string[] = [];
@@ -25,6 +28,15 @@ const made = (dir: string): string => {
   madeDirs.push(dir);
   return dir;
 };
+
+/** What an install of the framework leaves in `dir`: the package, and its `x` linked beside it. */
+async function linkCli(dir: string): Promise<void> {
+  await Bun.write(`${dir}/node_modules/@ultimat3/cli/package.json`, '{}');
+  await Bun.write(`${dir}/node_modules/.bin/x`, '');
+}
+
+/** What a reader with no such install is told to type. */
+const BY_PATH = `bun ${quoteArg(join(import.meta.dir, 'bin.ts'))}`;
 
 async function run(
   argv: readonly string[],
@@ -259,18 +271,27 @@ describe('unit · a command learns who reads its fix lines', () => {
 
   test('where the app has its own x, explain names bunx x', async () => {
     const root = made(mkdtempSync(`${tmpdir()}/x-reader-`));
-    await Bun.write(`${root}/node_modules/.bin/x`, '');
+    await linkCli(root);
     const { out } = await run(['errors', 'explain', 'X_MANIFEST_STALE'], root);
     expect(out).toContain('bunx x manifest');
   });
 
-  test('with no local x the line stays as thrown', async () => {
+  test('with no local x it names this CLI by its path, never npm’s package of that name', async () => {
     const { out } = await run(
       ['errors', 'explain', 'X_MANIFEST_STALE'],
       made(mkdtempSync(`${tmpdir()}/x-reader-`)),
     );
     expect(out).not.toContain('bunx x manifest');
-    expect(out).toContain('x manifest');
+    expect(out).toContain(`${BY_PATH} manifest`);
+  });
+
+  // The line is pasted where the shell stands, and `--cwd` moves the command, not the shell.
+  test('--cwd into an app leaves the reader outside it', async () => {
+    const root = made(mkdtempSync(`${tmpdir()}/x-reader-`));
+    await linkCli(`${root}/app`);
+    const { out } = await run(['errors', 'explain', 'X_MANIFEST_STALE', '--cwd', 'app'], root);
+    expect(out).not.toContain('bunx x manifest');
+    expect(out).toContain(`${BY_PATH} manifest`);
   });
 });
 
@@ -278,16 +299,18 @@ describe('unit · a command learns who reads its fix lines', () => {
 // reader. While a command runs in an app they say `bunx x`, and after it nothing is left behind.
 describe('unit · what a running command renders names the reader’s own `x`', () => {
   test.each([
-    ['in an app, whose install links x', true, 'bunx x routes --json'],
-    ['anywhere else', false, 'x routes --json'],
-  ])('%s', async (_where, linked, fix) => {
+    ['in an app, whose install links x', true, {}, 'bunx x routes --json'],
+    // An answer goes to a server's callers too: never this machine's path, nor its wrapper's name.
+    ['in an app, started by a wrapper', true, { [CLI_COMMAND_ENV]: './x' }, 'bunx x routes --json'],
+    ['anywhere else', false, {}, 'x routes --json'],
+  ])('%s', async (_where, linked, env, fix) => {
     const root = made(realpathSync(mkdtempSync(`${tmpdir()}/x-spelling-`)));
-    if (linked) await Bun.write(`${root}/node_modules/.bin/x`, '');
+    if (linked) await linkCli(root);
     const during: string[] = [];
     const code = await dispatch({
       argv: ['help'],
       cwd: root,
-      env: {},
+      env,
       bunVersion: REQUIRED_BUN,
       write: () => during.push(spellFix('x routes --json')),
     });

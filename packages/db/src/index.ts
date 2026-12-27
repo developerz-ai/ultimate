@@ -281,7 +281,7 @@ export {
 } from './rolling';
 export { migrationRollingUnsafe } from './rolling-errors';
 export { rowSecureClient, rowSecureClientWithReach } from './row-secure-client';
-export { CROSS_TENANT_SETTING, enableRowSecuritySql } from './row-security';
+export { actsAsSql, CROSS_TENANT_SETTING, enableRowSecuritySql } from './row-security';
 export { holdMigratorRole } from './row-security-migrator';
 export type { RowSecurityReach } from './row-security-reach';
 export { reachesRowSecurity } from './row-security-reach';
@@ -289,7 +289,7 @@ export { rowSecurityReachOf } from './row-security-reach-catalog';
 export type { RowSecurityReachWatch } from './row-security-reach-live';
 export { watchRowSecurityReach } from './row-security-reach-live';
 export type { RowSecurityRole } from './row-security-role';
-export { assertRowSecurityBinds } from './row-security-role';
+export { assertRowSecurityBinds, assertServingRoleOwnsNothing } from './row-security-role';
 export {
   APP_ROLE,
   MIGRATOR_ROLE,
@@ -306,6 +306,19 @@ export {
   SLOW_STATEMENT_WINDOW_MS,
   slowStatementLog,
 } from './slow-statement-log';
+export type {
+  SidecarJson,
+  SnapshotChange,
+  SnapshotState,
+  SnapshotTrouble,
+} from './snapshot-change';
+export {
+  brokenSnapshot,
+  SNAPSHOT_NEEDS,
+  sidecarHash,
+  snapshotChange,
+  snapshotStates,
+} from './snapshot-change';
 export { snapshotJson } from './snapshot-json';
 export { parseSnapshot } from './snapshot-parse';
 export type { SqlFragment } from './sql';

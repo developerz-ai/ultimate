@@ -10,7 +10,7 @@ import { clearChannels } from '../../packages/realtime/src/channel-registry';
 import type { Transport } from '../../packages/realtime/src/fanout';
 import { NatsTransport } from '../../packages/realtime/src/nats-transport';
 import { SocketRegistry, SyncSocket, type WsLike } from '../../packages/realtime/src/socket';
-import { parseScriptArgs } from '../lib/args';
+import { flagString, parseScriptArgs } from '../lib/args';
 import { ScriptError } from '../lib/script-error';
 import { FANOUT_BUCKET, fanoutChannel, latencyOf, nowMs } from './fanout-shape';
 
@@ -24,10 +24,10 @@ export interface FanoutNodeArgs {
 /** The four flags the bench spawns a node with, or the refusal naming them. */
 export function fanoutNodeArgs(argv: readonly string[]): FanoutNodeArgs {
   const args = parseScriptArgs(argv);
-  const nats = args.flags.get('nats');
-  const org = args.flags.get('org');
-  const subscribers = Number(args.flags.get('subscribers'));
-  const events = Number(args.flags.get('events'));
+  const nats = flagString(args, 'nats');
+  const org = flagString(args, 'org');
+  const subscribers = Number(flagString(args, 'subscribers'));
+  const events = Number(flagString(args, 'events'));
   if (typeof nats !== 'string' || typeof org !== 'string' || !(subscribers > 0) || !(events > 0)) {
     throw new ScriptError({
       code: 'X_CLI_BAD_FLAG',

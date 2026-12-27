@@ -67,7 +67,7 @@ everything. `api/` routes get no cache rule at all.
 |---|---|
 | `precache` | fetched at install, keyed by content hash |
 | `runtime` | cached on first visit under the render-mode strategy |
-| `network-only` | never served from a cache |
+| `network-only` | the worker keeps no copy, and asks past the browser's own cache. Only a route whose `cache` sets `maxAgeSeconds` may still be answered by the browser for that long |
 
 A `static` page is kept under its path: `/pricing/` and `/pricing?utm_source=mail` are answered
 offline by the copy of `/pricing`, and no click id is a copy of its own. Any other page may read its
@@ -94,6 +94,9 @@ and the app dies with a blank screen and no error anyone can act on.
 // The generated worker posts this to every page it controls, on activation — and this is the
 // whole message, which `version-skew.test.ts` holds the interface to.
 // { type: 'AppUpdateAvailable', to: BUILD_ID }
+// It is posted once. A banner that mounts later asks, after its listener is there, and is answered
+// with the same message, `to` being the build the server answered with last:
+// navigator.serviceWorker?.controller?.postMessage({ type: APP_UPDATE_MESSAGE });
 import { detectSkew } from '@ultimat3/pwa/client';
 
 declare const message: { readonly to: string };
@@ -210,7 +213,7 @@ a job boundary the class is gone and the `code` is what survives — match on th
 |---|---|
 | `generateServiceWorker` | `sw.js` from the route table; deterministic for identical input |
 | `strategyFor`, `MODE_STRATEGY`, `cacheFirst`, … | the four strategies + the mapping table; a `personal` route is `network-only`. Each answers what its emitted `sw.js` twin answers: the cache copy goes to `env.wait` and is never awaited (a failed copy costs the copy, not the response), and an exhausted strategy with no fallback rejects — `staleWhileRevalidate` with `X_PWA_STRATEGY_EXHAUSTED` |
-| `routeRules`, `assetRules` | the worker's rule list: routes most specific first, runtime asset prefixes (`/islands/`) ahead of them. `routeRules(routes, personalPages)` — `'last-member'` gives a personal page a `pages` rule; a pattern matches the browser's percent-encoded pathname, and a catch-all its bare prefix |
+| `routeRules`, `assetRules` | the worker's rule list: routes most specific first, runtime asset prefixes (`/islands/`, `/styles/`) ahead of them. `routeRules(routes, personalPages)` — `'last-member'` gives a personal page a `pages` rule; a pattern matches the browser's percent-encoded pathname, and a catch-all its bare prefix |
 | `CLEAR_PAGES_MESSAGE` | `{ type: 'clear-pages' }` — post it to the worker on sign-out; it empties every pages cache and answers `{ type: 'pages-cleared' }` |
 | `buildPrecacheManifest` | precache entries (url + content-hash revision), size warnings |
 | `buildId`, `detectSkew` | version skew (`detectSkew` also on `./client`) |

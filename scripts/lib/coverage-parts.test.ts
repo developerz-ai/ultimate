@@ -250,7 +250,7 @@ describe('foldParts — the parts back into one reading', () => {
   });
 });
 
-test('readParts: every document under the download, a re-run attempt ahead of the first', async () => {
+test('readParts: every document under the download, of a shard that ran again the newest attempt`s', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'coverage-parts-'));
   try {
     const doc = {
@@ -269,8 +269,12 @@ test('readParts: every document under the download, a re-run attempt ahead of th
     );
     await Bun.write(join(dir, 'coverage-part-1-attempt-1/broken.json'), '{ not json');
     await Bun.write(join(dir, 'coverage-part-1-attempt-1/other.json'), '{"a":1}');
+    // The tenth attempt is newer than the second, and it left no such part.
+    const second = JSON.stringify({ ...doc, index: 2 });
+    await Bun.write(join(dir, 'coverage-part-2-attempt-2/cli.2-of-2.json'), second);
+    await Bun.write(join(dir, 'coverage-part-2-attempt-10/shard-3-of-3.json'), '{"ran":[]}');
     const docs = await readParts(dir);
-    expect(docs.map((one) => one.seconds)).toEqual([2, 1]);
+    expect(docs.map((one) => [one.index, one.seconds])).toEqual([[1, 2]]);
     expect(await readParts(join(dir, 'never-downloaded'))).toEqual([]);
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -3,6 +3,7 @@
 // reason `config-navigation.ts` is: shape, merge and screen are one subject, and `config.ts` is at
 // its 500-line ceiling.
 
+import { countIssue } from './config-count';
 import { describeValue } from './error-render';
 
 /**
@@ -22,6 +23,11 @@ import { describeValue } from './error-render';
  * once and every other route is byte for byte what it was (`island-route-share.ts`). `false` is a
  * copy per island on every route. `true` is one `/islands/vendor-solid.<hash>.js` for the whole
  * app: cheaper from the second page on, dearer on a page with one island.
+ *
+ * `minChunkSize` is `Bun.build`'s: in a split build, a shared chunk of fewer source bytes than this
+ * is folded into one that is loaded wherever it is, when its modules run nothing at the top level.
+ * Fewer requests, paid in bytes a page may not need. 0 folds nothing. Measured on `examples/dummy`
+ * with `sharedChunks`, at 16,384: `/feed` 21 → 17 scripts for +1,404 B.
  */
 export interface IslandsConfig {
   readonly sharedChunks: boolean;
@@ -29,6 +35,8 @@ export interface IslandsConfig {
   readonly vendorSolid: boolean;
   /** Set when no layer said `vendorSolid`: the build decides per route. Never written by an app. */
   readonly vendorSolidAuto?: true;
+  /** Absent when no layer said, which is 0: set here, it would read as a later layer's own 0. */
+  readonly minChunkSize?: number;
 }
 
 export interface IslandsSection {
@@ -40,6 +48,7 @@ export interface IslandsSectionInput {
     | {
         readonly sharedChunks?: boolean | undefined;
         readonly vendorSolid?: boolean | undefined;
+        readonly minChunkSize?: number | undefined;
       }
     | undefined;
 }
@@ -56,17 +65,23 @@ interface IslandsLayer {
 export function mergeIslands(layers: readonly IslandsLayer[]): IslandsSection {
   let sharedChunks = false;
   let vendorSolid: boolean | undefined;
+  let minChunkSize: number | undefined;
   for (const layer of layers) {
     const said = layer.islands?.sharedChunks;
     if (said !== undefined) sharedChunks = said;
     const vendor = layer.islands?.vendorSolid;
     if (vendor !== undefined && layer.islands?.vendorSolidAuto !== true) vendorSolid = vendor;
+    const size = layer.islands?.minChunkSize;
+    if (size !== undefined) minChunkSize = size;
   }
   return {
-    islands:
-      vendorSolid === undefined
-        ? { sharedChunks, vendorSolid: false, vendorSolidAuto: true }
-        : { sharedChunks, vendorSolid },
+    islands: {
+      sharedChunks,
+      // Never `??`: a `null` from an untyped config has to reach `islandsIssues`.
+      vendorSolid: vendorSolid === undefined ? false : vendorSolid,
+      ...(vendorSolid === undefined ? { vendorSolidAuto: true } : {}),
+      ...(minChunkSize === undefined ? {} : { minChunkSize }),
+    },
   };
 }
 
@@ -79,4 +94,7 @@ export function islandsIssues(config: IslandsSection, issues: string[]): void {
       issues.push(`islands.${key} must be true or false, not ${describeValue(said)}`);
     }
   }
+  const size: unknown = config.islands.minChunkSize;
+  const issue = size === undefined ? undefined : countIssue('islands.minChunkSize', size, 0);
+  if (issue !== undefined) issues.push(issue);
 }

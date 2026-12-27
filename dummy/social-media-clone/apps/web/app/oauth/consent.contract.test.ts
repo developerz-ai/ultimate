@@ -1,6 +1,6 @@
 // contract — the consent screen over HTTP, on the app's real pipeline: a signed-in person opens
 // what an MCP client's authorization URL points at, sees who is asking, and answers with the
-// page's own form — a 303 back to the client carrying a code, or `access_denied`. Signed out, the
+// page's own form — back to the client with a code, or `access_denied`. Signed out, the
 // page bounces to sign-in like every gated page, and a request this server cannot answer renders
 // a refusal instead of two buttons.
 
@@ -61,6 +61,13 @@ const decide = (path: string, cookie: string, request: string) =>
     body: new URLSearchParams({ request }).toString(),
   });
 
+/** Where the browser goes on to: `form-action` stops a redirect to the client, so a page leads there. */
+const ledTo = async (answer: Response): Promise<URL> => {
+  expect(answer.status).toBe(200);
+  const [, href = ''] = /<a href="([^"]+)"/.exec(await answer.text()) ?? [];
+  return new URL(href.replaceAll('&amp;', '&'));
+};
+
 beforeAll(async () => {
   await seedDemo();
   await loadApp(ROOT);
@@ -89,21 +96,20 @@ contractTest('signed in, the page names the client and carries both answers as f
 });
 
 contractTest(
-  'approving answers a 303 to the client with a code; denying with access_denied',
+  'approving leads back to the client with a code; denying with access_denied',
   async () => {
     const cookie = await signIn();
-    const approved = await decide('/api/connections/approve', cookie, await authorizeQuery());
-    expect(approved.status).toBe(303);
-    const back = new URL(approved.headers.get('location') ?? '');
+    const back = await ledTo(
+      await decide('/api/connections/approve', cookie, await authorizeQuery()),
+    );
     expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);
     expect(back.searchParams.get('code')).not.toBeNull();
     expect(back.searchParams.get('state')).toBe('st');
 
-    const denied = await decide('/api/connections/deny', cookie, await authorizeQuery());
-    expect(denied.status).toBe(303);
-    expect(new URL(denied.headers.get('location') ?? '').searchParams.get('error')).toBe(
-      'access_denied',
+    const denied = await ledTo(
+      await decide('/api/connections/deny', cookie, await authorizeQuery()),
     );
+    expect(denied.searchParams.get('error')).toBe('access_denied');
   },
 );
 

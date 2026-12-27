@@ -9,6 +9,7 @@ import { logger, METRICS_PATH, renderThrowable } from '@ultimat3/core';
 import { MANIFEST_FILENAME } from '@ultimat3/manifest';
 import { misplacedRouteFindings } from './app-boundaries-route-files';
 import { requireAppRoot } from './app-root';
+import { runnableHere } from './cli-runner';
 import { devSpec } from './cmd-dev-spec';
 import type { CliCommand, CommandContext } from './command';
 import { type DevServer, startDev } from './dev-boot';
@@ -21,6 +22,7 @@ import { teeDevLog } from './dev-log';
 import { strangerFinding, strangersLoopback } from './dev-loopback';
 import { devPortFor } from './dev-port';
 import { DEV_PORT_TAKEN_EXIT_CODE, endedByAnotherPort, PORT_PICKED } from './dev-port-taken';
+import { refreshesTabs, refreshOutcomeText } from './dev-refresh';
 import { childRestart, DEV_CHILD_ENV, sayStateDir } from './dev-supervisor';
 import { certificateNames } from './dev-tls';
 import { devCertificate } from './dev-tls-cache';
@@ -28,7 +30,6 @@ import { holdWhileBooting } from './hold';
 import { msg } from './messages';
 import type { CommandResult, Finding } from './output';
 import { renderFinding } from './output';
-import { runnableFix } from './output-findings';
 import { flagString } from './parse';
 import { selectRoles } from './role-start';
 import { describeServices, reportedUrls, resolveServices } from './runtime-bindings';
@@ -41,9 +42,9 @@ import { writeErrorLine, writeLine } from './write-line';
 export type { DevServer, StartDevOptions } from './dev-boot';
 export { startDev } from './dev-boot';
 
-/** A finding printed outside `dispatch`, whose printer is what spells `x` as an app runs it. */
+/** A finding printed outside `dispatch`, whose printer is what spells `x` as its reader runs it. */
 const printed = (finding: Finding): string =>
-  renderFinding({ ...finding, fix: runnableFix(finding.fix) });
+  renderFinding({ ...finding, fix: runnableHere(finding.fix) });
 
 /** The lock's stamp: how fresh a claim is, never which process holds it. */
 const now = (): string => new Date().toISOString();
@@ -167,8 +168,11 @@ export const devCommand: CliCommand = {
         ...(tls === undefined ? {} : { tls: { cert: tls.cert, key: tls.key } }),
         roles,
         env: ctx.env,
-        onReload: (file, durationMs) => {
-          if (!ctx.args.json) writeLine(msg('cli.dev.hmr', { file, ms: durationMs }));
+        refreshTabs: refreshesTabs(ctx.env),
+        onReload: (file, durationMs, tabs) => {
+          if (!ctx.args.json) {
+            writeLine(msg('cli.dev.hmr', { file, ms: durationMs }) + refreshOutcomeText(tabs));
+          }
           void warnMisplaced();
         },
         // Fd 2 under `--json` too: fd 1 is that reader's one document, already written.

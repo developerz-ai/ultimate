@@ -13,7 +13,7 @@ import type {
   ReplayGapFrame,
 } from './channel-wire';
 import { isParsedJsonObject, type JsonObject } from './json';
-import { fail, list, num, object, str } from './wire-read';
+import { fail, list, num, object, pick, str } from './wire-read';
 import { FRAME_LIMITS, PROTOCOL_VERSION } from './wire-version';
 
 export function records(parsed: JsonObject): ChannelRecordsFrame {
@@ -39,11 +39,20 @@ export function records(parsed: JsonObject): ChannelRecordsFrame {
 }
 
 export function events(parsed: JsonObject): ChannelEventsFrame {
+  const comparisonSid =
+    parsed['comparisonSid'] === undefined ? undefined : str(parsed, 'comparisonSid');
+  const comparisonVerdict =
+    parsed['comparisonVerdict'] === undefined
+      ? undefined
+      : pick(parsed, 'comparisonVerdict', ['unchanged', 'changed', 'unknown']);
   return {
     type: 'events',
     v: PROTOCOL_VERSION,
     channel: str(parsed, 'channel'),
     event: object(parsed['event']),
+    ...positionOf(parsed),
+    ...(comparisonSid === undefined ? {} : { comparisonSid }),
+    ...(comparisonVerdict === undefined ? {} : { comparisonVerdict }),
   };
 }
 
@@ -53,6 +62,7 @@ export function replayGap(parsed: JsonObject): ReplayGapFrame {
     v: PROTOCOL_VERSION,
     channel: str(parsed, 'channel'),
     epoch: str(parsed, 'epoch'),
+    ...positionOf(parsed),
   };
 }
 
@@ -70,7 +80,13 @@ export function channelTarget(value: JsonObject): ChannelSubscribeTarget {
     if (typeof param !== 'string') throw fail(`channel param "${key}" must be a string`);
     params[key] = param;
   }
-  const base = { kind: 'channel', channel: str(value, 'channel'), params } as const;
+  const base = {
+    kind: 'channel',
+    channel: str(value, 'channel'),
+    params,
+    ...positionOf(value),
+    ...(value['membershipSid'] === undefined ? {} : { membershipSid: str(value, 'membershipSid') }),
+  } as const;
   return value['since'] === undefined || value['since'] === null
     ? base
     : { ...base, since: sinceOf(value['since']) };
@@ -81,6 +97,15 @@ function sinceOf(value: unknown): ChannelSince {
   const seq = num(value, 'seq');
   if (!Number.isInteger(seq) || seq < 0) throw fail('channel since.seq must be a whole number');
   return { epoch: str(value, 'epoch'), seq };
+}
+
+function positionOf(value: JsonObject): { readonly eventPosition?: string } {
+  const position = value['eventPosition'];
+  if (position === undefined) return {};
+  if (typeof position !== 'string' || position.length === 0 || position.length > 128) {
+    throw fail('eventPosition must be a nonempty opaque string of at most 128 characters');
+  }
+  return { eventPosition: position };
 }
 
 /** type → key → row. Every row an object, and the whole frame under the snapshot row ceiling. */

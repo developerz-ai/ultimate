@@ -11,6 +11,7 @@ import { TEMP_TREE_GIT_ENV, tempTree } from '@ultimat3/testing';
 export { REQUIRED_BUN } from './app-root';
 
 import { REQUIRED_BUN } from './app-root';
+import { CLI_COMMAND_ENV } from './cli-runner';
 import { dispatch } from './dispatch';
 import type { ExecResult, Runner } from './exec';
 import { exec } from './exec';
@@ -380,6 +381,7 @@ interface Output {
     } | null;
     readonly manifest: { ok: boolean } | null;
     readonly doctorWarnings?: readonly { code: string; cause: string; fix: string }[];
+    readonly advice?: readonly { code: string; cause: string; fix: string; at?: string }[];
     readonly exercise: {
       readonly reported: boolean;
       readonly ok: boolean;
@@ -412,7 +414,8 @@ export const run = async (
   const code = await dispatch({
     argv: ['upgrade', ...(options.json === false ? [] : ['--json']), ...extra],
     cwd: dir,
-    env: {},
+    // A reader whose command is `x` itself, so each fix reads as it was thrown.
+    env: { [CLI_COMMAND_ENV]: 'x' },
     bunVersion: options.bunVersion ?? REQUIRED_BUN,
     runner,
     write: (line) => lines.push(line),

@@ -5,7 +5,8 @@
 // not exporting one, which is the stronger form of the same rule.
 
 import { describe, expect, test } from 'bun:test';
-import { changedColumns, isRow, sameJson } from './json';
+import { changedColumns, isRow, type LiveRow, sameJson } from './json';
+import { narrowRow } from './matcher-bridge';
 
 describe('changedColumns is what an update patch carries', () => {
   test('answers only what moved, so a patch is not a whole row', () => {
@@ -26,6 +27,20 @@ describe('changedColumns is what an update patch carries', () => {
       tags: ['b'],
     });
   });
+});
+
+test('a column is itself whatever its name, one that every object has too', () => {
+  const row = (json: string): LiveRow => JSON.parse(json) as LiveRow;
+  const [none, was, is] = [
+    row('{"id":"a"}'),
+    row('{"id":"a","__proto__":{}}'),
+    row('{"id":"a","__proto__":{"k":1},"toString":"x"}'),
+  ];
+  expect(JSON.stringify(changedColumns(none, was))).toBe('{"__proto__":{}}');
+  expect(JSON.stringify(changedColumns(was, is))).toBe('{"__proto__":{"k":1},"toString":"x"}');
+  expect(JSON.stringify(narrowRow(is, new Set(['__proto__'])))).toBe(
+    '{"id":"a","__proto__":{"k":1}}',
+  );
 });
 
 describe('sameJson is structural equality over the value domain', () => {

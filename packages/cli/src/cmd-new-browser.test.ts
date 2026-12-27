@@ -65,3 +65,18 @@ describe('unit · x new · the browser the gate will drive', () => {
     });
   });
 });
+
+// Two gate parts within minutes, 2026-12-25: the first scaffold of a run started the runner's Chrome,
+// cold, and was killed at its 5 s for a question it never asked.
+test('every test that runs x new or x doctor names the browser', async () => {
+  const silent: string[] = [];
+  let ran = 0;
+  for await (const file of new Bun.Glob('*.test.ts').scan(import.meta.dir)) {
+    const text = await Bun.file(join(import.meta.dir, file)).text();
+    if (!/\b(?:newCommand|doctorCommand)\s*\.run\(/.test(text)) continue;
+    ran += 1;
+    if (!/\bCHROME_PATH\b|\bNAMED_BROWSER\b/.test(text)) silent.push(file);
+  }
+  expect(ran).toBeGreaterThan(5);
+  expect(silent, 'pass `env: NAMED_BROWSER` (named-browser-fixture.ts) to the command').toEqual([]);
+});

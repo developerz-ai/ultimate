@@ -36,7 +36,7 @@ cannot quietly undo, since a namespace import or an `export *` defeats tree-shak
 | Tier | Name | You write | Server owns | Client owns | Cost |
 |---|---|---|---|---|---|
 | 1 | **Channels** | `channel('org-feed', { params, policy, catchUp, records?, events? })`, then `useChannel(decl, params)` | truth + fanout | subscription | ~0 — pubsub over WS |
-| 2 | **Live queries** | `query({ live: true, sql })` | truth + change detection | a reactive result set | one replication slot + a matcher |
+| 2 | **Live queries** | `query({ live: true, sql })` | truth + change detection | a reactive result set | one replication slot, a matcher, and a read per window a change moves |
 | 3 | **Local-first** | the same `mutator`, plus `entity(name, { persist: true })`, see [below](#tier-3-shipped-in-2100) | truth + rebase | a durable local store, offline writes | IndexedDB + the one outbox |
 
 Tier 1 for presence, typing indicators, toasts, cursors. Tier 2 for "the list updates when someone else edits". Tier 3 for offline-capable apps.
@@ -202,7 +202,7 @@ Opt-in per entity, and shipped in 21.0.0 (`CHANGELOG.md`). The 20.x shape (`stor
 | replay | in order, over HTTP, each write with its original idempotency key: whenever the page socket (re)connects, on `online`, on the service worker's `OUTBOX_DRAIN_MESSAGE` ([PWA and offline](PWA-And-Offline)), and [by itself](#a-queued-write-the-server-refuses) while writes wait. A failure that may pass stops the pass, and nothing overtakes it; a refusal is final, rolls back its overlay and the pass goes on ([which is which](#a-queued-write-the-server-refuses)). **At least once**: an entry leaves the disk when its ack is written, so a 2xx that reached a document already being replaced is sent again by the next one, under the same key — answered from the action's idempotency store (a `mutator()` is `idempotent: true` or it does not declare), never applied twice. That it was sent is on the disk before the POST leaves, so a page that dies with a write on the wire does not send it again after the server's day. A `409 X_IDEMPOTENCY_CONFLICT` for a first attempt still running stays queued and is asked again |
 | whose session a replay runs under | **31.47.0**: each replay names its queue's principal in `x-ultimate-replay-scope`: `p:<principal>`, or `anon`; an unscoped page sends no header. The action route compares it with the session's scope before reading the body (`packages/action/src/replay-scope.ts`). Any other session, signed in or anonymous, is `409 X_REPLAY_PRINCIPAL_MISMATCH` and the handler does not run. The entry stays `pending` with its overlay, the pass stops so nothing overtakes it, and a later replay under the owner's session sends it. A signed-in queue treats a `401` `X_UNAUTHENTICATED` or `X_SESSION_EXPIRED` the same way. A request without the header, which is every ordinary call, is not checked. The scope id is keyed by `SESSION_SECRET` (32+ characters); unset, each process mints its own key, so a replay reaching another process than the one that rendered the page is refused |
 | a write queued offline | flushes the persisted records it touched first, so a reload inside the 250 ms persist debounce keeps the row the write changed. No replay runs while `navigator.onLine` is `false` (`page-outbox.ts`) |
-| a principal change | **within one page** (`rescope()`): the previous principal's rows and queue are wiped, and writes still queued are lost, deliberately. A replay on the wire at that moment is abandoned before its next write: nothing queued by one principal is sent under the next one's session. A write being queued at that moment is refused — `mutate` rejects with `X_OFFLINE_QUEUE_ABANDONED` and its optimistic twin is taken back. **A sign-out that navigates** to a new document (the reference app's idiom: the `endSession` action at `POST /api/sessions/end`, posted by a native form) clears the browser first: its response carries `signOutHeaders()` from `@ultimat3/auth`, whose `Clear-Site-Data: "cache", "storage"` drops IndexedDB, local storage, the service worker and its cache, in a secure context. The next boot is the second line: it wipes every stored scope except the current principal's before restoring anything (`packages/realtime/src/boot.ts`, `wipeOthers`). An unscoped page wipes nothing |
+| a principal change | **within one page** (`rescope()`): the previous principal's rows and queue are wiped, and writes still queued are lost, deliberately. A replay on the wire at that moment is abandoned before its next write: nothing queued by one principal is sent under the next one's session. A write being queued at that moment is refused — `mutate` rejects with `X_OFFLINE_QUEUE_ABANDONED` and its optimistic twin is taken back. **A sign-out that navigates** to a new document (the reference app's idiom: the `endSession` action at `POST /api/sessions/end`, posted by a native form) clears the browser first: its response carries `signOutHeaders()` from `@ultimat3/auth`, whose `Clear-Site-Data: "cache", "storage"` drops IndexedDB, local storage, the service worker and its cache, in a secure context. The next boot is the second line: it wipes every stored scope except the current principal's before restoring anything (`packages/realtime/src/page-boot.ts`, `wipeOthers`). An unscoped page wipes nothing |
 | blocked storage | memory, plus one `X_LOCAL_STORE_UNAVAILABLE` warning; nothing survives a reload |
 
 The boot runs as **one deferred classic script per page** (`/_x/assets/page-boot/<hash>.js`, from
@@ -210,6 +210,19 @@ The boot runs as **one deferred classic script per page** (`/_x/assets/page-boot
 an island reaching `@ultimat3/realtime`. It wipes other scopes, restores this principal's rows,
 and opens the outbox, so a reload that opens no live hook and writes nothing still replays what
 the previous load queued.
+
+**An app that queues nothing is served a boot without the outbox** (`@ultimat3/realtime/boot-reader`,
+`As of 2026-12-25`): 77.0 kB where the other is 96.1 kB, minified. The build decides it for the whole
+app, from the code of its islands: one that holds `useMutation`, `useOutbox` or `useRefusedWrites`, its
+own or a package's, and every page keeps the boot with the outbox. It keeps it too where it cannot
+know: an island that `import()`s an address, not a file of the build. A script the build never saw is
+the page's to answer: a hook of it looks for the outbox as it is made, and that look has it fetched.
+Its writes are queued and sent like any other. But it looked before there was an outbox, so in such a
+script `useOutbox` and `useRefusedWrites` show nothing, and the `local` twin of a write an earlier load
+queued is not painted again.
+
+An app without the outbox may still have a write on somebody's disk, from a build that had a writing
+island. Its page looks once per load, and fetches the outbox for that write alone.
 
 **Trade-off: two principals in two tabs of one browser.** The newer page's boot wipes the other principal's rows and queued writes from disk. The older tab keeps its records and its queue in memory, and re-persists them on its next write; if it closes first, what it had queued offline is gone.
 
@@ -336,10 +349,13 @@ Postgres (logical replication slot)
 replicator role  ──► change feed (ordered, per-table, with LSN)
     │
     ▼
-incremental matcher  ──► for each registered live query: does this row enter/leave/update the result?
+NATS subject per table + tenant  ──► every sync node
+    │
+    ▼
+incremental matcher (sync)  ──► for each live query open on this node: does this row move its window?
     │                      (predicate + order + limit evaluated against the changed row only)
     ▼
-NATS subject per query-hash + tenant  ──► fanout
+one read of each window that moved  ──► what differs from the read before it
     │
     ▼
 sync role (stateless)  ──► WS frame: {qid, op: insert|update|delete, row, lsn}
@@ -351,12 +367,13 @@ Solid signal patch — fine-grained, no re-render of the list
 | Stage | Owned by | Guarantee |
 |---|---|---|
 | WAL decode | `replicator` (1 per DB) | ordered by LSN, at-least-once. A stream that ends is restarted by the same process from the last LSN it published, on a jittered backoff; `replicator.running` is `false` until it is back |
-| matcher | `replicator` | a change touching no registered query costs one predicate check |
-| fanout | NATS | subject = hash(query, params, tenant); no per-socket state on the bus |
+| fanout | NATS | subject = table + tenant (`x.change.<table>.<org>`, under the app's own prefix); no per-socket state on the bus |
+| matcher | `sync` | a change to a table no open window reads costs one lookup |
+| read | `sync` | one per window that moved, however many sockets show it. It waits until it would hold the change's commit, one second at most, and is made once more when a commit is visible only later. A node starts eight at a time and a query has four out (`As of 2026-12`) |
 | socket | `sync` (stateless, no sticky sessions) | client re-subscribes anywhere; scales on connection count |
 | authz | `policy` on the `query` | evaluated at subscribe **and** re-checked on row delivery — a row that fails the policy is dropped, never sent |
 
-The matcher is why this is affordable: membership is decided from the changed row plus the query's predicate, order, and limit — never by re-running the query. Which is exactly why `live: true` requires a bounded `sql`: no `.limit()` is `X_QUERY_LIVE_UNBOUNDED` when the source is built ([Queries and live queries](Queries-And-Live-Queries)).
+The matcher is why this is affordable: whether a window moves is decided from the changed row plus the query's predicate, order, and limit, so a change that moves no window reads nothing. A window that moves is read once per `sync` node, however many sockets show it, and what moved goes out as patches: a value `sql` masks or computes is never sent as it is stored ([what a change reads](Queries-And-Live-Queries#what-a-change-to-a-live-query-reads)). That read is why `live: true` requires a bounded `sql`: no `.limit()` is `X_QUERY_LIVE_UNBOUNDED` when the source is built ([Queries and live queries](Queries-And-Live-Queries)).
 
 ## One record per `type:key`
 
@@ -452,13 +469,14 @@ query's name is written by hand on the ref, and no check reads it: `X_QUERY_REF_
 | a policy subject | `row: ({ params, ctx }) => …` loads what the policy decides about, the way an action's `row:` does |
 | registration | `channel()` registers itself in the process's channel table. `new ChannelHub({ transport, sockets })` serves every declared channel |
 | subscribe | by declared name + params. An undeclared name is `X_TOPIC_FORBIDDEN`, and so is a policy denial, latched per (socket, topic) until the session changes. Two more are denials before the policy runs: an anonymous socket on a channel that declares `row`, and a `row` loader the tenant guard refused |
-| re-authorization | when a socket's grant is renewed every seat is decided again. Denied: dropped, and refused to the client under its sid. Undecided (the policy or loader raised): kept but **suspended** — nothing is delivered until a later pass succeeds, then a records channel is told `replay-gap`. No answer at all for 10 s (`grantRefreshDeadlineMs`): the socket is closed with `1008` and dials again, so every seat is decided afresh and no other socket's sign-out waits on it |
+| re-authorization | when a socket's grant is renewed every seat is decided again. Denied: dropped, and refused to the client under its sid. An actor with another id, org, grants or facts than the last hears nothing on a seat until its policy has said yes; a renewal that changes none of those interrupts nothing. Undecided (the policy or loader raised): kept but **suspended**, and asked again every 30 s (`reauthenticateIntervalMs`). After the yes a records channel is sent what it missed, in order, or `replay-gap` when that is more than the node keeps. Events are not kept: on an events-only channel a page that gave its `position` gets `onGap` when one went by. No answer at all for 10 s (`grantRefreshDeadlineMs`): the socket is closed with `1008` and dials again, so every seat is decided afresh and no other socket's sign-out waits on it |
 | the first join | a join with no cursor on a channel that carries records is answered with **one** `replay-gap`, so the client runs one catch-up read. Rows written between a page's render and its join are otherwise never seen. A resubscribe with `since` replays from the ring, or gets `replay-gap` when `since` fell out of it (`channel-logs.ts`, `resume`). A `since` that is already current is answered too — the `records` frame at that cursor, carrying nothing — so `useChannel()` leaves `joining`; an `events`-only channel leaves it on its first `events` frame, which is its presence roster |
 | records | rows of the listed entities travel as `records` frames, carrying `seq` and `epoch`, into the record store; read them back as a list with `useRecords(type, { where?, order? })` |
 | a missed change | a hole in a producer's `seq` on the change bus, or a bus that reconnected, tells every member of every open records topic `replay-gap` at a new epoch, beside the live windows' re-snapshot (24.0.0, #681) |
 | records with no replicator | `recordPublisher({ transport, entities })` on `@ultimat3/realtime/server` puts an app's committed rows on the change bus, sequenced per producer; every node delivers them as `records`. Channels only — a publisher has no commit position to order a live window by. Under `x dev` a claimed entity is no longer also carried to channels by the in-process bridge, and a sync node carries each table from ONE producer kind — the first it saw — dropping the other's changes under `X_REALTIME_PRODUCER_CONFLICT` (25.0.0, #682). Rules: the package README, *Channel records with no replicator* |
 | `useChannel()` states | `joining` → `live` on the node's first answer to every channel that carries `records` or `events` (an `events` channel's is its roster, empty on a node without presence); `catching-up` while a `replay-gap` re-read runs; `offline`; `failed` with the coded refusal — a **decision** (a policy denial, an undeclared channel, a cap) and nothing else. A node whose bus is away refuses with `X_TRANSPORT_UNAVAILABLE`, which is its condition and not its verdict: the membership reads `joining` and is `live` again on the node's next answer ([a bus outage, seen from an open page](#a-bus-outage-seen-from-an-open-page)). The table is in the package README, *What `useChannel()` reports* |
 | events | on a channel declared with `events: true`; otherwise `X_CHANNEL_DECLARATION_INVALID`. **App code** — a job, an action — calls `publishChannelEvent(decl, params, event)` from `@ultimat3/realtime/server`: it publishes on the process's own bus, in every role, with no hub (27.5.0). The `sync` node's own code holds the hub and calls `hub.publishEvent(decl, params, event)`. Same frame, same subject. At-most-once, never stored, never replayed: an event says "re-read", never "here is the state". Call it **after COMMIT** — nothing here sees a transaction |
+| events before the join | a page of an events-only channel takes `await captureChannelPosition(decl, params)` (`@ultimat3/realtime/server`) **before** it reads its data, and hands it over as `useChannel(ref, params, { position, onEvent, onGap })`. An event published between the read and the join, or a position older than 24 h, is one `onGap()`, held back while the socket takes no frames: call `scheduleRefresh()` there. It says "read again" and replays nothing. A channel that lists `records` takes no position: `X_CHANNEL_DECLARATION_INVALID` |
 | events, heard by server code | `subscribeChannelEvents(decl, params, handler)` from `@ultimat3/realtime/server` listens on the same bus and subject in any role — another process's publish included, under NATS every node's — and resolves once the bus holds the subscription; `unsubscribe()` or `using` ends it. `nextChannelEvent(decl, params, { timeoutMs, signal?, match? })` waits for one: the event, `null` at the deadline, the signal's `reason` on abort. Subscribe first, read, then wait; read again whatever it answers — at-most-once, so `null` is not "nothing changed" (#1594) |
 | events with no replicator | a channel that lists no `records` reads no committed change, so it needs no replicator, no replication slot and no `REPLICATION` grant: `NATS_URL` set for every role, a `sync` role, and the publishers. A node that serves no `live: true` query and no `records` channel boots on a real database with `live=none` and is never `X_REALTIME_TOPOLOGY` (27.5.0) |
 | presence | a roster arrives as an `events` frame `{ presence: op, members, total? }`. Read it with `readPresence(frame.event)` in the channel's events handler. There is no separate presence frame |
@@ -509,6 +527,23 @@ useChannel(ORG_FEED, { orgId }, { onEvent: () => scheduleRefresh() });
 // the event is at-most-once: a safety re-read every 30 s, hidden tabs skipped
 onCleanup(visibleInterval(scheduleRefresh, 30_000));
 ```
+
+`As of 2026-12`. **Keep the subscribing island mounted through its own refresh.** Without
+persistence, the refresh scheduled by `scheduleRefresh()` unmounts the island and releases its
+channel subscription. When it is the last holder, the channel is dropped, then joined again by
+the replacement island. Events in that drop/add gap are silently missed: the channel can say
+`live` again while the page still shows stale state.
+
+Wrap the subscribing island in an element with `data-x-persist="org-feed-listener"`, using the
+same nonempty value in both the current and refreshed documents. If the wrapper also appears on
+other routes, include `orgId` in the value (for example, `org-feed-listener-42` for org 42) so
+it matches only for the same channel and parameters.
+
+During [the swap](Client-Navigation#the-swap), the router carries the live wrapper across without
+unmounting its island, so it stays subscribed through the refresh. Keep the server-rendered content
+that must refresh outside the wrapper. Persistence closes the refresh's subscription gap, not the
+initial visit's gap between the server read and the first join. Events remain at-most-once: keep
+the 30 s safety re-read above.
 
 | Piece | Why it is that one |
 |---|---|
@@ -666,8 +701,8 @@ Every frame carries an LSN. The client's last-seen LSN is what makes reconnect a
 
 | Property | Behavior |
 |---|---|
-| Cursor | the highest LSN the client has applied, per subscription. It advances on **every patch**, not only on a snapshot — a cursor whose `at` freezes at the last snapshot fails the lag check, and every client connected longer than `maxLagMs` re-snapshots instead of resuming |
-| Reconnect inside the change buffer window | delta replay from the `sync` node's ring buffer — zero DB work. A ring is complete only from its floor (its first retained change, or the read its window was filled by): a cursor older than that, such as one minted on another node, takes the snapshot |
+| Cursor | the highest LSN the client has applied, per subscription. Opaque to the client: behind the position a live query's names the version of the window (`<position>~<node>.<version>`, `As of 2026-12`), since two reads at one position can differ. It advances on **every patch**, not only on a snapshot — a cursor whose `at` freezes at the last snapshot fails the lag check, and every client connected longer than `maxLagMs` re-snapshots instead of resuming |
+| Reconnect inside the change buffer window | delta replay from the `sync` node's ring buffer — zero DB work. [A page of 512 rows or more](Queries-And-Live-Queries#what-a-change-to-a-live-query-reads) is sent the window whole. A ring is complete only from its floor (its first retained change, or the read its window was filled by): a cursor older than that takes the snapshot. So does one minted on another node, out of the window this one holds (`As of 2026-12`). That node reads the window only if nobody there has it open, if the page has seen changes that window has not, if its cursor cannot say which (the node it comes from had heard of none yet), or if it stands where the page did and holds a row the page left without: a deleted row does not come back |
 | Reconnect outside the window | one bounded snapshot query at a current LSN. Never WAL history traversal |
 | Cursor unusable and no snapshot path supplied | `X_CURSOR_STALE` |
 | Ordering | LSN is monotonic per DB, so a client can never apply an older change over a newer one |
@@ -735,8 +770,8 @@ A dead TCP connection that was never closed fires no `close` event. Only the cli
 
 | # | Mitigation | Detail |
 |---|---|---|
-| 1 | **Prototype before locking topology** | the reconnect benchmark: 50k sockets, forced `sync` restart, recovery time and DB load. **Measured `As of 2026-08`** — the numbers are below, and both results are committed |
-| 2 | **Bounded per-query change buffer** | the `replicator` keeps a ring buffer of recent changes per query-hash. Reconnect within the window = delta replay from the buffer, zero DB work |
+| 1 | **Prototype before locking topology** | the reconnect benchmark: 50k sockets, forced `sync` restart and recovery time. **Measured `As of 2026-08`** — the numbers are below, and both results are committed |
+| 2 | **Bounded per-query change buffer** | each `sync` node keeps a ring of recent patches per query hash. Reconnect to the same node within the window = delta replay from the buffer, zero DB work |
 | 3 | **Snapshot fallback, not WAL replay** | outside the window the client gets a fresh snapshot at a current LSN. Cost is one bounded query, never history traversal |
 | 4 | **Jittered reconnect-with-backoff, server-directed** | draining `sync` nodes send a `reconnect` frame with a per-client delay so clients redistribute instead of stampeding. the page socket arms **one** timer per closed socket: the node's assigned delay when there is one, otherwise `browserBackoff`, which is base 500 ms, factor 2, `equal` jitter, **capped at 4 s** (`BROWSER_RECONNECT_MAX_MS`, `thundering-herd.ts`). It was the server-side `defaultBackoff`'s 30 s until 21.0.0: after a deploy that left the returning node, and its `update-available`, unreached for 27 s. `equal` keeps a floor, so a SIGKILLed node's herd redials across a 2–4 s window rather than at once, and the `AcceptBudget` sheds the excess before any query runs. `useConnection().reconnectAt` renders the wait. The committed benchmark runs predate the cap |
 | 5 | **Per-tenant subscription caps** | a registered-query explosion is a load-shedding decision, made with a limit and a typed `X_SUBSCRIPTION_LIMIT`, not by falling over. **Reachable, not yet wired** `As of 2026-08`: the boot passes no caps, and the per-tenant scope needs both `maxPerTenant` and `tenantOf`. The **per-socket** cap applies today at its default of 128 |
@@ -779,7 +814,7 @@ Per client, the **first channel patch received on the reconnected socket**: reco
 | Time to first patch, p90 | **105.5s** |
 | Time to first patch, p99 | 127.8s |
 | Time to first patch, max | **145.7s** |
-| Connect attempts shed before any query path | **156,851** — the DB-load proxy: none of them reached a query or snapshot |
+| Connect attempts shed at the door | **156,851**. DB load was not measured: the bench server has no database and no live query |
 | New server accepting | 2.3s after the kill |
 
 **The timings are unchanged and still stand.** Only the name was wrong: this metric was published as "time-to-consistent" until 2026-08, and it never measured consistency. The harness recorded each client's last-seen sequence number and read it nowhere, so a patch the node dropped was invisible to it by construction. Nothing here is retracted — a number that timed reachability is now called reachability.
@@ -795,7 +830,7 @@ Every client counts **observed sequence gaps** in the probe stream it received, 
 | Observed sequence gaps | **0** — 0 gap events, 0 missing frames, 0 duplicates, 0 publisher rewinds, 0 malformed |
 | Clients that observed a gap | **0 / 10,000** |
 | Time to first patch, p50 / p90 / max | 10.9s / 22.3s / 43.5s |
-| Connect attempts shed before any query path | 33,424 |
+| Connect attempts shed at the door | 33,424 |
 
 **Zero observed gaps is a lower bound on loss, not a proof of zero loss.** The counter can only see a hole with a received frame on each side of it, so three losses are invisible to it by construction:
 
@@ -937,7 +972,7 @@ export const revoke = (ctx: { readonly actor: ReturnType<typeof userActor> }) =>
 | Caps | `maxSocketsPerActor` (default 10) per node, reserved before `server.upgrade`: `429 X_SOCKET_LIMIT`. One socket per device: a newer one, on any node, closes the older (`1008 replaced`) |
 | Frames | JSON text. `DEVICE_FRAME_MAX_BYTES` (256 KiB) is the framework's and is not an option: Bun's `maxPayloadLength` and the handler both enforce it (`1009 X_DEVICE_FRAME_TOO_LARGE`); a `request()` over it throws before sending. `onFrame` runs one frame at a time per socket, as the device's actor; past 32 queued the socket closes `X_FRAME_RATE_LIMIT` |
 | Heartbeat | the node names `heartbeatMs` in its `hello`; a device silent for two beats is closed `4001` |
-| Addressing | the holder registers the device in the bus's shared set (TTL three beats) under `(tenant, deviceId)`; `request()` looks it up and publishes to that node. Nobody holds it, or another tenant does: `X_DEVICE_OFFLINE` at once. No answer in `deadlineMs` (default 30 s, max 600 s): `X_DEVICE_REQUEST_TIMEOUT`. A socket that closes answers its open requests `X_DEVICE_OFFLINE`. `{ socketId }` (`DeviceInfo.socketId`, as `onOpen` read it) pins a request to that socket: once another socket holds the device it is `X_DEVICE_OFFLINE` and nothing is sent — a multi-frame transfer never continues on a socket that missed its start |
+| Addressing | the holder registers the device in the bus's shared set (TTL three beats) under `(tenant, deviceId)`; `request()` looks it up and publishes to that node. Nobody holds it, or another tenant does: `X_DEVICE_OFFLINE` at once. No answer in `deadlineMs` (default 30 s, max 600 s): `X_DEVICE_REQUEST_TIMEOUT`. `X_DEVICE_OFFLINE` carries `delivered` (`As of 33.4`). `true`: the device may have run the request, as after a timeout. That is a socket that closed with the request open, this process stopping while it waited, and an answer from a node before 33.4, which does not say. `false`: nothing was handed over, and a retry is safe. `{ socketId }` (`DeviceInfo.socketId`, as `onOpen` read it) pins a request to that socket: once another socket holds the device it is `X_DEVICE_OFFLINE` and nothing is sent — a multi-frame transfer never continues on a socket that missed its start |
 | Open and close | `onOpen({ device, ctx })` and `onClose({ device, ctx, reason })` run as the device's actor, beside the socket and never in its path: a throw is reported (`device.on_open` / `device.on_close`) and the socket goes on. A socket's `onClose`, and every one of its frames' `onFrame`, runs after its `onOpen` settles. `reason` is the node's own close reason (`replaced`, `no beat`, `grant expired`, `drain`, a `disconnect()` reason, …) or `disconnected` when the device or its network ended it. At least once: a duplicate is possible, a missing close is not |
 | A node that dies | with `onClose` declared, each socket is a record in the bus's shared set, kept on the holder's beat. Each beat the serving node with the lowest live id reads them, and a record whose node left the roster (three beats silent) is dropped and closed there: `reason: 'node lost'` (`DEVICE_NODE_LOST`), `ctx.actor` carrying kind, id and org only. A holder whose record was dropped while alive writes it again, with a second `onOpen`. No `onClose`, no record and no write |
 | Disconnect | `disconnect(ctx, deviceId, reason)` from any role: the holding node closes the socket `1008` with `reason` (1 to 123 UTF-8 bytes, `DEVICE_CLOSE_REASON_MAX_BYTES`, else `X_CONFIG_INVALID`). `true` once closed; `false` when nobody holds it under the caller's tenant, as for another tenant's device. A holder that does not confirm within `DEVICE_DISCONNECT_DEADLINE_MS` (5 s): `X_DEVICE_REQUEST_TIMEOUT`. The device may redial: revoke its token first. Optional in the `DeviceSocket` type only, so an app's own implementation still compiles; `deviceSocket()` always sets it |
@@ -989,7 +1024,7 @@ the listener's websocket paths are fixed when it binds. A container scans once, 
 | `X_MUTATOR_CLOCK_MISSING` | `conflict: 'last-write-wins'` with no number `updatedAt` on the entity | add the clock, or declare `conflict: 'server-wins'` |
 | `X_TRANSPORT_UNAVAILABLE` | the fanout bus is down. At boot only for `sync` and the replicator, after a bounded wait; on `web`, `worker` and `scheduler` it is what a publish rejects with while the bus is away ([what each role needs](#what-each-role-needs-from-the-bus)); on a socket it is the one refusal a client treats as transient ([a bus outage, seen from an open page](#a-bus-outage-seen-from-an-open-page)) | `x doctor — then check NATS_URL points at a reachable nats-server` |
 | `X_TRANSPORT_PROTOCOL` | the bus answers in a protocol this build does not speak | `the bus must be nats-server >= 2.11 with JetStream enabled (nats-server -js)` |
-| `X_DEVICE_OFFLINE` | `deviceLink.request()` named a device no node holds a socket for under the caller's tenant | `x doctor --json`, then retry once the device redials |
+| `X_DEVICE_OFFLINE` | `deviceLink.request()` named a device no node holds a socket for under the caller's tenant, or the answer can no longer come: the socket closed, or this process stopped, with the request open (`error.delivered` is `true`, as it is for an answer from a node before 33.4) | `x doctor --json`, then retry once the device redials; after `delivered: true` ask it first whether a write ran |
 | `X_DEVICE_REQUEST_TIMEOUT` | the device took the request and sent no `response` with its id before `deadlineMs`; or the holding node did not confirm a `disconnect()` | a longer `deadlineMs`, or answer every request the node sends the device; a disconnect: retry, a dead holder closes on its own |
 | `X_DEVICE_FRAME_TOO_LARGE` | a device frame, or a `request()` frame, past `DEVICE_FRAME_MAX_BYTES` | split the payload, or store the bytes and send their key |
 | `X_DEVICE_WIRE_VERSION` | a `deviceAgent` read a node `hello` whose `v` is above the `DEVICE_WIRE_VERSION` it speaks (1), or that carries no `v` at all — never read as 1 (since 32.0.0). Server-only: raised in the agent, never on a browser's wire | newer `v`: `bun update @ultimat3/realtime` on the agent side, then restart it — or pin the node to the version the device firmware speaks. No `v`: `bun update @ultimat3/realtime` on the node side, then redeploy it |

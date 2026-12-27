@@ -27,7 +27,8 @@
     ".": "./src/index.ts",
     "./adapter": "./src/adapter.ts",
     "./diagnostics": "./src/diagnostics-entry.ts",
-    "./schema-dump": "./src/schema-dump-entry.ts"
+    "./schema-dump": "./src/schema-dump-entry.ts",
+    "./url-target": "./src/url-target.ts"
   },
   "files": [
     "src",

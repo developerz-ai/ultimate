@@ -81,7 +81,7 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
     },
     shippedIn: '30.0.0',
     replacement: 'x stop, which signals only the pid in .x/dev.lock and returns once it has exited',
-    fix: 'x stop --json   # exit 0 with nothing running too: make bunx x stop the whole body of the script, after its cd to the app root, and delete the pid lookup',
+    fix: 'x stop --json   # exit 0 with nothing running too: make "bunx x stop" the whole body of the script, after its cd to the app root, and delete the pid lookup',
   },
   {
     // A local gate runner cutting the test steps into parts it runs in turn, so that no part met the

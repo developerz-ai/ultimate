@@ -1,6 +1,6 @@
 // `app.config.ts` is read at boot, so a save that reaches it is a restart, never "reloaded".
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 // why: Bun ships no throwaway-directory API; these own the fixture root's lifetime.
 import { mkdtempSync, rmSync } from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
@@ -16,6 +16,9 @@ import {
 } from './app-reload-graph';
 
 let root = '';
+
+// An earlier file of the process may have left a pin of its own app.
+beforeEach(resetReloadGraph);
 
 afterEach(() => {
   enableReloadTracking(false);

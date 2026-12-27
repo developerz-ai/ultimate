@@ -1,13 +1,15 @@
 // What the service worker is told about: every navigable route spelled once per routed locale, and
-// the precache narrowed to the island chunks a precached page actually boots. Split from
-// `sw-artifacts.ts`, which composes the worker; this file decides its inputs.
+// the precache narrowed to what a precached page is drawn with. Split from `sw-artifacts.ts`, which
+// composes the worker; this file decides its inputs.
 
 import { localeSegment, localizePath } from '@ultimat3/core';
+import { httpRouter, matchRoute } from '@ultimat3/http';
 import type { PrecacheAsset, PwaRoute } from '@ultimat3/pwa';
 import { strategyFor } from '@ultimat3/pwa';
 import type { RouteDescriptor } from '@ultimat3/render';
 import { parseHashedAssetUrl } from '@ultimat3/render/server';
 import type { IslandBundle } from './island-bundle';
+import type { NavigationDocumentHead } from './page-navigation';
 import type { StyleBundle } from './style-bundle';
 
 /**
@@ -83,17 +85,51 @@ export const localePrefixes = (locales: RoutedLocales): readonly string[] =>
     .map(localeSegment)
     .filter((segment) => segment !== localeSegment(locales.fallback));
 
+/**
+ * The route table with a row for the offline document's own address, as the route that serves it
+ * says it is drawn. That route is the server's answer (`matchRoute`), which goes by the pattern: with
+ * `/docs` for a fallback and `/docs/*path` in the table, comparing the two texts found no route, and
+ * the document was fetched ahead without its stylesheet and in the default locale alone.
+ *
+ * `generateServiceWorker` precaches the address itself, once: with `runtime` on the route, `/en/offline`
+ * waited for a visit nobody makes, and offline that visitor got the default locale's page.
+ */
+export function withOfflineRoute(
+  routes: readonly RouteDescriptor[],
+  fallback: string,
+): readonly RouteDescriptor[] {
+  const pages = routes.filter(navigable);
+  const table = httpRouter(
+    pages.map(({ path, file }) => ({
+      method: 'GET',
+      path,
+      meta: { name: file, auth: 'public' },
+      handler: () => new Response(null),
+    })),
+  );
+  const match = matchRoute(table, 'GET', fallback);
+  const served = match.ok ? pages.find((route) => route.path === match.route.path) : undefined;
+  if (served === undefined) return routes;
+  const offline = served.offline === 'runtime' ? 'precache' : served.offline;
+  const own: RouteDescriptor = { ...served, path: fallback, dynamic: false, offline };
+  return [...routes.filter((route) => route.path !== fallback), own];
+}
+
 const precached = (route: PwaRoute): boolean =>
   route.offline === 'precache' && route.dynamic !== true && strategyFor(route) !== 'network-only';
 
 export interface PrecacheAssetInput {
+  /** The table `withOfflineRoute` answers: the offline document's address has a row in it. */
   readonly routes: readonly RouteDescriptor[];
   readonly documents: ReadonlyMap<string, RenderedDocument>;
   readonly locales: RoutedLocales;
   readonly islands: IslandBundle;
   readonly styles: StyleBundle;
+  /** Every framework script the build has. One rides the precache when a document names it. */
   readonly scripts: readonly { readonly url: string; readonly bytes: number }[];
-  /** The offline document's path: its islands ride the precache whatever its own route says. */
+  /** The client router and the surfaces that use it. Absent: a rendered document names it, or none. */
+  readonly navigation?: Pick<NavigationDocumentHead, 'surfaces' | 'scriptUrl'> | undefined;
+  /** The offline document's path: what it is drawn with rides whatever its own route says. */
   readonly fallback: string;
   /**
    * `pwa.offline.image` / `pwa.offline.font`: the worker answers a failed image or font request
@@ -104,15 +140,24 @@ export interface PrecacheAssetInput {
 }
 
 /**
- * The island chunks a PRECACHED page boots, every surface stylesheet and every framework script.
- * Every island in the app was precached, so a first anonymous visit to a marketing page downloaded
- * the admin, KYC and payment islands too — 43 chunks, ~1 MB on one adopter (22.3.2). The rest are
- * cached the first time a page asks for one (`ISLAND_BASE_PATH` is a runtime asset prefix).
+ * What the PRECACHED pages and the offline document are drawn with: the island chunks they boot,
+ * the stylesheet of their surface, the framework scripts they name. Never the whole build: every
+ * island was precached once, so a first anonymous visit to a marketing page downloaded the admin,
+ * KYC and payment islands too (43 chunks, ~1 MB on one adopter, 22.3.2), and every surface's
+ * stylesheet was until 2026-12-25 (three of 170 to 230 kB for a visitor who read one public page). The
+ * rest are cached the first time a page asks for one: each URL here is under a runtime asset prefix
+ * (`RUNTIME_ASSETS`, `sw-artifacts.ts`), and one that is not would be lost to an offline page.
  *
- * Two readers of "which islands", because only one of them exists per build: the static export
- * rendered the documents and knows the chunk URLs each one names; `x dev` and the container emit
- * the worker at boot, before any page has rendered, and resolve each precached route's declared
- * island `src` against its own file — `island()` is route-module-local by construction.
+ * Two readers of "which islands", and an island either one names is wanted. Every build resolves
+ * each precached route's declared island `src` against its own file — `island()` is
+ * route-module-local by construction. The static export has rendered the documents as well, and
+ * adds the chunk URLs each one names; `x dev` and the container emit the worker at boot, before any
+ * page has rendered, and have the declared ones alone.
+ *
+ * A stylesheet needs neither: `stylesheetOf` links a document its surface's sheet, in both. Nor
+ * does the client router, which a surface uses or does not (`navigation`); one page that opted out
+ * (`navigation: 'document'`) is not asked about. The page boot and the sync worker have the documents
+ * alone: they are on personal pages only, which are never precached.
  *
  * Sorted by url, because `buildPrecacheManifest` sorts its own entries but the ASSET list is what
  * decides which of two equal urls wins, and `sw.js` must be byte-identical for identical input.
@@ -132,6 +177,9 @@ export function precacheAssets(input: PrecacheAssetInput): readonly PrecacheAsse
   for (const route of input.routes.filter(navigable)) {
     const isFallback = route.path === input.fallback;
     if (!isFallback && !precached(route)) continue;
+    const stylesheet = input.styles.hrefFor(route.surface);
+    if (stylesheet !== undefined) wanted.add(stylesheet);
+    if (input.navigation?.surfaces.has(route.surface)) wanted.add(input.navigation.scriptUrl);
     const resolve = input.islands.resolverFor(route.file);
     for (const src of route.islandSources) {
       try {
@@ -150,8 +198,8 @@ export function precacheAssets(input: PrecacheAssetInput): readonly PrecacheAsse
   const chunks: PrecacheAsset[] = [
     ...input.islands.chunks.filter((chunk) => wanted.has(chunk.url)),
     ...input.islands.shared.filter((chunk) => wanted.has(chunk.url)),
-    ...input.styles.chunks,
-    ...input.scripts,
+    ...input.styles.chunks.filter((chunk) => wanted.has(chunk.url)),
+    ...input.scripts.filter((script) => wanted.has(script.url)),
   ].map((chunk) => ({ url: chunk.url, revision: chunk.url, bytes: chunk.bytes }));
   return [...chunks, ...placeholderAssets(input, new Set(chunks.map((chunk) => chunk.url)))].sort(
     (a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0),

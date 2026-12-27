@@ -33,6 +33,22 @@ test('the scripts it serves are the scripts it hands the service worker to preca
   );
 });
 
+test('two page boots are served, and only the one the documents name is precached', async () => {
+  const sync = await pageSync(`${import.meta.dir}/../../realtime`, {}, 'build-under-test', ON);
+  const { bootUrl, readerBootUrl } = sync.head ?? {};
+  const served = sync.scripts.map((script) => script.url);
+  expect(served).toContain(bootUrl ?? 'no boot');
+  expect(served).toContain(readerBootUrl ?? 'no reader boot');
+  expect(readerBootUrl).not.toBe(bootUrl);
+  const boots = (queues: boolean): readonly string[] =>
+    sync
+      .precached(queues)
+      .map((script) => script.url)
+      .filter((url) => url.startsWith('/_x/assets/page-boot/'));
+  expect(boots(true)).toEqual([bootUrl ?? '']);
+  expect(boots(false)).toEqual([readerBootUrl ?? '']);
+});
+
 // Reported by an app with `realtime: { enabled: false }`: no sync node is started (`role-realtime.ts`),
 // yet every page still carried `<meta name="ultimate-sync" content="/_x/sync">` and the worker and
 // boot scripts — a target nothing serves, for a page runtime to dial.

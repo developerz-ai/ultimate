@@ -23,11 +23,11 @@ import {
 } from './client-navigation-fixture';
 
 /**
- * A fast, trusted click: one point read, then move/press/release with no in-page call between
- * them. `pointerClick` re-probes actionability after the move; under gate load those CDP round
- * trips can take longer than the router's hover-intent delay, so a prefetch leaves first. The
- * press is real browser input, not a synthetic `PointerEvent`, so the router's own `pointerdown`
- * handler still cancels any armed timer normally.
+ * A fast, trusted click: one point read, then move/press/release sent in a single turn. `pointerClick`
+ * re-probes actionability after the move; under gate load those CDP round trips can take longer
+ * than the router's hover-intent delay, so a prefetch leaves first. The press is real browser input,
+ * not a synthetic `PointerEvent`, so the router's own `pointerdown` handler still cancels any armed
+ * timer normally.
  */
 const fastClick = async (selector: string): Promise<void> => {
   const tab = currentTab();
@@ -38,18 +38,24 @@ const fastClick = async (selector: string): Promise<void> => {
     })()`,
   )) as { readonly x: number; readonly y: number };
   const { connection, sessionId } = tabPortOf(tab, 'fast click');
-  // The tab is already attached; three trusted events, with no in-page call between move and press.
-  for (const [type, button, clickCount] of [
+  // Three trusted events, queued in one turn: awaiting each reply puts a CDP round trip between
+  // `pointerover` and `pointerdown`, and under gate load that gap outlasts the router's 65 ms
+  // hover-intent timer. The router cancels the armed timer on `pointerdown`; what it cannot undo
+  // is a prefetch that already left. Sending all three before awaiting any reply leaves no gap for
+  // the timer, while Chrome still hit-tests every event as trusted input.
+  const events = [
     ['mouseMoved', 'none', 0],
     ['mousePressed', 'left', 1],
     ['mouseReleased', 'left', 1],
-  ] as const) {
-    await connection.send(
+  ] as const;
+  const sent = events.map(([type, button, clickCount]) =>
+    connection.send(
       'Input.dispatchMouseEvent',
       { type, x: at.x, y: at.y, button, clickCount },
       sessionId,
-    );
-  }
+    ),
+  );
+  await Promise.all(sent);
 };
 
 describe.skipIf(noBrowser)('client navigation · real input', () => {

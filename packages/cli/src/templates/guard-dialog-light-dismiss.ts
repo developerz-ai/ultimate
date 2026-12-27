@@ -28,7 +28,7 @@ const source =
 //      Best-effort: followed only through \`class={styles.x}\` to the CSS module the file imports.
 // REPORT ONLY (\`severity: 'warning'\`): listed, never red.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -155,8 +155,12 @@ interface DeclarationSpan {
  * The declarations of \`.name\`'s own rules — nested blocks (\`&[open]\`, a media query) blanked to
  * a \`;\` and spaces, so every offset into a span is still an offset into the sheet.
  */
-export function ownDeclarationSpans(scss: string, name: string): readonly DeclarationSpan[] {
-  const text = blankScript(scss);
+export function ownDeclarationSpans(
+  scss: string,
+  name: string,
+  memo?: GuardSources['memoBlank'],
+): readonly DeclarationSpan[] {
+  const text = blankScriptComments(scss, memo);
   const selector = new RegExp(\`(?:^|[\\\\s,}])\\\\.\${name}(?![\\\\w-])\\\\s*\\\\{\`, 'g');
   const spans: DeclarationSpan[] = [];
   for (const match of text.matchAll(selector)) {
@@ -196,8 +200,9 @@ export const paddingOf = (declarations: string): string | undefined =>
 function paddingAt(
   scss: string,
   name: string,
+  memo?: GuardSources['memoBlank'],
 ): { readonly text: string; readonly line: number } | undefined {
-  for (const span of ownDeclarationSpans(scss, name)) {
+  for (const span of ownDeclarationSpans(scss, name, memo)) {
     const found = paddingIn(span.text);
     if (found === undefined) continue;
     return { text: found.text, line: lineOf(scss, span.offset + found.index) };
@@ -206,10 +211,13 @@ function paddingAt(
 }
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function dialogsWithoutLightDismiss(input: DialogFindingsInput): readonly Finding[] {
+export function dialogsWithoutLightDismiss(
+  input: DialogFindingsInput,
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of input.files) {
-    const text = blankScript(file.source);
+    const text = blankScriptComments(file.source, memo);
     const imports = moduleImports(text);
     for (const tag of openingTags(text)) {
       if (tag.name !== 'dialog') continue;
@@ -237,7 +245,7 @@ export function dialogsWithoutLightDismiss(input: DialogFindingsInput): readonly
       const sheetPath = resolveSheet(file.path, specifier);
       const sheet = input.sheets.get(sheetPath);
       if (sheet === undefined) continue;
-      const padding = paddingAt(sheet, klass[2] ?? '');
+      const padding = paddingAt(sheet, klass[2] ?? '', memo);
       if (padding === undefined) continue;
       const declared = \`\${sheetPath}:\${padding.line}\`;
       findings.push({
@@ -273,7 +281,7 @@ export const guard: Guard = {
         if (sheet !== undefined) sheets.set(path, sheet.text);
       }
     }
-    return dialogsWithoutLightDismiss({ files, sheets });
+    return dialogsWithoutLightDismiss({ files, sheets }, sources.memoBlank);
   },
 };
 `;

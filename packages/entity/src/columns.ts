@@ -264,9 +264,9 @@ const parseMinor = (value: unknown): number => {
   if (!Number.isSafeInteger(minor)) {
     return refuseColumn(
       'money-minor-units',
-      `${String(value)} is past ±2^53 and no JS number holds it exactly — money is minor units ` +
-        'inside that range',
-      "bigint()   // a column beside it holding the digits — or split the amount across rows: money()'s minor is a number so JSON.stringify carries it, and no JS number holds this one exactly",
+      `${String(value)} is past ±${Number.MAX_SAFE_INTEGER} (Number.MAX_SAFE_INTEGER), beyond which a JS number no longer ` +
+        'tells one amount from the next — money is minor units inside that range',
+      "bigint()   // a column beside it holding the digits — or split the amount across rows: money()'s minor is a number so JSON.stringify carries it, and past the safe integers that is no exact amount",
     );
   }
   return minor;

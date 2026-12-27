@@ -36,6 +36,7 @@ const empty: IslandBundle = {
   shared: [],
   resolverFor: () => (src: string) => src,
   realtime: new Map(),
+  queuesWrites: false,
   chunkAt: () => undefined,
   assetAt: () => undefined,
 };

@@ -42,7 +42,7 @@ const source =
 // are not read; islands are. REPORT ONLY by default (\`severity: 'warning'\`): a \`"error"\` row in
 // \`guards/shipped.json\` gates it, and \`x new\` writes that row into every new app.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -163,10 +163,13 @@ export function openingTags(text: string): readonly Tag[] {
 const NATIVE = /^[a-z][\\w-]*$/;
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function legacyAttributes(files: readonly MarkupFile[]): readonly Finding[] {
+export function legacyAttributes(
+  files: readonly MarkupFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const text = blankScript(file.source, true);
+    const text = blankScriptCode(file.source, memo);
     const starts = lineStarts(text);
     for (const tag of openingTags(text)) {
       if (!NATIVE.test(tag.name)) continue;
@@ -202,7 +205,7 @@ export const guard: Guard = {
         files.push({ path: file.path, source: file.text });
       }
     }
-    return legacyAttributes(files);
+    return legacyAttributes(files, sources.memoBlank);
   },
 };
 `;

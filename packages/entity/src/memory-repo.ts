@@ -33,7 +33,7 @@ import { memoryJournal } from './memory-journal';
 import { memoryLatestBy } from './memory-latest-by';
 import { memoryLifecycle } from './memory-lifecycle';
 import { memoryKeyLocks, memoryLocks } from './memory-lock';
-import { compareByKind, matchesPredicate } from './memory-match';
+import { compareByKind, rowMatcher } from './memory-match';
 import { observedMemoryRepo } from './memory-observed';
 import { type MemoryTables, memoryTable, sameTenantJudge } from './memory-same-tenant';
 import { afterCursor } from './memory-seek';
@@ -115,15 +115,12 @@ export const memoryRepo = <Row>(
       field(row, SOFT_DELETE_COLUMN) === null ||
       field(row, SOFT_DELETE_COLUMN) === undefined;
   // A `via` hop is answered from the driver's other tables first (`memory-via.ts`), once per plan.
-  const matchesPlan = (plan: QueryPlan, row: Row): boolean =>
-    resolveMemoryVias(entity, plan, tables).where.every((predicate) =>
-      matchesPredicate(entity, row, predicate),
-    );
+  const matcherOf = (plan: QueryPlan): ((row: Row) => boolean) =>
+    rowMatcher(entity, resolveMemoryVias(entity, plan, tables).where);
 
   const rowsOf = (plan: QueryPlan, args: FindManyArgs): Row[] => {
-    const resolved = resolveMemoryVias(entity, plan, tables);
     return [...rows.values()]
-      .filter((row) => matchesPlan(resolved, row))
+      .filter(matcherOf(plan))
       .filter(visibleTo(args))
       .sort((left, right) => {
         for (const entry of plan.orderBy) {
@@ -213,7 +210,7 @@ export const memoryRepo = <Row>(
       entity.$softDelete &&
       field(current, SOFT_DELETE_COLUMN) !== null &&
       field(current, SOFT_DELETE_COLUMN) !== undefined;
-    if (current === undefined || hidden || !matchesPlan(plan, current)) {
+    if (current === undefined || hidden || !matcherOf(plan)(current)) {
       throw notFound(entity.$name, id);
     }
     return current;
@@ -281,7 +278,7 @@ export const memoryRepo = <Row>(
       };
       const plan = readPlan(entity, args, 'findById');
       const row = rows.get(idStoreKey(id, 'findById'));
-      return row !== undefined && visibleTo(args)(row) && matchesPlan(plan, row) ? row : null;
+      return row !== undefined && visibleTo(args)(row) && matcherOf(plan)(row) ? row : null;
     },
 
     async findMany(args = {}) {
@@ -414,9 +411,10 @@ export const memoryRepo = <Row>(
       if (plan.patches.length === 0) return 0;
       // By key, never `rowsOf(plan.match)`: an `in` of n ids over n stored rows is n² comparisons,
       // and 40,000 of each never returned. Each row then passes the scope as a read would judge it.
+      const matches = matcherOf(plan.scope);
       const found = plan.patches.flatMap(({ id }) => {
         const row = rows.get(idStoreKey(id, 'updateMany'));
-        return row !== undefined && visibleTo({})(row) && matchesPlan(plan.scope, row) ? [row] : [];
+        return row !== undefined && visibleTo({})(row) && matches(row) ? [row] : [];
       });
       const merged = judgeUpdateMany(entity, plan, found, untouched(found), storeKey);
       for (const row of merged) judgeReferences(row, merged);

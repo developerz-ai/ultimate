@@ -6,12 +6,15 @@
 // `invariant-errors.ts` was: every code below is still declared, titled and registered there, and
 // `DbError` is still the one class. One direction only — nothing here is imported back.
 
-import { renderFixShellArg, singleLine } from '@ultimat3/core';
+import { renderFixShellArg, singleLine, stringField } from '@ultimat3/core';
 import { DESTRUCTIVE_CAUSE, DESTRUCTIVE_MARKER, type DestructiveStatement } from './destructive';
 import { DbError, type DbErrorCode } from './errors';
 import { embeddedDev, embeddedResetFix } from './migrate-dev-fix';
-import type { MigrationFork } from './migration-fork';
+import type { ForkCollision, MigrationFork } from './migration-fork';
 import { statementExcerpt } from './statement-excerpt';
+
+/** Where `x new` puts an app's migrations: this package names the files, the CLI reads them. */
+export const APP_MIGRATIONS_DIR = 'packages/db/migrations';
 
 /**
  * The migration advisory lock was still held when the wait ran out. `pg_advisory_lock` blocks with
@@ -77,9 +80,7 @@ export const rollbackStepsInvalid = (received: number): DbError =>
 
 /**
  * `packages/db/migrations/0000_initial.snapshot.json` → `packages/db/migrations/0000_initial` —
- * the stem every file that one migration owns shares, so `<stem>.*` is one `rm` argument. Derived
- * from the path the caller passed rather than rebuilt from a directory this package does not know:
- * `db` is tier 1 and where an app keeps its migrations is `@ultimat3/cli`'s answer, not this one's.
+ * the stem every file that one migration owns shares, so `<stem>.*` is one `rm` argument.
  */
 const snapshotStem = (file: string): string => file.replace(/\.snapshot\.json$/, '');
 
@@ -122,19 +123,71 @@ export const migrationSnapshotMissing = (id: string, file: string): DbError => {
     shellSpellable(migrationNameOf(id));
   return new DbError({
     code: 'X_MIGRATION_SNAPSHOT_MISSING',
-    cause: `migration "${id}" records no schema snapshot (${file}), so there is nothing to diff against`,
+    cause: singleLine(
+      `migration "${id}" records no schema snapshot (${file}), so there is nothing to diff against`,
+    ),
     // Two remedies, both commands, in the order they are safe to try. "restore from version
     // control" alone was neither: on a scaffolded app the sidecar was never written, so there is
     // nothing to restore — and the drift this refusal answers named `x db gen` as *its* fix, so
     // the two errors pointed at each other and an app's first migration had no way out.
     // `x db gen` is named only *after* the files it would trip over are gone.
     fix: spellable
-      ? `git checkout -- ${renderFixShellArg(file, '')}   # or, if it was never written: ` +
+      ? `git checkout -- ${renderFixShellArg(file, '')}   # or, if it was never written and no database applied this migration: ` +
         `rm ${renderFixShellArg(snapshotStem(file), '')}.* && x db gen "${renderFixShellArg(migrationNameOf(id), '')}"`
-      : `git status --short -- "*.snapshot.json"   # shows the sidecar that is gone: restore the .snapshot.json committed beside this migration, or delete every file that migration owns and rerun x db gen with its description — the file named in this error's cause carries a backtick, a dollar sign, a quote, a backslash or whitespace, so no command here can spell it`,
+      : `git status --short -- "*.snapshot.json"   # shows the sidecar that is gone: restore the .snapshot.json committed beside this migration, or, unless a database applied it, delete every file that migration owns and rerun x db gen with its description — the file named in this error's cause carries a backtick, a dollar sign, a quote, a backslash or whitespace, so no command here can spell it`,
     meta: { id, file },
   });
 };
+
+const sidecarOf = (id: string): string => `${APP_MIGRATIONS_DIR}/${id}.snapshot.json`;
+
+/**
+ * `id`'s sidecar changes the state of `after`, and that one's sidecar is not here. The same code as a
+ * newest migration without a sidecar, and the same way out: bring the file back, or generate again.
+ */
+export const migrationSnapshotParentMissing = (id: string, after: string): DbError => {
+  // A line is spelled whole or not at all, as in `migrationSnapshotMissing`.
+  const spellable = [sidecarOf(after), sidecarOf(id), migrationNameOf(id)].every(shellSpellable);
+  return new DbError({
+    code: 'X_MIGRATION_SNAPSHOT_MISSING',
+    cause: singleLine(
+      `migration "${id}" records what it changed after "${after}", and no readable ${after}.snapshot.json is here to change`,
+    ),
+    fix: spellable
+      ? `git checkout -- ${renderFixShellArg(sidecarOf(after), '')}   # or, if that migration is gone for good and no database applied ${id}: ` +
+        `rm ${renderFixShellArg(snapshotStem(sidecarOf(id)), '')}.* && x db gen "${renderFixShellArg(migrationNameOf(id), '')}"`
+      : 'git status --short -- "*.snapshot.json"   # shows the sidecar that is gone: restore it, or delete every file of the migration this error names first, unless a database applied it, and rerun x db gen with its description',
+    meta: { id, after },
+  });
+};
+
+/**
+ * A sidecar of a form this release does not know. The file is whole and the migration right: only the
+ * install is behind, so nothing here names a command that restores or deletes one.
+ */
+export const migrationSnapshotNewer = (id: string, needs: string): DbError =>
+  new DbError({
+    code: 'X_MIGRATION_SNAPSHOT_MISSING',
+    cause: singleLine(
+      `${id}.snapshot.json was written by a newer release (it needs ${needs}), and the one installed here cannot read it`,
+    ),
+    fix: 'bun install   # brings the release package.json asks for. If package.json still asks for the older one, merge the branch that upgraded it. Delete no migration',
+    meta: { id, needs },
+  });
+
+/**
+ * An older sidecar edited by hand, or repaired by `--merge-fork` under a branch stacked on it. The
+ * states after it are made of it, so nobody else would say which file moved them.
+ */
+export const migrationSnapshotEdited = (id: string, after: string): DbError =>
+  new DbError({
+    code: 'X_MIGRATION_SNAPSHOT_EDITED',
+    cause: singleLine(
+      `${after}.snapshot.json is not what it was when "${id}" was generated after it: edited by hand, or merged with another branch since`,
+    ),
+    fix: `git log -p -- ${renderFixShellArg(sidecarOf(after), '"*.snapshot.json"')}   # restore an edit nobody meant. If the file is right as it stands: x db gen --merge-fork, which changes no SQL`,
+    meta: { id, after },
+  });
 
 /** A refusal stays readable however far the branches diverged; `meta` carries the counts. */
 const FORK_CAUSES_SHOWN = 3;
@@ -150,7 +203,11 @@ function forkCauseLines(fork: MigrationFork): readonly string[] {
   return [
     ...fork.collisions.map(
       (entry) =>
-        `${entry.again} creates ${label(entry.kind, entry.table, entry.name)} again after ${entry.first}, so the chain cannot replay`,
+        `${entry.again} ${
+          entry.missing === true
+            ? `needs ${label(entry.is ?? entry.kind, entry.table, entry.name)}, which ${entry.first} dropped or renamed`
+            : `creates ${label(entry.is ?? entry.kind, entry.table, entry.name)} again after ${entry.first}`
+        }, so the chain cannot replay`,
     ),
     ...fork.lost.map(
       (entry) =>
@@ -158,7 +215,7 @@ function forkCauseLines(fork: MigrationFork): readonly string[] {
     ),
     ...fork.stale.map(
       (entry) =>
-        `${fork.newest}.snapshot.json still records ${label(entry.kind, entry.table, entry.name)}, which ${entry.droppedBy} removed`,
+        `${fork.newest}.snapshot.json still records ${label(entry.is ?? entry.kind, entry.table, entry.name)}, which ${entry.droppedBy} removed`,
     ),
     ...(fork.unresolvedIndexes ?? []).map(
       (entry) =>
@@ -176,12 +233,12 @@ function forkCauseLines(fork: MigrationFork): readonly string[] {
  * database applied must never be deleted. Prose after the command, as `migrationSnapshotMissing`
  * degrades: an id a shell would read stays out of the line entirely.
  */
-function forkCollisionFix(first: string, again: string): string {
+function forkCollisionFix({ first, again, missing }: ForkCollision): string {
   const named = shellSpellable(first) && shellSpellable(again);
   const later = named ? again : 'the later migration named in this error';
   const earlier = named ? first : 'the earlier one';
   return (
-    `x db status --json   # on every database this app runs against: ${later} repeats what ${earlier} created. ` +
+    `x db status --json   # on every database this app runs against: ${later} ${missing === true ? `needs what ${earlier} took away` : `repeats what ${earlier} created`}. ` +
     `Only if data.pending lists ${later} on all of them was it never applied: remove its .sql, .snapshot.json and .hash from packages/db/migrations, then run x db gen --merge-fork. ` +
     `If any database applied it, keep all three files and make the same check for ${earlier}; if each was applied somewhere, keep both, those databases disagree and need a hand-written reconciliation`
   );
@@ -205,10 +262,10 @@ export const migrationForked = (fork: MigrationFork): DbError => {
       (hidden > 0 ? `; and ${hidden} more` : ''),
     fix:
       unresolved !== undefined && collision === undefined
-        ? "x db status --json   # on every database: if data.pending lists the migration this error names on all of them, write the schema into its bare-name drop index or alter index (drop index <schema>.<name>). If any applied it, keep its SQL (its checksum covers it) and add the index of the schema it did NOT drop to that migration's .snapshot.json, which no checksum covers. Then run x db gen --merge-fork"
+        ? 'x db status --json   # on every database: if data.pending lists the migration this error names on all of them, write the schema into its bare-name drop index or alter index (drop index <schema>.<name>). If any applied it, keep its SQL (its checksum covers it) and add the index of the schema it did NOT drop to that migration\'s .snapshot.json, which no checksum covers: under "changed", or "tables" in an older file. Then run x db gen --merge-fork'
         : collision === undefined
           ? 'x db gen --merge-fork   # records in the newest .snapshot.json what the merged migrations really build; no SQL changes and no migration is deleted, so it is safe after either was applied'
-          : forkCollisionFix(collision.first, collision.again),
+          : forkCollisionFix(collision),
     meta: {
       newest: fork.newest,
       lost: fork.lost.length,
@@ -261,6 +318,31 @@ export const migrationConcurrentInTransaction = (id: string, statement: string):
     fix: `sed -i '1i -- transaction: false' packages/db/migrations/${renderFixShellArg(id, '<id>')}.sql   # before it is applied — or move the statement into a migration of its own`,
     meta: { id },
   });
+
+/**
+ * The same statement in a `-- transaction: false` file, between the block that reads what was granted
+ * on a view and the one that gives it again: those are one transaction in every file, since a right
+ * taken away between two would be given back. Before the first statement is sent. `down` is covered by
+ * no checksum, so there the file may be changed after it was applied.
+ */
+export const migrationConcurrentInRebuild = (
+  id: string,
+  statement: string,
+  direction: 'up' | 'down',
+): DbError => {
+  const file = `packages/db/migrations/${renderFixShellArg(id, '<id>')}.sql`;
+  return new DbError({
+    code: 'X_MIGRATION_CONCURRENT_IN_TRANSACTION',
+    cause:
+      `migration "${id}" rebuilds a view, from its first "ultimate_view_grants" block to its last in ` +
+      `one transaction, and holds a statement between them that Postgres refuses there (25001): ${statementExcerpt(statement)}`,
+    fix:
+      direction === 'up'
+        ? `x db status --json   # it is pending; then move that statement below the last "ultimate_view_grants" block in ${file}, and x db migrate`
+        : `x db rollback   # once that statement stands below the last "ultimate_view_grants" block under -- down in ${file}`,
+    meta: { id },
+  });
+};
 
 /**
  * A concurrent index build on a PARTITIONED parent, which Postgres refuses (`0A000`) — reached as
@@ -338,9 +420,12 @@ export const migrationStatementRefused = (
 ): DbError | undefined => {
   if (!(error instanceof DbError) || !SCRIPT_REFUSED.has(error.code)) return undefined;
   const file = `packages/db/migrations/${renderFixShellArg(id, '<id>')}.sql`;
+  // What to do about it, where the server knows: the blocks `x db gen` writes say it there.
+  const hint = stringField(error.sourceError, 'hint');
+  const cause = `${String(error.cause)}${hint === undefined || hint === '' ? '' : ` — hint: ${singleLine(hint)}`}`;
   return new DbError({
     code: error.code as DbErrorCode,
-    cause: `migration "${singleLine(id)}": ${String(error.cause)}`,
+    cause: `migration "${singleLine(id)}": ${cause}`,
     fix: `edit ${file}:${line} — correct the statement the cause quotes; then: x db migrate`,
     meta: { ...error.meta, id, line },
     sourceError: error.sourceError,

@@ -13,6 +13,7 @@ import { REQUIRED_BUN } from './app-root';
 import { newCommand, planNewApp } from './cmd-new';
 import type { CommandContext } from './command';
 import { exec } from './exec';
+import { NAMED_BROWSER } from './named-browser-fixture';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 import { names } from './templates/naming';
@@ -36,7 +37,7 @@ describe('unit · x new · writing into the parent directory', () => {
     args: parseArgs(argv, SPECS),
     cwd,
     runner: exec,
-    env: {},
+    env: NAMED_BROWSER,
     bunVersion: REQUIRED_BUN,
   });
 
@@ -195,7 +196,7 @@ describe('unit · x new · the test stack is the checkout’s own', () => {
       args: parseArgs(['new', 'bareapp', '--no-example', '--no-git'], SPECS),
       cwd,
       runner: exec,
-      env: {},
+      env: NAMED_BROWSER,
       bunVersion: REQUIRED_BUN,
     });
 

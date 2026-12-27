@@ -38,14 +38,10 @@ export const entryOf = (state: unknown): EntryState | undefined => {
  */
 export function saveEntryScroll(win: Window, rendered: string): void {
   const state = (win.history.state ?? {}) as Record<string, unknown>;
-  const held = entryOf(state)?.doc;
-  if (held !== undefined && held !== rendered) return;
+  const held = entryOf(state);
+  if (held !== undefined && held.doc !== rendered) return;
   // Spread: the entry's modal mark is what lets Escape go Back (`navigation-modal.ts`).
-  const entry: EntryState = {
-    ...entryOf(state),
-    scroll: [win.scrollX, win.scrollY],
-    doc: held ?? rendered,
-  };
+  const entry: EntryState = { ...held, scroll: [win.scrollX, win.scrollY], doc: rendered };
   win.history.replaceState({ ...state, [STATE_KEY]: entry }, '');
 }
 
@@ -60,8 +56,7 @@ export function recordEntry(win: Window, landed: string, doc: string, mode: Hist
   const same =
     mode === 'replace' || (landed === win.location.href && doc === withoutFragment(landed));
   const state = { [STATE_KEY]: { scroll: [0, 0], doc } satisfies EntryState };
-  if (same) win.history.replaceState(state, '', landed);
-  else win.history.pushState(state, '', landed);
+  win.history[same ? 'replaceState' : 'pushState'](state, '', landed);
 }
 
 /**
@@ -87,14 +82,27 @@ export function scrollAfter(win: Window, doc: Document, url: string, mode: Histo
  * `assign` there is a same-document fragment navigation, which scrolls and leaves the page as it is.
  * An empty fragment (`/a#`) is one too, though `URL.hash` reads it as none. Another fragment is
  * pushed first, as `assign` would: a reload of the address bar's own would land on that anchor.
+ *
+ * A page the visitor pressed on before it had finished loading gets its entry kept by hand. `assign`
+ * REPLACES the entry of a page still loading once the press is some seconds old, which a slow answer
+ * makes it, and Back would skip the page. The load takes an entry pushed for it, at the address of
+ * the page being left: one already at `url` would make the load a reload, and Back from it no load.
  */
 export function loadForReal(win: Window, url: string): void {
   const here = win.location.href;
   if (url.includes('#') && withoutFragment(url) === withoutFragment(here)) {
     if (url !== here) win.history.pushState(null, '', url);
     win.location.reload();
+  } else if (url !== here && pressedWhileLoading(win)) {
+    saveEntryScroll(win, withoutFragment(here));
+    win.history.pushState(win.history.state, '', here);
+    win.location.replace(url);
   } else win.location.assign(url);
 }
+
+/** Never without a press: an app's own redirect as its page loads is the browser's to replace. */
+const pressedWhileLoading = (win: Window): boolean =>
+  win.navigator.userActivation?.hasBeenActive === true && win.document.readyState !== 'complete';
 
 /**
  * The fragment's element, scrolled to once a hole brings it — when the swap found none to scroll to

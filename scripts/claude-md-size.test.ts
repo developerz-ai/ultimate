@@ -1,4 +1,4 @@
-// The byte ceiling on `CLAUDE.md`: 16 KB for the root, 24 KB for a package unless pinned, and a
+// The byte ceiling on `CLAUDE.md`: 12,000 for the root, 24 KB for a package unless pinned, and a
 // pinned package file may shrink but never grow.
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
@@ -40,8 +40,8 @@ describe('the root file', () => {
     const root = await repo({ 'CLAUDE.md': ROOT_CEILING + 1, 'packages/a/CLAUDE.md': 1 });
     const [finding] = await claudeMdFindings(root, {});
     expect(finding?.code).toBe('X_CLAUDE_MD_OVERSIZE');
-    expect(finding?.cause).toContain('16,385 B');
-    expect(finding?.cause).toContain('16,384 B');
+    expect(finding?.cause).toContain('12,001 B');
+    expect(finding?.cause).toContain('12,000 B');
   });
 
   test('a missing root file is unscanned, never a pass', async () => {

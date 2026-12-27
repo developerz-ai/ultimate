@@ -25,7 +25,7 @@ bunx create-ultimate myapp
 **Unpinned on purpose.** Pinning the tutorial to a version pins readers to a scaffold that stops matching this page on the next tag; `README.md` and `llms.txt` drop the pin for the same reason. To reproduce a specific release, add `@<version>` and read that release's tag of this page.
 
 ```text
-  197 files in /tmp/tmp.XXXXXXXX/myapp
+  194 files in /tmp/tmp.XXXXXXXX/myapp
 ✓ created myapp — next: cd myapp && bun run setup && bun run dev
 ```
 
@@ -160,6 +160,8 @@ What still ships broken: [Known gaps](Known-Gaps).
 bunx x dev
 ```
 
+Open the URL it prints. From then on a save shows in the open tab by itself ([which saves, and when it waits](CLI-Reference-Project#x-dev)).
+
 `--once` boots, reports and exits — the shape to paste into a smoke test:
 
 ```bash
@@ -202,7 +204,7 @@ ROLE=web
 | `NATS_URL` | in-process fanout | that NATS server |
 | `S3_ENDPOINT` | `.x/storage` on disk | that S3 |
 
-Nothing in the framework branches on `if (dev)` — only the driver behind the seam differs. Same code path, same `db()`, same `enqueue()`. Full table: [CLI reference § x dev](CLI-Reference).
+What your app calls does not branch on `if (dev)`: same `db()`, same `enqueue()`, same code path, and only the driver behind the seam differs. Around it `x dev` adds tools a container has none of: the dashboard at `/_x`, the error overlay, the refresh of an open tab. Full table: [CLI reference § x dev](CLI-Reference).
 
 ## What each directory is
 
@@ -267,7 +269,7 @@ screens. `As of 2026-12-24`, on a fresh scaffold:
 
 | path | surface | render | hydrate | offline | declared by |
 |---|---|---|---|---|---|
-| `/` | site | static | never | precache | `apps/web/site/page.tsx` |
+| `/` | site | static | never | runtime | `apps/web/site/page.tsx` |
 | `/offline` | site | static | never | precache | `apps/web/site/offline/page.tsx` |
 | `/dashboard` | app | stream | visible | runtime | `apps/web/app/dashboard/page.tsx` |
 | `/posts` | app | stream | visible | runtime | `apps/web/app/posts/page.tsx` |
@@ -288,7 +290,7 @@ A read that should not hold up the page goes in a `<Hole>` on a `stream` page ([
 | what is wrong with my environment | `bunx x doctor --json` |
 | what does this error code mean | `bunx x errors explain X_FORBIDDEN` |
 | what does this app contain | `bunx x manifest --json` |
-| what commands exist | `bunx x help` — planned ones are marked `(planned)` and throw `X_NOT_IMPLEMENTED` |
+| what commands exist | `bunx x help` |
 
 ## Next
 

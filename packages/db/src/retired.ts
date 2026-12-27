@@ -13,12 +13,25 @@ import {
   retiredColumnReferenced,
   retiredColumnRequired,
   retiredNameUnknown,
+  type StandsInTheWay,
 } from './rolling-errors';
 import { retiredKeyIndexes } from './same-tenant';
 import { identifier } from './sql';
 
 /** The names, as `retiresMarker` writes them: through `identifier()`, which refuses a quote. */
 const bare = (name: string): string => identifier(name).text.slice(1, -1);
+
+/** Whether an insert that leaves the column out still succeeds: what the new release's do. */
+export const fillsItself = (column: ColumnDescription, live: TableDescription): boolean =>
+  (column.nullable || column.default !== null || column.generated !== undefined) &&
+  !live.primaryKey.includes(column.name);
+
+/** What an insert that leaves the column out fails on, or `null`: see `fillsItself`. */
+export const standsInTheWay = (
+  column: ColumnDescription,
+  live: TableDescription,
+): StandsInTheWay =>
+  live.primaryKey.includes(column.name) ? 'key' : fillsItself(column, live) ? null : 'required';
 
 /** The line above a retired column's drop, which is what `retireAndContractPending` pairs up. */
 export const contractsMarkerFor = (table: string, column: string): string =>
@@ -54,10 +67,8 @@ export function retirePlan(
     // Declared keys, not recorded ones: a key this same migration lets go is no obstacle.
     if (pointedAt.has(name)) throw retiredColumnReferenced(entity.name, entity.table, name);
     if (column.retired === true) continue;
-    const fillable = column.nullable || column.default !== null || column.generated !== undefined;
-    if (!fillable || live.primaryKey.includes(name)) {
-      throw retiredColumnRequired(entity.name, entity.table, name);
-    }
+    const stands = standsInTheWay(column, live);
+    if (stands !== null) throw retiredColumnRequired(entity.name, entity.table, column, stands);
     plan.up.push(retiresMarker(bare(entity.table), bare(name)));
   }
   for (const column of live.columns) {

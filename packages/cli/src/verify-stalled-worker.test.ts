@@ -42,6 +42,8 @@ describe('against a real bun test', () => {
   for (const [reporter, env] of REPORTERS) {
     test(`${reporter} reporter: the stuck file is named`, async () => {
       const root = await mkdtemp(join(tmpdir(), 'ultimate-verify-stuck-'));
+      const guard = guardStep(exec, `stuck@${crypto.randomUUID()}`, {});
+      let expired = false;
       try {
         const passing =
           "import { expect, test } from 'bun:test';\ntest('ok', () => expect(1).toBe(1));\n";
@@ -60,13 +62,13 @@ describe('against a real bun test', () => {
             '',
           ].join('\n'),
         );
-        const guard = guardStep(exec, `stuck@${crypto.randomUUID()}`, {});
         const files = ['a.test.ts', 'b.test.ts', 'c.test.ts', 'stuck.test.ts'];
         const running = guard.runner(['bun', 'test', '--parallel=2', ...files], { cwd: root, env });
         for (let i = 0; i < 2_400 && !(await Bun.file(marker).exists()); i += 1)
           // real-clock: a `bun test` worker, another process, writes the marker on its own time
           await Bun.sleep(25);
         expect(await Bun.file(marker).exists()).toBe(true);
+        expired = true;
         const finding = stepTimeoutFinding(
           'unit',
           { ms: 480_000, declaredMs: 480_000 },
@@ -86,6 +88,8 @@ describe('against a real bun test', () => {
         // The worker that held the file, killed first so the coordinator could say which it was.
         expect(JSON.stringify(finding.meta?.['killed'])).toContain('--test-worker');
       } finally {
+        // A readiness that never came still leaves no spinning worker behind.
+        if (!expired) await guard.expire();
         await rm(root, { recursive: true, force: true });
       }
     }, 90_000);

@@ -379,5 +379,12 @@
  * `pwa/src/precache-fill-source.ts` (a precache filled again after a deploy that was still rolling out).
  * raised 1929 → 1930, measured 1930 (2026-12-25, #1891): the one on `MIGRATE_CEILING`.
  * raised 1930 → 1931, measured 1931 (2026-12-25, #1919): the one on `MIGRATE_CEILING`.
+ * raised 1931 → 1933, measured 1933 (2026-12-25, #1938): the two on `MIGRATE_CEILING`.
+ * raised 1933 → 1934, measured 1934 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
+ * raised 1934 → 1973, measured 1973 (2026-12-26, sweep round 4): the thirty-nine on `SERVING_ROLE_CEILING`.
+ * Raised 1973 to 1974 (2026-12-26, #2043 combined merge): `realtime/src/channel-position.ts`, the same
+ * shared invalidation position module named on `SERVING_ROLE_CEILING`. No web-only module added.
+ * Keeps #2054's reserved modules for the open parts of #2004, plus this separate module.
+ * raised 1974 → 1976, measured 1976 (2026-12-27, #2044): the two on `SERVING_ROLE_CEILING`.
  */
-export const WEB_ROLE_CEILING = 1931;
+export const WEB_ROLE_CEILING = 1976;

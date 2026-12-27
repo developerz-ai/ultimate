@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Actor, ActorInit } from './actor';
+import type { Actor, ActorFactMap, ActorInit } from './actor';
 import {
   actorFact,
   actorLabel,
@@ -7,6 +7,7 @@ import {
   actorOrigin,
   agentActor,
   anonymousActor,
+  factNames,
   hasRole,
   hasScope,
   isActorKind,
@@ -14,8 +15,10 @@ import {
   serviceActor,
   userActor,
   withFacts,
+  withheldFacts,
 } from './actor';
 import { ctxOf, runWithContext, useContext, withChildContext } from './context';
+import { UltimateError } from './errors';
 import { impersonate } from './impersonate';
 
 /**
@@ -103,6 +106,55 @@ describe('actor facts', () => {
       });
       expect(read()).toBe('paid');
     });
+  });
+});
+
+describe('withheld facts: known to be set, never handed to this process', () => {
+  const refused = (fact: string): never => {
+    throw new UltimateError({
+      code: 'X_FORBIDDEN',
+      cause: `"${fact}" is withheld`,
+      fix: 'x verify',
+    });
+  };
+  const queued = () => userActor({ id: 'ada', facts: withheldFacts(['tier'], refused) });
+
+  test('a read is refused through actorFact and through actor.facts alike', () => {
+    expect(() => actorFact(queued(), 'tier')).toThrow('"tier" is withheld');
+    expect(() => queued().facts?.tier).toThrow('"tier" is withheld');
+    // A copy of the map is a read of every fact in it.
+    expect(() => ({ ...queued().facts })).toThrow('"tier" is withheld');
+  });
+
+  test('building, extending and carrying the actor reads nothing, and the refusal goes along', () => {
+    const extended = withFacts(queued(), { friendIds: new Set(['mara']) });
+    expect(actorFact(extended, 'friendIds')?.has('mara')).toBe(true);
+    expect(() => actorFact(extended, 'tier')).toThrow('"tier" is withheld');
+    expect(Object.isFrozen(extended.facts)).toBe(true);
+    const rebuilt = serviceActor({ id: 'svc', facts: extended.facts });
+    expect(() => actorFact(rebuilt, 'tier')).toThrow('"tier" is withheld');
+    runWithContext(ctxOf({ actor: rebuilt }), () => {
+      expect(() => actorFact(useContext().actor, 'tier')).toThrow('"tier" is withheld');
+    });
+  });
+
+  test('a fact that was not set reads as undefined, as on any actor', () => {
+    expect(actorFact(queued(), 'friendIds')).toBeUndefined();
+  });
+
+  test('a fact resolved again is the fact, not the refusal', () => {
+    expect(actorFact(withFacts(queued(), { tier: 'paid' }), 'tier')).toBe('paid');
+  });
+
+  test('factNames lists what is held, a withheld one and one that is undefined too, and reads none', () => {
+    // `Object.hasOwn(actor.facts ?? {}, 'friendIds')` is true of it, so a rule can tell.
+    expect(factNames(withFacts(queued(), { friendIds: undefined }))).toEqual(['tier', 'friendIds']);
+    // One under a symbol has no name to list.
+    const symbol = { tier: 'free', [Symbol('beta')]: true } as ActorFactMap;
+    expect(factNames(userActor({ id: 'ada', facts: symbol }))).toEqual(['tier']);
+    expect(factNames(userActor({ id: 'ada', facts: { tier: 'free' } }))).toEqual(['tier']);
+    expect(factNames(userActor({ id: 'ada' }))).toEqual([]);
+    expect(factNames(null)).toEqual([]);
   });
 });
 

@@ -94,6 +94,7 @@ export const TESTING_ERROR_CODES = [
   'X_TEST_PUSH_WORKER_AMBIGUOUS',
   'X_TEST_DNS_SEAL_LATE',
   'X_TEST_PUSH_EVENT_FAILED',
+  'X_TEST_DB_NOT_OURS',
 ] as const;
 
 export type TestingErrorCode = (typeof TESTING_ERROR_CODES)[number];
@@ -186,6 +187,7 @@ export const TESTING_ERROR_TITLES: Readonly<Record<TestingErrorCode, string>> = 
     'deliverPush found more than one active service worker on the origin',
   X_TEST_DNS_SEAL_LATE: 'node:dns was imported before the testing preload',
   X_TEST_PUSH_EVENT_FAILED: 'the service worker did not finish the push deliverPush sent it',
+  X_TEST_DB_NOT_OURS: "a database with a worker's name is not provably a clone",
 };
 
 // Titles must be registered for `format()` to render the contract's first line. Every code above is

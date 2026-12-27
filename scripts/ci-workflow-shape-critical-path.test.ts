@@ -4,6 +4,7 @@
 // docs/history/ci-split.md (2026-12-23).
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { actionSteps } from './lib/ci/action-read';
 import { type Job, jobOf, readWorkflow, type Step, text } from './lib/ci-workflow-read';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import { evaluateIf } from './lib/workflow-if';
@@ -23,11 +24,13 @@ const waitsOn = (name: string): readonly string[] =>
 /** The only waits a pull request may have, and the data each carries. */
 const EDGES: Readonly<Record<string, readonly string[]>> = {
   verify: ['gate'],
-  'packages-merge': ['changes', 'packages'],
+  'packages-merge': ['packages'],
 };
-/** Skipped when `changes` says the diff is prose, so they wait for its answer and nothing else. */
+/**
+ * Skipped when `changes` says the diff is prose, so they wait for its answer and nothing else. Not
+ * `packages`, the end of nearly every run: its shards ask for themselves (`ci-workflow-changes.test.ts`).
+ */
 const ASK_CHANGES = [
-  'packages',
   'fault-drills',
   'scaffold-smoke',
   'container',
@@ -65,10 +68,19 @@ describe('unit · ci.yml · the changes question costs no install', () => {
     .map((line) => line.trim())
     .filter((line) => line !== '');
 
-  test('Bun alone, from .bun-version: no setup composite, and a script that may install nothing', () => {
+  test('Bun alone, from .bun-version: no setup composite, and a script that may install nothing', async () => {
     expect(uses('./.github/actions/setup')).toBeUndefined();
-    expect(uses('oven-sh/setup-bun@')?.with?.['bun-version-file']).toBe('.bun-version');
-    const classify = text(steps.find((step) => step.id === 'classify')?.run);
+    // Asked for once more when its download is refused (`ci-bun-again.test.ts`).
+    expect(uses('oven-sh/setup-bun@')).toBeUndefined();
+    expect(uses('./.github/actions/bun')?.with).toEqual({
+      'bun-version': `\${{ steps.bun.outputs.version }}`,
+    });
+    expect(text(steps.find((step) => step.id === 'bun')?.run)).toContain('< .bun-version');
+    expect(sparse).toContain('.github/actions');
+    const asked = steps.find((step) => step.id === 'classify');
+    expect(asked?.uses).toBe('./.github/actions/changes');
+    const inside = await actionSteps('changes');
+    const classify = text(inside.find((step) => step.id === 'classify')?.run);
     // Without the flag, Bun fetches a missing import from npm instead of failing on it.
     expect(classify).toContain('bun --no-install run scripts/ci-changes.ts');
   });
@@ -86,6 +98,8 @@ describe('unit · ci.yml · the changes question costs no install', () => {
       path.replaceAll('\\', '/'),
     );
     expect(inputs.length).toBeGreaterThan(1);
+    // The action that asks, and the retry it fetches through, are files of the checkout too.
+    inputs.push('.github/actions/changes/action.yml', '.github/actions/git-again.sh');
     expect(inputs.filter((path) => !sparse.some((dir) => path.startsWith(`${dir}/`)))).toEqual([]);
   });
 });

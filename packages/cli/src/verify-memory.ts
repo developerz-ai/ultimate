@@ -65,6 +65,9 @@ const MIB = 2 ** 20;
 /** What an in-process check books of the run's share: its place in the overlap, not its peak. */
 const CHECK_BOOKING_BYTES = 1536 * MIB;
 
+/** Leave headroom below the 16 GiB fleet reservation ceiling, even on a roomy shared host. */
+const SHARED_OVERLAP_PEAK_BYTES = 12 * 1024 * MIB;
+
 /** `x exercise` on `examples/dummy` (65 tables), whole-process RSS, `As of 2026-12-24`: 919 MB. */
 const EXERCISE_PEAK_MB = 1024;
 
@@ -86,10 +89,9 @@ const LONGEST: ReadonlySet<VerifyStepName> = new Set(['e2e', 'exercise']);
 /**
  * Map every admitted step to its allowance. Serial suite steps reuse one lane, not one per suite.
  *
- * Two sums, both kept. The bookings fit the run's SHARE, which is a courtesy to the machine; the
- * measured peaks fit the LIMIT, past which the kernel kills. The second was missing: `e2e` books
- * 3 GB and its processes sum to 7.6, so an 8 GB cap could plan past itself. A host with RAM to spare is bound by
- * the first sum alone, exactly as before. A step left out runs in its turn.
+ * Bookings divide the spendable share; peak estimates protect the effective memory limit. Shared
+ * runs also need fleet headroom: a roomy cgroup does not make the same overlap cheaper to reserve.
+ * A step left out runs in its turn.
  */
 export async function overlapAllocations(
   selected: readonly VerifyStepName[],
@@ -106,8 +108,13 @@ export async function overlapAllocations(
   const serialCosts = await Promise.all(
     serial.map((name) => suiteWorkerBytes(reading.env, suiteKey(root, name, isolate))),
   );
-  const costs = [Math.max(...serialCosts)];
-  let peakBytes = GATE_PARENT_PEAK_MB * MIB + Math.max(...serialCosts);
+  const serialMinimumBytes = Math.max(...serialCosts);
+  const costs = [serialMinimumBytes];
+  const peakLimitBytes =
+    planMode(reading.env) === 'shared'
+      ? Math.min(reading.memory.bytes, SHARED_OVERLAP_PEAK_BYTES)
+      : reading.memory.bytes;
+  let otherPeakBytes = GATE_PARENT_PEAK_MB * MIB;
   const admitted: VerifyStepName[] = [];
   for (const name of grouped.sort((a, b) => Number(LONGEST.has(b)) - Number(LONGEST.has(a)))) {
     if (costs.length >= reading.cpu.cpus) break;
@@ -118,11 +125,14 @@ export async function overlapAllocations(
           ? LINT_PEAK_MB * MIB
           : CHECK_BOOKING_BYTES;
     const allowances = laneAllowances(reading.budget.availableBytes, [...costs, cost]);
-    const serialBytes = allowances[0];
-    if (serialBytes === undefined) continue;
-    const withStep = peakBytes + (OVERLAP_PEAK_MB.get(name) ?? 0) * MIB;
-    if (withStep > reading.memory.bytes) continue;
-    peakBytes = withStep;
+    const serialShareBytes = allowances[0];
+    if (serialShareBytes === undefined) continue;
+    const withStep = otherPeakBytes + (OVERLAP_PEAK_MB.get(name) ?? 0) * MIB;
+    // Job and eval can use the entire lane for workers, even though the suites run in sequence.
+    // Leave room for at least one worker: the width planner never rounds down to zero.
+    const serialBytes = Math.min(serialShareBytes, peakLimitBytes - withStep);
+    if (serialBytes < serialMinimumBytes) continue;
+    otherPeakBytes = withStep;
     costs.push(cost);
     admitted.push(name);
     for (const suite of serial) lanes.set(suite, serialBytes);

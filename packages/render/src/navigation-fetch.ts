@@ -51,7 +51,7 @@ export function fetchDocument(
   win: Window,
   doc: Document,
   url: string,
-  purpose: 'soft' | 'prefetch',
+  purpose: 'soft' | 'refresh' | 'prefetch',
   init: RequestInit = {},
 ): Promise<Answer> {
   const headers: Record<string, string> = {
@@ -83,7 +83,7 @@ export function fetchDocument(
       const page =
         opaqueRedirect || !isHtml
           ? { html: null, rest: null }
-          : purpose === 'soft' && response.body !== null
+          : purpose !== 'prefetch' && response.body !== null
             ? await readShell(response.body)
             : { html: await response.text(), rest: null };
       let body: Blob | null = null;
@@ -122,13 +122,7 @@ export function heldOrFetched(
   if (held === undefined) return fetchAgain();
   return held.value.then(
     (answer) =>
-      reusable({
-        status: answer.status,
-        html: answer.html !== null,
-        location: answer.location,
-        noStore: answer.noStore,
-        ageMs: held.ageMs,
-      })
+      reusable({ ...answer, html: answer.html !== null, ageMs: held.ageMs })
         ? answer
         : fetchAgain(),
     fetchAgain,
@@ -145,10 +139,7 @@ export function responseFactsOf(
   const nextMeta = (name: string): string | null => (next === null ? null : metaOf(next, name));
   return {
     ...asked,
-    status: answer.status,
-    opaqueRedirect: answer.opaqueRedirect,
-    location: answer.location,
-    contentType: answer.contentType,
+    ...answer,
     surface: metaOf(doc, NAVIGATION_META),
     nextSurface: nextMeta(NAVIGATION_META),
     build: metaOf(doc, CLIENT_BUILD_META),

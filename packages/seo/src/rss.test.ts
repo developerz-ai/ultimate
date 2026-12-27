@@ -2,13 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import { buildFeed, type FeedChannel, type FeedItem } from './rss';
 
-const CHANNEL: FeedChannel = {
+const CHANNEL = {
   title: 'Ultimate blog',
   description: 'Notes on shipping',
   siteUrl: 'https://ultimate.dev',
   feedUrl: '/blog/feed.xml',
   language: 'en',
-};
+} satisfies FeedChannel;
 
 const ITEMS: FeedItem[] = [
   {
@@ -57,11 +57,101 @@ describe('buildFeed', () => {
 
   test('the self link is absolute in every format', () => {
     const feed = buildFeed(CHANNEL, ITEMS);
-    expect(feed.rss).toContain('https://ultimate.dev/blog/feed.xml');
-    expect(feed.atom).toContain('https://ultimate.dev/blog/feed.xml');
+    expect(feed.rss).toContain(
+      '<atom:link href="https://ultimate.dev/blog/feed.xml" rel="self" type="application/rss+xml"/>',
+    );
+    expect(feed.atom).toContain(
+      '<link href="https://ultimate.dev/blog/feed.xml" rel="self" type="application/atom+xml"/>',
+    );
     expect(JSON.parse(feed.json)).toMatchObject({
       feed_url: 'https://ultimate.dev/blog/feed.xml',
     });
+  });
+
+  test('each format names its own supplied relative self address', () => {
+    const feed = buildFeed(
+      { ...CHANNEL, feedUrl: { rss: '/r.xml', atom: '/a.xml', json: '/j.xml' } },
+      ITEMS,
+    );
+    expect(feed.rss).toContain(
+      '<atom:link href="https://ultimate.dev/r.xml" rel="self" type="application/rss+xml"/>',
+    );
+    expect(feed.atom).toContain(
+      '<link href="https://ultimate.dev/a.xml" rel="self" type="application/atom+xml"/>',
+    );
+    expect(JSON.parse(feed.json)).toMatchObject({ feed_url: 'https://ultimate.dev/j.xml' });
+  });
+
+  test('absolute self addresses keep their host and escape query ampersands only in XML', () => {
+    const feed = buildFeed(
+      {
+        ...CHANNEL,
+        feedUrl: {
+          rss: 'https://feeds.example.com/r.xml?lang=en&limit=10',
+          atom: 'https://feeds.example.com/a.xml?lang=en&limit=10',
+          json: 'https://feeds.example.com/j.xml?lang=en&limit=10',
+        },
+      },
+      ITEMS,
+    );
+    expect(feed.rss).toContain(
+      '<atom:link href="https://feeds.example.com/r.xml?lang=en&amp;limit=10" rel="self" type="application/rss+xml"/>',
+    );
+    expect(feed.atom).toContain(
+      '<link href="https://feeds.example.com/a.xml?lang=en&amp;limit=10" rel="self" type="application/atom+xml"/>',
+    );
+    expect(JSON.parse(feed.json)).toMatchObject({
+      feed_url: 'https://feeds.example.com/j.xml?lang=en&limit=10',
+    });
+  });
+});
+
+describe('a channel published in three formats', () => {
+  /** What each document says its own address is: the one place a reader goes back to. */
+  const selves = (channel: FeedChannel): Record<'rss' | 'atom' | 'json', unknown> => {
+    const feed = buildFeed(channel, ITEMS);
+    const self = (xml: string, type: string): string | undefined =>
+      new RegExp(`<(?:atom:)?link href="([^"]*)" rel="self" type="${type}"/>`).exec(xml)?.[1];
+    return {
+      rss: self(feed.rss, 'application/rss\\+xml'),
+      atom: self(feed.atom, 'application/atom\\+xml'),
+      json: (JSON.parse(feed.json) as { feed_url: unknown }).feed_url,
+    };
+  };
+
+  test('each document names its own address, a path or a whole URL', () => {
+    const feedUrl = {
+      rss: '/blog/rss.xml',
+      atom: '/blog/atom.xml',
+      json: 'https://feeds.ultimate.dev/blog.json',
+    };
+    expect(selves({ ...CHANNEL, feedUrl })).toEqual({
+      rss: 'https://ultimate.dev/blog/rss.xml',
+      atom: 'https://ultimate.dev/blog/atom.xml',
+      json: 'https://feeds.ultimate.dev/blog.json',
+    });
+  });
+
+  test('none of the three is named in a document that is not it', () => {
+    const feed = buildFeed(
+      { ...CHANNEL, feedUrl: { rss: '/r.xml', atom: '/a.xml', json: '/j.json' } },
+      ITEMS,
+    );
+    const named = (text: string): readonly string[] =>
+      ['/r.xml', '/a.xml', '/j.json'].filter((path) => text.includes(path));
+    expect([named(feed.rss), named(feed.atom), named(feed.json)]).toEqual([
+      ['/r.xml'],
+      ['/a.xml'],
+      ['/j.json'],
+    ]);
+  });
+
+  test('one string is the address of all three documents', () => {
+    const one = 'https://ultimate.dev/blog/feed.xml';
+    expect(selves(CHANNEL)).toEqual({ rss: one, atom: one, json: one });
+    // `satisfies` checks the input contract without widening this string fixture to the union.
+    const read: string = CHANNEL.feedUrl;
+    expect(read).toBe('/blog/feed.xml');
   });
 });
 

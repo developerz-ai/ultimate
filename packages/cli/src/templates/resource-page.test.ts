@@ -48,6 +48,20 @@ describe('unit · the resource page', () => {
     expect(page).toMatch(/\/\/ measured: [\d,]+ B .*\n.*why:/);
   });
 
+  // The slice's query says `live: true` and its page read it once: a row saved in another tab showed
+  // on the next load, and no line of the page said so, or what the live one costs.
+  test('its header says the read is not live, and names the island, the hook and the cost', () => {
+    const page = pageOf('booking slot', true);
+    const header = page.slice(0, page.indexOf('\n\n'));
+    expect(header).toContain('Read once per request, not live');
+    expect(header).toContain('`x g island booking-slot-feed --feature booking-slot`');
+    // The name the page itself imports: the hook asks the sync node for the query by it.
+    expect(page).toContain('import { bookingSlotList, bookingSlotListSorts }');
+    expect(header).toContain("`useQuery({ name: 'bookingSlotList', live: true }, { limit: 50 })`");
+    expect(header).toContain('@ultimat3/realtime');
+    expect(header).toMatch(/about \d+ kB more JS/);
+  });
+
   test('a calendar date is printed for the reader, in a zone the page names', () => {
     const page = pageOf('widget', true, {
       columns: [
@@ -134,18 +148,18 @@ describe('unit · what x g prints after a resource', () => {
   test('a run that wrote a page ends by weighing it', () => {
     const written = ['apps/web/app/widget/entity.ts', 'apps/web/app/widgets/page.tsx'];
     expect(nextSteps(written, [], table)).toEqual([
-      'bunx x db gen "create widgets"',
-      'bunx x db migrate',
+      'x db gen "create widgets"',
+      'x db migrate',
       MEASURE_PAGE,
     ]);
     // One command: `budgets` builds when the page is newer than the stats (plan 101, 21).
-    expect(MEASURE_PAGE).toBe('bunx x verify --only budgets');
+    expect(MEASURE_PAGE).toBe('x verify --only budgets');
   });
 
   test('an entity alone owes the migration and nothing to weigh', () => {
     expect(nextSteps(['apps/web/app/widget/entity.ts'], [], table)).toEqual([
-      'bunx x db gen "create widgets"',
-      'bunx x db migrate',
+      'x db gen "create widgets"',
+      'x db migrate',
     ]);
   });
 });

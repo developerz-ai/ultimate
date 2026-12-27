@@ -3,6 +3,7 @@
 // (`verify-services.ts`) and hands its env to the suites — so "no database" is one command the
 // gate runs itself, not a runner each app writes.
 
+import { runnableHere } from './cli-runner';
 import type { Runner } from './exec';
 import { msg } from './messages';
 import { floorRequires, readVerifyFloor } from './verify-floor';
@@ -48,6 +49,7 @@ const stackLine = (stack: StackReport, services: readonly string[]): string =>
     services: services.join(', '),
     other: stack.with ?? '',
     why: stack.why === undefined ? '' : msg(`cli.verify.services.why.${stack.why}`),
+    stop: runnableHere('x clean --services'),
   });
 
 /**

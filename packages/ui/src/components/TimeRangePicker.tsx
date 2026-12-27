@@ -11,6 +11,7 @@ import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import type { TimeRangeUrl } from '../time-range-url';
 import { Button } from './Button';
+import { followed } from './field-state';
 import inputStyles from './Input.module.scss';
 import styles from './TimeRangePicker.module.scss';
 
@@ -38,6 +39,36 @@ export function TimeRangePicker(props: TimeRangePickerProps): JSX.Element {
     );
   }
 
+  const field = (end: 'from' | 'to'): JSX.Element => {
+    let input: HTMLInputElement | undefined;
+    const value = followed(
+      () => props.range.local[end],
+      (next) => {
+        if (input !== undefined && input.value !== next) input.value = next;
+      },
+    );
+    return (
+      <span class={styles['end']}>
+        <label class={styles['label']} for={`${id}-${end}`}>
+          {ui.t(end === 'from' ? UI_KEYS.rangeFrom : UI_KEYS.rangeTo)}
+        </label>
+        <span class={cx(inputStyles['wrap'], inputStyles['size-md'])}>
+          <input
+            ref={(el: HTMLInputElement) => {
+              input = el;
+            }}
+            class={inputStyles['input']}
+            id={`${id}-${end}`}
+            type="datetime-local"
+            name={props.range.names[end]}
+            defaultValue={value()}
+            required
+          />
+        </span>
+      </span>
+    );
+  };
+
   return (
     <nav class={cx(styles['picker'], props.class)} aria-label={props.label}>
       {props.range.invalid ? (
@@ -64,23 +95,8 @@ export function TimeRangePicker(props: TimeRangePickerProps): JSX.Element {
           {props.range.hidden.map(([name, value]) => (
             <input type="hidden" name={name} value={value} />
           ))}
-          {(['from', 'to'] as const).map((end) => (
-            <span class={styles['end']}>
-              <label class={styles['label']} for={`${id}-${end}`}>
-                {ui.t(end === 'from' ? UI_KEYS.rangeFrom : UI_KEYS.rangeTo)}
-              </label>
-              <span class={cx(inputStyles['wrap'], inputStyles['size-md'])}>
-                <input
-                  class={inputStyles['input']}
-                  id={`${id}-${end}`}
-                  type="datetime-local"
-                  name={props.range.names[end]}
-                  value={props.range.local[end]}
-                  required
-                />
-              </span>
-            </span>
-          ))}
+          {field('from')}
+          {field('to')}
           <Button type="submit" variant="secondary">
             {ui.t(UI_KEYS.rangeApply)}
           </Button>

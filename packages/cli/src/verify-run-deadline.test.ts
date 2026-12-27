@@ -164,6 +164,25 @@ describe('a step past its deadline', () => {
     expect(finding?.fix).toStartWith('x verify --only filesize --json');
   });
 
+  test('and one with a longer deadline than its run has, when the run ends', async () => {
+    const never: VerifyStep = {
+      name: 'live',
+      summary: 'never settles',
+      run: () => new Promise(() => undefined),
+    };
+    const result = await runVerify([never], {
+      root: '/nowhere',
+      runner: exec,
+      stepTimeoutMs: { live: 60_000 },
+      pace: { factor: 2, cpus: 4, probeMs: 80 },
+      withinMs: 60,
+    });
+    const [finding] = result.steps?.[0]?.findings ?? [];
+    expect(finding?.code).toBe('X_VERIFY_STEP_TIMEOUT');
+    expect(finding?.meta).toMatchObject({ declaredMs: 60_000, within: 60 });
+    expect(finding?.meta?.['deadlineMs']).toBeWithin(1, 61);
+  });
+
   test('a hung unit step still yields an actionable verdict when performance.now is frozen', async () => {
     const never: VerifyStep = {
       name: 'unit',
@@ -211,7 +230,7 @@ describe('a step past its deadline', () => {
           summary: 'interrupted first batch',
           run: async (ctx) => {
             await ctx.runner(['bun', 'test', '--parallel=2', ...new Set([genuine, killed])], {
-              cwd: process.cwd(),
+              cwd: ctx.root,
             });
             return { ok: true, findings: [] };
           },
@@ -353,7 +372,8 @@ describe('a step past its deadline', () => {
       summary: 'two batches',
       run: async (ctx) => {
         const options = { cwd: process.cwd(), env: { [MARK]: mark } };
-        await ctx.runner(['bun', 'test', 'packages/a/src/red.test.ts'], options);
+        // Files are named from the root; the other batch is a real child and needs a real folder.
+        await ctx.runner(['bun', 'test', 'packages/a/src/red.test.ts'], { cwd: ctx.root });
         await ctx.runner(['bun', 'test', 'packages/a/src/hang.test.ts'], options);
         return { ok: true, findings: [] };
       },

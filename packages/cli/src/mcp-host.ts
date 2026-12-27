@@ -28,6 +28,7 @@ import { declareDevEnvironment, needsDevEnvironmentDeclaration } from './dev-env
 import { liveDevLockChecked } from './dev-lock-live';
 import { loadCodeFixes } from './error-fixes';
 import type { Runner } from './exec';
+import { RUN_INSTALLED } from './installed-tool';
 import { assertExplainTarget, devNotRunning, narrowVerify, searchDocs } from './mcp-agent-host';
 import { databaseTarget } from './mcp-db-target';
 import { explainErrorCode } from './mcp-errors';
@@ -210,7 +211,10 @@ function capabilities(
     async verify(fix: boolean, only?: readonly string[]): Promise<VerifyResult> {
       // The one safe autofix this repo actually has. Anything more would be the gate rewriting
       // code it was asked to judge.
-      if (fix) await shellRunner(shell)(['bunx', 'biome', 'check', '--write', '.'], { cwd: root });
+      if (fix) {
+        const biome = [...RUN_INSTALLED, 'biome', 'check', '--write', '.'];
+        await shellRunner(shell)(biome, { cwd: root });
+      }
       return shellVerify(shell, only);
     },
   };

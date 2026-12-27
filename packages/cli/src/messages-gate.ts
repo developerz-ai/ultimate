@@ -29,8 +29,12 @@ export const GATE_MESSAGES = {
   'cli.ci.tested.merged': 'not tested: PR #{pr} was not merged as this commit — a full run',
   'cli.ci.tested.fork':
     "not tested: PR #{pr}'s head is not in {repo}, and a fork's run is never reused — a full run",
+  'cli.ci.tested.record':
+    'not tested: what {workflow} run {run} for PR #{pr} says it tested was not read whole: over 100 artifacts, or a tested-tree- name that holds no tree — a full run',
   'cli.ci.tested.tree':
-    "not tested: this tree is not PR #{pr}'s head tree, so its base moved after the run — a full run",
+    'not tested: {workflow} run {run} for PR #{pr} tested another tree, or says in no tested-tree-<tree> artifact which — a full run',
+  'cli.ci.tested.base':
+    'not tested: {workflow} run {run} tested this tree for PR #{pr} as a change of another base, and chose its jobs by that — a full run',
   'cli.ci.tested.run': "not tested: no green {workflow} run on PR #{pr}'s head — a full run",
   'cli.ci.tested.stale':
     'not tested: {workflow} run {run} for PR #{pr} is older than {maxAge} — a full run',
@@ -102,13 +106,15 @@ export const GATE_MESSAGES = {
   'cli.verify.contract.head': 'baseline: {file} at HEAD',
   'cli.verify.contract.previous': 'baseline: {file} at the commit before HEAD, the last one pushed',
   'cli.verify.contract.previousUnfetched':
-    'baseline: {file} at HEAD alone — a depth-1 checkout has no commit before it: run `git fetch --deepen=1`',
+    'baseline: {file} at HEAD alone — a depth-1 checkout has no commit before it: run `git fetch --deepen=100 origin $(git rev-parse HEAD)`',
   'cli.verify.contract.mergeBase': 'baseline: {file} at the merge base with {ref}',
   'cli.verify.contract.baseTip':
     'baseline: {file} at {ref} — a shallow checkout reaches no merge base with it',
   'cli.verify.contract.baseUnfetched':
     '{ref} is not fetched, so {file} at HEAD is the baseline — run `{fix}` for the merge base',
   'cli.verify.contract.noCheckout': 'not a git checkout: {file} on disk is the baseline',
+  'cli.verify.contract.noCheckoutAlone':
+    'not a git checkout, and {file} on disk is no manifest that can be read: no baseline',
   'cli.verify.contract.noCommit': 'no commit yet: no published {file} to break',
   'cli.verify.contract.uncommitted': '{file} is not committed at {rev}: nothing published to break',
   'cli.verify.contract.notManifest': '{file} at {rev} is not a manifest: no baseline',

@@ -215,7 +215,7 @@ describe('unit · release-due-rule · what the changelog owes', () => {
 
   test('nothing pending over a human window asks for the notes, as a patch', () => {
     const decision = releaseDue(input({ unreleased: '' }));
-    expect(decision.notes.join('\n')).toContain('empty');
+    expect(decision.notes.join('\n')).toContain('No note is pending');
     expect(decision.notes.join('\n')).not.toContain('Dependabot');
     expect(decision.bump).toBe('patch');
   });

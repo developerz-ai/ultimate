@@ -15,6 +15,19 @@ function meta(doc: MetaDocument, name: string): string | undefined {
   return content === null || content === undefined || content === '' ? undefined : content;
 }
 
+/** The page's own `<meta name>`. None on a server, nor in a partial `document` (a test's stand-in). */
+export function pageMetaTag(name: string): { readonly content?: unknown } | null | undefined {
+  const doc: { querySelector?: (selector: string) => { content?: unknown } | null } | undefined =
+    Reflect.get(globalThis, 'document');
+  return doc?.querySelector?.(`meta[name="${name}"]`);
+}
+
+/** What that tag says. */
+export function pageMeta(name: string): string | undefined {
+  const content = pageMetaTag(name)?.content;
+  return typeof content === 'string' ? content : undefined;
+}
+
 /**
  * `ultimate-sync` resolved against the page (`/_x/sync` is same-origin), with the scheme turned
  * to the socket's: `https:` → `wss:`, `http:` → `ws:`; an absolute `ws(s)://` stays as written.

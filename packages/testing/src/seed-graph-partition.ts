@@ -1,5 +1,5 @@
 // Single responsibility: where a seeded `partitionBy` column's values may land: the UTC bucket
-// holding the anchor (`date_trunc(unit, … at time zone 'UTC')`, as `ultimate_partitions` cuts it),
+// holding the anchor (`date_trunc(unit, … at time zone 'UTC')`, as `ultimate_maintain_partitions` cuts it),
 // read off the entity's own `$describe().partition` — never a date of ours.
 //
 // Storable while the database's partitions cover the anchor: the migration makes them around its

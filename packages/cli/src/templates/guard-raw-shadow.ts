@@ -18,7 +18,7 @@ const source =
 // hairline ring (\`inset 0 0 0 1px …\`) and a line drawn from tokens (\`inset 0 #{tokens.stroke(thick)} …\`)
 // carry no such length and are never reported.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -90,10 +90,13 @@ const rawLength = (value: string): string | undefined => {
 };
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function rawShadows(files: readonly StyleFile[]): readonly Finding[] {
+export function rawShadows(
+  files: readonly StyleFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const scss = blankComments(file.scss);
+    const scss = memo?.(blankComments, file.scss, 'x:two-pass-comments:v1') ?? blankComments(file.scss);
     const ns = namespaceOf(file.scss);
     for (const match of scss.matchAll(DECLARATION)) {
       const property = match[1] ?? '';
@@ -123,7 +126,10 @@ export const guard: Guard = {
   summary: 'a shadow comes off the shadow scale, never a hand-written offset and blur',
   async check(_root, sources) {
     const sheets = await sources.files('{apps,packages}/**/*.scss');
-    return rawShadows(sheets.map((file) => ({ path: file.path, scss: file.text })));
+    return rawShadows(
+      sheets.map((file) => ({ path: file.path, scss: file.text })),
+      sources.memoBlank,
+    );
   },
 };
 `;

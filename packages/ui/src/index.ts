@@ -129,6 +129,8 @@ export type { DropzoneProps } from './components/Dropzone';
 export { Dropzone } from './components/Dropzone';
 export type { DateStyle, DateTimeFormatter } from './components/date-time-view';
 export { dateTimeView, toDate, toInstant } from './components/date-time-view';
+export type { DrawToastsOptions } from './components/draw-toasts';
+export { drawToasts } from './components/draw-toasts';
 export type { EmptyStateProps } from './components/EmptyState';
 export { EmptyState } from './components/EmptyState';
 export type { ErrorStateProps } from './components/ErrorState';

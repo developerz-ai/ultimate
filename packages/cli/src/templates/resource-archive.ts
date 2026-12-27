@@ -9,6 +9,7 @@ import type { GeneratedFile, NameSet } from './naming';
 import { names } from './naming';
 import type { RowShape } from './row-shape';
 import { draftOf, rowTypeImport } from './row-shape';
+import { QUEUE_HELPER, QUEUE_IMPORT, QUEUE_INSTALLED } from './test-queue';
 import { wrapImport } from './wrap';
 
 const ID = '00000000-0000-4000-8000-000000000001';
@@ -54,8 +55,9 @@ const archiveUnitTest = (
 // to the list — against the in-memory driver, so all of it belongs to the \`unit\` step.
 ${sortedImports([
   "import { ctxOf, runWithContext } from '@ultimat3/core';",
+  QUEUE_IMPORT,
   "import { testActor } from '@ultimat3/policy';",
-  "import { afterEach, expect, unitTest } from '@ultimat3/testing';",
+  `import { afterEach, expect, ${QUEUE_HELPER}, unitTest } from '@ultimat3/testing';`,
   `import { driver } from '${dbModule}';`,
 ])}${rowTypeImport(shape, feature, '../entity')}
 import { ${feature.camel}Tag } from '../policy';
@@ -73,6 +75,7 @@ const target = ${name.camel}.named('${name.camel}');
 const grant = ['${feature.kebab}:write'];
 const writer = testActor('writer', { orgId, permissions: grant }).actor;
 
+${QUEUE_INSTALLED}
 /** What a request is to the repo underneath: an actor, whose org every statement runs under. */
 const inOrg = <T>(run: () => Promise<T>): Promise<T> =>
   runWithContext(ctxOf({ actor: writer }), run);

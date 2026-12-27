@@ -8,6 +8,7 @@
 
 import { HeavyLedgerUnavailableError } from './heavy-errors';
 
+const LOCK_SH = 1;
 const LOCK_EX = 2;
 const LOCK_NB = 4;
 const EINTR = 4;
@@ -22,8 +23,11 @@ const LIBC: Readonly<Record<string, { libs: readonly string[]; errno: string; bu
   darwin: { libs: ['libSystem.B.dylib'], errno: '__error', busy: 35 },
 };
 
-/** True when this descriptor now holds the lock, false when another one does. */
-export type TryLock = (fd: number) => boolean;
+/**
+ * True when this descriptor now holds the lock, false when another one does. A `shared` one is held
+ * beside other shared ones and beside no exclusive one: it asks whether the file has an owner.
+ */
+export type TryLock = (fd: number, shared?: boolean) => boolean;
 
 export type FlockBinding =
   | { readonly ok: true; readonly tryLock: TryLock }
@@ -46,8 +50,8 @@ async function bind(platform: string): Promise<FlockBinding> {
       const flock = symbols.flock as unknown as (fd: number, operation: number) => number;
       return {
         ok: true,
-        tryLock: (fd) => {
-          if (flock(fd, LOCK_EX | LOCK_NB) === 0) return true;
+        tryLock: (fd, shared = false) => {
+          if (flock(fd, (shared ? LOCK_SH : LOCK_EX) | LOCK_NB) === 0) return true;
           const errno = read.i32(errnoAt(), 0);
           if (errno === spec.busy || errno === EINTR) return false;
           // Reading this as "busy" would wait forever on a filesystem that cannot lock at all.

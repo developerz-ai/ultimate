@@ -13,6 +13,7 @@ import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { planNewApp } from '@ultimat3/cli';
 import { APP_ROOTS } from './boundaries';
+import { expr } from './lib/ci-workflow-read';
 
 const ROOT = join(import.meta.dir, '..');
 
@@ -344,14 +345,25 @@ const LITERAL_PIN_SITES = new Set([
   '.github/workflows/release.yml',
   '.github/workflows/deploy-social-demo.yml',
 ]);
-/** compat.yml runs a matrix of Bun versions by design; its value is an expression. */
-const EXPRESSION_PIN_SITES = new Set(['.github/workflows/compat.yml']);
+/**
+ * The one expression each of these files may hand on, never any other: compat.yml runs a matrix of
+ * Bun versions by design, ci.yml's `changes` job hands on `.bun-version`'s (what its `bun` step
+ * reads, `ci-workflow-shape-critical-path.test.ts`), and the `bun` composite installs what it is given.
+ */
+const EXPRESSION_PIN_SITES: Readonly<Record<string, string>> = {
+  '.github/workflows/compat.yml': expr('steps.bun.outputs.version'),
+  '.github/workflows/ci.yml': expr('steps.bun.outputs.version'),
+  '.github/actions/bun/action.yml': expr('inputs.bun-version'),
+};
 
 const record = (value: unknown): Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 const listOf = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
-/** Each `oven-sh/setup-bun` step's `with` mapping in a workflow's jobs or a composite's `runs`. */
+/**
+ * The `with` mapping of each step that installs Bun, in a workflow's jobs or a composite's `runs`:
+ * `oven-sh/setup-bun` itself, or the `bun` composite around it.
+ */
 const setupBunSteps = (document: unknown): Readonly<Record<string, unknown>>[] => {
   const doc = record(document);
   return [
@@ -359,7 +371,9 @@ const setupBunSteps = (document: unknown): Readonly<Record<string, unknown>>[] =
     ...Object.values(record(doc['jobs'])).map((job) => record(job)['steps']),
   ]
     .flatMap((steps) => listOf(steps).map(record))
-    .filter((step) => String(step['uses'] ?? '').startsWith('oven-sh/setup-bun@'))
+    .filter((step) =>
+      /^(?:oven-sh\/setup-bun@|\.\/\.github\/actions\/bun$)/.test(String(step['uses'])),
+    )
     .map((step) => record(step['with']));
 };
 
@@ -375,7 +389,8 @@ const setupBunVerdict = (
     return file === '.bun-version' && version === undefined ? 'ok' : `reads ${String(file)}`;
   }
   if (typeof version !== 'string') return 'names no Bun: setup-bun installs `latest`';
-  if (version.startsWith('${{')) return EXPRESSION_PIN_SITES.has(path) ? 'ok' : 'an expression';
+  if (version.includes('${{'))
+    return EXPRESSION_PIN_SITES[path] === version ? 'ok' : `hands on ${version}`;
   if (!LITERAL_PIN_SITES.has(path)) return `hard-codes ${version}: read .bun-version`;
   return version === toolchain ? 'ok' : `hard-codes ${version}, .bun-version says ${toolchain}`;
 };
@@ -397,11 +412,14 @@ describe('every setup-bun in .github reads .bun-version or names its patch', () 
         });
       }
     }
-    // A glob matching nothing would pass with nothing checked: six steps across five files today.
-    expect(steps).toBeGreaterThanOrEqual(6);
+    // A glob matching nothing would pass with nothing checked: twelve steps across ten files today.
+    expect(steps).toBeGreaterThanOrEqual(12);
     expect(setupBunVerdict('.github/workflows/x.yml', { 'bun-version': '1.4.4' }, '1.4.4')).toBe(
       'hard-codes 1.4.4: read .bun-version',
     );
+    expect(
+      setupBunVerdict('.github/workflows/ci.yml', { 'bun-version': expr('matrix.bun') }, '1.4.4'),
+    ).toBe(`hands on ${expr('matrix.bun')}`);
     expect(wrong).toEqual({});
   });
 });

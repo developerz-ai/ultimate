@@ -14,6 +14,7 @@ import {
   restoreCapturedDeterminism,
 } from '../packages/testing/src/determinism';
 import { installTabA11yAudit } from '../packages/testing/src/e2e-a11y-tabs';
+import { installNamedE2eVerdict } from '../packages/testing/src/e2e-named-file';
 import { onFileBoundary } from '../packages/testing/src/file-boundary';
 import { registerFrameworkFixtures } from '../packages/testing/src/framework-fixtures';
 import '../packages/testing/src/matchers';
@@ -25,6 +26,13 @@ import { installRegistryLeakGuard } from '../packages/testing/src/registry-leak-
 import { sealNetwork } from '../packages/testing/src/sealed-network';
 import { TEST_PROOF_ENV } from '../packages/testing/src/test-proof';
 import { installTestSealKey } from '../packages/testing/src/test-seal-key';
+import { RUNNING_FILES_ENV, sayRunning } from './lib/running-files';
+
+// Read by `machine-beat.ts`, and only beside it: which files ran while the runner stood still. Said
+// again as each later file starts: without `--isolate` one process runs them all, and this body once.
+const watched = Bun.env[RUNNING_FILES_ENV];
+sayRunning(Bun.main, watched);
+onFileBoundary(() => sayRunning(Bun.main, watched));
 
 // A green test that proved nothing is red here, as in an app that says nothing. Set, never
 // overwritten: a test of the warning starts its child with the other value.
@@ -77,6 +85,10 @@ installModuleMockBoundary();
 // The same raw-tab accessibility audit an app's preload installs: a tab a framework suite drives
 // itself fails its test on an unnamed control exactly as an `e2eTest` page does.
 installTabA11yAudit();
+
+// The same verdict an app's preload installs: an e2e file named to `bun test` that tested nothing for
+// want of a browser is red. `x test` and `x verify` count for themselves and still report a skip.
+installNamedE2eVerdict();
 
 // The per-FILE half, the same one an app's preload installs: the LIFECYCLE is one process' too, and
 // a drain is terminal. A file that drained the process — or that emitted a real SIGINT at it, as a

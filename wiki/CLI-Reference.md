@@ -37,7 +37,7 @@ The reference is split by family; every command heading keeps its anchor on the 
 
 ## Command index
 
-`As of 2026-10`. **shipped** = implemented in `packages/cli`; **planned** = specified, not yet built — calling it exits with `X_NOT_IMPLEMENTED` and a `fix:` line pointing at the closest shipped command.
+`As of 2026-12`. **shipped** = implemented in `packages/cli`, and every row is. A name that is not a command exits with `X_CLI_UNKNOWN_COMMAND`, whose cause lists the ones there are.
 
 | Command | Does | Status |
 |---|---|---|
@@ -82,8 +82,7 @@ The reference is split by family; every command heading keeps its anchor on the 
 | `x docs "<question>"` | framework docs and this wiki, offline, from the install — the first lookup | shipped |
 | `x fix boundary <file>` | plan the minimal cut for an import that crossed a surface boundary (never rewrites) | shipped |
 | `x upgrade` | one major per run: exact pins, the Bun floor, `bun install`, the release's codemods, the gate, the section to read · `--plan`: a dry run plus `data.plan`, each breaking entry of the hop's walkthrough marked `codemod` or `manual`, with the app's files that spell its names; with `--to` several majors on, of every hop to there · `x upgrade codemods` | shipped |
-| `x upgrade codemods --decline <id> --why <reason>` | settle one codemod's change the app keeps its own version of: one `codemodsDeclined` row per file it would change in `x.verify.json` — `{ codemod, path, offer, why }`, `offer` the hash of the lines the change adds and removes. That change is neither written by a hop nor owed in `x doctor` (`X_UPGRADE_CODEMODS_PENDING`) again; a different one, a template that moved, is offered again. An unknown id, an empty `--why` or a codemod that changes nothing is `X_CLI_BAD_FLAG` (`As of 2026-12`) | shipped |
-| `--why <reason>` | with `--decline`, required: why the app keeps its own version, written into each row and quoted wherever the codemod skips it | shipped |
+| `x upgrade codemods --decline <id> --why <reason>` | settle one codemod's change the app keeps its own version of: one `codemodsDeclined` row per file it would change in `x.verify.json` — `{ codemod, path, offer, why }`, `offer` the hash of the lines the change adds and removes, `why` the reason, quoted wherever the codemod skips it. That change is neither written by a hop nor owed in `x doctor` (`X_UPGRADE_CODEMODS_PENDING`) again; a different one, a template that moved, is offered again. An unknown id, an empty `--why` or a codemod that changes nothing is `X_CLI_BAD_FLAG` (`As of 2026-12`) | shipped |
 | `x token create\|list\|revoke` | MCP and API tokens in the app's `x_api_keys`: issue one with exact scopes (plaintext shown once), list an owner's, revoke one · `grant` was removed from the registry `As of 2026-11-15` ([Known gaps](Known-Gaps#open-by-decision)) | shipped |
 | `x config show [--section <key>]` | the resolved `app.config.ts`, defaults merged, credentials redacted | shipped |
 | `x logs tail [--lines n] [--role <role>]` | the last lines of `.x/dev.log`, or one role's (its `.x/logs/<role>.log`, else its lines of the dev log) — the `logs.tail` MCP tool's reader | shipped |
@@ -91,7 +90,7 @@ The reference is split by family; every command heading keeps its anchor on the 
 | `x explain <query> [--input <json>] [--org <id>]` | one declared query run once on the dev database, every statement it sent planned by the `exercise` step's oracle | shipped |
 | `x profile <route> [--runs 20] [--top 10]` | a CPU profile of rendering one route in this process: the hottest functions, file and line | shipped |
 | `x merge-driver install` · `x merge-driver run <base> <ours> <theirs> <path>` | installs the git merge drivers for this clone (a step of `bun run setup`); `run` is what git calls for a registry both branches changed. [Merging two features](Many-Agents#merging-two-features) | shipped |
-| `x heavy [status]` · `x heavy run [--label s] [--mb n] [--max-wait s] -- <command…>` | the machine's shared memory ledger: who runs, who is queued, load and memory; any command run inside one reservation, its exit code passed through | shipped |
+| `x heavy [status]` · `x heavy run [--label s] [--mb n] [--max-wait s] [--short] -- <command…>` | the machine's shared memory ledger: who runs, who is queued, load and memory; any command run inside one reservation, its exit code passed through. `--short`: a [line of its own](Many-Agents#the-short-line) for work under 60 seconds | shipped |
 | `x status [--url <origin>] [--samples n]` | the build each live worker runs (`x_job_workers`), and the build, status and role each sampled origin's `/readyz` answers | shipped |
 
 ## Planned commands

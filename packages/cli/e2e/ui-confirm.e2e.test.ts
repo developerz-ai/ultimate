@@ -51,6 +51,23 @@ export function mount(el: HTMLElement): void {
           >
             <input type="hidden" name="postId" value="p-1" />
           </ConfirmDialog>
+          <ConfirmDialog
+            id="purge"
+            action="/submit"
+            trigger="Purge"
+            title="Purge this run?"
+            consequence="Its logs go with it."
+            confirmLabel="Purge run"
+            confirmContent={
+              <>
+                <span class="one">Purge run</span>
+                <span class="both">Purge run and key</span>
+              </>
+            }
+            cancelLabel="Cancel"
+          >
+            <input type="checkbox" name="key" value="true" checked aria-label="Its key too" />
+          </ConfirmDialog>
         </div>
         <ConfirmDialog
           id="delete"
@@ -82,8 +99,13 @@ addEventListener('unhandledrejection', (event) => window.__errors.push(String(ev
 const CORNER =
   '<div id="corner" style="position:fixed;inset-block-start:0;inset-inline-start:0;inline-size:24px;block-size:24px"></div>';
 
+/** Which of the button's two spans shows is the box's to say, in a stylesheet alone. */
+const FOLLOWS_THE_BOX = `<style>
+dialog:has([name="key"]:checked) .one, dialog:has([name="key"]:not(:checked)) .both { display: none }
+</style>`;
+
 const islandDocument = (url: string): string => `<!doctype html><html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width">${ERRORS}</head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width">${FOLLOWS_THE_BOX}${ERRORS}</head>
 <body>${CORNER}<div id="root"></div><script type="module">
 import(${JSON.stringify(url)})
   .then((island) => island.mount(document.getElementById('root'), {}))
@@ -93,7 +115,7 @@ import(${JSON.stringify(url)})
 
 /** The same markup with no script anywhere in the document: scripting is simply not there. */
 const staticDocument = (markup: string): string => `<!doctype html><html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width"></head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width">${FOLLOWS_THE_BOX}</head>
 <body>${markup}</body></html>`;
 
 const clock: SleepClock = {
@@ -242,12 +264,41 @@ describe.skipIf(chrome === undefined && !required)('ConfirmDialog in a browser, 
     STEP_MS * 3,
   );
 
+  /** What a screen reader is told the confirm button of `purge` is, before and after a tick. */
+  const namesOfPurge = async (): Promise<unknown[]> => {
+    await page().click('button[commandfor="purge"]');
+    await until(`document.getElementById('purge').open === true`, 'the dialog to open');
+    const named = async () =>
+      (await page().accessibility('#purge button:not([formmethod])')).map(({ role, name }) => ({
+        role,
+        name,
+      }));
+    const ticked = await named();
+    await page().click('#purge input[name="key"]');
+    const unticked = await named();
+    await page().press('Escape');
+    return [...ticked, ...unticked];
+  };
+  const FOLLOWED = [
+    { role: 'button', name: 'Purge run and key' },
+    { role: 'button', name: 'Purge run' },
+  ];
+
+  test(
+    'the confirm button is named by what its content shows, and follows the box',
+    async () => {
+      expect(await namesOfPurge()).toEqual(FOLLOWED);
+    },
+    STEP_MS * 3,
+  );
+
   test(
     'with no script on the page, the trigger opens it and the confirm posts',
     async () => {
       expect(staticMarkup).toContain('commandfor="withdraw"');
       await page().goto(`http://localhost:${String(server?.port)}/static`);
       expect(await read('document.scripts.length')).toBe(0);
+      expect(await namesOfPurge()).toEqual(FOLLOWED);
       await page().click('button[command="show-modal"]');
       await until(`document.getElementById('withdraw').open === true`, 'the invoker to open it');
       await page().click('#withdraw button:not([formmethod])');

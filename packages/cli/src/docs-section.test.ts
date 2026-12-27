@@ -34,6 +34,13 @@ describe('unit · parseWikiTopic', () => {
     expect(parseWikiTopic('jobs.README#queues')).toBeUndefined();
     expect(parseWikiTopic('how do I upgrade')).toBeUndefined();
   });
+
+  test('a whole page parses with an empty anchor, with or without the wiki. prefix', () => {
+    expect(parseWikiTopic('Upgrading')).toEqual({ page: 'Upgrading', anchor: '' });
+    expect(parseWikiTopic('wiki.Upgrading')).toEqual({ page: 'Upgrading', anchor: '' });
+    expect(parseWikiTopic('wiki.Upgrading#')).toBeUndefined();
+    expect(parseWikiTopic('wiki.jobs.README')).toBeUndefined();
+  });
 });
 
 describe('unit · sectionResult', () => {
@@ -56,6 +63,37 @@ describe('unit · sectionResult', () => {
     expect(data.matches[0]?.version).toBe('30.0.0');
   });
 
+  test.each(['Upgrading', 'wiki.Upgrading'])(
+    '%s answers with the same canonical topic and whole page',
+    async (query) => {
+      const wiki = wikiWith({ 'Upgrading.md': page });
+      const topic = parseWikiTopic(query);
+      if (topic === undefined) expect.unreachable(`Expected ${query} to parse as a wiki topic`);
+      const result = await sectionResult(wiki, topic, query);
+      expect(result?.ok).toBe(true);
+      expect(result?.data).toMatchObject({
+        query,
+        matches: [
+          expect.objectContaining({
+            topic: 'wiki.Upgrading',
+            source: 'wiki/Upgrading.md',
+            text: page.trim(),
+          }),
+        ],
+      });
+    },
+  );
+
+  test.each(['standstill', 'upgrading', 'wiki.upgrading'])(
+    '%s is not an exact page name, so the caller searches',
+    async (query) => {
+      const wiki = wikiWith({ 'Upgrading.md': page });
+      const topic = parseWikiTopic(query);
+      if (topic === undefined) expect.unreachable(`Expected ${query} to parse as a wiki topic`);
+      expect(await sectionResult(wiki, topic, query)).toBeUndefined();
+    },
+  );
+
   test('a missing page, a missing anchor and an Error-Codes page are each no answer', async () => {
     const wiki = wikiWith({
       'Upgrading.md': page,
@@ -65,6 +103,7 @@ describe('unit · sectionResult', () => {
     expect(await sectionResult(wiki, { page: 'Nope', anchor: 'a' }, 'q')).toBeUndefined();
     expect(await sectionResult(wiki, { page: 'Upgrading', anchor: 'nope' }, 'q')).toBeUndefined();
     expect(await sectionResult(wiki, { page: 'Error-Codes', anchor: 'x_a' }, 'q')).toBeUndefined();
+    expect(await sectionResult(wiki, { page: 'Error-Codes', anchor: '' }, 'q')).toBeUndefined();
     const owner = { page: 'Error-Codes-db', anchor: 'x_db_a' };
     expect(await sectionResult(wiki, owner, 'q')).toBeUndefined();
   });

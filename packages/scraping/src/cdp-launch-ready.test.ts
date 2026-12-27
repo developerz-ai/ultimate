@@ -3,7 +3,6 @@
 // never polled for on a clock. And the test deadline is the launch's designed budget, derived.
 
 import { describe, expect, test } from 'bun:test';
-import { paced } from '@ultimat3/core/test-pace';
 import type { CdpConnection, CdpTransport } from './cdp-connection';
 import { cdpConnectOver } from './cdp-connection';
 import { LAUNCH_ATTEMPTS, LAUNCH_BUDGET_MS, LAUNCH_TIMEOUT_MS } from './cdp-launch';
@@ -102,13 +101,27 @@ describe('pageTargetReady — the page the browser was handed exists', () => {
 
   test('a browser gone silent costs the deadline once: switching discovery off is bounded by what is left', async () => {
     const browser = fakeBrowser([{ type: 'browser', url: '' }], false, true);
-    const started = performance.now();
+    const deadlineMs = 300;
+    const offDeadlines: (number | undefined)[] = [];
+    const connection: CdpConnection = {
+      ...browser.connection,
+      send(method, params, sessionId, timeoutMs) {
+        if (method === 'Target.setDiscoverTargets' && params?.['discover'] === false) {
+          offDeadlines.push(timeoutMs);
+        }
+        return browser.connection.send(method, params, sessionId, timeoutMs);
+      },
+    };
 
-    const error = await pageTargetReady(browser.connection, 300).catch((e: unknown) => e);
+    const error = await pageTargetReady(connection, deadlineMs).catch((e: unknown) => e);
 
     expect(error).toBeUltimateError('X_CDP_TIMEOUT');
-    // A fresh deadline for the off-switch made this 600 ms: two deadlines, past `launchTestMs`.
-    expect(performance.now() - started).toBeLessThan(paced(450));
+    expect((error as { cause: string }).cause).toContain('Target.targetCreated');
+    expect(browser.sent.at(-1)).toBe('Target.setDiscoverTargets {"discover":false}');
+    // The real event wait exhausted the budget, leaving only the 1 ms timer grain. Inspect the
+    // requested budget, not elapsed wall time: scheduler load cannot hide a fresh 300 ms deadline
+    // (or the connection's default timeout) behind a paced timing allowance.
+    expect(offDeadlines).toEqual([1]);
   });
 
   test('a browser that dies mid-wait is X_CDP_CALL_FAILED at once, never a deadline spent spinning', async () => {

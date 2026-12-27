@@ -18,34 +18,44 @@ const commandWordAt = (fix: string, from: number): number => {
   }
 };
 
-const isBareX = (fix: string, at: number): boolean =>
-  fix[at] === 'x' && (at + 1 === fix.length || fix[at + 1] === ' ');
+/** What runs the CLI where an install links it. */
+export const LINKED_RUNNER = 'bunx x';
+
+/** How long the CLI's name at `at` is: as `runner` has it, as an app's reader does, or a bare `x`. */
+const nameAt = (fix: string, at: number, runner: string): number =>
+  [runner, LINKED_RUNNER, 'x'].find(
+    (name) => fix.startsWith(name, at) && (fix[at + name.length] ?? ' ') === ' ',
+  )?.length ?? 0;
 
 /** What may stand before a quote that opens one: after a letter or a `"` it is an apostrophe. */
 const BEFORE_QUOTE = /[\s([{=,:]/;
 /** What may stand before a cited `x`: `apps/web/x.ts` and `max y` cite nothing. */
 const BEFORE_CITATION = /[\s(`]/;
 /** A runner already in front of this `x`. `then run x verify` has none: `run` alone is prose. */
-const RUNNER_BEFORE = /(?:^|\s)(?:bunx|npx|bun|bun run|--bun)\s+$/;
+const RUNNER_BEFORE = /(?:^|[\s(`])(?:npx|bun|bun run|--bun)\s+$/;
 
 const opensQuote = (fix: string, at: number): boolean =>
   (fix[at] === "'" || fix[at] === '"') && (at === 0 || BEFORE_QUOTE.test(fix[at - 1] ?? ''));
 
 /** `x <command>` anywhere in the line: a `then: x verify` tail is followed as literally as a head. */
-const citesX = (fix: string, at: number): boolean =>
-  fix[at] === 'x' &&
-  fix[at + 1] === ' ' &&
-  /[a-z<]/.test(fix[at + 2] ?? '') &&
-  (at === 0 || BEFORE_CITATION.test(fix[at - 1] ?? '')) &&
-  !RUNNER_BEFORE.test(fix.slice(0, at));
+const citedAt = (fix: string, at: number, runner: string): number => {
+  const name = nameAt(fix, at, runner);
+  return name > 0 &&
+    /[a-z<]/.test(fix[at + name + 1] ?? '') &&
+    (at === 0 || BEFORE_CITATION.test(fix[at - 1] ?? '')) &&
+    !RUNNER_BEFORE.test(fix.slice(0, at))
+    ? name
+    : 0;
+};
 
 /**
- * Every `x` the line tells its reader to run becomes `bunx x`: the head of each `&&`, `||` and `;`
- * segment, and a citation anywhere after it, a `#` or `//` tail included, because a reader follows
- * `# then: x verify` too. A quoted span is an argument and is copied. `bunx x` itself does not
- * match, so a report read back by `x verify merge` and rendered again does not grow.
+ * Every `x` the line tells its reader to run becomes `runner` (`cli-runner.ts`): the head of each
+ * `&&`, `||` and `;` segment, and a citation anywhere after it, a `#` or `//` tail included, because
+ * a reader follows `# then: x verify` too. A quoted span is an argument and is copied. `bunx x` is
+ * read as the same citation, so a report read back by `x verify merge` and rendered again does not
+ * grow, and one written where an install linked `x` is right for a reader who has none.
  */
-export function runnableFix(fix: string): string {
+export function runnableFix(fix: string, runner: string): string {
   let out = '';
   let at = 0;
   let segmentStart = true;
@@ -55,10 +65,9 @@ export function runnableFix(fix: string): string {
       out += fix.slice(at, word);
       at = word;
       segmentStart = false;
-      if (isBareX(fix, at)) {
-        out += 'bunx x';
-        at += 1;
-      }
+      const name = nameAt(fix, at, runner);
+      if (name > 0) out += runner;
+      at += name;
       continue;
     }
     const close = opensQuote(fix, at) ? fix.indexOf(fix[at] ?? '', at + 1) : -1;
@@ -74,9 +83,10 @@ export function runnableFix(fix: string): string {
       segmentStart = true;
       continue;
     }
-    if (citesX(fix, at)) {
-      out += 'bunx x';
-      at += 1;
+    const cited = citedAt(fix, at, runner);
+    if (cited > 0) {
+      out += runner;
+      at += cited;
       continue;
     }
     out += fix[at] ?? '';
@@ -134,13 +144,17 @@ export function causeWithCount(finding: Finding): string {
 }
 
 export interface ReaderOptions {
-  /** `x` is not this reader's command: its fixes name `bunx x`. `dispatch` decides. */
+  /** What this reader types for `x` (`cli-runner.ts`); absent, a line stays as it was written. */
+  readonly runner?: string;
+  /** `runner: 'bunx x'`, as `render`'s callers said it before a runner could be named. */
   readonly bunxRunner?: boolean;
 }
 
 /** One fix line outside a finding: a pointer on stderr, or `x errors explain`'s answer. */
-export const fixForReader = (fix: string, reader: ReaderOptions = {}): string =>
-  reader.bunxRunner === true ? runnableFix(fix) : fix;
+export const fixForReader = (fix: string, reader: ReaderOptions = {}): string => {
+  const runner = reader.runner ?? (reader.bunxRunner === true ? LINKED_RUNNER : undefined);
+  return runner === undefined ? fix : runnableFix(fix, runner);
+};
 
 /** Where a warning's instruction starts: a warning is one line, `<code> <cause> — fix: <fix>`. */
 const WARNING_FIX = ' — fix: ';
@@ -158,17 +172,14 @@ export const warningForReader = (warning: string, reader: ReaderOptions): string
 };
 
 /** A finding read out of a CI log is fenced text and is never turned into an instruction. */
-const withRunnableFix = (finding: Finding): Finding => {
+const spelledFor = (finding: Finding, reader: ReaderOptions): Finding => {
   if (finding.source === 'ci-log') return finding;
-  const fix = runnableFix(finding.fix);
+  const fix = fixForReader(finding.fix, reader);
   return fix === finding.fix ? finding : { ...finding, fix };
 };
 
 /** The list a renderer prints. */
 export const findingsForReader = (
   findings: readonly Finding[],
-  options: ReaderOptions,
-): readonly Finding[] => {
-  const collapsed = collapseFindings(findings);
-  return options.bunxRunner === true ? collapsed.map(withRunnableFix) : collapsed;
-};
+  reader: ReaderOptions,
+): readonly Finding[] => collapseFindings(findings).map((finding) => spelledFor(finding, reader));

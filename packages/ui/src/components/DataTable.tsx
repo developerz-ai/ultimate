@@ -25,6 +25,7 @@ import { keyedRows } from './data-table-rows';
 import {
   type ColumnPriority,
   columnPriority,
+  hasPager,
   type MoreColumn,
   moreColumn,
   priorityAttr,
@@ -32,6 +33,7 @@ import {
 } from './data-table-view';
 import { EmptyState } from './EmptyState';
 import { ErrorState } from './ErrorState';
+import { firstEnabled, keepFocus } from './focus-kept';
 import { Icon } from './Icon';
 import { bindLongPress } from './long-press';
 import { ownedRef } from './owned-ref';
@@ -188,7 +190,7 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
     () => props.loading !== true && (props.error === undefined || props.error === null),
   );
   /** The tick-all box: callback mode only, since scripting off it could tick nothing. */
-  const pageBoxShown = selectable && props.selection?.onChange !== undefined;
+  const pageBoxShown = (): boolean => selectable && select.live();
   /** The selection's cell at the inline start of a row; `content` is empty for a placeholder. */
   const selectCell = (content: JSX.Element): JSX.Element => (
     <td role={TABLE_ROLES.cell} class={styles['select']}>
@@ -297,13 +299,6 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
     return rowNodes(props.rows);
   };
 
-  /** No cursor either way and no way back is a single page: no pager at all. */
-  const hasPager = (): boolean =>
-    props.nextCursor != null ||
-    props.prevCursor != null ||
-    props.firstHref !== undefined ||
-    props.onFirst !== undefined;
-
   /** One mode per use, exactly as `Pagination` declares it — the table only hands it through. */
   const pager = (): JSX.Element =>
     props.hrefFor === undefined ? (
@@ -338,14 +333,15 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
 
   const sortControl = (column: Column<Row>): JSX.Element => {
     if (column.sortable !== true) return column.header;
-    const label = `${column.header}: ${sortLabel(column.key)}`;
+    // Read in the attribute: a control built from the sort was built again under the key that sorted.
+    const label = (): string => `${column.header}: ${sortLabel(column.key)}`;
     if (props.hrefFor !== undefined) {
       const sortHrefFor = props.sortHrefFor;
       if (sortHrefFor === undefined) return column.header;
       return (
         <a
           class={styles['sortButton']}
-          aria-label={label}
+          aria-label={label()}
           href={sortHrefFor(nextSortState(props.sort, column.key))}
         >
           {column.header}
@@ -358,7 +354,7 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
       <button
         type="button"
         class={styles['sortButton']}
-        aria-label={label}
+        aria-label={label()}
         onClick={() => onSortChange?.(nextSortState(props.sort, column.key))}
       >
         {column.header}
@@ -377,12 +373,12 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
         class={styles['head']}
         // A narrow card list shows the header only when it holds a control — a sort chip or the
         // tick-all box — and hides it otherwise, where a control would be an invisible Tab stop.
-        data-controls={pageBoxShown || props.columns.some(hasSortControl) ? '' : undefined}
+        data-controls={pageBoxShown() || props.columns.some(hasSortControl) ? '' : undefined}
       >
         <tr role={TABLE_ROLES.row}>
           {selectable ? (
             <th scope="col" role={TABLE_ROLES.columnheader} class={styles['select']}>
-              {pageBoxShown ? select.pageBox() : null}
+              {pageBoxShown() ? select.pageBox() : null}
             </th>
           ) : null}
           {props.columns.map((column) => (
@@ -469,15 +465,31 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
     return table();
   };
 
-  /** Beside the table and outside its memo: a new cursor redraws the pager and nothing else. */
-  const pagerSlot = (): JSX.Element => (view() === 'table' && hasPager() ? pager() : null);
+  /** Beside the table and outside its memo, and in one of its own: a new cursor is no new pager. */
+  const paged = rt.createMemo((): boolean => view() === 'table' && hasPager(props));
+  const pagerSlot = (): JSX.Element => (paged() ? pager() : null);
+  // A last page with no way back takes the pager with it, and a failed sort the table: the reader
+  // goes on in the scroll region, or at the error's own control.
+  let wrap: HTMLDivElement | undefined;
+  keepFocus(
+    rt,
+    () => wrap,
+    () => [view(), paged()],
+    (el) => el.querySelector('section') ?? firstEnabled(el),
+  );
 
   /** Built once and kept: a new selection updates the bar, never rebuilds it under the focus. */
   const bar = selectable ? select.bar() : null;
   const barSlot = (): JSX.Element => (view() === 'table' ? bar : null);
 
   return (
-    <div class={cx(styles['wrap'], props.class)} data-narrow={props.narrow ?? 'cards'}>
+    <div
+      ref={(el: HTMLDivElement) => {
+        wrap = el;
+      }}
+      class={cx(styles['wrap'], props.class)}
+      data-narrow={props.narrow ?? 'cards'}
+    >
       {content()}
       {barSlot()}
       {pagerSlot()}

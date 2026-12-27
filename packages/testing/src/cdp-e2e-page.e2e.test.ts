@@ -115,6 +115,27 @@ describe.skipIf(noBrowser)('press() runs the default action of a real key', () =
   );
 
   test(
+    'a read that throws says what Chrome says of it, at the line of the test that asked',
+    async () => {
+      await page().goto(baseUrl);
+      const read = async (expression: string): Promise<Error> => {
+        try {
+          await page().evaluate(expression);
+        } catch (error) {
+          if (error instanceof Error) return error;
+        }
+        return expect.unreachable('the read must throw');
+      };
+      const gone = await read(`document.querySelector('#gone').textContent`);
+      expect(gone.cause).toContain("Cannot read properties of null (reading 'textContent')");
+      expect(gone.stack).toContain('cdp-e2e-page.e2e.test.ts');
+      expect((await read('Promise.reject(new TypeError("late"))')).cause).toContain('late');
+      expect((await read('(() => { throw "a word"; })()')).cause).toContain('a word');
+    },
+    E2E_BROWSER_OPEN_MS,
+  );
+
+  test(
     'reload() keeps the hash a script set, and loads a new document',
     async () => {
       await page().goto(baseUrl);

@@ -3,7 +3,7 @@
 
 import type { DocEntry } from './docs-scan';
 import { SYNONYMS } from './docs-synonyms';
-import { stem, tokenize } from './docs-tokens';
+import { joinSignIn, STOPWORDS, stem, tokenize } from './docs-tokens';
 
 /**
  * The tie-break, in CODE UNITS. Never `localeCompare`: with no locale argument it answers from the
@@ -22,12 +22,60 @@ const byTopic = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  */
 const RATIONALE = /^\s*(why|should|when should)\b/i;
 
+/**
+ * A question that is a command line, `x g sign-in` or `bunx x g route offline`, up to its first flag or
+ * the first argument that is a path.
+ * Its words are too few to rank by (`x` and `g` are one letter), so it is looked for as it is
+ * written: the page that says to run it.
+ */
+const COMMAND = /^\s*(?:bunx\s+)?x((?:\s+[a-z][a-z0-9:-]*)+)(?:(\s+-)|\s+\S*\/|\s*$)/;
+const COMMAND_BONUS = 6;
+/** What of a command names it, `x g route offline`: past that stand the names an app gives a thing. */
+const COMMAND_WORDS = 3;
+
+/**
+ * The words after `x`, or none for a sentence, `x is what`: a stop word says so where no flag follows.
+ * Where one does it is a name, and it and all after it are left out: `x g route my --json` is `g route`.
+ */
+function commandWords(query: string): readonly string[] {
+  const [, said, flag] = COMMAND.exec(joinSignIn(query)) ?? [];
+  const words = said?.trim().split(/\s+/) ?? [];
+  const stop = words.findIndex((word) => STOPWORDS.has(word));
+  const command = stop < 0 ? words : flag ? words.slice(0, stop) : [];
+  return command.slice(0, COMMAND_WORDS);
+}
+
+/** One way a page may say the command, and what saying it is worth. */
+interface CommandForm {
+  readonly text: string;
+  readonly said: RegExp;
+  readonly bonus: number;
+}
+
+/**
+ * The command whole, then without its last words: `x g route offline` is answered by the page that
+ * gives `x g route <path>`. Never fewer than two words, which half the pages say. Each ends where an
+ * argument ends: `x db seed` is not in `x db seeder`, nor in `max db seed`.
+ */
+function commandForms(words: readonly string[]): readonly CommandForm[] {
+  const forms: CommandForm[] = [];
+  for (let kept = words.length; kept >= Math.min(2, words.length) && kept > 0; kept -= 1) {
+    const text = ['x', ...words.slice(0, kept)].join(' ');
+    forms.push({
+      text,
+      said: new RegExp(`(?<![\\w-])${text}(?!\\w|[:-]\\w)`),
+      bonus: (COMMAND_BONUS * kept) / words.length,
+    });
+  }
+  return forms;
+}
+
 export interface DocHit {
   readonly entry: DocEntry;
   readonly score: number;
   /** The symbols and words that earned the hit — why this answer, not just which. */
   readonly matched: readonly string[];
-  /** How many of the query's tokens this entry accounted for. See `COVERAGE`. */
+  /** How many of the words the query is about this entry accounted for. See `COVERAGE`. */
   readonly covered: number;
 }
 
@@ -38,8 +86,20 @@ export interface DocHit {
  * token of five, matched on `--target` — presented in the same shape as a real answer. An agent
  * cannot see that difference, and a confident irrelevant answer is worse than no answer, because
  * it stops the search. Half the words is the line between "about this" and "mentions this".
+ *
+ * Of a command line these are the command's own: its flags and arguments rank, and are owed by nobody.
  */
 const COVERAGE = 0.5;
+
+/** A question, taken apart once for every entry it is put to. */
+interface Question {
+  readonly tokens: readonly string[];
+  /** The ones `COVERAGE` is about. */
+  readonly owed: ReadonlySet<string>;
+  readonly rationale: boolean;
+  /** Whole first. */
+  readonly command: readonly CommandForm[];
+}
 
 /**
  * Weights, highest first: an exact public symbol name is the strongest possible signal that this
@@ -80,6 +140,9 @@ interface Prepared {
  */
 const PREPARED = new WeakMap<DocEntry, Prepared>();
 
+/** One blank wherever the prose wraps: a command is looked for across a line's end. */
+const searched = (text: string): string => joinSignIn(text).toLowerCase().replaceAll(/\s+/g, ' ');
+
 function prepare(entry: DocEntry): Prepared {
   const known = PREPARED.get(entry);
   if (known !== undefined) return known;
@@ -87,8 +150,8 @@ function prepare(entry: DocEntry): Prepared {
     symbolsLower: entry.symbols.map((symbol) => symbol.toLowerCase()),
     topicStems: tokenize(entry.topic).map(stem),
     packageStem: stem(entry.package.split('/').at(-1)?.toLowerCase() ?? ''),
-    titleLower: entry.title.toLowerCase(),
-    textLower: entry.text.toLowerCase(),
+    titleLower: searched(entry.title),
+    textLower: searched(entry.text),
   };
   PREPARED.set(entry, prepared);
   return prepared;
@@ -116,11 +179,9 @@ function synonymOf(
   return mentioned === undefined ? undefined : { target: mentioned, score: SYNONYM_MENTION };
 }
 
-function scoreEntry(
-  entry: DocEntry,
-  tokens: readonly string[],
-  rationale: boolean,
-): DocHit | undefined {
+/** The entry's score, or `undefined` where it is no answer: see `COVERAGE`. */
+function scoreEntry(entry: DocEntry, question: Question): DocHit | undefined {
+  const { tokens, owed, rationale, command } = question;
   const { symbolsLower, topicStems, packageStem, titleLower, textLower } = prepare(entry);
   const matched: string[] = [];
   let score = 0;
@@ -148,7 +209,7 @@ function scoreEntry(
     );
     score += nameScore;
     const named = entry.symbols[exact >= 0 ? exact : partial];
-    if (synonym?.score === SYNONYM_EXPORT) answered = true;
+    if (synonym?.score === SYNONYM_EXPORT && owed.has(word)) answered = true;
     if (exact >= 0 && named !== undefined) matched.push(named);
     else if (synonym !== undefined) {
       if (!matched.includes(synonym.target)) matched.push(synonym.target);
@@ -166,18 +227,22 @@ function scoreEntry(
     }
     // Counted per query word, not per hit: a word that matched a symbol AND the prose is still
     // one of the question's words accounted for.
-    if (score + textScore > before) covered += 1;
+    if (score + textScore > before && owed.has(word)) covered += 1;
   }
   score += Math.min(textScore, MAX_TEXT_SCORE);
-  if (score === 0) return undefined;
+  const said = command.find((form) => form.said.test(titleLower) || form.said.test(textLower));
+  score += said?.bonus ?? 0;
+  if (said !== undefined && matched.length === 0) matched.push(said.text);
+  // The coverage floor exists to refuse an entry that merely MENTIONS one word of a long question.
+  // Two are not a mention: the page that says the whole command, and the export a synonym names, since
+  // the table asserts that the question names its task ("wait until the user stops typing" is `debounce`).
+  if (answered || (said !== undefined && said === command[0])) covered = owed.size;
+  else if (covered === 0 || covered < Math.ceil(owed.size * COVERAGE)) return undefined;
   return {
     entry,
     score: score + (rationale && entry.kind === 'guide' ? RATIONALE_BONUS : 0),
     matched,
-    // The coverage floor exists to refuse an entry that merely MENTIONS one word of a long
-    // question. The export a synonym names is not a mention: the table asserts the question names this mechanism's
-    // task ("wait until the user stops typing" is `debounce`), so the whole question is answered.
-    covered: answered ? tokens.length : covered,
+    covered,
   };
 }
 
@@ -202,13 +267,18 @@ export function searchDocs(
   limit = 8,
 ): readonly DocHit[] {
   const tokens = tokenize(query);
-  if (tokens.length === 0) return [];
-  const rationale = RATIONALE.test(query);
-  const required = Math.ceil(tokens.length * COVERAGE);
+  const words = commandWords(query);
+  if (tokens.length === 0 && words.length === 0) return [];
+  const question: Question = {
+    tokens,
+    owed: new Set(words.length === 0 ? tokens : tokenize(words.join(' '))),
+    rationale: RATIONALE.test(query),
+    command: commandForms(words),
+  };
   const hits: DocHit[] = [];
   for (const entry of entries) {
-    const hit = scoreEntry(entry, tokens, rationale);
-    if (hit !== undefined && hit.covered >= required) hits.push(hit);
+    const hit = scoreEntry(entry, question);
+    if (hit !== undefined) hits.push(hit);
   }
   hits.sort((a, b) => b.score - a.score || byKind(a, b) || byTopic(a.entry.topic, b.entry.topic));
   return hits.slice(0, limit);

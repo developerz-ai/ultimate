@@ -28,8 +28,9 @@ export interface AppShellProps {
    * A `<BottomNav>`: shown below `md` only, pinned to the bottom edge in thumb reach, and in flow,
    * so the page reserves its height and no content scrolls under it. What sticks to the bottom edge
    * of the page rests on top of it: `BulkBar` and `Toaster` by themselves, a bar of yours at
-   * `inset-block-end: var(--shell-bottom, 0px)`. The menu button stays for everything that does not
-   * fit five destinations.
+   * `inset-block-end: var(--shell-bottom, 0px)`. Focus and fragments stop clear of all of them; a
+   * bar of yours says how high it is with `--edge-selection` on `html`. The menu button stays for
+   * everything that does not fit five destinations.
    */
   bottomNav?: JSX.Element | undefined;
   /** Accessible name for the sidebar landmark. Defaults to the translated `ui.navigation`. */

@@ -44,7 +44,7 @@ export const DB_MESSAGES = {
     'no migration needed — {newest} already records every entity (a concurrent x db gen may have written it); schema dump rewritten ({count} file(s))',
   // A sidecar moved and no migration exists: `written` would name one nobody can apply.
   'cli.db.gen.forkMerged':
-    'forked migrations merged — {count} object(s) corrected in {id}.snapshot.json; no SQL changed, no migration deleted',
+    'migration chain put right — {count} correction(s) in the sidecars up to {id}.snapshot.json; no SQL changed, no migration deleted',
   'cli.db.gen.newest': '  newest migration: {id}',
   'cli.db.gen.written': 'migration {id} generated',
   'cli.db.gen.writtenTables': 'migration {id} generated — tables: {tables}',

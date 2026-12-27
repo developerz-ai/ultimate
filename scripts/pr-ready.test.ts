@@ -57,6 +57,7 @@ const answer = (threadsTotal = 2, deployState = 'PENDING') => ({
             },
           ],
         },
+        comments: { nodes: [] },
         reviewThreads: {
           totalCount: threadsTotal,
           nodes: [

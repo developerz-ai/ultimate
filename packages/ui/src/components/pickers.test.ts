@@ -73,7 +73,7 @@ describe('date inputs', () => {
     });
     const input = byTag(nodes, 'input')[0];
     expect(input?.props['type']).toBe('date');
-    expect([input?.props['name'], input?.props['value'], input?.props['min']]).toEqual([
+    expect([input?.props['name'], input?.props['defaultValue'], input?.props['min']]).toEqual([
       'day',
       '2026-03-14',
       '2026-01-01',
@@ -154,7 +154,7 @@ describe('Slider', () => {
       format: (value: number) => `${String(value)} dB`,
     });
     const input = byTag(nodes, 'input')[0];
-    expect([input?.props['type'], input?.props['value'], input?.props['step']]).toEqual([
+    expect([input?.props['type'], input?.props['defaultValue'], input?.props['step']]).toEqual([
       'range',
       6,
       2,

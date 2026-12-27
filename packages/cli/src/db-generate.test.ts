@@ -2,7 +2,7 @@
 // round trip that makes the second generation incremental — the file it emits must parse back
 // through the reader that applies it, and its snapshot must be the schema the next diff starts from.
 
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
 // why: `node:fs`/`node:os` — Bun has no temp-directory API; `node:path` — no Bun path joiner.
 import { mkdtempSync, rmSync } from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
@@ -11,13 +11,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { declaredSchema, generateMigration, snapshotJson } from '@ultimat3/db';
 import { clearRegistry, entity, registeredEntities, text, timestamp, uuid } from '@ultimat3/entity';
+import { isolateEntityRegistry } from '@ultimat3/testing/registry-isolation';
 import { generateAppMigration, migrationSql, unrenderedJson, unrenderedLines } from './db-generate';
 import { redundantIndexesProbe } from './doctor-redundant-indexes';
 import { checkSourceDrift, schemaHash } from './drift';
 import { MIGRATIONS_DIR, readMigrations } from './migrations';
 
 // Registered here rather than inside a test: `entity()` writes to a process-wide registry that
-// `describeEntities()` reads whole, so the fixture is declared once and cleared once.
+// `describeEntities()` reads whole, so the fixture is declared once, alone, and what an earlier file
+// declared is put back behind it.
 const registerFixtureEntity = (): void => {
   entity('db_gen_test_notes', {
     columns: {
@@ -27,11 +29,14 @@ const registerFixtureEntity = (): void => {
     },
   });
 };
-registerFixtureEntity();
+let restoreEntities: () => void = () => undefined;
 
-afterAll(() => {
-  clearRegistry();
+beforeAll(() => {
+  restoreEntities = isolateEntityRegistry();
+  registerFixtureEntity();
 });
+
+afterAll(() => restoreEntities());
 
 const tempRoot = (): string => mkdtempSync(join(tmpdir(), 'x-db-gen-'));
 

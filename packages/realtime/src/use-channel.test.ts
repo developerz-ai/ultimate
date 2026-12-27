@@ -45,6 +45,123 @@ function records(seq: number, likes: number, epoch = 'e1'): ChannelRecordsFrame 
 }
 
 describe('useChannel — membership', () => {
+  test('page positions survive reconnect, not release, and position gaps call only onGap once', () => {
+    const sent: SubscribeFrame[] = [];
+    let gaps = 0;
+    let events = 0;
+    let reads = 0;
+    const book = new ChannelBook({
+      store: new RecordStore(),
+      send: (frame) => sent.push(frame),
+      connected: () => true,
+      catchUp: async () => {
+        reads += 1;
+        return undefined;
+      },
+      report: () => undefined,
+    });
+    const handlers = {
+      position: 'page-one',
+      onGap: () => {
+        gaps += 1;
+      },
+      onEvent: () => {
+        events += 1;
+      },
+    };
+    const first = book.hold(orgFeed, { orgId: 'o1' }, handlers);
+    expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'page-one' });
+    book.resubscribe();
+    expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'page-one' });
+    book.event({
+      type: 'events',
+      v: PROTOCOL_VERSION,
+      channel: 'org-feed.o1',
+      event: presenceEvent('sync', []),
+      eventPosition: 'page-one',
+      comparisonVerdict: 'unchanged',
+    });
+    expect(first.state()).toBe('live');
+    expect(gaps).toBe(0);
+    book.beat();
+    expect(Object.hasOwn(sent.at(-1)?.target ?? {}, 'eventPosition')).toBe(false);
+    const gap = {
+      type: 'replay-gap',
+      v: PROTOCOL_VERSION,
+      channel: 'org-feed.o1',
+      epoch: 'events',
+      eventPosition: 'page-one',
+    } as const;
+    book.gap(gap);
+    book.event({
+      type: 'events',
+      v: PROTOCOL_VERSION,
+      channel: 'org-feed.o1',
+      event: presenceEvent('sync', []),
+    });
+    book.gap(gap);
+    expect(gaps).toBe(1);
+    expect(events).toBe(0);
+    expect(reads).toBe(0);
+    expect(first.state()).toBe('catching-up');
+    book.resubscribe();
+    book.gap(gap);
+    expect(gaps).toBe(2);
+    expect(first.state()).toBe('catching-up');
+    first.release();
+    expect(Object.hasOwn(sent.at(-1)?.target ?? {}, 'eventPosition')).toBe(false);
+    const next = book.hold(orgFeed, { orgId: 'o1' }, { ...handlers, position: 'fresh-page' });
+    expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'fresh-page' });
+    next.release();
+  });
+
+  test('a later positioned holder retries its comparison and keeps the page read position', () => {
+    const sent: SubscribeFrame[] = [];
+    let gaps = 0;
+    const book = new ChannelBook({
+      store: new RecordStore(),
+      send: (frame) => sent.push(frame),
+      connected: () => true,
+      catchUp: async () => undefined,
+      report: () => undefined,
+    });
+    const presence = book.hold(orgFeed, { orgId: 'o1' });
+    const positioned = book.hold(
+      orgFeed,
+      { orgId: 'o1' },
+      {
+        position: 'page',
+        onGap: () => {
+          gaps += 1;
+        },
+      },
+    );
+    expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'page' });
+    book.refused('channel:org-feed.o1', { code: 'X_TRANSPORT_UNAVAILABLE' });
+    book.beat();
+    expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'page' });
+    book.gap({
+      type: 'replay-gap',
+      v: PROTOCOL_VERSION,
+      channel: 'org-feed.o1',
+      epoch: 'events',
+      eventPosition: 'page',
+    });
+    expect(gaps).toBe(1);
+    book.resubscribe();
+    book.event({
+      type: 'events',
+      v: PROTOCOL_VERSION,
+      channel: 'org-feed.o1',
+      event: { changed: true },
+      eventPosition: 'delivered',
+    });
+    book.resubscribe();
+    expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'page' });
+    positioned.release();
+    presence.release();
+  });
+
   test('two holders on one topic are ONE subscribe; the last release is ONE drop', () => {
     const { socket } = pageHarness();
     socket.open();

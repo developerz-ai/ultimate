@@ -2,7 +2,13 @@
 
 import { describe, expect, test } from 'bun:test';
 import { generateServiceWorker } from './service-worker';
-import { config, swHarness } from './service-worker-harness-fixture';
+import {
+  config,
+  StubCache,
+  SW_ORIGIN,
+  SwRequest,
+  swHarness,
+} from './service-worker-harness-fixture';
 import type { PwaRoute } from './strategies';
 
 const ROUTES: readonly PwaRoute[] = [
@@ -13,6 +19,10 @@ const ROUTES: readonly PwaRoute[] = [
   // The caller spells every route once per routed locale (`@ultimat3/cli`'s `sw-artifacts.ts`).
   { path: '/en/casos', surface: 'app', mode: 'ssr', offline: 'runtime' },
 ];
+
+/** As a module script and its imports ask: with an `Origin`, which the worker's own fetch has not. */
+const imported = (path: string): SwRequest =>
+  new SwRequest(path, { headers: { origin: SW_ORIGIN } });
 
 /**
  * Every island chunk was precached, so a first anonymous visit to the home page downloaded the
@@ -48,6 +58,47 @@ describe('a runtime asset prefix', () => {
       'bytes for /islands/kyc-form-46f06d5d.js',
     );
     expect(sw.fetched.filter((url) => url.endsWith('kyc-form-46f06d5d.js'))).toHaveLength(1);
+  });
+
+  // What the CLI leaves out of the precache: the stylesheet of a surface no precached page is on.
+  test('a page opened before opens offline WITH the stylesheet the precache left out', async () => {
+    const sw = swHarness();
+    const runtimeAssets = ['/islands/', '/styles/'];
+    sw.load(generateServiceWorker(ROUTES, { ...config, runtimeAssets }, 'build-1').source);
+    await sw.install();
+    await sw.activate();
+    expect(sw.fetched.filter((url) => url.includes('/styles/'))).toEqual([]);
+    await sw.respondNavigate('/casos');
+    await sw.request('/styles/app-4e5f6071.css');
+
+    sw.goOffline();
+    expect(await (await sw.respondNavigate('/casos')).text()).toBe('bytes for /casos');
+    expect(await (await sw.request('/styles/app-4e5f6071.css')).text()).toBe(
+      'bytes for /styles/app-4e5f6071.css',
+    );
+  });
+
+  // A server with a CORS policy answers `vary: origin`, and a module asks with one.
+  test('a chunk the worker kept itself answers the module import that asks for it offline', async () => {
+    const chunk = '/islands/chunk-05c2e8f6.js';
+    const sw = swHarness();
+    sw.load(generateServiceWorker(ROUTES, withIslands, 'build-1').source);
+    sw.answerWith((request) =>
+      new URL(request.url).pathname === '/casos'
+        ? new Response(`<link rel="modulepreload" href="${chunk}">`)
+        : new Response('the chunk', { headers: { vary: 'origin, accept-encoding' } }),
+    );
+    await sw.install();
+    sw.openWindows(`${SW_ORIGIN}/casos`);
+    await sw.activate();
+    // The warm-up leaves after activation: its copy of the chunk has to have landed.
+    const landed = (): boolean =>
+      [...sw.caches.values()].some((cache) => cache.entries.has(SW_ORIGIN + chunk));
+    for (let turn = 0; turn < 50 && !landed(); turn += 1) await Bun.sleep(0);
+    expect(landed()).toBe(true);
+
+    sw.goOffline();
+    expect(await (await sw.request(imported(chunk))).text()).toBe('the chunk');
   });
 
   test('is fetched as the browser asked — no build-id header on a script request', async () => {
@@ -121,6 +172,38 @@ describe('a precached asset', () => {
     expect(await (await sw.request('/offline.png')).text()).toBe('bytes for /offline.png');
   });
 
+  test('answers a module import, whose Origin the install never sent', async () => {
+    const sw = swHarness();
+    sw.load(generateServiceWorker(ROUTES, withAssets, 'build-1').source);
+    sw.answerWith(() => new Response('bytes', { headers: { vary: 'origin' } }));
+    await sw.install();
+    await sw.activate();
+    sw.goOffline();
+    expect(await (await sw.request(imported('/islands/feed-46f06d5d.js'))).text()).toBe('bytes');
+    expect(await (await sw.request(imported('/offline.png'))).text()).toBe('bytes');
+  });
+
+  // A font and a `crossorigin` image ask with an Origin as well, and neither has to be hashed.
+  test('one whose URL does not name its content answers offline as its Vary says', async () => {
+    const sw = swHarness();
+    sw.load(generateServiceWorker(ROUTES, withAssets, 'build-1').source);
+    sw.answerWith(() => new Response('bytes', { headers: { vary: 'Origin, Accept-Language' } }));
+    await sw.install();
+    await sw.activate();
+    sw.goOffline();
+    const asked = (path: string, headers: Record<string, string>): Promise<string> =>
+      sw.request(new SwRequest(path, { headers })).then(
+        (answer) => answer.text(),
+        () => 'no answer',
+      );
+    const french = { 'accept-language': 'fr' };
+    expect(await asked('/offline.png', { origin: SW_ORIGIN })).toBe('bytes');
+    expect(await asked('/offline.png', french)).toBe('no answer');
+    expect(await asked('/offline.png', { ...french, origin: SW_ORIGIN })).toBe('no answer');
+    // The address of this one is its content, in whatever language it is asked for.
+    expect(await asked('/islands/feed-46f06d5d.js', french)).toBe('bytes');
+  });
+
   test('content-addressed, it is never downloaded twice — not even an island chunk', async () => {
     const sw = swHarness();
     sw.load(generateServiceWorker(ROUTES, withAssets, 'build-1').source);
@@ -131,6 +214,40 @@ describe('a precached asset', () => {
     const fetchedOnce = (path: string) => sw.fetched.filter((url) => url.includes(path));
     expect(fetchedOnce('/styles/site-3f2a9c1b.css')).toHaveLength(1);
     expect(fetchedOnce('/islands/feed-46f06d5d.js')).toHaveLength(1);
+  });
+
+  test('content-addressed, the next build takes it from this one and downloads the rest', async () => {
+    const css = '/styles/site-3f2a9c1b.css';
+    const sw = swHarness();
+    const answeredBy = (build: string): void =>
+      sw.answerWith((request) => new Response(`${new URL(request.url).pathname} of ${build}`));
+    // Somebody else's cache, older than ours, holds other bytes at the same url.
+    const theirs = new StubCache(async () => new Response());
+    sw.caches.set('their-own', theirs);
+    await theirs.put(new SwRequest(css), new Response('not of any build'));
+    sw.load(generateServiceWorker(ROUTES, withAssets, 'build-1').source);
+    answeredBy('build-1');
+    await sw.install();
+    await sw.activate();
+    const before = sw.fetched.length;
+    const next = [
+      { url: css, revision: css, bytes: 1 },
+      { url: '/islands/feed-99aa0011.js', revision: '/islands/feed-99aa0011.js', bytes: 1 },
+      { url: '/offline.png', revision: 'build-2', bytes: 1 },
+    ];
+    sw.load(generateServiceWorker(ROUTES, { ...withAssets, assets: next }, 'build-2').source);
+    answeredBy('build-2');
+    await sw.install();
+    const asked = sw.fetched.slice(before).join(' ');
+    expect(asked).not.toContain(css);
+    expect(asked).toContain('/islands/feed-99aa0011.js');
+    await sw.activate();
+    expect([...sw.caches.keys()]).not.toContain('x-precache-build-1');
+    sw.goOffline();
+    const offline = async (path: string): Promise<string> => (await sw.request(path)).text();
+    expect(await offline(css)).toBe(`${css} of build-1`);
+    // Its url stays while its bytes change: a copy would be the old ones.
+    expect(await offline('/offline.png')).toBe('/offline.png of build-2');
   });
 
   test('not content-addressed, it goes to the network first while there is one', async () => {

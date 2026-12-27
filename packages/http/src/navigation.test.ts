@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { nextAfterSignIn } from './auth-redirect';
 import { defineHttpConfig } from './config';
-import { locationFor, navigationGate, redirectForRouter } from './navigation';
+import { locationFor, navigationGate, navigationPurpose, redirectForRouter } from './navigation';
 import { redirect } from './response';
 import type { Route, RouteNavigation } from './router';
 import { httpServer } from './server';
@@ -44,6 +44,14 @@ describe('navigationGate — what a router request may not reach', () => {
   test('a router request that names no surface reaches no page', () => {
     const answer = navigationGate(at({ 'x-ultimate-navigation': 'soft' }), 'GET', URL_AT, page());
     expect(answer?.status).toBe(204);
+  });
+
+  test('a refresh is a visit to the gate: a page of this surface, asked for or not', () => {
+    const refresh = { ...soft, 'x-ultimate-navigation': 'refresh' };
+    expect(navigationPurpose(at(refresh))).toBe('refresh');
+    expect(navigationGate(at(refresh), 'GET', URL_AT, page())).toBeUndefined();
+    const elsewhere = navigationGate(at(refresh), 'GET', URL_AT, page({ surface: 'admin:app' }));
+    expect(elsewhere?.headers.get('x-ultimate-location')).toBe('/r/tok/d/1');
   });
 
   test('passes: every non-router request, every POST, a soft visit, an opted-in prefetch', () => {

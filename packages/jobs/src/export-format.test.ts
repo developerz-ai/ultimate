@@ -95,6 +95,60 @@ describe('csv', () => {
       'a,One,-250,false\n',
     );
   });
+
+  test('an exact negative number, which is TEXT in a row, is that number in the file', () => {
+    // What `decimal()`, `bigint()` and `toDecimalString()` answer: guarded as text, a refund column
+    // was `'-12.50` in every spreadsheet and refused by the import's own numeric schema.
+    for (const amount of ['-12.50', '-3.5', '-42', '-0.00', '-9223372036854775808']) {
+      expect(page([{ id: 'a', title: amount, total: 0, archived: false }])).toBe(
+        `a,${amount},0,false\n`,
+      );
+    }
+  });
+
+  test('a string that only BEGINS like a number is still neutralised', () => {
+    const hostile = [
+      "-1+cmd|'/c calc'!A1",
+      '-1-1',
+      '-1*A2',
+      '-1e5',
+      '-1E5',
+      '-1.5.2',
+      '-1.',
+      '-.5',
+      '-',
+      '--1',
+      '- 1',
+      '-1 ',
+      '-1%',
+      '-12,50',
+      '-1;=1+1',
+      '-1\n=1+1',
+      '-1\n',
+      '-1\t',
+      '-0x1F',
+      '-Infinity',
+      // Full-width and Arabic-Indic digits are digits to a reader and to no number parser.
+      '-\uff11\uff12',
+      '-\u0661',
+      '+1',
+      '=-1',
+      '@-1',
+      '\t-1',
+      '\r-1',
+      '\t-1+1',
+    ];
+    for (const title of hostile) {
+      const [, cell = ''] = page([{ id: 'a', title, total: 0, archived: false }]).split('a,', 2);
+      expect(`${title} -> ${cell.replace(/^"/, '').slice(0, 1)}`).toBe(`${title} -> '`);
+    }
+  });
+
+  test('a leading blank is no formula lead, so the cell is the text it was', () => {
+    expect(page([{ id: 'a', title: ' -1+1', total: 0, archived: false }])).toBe(
+      'a, -1+1,0,false\n',
+    );
+  });
 });
 
 describe('a row the declaration did not promise is refused', () => {

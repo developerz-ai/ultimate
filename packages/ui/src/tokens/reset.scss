@@ -109,8 +109,18 @@
   inline-size: 100%;
 }
 
+// A bar that sticks to an edge hides what lies behind it, and the browser does not know: it scrolls
+// to a focused control only when that is outside the window, so Tab stopped at controls nobody saw
+// (WCAG 2.2, 2.4.11). Each bar says what it takes: `AppShell`'s header (`--edge-start`) and bottom
+// bar (`--edge-end`), and a selection's bar on top of that (`--edge-selection`). Capped, so a window
+// that magnification has made low keeps a part to scroll to.
+:where(html) {
+  scroll-padding-block: min(var(--edge-start, 0px), 25dvh)
+    min(var(--edge-end, 0px) + var(--edge-selection, 0px), 50dvh);
+}
+
 :where(:target) {
-  scroll-margin-block-start: var(--space-12);
+  scroll-margin-block-start: max(var(--space-12) - var(--edge-start, 0px), var(--space-4));
 }
 
 // Themed keyboard focus for anything the component layer forgot.

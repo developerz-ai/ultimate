@@ -39,8 +39,80 @@ const state = manifest.states[0] as (typeof manifest.states)[number];
 
 const page = (): string => harnessPage({ target, state, entry: '/islands/settings-abc.js' });
 
+/**
+ * The page's own runtime, run over the page's own markup: what the chunk named by `data-x-entry`
+ * was mounted with. Two stand-ins, the document and the idle callback; every value is read off `html`.
+ */
+async function mountedBy(html: string): Promise<unknown> {
+  const attributes = new Map<string, string>();
+  const scripts = { props: '', runtime: '' };
+  await new HTMLRewriter()
+    .on('[data-x-island]', {
+      element: (el) => {
+        for (const [name, value] of el.attributes) attributes.set(name, value);
+      },
+    })
+    .on('[data-x-island]>script[data-x-props]', {
+      text: (chunk) => {
+        scripts.props += chunk.text;
+      },
+    })
+    .on('body>script[type="module"]', {
+      text: (chunk) => {
+        scripts.runtime += chunk.text;
+      },
+    })
+    .transform(new Response(html))
+    .text();
+
+  const { promise, resolve } = Promise.withResolvers<unknown>();
+  const island = {
+    getAttribute: (name: string) => attributes.get(name) ?? null,
+    setAttribute: () => undefined,
+    removeAttribute: () => undefined,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    querySelector: (selector: string) =>
+      selector === ':scope>script[data-x-props]' ? { textContent: scripts.props } : null,
+    mounted: resolve,
+  };
+  const page = {
+    document: {
+      querySelectorAll: (selector: string) =>
+        selector === '[data-x-hydrate="idle"]' && attributes.get('data-x-hydrate') === 'idle'
+          ? [island]
+          : [],
+      querySelector: () => null,
+    },
+    requestIdleCallback: (run: () => void) => run(),
+    addEventListener: () => undefined,
+  };
+  const real = Object.keys(page).map(
+    (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
+  );
+  for (const [name, value] of Object.entries(page)) {
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+  try {
+    // An address of its own: a module already imported under one is not run again.
+    const once = `${scripts.runtime}\n// ${crypto.randomUUID()}`;
+    await import(`data:text/javascript,${encodeURIComponent(once)}`);
+    return await promise;
+  } finally {
+    for (const [name, held] of real) {
+      if (held === undefined) Reflect.deleteProperty(globalThis, name);
+      else Object.defineProperty(globalThis, name, held);
+    }
+  }
+}
+
+/** A chunk that hands what its `mount` was called with back to `mountedBy`. */
+const TELLING_CHUNK = `data:text/javascript,${encodeURIComponent(
+  'export const mount = (el, props) => { el.mounted(props); };',
+)}`;
+
 describe('unit · the harness rides the seam the framework already has', () => {
-  test('the chunk arrives through data-x-entry and the props through data-x-props', () => {
+  test('the chunk arrives through data-x-entry and the props through data-x-props', async () => {
     const html = page();
 
     expect(html).toContain('data-x-island="settings"');
@@ -51,9 +123,11 @@ describe('unit · the harness rides the seam the framework already has', () => {
     expect(html).toMatch(
       /<div id="x-shot-frame"><div [^>]*><script type="application\/json" data-x-props="settings">[^<]*<\/script><\/div><\/div>/,
     );
-    // The runtime that reads both. Without it the page renders the server shell and nothing else,
-    // and the picture is of markup no browser ever hydrated.
-    expect(html).toContain('m.mount(el,props)');
+    // The runtime that reads both, run. Without it the page renders the server shell and nothing
+    // else, and the picture is of markup no browser ever hydrated.
+    expect(await mountedBy(harnessPage({ target, state, entry: TELLING_CHUNK }))).toEqual(
+      state.props,
+    );
   });
 
   test('the theme is the document attribute an app already switches on', () => {

@@ -3,8 +3,9 @@
 // failing tests (`flake-hunt-parse.ts`'s reader), the step findings and the line that replays it.
 
 import type { CompatCell, CompatPart } from './compat-cells';
-import { type FailedTest, failedTests } from './flake-hunt-parse';
+import type { FailedTest } from './flake-hunt-parse';
 import { jsonDocument } from './lib/health-narrow';
+import { issueFailures, issueFinding, issueTail } from './lib/issue-text';
 import type { Finding } from './lib/log';
 import type { RunResult } from './lib/run';
 import { run } from './lib/run';
@@ -58,7 +59,7 @@ const asFindings = (value: unknown): readonly Finding[] =>
   (Array.isArray(value) ? value : []).map(record).flatMap((one) => {
     const [code, cause, fix] = [one['code'], one['cause'], one['fix']];
     return typeof code === 'string' && typeof cause === 'string' && typeof fix === 'string'
-      ? [{ code, cause, fix }]
+      ? [issueFinding({ code, cause, fix })]
       : [];
   });
 
@@ -96,7 +97,7 @@ export async function runPart(input: {
     attempt: input.attempt ?? 1,
     bun: `${Bun.version} (${Bun.revision})`,
     rerun: rerunOf(cell, part),
-    tail: spawned.output.split('\n').slice(-TAIL_LINES).join('\n'),
+    tail: issueTail(spawned.output, TAIL_LINES),
   };
   const doc = gateDocument(spawned.output);
   if (typeof record(doc)['ok'] !== 'boolean') {
@@ -115,7 +116,7 @@ export async function runPart(input: {
     ...base,
     ok: record(doc)['ok'] === true && spawned.ok,
     failures: red.flatMap((step) =>
-      typeof step['output'] === 'string' ? failedTests(step['output']) : [],
+      typeof step['output'] === 'string' ? issueFailures(step['output']) : [],
     ),
     findings: [
       ...asFindings(record(doc)['findings']),

@@ -20,7 +20,7 @@ const source =
 // host's ambient one. \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside
 // the \`boundaries\` step — nothing registers this file, so nothing can forget to.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -51,6 +51,34 @@ const ZONED_FORM: ReadonlyMap<string, string> = new Map([
   ['toDateString', 'toLocaleDateString'],
   ['toTimeString', 'toLocaleTimeString'],
 ]);
+
+/** What a fix hands the call: names that exist once its import is there, so the line compiles. */
+const ZONED_ARGS = "(currentLocale(), { timeZone: 'UTC' })";
+const WITH_IMPORT =
+  "with import { currentLocale } from '@ultimat3/i18n' (in an island: the locale its page passes it) — then: x verify --only boundaries";
+
+/** Arguments read at a glance: a locale by name or by tag, and after it maybe one flat literal or \`undefined\`. */
+const PLAIN = /^\\s*(?:[\\w$.]+|(['"])[\\w-]*\\1)\\s*(?:,\\s*(?:(\\{[^{}]*\\}|undefined)\\s*,?\\s*)?)?$/;
+
+/**
+ * The zone, added to what the call already passes: a call written over it would lose a locale the
+ * reader chose, or a 24-hour clock. Any other expression is its reader's, so words say what to do.
+ */
+const zoneFor = (args: string, called: string, path: string): string => {
+  const plain = PLAIN.exec(args);
+  const [, , options = ''] = plain ?? [];
+  const code =
+    plain === null
+      ? \`set timeZone: 'UTC' in the options \${called} takes second in \${path}, and pass { timeZone: 'UTC' } there where it is given none\`
+      : options.startsWith('{')
+        ? \`timeZone: 'UTC',   // into the options \${called} is passed in \${path}\`
+        : \`{ timeZone: 'UTC' }   // \${options === '' ? 'after the locale' : 'in place of the undefined'} \${called} is passed in \${path}\`;
+  const number =
+    called === 'toLocaleString'
+      ? '. A NUMBER n has no zone: hand its arguments to new Intl.NumberFormat() and call .format(n) on that'
+      : '';
+  return \`\${code}, or the IANA zone it is meant in\${number}. Then: x verify --only boundaries\`;
+};
 
 export interface SourceFile {
   /** App-root-relative POSIX path, so the finding names the file an author opens. */
@@ -90,10 +118,13 @@ function argumentsOf(text: string, open: number): string {
 const lineOf = (text: string, index: number): number => text.slice(0, index).split('\\n').length;
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function unzonedDates(files: readonly SourceFile[]): readonly Finding[] {
+export function unzonedDates(
+  files: readonly SourceFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const text = blank(file.source);
+    const text = memo?.(blank, file.source, 'x:two-pass-comments:v1') ?? blank(file.source);
     for (const match of text.matchAll(FORMATTER)) {
       const open = match.index + match[0].length - 1;
       const args = argumentsOf(text, open);
@@ -107,17 +138,19 @@ export function unzonedDates(files: readonly SourceFile[]): readonly Finding[] {
       // guard exists for — but the fix names the number exit too, because \`{ timeZone }\` is not
       // one: a number ignores it, and an author following the fix verbatim would ship a lie.
       const bare = match[0].trim() === '.toLocaleString(';
-      const called = match[0].replaceAll(/[.(\\s]/g, '');
+      const called = match[0].replaceAll(/^\\.|\\s*\\($/g, '');
       const zoned = ZONED_FORM.get(called);
       findings.push({
         code: CODE,
         cause: \`\${file.path}:\${line} calls \${match[0].trim()}) with no timeZone — it formats in whatever zone the process happens to run in, so one row reads as two different days across two containers\`,
         fix:
           zoned !== undefined
-            ? \`\${called}() has no zone option — in \${file.path} call \${zoned}(locale, { timeZone: 'UTC' }) instead — then: x verify --only boundaries\`
-            : bare
-              ? \`in \${file.path}: a Date → pass an explicit IANA zone, at.toLocaleString(locale, { timeZone: 'UTC' }); a NUMBER → new Intl.NumberFormat(locale).format(n) instead — then: x verify --only boundaries\`
-              : \`pass an explicit IANA zone in \${file.path} — toLocaleDateString(locale, { timeZone: 'UTC' }) — then: x verify --only boundaries\`,
+            ? \`\${called}() has no zone option — in \${file.path} call \${zoned}\${ZONED_ARGS} instead, \${WITH_IMPORT}\`
+            : args.trim() !== ''
+              ? zoneFor(args, called, file.path)
+              : bare
+                ? \`in \${file.path}: a Date → pass an explicit IANA zone, toLocaleString\${ZONED_ARGS}; a NUMBER n → new Intl.NumberFormat(currentLocale()).format(n) instead, \${WITH_IMPORT}\`
+                : \`pass an explicit IANA zone in \${file.path}: \${called}\${ZONED_ARGS}, \${WITH_IMPORT}\`,
         at: \`\${file.path}:\${line}\`,
       });
     }
@@ -135,6 +168,7 @@ export const guard: Guard = {
       code
         .filter((file) => !/\\.(?:test|d)\\.tsx?$/.test(file.path))
         .map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
     );
   },
 };
@@ -194,10 +228,10 @@ unitTest('a quoted key is the same key, and a quoted timeZoneName is still only 
 unitTest('toDateString and toTimeString name the zoned call', () => {
   const date = unzonedDates(file('const shown = at.toDateString();'));
   expect(date).toHaveLength(1);
-  expect(date[0]?.fix).toContain('toLocaleDateString(locale');
+  expect(date[0]?.fix).toContain('toLocaleDateString(currentLocale(), {');
   const time = unzonedDates(file('const shown = at.toTimeString();'));
   expect(time).toHaveLength(1);
-  expect(time[0]?.fix).toContain('toLocaleTimeString(locale');
+  expect(time[0]?.fix).toContain('toLocaleTimeString(currentLocale(), {');
 });
 
 unitTest('reading the host zone through resolvedOptions() formats no date', () => {

@@ -253,6 +253,17 @@ describe('network-only', () => {
     expect(await response.text()).toBe('live');
   });
 
+  test('asks the server, never the browser’s own cache', async () => {
+    let mode: string | undefined;
+    const env = { ...uncachedEnv(async () => new Response()) };
+    env.fetch = async (request: Request) => {
+      mode = request.cache;
+      return new Response('live');
+    };
+    await networkOnly(new Request('https://x.test/l'), env, { cacheName: 'test' });
+    expect(mode).toBe('no-cache');
+  });
+
   test('falls back when the network fails, and rethrows without a fallback', async () => {
     const env = uncachedEnv(() => Promise.reject(new TypeError('offline')));
 

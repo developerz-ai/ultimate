@@ -1,7 +1,8 @@
 // What the worker is told: every route once per routed locale, personal pages never cached, and a
-// precache that carries only the islands a precached page boots.
+// precache that carries only what a precached page is drawn with: its islands, stylesheet, scripts.
 
 import { describe, expect, test } from 'bun:test';
+import type { RouteDescriptor } from '@ultimat3/render';
 import { routeDescriptor } from '../e2e/route-descriptor-fixture';
 import type { IslandChunk } from './island-bundle';
 import { islandBundle } from './island-bundle';
@@ -108,6 +109,8 @@ describe('the precache carries only the islands a precached page boots', () => {
     ]);
     const urls = precachedUrls(build(documents));
     expect(urls).toContain(NAMED.url);
+    // Beside the islands its route declares, never instead of them.
+    expect(urls).toContain(HERO.url);
     expect(urls).not.toContain('/elsewhere.js');
   });
 
@@ -132,9 +135,113 @@ describe('the precache carries only the islands a precached page boots', () => {
     expect(urls).not.toContain(wizardOnly.url);
   });
 
+  // The offline document names the client router when its surface opted in; nothing else tells.
+  test('a framework script is in when a precached document names it, and only then', () => {
+    const router = { url: '/_x/assets/navigation/aaaaaaaa.js', bytes: 9 };
+    const boot = { url: '/_x/assets/page-boot/bbbbbbbb.js', bytes: 9 };
+    const planned = (named: string) =>
+      precacheAssets({
+        routes: ROUTES,
+        documents: new Map([[named, { revision: 'r1', bytes: 10, assets: [router.url] }]]),
+        locales: LOCALES,
+        islands: islandBundle([]),
+        styles: styleBundleOf([]),
+        scripts: [boot, router],
+        fallback: '/offline',
+      }).map((asset) => asset.url);
+    expect(planned('/en/offline')).toEqual([router.url]);
+    // A page the precache does not hold: its script comes when the page does.
+    expect(planned('/casos')).toEqual([]);
+  });
+
+  // A container builds its worker before any page has rendered: no document names the router yet.
+  test('the client router is in when a precached page is on a surface that uses it, rendered or not', () => {
+    const router = { url: '/_x/assets/navigation/aaaaaaaa.js', bytes: 9 };
+    const boot = { url: '/_x/assets/page-boot/bbbbbbbb.js', bytes: 9 };
+    const at = (path: string, surface: 'site' | 'app', offline: 'precache' | 'runtime') =>
+      routeDescriptor({ path, surface, mode: surface === 'site' ? 'static' : 'ssr', offline });
+    const planned = (routes: readonly RouteDescriptor[], ...surfaces: ('site' | 'app')[]) =>
+      precacheAssets({
+        routes,
+        documents: new Map(),
+        locales: LOCALES,
+        islands: islandBundle([]),
+        styles: styleBundleOf([]),
+        scripts: [boot, router],
+        navigation: { surfaces: new Set(surfaces), scriptUrl: router.url },
+        fallback: '/offline',
+      }).map((asset) => asset.url);
+    const offline = at('/offline', 'site', 'runtime');
+    const status = at('/estado', 'app', 'precache');
+    expect(planned([offline, status], 'app')).toEqual([router.url]);
+    // Not for a surface that has none precached, nor for one that does not use it.
+    expect(planned([offline, at('/feed', 'app', 'runtime')], 'app')).toEqual([]);
+    expect(planned([at('/', 'site', 'precache')], 'app')).toEqual([]);
+    // The offline document is one of its surface.
+    expect(planned([offline], 'site')).toEqual([router.url]);
+  });
+
   test('every other chunk is cached on first use, by the islands prefix rule', () => {
     const built = build();
     expect(built.source).toContain('{"p":"^/islands/","s":"cacheFirst","c":"runtime","a":1}');
+  });
+});
+
+describe('the precache carries only the stylesheets a precached page is drawn with', () => {
+  const styles = styleBundleOf([
+    { surface: 'site', css: '.hero{color:red}' },
+    { surface: 'app', css: '.feed{color:blue}' },
+  ]);
+  const site = styles.hrefFor('site') ?? '';
+  const app = styles.hrefFor('app') ?? '';
+  const sheets = (routes: readonly RouteDescriptor[], fallback = '/offline') =>
+    precacheAssets({
+      routes,
+      documents: new Map(),
+      locales: LOCALES,
+      islands: islandBundle([]),
+      styles,
+      scripts: [],
+      fallback,
+    }).map((asset) => asset.url);
+  const at = (path: string, surface: 'site' | 'app', offline: 'precache' | 'runtime') =>
+    routeDescriptor({ path, surface, mode: surface === 'site' ? 'static' : 'ssr', offline });
+
+  test('the sheet of a surface whose every page is runtime, or personal, is left out', () => {
+    // `/kyc` is `precache` and personal: never in the manifest, so its sheet is not either.
+    expect(sheets(ROUTES)).toEqual([site]);
+  });
+
+  test('a precached page brings the sheet of its own surface, whichever that is', () => {
+    expect(sheets([at('/estado', 'app', 'precache')])).toEqual([app]);
+    expect([...sheets([at('/', 'site', 'precache'), at('/estado', 'app', 'precache')])]).toEqual(
+      [site, app].sort(),
+    );
+  });
+
+  test('the offline document brings its own, whatever its route declares', () => {
+    expect(sheets([at('/offline', 'site', 'runtime'), at('/feed', 'app', 'runtime')])).toEqual([
+      site,
+    ]);
+    // Nothing to draw: no page is precached, and no route answers the fallback.
+    expect(sheets([at('/feed', 'app', 'runtime')])).toEqual([]);
+  });
+
+  test('a sheet two surfaces share is one entry', () => {
+    const shared = styleBundleOf([
+      { surface: 'site', css: '.a{}' },
+      { surface: 'app', css: '.a{}' },
+    ]);
+    const planned = precacheAssets({
+      routes: [at('/', 'site', 'precache'), at('/estado', 'app', 'precache')],
+      documents: new Map(),
+      locales: LOCALES,
+      islands: islandBundle([]),
+      styles: shared,
+      scripts: [],
+      fallback: '/offline',
+    });
+    expect(planned).toHaveLength(1);
   });
 });
 
@@ -166,6 +273,14 @@ describe('every route, once per routed locale', () => {
     expect(entries.find((entry) => entry.url === '/precios')?.revision).toBe('es-hash');
   });
 
+  // `x g route <name> --surface site` writes `runtime`, whatever page the config names as fallback.
+  // The manifest adds that one address itself; `/en/offline` waited for a visit nobody makes.
+  test('the offline document is precached in every locale, though its route says runtime', () => {
+    const urls = precachedUrls(build());
+    expect(urls).toContain('/offline');
+    expect(urls).toContain('/en/offline');
+  });
+
   test('the worker knows the prefix, so an English navigation offline gets /en/offline', () => {
     expect(build().source).toContain('const OFFLINE_LOCALES=["en"];');
   });
@@ -191,7 +306,7 @@ describe('every route, once per routed locale', () => {
  * see the site assets), the build id as the revision unless the URL is content-addressed.
  */
 describe('the offline placeholders', () => {
-  const plan = (placeholders: readonly string[]) =>
+  const plan = (placeholders: readonly string[], buildId = 'build-1') =>
     precacheAssets({
       routes: ROUTES,
       documents: new Map(),
@@ -200,7 +315,7 @@ describe('the offline placeholders', () => {
       styles: styleBundleOf([]),
       scripts: [],
       fallback: '/offline',
-      placeholders: { urls: placeholders, buildId: 'build-1' },
+      placeholders: { urls: placeholders, buildId },
     });
 
   test('a configured image and font appear in the precache manifest', () => {
@@ -212,6 +327,19 @@ describe('the offline placeholders', () => {
       revision: '/assets/fonts/fallback.0a1b2c3d.woff2',
       bytes: 0,
     });
+  });
+
+  // The worker copies an entry from an earlier build when its revision is its url. A url that was
+  // stamped with a build id once must never become one of those: its old bytes would stay.
+  test('whether a url is its own revision is the same in every build', () => {
+    const urls = ['/offline.png', '/icons/offline.png', '/assets/fonts/fallback.0a1b2c3d.woff2'];
+    const own = (buildId: string) =>
+      plan(urls, buildId)
+        .filter(({ url, revision }) => urls.includes(url) && url === revision)
+        .map(({ url }) => url);
+    for (const build of ['build-1', 'build-2']) {
+      expect(own(build)).toEqual(['/assets/fonts/fallback.0a1b2c3d.woff2']);
+    }
   });
 
   test('deduped: one URL configured twice, or already precached as a chunk, is one entry', () => {

@@ -35,6 +35,7 @@ export {
   actorOf,
   agentActor,
   anonymousActor,
+  factNames,
   grantCovers,
   hasRole,
   hasScope,
@@ -43,7 +44,9 @@ export {
   serviceActor,
   userActor,
   withFacts,
+  withheldFacts,
 } from './actor';
+export { actorAuthority, grantAuthority } from './actor-authority';
 export type { AddressClass } from './address-class';
 export {
   addressNetwork,
@@ -577,6 +580,7 @@ export {
   gauge,
   histogram,
   INSTRUMENT_EVENTS,
+  inheritErrorReport,
   installedErrorReporter,
   installedFailureStore,
   instrument,
@@ -897,6 +901,7 @@ export {
   CLIENT_NAVIGATION_SCOPE_HEADER,
   CLIENT_NAVIGATION_SURFACE_HEADER,
   CLIENT_OUTBOX_MAX_META,
+  CLIENT_OUTBOX_SRC_ATTRIBUTE,
   CLIENT_PATH_STYLE_META,
   CLIENT_PERSIST_META,
   CLIENT_PINS_META,

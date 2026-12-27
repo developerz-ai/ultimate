@@ -80,6 +80,7 @@ import { tempTreeFindings } from './temp-tree';
 import { bareErrorFindings } from './test-bare-error';
 import { testDiscoveryFindings } from './test-discovery';
 import { testFixFindings } from './test-fix-citations';
+import { frozenClockSpanFindings } from './test-frozen-clock-span';
 import { mockBuiltinFindings } from './test-mock-builtin';
 import { realSleepFindings } from './test-real-sleep';
 import { slowTestFindings } from './test-slow';
@@ -302,6 +303,7 @@ export const ERROR_CHECKS: readonly HostCheck[] = [
   testFixFindings,
   bareErrorFindings,
   realSleepFindings,
+  frozenClockSpanFindings,
   slowTestFindings,
   busPublishFindings,
   launchDeadlineFindings,
@@ -353,7 +355,7 @@ export const errorContract: HostCheck = allOf(ERROR_CHECKS);
  * | `adoptionClaimFindings` | no published page says who uses Ultimate outside the generated production-apps block | `PRODUCTION_APPS`, through that block |
  * | `productionAppsFindings` | README, FAQ and Compared say the same thing about who uses it — README said no production use while the FAQ said yes | `PRODUCTION_APPS` |
  * | `packageFrontFindings` | a publishable package's npm page opens on a sentence, install, example and wiki page, with `keywords` | each `package.json` |
- * | `publicApiFindings` | every exported symbol of every package entry and subpath still has the declaration `scripts/lib/public-api.lock.json` hashed, or a `BREAKING —` changelog entry says why not. Report-only this release: warnings on stderr, no findings | the emitted `.d.ts` of each entry |
+ * | `publicApiFindings` | every exported symbol of every package entry and subpath still has the declaration `scripts/lib/public-api.lock.json` hashed, or a `BREAKING —` changelog entry says why not. Findings where the change lands on `main` or `next`, warnings on stderr elsewhere | the emitted `.d.ts` of each entry |
  *
  * `testTypecheckFindings` rides HERE and not on `typecheck`, which is where it belongs by meaning:
  * that step takes no host findings at all (`packages/cli/src/cmd-verify.ts` calls `hostFindings`

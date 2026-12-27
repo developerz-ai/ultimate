@@ -2,6 +2,7 @@
 // more workers than cores. Refusals first — a budget that does not parse must never mean "default".
 
 import { describe, expect, test } from 'bun:test';
+import { runnableHere } from './cli-runner';
 import { BUSY_CORE_FLOOR, coreCap, LOCAL_CORE_CAP } from './heavy-cores';
 import { CGROUP_MARGIN_BYTES } from './heavy-memory';
 import { detectMemoryLimit, parseBytes } from './memory-limit';
@@ -335,7 +336,7 @@ describe('unit · the width a step line prints', () => {
   test('a narrowed run says what ran at once and what was planned, once each', () => {
     const line = reachedWidth(2, 4, '4 workers (budget 7.8 GB)');
     expect(line).toContain('ran 2 at once (peak), planned 4');
-    expect(line).toContain('bunx x heavy status');
+    expect(line).toContain(`(${runnableHere('x heavy status')})`);
     expect(line).not.toContain('2 of 4');
     // The cap may be this machine's core limit with nobody else running.
     expect(line).not.toContain('another run');

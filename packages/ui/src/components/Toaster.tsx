@@ -8,12 +8,14 @@
 
 import type { JSX } from '@solidjs/web';
 import type { Politeness } from '../a11y';
+import { cx } from '../cx';
 import { solid } from '../theme/solid-adapter';
 import { restOnBars } from '../toast/edge-bars';
 import { type ToastItem, visibleToasts } from '../toast/toast-state';
 import type { ToastStore } from '../toast/toast-store';
 import { useToasts } from '../toast/use-toasts';
-import { Button } from './Button';
+import buttonStyles from './Button.module.scss';
+import { buttonClassKeys } from './button-classes';
 import { keyedRows } from './data-table-rows';
 import { ownedRef } from './owned-ref';
 import { Toast, type ToastPlacement, ToastRegion } from './Toast';
@@ -39,22 +41,25 @@ export function Toaster(props: ToasterProps): JSX.Element {
    * One undo-shaped control, or nothing. A toast never carries the only affordance for an action:
    * it disappears on a timer, and a keyboard user who was typing when it arrived never reached it.
    * Taking the undo also dismisses — the offer has been answered.
+   *
+   * Button's look on a native element, never `<Button>`: this region is in an app's frame, and the
+   * component brings its spinner to every page for a control most toasts do not have.
    */
   const actionSlot = (item: ToastItem, id: string): JSX.Element => {
     const action = item.action;
     if (action === undefined) return null;
+    const look = buttonClassKeys({ size: 'sm', variant: 'ghost', tone: item.tone });
     return (
-      <Button
-        size="sm"
-        variant="ghost"
-        tone={item.tone}
+      <button
+        type="button"
+        class={cx(...look.map((key) => buttonStyles[key]))}
         onClick={() => {
           action.onAction();
           props.store.dismiss(id);
         }}
       >
-        {action.label}
-      </Button>
+        <span class={buttonStyles['label']}>{action.label}</span>
+      </button>
     );
   };
 

@@ -15,7 +15,7 @@ export interface SearchableSelectNativeProps {
   options: readonly SearchableOption[];
   chosen: readonly string[];
   multiple: boolean;
-  placeholder: string | undefined;
+  placeholder: string;
   id: string | undefined;
   required: boolean | undefined;
   disabled: boolean | undefined;
@@ -40,8 +40,11 @@ export function SearchableSelectNative(props: SearchableSelectNativeProps): JSX.
         aria-describedby={props['aria-describedby']}
         aria-invalid={ariaBool(props['aria-invalid'])}
       >
-        {/* A disabled first option: an unset single field is never a submittable value. */}
-        {props.multiple || props.placeholder === undefined ? null : (
+        {/*
+          A disabled first option, or the browser would choose the first by itself: an unset single
+          field sends nothing, and a required one refuses the submit, before the mount as after it.
+        */}
+        {props.multiple ? null : (
           <option value="" disabled selected={props.chosen.length === 0}>
             {props.placeholder}
           </option>

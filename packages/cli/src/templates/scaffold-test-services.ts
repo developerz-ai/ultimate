@@ -5,7 +5,7 @@
 
 import { fnv1a } from '@ultimat3/core';
 import type { GeneratedFile, NameSet } from './naming';
-import { S3_GATEWAY_IMAGE } from './pinned-images';
+import { NATS_IMAGE, POSTGRES_IMAGE, REDIS_IMAGE, S3_GATEWAY_IMAGE } from './pinned-images';
 
 export const TEST_COMPOSE_PATH = 'docker/docker-compose.test.yml';
 export const TEST_ENV_PATH = 'docker/test-services.env';
@@ -65,12 +65,16 @@ const composeTest = (
 # and a suite that needs a real server skips. Ports are this app's own (its name picks
 # them), above the dev stack's, so both stacks — and two apps — run at once.
 #
-# Three rules, on every service:
+# Four rules, on every service:
 #
 #   * RAM. Data lives on a tmpfs: no block device written, nothing left behind by \`down\`.
 #   * NO DURABILITY. fsync, synchronous_commit and full_page_writes off, WAL minimal and no WAL
 #     senders; Redis keeps no RDB snapshot and no AOF. A test database that survives a crash is a
 #     database nobody asked for.
+#   * HEALTH IS ASKED AT THE START. Each second until a service answers, then twice a minute: the
+#     stack stays up for days, and a check a second costs a tenth of a processor for each service.
+#     \`start_interval\` is Docker Engine 25's (2024). With an older one Compose refuses the file by
+#     name, or ignores the line and \`--wait\` returns after 30 s.
 #   * SILENT. Each server logs as little as it can be told to, and the log driver is \`none\`. To
 #     watch one that will not start, run it attached: \`docker compose -f ${TEST_COMPOSE_PATH} up postgres\`.
 #
@@ -88,7 +92,7 @@ services:
   # it is RAM here.
   postgres:
     <<: *silent
-    image: postgres:18-alpine
+    image: ${POSTGRES_IMAGE}
     environment:
       POSTGRES_USER: ${app.kebab}
       POSTGRES_PASSWORD: ${app.kebab}-test
@@ -119,34 +123,40 @@ services:
     healthcheck:
       # TCP, never the socket: the entrypoint's temporary init server listens on the socket only.
       test: ['CMD-SHELL', 'pg_isready -U ${app.kebab} -h 127.0.0.1 -p 5432']
-      interval: 1s
+      start_period: 60s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 60
+      retries: 3
 
   redis:
     <<: *silent
-    image: redis:8-alpine
+    image: ${REDIS_IMAGE}
     command: ['redis-server', '--save', '', '--appendonly', 'no', '--loglevel', 'nothing']
     tmpfs: [/data]
     ports: ['127.0.0.1:${ports.redis}:6379']
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
-      interval: 1s
+      start_period: 60s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 3
 
   # JetStream's store on the tmpfs; \`-l /dev/null\` is the only quiet a nats-server has.
   nats:
     <<: *silent
-    image: nats:2-alpine
+    image: ${NATS_IMAGE}
     command: ['-js', '-sd', '/data', '-m', '8222', '-l', '/dev/null']
     tmpfs: [/data]
     ports: ['127.0.0.1:${ports.nats}:4222']
     healthcheck:
       test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:8222/healthz']
-      interval: 1s
+      start_period: 60s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 3
 
   # A directory under /data is a bucket, so the tmpfs mounted AT the bucket's path is the bootstrap.
   s3:
@@ -164,9 +174,11 @@ services:
     ports: ['127.0.0.1:${ports.s3}:9000']
     healthcheck:
       test: ['CMD', 'nc', '-z', '127.0.0.1', '9000']
-      interval: 1s
+      start_period: 60s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 3
 `;
 
 const testEnv = (

@@ -15,10 +15,11 @@ export interface PackageFiles {
  * Packed, and still no reason to release: prose (`README.md`, `CLAUDE.md` — a typo fix is not a
  * version), tests (`.test.tsx` is not in any `files` negation today, and a test is never an API)
  * and fixtures. Read relative to the package, so a directory named `fixtures` anywhere counts.
+ * `changelog-unreleased.ts` reads the same list: what is no reason to release owes no note.
  */
-const NEVER_A_RELEASE: readonly RegExp[] = [
+export const NEVER_A_RELEASE: readonly RegExp[] = [
   /\.md$/i,
-  /\.test\.tsx?$/,
+  /\.test\.[cm]?tsx?$/,
   /-fixture\.tsx?$/,
   /(?:^|\/)(?:__)?fixtures?(?:__)?\//,
 ];

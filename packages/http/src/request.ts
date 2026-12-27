@@ -16,6 +16,12 @@ export type QueryValues = Readonly<Record<string, string | readonly string[]>>;
 const contentTypeOf = (request: Request): string =>
   (request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
 
+/** Is the body a form's fields, as a browser's `<form method="post">` sends them? */
+export const isFormBody = (request: Request): boolean => {
+  const type = contentTypeOf(request);
+  return type === 'application/x-www-form-urlencoded' || type === 'multipart/form-data';
+};
+
 /**
  * Repeated keys become arrays; everything else stays a string for the schema to coerce.
  *
@@ -160,9 +166,7 @@ export class UltimateRequest {
    */
   async bodyCoerced(schema: unknown): Promise<unknown> {
     const parsed = await this.bodyRaw();
-    const type = contentTypeOf(this.raw);
-    const form = type === 'application/x-www-form-urlencoded' || type === 'multipart/form-data';
-    return form ? coerceFormFields(schema, parsed) : parsed;
+    return isFormBody(this.raw) ? coerceFormFields(schema, parsed) : parsed;
   }
 
   async body<Out>(schema: Schema<Out>): Promise<Out> {
@@ -215,7 +219,7 @@ export class UltimateRequest {
     const type = contentTypeOf(this.raw);
     // An EMPTY form is a form with no fields, never "no input": a button-only `<form>` posts
     // `content-length: 0`, and reading that as `undefined` failed every schema with 400.
-    const form = type === 'application/x-www-form-urlencoded' || type === 'multipart/form-data';
+    const form = isFormBody(this.raw);
     // No declared type is only "no body" when there are no bytes. `{"a":1}` sent bare used to
     // read as `undefined`, so a schema whose fields are all optional validated a request nobody
     // parsed. `bodyBytes()` stays the door for a body that is bytes by design (a signed upload).

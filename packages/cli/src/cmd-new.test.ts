@@ -21,6 +21,7 @@ import type { CommandContext } from './command';
 import { AppNameIsPathError, MissingPositionalError } from './errors';
 import { exec } from './exec';
 import { MIGRATIONS_DIR } from './migrations';
+import { NAMED_BROWSER } from './named-browser-fixture';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 import { icon } from './templates/scaffold-icon';
@@ -114,7 +115,7 @@ describe('unit · x new · x db gen is the only writer of packages/db/migrations
       args: parseArgs(['new'], SPECS),
       cwd: tmpdir(),
       runner: exec,
-      env: {},
+      env: NAMED_BROWSER,
       bunVersion: REQUIRED_BUN,
     };
     const thrown: unknown = await newCommand.run(ctx).then(
@@ -135,7 +136,7 @@ describe('unit · x new · x db gen is the only writer of packages/db/migrations
       args: parseArgs(['new', '/srv/apps/shop'], SPECS),
       cwd: tmpdir(),
       runner: exec,
-      env: {},
+      env: NAMED_BROWSER,
       bunVersion: REQUIRED_BUN,
     };
     const thrown: unknown = await newCommand.run(ctx).then(
@@ -194,7 +195,7 @@ describe('unit · x new · x db gen is the only writer of packages/db/migrations
       args: parseArgs(['new', 'demo-app', '--dry-run'], SPECS),
       cwd: tmpdir(),
       runner: exec,
-      env: {},
+      env: NAMED_BROWSER,
       bunVersion: REQUIRED_BUN,
     };
     const result = await newCommand.run(ctx);
@@ -254,9 +255,9 @@ describe('unit · x new · one way to read a string, in every file it writes', (
     (file) => typeof file.contents === 'string' && /^apps\/.*\.tsx?$/.test(file.path),
   );
 
-  test('the example slice reads its strings through the app catalog module, as x g resource does', () => {
-    const ui = files.find((file) => file.path === 'apps/web/app/post/ui.tsx');
-    expect(String(ui?.contents)).toContain("import { useT } from '@demo-app/i18n';");
+  test('the example page reads its strings through the app catalog module, as x g resource does', () => {
+    const page = files.find((file) => file.path === 'apps/web/app/posts/page.tsx');
+    expect(String(page?.contents)).toContain("import { useT } from '@demo-app/i18n';");
   });
 
   test('the example /posts page sits in the app frame the scaffold writes, as x g resource puts it', () => {

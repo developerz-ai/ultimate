@@ -14,9 +14,16 @@ import { renderFixShellArg } from '../packages/core/src/error-render';
 import { isJsonObject } from '../packages/core/src/json-object';
 import { CHART_FILE, setChartVersions } from './chart-version';
 import { rewriteMainCells } from './doc-unreleased';
-import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
+import {
+  flagBool,
+  flagString,
+  type KnownFlags,
+  parseScriptArgs,
+  type ScriptArgs,
+} from './lib/args';
 import { CHANGELOG_PATH, UNRELEASED_PATH } from './lib/changelog-format';
 import { highlightFindings } from './lib/changelog-highlights';
+import { noteFindings, pendingPaths } from './lib/changelog-notes';
 import { EMPTY_UNRELEASED, pendingFindings } from './lib/changelog-pending';
 import { type Changelog, parseChangelog } from './lib/changelog-sections';
 import { assembleChangelog, readChangelogFiles } from './lib/changelog-store';
@@ -100,8 +107,13 @@ const refusal = (summary: string, findings: readonly Finding[], data?: unknown):
 async function checkResult(
   root: string,
   check: string,
-  input: { readonly changelog: Changelog; readonly today: string; readonly packages: number },
+  input: {
+    readonly changelog: Changelog;
+    readonly today: string;
+    readonly packages: number;
+  },
 ): Promise<ScriptResult> {
+  const pending = pendingPaths(input.changelog);
   // The window too (wiki/Stability.md): the same rule the bump ran, so no bump PR merges past it.
   const findings = SEMVER.test(check)
     ? [
@@ -117,7 +129,10 @@ async function checkResult(
         ? `${input.packages} packages are stamped at ${check}, and so is every file derived from them`
         : `${findings.length} finding(s): this repo is not at ${check}`,
     findings,
-    data: { check, packages: input.packages },
+    // A change that merged between the bump and its release ships in it, and its note does not. Named
+    // and not refused: between releases a tree at its version holds such notes all the time.
+    lines: pending.map((path) => `  next      ${path} is announced with the next release`),
+    data: { check, packages: input.packages, pending },
   };
 }
 
@@ -159,7 +174,7 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   if (floor.length > 0) return refusal('refusing: no publishable workspace', floor);
 
   const read = await readChangelogFiles(root);
-  const changelog = assembleChangelog(read.unreleased, read.files);
+  const changelog = assembleChangelog(read.unreleased, read.files, read.notes);
   const date = releaseDate(deps.now);
   const check = flagString(args, 'check');
   if (check !== undefined) {
@@ -255,12 +270,13 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   // off the new release file itself, the one the Release body is cut from.
   const unpromotable = unlessRehearsed(rehearse, [
     ...pendingFindings(read.unreleased),
+    ...noteFindings(read),
     ...('findings' in promoted
       ? promoted.findings
       : highlightFindings(parseChangelog(promoted.file.text, promoted.file.path))),
   ]);
   if (unpromotable.length > 0) {
-    return refusal(`refusing to release: ${UNRELEASED_PATH} cannot be promoted`, unpromotable, {
+    return refusal('refusing to release: the pending notes cannot be promoted', unpromotable, {
       version,
       current,
       dryRun,
@@ -295,7 +311,8 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
         rewrite: (raw: string) => setChartVersions(raw, version),
         optional: true,
       },
-      // The release's own file, the index row that links it, then the pending notes' file reset.
+      // The release's own file, the index row that links it, then the notes it took: the shared file
+      // reset, each change's own removed. One that arrived since stays, for the next release.
       // A rehearsal stops before this side (`release-rehearse.ts`): it is the release PR's own act.
       ...unlessRehearsed(rehearse, [
         ...('findings' in promoted
@@ -308,6 +325,7 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
               },
               { path: join(root, CHANGELOG_PATH), rewrite: () => promoted.index },
               { path: join(root, UNRELEASED_PATH), rewrite: () => EMPTY_UNRELEASED },
+              ...read.notes.map((note) => ({ path: join(root, note.path), remove: true as const })),
             ]),
         // The same step as the promotion: a Known-Gaps `main` cell names what was pending,
         // and this release is where it shipped (`doc-unreleased.ts` refuses one left behind).
@@ -384,12 +402,17 @@ export const unknownFlagsResult = (unknown: readonly string[]): ScriptResult => 
   data: { unknown },
 });
 
+/** What the script takes. */
+export const RELEASE_KNOWN = {
+  names: RELEASE_FLAGS,
+  values: ['version', 'bump', 'check', 'security'],
+  modes: { '--check': { takes: [] } },
+  refuse: (unknown, flags) => report(unknownFlagsResult(unknown), flags.get('json') === true),
+} satisfies KnownFlags;
+
 if (import.meta.main) {
   // Before anything is decided, let alone written — `--check` included: a flag this script does not
   // declare is a mistake, and the mistake this guard exists for wrote 47 manifests.
-  const args = parseScriptArgs(Bun.argv.slice(2), {
-    names: RELEASE_FLAGS,
-    refuse: (unknown, flags) => report(unknownFlagsResult(unknown), flags.get('json') === true),
-  });
+  const args = parseScriptArgs(Bun.argv.slice(2), RELEASE_KNOWN);
   report(await releaseResult(args, { root: repoRoot(), run, now: new Date() }), args.json);
 }

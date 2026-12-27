@@ -4,7 +4,7 @@
 // A note with no row would retire the workaround in prose only, which is no app's upgrade.
 
 import type { Changelog } from './lib/changelog-sections';
-import { UNRELEASED } from './lib/changelog-sections';
+import { lineOrigin, UNRELEASED } from './lib/changelog-sections';
 import type { Finding } from './lib/log';
 
 /** The phrase a release author writes, then the row id in backticks. Case-insensitive. */
@@ -38,7 +38,8 @@ export function workaroundGaps(
   const gaps: WorkaroundGap[] = [];
   for (const section of changelog) {
     section.lines.forEach((text, index) => {
-      const at = `${section.file}:${section.line + 1 + index}`;
+      const from = lineOrigin(section, index);
+      const at = `${from.file}:${from.line}`;
       for (const match of text.matchAll(MARKER)) {
         const id = match[1]?.trim() ?? '';
         const base = { at, id, version: section.version };

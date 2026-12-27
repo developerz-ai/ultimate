@@ -7,7 +7,9 @@ import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
+import { solid } from '../theme/solid-adapter';
 import { Button } from './Button';
+import { keepFocus } from './focus-kept';
 import { Link } from './Link';
 import styles from './Pagination.module.scss';
 
@@ -63,6 +65,7 @@ export type PaginationProps = PaginationCallbackProps | PaginationLinkProps;
 
 export function Pagination(props: PaginationProps): JSX.Element {
   const ui = useUi();
+  let nav: HTMLElement | undefined;
   const label = (direction: PageDirection): string =>
     direction === 'prev'
       ? (props.labelPrevious ?? ui.t(UI_KEYS.previous))
@@ -104,34 +107,40 @@ export function Pagination(props: PaginationProps): JSX.Element {
    * `.next` pins it to the trailing edge, so it never moves between the first page and the second.
    */
   const side = (direction: PageDirection): JSX.Element => {
-    const to = cursor(direction);
     const place = direction === 'next' ? styles['next'] : undefined;
-    if (props.hrefFor !== undefined && to !== undefined) {
-      return (
-        <Link
-          appearance="button"
-          variant="secondary"
-          size="sm"
-          tone="neutral"
-          rel={direction}
-          href={props.hrefFor(to, direction)}
-          class={place}
-        >
-          {label(direction)}
-        </Link>
-      );
-    }
+    const href = (): string | undefined => {
+      const to = cursor(direction);
+      return to === undefined ? undefined : props.hrefFor?.(to, direction);
+    };
+    // Which of the two is decided inside the JSX: there the answer alone is followed, and another
+    // cursor is another `href`. Decided out here, it was another control under the key that paged.
     return (
-      <Button
-        variant="secondary"
-        size="sm"
-        tone="neutral"
-        disabled={exhausted(direction)}
-        onClick={props.hrefFor === undefined ? () => go(direction) : undefined}
-        class={place}
-      >
-        {label(direction)}
-      </Button>
+      <>
+        {href() !== undefined ? (
+          <Link
+            appearance="button"
+            variant="secondary"
+            size="sm"
+            tone="neutral"
+            rel={direction}
+            href={href() ?? ''}
+            class={place}
+          >
+            {label(direction)}
+          </Link>
+        ) : (
+          <Button
+            variant="secondary"
+            size="sm"
+            tone="neutral"
+            disabled={exhausted(direction)}
+            onClick={props.hrefFor === undefined ? () => go(direction) : undefined}
+            class={place}
+          >
+            {label(direction)}
+          </Button>
+        )}
+      </>
     );
   };
 
@@ -163,8 +172,20 @@ export function Pagination(props: PaginationProps): JSX.Element {
     );
   };
 
+  keepFocus(
+    solid(),
+    () => nav,
+    () => [exhausted('prev'), exhausted('next'), hasPrevious(), props.firstHref, props.onFirst],
+  );
+
   return (
-    <nav class={cx(styles['pagination'], props.class)} aria-label={ui.t(UI_KEYS.page)}>
+    <nav
+      ref={(el: HTMLElement) => {
+        nav = el;
+      }}
+      class={cx(styles['pagination'], props.class)}
+      aria-label={ui.t(UI_KEYS.page)}
+    >
       {first()}
       {hasPrevious() ? side('prev') : null}
 

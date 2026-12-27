@@ -58,7 +58,7 @@ jobs:
           # git said it, never relabelled as a missing wiki. The token is masked in the log.
           if ! clone_err="$(git clone "https://x-access-token:${GIT_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" .wiki 2>&1)"; then
             printf '%s\n' "$clone_err" >&2
-            if ! printf '%s' "$clone_err" | grep -qi 'not found'; then
+            if ! grep -qi 'not found' <<< "$clone_err"; then
               echo "::error title=Wiki clone failed::git clone of ${GITHUB_REPOSITORY}.wiki.git failed (output above). fix: re-run this workflow; if it repeats, check the wiki is enabled in the repository settings and the job's contents: write permission."
               exit 1
             fi

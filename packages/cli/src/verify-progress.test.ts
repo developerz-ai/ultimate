@@ -22,6 +22,7 @@ import {
   withVerifyProgress,
 } from './verify-progress';
 import { runVerify } from './verify-run';
+import { redactedText } from './verify-stalled-redact';
 import type { VerifyContext, VerifyStep } from './verify-step';
 
 /** A timer that fires only when the test says, and records whether it was stopped. */
@@ -247,7 +248,7 @@ test('render: human writes the human line, and the default stays the JSON one', 
 
 test('the pointer on a red step runs where `x` is not on PATH, and only there', () => {
   const red = { name: 'boundaries', ok: false, durationMs: 1_250, findings: [] } as const;
-  expect(humanStepLine(red, { bunxRunner: true })).toBe(
+  expect(humanStepLine(red, { runner: 'bunx x' })).toBe(
     '✗ boundaries 1.3s → bunx x verify --only boundaries --json',
   );
   expect(humanStepLine(red)).toBe('✗ boundaries 1.3s → x verify --only boundaries --json');
@@ -387,3 +388,33 @@ for (const render of ['human', 'json'] as const) {
     expect(written.at(-1)).toBe('stopped');
   });
 }
+
+test('what one step’s child was given is known to the steps after it, and gone with the run', async () => {
+  const value = 'given-to-the-first-step';
+  const step = (name: VerifyStep['name'], run: VerifyStep['run']): VerifyStep => ({
+    name,
+    summary: name,
+    run,
+  });
+  let later = '';
+  await withVerifyProgress(
+    () => undefined,
+    (hooks) =>
+      runVerify(
+        [
+          step('typecheck', async (ctx) => {
+            await ctx.runner(['tool', '--token', value], { cwd: '/nowhere' });
+            return { ok: true, findings: [] };
+          }),
+          step('drift', async () => {
+            later = redactedText(`it said ${value}`);
+            return { ok: true, findings: [] };
+          }),
+        ],
+        { root: '/nowhere', runner, ...hooks },
+      ),
+    { every: fakeEvery().every },
+  );
+  expect(later).toBe('it said [redacted]');
+  expect(redactedText(`it said ${value}`)).toBe(`it said ${value}`);
+});

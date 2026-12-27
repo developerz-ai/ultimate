@@ -14,7 +14,7 @@ import type { IslandBundle } from './island-bundle';
 import { buildIslands } from './island-bundle';
 import { ISLAND_CACHE_DIR } from './island-group-cache';
 import { clearIslandChunkCache } from './island-identity';
-import { refuseUnboundImports, unboundImports } from './island-link-check';
+import { refuseUnboundImports, refuseUnserved, unboundImports } from './island-link-check';
 import { processRoot } from './process-root-fixture';
 
 const ROOT = processRoot(join(import.meta.dir, '..', '.island-fixture', 'link-check'));
@@ -105,6 +105,19 @@ describe('a bundle whose files do not link', () => {
   test('a specifier naming no output of the bundle is not the check’s', () => {
     const code = 'import{a as b}from"./elsewhere.js";export{b as c};';
     expect(unboundImports([{ url: '/islands/x-1.js', code }])).toEqual([]);
+  });
+
+  test('a file nobody serves is called an island only where it was linked to one', () => {
+    const asking = (name: string) => () =>
+      refuseUnserved([
+        { url: '/islands/first-1a.js', file: 'first.island.tsx', code: 'export const a=1;' },
+        { url: '/islands/chunk-2b.js', file: 'first.island.tsx', code: 'export const b=1;' },
+        { url: '/islands/asks-3c.js', file: 'asks.island.tsx', code: `import("./${name}");` },
+      ]);
+    expect(asking('chunk-1a.js')).toThrow(/loads the island first\.island\.tsx with import\(\)/);
+    for (const name of ['x.js', 'chunk.js', 'chunk-9z.js', 'late-1a.js', 'chunk-chunk-2b.js']) {
+      expect(asking(name)).toThrow(/a file this build does not serve/);
+    }
   });
 
   test('buildIslands runs the check over what a cache hands back', async () => {

@@ -132,10 +132,7 @@ describe('unit · x g entity --feature: the first entity and every one after it'
     );
     expect(await read(`${SLICE}/entity-blog-attempt.ts`)).toContain("entity('blog_attempts', {");
     // The table it owes a migration for is the ENTITY's, not the feature's.
-    expect(nextOf(result.data)).toEqual([
-      'bunx x db gen "create blog_attempts"',
-      'bunx x db migrate',
-    ]);
+    expect(nextOf(result.data)).toEqual(['x db gen "create blog_attempts"', 'x db migrate']);
   });
 
   // Refused, with `--force` over this very file as the fix; three entities were written by hand.

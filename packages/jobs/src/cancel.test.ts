@@ -113,7 +113,7 @@ describe('cancelling a job', () => {
       async run({ step, jobId, ctx }) {
         await step.run('batch:0', () => Promise.resolve(1));
         // Cancelled mid-run, exactly as `x jobs cancel` would. The next heartbeat aborts the
-        // attempt and `steps.ts` refuses the write, which is what unwinds the body.
+        // attempt and `steps.ts` refuses the next step, which is what unwinds the body.
         await driver.introspect?.cancel?.(jobId);
         // The lease renewal is the one armed at `heartbeatIntervalMs`; its next beat hears it.
         expect(timers.ticks(5)).toHaveLength(1);
@@ -140,8 +140,9 @@ describe('cancelling a job', () => {
 
     // The beat that missed the row told the body to stop: the attempt is unwound, not just fenced.
     expect(abortedByBeat).toBe(true);
-    // The body ran the second step's function but its RESULT was refused — the fence is the write.
-    expect(reachedSecondStep).toBe(true);
+    // A body that never reads the signal does no more of its work: until 2026-12-25 the second step
+    // ran for a cancelled job, and only its record was refused.
+    expect(reachedSecondStep).toBe(false);
     expect(execution?.outcome).not.toBe('completed');
     const steps = await driver.steps.list(
       (await driver.introspect?.job(execution?.jobId ?? ''))?.runId ?? '',

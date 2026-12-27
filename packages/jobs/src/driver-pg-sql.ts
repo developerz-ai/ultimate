@@ -396,6 +396,9 @@ select run_id, name, status, output, attempts, error,
  * `for update skip locked` passes the row over until this statement ends, and a claim already
  * holding it makes the fence wait and re-read the claimant, refusing the write.
  *
+ * And under a claim a `started` never lands behind the record that took it back or ended it, which has
+ * an attempt more (`comesLate`): decided on the row the conflict locks, so whichever session is first.
+ *
  * $12 the job id or null, $13 the worker, $14 the claim.
  */
 export const SQL_STEP_PUT = `
@@ -417,6 +420,8 @@ on conflict (run_id, name) do update
        completed_at = excluded.completed_at, wake_at = excluded.wake_at,
        event = excluded.event, correlation_key = excluded.correlation_key,
        attempts = excluded.attempts, error = excluded.error
+ where $12::uuid is null or excluded.status <> 'started'
+    or excluded.attempts >= x_job_steps.attempts
 returning 1 as written
 `.trim();
 

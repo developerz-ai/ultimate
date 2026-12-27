@@ -14,8 +14,11 @@
 
   // One column under the `md` rung: the menu bar, then the screen; the sidebar is the panel the
   // bar opens — or, in an engine with no popovers, a block above the screen it navigates.
+  // Its rows are as tall as what is in them: a grid taller than its rows shares the rest between
+  // them, and on a short screen the bar took half the window.
   @include t.respond-down('md') {
     grid-template-columns: 1fr;
+    align-content: start;
     gap: 0;
   }
 }

@@ -12,6 +12,7 @@ import type { ClientScope, RecordRows, Row } from '@ultimat3/core/page';
 import { CLIENT_PERSIST_META, finiteCount, onRescope, pageClient } from '@ultimat3/core/page';
 import type { LocalStore } from './local-store-idb';
 import { scopeKey } from './local-store-idb';
+import { pageMeta } from './sync-meta';
 
 /**
  * What the persister needs from the page's store. `synced` and `restore` are the two methods
@@ -148,12 +149,8 @@ function onPageLeave(flush: () => void): () => void {
 
 /** The types the server rendered as persisted (`<meta name="ultimate-persist">`). None = none. */
 export function persistedTypes(): ReadonlySet<string> {
-  const doc: { querySelector?: (selector: string) => { content?: unknown } | null } | undefined =
-    Reflect.get(globalThis, 'document');
-  const content = doc?.querySelector?.(`meta[name="${CLIENT_PERSIST_META}"]`)?.content;
-  if (typeof content !== 'string') return new Set();
   return new Set(
-    content
+    (pageMeta(CLIENT_PERSIST_META) ?? '')
       .split(',')
       .map((type) => type.trim())
       .filter((type) => type !== ''),

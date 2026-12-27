@@ -2,7 +2,7 @@
 // `### Highlights` of at most five bullets (the Release body), and once the major that opens the
 // window has shipped a `BREAKING —` entry may not reach `main` while it is closed — it waits on `next`.
 
-import { UNRELEASED_PATH } from './changelog-format';
+import { breakingBySection } from './changelog-pairing';
 import { type Changelog, UNRELEASED } from './changelog-sections';
 import type { Finding } from './log';
 import { nextMajorWindow, recordedException } from './major-window';
@@ -84,15 +84,15 @@ export function breakingOnMainFindings(input: {
   const window = nextMajorWindow(input.changelog);
   if (window === undefined || input.today >= window.opensOn) return [];
   if (recordedException(input.changelog, UNRELEASED) !== undefined) return [];
-  const unreleased = input.changelog.find((one) => one.version === UNRELEASED);
-  const count = unreleased?.breaking ?? 0;
-  if (count === 0) return [];
+  const pending = breakingBySection(input.changelog).get(UNRELEASED) ?? [];
+  const [first] = pending;
+  if (first === undefined) return [];
   return [
     {
       code: 'X_BREAKING_ON_MAIN',
-      cause: `${UNRELEASED_PATH} holds ${count} \`BREAKING —\` ${count === 1 ? 'entry' : 'entries'} on a change to main, and the next major window opens on ${window.opensOn}: until then main ships minors and patches only (wiki/Stability.md)`,
+      cause: `the pending notes hold ${pending.length} \`BREAKING —\` ${pending.length === 1 ? 'entry' : 'entries'} on a change to main, and the next major window opens on ${window.opensOn}: until then main ships minors and patches only (wiki/Stability.md)`,
       fix: 'git rebase --onto next main   # then retarget the pull request to next: gh pr edit --base next',
-      at: `${UNRELEASED_PATH}:${unreleased?.line ?? 1}`,
+      at: `${first.file}:${first.line}`,
     },
   ];
 }

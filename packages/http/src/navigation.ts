@@ -14,12 +14,12 @@ import {
 } from '@ultimat3/core';
 import type { RouteNavigation } from './router';
 
-export type NavigationPurpose = 'soft' | 'prefetch';
+export type NavigationPurpose = 'soft' | 'refresh' | 'prefetch';
 
-/** `soft`, `prefetch`, or `null` for every request the router did not make. */
+/** `soft`, `refresh`, `prefetch`, or `null` for every request the router did not make. */
 export function navigationPurpose(request: Request): NavigationPurpose | null {
   const said = request.headers.get(CLIENT_NAVIGATION_HEADER);
-  return said === 'soft' || said === 'prefetch' ? said : null;
+  return said === 'soft' || said === 'refresh' || said === 'prefetch' ? said : null;
 }
 
 const SAFE = new Set(['GET', 'HEAD']);
@@ -90,7 +90,7 @@ export function navigationGate(
   if (purpose === null || !SAFE.has(method)) return undefined;
   const surface = request.headers.get(CLIENT_NAVIGATION_SURFACE_HEADER);
   const ours = navigation !== undefined && navigation.surface === surface;
-  if (ours && (purpose === 'soft' || navigation.prefetch)) return undefined;
+  if (ours && (purpose !== 'prefetch' || navigation.prefetch)) return undefined;
   if (purpose === 'prefetch') return new Response(null, { status: 204, headers: NO_STORE });
   return relocate(locationFor(url.href, url));
 }

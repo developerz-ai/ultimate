@@ -17,7 +17,8 @@ const DECLARED = /\.([A-Za-z][\w-]*)/g;
 
 describe('every class a component names is declared in the stylesheet it reads it from', () => {
   test('across src/components', async () => {
-    const files = [...new Bun.Glob('*.tsx').scanSync({ cwd: COMPONENTS })].sort();
+    const files = [...new Bun.Glob('{*.tsx,draw-toasts.ts}').scanSync({ cwd: COMPONENTS })].sort();
+    expect(files).toContain('draw-toasts.ts');
     expect(files.length).toBeGreaterThan(40);
 
     const undeclared: string[] = [];

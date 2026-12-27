@@ -48,6 +48,8 @@ a { color: var(--x-accent); }
    it leads at display size in the muted role — never the danger role, which the overlay's h1 owns
    and which says "a defect" rather than "this page moved". */
 .status { font-size: 2.5rem; line-height: 1.1; margin: 0; color: var(--x-muted); }
+/* A page that reports no defect: its heading is not the overlay's danger. */
+h1.plain { color: var(--x-text); }
 .lede { margin: .25rem 0 1rem; }
 footer { display: flex; flex-wrap: wrap; gap: 1rem; color: var(--x-muted); }
 `;

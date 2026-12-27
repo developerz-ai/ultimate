@@ -10,13 +10,19 @@ import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SitemapLastmod } from '@ultimat3/core';
 import { isJsonObject, logger } from '@ultimat3/core';
+import { quoteArg } from './shell-quote';
 
 /**
- * Where a build with a work tree leaves each route file's git date for an image that has none
+ * Where `x build --record-lastmod` leaves each route file's git date for an image that has no history
  * (`sitemap-lastmod-build.ts`). App-root-relative, and beside the pages it dates: `.x/` and
  * `node_modules/` are what every ignore file keeps out of the build context.
  */
 export const LASTMOD_RECORD = 'apps/web/.sitemap-lastmod.json';
+/**
+ * `x build --target docker`'s own: it is taken away when that build ends, and the other one stays.
+ * One a killed build left goes with the next build of either kind.
+ */
+export const IMAGE_RECORD = 'apps/web/.sitemap-lastmod.image.json';
 
 /** The moment this process first built a sitemap — `'build'`'s one timestamp for every URL. */
 let builtAt: string | undefined;
@@ -74,7 +80,7 @@ export const UNDATED: Readonly<
   none: {
     cause:
       "seo.sitemap.lastmod is 'git' and there is no git work tree here, nor a date the build recorded, so no page gets a <lastmod>",
-    fix: 'x build --target docker   # from a full clone; docker build on its own records no date',
+    fix: 'x build --record-lastmod   # from a full clone, then the image build; x build --target docker does both',
   },
 };
 
@@ -87,12 +93,25 @@ function gitSource(root: string): DateOf {
   const known = sources.get(root);
   if (known !== undefined) return known;
   const history = historyOf(git(SHALLOW_QUESTION, root));
-  const record = recordAt(root);
+  // One record counts, the one of the build that made this image: a page it left out has no date,
+  // whatever the other says, which may be from before it.
+  const record = recordAt(join(root, IMAGE_RECORD)) ?? recordAt(join(root, LASTMOD_RECORD));
   if (history !== 'whole' && record === undefined) {
     logger.warn('seo.sitemap.undated', UNDATED[history]);
   }
-  const dateOf: DateOf = (file) =>
-    (history === 'whole' ? gitDate(file, root) : undefined) ?? recordedDate(file, root, record);
+  let told = false;
+  const dateOf: DateOf = (file) => {
+    const said = history === 'whole' ? git(gitDateArgs(file), root) : '';
+    const date = isoOf(said ?? '') ?? recordedDate(file, root, record);
+    if (said === undefined && date === undefined && !told) {
+      told = true;
+      logger.warn('seo.sitemap.undated', {
+        cause: `git log failed for ${file}, so it gets no <lastmod>, nor does any other page it fails for`,
+        fix: `${gitDateArgs(file).map(quoteArg).join(' ')}   # says why`,
+      });
+    }
+    return date;
+  };
   sources.set(root, dateOf);
   return dateOf;
 }
@@ -113,26 +132,30 @@ function git(argv: readonly string[], root: string): string | undefined {
   }
 }
 
-/** The command that dates one file; the build asks it through its own runner. */
-export const gitDateArgs = (file: string): readonly string[] => [
+/**
+ * The command that dates one file as of `commit`; the build asks it through its own runner. The path
+ * is that file's alone: git reads `[slug]` as a pattern, and dated the page by a newer `s/page.tsx`.
+ */
+export const gitDateArgs = (file: string, commit = 'HEAD'): readonly string[] => [
   'git',
+  '--literal-pathspecs',
   'log',
   '-1',
   '--format=%cI',
+  commit,
   '--',
   file,
 ];
-
-const gitDate = (file: string, root: string): string | undefined =>
-  isoOf(git(gitDateArgs(file), root) ?? '');
 
 /** What ties a recorded date to the bytes it was read for. */
 export const revisionOf = (source: string | Uint8Array): string =>
   new Bun.CryptoHasher('sha256').update(source).digest('hex');
 
-function recordAt(root: string): Readonly<Record<string, unknown>> | undefined {
+type LastmodRecord = Readonly<Record<string, unknown>>;
+
+function recordAt(path: string): LastmodRecord | undefined {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(root, LASTMOD_RECORD), 'utf8'));
+    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
     return isJsonObject(parsed) ? parsed : undefined;
   } catch {
     // Not there (an image built by `docker build` itself) or not JSON: no date is known.
@@ -147,7 +170,7 @@ function recordAt(root: string): Readonly<Record<string, unknown>> | undefined {
 function recordedDate(
   file: string,
   root: string,
-  record: Readonly<Record<string, unknown>> | undefined,
+  record: LastmodRecord | undefined,
 ): string | undefined {
   const entry = record !== undefined && Object.hasOwn(record, file) ? record[file] : undefined;
   if (!isJsonObject(entry) || typeof entry['date'] !== 'string') return undefined;

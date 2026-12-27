@@ -53,13 +53,15 @@ export type StepTimeouts = Readonly<Partial<Record<VerifyStepName, number>>>;
  * The deadline a step runs under, and the numbers it came from so the finding past it can say
  * which: `declaredMs` as written (the step class's, or `x.verify.json`'s), `pace` when that was
  * stretched to this machine (`verify-pace.ts`), `capped` when the result passed `MAX_DEADLINE_MS` (a
- * suite sized by its files: `SUITE_DEADLINE_CEILING_MS`).
+ * suite sized by its files: `SUITE_DEADLINE_CEILING_MS`), `within` when the run had less time left
+ * than that: all it was given, in milliseconds.
  */
 export type StepDeadline = {
   readonly ms: number;
   readonly declaredMs: number;
   readonly pace?: number;
   readonly capped?: true;
+  readonly within?: number;
 };
 
 /**
@@ -105,6 +107,19 @@ export const stepDeadline = (
     ...(pace === 1 ? {} : { pace }),
     ...(paced > ceiling ? { capped: true as const } : {}),
   };
+};
+
+/**
+ * `deadline`, but never past the end of the run itself (`VerifyContext.withinMs`). After the pace, on
+ * purpose: a slower machine needs longer, and the CI job it runs in ends when it ends.
+ */
+export const withinRun = (
+  deadline: StepDeadline,
+  withinMs: number | undefined,
+  goneMs: number,
+): StepDeadline => {
+  if (withinMs === undefined || withinMs - goneMs >= deadline.ms) return deadline;
+  return { ...deadline, ms: Math.max(1, Math.round(withinMs - goneMs)), within: withinMs };
 };
 
 /**

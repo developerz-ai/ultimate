@@ -39,15 +39,18 @@ Imported by every package that renders a string.
   app whose catalog module nothing imported served `⟦errors.notFound.title⟧` on its 404 page and
   `⟦ui.*⟧` in every design-system control, with `x verify` green (issue #249). **Each catalog under
   the language it is written in** (`FRAMEWORK_CATALOGS`: `en`, `ro`, `es`, `pt-BR`): `baseFor` in
-  `context.ts` lays an app locale on its language's layer, then its exact tag's, on the canonical
-  key (`pt-br` on `pt-BR`, `es-MX` on `es`). Never English under another language: it ran per locale
+  `context.ts` lays an app locale on every layer in its language AND script, the nearest tag last
+  (`pt`, `pt-PT` on `pt-BR`, `es-MX` on `es`; `zh-Hant` never on `zh-Hans`). Never English under another language: it ran per locale
   until 2026-08, so an `es`-only app served `Page not found` with `isMiss` reading FALSE — the
   fallback chain the line above refuses. Only `DEFAULT_LOCALE` is seated alone; another shipped
   language lands only under a locale the app registered, so it never enters `registeredLocales()`.
   A new framework string goes into all four catalogs (`framework-locales.test.ts`).
 - **The base layer merges UNDER whatever `registerCatalog` seated, never over it**, so an app's
   override of a framework key survives every later install and the install is idempotent by
-  construction rather than by a module flag `resetCatalogs()` would go stale against.
+  construction rather than by a module flag `resetCatalogs()` would go stale against. `context.ts`
+  keeps the app's strings apart (`own`) and rebuilds a locale from its layers (`seat`): merged into
+  what stood there, a farther layer hid a nearer one that came later. A test that registers a base
+  layer puts the layers back with `holdBaseCatalogs()`; `resetCatalogs()` keeps them.
   `registerBaseCatalog` is **framework packages only** — `@ultimat3/mail` calls it for `mail.*`,
   which had the identical defect and the identical fix. It is not a second app path: everything
   installed there loses to `registerCatalog` on the same key, so the strongest thing an app could

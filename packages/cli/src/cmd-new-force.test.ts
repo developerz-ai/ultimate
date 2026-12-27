@@ -14,6 +14,7 @@ import { newCommand } from './cmd-new';
 import { targetConflict } from './cmd-new-target';
 import type { CommandContext } from './command';
 import { exec } from './exec';
+import { NAMED_BROWSER } from './named-browser-fixture';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 
@@ -21,7 +22,7 @@ const newContext = (argv: readonly string[], cwd: string): CommandContext => ({
   args: parseArgs(argv, SPECS),
   cwd,
   runner: exec,
-  env: {},
+  env: NAMED_BROWSER,
   bunVersion: REQUIRED_BUN,
 });
 

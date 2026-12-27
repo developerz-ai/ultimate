@@ -28,7 +28,7 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
  * A `Runtime.RemoteObject` as its raw argument: a primitive's value, else its description. No
  * format substitution — `console.log('n: %d', 2)` is `n: %d 2`, not what DevTools prints.
  */
-const shown = (arg: unknown): string | undefined => {
+export const shown = (arg: unknown): string | undefined => {
   const remote = record(arg);
   const value = remote?.['value'];
   if (typeof value === 'string') return value;

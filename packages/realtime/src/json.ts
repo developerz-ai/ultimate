@@ -66,16 +66,35 @@ export function isRow(value: unknown): value is LiveRow {
   return isParsedJsonObject(value) && typeof value['id'] === 'string';
 }
 
+/** Whether `row` has a column by that name. Its own: every object inherits a `constructor`. */
+export const hasColumn = (row: Readonly<Record<string, unknown>>, name: string): boolean =>
+  Object.hasOwn(row, name) && row[name] !== undefined;
+
+/**
+ * Sets a column of `row`, whatever its name: `row['__proto__'] = value` sets none, but the prototype.
+ * For the server: no page pays for it (`Object.fromEntries` does the same there).
+ */
+export function setColumn(row: Record<string, unknown>, name: string, value: unknown): void {
+  if (name !== '__proto__') row[name] = value;
+  else
+    Object.defineProperty(row, name, {
+      value,
+      configurable: true,
+      enumerable: true,
+      writable: true,
+    });
+}
+
 /** Shallow diff used to keep update patches minimal — the pipeline never ships unchanged columns. */
 export function changedColumns(before: JsonObject | null, after: JsonObject): JsonObject {
   if (before === null) return after;
-  const out: JsonObject = {};
-  for (const key of Object.keys(after)) {
-    const next = after[key];
-    if (next === undefined) continue;
-    if (!sameJson(before[key], next)) out[key] = next;
-  }
-  return out;
+  // Made of entries, so a column is one whatever its name, `__proto__` too.
+  return Object.fromEntries(
+    Object.entries(after).filter(
+      ([key, next]) =>
+        next !== undefined && !(Object.hasOwn(before, key) && sameJson(before[key], next)),
+    ),
+  );
 }
 
 /**

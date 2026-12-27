@@ -39,6 +39,8 @@ export interface OverlayMeta {
   readonly path?: string;
   readonly buildId?: string | null;
   readonly notices?: readonly OverlayNotice[];
+  /** Markup the host wrote, put in the `<head>` as it is: never a value from the request. */
+  readonly head?: string;
 }
 
 // One `<dd>` per finding, holding the cause and the runnable fix — the same two lines the
@@ -82,7 +84,7 @@ export const renderOverlay = (error: unknown, meta: OverlayMeta = {}): string =>
 <head>
 <meta charset="utf-8">
 <title>${escapeHtml(`${facts.code} ${facts.title}`)}</title>
-<style>${OVERLAY_STYLE}</style>
+<style>${OVERLAY_STYLE}</style>${meta.head ?? ''}
 </head>
 <body>
 <main>

@@ -45,7 +45,9 @@ test('each generator runs in the app; a refusal is X_NEW_SHAPE_GENERATE_FAILED',
       (error: unknown) => error,
     );
     expect(refused).toMatchObject({ code: 'X_NEW_SHAPE_GENERATE_FAILED' });
-    expect((refused as { fix: string }).fix).toContain('bunx x g sign-in --password --json');
+    expect((refused as { fix: string }).fix).toContain(
+      'bunx @ultimat3/cli g sign-in --password --json',
+    );
     expect((refused as { cause: string }).cause).toContain('X_GENERATE_CONFLICT');
   } finally {
     rmSync(parent, { recursive: true, force: true });

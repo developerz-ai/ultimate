@@ -2,7 +2,7 @@
 // `docs/changelog/X.Y.Z.md` and never hand-kept, and no notes. What the table says, how a release
 // section left in the index moves out to its own file byte for byte, and the findings on drift.
 
-import { CHANGELOG_PATH, UNRELEASED_PATH } from './changelog-format';
+import { CHANGELOG_PATH, NOTES_DIR } from './changelog-format';
 import { openingHighlights } from './changelog-highlights';
 import {
   type Changelog,
@@ -141,8 +141,8 @@ export function indexFindings(index: string, files: readonly ChangelogFile[]): r
     if (section.version === UNRELEASED) {
       findings.push({
         code: 'X_DOC_CHANGELOG_SECTION_INVALID',
-        cause: `${CHANGELOG_PATH}:${section.line} holds \`## ${section.heading}\`, and no rule reads a note there: pending notes live in ${UNRELEASED_PATH}`,
-        fix: `edit ${CHANGELOG_PATH}:${section.line} — move its notes under the same headings in ${UNRELEASED_PATH} and delete the section, then: bun run changelog-check --json`,
+        cause: `${CHANGELOG_PATH}:${section.line} holds \`## ${section.heading}\`, and no rule reads a note there: pending notes live in ${NOTES_DIR}/`,
+        fix: `edit ${CHANGELOG_PATH}:${section.line} — move its notes under the same headings to a .md file in ${NOTES_DIR}/ and delete the section, then: bun run changelog-check --json`,
         at: `${CHANGELOG_PATH}:${section.line}`,
       });
     }

@@ -296,3 +296,9 @@ describe('the overlay under the policy the same response sends', () => {
     expect(uncoveredStyles('<style>a{}</style>', "style-src 'self'")).toEqual(['a{}']);
   });
 });
+
+test('the host may put a tag at the end of the head, and nothing is there when it does not', () => {
+  const tag = '<script defer src="/_x/refresh.js"></script>';
+  expect(renderOverlay(new TypeError('late'), { head: tag })).toContain(`</style>${tag}\n</head>`);
+  expect(renderOverlay(new TypeError('late'))).toContain('</style>\n</head>');
+});

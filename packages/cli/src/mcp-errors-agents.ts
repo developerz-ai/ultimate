@@ -14,7 +14,7 @@ export const AGENTS_FIXES = {
   X_UPGRADE_LOCKED: 'cat .x/upgrade.lock',
   X_HEAVY_WAIT_EXPIRED: 'x heavy status --json',
   X_MERGE_UNRESOLVED: 'git diff --name-only --diff-filter=U',
-  X_MERGE_DRIVER_UNSET: 'bunx x merge-driver install',
-  X_CATALOG_UNPARSEABLE: 'bunx biome check packages/i18n/catalogs',
-  X_DOCTOR_PROBE_FAILED: 'bunx x manifest --json',
+  X_MERGE_DRIVER_UNSET: 'x merge-driver install --json',
+  X_CATALOG_UNPARSEABLE: 'bunx @biomejs/biome check packages/i18n/catalogs',
+  X_DOCTOR_PROBE_FAILED: 'x manifest --json',
 } as const satisfies Partial<Record<CliErrorCode, string>>;

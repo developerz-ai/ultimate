@@ -2,7 +2,7 @@
 // never the page alone, for a write that never ran and was answered as accepted looks just like one
 // that did. Run on the memory store and on Postgres, beside `form-gate-fixture.ts`.
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { installLogSink, randomHex } from '@ultimat3/core';
 import { COPY_MS } from './form-gate';
 import type { FormStore } from './form-harness-fixture';
@@ -284,12 +284,12 @@ export function formAgainCases(name: string, build: () => Promise<FormStore>): v
 
     // --- a copy nobody waits for ----------------------------------------------------------------
 
-    const DEADLINE_MS = 1_500;
+    /** Passed by the test, below, and no other timer's delay. */
+    const DEADLINE_MS = 9_876;
 
     for (const at of ['look', 'reserved'] as const) {
       for (const [how, timeoutMs] of [
         ['its client hangs up', 10_000],
-        // Real time, and it must outlast the way to the await below: gone before it, nothing is held.
         ['its deadline passes', DEADLINE_MS],
       ] as const) {
         test(`the first is refused, and ${how} at the copy’s ${at}: the copy never writes`, async () => {
@@ -304,8 +304,11 @@ export function formAgainCases(name: string, build: () => Promise<FormStore>): v
           await until(() => h.world.started === 1);
           h.world.before = () => Promise.resolve();
           const tab = new AbortController();
+          const timers = spyOn(globalThis, 'setTimeout');
           const copy = h.post(on, { ...form, signal: tab.signal }, timeoutMs).catch(noop);
           await until(() => h.looks > 0);
+          const passDeadline = timers.mock.calls.find(([, ms]) => ms === DEADLINE_MS)?.[0];
+          timers.mockRestore();
           // The very await in which its request ends, and which then answers "yours to run".
           const reached = gate();
           const stuck = gate();
@@ -313,12 +316,19 @@ export function formAgainCases(name: string, build: () => Promise<FormStore>): v
             reached.release();
             await stuck.held;
           };
+          // Held before the first is gone: a look already on its way may find it gone, and there is
+          // no other look then.
+          if (at === 'look') await reached.held;
           release();
           await first;
           await reached.held;
           const { ended } = h;
           if (timeoutMs !== DEADLINE_MS) tab.abort();
-          else await copy;
+          else {
+            expect(passDeadline).toBeFunction();
+            passDeadline?.();
+            expect((await copy)?.status).toBe(504);
+          }
           stuck.release();
           await copy;
           if (at === 'reserved') await until(() => h.ended > ended);

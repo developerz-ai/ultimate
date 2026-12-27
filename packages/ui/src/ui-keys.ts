@@ -55,7 +55,7 @@ export const copied = 'ui.copied';
 export const errorCode = 'ui.error.code';
 export const errorCause = 'ui.error.cause';
 export const errorFix = 'ui.error.fix';
-/** SearchableSelect: the field's text when nothing is chosen, and a required one's refusal. */
+/** SearchableSelect: the field's text when nothing is chosen. */
 export const selectNone = 'ui.select.none';
 /** SearchableSelect: the list is capped. Takes `{ shown, total }`. */
 export const selectMore = 'ui.select.more';

@@ -2,11 +2,11 @@
 // whether it is printed as text or JSON and what the process exits with. Errors take the same
 // path as results, so a failure is machine-readable exactly like a success.
 
-// why: a synchronous bin probe at the one place a result is rendered; Bun has no path helpers.
-import { existsSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+// why: Bun has no path helpers.
+import { isAbsolute, resolve } from 'node:path';
 import { currentLogStream, installFixSpelling, setLogStream } from '@ultimat3/core';
 import { requireAppRoot, requireBunVersion } from './app-root';
+import { cliRunner } from './cli-runner';
 import { createHelpCommand } from './cmd-help';
 import type { CommandContext } from './command';
 import { UnknownCommandError } from './errors';
@@ -14,8 +14,7 @@ import type { Runner } from './exec';
 import { exec } from './exec';
 import type { CommandResult } from './output';
 import { exitCodeFor, findingFrom, render } from './output';
-import type { ReaderOptions } from './output-findings';
-import { runnableFix } from './output-findings';
+import { LINKED_RUNNER, runnableFix } from './output-findings';
 import type { ParsedArgs } from './parse';
 import { parseArgs, wantsJson } from './parse';
 import { commandFor, SPECS } from './registry';
@@ -59,27 +58,9 @@ export const sinkFor = (
 ): ((line: string) => void) =>
   result.stream === 'stderr' ? (options.writeError ?? options.write) : options.write;
 
-/** `x` where Bun links it: on POSIX, and the shim it writes on Windows. */
-const LOCAL_BINS = ['x', 'x.exe'];
-
 const resolveCwd = (cwd: string, flag: string | undefined): string => {
   if (flag === undefined) return cwd;
   return isAbsolute(flag) ? flag : resolve(cwd, flag);
-};
-
-/**
- * Whether this reader's fixes should name `bunx x`. Only where it resolves to the app's own CLI: with
- * no local bin, `bunx x` fetches whatever npm calls `x`, and a global `x` is what ran anyway. An
- * entry point with its own name (`invocation`, `create-ultimate`) already names its runner.
- */
-const readerFor = (cwd: string, invocation: string | undefined): ReaderOptions => {
-  if (invocation !== undefined) return {};
-  for (let dir = cwd; ; dir = dirname(dir)) {
-    if (LOCAL_BINS.some((bin) => existsSync(join(dir, 'node_modules', '.bin', bin)))) {
-      return { bunxRunner: true };
-    }
-    if (dirname(dir) === dir) return {};
-  }
 };
 
 const errorResult = (command: string, error: unknown): CommandResult => ({
@@ -112,14 +93,17 @@ export function typedWords(argv: readonly string[]): readonly string[] {
 }
 
 export async function dispatch(options: DispatchOptions): Promise<number> {
-  const earlyReader = readerFor(options.cwd, options.invocation);
+  // Off the directory the process started in, where the reader's shell stands: `--cwd` moves the
+  // command and no shell, so an app it names links nothing for the line's reader.
+  const runner = cliRunner(options.cwd, options.env);
+  const reader = { runner };
   // Its own branch, ahead of the parse: an unsupported Bun is a fact about the environment and
   // outranks anything argv says.
   try {
     requireBunVersion(options.bunVersion);
   } catch (error) {
     const failure = errorResult('x', error);
-    sinkFor(failure, options)(render(failure, wantsJson(options.argv), false, earlyReader));
+    sinkFor(failure, options)(render(failure, wantsJson(options.argv), false, reader));
     return 1;
   }
 
@@ -130,7 +114,7 @@ export async function dispatch(options: DispatchOptions): Promise<number> {
     // `wantsJson`, not `includes('--json')`: a typo'd flag or a typo'd command is exactly the case
     // an agent hits while always passing `-j`, and the short form rendered prose it then parsed.
     const result = errorResult('x', error);
-    sinkFor(result, options)(render(result, wantsJson(options.argv), false, earlyReader));
+    sinkFor(result, options)(render(result, wantsJson(options.argv), false, reader));
     return 1;
   }
 
@@ -143,7 +127,7 @@ export async function dispatch(options: DispatchOptions): Promise<number> {
         known: SPECS.map((spec) => spec.name),
       }),
     );
-    sinkFor(result, options)(render(result, args.json, false, earlyReader));
+    sinkFor(result, options)(render(result, args.json, false, reader));
     return 1;
   }
 
@@ -165,7 +149,6 @@ export async function dispatch(options: DispatchOptions): Promise<number> {
     options.env,
     await rootEnvChanges({ cwd, processCwd: options.cwd, env: options.env }),
   );
-  const reader = readerFor(cwd, options.invocation);
   const ctx: CommandContext = {
     args: helpArgs,
     cwd,
@@ -181,7 +164,12 @@ export async function dispatch(options: DispatchOptions): Promise<number> {
   const callerStream = currentLogStream();
   // What this process renders outside `render`: an HTTP body, the overlay, an MCP answer, a log
   // line. `x dev` and `x mcp serve` go on rendering until their `hold` ends, below.
-  const unspell = reader.bunxRunner === true ? installFixSpelling(runnableFix) : undefined;
+  // `bunx x` or nothing, and by the link alone: a server's answer goes to callers as well, and
+  // neither a path of this machine nor a wrapper's name is a command of theirs.
+  const unspell =
+    cliRunner(options.cwd, {}) === LINKED_RUNNER
+      ? installFixSpelling((fix) => runnableFix(fix, LINKED_RUNNER))
+      : undefined;
   try {
     // `--json` means fd 1 carries ONE document, and every command that boots an app logs through
     // core's module-scope `logger`, whose default writer is stdout: `x db migrate --json` printed

@@ -7,7 +7,7 @@ import { rm } from 'node:fs/promises'; // why: Bun has no recursive remove, only
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
 import { isolateDeclaredTags } from '@ultimat3/cache';
-import { NotImplementedError, resetLifecycle } from '@ultimat3/core';
+import { NotImplementedError, resetLifecycle, teeLogLines } from '@ultimat3/core';
 import { bindFreePorts } from '@ultimat3/testing';
 import type { DevServer } from './cmd-dev';
 import { startDev } from './cmd-dev';
@@ -30,6 +30,8 @@ export interface BootedDev {
   readonly root: string;
   /** The `METRICS_PORT` this boot was handed — read inside a test, as `server` is. */
   readonly metricsPort: number;
+  /** What this boot and everything after it logged; nothing of a boot that met a taken port. */
+  readonly logLines: readonly string[];
   fetchDev(path: string, init?: RequestInit): Promise<Response>;
   /** A statement for `/_x/db`: POSTed in the body — a GET naming `sql` is refused (a cross-site `<img>`). */
   runSql(sql: string): Promise<Response>;
@@ -47,14 +49,21 @@ export function bootDevFixture(
     tls?: ListenerTls;
     /** Laid over the fixture's own env: what a developer's `.env` would add. */
     env?: Readonly<Record<string, string>>;
+    /** The first boot meets a `METRICS_PORT` somebody holds, so the one that stands is the second. */
+    firstPortTaken?: boolean;
   } = {},
 ): BootedDev {
-  const { env: extraEnv, ...listen } = options;
+  const { env: extraEnv, firstPortTaken = false, ...listen } = options;
   const root = processRoot(join(import.meta.dir, '..', base));
   let server: DevServer | undefined;
   let metricsPort: number | undefined;
+  const logLines: string[] = [];
+  let untee: (() => void) | undefined;
 
   beforeAll(async () => {
+    untee = teeLogLines((line) => {
+      logLines.push(line);
+    });
     await rm(root, { recursive: true, force: true });
     for (const [path, contents] of Object.entries(FILES))
       await Bun.write(join(root, path), contents);
@@ -62,16 +71,29 @@ export function bootDevFixture(
     // Port 0 never collides with a running `x dev`; `x dev` ignoring either env value is under test.
     // `METRICS_PORT` is read as a NAMED port, so it can be neither 0 nor 9090: `x dev` binds it, and
     // one another process took first is its `X_PORT_IN_USE`, booted again on a fresh one.
-    server = await bindFreePorts(async ([port = 0]) => {
-      metricsPort = port;
-      return startDev({
-        root,
-        port: 0,
-        ...listen,
-        env: { ...extraEnv, METRICS_PORT: String(port), BUILD_ID: 'stamped-7' },
-        roles: ['web', 'sync', 'worker', 'scheduler'],
+    // On the name `x dev` binds that port to: a listener on another address need not be in its way.
+    const holder = firstPortTaken
+      ? Bun.serve({ port: 0, hostname: 'localhost', fetch: () => new Response() })
+      : undefined;
+    let held = holder?.port;
+    try {
+      server = await bindFreePorts(async ([free = 0]) => {
+        const port = held ?? free;
+        held = undefined;
+        metricsPort = port;
+        logLines.length = 0;
+        return startDev({
+          root,
+          port: 0,
+          ...listen,
+          env: { ...extraEnv, METRICS_PORT: String(port), BUILD_ID: 'stamped-7' },
+          roles: ['web', 'sync', 'worker', 'scheduler'],
+        });
       });
-    });
+      if (holder !== undefined) expect(metricsPort).not.toBe(holder.port);
+    } finally {
+      await holder?.stop(true);
+    }
   }, BOOT_TIMEOUT_MS);
 
   // `declareTags` is additive and process-wide, so a `devfixture` tag a file declares turned on
@@ -86,6 +108,7 @@ export function bootDevFixture(
       await server?.stop();
       await rm(root, { recursive: true, force: true });
     } finally {
+      untee?.();
       resetRegistries();
       restoreTags();
       resetLifecycle(); // `stop()` drained it: a later file's request would answer 503 X_DRAINING
@@ -118,6 +141,7 @@ export function bootDevFixture(
         metricsPort ?? expect.unreachable('dev.metricsPort was read before beforeAll booted it')
       );
     },
+    logLines,
     fetchDev,
     runSql: (sql) =>
       fetchDev('/_x/db?json=1', {

@@ -8,6 +8,8 @@ import { describe, expect, test } from 'bun:test';
 import {
   click,
   currentTab,
+  hold,
+  holdRequest,
   noBrowser,
   read,
   sameDocument,
@@ -80,6 +82,35 @@ describe.skipIf(noBrowser)('client navigation · history and scroll', () => {
         'document.title === "Tall" && window.__xNavigation !== undefined && scrollY === 1500',
         'Tall again, where it was',
       );
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'back from a document page is the page pressed on, one left while it still loads too',
+    async () => {
+      await start('/a');
+      const lastByte = hold('GET /last.png full');
+      const answer = holdRequest('GET /doc soft');
+      await read(`location.assign('/unfinished')`);
+      await currentTab().waitFor(
+        'document.title === "Unfinished" && window.__xNavigation !== undefined',
+        'the page, its router up',
+      );
+      await currentTab().pointerClick('#to-doc');
+      // The browser counts a press for some seconds only: the answer here comes after them.
+      await currentTab().waitFor(
+        'navigator.userActivation.hasBeenActive && !navigator.userActivation.isActive',
+        'the press, no longer counted',
+        20_000,
+      );
+      expect(await read('document.readyState')).toBe('interactive');
+      answer();
+      await currentTab().waitFor('document.title === "Doc"', 'Doc');
+      lastByte();
+      await read('history.back()');
+      await currentTab().waitFor('document.title !== "Doc"', 'the page before');
+      expect(await read('location.pathname')).toBe('/unfinished');
     },
     TIMEOUT_MS,
   );

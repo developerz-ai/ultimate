@@ -150,6 +150,7 @@ export {
   RecordRejectedError,
   ServerRenderLiveError,
   SyncUnconfiguredError,
+  TopicForbiddenError,
 } from './page-errors';
 // Re-exported, never re-declared: `RealtimeError` lives in `realtime-error.ts`, the four
 // replication errors in `replication-errors.ts` and the browser-reachable refusals in
@@ -166,18 +167,6 @@ export {
   ReplicationTlsError,
   ReplicatorSlotHeldError,
 } from './replication-errors';
-
-/** Subscribe (or an actor change) denied by the topic's policy. Never leaks the topic's data. */
-export class TopicForbiddenError extends RealtimeError {
-  constructor(args: { topic: string; actorId: string | null; reason: string }) {
-    super({
-      code: 'X_TOPIC_FORBIDDEN',
-      cause: `actor ${args.actorId ?? '<anonymous>'} may not subscribe to "${args.topic}": ${args.reason}`,
-      // The topic's first segment is its channel's name; the policy on that declaration decides.
-      fix: 'x policy list --json   # then widen the policy on the channel() declaration this topic belongs to, or subscribe as an actor it allows',
-    });
-  }
-}
 
 /**
  * Load shedding, not a crash: a socket, a tenant, an actor or this node asked for more than its cap.

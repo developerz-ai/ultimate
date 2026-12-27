@@ -43,6 +43,25 @@ describe('unit · template-db · rowSecurity', () => {
     expect(new URL(db.url).pathname).toBe('/tpl_w1');
   });
 
+  // A `?user=` wins over the URL's own: the suite would serve as it, and see every tenant's rows.
+  test('a user the admin URL names in its query is neither the migrator nor the app role', async () => {
+    const { connect } = recorder();
+    const migrated: string[] = [];
+    const db = await acquireWorkerDatabase(
+      {
+        adminUrl: `${ADMIN}?user=ultimate&password=ultimate`,
+        templateName: 'tpl',
+        rowSecurity: true,
+        migrate: async (url) => {
+          migrated.push(url);
+        },
+      },
+      { env: { ULTIMATE_TEST_WORKER: '1' }, connect },
+    );
+    const users = [...migrated, db.url].map((url) => new Bun.SQL(url).options.username);
+    expect(users).toEqual([MIGRATOR_ROLE, APP_ROLE]);
+  });
+
   // An advisory lock exists in one database only: taken in the template, it would hold nobody.
   test('the roles have a lock of their own, on the admin connection and inside the template lock', async () => {
     const { log, connect } = recorder();

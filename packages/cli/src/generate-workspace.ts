@@ -18,6 +18,7 @@ import { readName } from './generate-kinds';
 import { planWrites, writeFiles } from './generate-write';
 import { msg } from './messages';
 import type { CommandResult } from './output';
+import { fixForReader } from './output-findings';
 import type { ParsedArgs } from './parse';
 import { flagBool } from './parse';
 import { quoteArg } from './shell-quote';
@@ -39,7 +40,7 @@ export const isWorkspaceKind = (kind: Generator): kind is WorkspaceKind =>
 const APP_LOCAL: ReadonlySet<Generator> = new Set<Generator>(['route', 'island', 'query']);
 
 /** The next commands after a new workspace: link it, then gate only what changed. */
-export const WORKSPACE_NEXT = ['bun install', 'bunx x verify --changed --dirty'] as const;
+export const WORKSPACE_NEXT = ['bun install', 'x verify --changed --dirty'] as const;
 
 /** One name, one workspace: `apps/<n>` and `packages/<n>` are both `@<scope>/<n>`. */
 export class WorkspaceNameTakenError extends UltimateError {
@@ -112,7 +113,7 @@ export async function runWorkspace(
     ? await planWrites(root, files, force, invocation, name)
     : await writeFiles(root, files, force, invocation, name);
   const ok = report.conflicts.length === 0;
-  const next = ok && !dryRun ? [...WORKSPACE_NEXT] : [];
+  const next = ok && !dryRun ? WORKSPACE_NEXT.map((step) => fixForReader(step, ctx.reader)) : [];
   const count = report.written.length;
   return {
     ok,

@@ -7,6 +7,14 @@
 // Imported bare by `index.ts` (a page rebuilds a node's refusal by code in `refusalError`, and
 // `page-errors.ts` constructs codes from here without importing it) and by `errors.ts`, so
 // constructing a server refusal registers too.
+//
+// The whole table stays in the browser ON PURPOSE, including codes a server throws. A refusal that
+// arrives over the socket carries only a code and NO title: `client-frames.ts`' `refusalError`
+// rebuilds a bare `UltimateError` by code, and `sync-protocol.ts`' `toWireError` sends code, cause
+// and fix without one. So a code a browser can RECEIVE needs its title here even when no page module
+// constructs it — the same reason `X_INPUT_INVALID` is kept in `action/src/error-titles.ts` (#1891).
+// `X_TOPIC_FORBIDDEN` is one of these: a denied subscribe arrives as a socket ack refusal, so its
+// title and registration stay put. Never trim this list to the codes a page constructs.
 
 // From `/page`, never core's barrel: this module is in every island chunk that reaches realtime,
 // and the barrel's own anchors are core's and schema's titles tables — 4,571 B minified of titles

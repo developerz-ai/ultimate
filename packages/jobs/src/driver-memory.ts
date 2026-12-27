@@ -86,7 +86,7 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
       ) {
         return Promise.reject(new LeaseLostError({ job: by.job, jobId: by.jobId }));
       }
-      return stepStore.put(record);
+      return stepStore.put(record, by);
     },
   };
   const backfills = options.backfills ?? memoryBackfillLedger(clock);

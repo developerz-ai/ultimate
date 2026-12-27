@@ -93,11 +93,15 @@ export function sortSurface<T>(input: SortSurfaceInput<T>): JSX.Element {
     () => true,
   );
   /**
-   * Touch has no Shift+click: a finger held on a card ticks its box. Callback mode only. A card
-   * that leaves while the finger is still down takes its pending press with it.
+   * Touch has no Shift+click: a finger held on a card ticks its box. Callback mode only, which is
+   * asked as the press fires, for `onChange` may come and go: with none the press is let go, and the
+   * menu and the click after it are the browser's. A card that leaves while the finger is still down
+   * takes its pending press with it.
    */
   const bindPress = (id: string, el: HTMLElement, cleanup: RefCleanup): void => {
-    if (selectionOf()?.onChange !== undefined) cleanup(bindLongPress(el, () => select.toggle(id)));
+    if (!selectable) return;
+    const reset = bindLongPress(el, () => (select.live() ? select.toggle(id) : reset()));
+    cleanup(reset);
   };
 
   const hidden = (name: string | null, value: string): JSX.Element =>

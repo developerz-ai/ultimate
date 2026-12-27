@@ -34,13 +34,18 @@ const BOOT = `
     islands: () => islandBundle([]),
     realtime: { enabled: true },
   });
-  console.log(JSON.stringify(routes.map((route) => route.meta)));
+  const asksNobody = (meta) => meta.authenticate !== undefined && meta.authenticate() === null;
+  console.log(JSON.stringify(routes.map(({ meta }) => ({ ...meta, asksNobody: asksNobody(meta) }))));
   process.exit(0);`;
 
 interface MetaSeen {
   readonly name: string;
   readonly tags?: readonly string[];
   readonly rateLimit?: string;
+  readonly rateLimitScope?: string;
+  readonly auth: string;
+  /** `RouteMeta.authenticate` is a function, which JSON would drop. */
+  readonly asksNobody: boolean;
 }
 
 const dummyRouteMetas = async (): Promise<readonly MetaSeen[]> => {
@@ -69,13 +74,16 @@ const isAsset = (meta: MetaSeen): boolean =>
   meta.name.startsWith('assets.') || (meta.tags ?? []).includes(ASSET_ROUTE_TAG);
 
 describe('unit · assetRouteMeta', () => {
-  test('writes the tag and the bucket, and keeps what the route declared', () => {
-    expect(assetRouteMeta({ name: 'assets.x', auth: 'public' })).toEqual({
+  test('writes the tag, the bucket and that nobody is asked, and keeps what the route declared', () => {
+    const { authenticate, ...meta } = assetRouteMeta({ name: 'assets.x', auth: 'public' });
+    expect(meta).toEqual({
       name: 'assets.x',
       auth: 'public',
       tags: ['assets'],
       rateLimit: 'assets',
+      rateLimitScope: 'process',
     });
+    expect(authenticate).toBeDefined();
   });
 
   test('the bucket it names ships in the default table, so it never falls through to default', () => {
@@ -106,11 +114,16 @@ describe('unit · the reference app’s asset routes', () => {
     const media = assets.find((meta) => meta.name === 'assets.media');
     expect(media?.tags).toContain(ASSET_ROUTE_TAG);
     expect(media?.rateLimit).toBeUndefined();
+    // And it stays behind the session: a tenant's uploads are never served as a built file is.
+    expect(media).toMatchObject({ auth: 'required', asksNobody: false });
+    expect(media?.rateLimitScope).toBeUndefined();
     const wrong = assets
       .filter((meta) => !Object.hasOwn(ON_DEFAULT, meta.name))
       .filter(
         (meta) =>
           meta.rateLimit !== ASSET_RATE_LIMIT_BUCKET ||
+          meta.rateLimitScope !== 'process' ||
+          !meta.asksNobody ||
           !(meta.tags ?? []).includes(ASSET_ROUTE_TAG),
       )
       .map((meta) => `${meta.name} → ${meta.rateLimit ?? '(default)'}`);

@@ -29,6 +29,7 @@ export interface ToolGateCall {
 export type ToolGate = (call: ToolGateCall, run: () => Promise<unknown>) => Promise<unknown>;
 
 const gates = new Map<string, ToolGate>();
+let revision = 0;
 
 /**
  * First registered keeps the name; a later one for it is a no-op, never an error. Two
@@ -36,7 +37,19 @@ const gates = new Map<string, ToolGate>();
  * check by identity would trip on the fresh closure a re-evaluated module hands in.
  */
 export function registerToolGate(names: readonly string[], gate: ToolGate): void {
-  for (const name of names) if (!gates.has(name)) gates.set(name, gate);
+  for (const name of names) {
+    if (gates.has(name)) continue;
+    gates.set(name, gate);
+    revision += 1;
+  }
+}
+
+/**
+ * Moves whenever `toolGateFor` could answer otherwise than before. What is worked out from the gates
+ * of many tools is kept beside this number, instead of asking for each tool again.
+ */
+export function toolGateRevision(): number {
+  return revision;
 }
 
 /** Read at CALL time: the module declaring a gate may evaluate after the agent listing the tool. */
@@ -71,6 +84,7 @@ export function knownToolNames(): readonly string[] {
  */
 export function clearToolGates(): void {
   gates.clear();
+  revision += 1;
   noted.clear();
 }
 

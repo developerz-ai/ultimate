@@ -173,6 +173,14 @@ export function mayBeConstraintBacked(index: IndexDescription): boolean {
   );
 }
 
+/** The constraint a recorded index may belong to, taken off it: `drop index` is `2BP01` on one's. */
+export const unhookIndex = (table: string, index: IndexDescription): readonly string[] =>
+  mayBeConstraintBacked(index)
+    ? [
+        `alter table ${identifier(table).text} drop constraint if exists ${identifier(index.name).text};`,
+      ]
+    : [];
+
 /**
  * A RECORDED index as a declaration this generator can emit again — `declaredMethod`, never a
  * cast: the recorded side is typed open because the catalog shares the shape, and a method this

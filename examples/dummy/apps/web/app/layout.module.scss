@@ -59,6 +59,20 @@
   inline-size: 100%;
 }
 
+// The reload, offered with no script: the framework marks an island whose script the server no longer
+// has with the status, and one it only waits for (a server that is restarting) with a message.
+.outdated {
+  display: none;
+  margin: 0;
+  padding-block: var(--space-2);
+  padding-inline: var(--space-4);
+  text-align: center;
+
+  [data-x-failed='404'] > & {
+    display: block;
+  }
+}
+
 // The sign-out control: a native form, so it works before any script. Styled as a quiet link.
 .signOut {
   margin-inline-start: auto;

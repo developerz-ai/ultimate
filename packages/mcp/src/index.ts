@@ -221,7 +221,7 @@ export type {
   McpOAuthStart,
   McpOAuthTokens,
 } from './remote-oauth';
-export { mcpOAuthClient } from './remote-oauth';
+export { mcpIssuerMatches, mcpOAuthClient } from './remote-oauth';
 export type { DeclaredMcpServer, McpTools, McpToolsDef, RemoteToolAction } from './remote-tools';
 export { declaredMcpServers, mcpTools } from './remote-tools';
 export type {
@@ -246,6 +246,7 @@ export type { McpInstructions, McpServerVoice } from './server-voice';
 export type { McpSurfaceBudget, McpSurfaceSize } from './surface-budget';
 export { assertMcpSurfaceBudget, measureMcpSurface } from './surface-budget';
 export type { McpTenant, McpTenantEntry } from './tenant';
+export { toolErrorOf } from './tool-thrown';
 export type {
   McpHttpTransportInput,
   McpProtectedResource,

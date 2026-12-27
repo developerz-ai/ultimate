@@ -52,6 +52,12 @@ interface ConfirmDialogBase {
 export interface ConfirmDialogPostProps extends ConfirmDialogBase {
   action: string;
   /**
+   * What the confirm button shows in place of `confirmLabel`, for words that follow a choice in the
+   * dialog: two spans, and a `:has(:checked)` rule that hides one, need no script. The text that shows
+   * is the button's name. Read once, as the label is; what is reactive inside it stays so.
+   */
+  confirmContent?: JSX.Element | undefined;
+  /**
    * The inner form's `id`. A control outside the dialog — the ticked rows of a table — joins the
    * form with `form="<formId>"`, so a selected batch is confirmed on the page it was selected on.
    * With `action` the form posts natively and those controls go with the post; with `onConfirm`
@@ -74,6 +80,12 @@ export interface ConfirmDialogPostProps extends ConfirmDialogBase {
  */
 export interface ConfirmDialogIslandProps extends ConfirmDialogBase {
   onConfirm: (data: FormData) => Promise<string | undefined>;
+  /**
+   * What the confirm button shows in place of `confirmLabel`, for words that follow a choice in the
+   * dialog: two spans, and a `:has(:checked)` rule that hides one, need no script. The text that shows
+   * is the button's name. Read once, as the label is; what is reactive inside it stays so.
+   */
+  confirmContent?: JSX.Element | undefined;
   /**
    * The inner form's `id`. A control outside the dialog — the ticked rows of a table — joins the
    * form with `form="<formId>"`, so a selected batch is confirmed on the page it was selected on.
@@ -98,6 +110,7 @@ export function ConfirmDialog(props: ConfirmDialogProps): JSX.Element {
   const id = props.id ?? useId('confirm');
   const titleId = `${id}-title`;
   const confirmLabel = confirmLabelOf(props.confirmLabel);
+  const confirmContent = props.confirmContent ?? confirmLabel;
   const [state, setState] = rt.createSignal<ConfirmState>(CONFIRM_IDLE);
   let dialog: HTMLDialogElement | undefined;
 
@@ -197,7 +210,7 @@ export function ConfirmDialog(props: ConfirmDialogProps): JSX.Element {
                     )}
                     aria-busy={state().kind === 'busy' ? 'true' : undefined}
                   >
-                    <span class={buttonStyles['label']}>{confirmLabel}</span>
+                    <span class={buttonStyles['label']}>{confirmContent}</span>
                   </button>
                 </div>
               }

@@ -17,7 +17,7 @@ const source =
 // The NEGATIVE of a named layer is still a named layer — \`calc(-1 * #{tokens.z(raised)})\` puts a
 // decoration behind its own stacking context — so a \`-1 *\` beside a token is not a number.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -74,10 +74,13 @@ const layerFor = (value: number): string => {
 };
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function rawZIndexes(files: readonly StyleFile[]): readonly Finding[] {
+export function rawZIndexes(
+  files: readonly StyleFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const scss = blankComments(file.scss);
+    const scss = memo?.(blankComments, file.scss, 'x:two-pass-comments:v1') ?? blankComments(file.scss);
     const ns = namespaceOf(file.scss);
     for (const match of scss.matchAll(Z_INDEX)) {
       const value = (match[1] ?? '').trim();
@@ -101,7 +104,10 @@ export const guard: Guard = {
   summary: 'a z-index is a named layer, never a number',
   async check(_root, sources) {
     const sheets = await sources.files('{apps,packages}/**/*.scss');
-    return rawZIndexes(sheets.map((file) => ({ path: file.path, scss: file.text })));
+    return rawZIndexes(
+      sheets.map((file) => ({ path: file.path, scss: file.text })),
+      sources.memoBlank,
+    );
   },
 };
 `;

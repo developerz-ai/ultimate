@@ -15,6 +15,7 @@ import {
 } from '../../packages/core/src/secrets';
 import { parsePgTimestamp, parsePgTimestamptz } from '../../packages/db/src/pg-instant';
 import { parsePosition } from '../../packages/db/src/replica-position';
+import { unescapedName } from '../../packages/db/src/sql-tokens';
 import { decodeAggregate } from '../../packages/entity/src/aggregate-decode';
 import { parsePgArray } from '../../packages/entity/src/pg-array-literal';
 import { decodeSettleResult } from '../../packages/jobs/src/settle-result';
@@ -48,6 +49,16 @@ function jobResult(stored: string): void {
 }
 
 export const STORED_ROWS: readonly InputRow[] = [
+  {
+    name: "A quoted name with escapes, in a migration's own SQL",
+    reads: ['packages/db/src/sql-tokens.ts#unescapedName'],
+    limit: BODY_LIMIT,
+    run: (text) => {
+      unescapedName(text, text, 0);
+    },
+    starts: ['uescape ', "uescape '!'"],
+    pumps: ['\\0061', '\\\\', '/* */', '--\n', '/*'],
+  },
   {
     name: 'A Postgres array, timestamp and position',
     reads: [

@@ -10,7 +10,7 @@ import { type ChangeEvent, formatLsn } from '../../packages/realtime/src/changef
 import type { LiveQueryDefinition } from '../../packages/realtime/src/live-contract';
 import { LiveQueryRegistry } from '../../packages/realtime/src/live-query';
 import { SyncSocket, type WsLike } from '../../packages/realtime/src/socket';
-import { parseScriptArgs } from '../lib/args';
+import { flagString, parseScriptArgs } from '../lib/args';
 
 export interface FanoutBenchResult {
   readonly windows: number;
@@ -87,8 +87,8 @@ export async function benchFanout(windows: number, changes: number): Promise<Fan
 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  const windows = Number(args.flags.get('windows') ?? 10_000);
-  const changes = Number(args.flags.get('changes') ?? 5_000);
+  const windows = Number(flagString(args, 'windows') ?? 10_000);
+  const changes = Number(flagString(args, 'changes') ?? 5_000);
   const result = await benchFanout(windows, changes);
   if (args.json) console.log(JSON.stringify(result, null, 2));
   else

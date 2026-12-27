@@ -20,7 +20,7 @@ import {
 import { appManifest } from './app-manifest';
 import { checkBudgets, declaredFileOf, readBuildStats } from './budgets';
 import { unweighedBudgetWarnings } from './budgets-unmeasured';
-import type { IslandBundle } from './island-bundle';
+import { buildIslands, islandBundle } from './island-bundle';
 import { prerenderSite } from './prerender';
 import { weighRoute } from './prerender-weigh';
 import { processRoot } from './process-root-fixture';
@@ -91,7 +91,101 @@ async function weigh() {
 
 const withRow = (one: Post): boolean => one.title !== undefined;
 
+const BELL = 'apps/web/shared/bell.island.tsx';
+const formPage = (name: string): string => `apps/web/app/${name}/page.tsx`;
+const solidIsland = (label: string): string => `
+import { createMemo, createSignal } from 'solid-js';
+import { render } from '@solidjs/web';
+export function mount(el: HTMLElement): () => void {
+  const [count, setCount] = createSignal(0);
+  const text = createMemo(() => '${label}' + String(count()));
+  return render(() => <button onClick={() => setCount((n) => n + 1)}>{text()}</button>, el);
+}
+`;
+
+/** The bell alone on about, beside a second Solid group on feed: two served forms of one file. */
+async function routeForms() {
+  await Bun.write(join(root, BELL), solidIsland('bell'));
+  await Bun.write(
+    join(root, 'apps/web/shared/frame.tsx'),
+    `import { island } from '@ultimat3/render';\nconst Bell = island({ src: '~/${BELL}' });\nexport const Frame = (p: { children: unknown }) => <div><Bell />{p.children}</div>;\n`,
+  );
+  await Bun.write(join(root, 'apps/web/app/feed/feed.island.tsx'), solidIsland('feed'));
+  for (const name of ['about', 'feed']) {
+    await Bun.write(
+      join(root, formPage(name)),
+      `import { island } from '@ultimat3/render';\nimport { Frame } from '../../shared/frame';\n${name === 'feed' ? "const Own = island({ src: './feed.island.tsx' });\n" : ''}export const Page = () => <Frame>${name === 'feed' ? '<Own />' : 'about'}</Frame>;\n`,
+    );
+  }
+  const bundle = await buildIslands(root, { reuse: false });
+  const about = bundle.resolverFor(formPage('about'))(`~/${BELL}`);
+  const feed = bundle.resolverFor(formPage('feed'))(`~/${BELL}`);
+  expect(feed).not.toBe(about);
+  expect(bundle.chunkAt(about)?.file).toBe(BELL);
+  expect(bundle.chunkAt(feed)?.routes).toContain(formPage('feed'));
+  const register = (budgets: Readonly<Record<string, string>>, omit = false) => {
+    clearRoutes();
+    for (const name of ['about', 'feed']) {
+      const Bell = island({ src: `~/${BELL}` });
+      const Own = island({ src: './feed.island.tsx' });
+      registerRoute({
+        file: formPage(name),
+        config: {
+          ...defineRoute({
+            render: 'ssr',
+            hydrate: 'idle',
+            offline: 'runtime',
+            budget: { js: budgets[name] ?? '1mb' },
+            meta: () => ({ title: name, description: name }),
+          }),
+          islands: [
+            { moduleId: 'bell', src: `~/${BELL}`, propKeys: [], tag: 'div' },
+            ...(name === 'feed'
+              ? [{ moduleId: 'feed', src: './feed.island.tsx', propKeys: [], tag: 'div' as const }]
+              : []),
+          ],
+        },
+        component: () => [
+          ...(omit && name === 'feed' ? [] : [Bell({ children: 'bell' })]),
+          ...(name === 'feed' ? [Own({ children: 'feed' })] : []),
+        ],
+      });
+    }
+  };
+  return { register };
+}
+
 describe('x build --target static · a page weighed in another state than the one it serves', () => {
+  test('each route weighs the shared island form its document serves', async () => {
+    const { register } = await routeForms();
+    register({});
+    await weigh();
+    const baseline = (await readBuildStats(root))?.routes ?? [];
+    expect(baseline.map((row) => row.path).sort()).toEqual(['/about', '/feed']);
+    const budgets = Object.fromEntries(
+      baseline.map((row) => [row.path.slice(1), `${row.jsBytes}b`]),
+    );
+    register(budgets);
+    const { findings, warnings } = await weigh();
+    expect((await readBuildStats(root))?.routes).toEqual(baseline);
+    expect({ findings, warnings }).toEqual({ findings: [], warnings: [] });
+  });
+
+  test('a genuinely omitted route-specific form still leaves its budget unproven', async () => {
+    const { register } = await routeForms();
+    register({});
+    await weigh();
+    const baseline = (await readBuildStats(root))?.routes ?? [];
+    const feed = baseline.find((row) => row.path === '/feed') ?? expect.unreachable('no feed row');
+    // Leave enough for the own island, but not for the bell the document omitted.
+    register({ feed: `${feed.jsBytes - 1}b` }, true);
+    const { findings, warnings } = await weigh();
+    expect(findings).toEqual([]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('/feed was weighed at /feed without');
+    expect(warnings[0]).toContain(BELL);
+  });
+
   test('a load that answered 404 is weighed, and said to be the not-found page', async () => {
     await post({ js: '60kb', params: { id: 'nope' } }, withRow);
     const { jsBytes, findings, warnings } = await weigh();
@@ -163,14 +257,7 @@ async function weighPages(
   const entry = routeFor('/posts/:id') ?? expect.unreachable('no route');
   const file = PAGE.replace('page.tsx', 'editor.island.tsx');
   const editor = { file, moduleId: 'editor', url: '/islands/editor.js', code: '', bytes: 9000 };
-  const islands: IslandBundle = {
-    chunks: [{ ...editor, imports: [] }],
-    shared: [],
-    resolverFor: () => () => editor.url,
-    realtime: new Map(),
-    chunkAt: () => undefined,
-    assetAt: () => undefined,
-  };
+  const islands = islandBundle([{ ...editor, imports: [] }]);
   const { unmeasured } = await weighRoute({
     entry: {
       ...entry,

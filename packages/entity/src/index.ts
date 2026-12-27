@@ -125,7 +125,7 @@ export type { PgArray } from './pg-array-literal';
 export { parsePgArray } from './pg-array-literal';
 export type { PostgresDriverOptions } from './pg-driver';
 export { postgresDriver, postgresRepo } from './pg-driver';
-export { decodeRow } from './pg-row';
+export { decodeRow, decodeRows } from './pg-row';
 export { postgresTransactor } from './pg-transactor';
 export { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from './plan';
 export type {

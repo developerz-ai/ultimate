@@ -15,7 +15,7 @@ import type { PostgresClient } from '../../packages/db/src/index';
 import { postgresClient, raw } from '../../packages/db/src/index';
 import { postgresJobDriver } from '../../packages/jobs/src/driver-pg';
 import { SQL_JOBS_TABLE } from '../../packages/jobs/src/driver-pg-sql';
-import { parseScriptArgs } from '../lib/args';
+import { flagString, parseScriptArgs } from '../lib/args';
 import { ScriptError } from '../lib/script-error';
 import { boxFacts } from './http-hello';
 import {
@@ -177,8 +177,8 @@ export function workerArgs(
   env: Readonly<Record<string, string | undefined>>,
 ) {
   const args = parseScriptArgs(argv);
-  const base = args.flags.get('url') ?? env['TEST_DATABASE_URL'];
-  const counts = parseWorkerCounts(args.flags.get('workers'));
+  const base = flagString(args, 'url') ?? env['TEST_DATABASE_URL'];
+  const counts = parseWorkerCounts(flagString(args, 'workers'));
   if (typeof base !== 'string' || counts === undefined) {
     throw new ScriptError({
       code: 'X_CLI_BAD_FLAG',
@@ -187,7 +187,7 @@ export function workerArgs(
       fix: 'bun run scripts/bench/worker-throughput.bench.ts --url postgres://ultimate:ultimate@127.0.0.1:5432/postgres --workers 1,4,16',
     });
   }
-  const out = args.flags.get('out');
+  const out = flagString(args, 'out');
   return { base, counts, out: typeof out === 'string' ? out : undefined, json: args.json };
 }
 

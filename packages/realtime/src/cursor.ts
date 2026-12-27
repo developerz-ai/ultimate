@@ -51,7 +51,7 @@ export interface LiveCursor {
   readonly qid: string;
   /** Last lsn the subscriber has applied. Lexicographically comparable (see `formatLsn`). */
   readonly lsn: string;
-  /** Last-seen row ids, truncated at `CURSOR_ID_LIMIT`. */
+  /** Last-seen rows by record key, which is the `id` but for some keys; truncated at `CURSOR_ID_LIMIT`. */
   readonly ids: readonly string[];
   readonly at: number;
   /**
@@ -148,11 +148,12 @@ export function makeCursor(
   lsn: string,
   rows: readonly LiveRow[],
   now: number,
+  rowKey: ((row: LiveRow) => string) | null = null,
 ): LiveCursor {
   return {
     qid,
     lsn,
-    ids: rows.slice(0, CURSOR_ID_LIMIT).map((r) => r.id),
+    ids: rows.slice(0, CURSOR_ID_LIMIT).map((row) => (rowKey === null ? row.id : rowKey(row))),
     at: now,
   };
 }
@@ -221,8 +222,8 @@ export function advance(
   }
   const ids = new Set(cursor.ids);
   for (const patch of patches) {
-    if (patch.op === 'delete') ids.delete(patch.id);
-    else if (patch.op === 'insert') ids.add(patch.id);
+    if (patch.op === 'delete') ids.delete(patch.key ?? patch.id);
+    else if (patch.op === 'insert') ids.add(patch.key ?? patch.id);
   }
   return {
     qid: cursor.qid,

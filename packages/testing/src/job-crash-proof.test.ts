@@ -120,7 +120,7 @@ describe('crashProof: every boundary of the probe job, killed', () => {
       await step.sleep('1h');
     });
     expect((await crashProof(sleeping, ORDER)).reruns).toContainEqual({
-      boundary: 'sleep:1h',
+      boundary: 'sleep:1h (sleeping)',
       effect: 'network:POST pay.example/ping',
       clean: 2,
       rerun: 3,

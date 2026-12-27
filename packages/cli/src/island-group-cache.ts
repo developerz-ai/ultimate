@@ -32,7 +32,8 @@ export const ISLAND_CACHE_DIR = '.x/cache/islands';
 // 6: an entry names the packages it was built from, as installed.
 // 7: a group's effects and ownerless roots contain their errors, and it asks a vendor only for the
 // names it uses.
-const FORMAT = 7;
+// 8: an island's preload table names its files as they are served.
+const FORMAT = 8;
 
 /** An entry or a partial nobody read or wrote for this long is swept. */
 const SWEEP_AFTER_MS = 14 * 86_400_000;
@@ -102,6 +103,8 @@ export function groupKey(parts: {
   readonly compiler: string;
   /** Solid as one shared output (`island-vendor-link.ts`): other bytes, so another entry. */
   readonly vendor?: boolean;
+  /** `islands.minChunkSize`: folded chunks are other bytes, so another entry per size. */
+  readonly minChunkSize?: number;
   /** Solid's development build (`BuildIslandsOptions.development`): other bytes, another entry. */
   readonly development?: boolean;
   /**
@@ -126,6 +129,7 @@ export function groupKey(parts: {
       // (`island-vendor-link.ts`): an entry written under an older placeholder is another key.
       ...(parts.vendor === true ? ['vendor-solid-nonce'] : []),
       ...(parts.development === true ? ['solid-development'] : []),
+      ...((parts.minChunkSize ?? 0) === 0 ? [] : ['min-chunk-size', parts.minChunkSize]),
       ...(parts.coverageFrom === undefined ? [] : ['coverage', parts.coverageFrom]),
     ]),
   );

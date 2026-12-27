@@ -37,8 +37,8 @@ and the walkthrough lives there.
 
 ## The changelog is the record; the wiki section is the walkthrough
 
-The changelog is `docs/changelog/unreleased.md`, where a pending change's note waits, and one
-`docs/changelog/<version>.md` per release (`scripts/lib/changelog-store.ts`); `CHANGELOG.md` is the
+The changelog is `docs/changelog/unreleased/`, where each pending change's note waits in a file of its
+own, and one `docs/changelog/<version>.md` per release (`scripts/lib/changelog-store.ts`); `CHANGELOG.md` is the
 index. "`CHANGELOG.md`" below means the release's file.
 
 Link across, never duplicate. A table copied into both disagrees with itself by the next patch.

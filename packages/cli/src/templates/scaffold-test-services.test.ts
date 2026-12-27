@@ -45,7 +45,7 @@ describe('unit · the scaffolded test stack is fast and silent', () => {
 
   test('Postgres is the production major with durability and logging off', () => {
     const postgres = services()['postgres'];
-    expect(postgres?.image).toBe('postgres:18-alpine');
+    expect(postgres?.image).toMatch(/^postgres:18-alpine@/);
     // Postgres 18 images keep the cluster under /var/lib/postgresql/18: the tmpfs is the parent.
     expect(postgres?.tmpfs).toEqual(['/var/lib/postgresql']);
     const initdb = postgres?.environment?.['POSTGRES_INITDB_ARGS'] ?? '';

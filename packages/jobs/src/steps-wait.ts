@@ -12,6 +12,7 @@ import { JobEventInvalidError } from './errors-steps';
 import type { EventBus } from './events';
 import { eventBefore } from './events-cursor';
 import type { WaitForEventOptions } from './steps-api';
+import { DEFAULT_EVENT_POLL_MS } from './steps-api';
 import type { RunnerCore } from './steps-core';
 import { jsonForm } from './steps-output';
 import { isUndoMark } from './steps-owed';
@@ -52,9 +53,11 @@ export function waitForEventStep(core: RunnerCore) {
     core.claim(name);
     if (isUndoMark(event)) throw new EventNameReservedError({ job: jobName, step: name, event });
     const existing = await core.load(name);
+    const begun = existing === undefined;
     if (existing?.status === 'completed') {
       core.replayed(name);
-      return isWaitTimedOut(existing.output) ? undefined : answer(existing.output);
+      if (isWaitTimedOut(existing.output)) return undefined;
+      return core.judged(name, () => answer(existing.output));
     }
     await core.forwardOnly(name);
 
@@ -176,14 +179,25 @@ export function waitForEventStep(core: RunnerCore) {
       return value;
     };
 
-    const hit = await core.events?.find(
-      event,
-      correlationKey,
-      floor?.afterMs ?? startedAt,
-      floor?.afterId,
-      floor?.horizon,
-      since,
-    );
+    const search = async (): Promise<Hit | undefined> =>
+      core.events?.find(
+        event,
+        correlationKey,
+        floor?.afterMs ?? startedAt,
+        floor?.afterId,
+        floor?.horizon,
+        since,
+      );
+    // The publish that woke the run wakes it for this wait no second time, and a sleep beside it may
+    // have parked the body: with no answer from the bus the run is due at this wait's poll all the same,
+    // or its timeout. That one over, soon: at once would ask a bus that is down without a pause.
+    const left = deadline - at > 0 ? deadline - at : DEFAULT_EVENT_POLL_MS;
+    const again = at + Math.min(left, core.pollMs);
+    const asked = begun
+      ? undefined
+      : core.parking(new StepSuspension({ step: name, resumeAt: again, reason: 'event' }));
+    const hit = await search();
+    asked?.();
     if (hit !== undefined) return consume(hit);
 
     // `deadline` is on the BUS's clock, so the bus calls the timeout: asked only once this runner
@@ -224,19 +238,24 @@ export function waitForEventStep(core: RunnerCore) {
       ...(floor === undefined ? {} : { output: waitFloor(floor) }),
     });
     // A waking bus wakes only the runs it finds `waiting`, so an event committed between the first
-    // `find` and the write above woke nobody. Asked once more: one that commits after THIS read
-    // meets a `running` row, which the wake leaves alone, and is the backstop poll's.
-    if (core.events?.wakes === true) {
-      const late = await core.events.find(
-        event,
-        correlationKey,
-        floor?.afterMs ?? startedAt,
-        floor?.afterId,
-        floor?.horizon,
-        since,
-      );
-      if (late !== undefined) return consume(late);
+    // `find` and the write above woke nobody. Asked once more, and again once the row is parked
+    // (`execute-leave.ts`): one that commits in between meets a `running` row, which the wake leaves
+    // alone. The backstop poll's on a bus with no `wake` of its own.
+    if (core.events?.wakes !== true) {
+      throw new StepSuspension({ step: name, resumeAt, reason: 'event', begun });
     }
-    throw new StepSuspension({ step: name, resumeAt, reason: 'event' });
+    // The run's from here on, poll and wake both: a lookup that stalls would take them along.
+    const arrived = async (): Promise<boolean> => (await search()) !== undefined;
+    const wake = core.events.wake?.bind(core.events, event, correlationKey);
+    const park = { step: name, resumeAt, reason: 'event', begun, arrived, wake } as const;
+    const suspension = new StepSuspension(park);
+    const unpark = core.parking(suspension);
+    const late = await search().catch((error: unknown) => {
+      unpark();
+      throw error;
+    });
+    if (late === undefined) throw suspension;
+    unpark();
+    return consume(late);
   };
 }

@@ -7,8 +7,8 @@ import type { GitRunner } from './base-ref';
 import { textAt } from './base-ref';
 import { changedSinceBase } from './changed-files';
 import { UNRELEASED_PATH } from './changelog-format';
-import { parseChangelog } from './changelog-sections';
-import { loadChangelog } from './changelog-store';
+import { isNote, type Note } from './changelog-notes';
+import { assembleChangelog, readChangelogFiles } from './changelog-store';
 import { eventLabels, unreleasedGap } from './changelog-unreleased';
 import type { Finding } from './log';
 import { run } from './run';
@@ -42,13 +42,21 @@ export async function unreleasedCheck(
   runner: GitRunner = run,
 ): Promise<UnreleasedCheck> {
   const diff = await changedSinceBase(root, runner);
-  const base =
-    diff.base === undefined ? undefined : await textAt(root, diff.base, UNRELEASED_PATH, runner);
+  const head = await readChangelogFiles(root);
+  const before = async (path: string): Promise<string> =>
+    diff.base === undefined ? '' : ((await textAt(root, diff.base, path, runner)) ?? '');
+  // A note this change did not touch says the same on both sides.
+  const kept = head.notes.filter((note) => !diff.changed.includes(note.path));
+  const touched = await Promise.all(
+    diff.changed
+      .filter(isNote)
+      .map(async (path): Promise<Note> => ({ path, text: await before(path) })),
+  );
   const finding = unreleasedGap({
     changed: diff.base === undefined ? undefined : diff.changed,
     added: diff.added,
-    base: parseChangelog(base ?? '', UNRELEASED_PATH),
-    head: await loadChangelog(root),
+    base: assembleChangelog(await before(UNRELEASED_PATH), head.files, [...kept, ...touched]),
+    head: assembleChangelog(head.unreleased, head.files, head.notes),
     labels: await runLabels(env),
   });
   return { finding, blocking: judgesPullRequest(env) };

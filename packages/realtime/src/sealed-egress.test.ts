@@ -146,7 +146,9 @@ describe('unit · a sealed column reaches no socket and no bus', () => {
     clean(JSON.stringify(first.frame), 'Ada');
 
     // A second row is inserted: what the replicator hands the fanout is the decoded WAL tuple.
-    const tuple = await walTuple('0198c1a0-0000-7000-8000-000000000003', 'Grace');
+    const id = '0198c1a0-0000-7000-8000-000000000003';
+    await table.insert({ id, name: 'Grace', credential: CANARY, contact: LOOKUP_CANARY });
+    const tuple = await walTuple(id, 'Grace');
     const change: ChangeEvent = {
       table: 'rs_accounts',
       op: 'insert',

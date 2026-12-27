@@ -185,6 +185,7 @@ describe('a live window over the query matcher', () => {
     await as(bob, () => db.notes.insert({ id: id(2), workspaceId: B, label: 'b' }));
     const aliceWs = await seat(alice, 'sa');
     const bobWs = await seat(bob, 'sb');
+    await as(alice, () => db.notes.delete(id(1)));
     await registry.deliver(keyOnlyDelete(id(1), 'ffffffffffffffff'));
     expect(patchesOf(aliceWs)).toEqual([['delete', id(1)]]);
     expect(patchesOf(bobWs)).toEqual([]);

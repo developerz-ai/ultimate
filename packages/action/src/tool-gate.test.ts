@@ -11,11 +11,13 @@ import { resetActions } from './registry';
 import type { ToolGate } from './tool-gate';
 import {
   admitActionCaller,
+  clearToolGates,
   gatedToolNames,
   knownToolNames,
   noteToolNames,
   registerToolGate,
   toolGateFor,
+  toolGateRevision,
 } from './tool-gate';
 
 afterEach(() => resetActions());
@@ -53,6 +55,19 @@ describe('registerToolGate', () => {
     resetActions();
     expect(toolGateFor('refundOrder')).toBeUndefined();
     expect(gatedToolNames()).toEqual([]);
+  });
+});
+
+describe('toolGateRevision', () => {
+  test('moves when a gate is added or all are cleared, and not for a name already held', () => {
+    const start = toolGateRevision();
+    registerToolGate(['refundOrder'], gate);
+    const added = toolGateRevision();
+    expect(added).toBeGreaterThan(start);
+    registerToolGate(['refundOrder'], other);
+    expect(toolGateRevision()).toBe(added);
+    clearToolGates();
+    expect(toolGateRevision()).toBeGreaterThan(added);
   });
 });
 

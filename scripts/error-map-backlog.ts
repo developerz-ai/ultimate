@@ -83,6 +83,7 @@ export const OFF_SOCKET: Pins = {
     'X_MIGRATION_LOCK_HEAVY',
     'X_MIGRATION_FORKED',
     'X_DB_POOL_BELOW_CONCURRENCY',
+    'X_MIGRATION_SNAPSHOT_EDITED',
   ],
   // tier 1 — a flag declared twice, at registration.
   flags: ['X_FLAG_DUPLICATE'],

@@ -25,7 +25,7 @@ export class NewShapeGenerateError extends UltimateError {
       fix: [
         `cd ${renderFixShellArg(input.target, '<the new app directory>')}`,
         '&&',
-        ...['bunx', 'x', ...input.argv, '--json'].map(quoteArg),
+        ...['bunx', '@ultimat3/cli', ...input.argv, '--json'].map(quoteArg),
         '  # reproduces it; then bun test ./packages/cli/src/templates/shapes',
       ].join(' '),
     });

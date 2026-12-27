@@ -47,12 +47,19 @@ const present = (path: string): boolean => {
   }
 };
 
-/** Every file git tracks or would add, as it stands now; a tracked file deleted here stays deleted. */
-export async function snapshotTree(root: string, into: string): Promise<void> {
-  const listed = await run(
-    ['git', 'ls-files', '-z', '-co', '--exclude-standard', '--', ...PACKED_FROM],
-    { cwd: root, env: { ...Bun.env, ...TEMP_TREE_GIT_ENV } },
-  );
+/**
+ * Every file git tracks or would add under `paths`, as it stands now; a tracked file deleted here
+ * stays deleted.
+ */
+export async function snapshotTree(
+  root: string,
+  into: string,
+  paths: readonly string[] = PACKED_FROM,
+): Promise<void> {
+  const listed = await run(['git', 'ls-files', '-z', '-co', '--exclude-standard', '--', ...paths], {
+    cwd: root,
+    env: { ...Bun.env, ...TEMP_TREE_GIT_ENV },
+  });
   if (!listed.ok) {
     throw new ScriptError({
       code: 'X_REHEARSAL_UNBUILT',

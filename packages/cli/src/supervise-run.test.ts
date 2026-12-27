@@ -64,8 +64,9 @@ describe('unit · runSupervised', () => {
           },
         },
       );
-      // The probe answers before any child said ready: not ready, never refused.
-      expect(await status(metricsPort, '/readyz')).toBe(503);
+      // The probe answers before any child said ready: not ready, never refused. A port somebody took
+      // ends the run instead, and that is what `bindFreePorts` asks again for, not the taker's answer.
+      expect(await Promise.race([exitCode, status(metricsPort, '/readyz')])).toBe(503);
       return { port: metricsPort, done: exitCode };
     });
 

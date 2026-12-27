@@ -6,7 +6,7 @@
 import { assertSeekable } from './cursor';
 import type { EntityCore } from './entity';
 import { describeCommand, EntityError, invariantViolated } from './errors';
-import { screenPredicates } from './predicate-screen';
+import { screenPredicates, settledWhere } from './predicate-screen';
 import type { FindManyArgs, RepoOptions } from './repo';
 import type { Predicate, QueryPlan, SortKey } from './tenancy';
 import { scopedPlan } from './tenancy';
@@ -112,13 +112,14 @@ export const planFor = <Row>(entity: EntityCore<Row>, args: FindManyArgs): Query
   const orderBy = totalOrder(entity, args.orderBy ?? []);
   assertSeekable(entity, orderBy);
   screenPredicates(entity, args.where ?? []);
+  const where = settledWhere(entity as EntityCore, args.where ?? []);
   const scoped =
     args.orgId === undefined || entity.$tenantColumn === null
       ? []
       : [{ column: entity.$tenantColumn, op: 'eq', value: args.orgId } satisfies Predicate];
   return {
     entity: entity.$name,
-    where: [...(args.where ?? []), ...scoped],
+    where: [...where, ...scoped],
     orderBy,
     // Screened on the RESOLVED page, so `findMany({ limit })` straight at the repository — a
     // generated client, a query, a third-party driver's caller — cannot route around the rule the

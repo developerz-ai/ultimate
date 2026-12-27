@@ -8,6 +8,8 @@ import { mkdtempSync, rmSync } from 'node:fs'; // why: Bun has no mkdtemp and no
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
+import { canonicalJson } from '@ultimat3/core';
+import { describeEntities } from '@ultimat3/entity';
 import {
   checkSourceDrift,
   DB_PACKAGE,
@@ -144,6 +146,61 @@ describe('unit · source drift', () => {
     });
   });
 
+  // A helper that explains a statement for one test turned `drift` red, and re-recording it collided
+  // with every open branch that brought a migration (#1949).
+  test.each(['testing/plan.ts', 'testing/volume/rows.ts', 'rows.fixture.ts', 'rows-fixture.ts'])(
+    '%s is code only tests import: adding or editing it asks for no migration',
+    async (file) => {
+      await withRoot(async (root) => {
+        await writeSchema(root, 'export const posts = 1;\n');
+        await generate(root, '0001_initial');
+        const path = join(root, DB_PACKAGE, 'src', file);
+        await Bun.write(path, 'export const rows = 1;\n');
+        expect(await checkSourceDrift(root)).toEqual([]);
+        await Bun.write(path, 'export const rows = 2;\n');
+        expect(await checkSourceDrift(root)).toEqual([]);
+      });
+    },
+  );
+
+  test.each(['seed.ts', 'testing.ts', 'fixture.ts', 'load-testing/rows.ts', 'rows-fixtures.ts'])(
+    '%s is not named as test code, so it still counts',
+    async (file) => {
+      await withRoot(async (root) => {
+        await writeSchema(root, 'export const posts = 1;\n');
+        await generate(root, '0001_initial');
+        await Bun.write(join(root, DB_PACKAGE, 'src', file), 'export const rows = 1;\n');
+        expect(await checkSourceDrift(root)).toHaveLength(1);
+      });
+    },
+  );
+
+  test('a hash recorded with the test code in it stays valid until that code is edited, once', async () => {
+    await withRoot(async (root) => {
+      const schema = 'export const posts = 1;\n';
+      await writeSchema(root, schema);
+      const helper = join(root, DB_PACKAGE, 'src', 'testing', 'plan.ts');
+      await Bun.write(helper, 'export const plan = 1;\n');
+      const older = hashSchemaSources(canonicalJson(describeEntities()), [
+        { path: 'packages/db/src/schema.ts', text: schema },
+        { path: 'packages/db/src/testing/plan.ts', text: 'export const plan = 1;\n' },
+      ]);
+      await Bun.write(join(root, MIGRATIONS_DIR, '0001_initial.hash'), `${older}\n`);
+      expect(older).not.toBe(await schemaHash(root));
+      expect(await checkSourceDrift(root)).toEqual([]);
+      expect((await reconcileSchemaHash(root, '0001_initial')).written).toBe(false);
+
+      await Bun.write(helper, 'export const plan = 2;\n');
+      expect(await checkSourceDrift(root)).toHaveLength(1);
+      expect((await reconcileSchemaHash(root, '0001_initial')).written).toBe(true);
+      await Bun.write(helper, 'export const plan = 3;\n');
+      expect(await checkSourceDrift(root)).toEqual([]);
+
+      await writeSchema(root, 'export const posts = 2;\n');
+      expect(await checkSourceDrift(root)).toHaveLength(1);
+    });
+  });
+
   test('the hash covers the path as well as the body, so a rename is a change', async () => {
     await withRoot(async (root) => {
       await writeSchema(root, 'export const posts = 1;\n');
@@ -162,7 +219,7 @@ describe('unit · source drift', () => {
     await withRoot(async (root) => {
       await writeSchema(root, 'export const posts = 1;\n');
       await generate(root, '0001_initial');
-      // A non-DDL file under `packages/db/src` — a seed, a helper — moves the hash and no DDL.
+      // A non-DDL file under `packages/db/src` — a seed — moves the hash and no DDL.
       await Bun.write(join(root, DB_PACKAGE, 'src', 'seed.ts'), 'export const seed = 1;\n');
       expect(await checkSourceDrift(root)).toHaveLength(1);
 

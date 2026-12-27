@@ -149,6 +149,7 @@ function startWeb(
     ...(options.drain === undefined ? {} : { drain: options.drain }),
     hooks: devHooks({
       ...(options.devNotices === undefined ? {} : { devNotices: options.devNotices }),
+      ...(options.devHead === undefined ? {} : { devHead: options.devHead }),
       ...(options.root === undefined
         ? {}
         : { errorPage: errorPageHook(options.root, { perRequest: binding.dev }) }),
@@ -343,6 +344,7 @@ export async function startRoles(options: StartRolesOptions): Promise<RunningRol
       started.push(() => web.stop());
     }
     if (prepared !== null) started.push(async () => await releaseSync?.());
+    if (server !== null) options.onListen?.(server.url());
 
     const sync: RunningSync | null =
       prepared === null

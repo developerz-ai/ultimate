@@ -60,8 +60,8 @@ async function unsetFix(ctx: CommandContext): Promise<string> {
   const found = await ctx.runner(['git', 'rev-parse', '--git-common-dir'], { cwd: ctx.cwd });
   const lock = resolve(ctx.cwd, found.stdout.trim(), 'config.lock');
   return found.ok && (await Bun.file(lock).exists())
-    ? `rm ${quoteArg(lock)}   # with no git running in this clone; then bunx x merge-driver install`
-    : 'bunx x merge-driver install';
+    ? `rm ${quoteArg(lock)}   # with no git running in this clone; then x merge-driver install`
+    : 'x merge-driver install';
 }
 
 async function install(ctx: CommandContext): Promise<CommandResult> {
@@ -104,7 +104,7 @@ async function run(ctx: CommandContext): Promise<CommandResult> {
     throw new MissingPositionalError({
       command: 'merge-driver run',
       positional: 'base> <ours> <theirs> <path',
-      example: 'bunx x merge-driver install   # git passes these four itself, once installed',
+      example: 'x merge-driver install   # git passes these four itself, once installed',
     });
   }
   const text = (file: string): Promise<string> => Bun.file(file).text();

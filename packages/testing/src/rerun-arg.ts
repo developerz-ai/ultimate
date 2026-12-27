@@ -1,5 +1,6 @@
-// Single responsibility: one test file as the argument of a `bun test` line somebody pastes. A path
-// is uncontrolled text in a command position, so what a shell would still read in it never travels.
+// Single responsibility: one test file as the argument of a `bun test` or `x test --filter` line
+// somebody pastes. A path is uncontrolled text in a command position, so what a shell would still
+// read in it never travels.
 
 import { isFixShellSafe, renderFixLiteral } from '@ultimat3/core';
 
@@ -24,3 +25,11 @@ export const rerunArg = (file: string): string =>
   isFixShellSafe(file) || !DOUBLE_QUOTE_LIVE.test(file)
     ? renderFixLiteral(anchored(file), FILE_PLACEHOLDER)
     : `'${FILE_PLACEHOLDER}'`;
+
+/** The same file for `x test --filter`, a part of its path: never anchored, bare where it can be. */
+export const filterArg = (file: string): string => {
+  if (isFixShellSafe(file)) return file;
+  return DOUBLE_QUOTE_LIVE.test(file)
+    ? `'${FILE_PLACEHOLDER}'`
+    : renderFixLiteral(file, FILE_PLACEHOLDER);
+};

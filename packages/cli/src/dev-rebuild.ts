@@ -14,7 +14,12 @@ import type { StalePin } from './app-reload-graph';
 import { takeStalePins } from './app-reload-graph';
 import { onLedgerMoved } from './dev-db-settled';
 import { clearIsrForRebuild } from './dev-rebuild-isr';
-import { remountFinding, remountLine, remountReason } from './dev-rebuild-remount';
+import {
+  remountFinding,
+  remountLine,
+  remountReason,
+  withoutGonePages,
+} from './dev-rebuild-remount';
 import { isSchemaFinding, schemaAheadFindings } from './dev-rebuild-schema';
 import type { ReloadTrigger } from './dev-reload';
 import { coalesceReloads } from './dev-reload';
@@ -55,7 +60,10 @@ export interface GenerationBuilders {
 }
 
 const BUILDERS: GenerationBuilders = {
-  manifest: appManifest,
+  manifest: async (root) => {
+    const built = await appManifest(root);
+    return { ...built, manifest: await withoutGonePages(root, built.manifest) };
+  },
   islands: buildIslands,
   schema: schemaAheadFindings,
 };
@@ -93,6 +101,8 @@ export async function buildGeneration(
 /** What a rebuild reports to, read off `StartDevOptions`. */
 export interface DevRebuildOptions {
   readonly root: string;
+  /** A rebuild starts, before it reads a file: a save from here on is the next one's. */
+  readonly onStart?: (() => void) | undefined;
   readonly onReload?: (file: string, durationMs: number) => void;
   /**
    * `line` is the restart's own reason, rendered — a pinned module, a changed surface or a load
@@ -152,6 +162,7 @@ export function devRebuilder(
   const trigger = coalesceReloads(
     async (file) => {
       const started = performance.now();
+      options.onStart?.();
       beginDeviceSocketGeneration();
       const { manifest, findings, islands } = await buildGeneration(options.root, build);
       const remount = remountReason(mounted, { manifest, findings: loaded(findings) });

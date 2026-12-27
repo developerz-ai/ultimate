@@ -10,7 +10,7 @@ import type { Finding } from './output';
 
 export const KIT_DRIFT = 'X_KIT_DRIFT';
 export const KIT_SHADOWED = 'X_KIT_SHADOWED';
-export const KIT_FIX = 'bunx x kit';
+export const KIT_FIX = 'x kit';
 const COMMANDS_DIR = '.claude/commands';
 
 /** What the app's disk answers: the text at a path, and the paths a glob names. */

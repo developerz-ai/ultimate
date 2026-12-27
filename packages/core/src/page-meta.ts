@@ -40,7 +40,8 @@ export const CLIENT_BUILD_META = 'x-ultimate-build';
 /**
  * `event.data.type` of the message a service worker posts to its windows when a newer build is
  * waiting (`{ type, to: <build id> }`). Sent by `@ultimat3/pwa`'s emitted `sw.js`, read by an app's
- * update banner — one literal both import, beside the build id it is about.
+ * update banner — one literal both import, beside the build id it is about. Posted TO the worker it
+ * asks for the same answer: the notice goes out once, and a banner mounted later has missed it.
  */
 export const APP_UPDATE_MESSAGE = 'AppUpdateAvailable';
 
@@ -79,9 +80,17 @@ export const CLIENT_PERSIST_META = 'ultimate-persist';
 export const CLIENT_OUTBOX_MAX_META = 'ultimate-outbox-max';
 
 /**
+ * On the boot script of an app that queues no write: where the boot with the outbox is. The page
+ * fetches it only when an earlier build left a write on this browser's disk.
+ */
+export const CLIENT_OUTBOX_SRC_ATTRIBUTE = 'data-x-outbox';
+
+/**
  * The client router's request headers (`@ultimat3/render`'s `navigation.ts`), read by
  * `@ultimat3/http`'s navigation gate before any app code runs. `soft` is a visit the router will
- * swap in; `prefetch` is a guess nobody clicked yet — answered only by a route that opted in.
+ * swap in; `refresh` is the page on screen again, which nobody asked for, so an offline service
+ * worker has no page to answer it with; `prefetch` is a guess nobody clicked yet — answered only by a
+ * route that opted in.
  */
 export const CLIENT_NAVIGATION_HEADER = 'x-ultimate-navigation';
 

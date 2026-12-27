@@ -3,7 +3,8 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { CatalogColumn, CatalogSequence, CatalogTable } from './catalog';
-import { createSequence, quoted, tableStatements } from './schema-dump-table';
+import { createSequence, tableStatements } from './schema-dump-table';
+import { quoted } from './sql';
 
 const column = (name: string, overrides: Partial<CatalogColumn> = {}): CatalogColumn => ({
   name,

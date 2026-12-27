@@ -21,7 +21,7 @@ const source =
 // (const Base = UltimateError) and a shorthand key whose value is a literal elsewhere
 // (const code = 'X_NOT_FOUND'; new UltimateError({ code, … })).
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -176,10 +176,13 @@ const barrelDefineErrorLines = (text: string): readonly number[] => {
 };
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function undeclaredErrors(files: readonly SourceFile[]): readonly Finding[] {
+export function undeclaredErrors(
+  files: readonly SourceFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const found: { readonly path: string; readonly line: number; readonly finding: Finding }[] = [];
   for (const file of files) {
-    const text = blank(file.source);
+    const text = memo?.(blank, file.source, 'x:two-pass-comments:v1') ?? blank(file.source);
     const names = nameSource(classNames(text));
     const push = (index: number, what: string, declared: Declared): void => {
       const line = lineOf(text, index);
@@ -223,6 +226,7 @@ export const guard: Guard = {
       code
         .filter((file) => !/\\.(?:test|d)\\.tsx?$/.test(file.path))
         .map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
     );
   },
 };

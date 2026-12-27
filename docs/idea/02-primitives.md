@@ -139,7 +139,8 @@ per invocation between the input parse and the guard. Never reach for a row thro
 **A rule that reads only the actor says so: `canActor(p, ({ actor, ctx }) => …)`.** Its predicate
 has no `input` and no `row` in its type, so the before-input gate runs it and its denial is the 403
 before the 400 — exact for every input, where `can(p, pred)` must wait for the parse because its
-predicate may read the input.
+predicate may read the input. One that reads the input and no row says that: `canInput(p, …)`. A live read
+with a rule of these alone, and no `scoped()`, asks it for the read and not about each row.
 
 **A rule that reads `row` fails closed on `null`.** `row === null || ownsPost(actor, row)` reads like
 a convenience for the surfaces that have no row, and it is a bypass: "no loader declared" and "row
@@ -265,10 +266,10 @@ A URL + render mode + metadata + offline strategy.
 ```ts
 // route
 export const config = defineRoute({
-  render:     'isr',                  // static | isr | ssr | stream | spa
+  render:     'isr',                  // static | isr | ssr | stream
   revalidate: { tags: [tag.post] },
   prerender:  () => db.posts.slugs(),
-  offline:    'precache',             // precache | runtime | network-only
+  offline:    'runtime',              // runtime | precache (every visitor fetches it) | network-only
   hydrate:    'visible',              // idle | visible | interaction | never
   budget:     { js: '40kb' },
   load:       ({ params }) => db.posts.bySlug(params.slug),   // once per render
@@ -282,7 +283,7 @@ export function Page(props: { data: Post }) { /* the SAME object meta was given 
 
 | Aspect | Rule |
 |---|---|
-| Projects to | router entry, prerender list, `sw.js` precache/runtime rule, sitemap + RSS row, `<head>` + JSON-LD, per-route budget check |
+| Projects to | router entry, prerender list, `sw.js` precache/runtime rule, sitemap row, `<head>` + JSON-LD, per-route budget check |
 | Owns | render mode, hydration timing, metadata, offline strategy |
 | Never | touch the DB directly, hold business logic, or omit `meta.description` in `site/` — that is a build error |
 

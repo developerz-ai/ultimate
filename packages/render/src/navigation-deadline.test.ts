@@ -97,9 +97,9 @@ describe('the navigation deadline', () => {
     await settle();
     deadline.expire();
     await settle();
-    // Quietly: never a reload under the reader, and settled, so the scheduler does not owe it.
+    // Quietly: never a reload under the reader. Its caller hears that it failed.
     expect(win.assigned).toEqual([]);
-    expect(await first).toBe(true);
+    expect(await first).toBe('failed');
     await currentRouter()?.refresh();
     await settle();
     expect(calls.filter((call) => call.startsWith('GET /a'))).toHaveLength(2);

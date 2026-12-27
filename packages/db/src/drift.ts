@@ -3,6 +3,7 @@
 // nothing complains until production. The rendered `X_DB_DRIFT` output is byte-for-byte pinned
 // by the framework contract; `x verify` fails on it and `--json` carries every difference.
 
+import { singleLine } from '@ultimat3/core';
 import { baseClient, type DbClient } from './client';
 import { APPEND_ONLY_DRIFT_CODE, compareAppendOnly } from './drift-append-only';
 import type { DriftDifference, DriftKind } from './drift-findings';
@@ -36,8 +37,9 @@ import {
   type TableDescription,
 } from './introspect';
 import { type LedgerRow, type Migration, readLedger } from './migrate';
+import { partitionSetupIn } from './partition-written';
 import { sameColumns } from './primary-key';
-import { tenantPoliciesIn } from './row-security-written';
+import { schemaLockedIn, tenantPoliciesIn } from './row-security-written';
 
 // Re-exported explicitly, never `export *`: `src/index.ts` publishes both from `'./drift'`, so the
 // split is invisible to `@ultimat3/db`'s public surface and no consumer moves with it.
@@ -320,7 +322,11 @@ export function diffSchema(
     if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
     return (a.column ?? '') < (b.column ?? '') ? -1 : 1;
   });
-  return { ok: differences.length === 0, differences };
+  // The names in a cause are a file's or the catalog's: none of them adds a line of its own (`fix:`).
+  return {
+    ok: differences.length === 0,
+    differences: differences.map((one) => ({ ...one, cause: singleLine(one.cause) })),
+  };
 }
 
 /** The kinds that carry their own code — the guarantee each names is the entity's, not a column's. */
@@ -356,8 +362,9 @@ export function assertNoSchemaDrift(report: DriftReport): void {
 /**
  * The schema the migration files themselves declare, ledger or no ledger, or `undefined` when
  * they do not declare one. Each generated migration carries the snapshot it leaves behind, so the
- * **newest** migration's snapshot is the claim. No SQL is re-parsed but the tenant policies', whose
- * text no snapshot holds (`row-security-written.ts`).
+ * **newest** migration's snapshot is the claim. No SQL is re-parsed but the tenant policies', the
+ * lockdown of the schema's and the partition function's, whose text no snapshot holds
+ * (`row-security-written.ts`, `partition-written.ts`).
  *
  * The newest one, never the newest one that happens to have a snapshot: a later migration without
  * a sidecar has changed the schema in ways nothing wrote down, so an earlier snapshot is not a
@@ -378,7 +385,13 @@ export function declaredSchema(migrations: readonly Migration[]): SchemaDescript
   if (newest === undefined) return { tables: [] };
   if (newest.snapshot === undefined) return undefined;
   const tenantPolicies = tenantPoliciesIn(ordered);
-  return tenantPolicies.size === 0 ? newest.snapshot : { ...newest.snapshot, tenantPolicies };
+  const partitionSetup = partitionSetupIn(ordered);
+  return {
+    ...newest.snapshot,
+    ...(tenantPolicies.size === 0 ? {} : { tenantPolicies }),
+    ...(partitionSetup === undefined ? {} : { partitionSetup }),
+    ...(schemaLockedIn(ordered) ? { schemaLocked: true } : {}),
+  };
 }
 
 /**

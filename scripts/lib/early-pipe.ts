@@ -1,19 +1,24 @@
-// Under `pipefail` a reader that exits after its first line (`head`) kills a writer still writing
-// with SIGPIPE, and the step fails with 141 on whichever run the timing lands. This reads a step's
-// shell for that pipe (`shell-code.ts` blanks what is no command), and a pipeline may continue on
-// the next line after its `|` or a trailing `\`.
+// Under `pipefail` a reader that exits before the end (`head`, `grep -q`) kills a writer still
+// writing with SIGPIPE, and the pipeline fails with 141 on whichever run the timing lands, the hit
+// found or not. This reads shell for that pipe (`shell-code.ts` blanks what is no command), and a
+// pipeline may continue on the next line after its `|` or a trailing `\`.
 
 import { shellCode } from './shell-code';
 
-/** A `|` or `|&` (never `||`), then `head`, as a command. */
-const INTO_HEAD = /(?<!\|)\|&?\s*head\b/;
+/**
+ * A `|` or `|&` (never `||`), then `head`, or a `grep` that stops at a hit (`-q`, `-m`). A variable
+ * as the writer is no exception: `printf` writes it in pieces from about 4 kB on. The way out is a
+ * reader that reads to the end (`sed -n 1p`), or no pipe: `grep -q x <<<"$out"`.
+ */
+const INTO_EARLY_READER =
+  /(?<!\|)\|&?\s*(?:head\b|[ef]?grep\s+(?:-\S+\s+)*(?:-[A-Za-z]*[qm]|--(?:quiet|silent|max-count)))/;
 
-/** Whether `script` pipes into `head` anywhere it runs. */
-export function pipesIntoHead(script: string): boolean {
+/** Whether `script` pipes into a reader that stops early, anywhere it runs. */
+export function pipesIntoEarlyReader(script: string): boolean {
   const code = shellCode(script)
     .replace(/\\\n/g, ' ')
     .replace(/\|&?[ \t]*\n/g, '| ');
-  return INTO_HEAD.test(code);
+  return INTO_EARLY_READER.test(code);
 }
 
 interface Step {

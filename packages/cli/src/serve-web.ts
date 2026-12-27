@@ -105,9 +105,10 @@ export async function webSurface(
           islands,
           styles: styleBundle(),
           scripts: [
-            ...sync.scripts,
+            ...sync.precached(islands.queuesWrites),
             ...(navigation.script === undefined ? [] : [navigation.script]),
           ],
+          navigation: navigation.head,
           // The runtime `startServices` installed when `pwa.push` is on: the worker's push
           // handler and the page's `x-push-key` come from the pair this process signs with.
           vapid: installedVapid(),
@@ -189,6 +190,7 @@ export async function webSurface(
       root: options.root,
       resolveIsland: (file) => islands.resolverFor(file),
       realtimeIslands: () => islands.realtime,
+      queuesWrites: () => islands.queuesWrites,
       ...(sync.head === undefined ? {} : { sync: sync.head }),
       persisted: sync.persisted,
       ...(navigation.head === undefined ? {} : { navigation: navigation.head }),
