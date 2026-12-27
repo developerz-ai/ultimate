@@ -22,12 +22,18 @@ const POSTS: readonly Post[] = [
   { id: 'p2', authorId: 'bob' },
 ];
 const idsOf = (rows: readonly object[]): readonly string[] => rows.map((row) => (row as Post).id);
-const person = (id: string, friends: readonly string[] = []): Actor =>
+const person = (id: string, friends: readonly string[] = [], others: object = {}): Actor =>
   userActor({
     id,
     permissions: ['post:read'],
-    facts: { friends: new Set(friends) } as unknown as ActorFactMap,
+    facts: { friends: new Set(friends), ...others } as unknown as ActorFactMap,
   });
+/** Beside the friends: nothing, or a fact no cache key can name. */
+const BESIDE = [
+  ['', {}],
+  [' beside a function', { can: () => true }],
+  [' beside a class instance', { service: new (class Service {})() }],
+] as const;
 const friendsOf = (actor: { readonly facts?: unknown } | null): Set<string> =>
   ((actor?.facts ?? {}) as { readonly friends: Set<string> }).friends;
 
@@ -130,32 +136,9 @@ describe.each(SURFACES)('%s whose request is given another actor', (_what, read)
     expect(asked).toBe(1);
   });
 
-  test('is of the facts its scope left, where that takes a friend away', async () => {
-    const target = registerQuery(
-      'fewer',
-      query({
-        input: t.object({}),
-        policy: scoped(
-          can<unknown, Post>('post:read'),
-          (actor): readonly ScopeCondition<Post>[] => {
-            const value = [...friendsOf(actor)];
-            friendsOf(actor).delete('bob');
-            return [{ column: 'authorId', op: 'in', value }];
-          },
-        ),
-        sql: () => from<Post>('posts', () => POSTS).orderBy('id'),
-      }),
-    ) as ReturnType<typeof posts>;
-    const ctx = ctxOf({ actor: person('me', ['ann', 'bob']) });
-    expect(idsOf(await read(target, ctx))).toEqual(['p1']);
-  });
-});
-
-describe.each(SURFACES)(
-  '%s whose scope takes somebody away each time it is asked',
-  (_what, read) => {
-    test('is refused, for the last one it listed is one it took away', async () => {
-      let asked = 0;
+  test.each(BESIDE)(
+    'is of the facts its scope left, where that takes a friend away%s',
+    async (_, others) => {
       const target = registerQuery(
         'fewer',
         query({
@@ -164,64 +147,128 @@ describe.each(SURFACES)(
             can<unknown, Post>('post:read'),
             (actor): readonly ScopeCondition<Post>[] => {
               const value = [...friendsOf(actor)];
-              friendsOf(actor).delete(value.at(-1) ?? '');
+              friendsOf(actor).delete('bob');
               return [{ column: 'authorId', op: 'in', value }];
             },
           ),
-          sql: () =>
-            from<Post>('posts', () => {
-              asked += 1;
-              return POSTS;
-            }).orderBy('id'),
+          sql: () => from<Post>('posts', () => POSTS).orderBy('id'),
         }),
       ) as ReturnType<typeof posts>;
-      const friends = ['ann', 'bob', 'c', 'd', 'e'];
-      const ctx = ctxOf({ actor: person('me', friends) });
-      await expect(read(target, ctx)).rejects.toMatchObject({
-        code: 'X_QUERY_SCOPE_UNCOMPOSABLE',
-        cause: expect.stringContaining('every time it was asked'),
-      });
-      expect(asked).toBe(0);
-      // One that has nobody left to take away is answered: that list is the actor's.
-      const few = ctxOf({ actor: person('me', ['ann', 'bob', 'c']) });
-      expect(idsOf(await read(target, few))).toEqual([]);
-    });
+      const ctx = ctxOf({ actor: person('me', ['ann', 'bob'], others) });
+      expect(idsOf(await read(target, ctx))).toEqual(['p1']);
+    },
+  );
+});
+
+describe.each(SURFACES)(
+  '%s whose scope takes somebody away each time it is asked',
+  (_what, read) => {
+    test.each(BESIDE)(
+      'is refused, for the last one it listed is one it took away%s',
+      async (_, others) => {
+        let asked = 0;
+        const target = registerQuery(
+          'fewer',
+          query({
+            input: t.object({}),
+            policy: scoped(
+              can<unknown, Post>('post:read'),
+              (actor): readonly ScopeCondition<Post>[] => {
+                const value = [...friendsOf(actor)];
+                friendsOf(actor).delete(value.at(-1) ?? '');
+                return [{ column: 'authorId', op: 'in', value }];
+              },
+            ),
+            sql: () =>
+              from<Post>('posts', () => {
+                asked += 1;
+                return POSTS;
+              }).orderBy('id'),
+          }),
+        ) as ReturnType<typeof posts>;
+        const friends = ['ann', 'bob', 'c', 'd', 'e'];
+        const ctx = ctxOf({ actor: person('me', friends, others) });
+        await expect(read(target, ctx)).rejects.toMatchObject({
+          code: 'X_QUERY_SCOPE_UNCOMPOSABLE',
+          cause: expect.stringContaining('every time it was asked'),
+        });
+        expect(asked).toBe(0);
+        // One that has nobody left to take away is answered: that list is the actor's.
+        const few = ctxOf({ actor: person('me', ['ann', 'bob', 'c'], others) });
+        expect(idsOf(await read(target, few))).toEqual([]);
+      },
+    );
   },
 );
 
-test('a download is decided and made for the actor it admitted, to its end', async () => {
-  const { ctx, become } = request('ann');
-  const seen: string[] = [];
-  const target = registerQuery(
-    'file',
-    query({
-      input: {
-        '~standard': {
-          version: 1,
-          vendor: 'test',
-          validate: async (value: unknown) => {
-            await Promise.resolve();
-            become('bob');
-            return { value: value as object };
+test.each([
+  ['as its input is parsed', true],
+  ['as the file is made', false],
+])(
+  'a download whose request is given another actor %s is of the one it admitted',
+  async (_, early) => {
+    const { ctx, become } = request('ann');
+    const seen: string[] = [];
+    const target = registerQuery(
+      'file',
+      query({
+        input: {
+          '~standard': {
+            version: 1,
+            vendor: 'test',
+            validate: async (value: unknown) => {
+              await Promise.resolve();
+              if (early) become('bob');
+              return { value: value as object };
+            },
           },
         },
-      },
-      policy: can<unknown, Post>('post:read', () => {
-        seen.push(`rule ${useContext().actor.id}`);
-        return true;
+        policy: can<unknown, Post>('post:read', () => {
+          seen.push(`rule ${useContext().actor.id}`);
+          return true;
+        }),
+        sql: () => from<Post>('posts', POSTS),
       }),
-      sql: () => from<Post>('posts', POSTS),
-    }),
-  );
-  const made = await admittedCall(target, {}, { ctx }, async (_input, held) => {
-    seen.push(`made ${useContext().actor.id}`);
-    become('eve');
-    await Promise.resolve();
-    return `${held.actor.id} ${useContext().actor.id}`;
-  });
-  expect(made).toBe('ann ann');
-  expect(seen).toEqual(['rule ann', 'made ann']);
-});
+    );
+    const made = await admittedCall(target, {}, { ctx }, async (_input, held) => {
+      seen.push(`made ${useContext().actor.id}`);
+      become('eve');
+      await Promise.resolve();
+      return `${held.actor.id} ${useContext().actor.id}`;
+    });
+    expect(made).toBe('ann ann');
+    expect(seen).toEqual(['rule ann', 'made ann']);
+  },
+);
+
+// A page and a source are kept nowhere: each is of the moment it was admitted, as any request is.
+test.each(BESIDE)(
+  'a read is of who is a friend by the end, where one left as it waited%s',
+  async (_, others) => {
+    const me = person('me', ['ann', 'bob'], others);
+    let left = false;
+    const target = registerQuery(
+      'left',
+      query({
+        input: t.object({}),
+        policy: scoped(
+          can<unknown, Post>('post:read'),
+          (actor): readonly ScopeCondition<Post>[] => [
+            { column: 'authorId', op: 'in', value: [...friendsOf(actor)] },
+          ],
+        ),
+        sql: () =>
+          from<Post>('posts', async () => {
+            await Promise.resolve();
+            if (!left) friendsOf(me).delete('bob');
+            left = true;
+            return POSTS;
+          }).orderBy('id'),
+      }),
+    ) as unknown as ReturnType<typeof posts>;
+    expect(idsOf(await runQuery(target, {}, { ctx: ctxOf({ actor: me }) }))).toEqual(['p1']);
+  },
+);
 
 describe('a rule that is handed no row', () => {
   const many = Array.from({ length: 50 }, (_, at) => ({

@@ -26,6 +26,7 @@ import {
   mayFill,
   memoryTxOpen,
 } from '@ultimat3/entity/internal/memory-tx';
+import { heldSince, unmovedSince } from './actor-moved';
 import { fill } from './cache-fill';
 import { QueryScopeUncomposableError } from './errors';
 import { keepable, readUnkept } from './row-tally';
@@ -187,51 +188,10 @@ export function sharedAuthority(actor: Actor, scope: QueryCacheScope): string | 
   }
 }
 
-/**
- * Asked later, `true` is a proof that `actorAuthority` still answers for this actor what it answers now,
- * where it names them at all; `false` says nothing, and the caller asks for the key. A key over 1,000 ids
- * is some fifty times the work of comparing them.
- *
- * It vouches for frozen facts that hold primitives and `Set`s of primitives, and compares each `Set` item
- * by item: one of the same size may hold another friend. For anything else it never says `true`.
- */
-export const unmovedSince = (actor: Actor): (() => boolean) => {
-  const sets: { readonly set: ReadonlySet<unknown>; readonly items: readonly unknown[] }[] = [];
-  // Each field of the actor, then each fact: a value, never a getter, that nobody can put another for.
-  const fixed = (held: object, isFixed: (value: unknown) => boolean): boolean =>
-    Object.isFrozen(held) &&
-    Object.values(Object.getOwnPropertyDescriptors(held)).every(
-      (own) => 'value' in own && isFixed(own.value),
-    );
-  const known = fixed(actor.facts ?? {}, (value) => {
-    if (isPrimitive(value)) return true;
-    if (!isPlainSet(value) || !Object.isExtensible(value)) return false;
-    const items = [...value];
-    sets.push({ set: value, items });
-    return items.every(isPrimitive);
-  });
-  if (!known || !fixed(actor, Object.isFrozen)) return () => false;
-  return () =>
-    sets.every(({ set, items }) => {
-      if (set.size !== items.length || !isPlainSet(set) || !Object.isExtensible(set)) return false;
-      let at = 0;
-      for (const item of set) if (!Object.is(item, items[at++])) return false;
-      return true;
-    });
-};
-
-const isPrimitive = (value: unknown): boolean =>
-  value === null || (typeof value !== 'object' && typeof value !== 'function');
-
-/** A `Set` as `renderObject` takes one: of no subclass, with nothing of its own beside its items. */
-const isPlainSet = (value: unknown): value is ReadonlySet<unknown> =>
-  value instanceof Set &&
-  Object.getPrototypeOf(value) === Set.prototype &&
-  Reflect.ownKeys(value).length === 0;
-
 /** Whose key one read is filed under, and whether it was theirs wherever the read looked at them. */
 export interface Asker {
-  readonly authority: string;
+  /** None where a fact has no key: such a read is kept nowhere, and looked at all the same. */
+  readonly authority: string | undefined;
   /**
    * Called in the synchronous step that reads the facts next, so nobody moves them in between. One look
    * that finds another key is enough: changed back by the end, the facts were still read.
@@ -242,21 +202,26 @@ export interface Asker {
 
 /**
  * Made before the rule is asked and the source is built, and asked again after it: a scope that changes
- * the facts it has just read is no answer for either set. None where there is no key.
+ * the facts it has just read is no answer for either set. By the key where there is one, since equal facts
+ * in another object are the same facts; else by what the facts hold.
  */
-export function askerOf(ctx: Ctx, scope: QueryCacheScope): Asker | undefined {
+export function askerOf(ctx: Ctx, scope: QueryCacheScope): Asker {
   const { actor } = ctx;
   const authority = sharedAuthority(actor, scope);
-  if (authority === undefined) return undefined;
   // The other scopes name an org or nobody, which is no work to write again.
-  const unmoved = scope === 'actor' ? unmovedSince(actor) : () => false;
-  const same = (who: Actor): boolean =>
-    (who === actor && unmoved()) || sharedAuthority(who, scope) === authority;
+  const unmoved =
+    authority === undefined
+      ? heldSince(actor)
+      : scope === 'actor'
+        ? unmovedSince(actor)
+        : () => false;
+  const same = (): boolean =>
+    unmoved() || (authority !== undefined && sharedAuthority(actor, scope) === authority);
   let moved = false;
   return {
     authority,
     look: () => {
-      moved ||= !same(actor);
+      moved ||= !same();
     },
     moved: () => moved,
   };
@@ -270,8 +235,8 @@ export function settled<T>(ctx: Ctx, name: string, make: () => T): T {
   for (let passed = 0; ; passed += 1) {
     const asker = askerOf(ctx, 'actor');
     const made = make();
-    asker?.look();
-    if (asker?.moved() !== true) return made;
+    asker.look();
+    if (!asker.moved()) return made;
     if (passed === MAX_MOVED) throw new QueryScopeUncomposableError(name, 'unsettled');
   }
 }
@@ -291,10 +256,10 @@ type Run = () => Promise<readonly object[]>;
 /** The stores, asked for one read: `run` where none of them has it. */
 export type Through = (run: Run) => Promise<readonly object[]>;
 
-/** One read, admitted and built, and the stores to ask for it: none where nothing may keep it. */
+/** One read, admitted and built, who asked, and the stores to ask for it: none where nothing may keep it. */
 export interface HeldRead {
   readonly run: Run;
-  readonly kept?: { readonly asker: Asker; readonly through: Through };
+  readonly kept?: { readonly asker: Asker; readonly through?: Through };
   /** The actor was another by the time it was built, so it is built again, never run. Says so in the end. */
   readonly moved?: () => Error;
 }
@@ -321,7 +286,7 @@ export async function readHeld(ctx: Ctx, admitted: () => HeldRead): Promise<read
     if (moved !== undefined && passed < MAX_MOVED) continue;
     if (moved !== undefined) throw moved();
     if (kept === undefined || passed === MAX_MOVED) return await readAlone(ctx, run);
-    const { asker, through } = kept;
+    const { asker, through = (read) => readAlone(ctx, read) } = kept;
     const read = async (): Promise<readonly object[]> => {
       const rows = await run();
       asker.look();
