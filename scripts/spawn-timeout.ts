@@ -13,9 +13,10 @@ import { corpus } from './lib/corpus';
 import type { Finding } from './lib/log';
 import type { PinTarget } from './lib/pin-edit';
 import { pinRaiseFix, pinRaiseOf } from './lib/pin-edit';
+import type { PinEditSpec } from './lib/pin-edit-main';
 import { ratchetPinMain } from './lib/pin-edit-main';
 import type { PinTable, RatchetGap } from './lib/ratchet';
-import { ratchetGaps } from './lib/ratchet';
+import { ratchetCheck, ratchetGaps } from './lib/ratchet';
 import type { SiteProbe } from './lib/ratchet-sites';
 import { leadSite, newSitesFirst, siteList, siteTarget } from './lib/ratchet-sites';
 import { isTestPath, lineOf } from './lib/source-scan';
@@ -176,16 +177,18 @@ const PROBE: SiteProbe<SpawnSite> = { rescan: scanSpawns, line: (site) => site.l
 export const spawnGaps = async (root: string): Promise<readonly SpawnGap[]> =>
   newSitesFirst(root, checkSpawns(await spawnSites(root), SPAWN_TIMEOUT_PINS, true), PROBE);
 
-if (import.meta.main) {
-  await ratchetPinMain({
-    target: SPAWN_TIMEOUT_PIN_TARGET,
-    script: SCRIPT,
-    pinsFile: SPAWN_TIMEOUT_PINS_FILE,
-    pins: SPAWN_TIMEOUT_PINS,
-    sites: spawnSites,
-    findingFor: spawnFindingFor,
-    probe: PROBE,
-    clean:
-      'every child process this tree waits on carries a timeout, or sits under its package pin',
-  });
-}
+const RATCHET: PinEditSpec<SpawnSite> = {
+  target: SPAWN_TIMEOUT_PIN_TARGET,
+  script: SCRIPT,
+  pinsFile: SPAWN_TIMEOUT_PINS_FILE,
+  pins: SPAWN_TIMEOUT_PINS,
+  sites: spawnSites,
+  findingFor: spawnFindingFor,
+  probe: PROBE,
+  clean: 'every child process this tree waits on carries a timeout, or sits under its package pin',
+};
+
+/** The bare command's answer, for a caller in one process with the others (`preflight-ratchets.ts`). */
+export const check = ratchetCheck(RATCHET);
+
+if (import.meta.main) await ratchetPinMain(RATCHET);

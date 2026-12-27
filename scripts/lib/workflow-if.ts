@@ -1,6 +1,6 @@
 // A job's `if:` evaluated against one event, for the workflow shape tests: the subset ci.yml writes
-// — `==`, `!=`, `&&`, `||`, `!`, parentheses, quoted strings, context paths and the status
-// functions. A substring test passed a condition that admitted `pull_request` and still skipped
+// — `==`, `!=`, `&&`, `||`, `!`, parentheses, quoted strings, whole numbers, context paths and the
+// status functions. A substring test passed a condition that admitted `pull_request` and still skipped
 // every one (`github.ref == 'refs/heads/main' && (… || github.event_name == 'pull_request')`).
 
 /** The context one evaluation reads; a path it does not name is `''`, as an unset output is. */
@@ -16,7 +16,7 @@ const FUNCTIONS: ReadonlyMap<string, boolean> = new Map([
   ['failure()', false],
 ]);
 
-const WORD = /\s*(\|\||&&|==|!=|!|\(|\)|'[^']*'|[A-Za-z_][\w.-]*\(\)|[A-Za-z_][\w.-]*)/y;
+const WORD = /\s*(\|\||&&|==|!=|!|\(|\)|'[^']*'|\d+|[A-Za-z_][\w.-]*\(\)|[A-Za-z_][\w.-]*)/y;
 
 /** The words, or undefined at the first character this subset cannot read. */
 const splitWords = (source: string): readonly string[] | undefined => {
@@ -47,6 +47,8 @@ export function evaluateIf(condition: string, context: IfContext): boolean | und
 
   const value = (word: string): Value | undefined => {
     if (word.startsWith("'")) return word.slice(1, -1);
+    // Compared as text: a context names `github.run_attempt` as GitHub prints it.
+    if (/^\d/.test(word)) return word;
     if (word.endsWith('()')) return FUNCTIONS.get(word);
     if (word === 'true' || word === 'false') return word === 'true';
     if (['(', ')', '!', '==', '!=', '&&', '||'].includes(word)) return undefined;

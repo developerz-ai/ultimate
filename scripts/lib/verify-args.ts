@@ -77,16 +77,16 @@ const unknownFlagFix = (name: string, value: string | boolean | undefined): stri
 };
 
 /** The flags `verify` reads; the first unknown one is refused with the nearest flag's command. */
-const VERIFY_KNOWN: KnownFlags = {
+export const VERIFY_KNOWN = {
   names: VERIFY_FLAGS,
-  refuse: ([name = ''], flags) =>
+  refuse: ([name = '']: readonly string[], flags: ScriptArgs['flags']) =>
     new BadFlagError({
       flag: name,
       command: 'verify',
       reason: `unknown flag --${name}`,
       fix: unknownFlagFix(name, flags.get(name)),
     }),
-};
+} satisfies KnownFlags;
 
 /**
  * `--only a,b,c`: the same comma list `x verify --only` takes, refused item by item. An empty item

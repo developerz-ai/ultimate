@@ -42,10 +42,11 @@ import { corpus } from './lib/corpus';
 import type { Finding } from './lib/log';
 import type { PinTarget } from './lib/pin-edit';
 import { pinRaiseFix, pinRaiseOf } from './lib/pin-edit';
+import type { PinEditSpec } from './lib/pin-edit-main';
 import { ratchetPinMain } from './lib/pin-edit-main';
 import { PROTO_INDEX_PINS, PROTO_PINS_FILE } from './lib/proto-index-pins';
 import type { PinTable, RatchetGap } from './lib/ratchet';
-import { ratchetGaps } from './lib/ratchet';
+import { ratchetCheck, ratchetGaps } from './lib/ratchet';
 import type { SiteProbe } from './lib/ratchet-sites';
 import { leadSite, newSitesFirst, siteList } from './lib/ratchet-sites';
 import { isTestPath, lineOf } from './lib/source-scan';
@@ -330,15 +331,18 @@ export const protoIndexGaps = async (root: string): Promise<readonly ProtoIndexG
 export const protoIndexFindings = async (root: string): Promise<readonly Finding[]> =>
   (await protoIndexGaps(root)).map(protoIndexFindingFor);
 
-if (import.meta.main) {
-  await ratchetPinMain({
-    target: PROTO_INDEX_PIN_TARGET,
-    script: SCRIPT,
-    pinsFile: PROTO_PINS_FILE,
-    pins: PROTO_INDEX_PINS,
-    sites: protoIndexSites,
-    findingFor: protoIndexFindingFor,
-    probe: PROBE,
-    clean: 'no package reads a Record object literal with an unguarded computed key above its pin',
-  });
-}
+const RATCHET: PinEditSpec<ProtoIndexSite> = {
+  target: PROTO_INDEX_PIN_TARGET,
+  script: SCRIPT,
+  pinsFile: PROTO_PINS_FILE,
+  pins: PROTO_INDEX_PINS,
+  sites: protoIndexSites,
+  findingFor: protoIndexFindingFor,
+  probe: PROBE,
+  clean: 'no package reads a Record object literal with an unguarded computed key above its pin',
+};
+
+/** The bare command's answer, for a caller in one process with the others (`preflight-ratchets.ts`). */
+export const check = ratchetCheck(RATCHET);
+
+if (import.meta.main) await ratchetPinMain(RATCHET);

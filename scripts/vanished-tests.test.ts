@@ -92,6 +92,15 @@ describe('vanishedTests, over a real repository', () => {
     );
   });
 
+  test('a base that names no commit is refused by its name, never read as nothing vanished', async () => {
+    const dir = await repo();
+    await run(['git', 'rm', '-q', 'packages/mail/src/send.test.ts'], { cwd: dir });
+    const result = await vanishedTests(dir, 'no-such-ref');
+    expect(result.ok).toBe(false);
+    expect(result.findings.map((finding) => finding.code)).toEqual(['X_PREFLIGHT_BASE_MISSING']);
+    expect(result.findings[0]?.cause).toContain('no-such-ref');
+  });
+
   test('no base is refused, never read as nothing vanished', async () => {
     const dir = await repo();
     await git(dir, 'update-ref', '-d', 'refs/remotes/origin/main');

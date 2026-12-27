@@ -38,6 +38,13 @@ describe('unit · workflow-if', () => {
     expect(evaluateIf('', PULL)).toBe(true);
   });
 
+  test('a number is compared as the context writes it', () => {
+    const first = "github.event_name == 'pull_request' && github.run_attempt == 1";
+    const pull = { 'github.event_name': 'pull_request' };
+    expect(evaluateIf(first, { ...pull, 'github.run_attempt': '1' })).toBe(true);
+    expect(evaluateIf(first, { ...pull, 'github.run_attempt': '2' })).toBe(false);
+  });
+
   test('outside the subset is undefined: a function it does not know, a bad parenthesis, a stray token', () => {
     expect(evaluateIf("contains(github.ref, 'main')", PULL)).toBeUndefined();
     expect(evaluateIf("(github.event_name == 'push'", PULL)).toBeUndefined();

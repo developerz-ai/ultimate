@@ -14,7 +14,7 @@
 import { basename, join } from 'node:path';
 import { names } from '../packages/cli/src/templates/naming';
 import { containerFiles } from '../packages/cli/src/templates/scaffold-container';
-import { flagBool, parseScriptArgs } from './lib/args';
+import { asksToWrite, parseScriptArgs } from './lib/args';
 import { parseDockerfile, type Stage } from './lib/dockerfile-stages';
 import { GATED_APPS } from './lib/gated-apps';
 import type { Finding } from './lib/log';
@@ -136,7 +136,7 @@ export async function dockerfileTemplateFindings(root: string): Promise<readonly
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();
-  if (flagBool(args, 'write')) {
+  if (asksToWrite(args)) {
     for (const one of await appDockerfiles(root)) {
       const next = spliceTemplate(one.text, templateDockerfile(one.app));
       if (next !== one.text) await Bun.write(join(root, one.file), next);

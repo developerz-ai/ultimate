@@ -11,7 +11,7 @@ import { renderFixShellArg } from '../packages/core/src/error-render';
 import { flagString, parseScriptArgs } from './lib/args';
 import { textAt } from './lib/base-ref';
 import { changedSince, changedSinceBase } from './lib/changed-files';
-import type { Finding } from './lib/log';
+import type { Finding, ScriptResult } from './lib/log';
 import { renderFinding, report } from './lib/log';
 import { repoRoot } from './lib/run';
 import { testTitles } from './lib/test-titles';
@@ -84,7 +84,10 @@ export async function vanishedTests(root: string, base?: string): Promise<Vanish
   if (diff.base === undefined) {
     const missing: Finding = {
       code: 'X_PREFLIGHT_BASE_MISSING',
-      cause: 'this checkout has no origin/main, so no test file can be compared with its base',
+      cause:
+        base === undefined
+          ? 'this checkout has no origin/main, so no test file can be compared with its base'
+          : `git could not compare this checkout with ${renderFixShellArg(base, 'the ref --base names')}: this checkout has no such commit, so no test file was compared`,
       fix: 'git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main   # then rerun: bun run scripts/vanished-tests.ts',
     };
     return { ok: false, findings: [missing], warnings: [], base: undefined };
@@ -113,20 +116,22 @@ export async function vanishedTests(root: string, base?: string): Promise<Vanish
   return { ok: findings.length === 0, findings, warnings, base: diff.base };
 }
 
+/** The command's answer against `base`; without one, what `preflight-ratchets.ts` asks for. */
+export async function check(root: string, base?: string): Promise<ScriptResult> {
+  const result = await vanishedTests(root, base);
+  return {
+    ok: result.ok,
+    script: SCRIPT,
+    summary: result.ok
+      ? `no test case vanished without its code (${String(result.warnings.length)} warning(s))`
+      : `${String(result.findings.length)} test case(s) vanished with no source change beside them`,
+    findings: result.findings,
+    lines: result.warnings.map((warning) => `warning:\n${renderFinding(warning)}`),
+    data: { base: result.base, warnings: result.warnings },
+  };
+}
+
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  const result = await vanishedTests(repoRoot(), flagString(args, 'base'));
-  report(
-    {
-      ok: result.ok,
-      script: SCRIPT,
-      summary: result.ok
-        ? `no test case vanished without its code (${String(result.warnings.length)} warning(s))`
-        : `${String(result.findings.length)} test case(s) vanished with no source change beside them`,
-      findings: result.findings,
-      lines: result.warnings.map((warning) => `warning:\n${renderFinding(warning)}`),
-      data: { base: result.base, warnings: result.warnings },
-    },
-    args.json,
-  );
+  report(await check(repoRoot(), flagString(args, 'base')), args.json);
 }

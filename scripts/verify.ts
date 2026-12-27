@@ -51,7 +51,7 @@ import {
 import type { Finding } from './lib/log';
 import { report, writeOut } from './lib/log';
 import { repoRoot } from './lib/run';
-import { REPO_GATE, readVerifyArgs, VERIFY_SUBCOMMANDS } from './lib/verify-args';
+import { REPO_GATE, readVerifyArgs, VERIFY_KNOWN, VERIFY_SUBCOMMANDS } from './lib/verify-args';
 import { REMOTE_PROJECT } from './remote-verify';
 import { HOST_CHECKS } from './verify-host-checks';
 
@@ -247,7 +247,7 @@ export async function mergeGateParts(root: string, files: readonly string[]) {
 if (import.meta.main) {
   // This repository is red today where an app is only told until the next major (`test-proof.ts`).
   Bun.env[TEST_PROOF_ENV] ??= 'strict';
-  const args = parseScriptArgs(Bun.argv.slice(2));
+  const args = parseScriptArgs(Bun.argv.slice(2), VERIFY_KNOWN);
   const root = repoRoot();
   const verbose = flagBool(args, 'verbose');
   try {

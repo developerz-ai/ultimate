@@ -9,7 +9,11 @@ import { baseRef, type GitRunner } from './base-ref';
 import { run } from './run';
 
 export interface ChangedFiles {
-  /** The commit compared against, or `undefined` when this checkout has no `origin/main`. */
+  /**
+   * The commit compared against, or `undefined` when there is none to compare with: this checkout has
+   * no `origin/main`, or git could not make the diff. Never an empty `changed` over a base that was
+   * not read: every caller refuses a missing base, and "nothing changed" is an answer they pass.
+   */
   readonly base: string | undefined;
   /** How `base` was found: the merge base, the tip itself, or not at all. */
   readonly via: 'merge-base' | 'tip' | 'none';
@@ -46,7 +50,8 @@ export async function changedSinceBase(
 ): Promise<ChangedFiles> {
   const { base, via } = await baseCommit(root, runner);
   if (base === undefined) return { base, via, changed: [], added: [] };
-  return { ...(await changedSince(root, base, runner)), via };
+  const diff = await changedSince(root, base, runner);
+  return diff.base === undefined ? diff : { ...diff, via };
 }
 
 /**
@@ -65,8 +70,10 @@ export async function changedSince(
     diff(['--diff-filter=A']),
     runner(['git', 'ls-files', '--others', '--exclude-standard'], { cwd: root }),
   ]);
-  const fresh = untracked.ok ? lines(untracked.output) : [];
-  const changed = [...new Set([...(all.ok ? lines(all.output) : []), ...fresh])].sort();
-  const added = [...new Set([...(created.ok ? lines(created.output) : []), ...fresh])].sort();
+  if (!all.ok || !created.ok || !untracked.ok)
+    return { base: undefined, via: 'none', changed: [], added: [] };
+  const fresh = lines(untracked.output);
+  const changed = [...new Set([...lines(all.output), ...fresh])].sort();
+  const added = [...new Set([...lines(created.output), ...fresh])].sort();
   return { base, via: 'tip', changed, added };
 }

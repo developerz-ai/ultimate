@@ -12,10 +12,11 @@
 // why: host-separator paths to each script; Bun ships no path API.
 import { join } from 'node:path';
 import { stripComments } from '../packages/core/src/source-mask';
-import { flagBool, parseScriptArgs } from './lib/args';
+import { asksToWrite, parseScriptArgs } from './lib/args';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import { repoRoot } from './lib/run';
+import { headerSentence } from './lib/script-usage';
 
 const SCRIPT = 'guards-doc';
 export const GUARDS_PAGE = 'docs/architecture/guards.md';
@@ -26,25 +27,6 @@ export interface Guard {
   readonly file: string;
   readonly refuses: string;
   readonly codes: readonly string[];
-}
-
-/** The first sentence of the header's first paragraph, joined across its `//` lines. */
-export function headerSentence(source: string): string | undefined {
-  const lines = source.split('\n');
-  let at = 0;
-  while (at < lines.length && (lines[at]?.startsWith('#!') || lines[at]?.trim() === '')) at += 1;
-  const paragraph: string[] = [];
-  for (; at < lines.length; at += 1) {
-    const line = lines[at] ?? '';
-    if (!line.startsWith('//')) break;
-    const text = line.replace(/^\/\/\s?/, '').trim();
-    if (text === '') break;
-    paragraph.push(text);
-  }
-  if (paragraph.length === 0) return undefined;
-  const joined = paragraph.join(' ');
-  const end = joined.search(/[.!?](\s|$)/);
-  return end === -1 ? joined : joined.slice(0, end + 1);
 }
 
 /** Every quoted `X_*` literal outside a comment: the codes the file can put on a finding. */
@@ -92,6 +74,8 @@ export const SHARED_LIBS: ReadonlySet<string> = new Set(
     'ratchet',
     'ratchet-sites',
     'run',
+    'script-argv',
+    'script-usage',
     'tiers',
     'verify-args',
     'workspaces',
@@ -117,7 +101,7 @@ async function guardCodes(root: string, source: string): Promise<readonly string
 }
 
 /** `bun run <name>` where `package.json` names the script, else the path itself. */
-async function commandsByFile(root: string): Promise<ReadonlyMap<string, string>> {
+export async function commandsByFile(root: string): Promise<ReadonlyMap<string, string>> {
   const manifest: unknown = await Bun.file(join(root, 'package.json')).json();
   const scripts =
     (manifest as { readonly scripts?: Readonly<Record<string, string>> }).scripts ?? {};
@@ -227,7 +211,7 @@ export async function guardsDocFindings(root: string): Promise<readonly Finding[
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();
-  if (flagBool(args, 'write')) {
+  if (asksToWrite(args)) {
     const guards = await collectGuards(root);
     await Bun.write(join(root, GUARDS_PAGE), renderGuardsPage(guards));
     report(
