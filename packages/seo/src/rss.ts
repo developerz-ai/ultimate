@@ -40,13 +40,11 @@ export interface FeedChannel {
   description: string;
   /** Absolute site root. */
   siteUrl: string;
-  /** Path or absolute URL, shared by all formats or supplied per format. */
-  feedUrl: string | { rss: string; atom: string; json: string };
   /**
-   * Per-format overrides take precedence over `feedUrl`. A missing entry falls back to the
-   * shared string or the corresponding member of `feedUrl`.
+   * The address of the feed itself, a path or an absolute URL: one per format, or a string for an app
+   * that publishes one format, which all three documents then name.
    */
-  feedUrls?: Partial<FeedUrls>;
+  feedUrl: string | FeedUrls;
   /** BCP-47. */
   language: string;
   /** Defaults to the newest item's timestamp. */
@@ -111,11 +109,8 @@ const needsCreator = (author: FeedAuthor | undefined): author is FeedAuthor =>
 const linkTo = (channel: FeedChannel, url: string): string => linkUrl(channel.siteUrl, url);
 
 /** The address a document gives as its own. */
-const selfUrl = ({ siteUrl, feedUrl, feedUrls }: FeedChannel, format: keyof FeedUrls): string =>
-  absoluteUrl(
-    siteUrl,
-    feedUrls?.[format] ?? (typeof feedUrl === 'string' ? feedUrl : feedUrl[format]),
-  );
+const selfUrl = ({ siteUrl, feedUrl }: FeedChannel, format: keyof FeedUrls): string =>
+  absoluteUrl(siteUrl, typeof feedUrl === 'string' ? feedUrl : feedUrl[format]);
 
 function rssAuthor(author: FeedAuthor): string {
   return author.email === undefined

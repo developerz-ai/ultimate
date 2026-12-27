@@ -130,6 +130,26 @@ first render does not answer for its whole ttl. A save that will not import is a
 and the last page that did import stays up. The replaced instances are collected — nothing is kept
 per save ([`app-reload-graph.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/cli/src/app-reload-graph.ts)).
 
+**The open tab refreshes itself, `As of 2026-12`.** Once the new code is served, a page `x dev`
+rendered before it is refreshed, after a reload and after a restart. The three tabs that connected last
+are told at once, any other when it is shown or focused, and one with text you typed asks first. The terminal's line ends with `, 1 open tab(s) told to refresh`.
+
+| Case | The tab |
+|---|---|
+| a module does not load, or the entities are ahead of the migrations | stays, and refreshes when the build is green again. The line ends with `wait for X_DB_DRIFT to clear`, naming each code |
+| the save broke this page | shows the error overlay, and refreshes with the repair |
+| the page moved to another address | shows the 404 page, the app's own `errors/404.html` too, and refreshes when a page is there again |
+| the page's `GET` does something: an open recorded, a token used up | refreshes like any other. It runs once more, as when you refresh by hand, and never twice |
+| somebody typed text in it that is not sent | asks first: "This page changed", with a Refresh button, off from a save until its build is served, while the build is red, and while the server is away |
+| the save was to a `*.test.ts(x)` or `*.spec.ts(x)` file alone | stays, unless that save turned the build red or green |
+| the server restarts, or is stopped and started by hand | asks twice a second for a minute, then every 5 s, and refreshes when it answers. A hidden tab stops asking after that minute, until it is shown |
+| more than three tabs | the three that connected last are told at once, the others when they are shown or focused. A tab connects when it loads, and when you come back to it after it lost its place; coming back to one that is still connected does not move it up. One stream per tab would use up the six connections a browser opens to a host |
+
+It is one event stream, `GET /_x/refresh`, and the script `/_x/refresh.js` in the page's head, both
+answered like the rest of `/_x`: to this machine, under a loopback name. A page served to a phone on
+`--host` does not name the script, and is refreshed by hand. Neither exists in an `x build` or a container, under `BUILD_ID`, or in the app the
+gate's `e2e` step drives. There is no switch.
+
 A module that **defines a primitive** — it exports an entity, an action, a query, a mutator, a job
 or a task, or it is `apps/web/api/index.ts` — is pinned: never re-evaluated, and the invalidation
 stops at it: its exports are held by every importer and by a registry that refuses a second

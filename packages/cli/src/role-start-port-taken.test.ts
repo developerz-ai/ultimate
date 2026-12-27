@@ -2,11 +2,12 @@
 // supervised child said of it, and the sync role's refusal told a pod to run `x dev`. In `x dev`
 // the refusal is `dev-boot.ts`'s, which names who has the port.
 
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { rm } from 'node:fs/promises'; // why: Bun has no recursive remove, only a per-file delete.
-import { resetLifecycle } from '@ultimat3/core';
+import { resetLifecycle, UltimateError } from '@ultimat3/core';
 import { startRoles } from './role-start';
 import { fixtureRuntime, resetDevRolesState } from './role-start-fixture';
+import * as sync from './role-sync';
 
 const ROOT = `${import.meta.dir}/../.roles-port-taken-fixture`;
 
@@ -42,6 +43,69 @@ const refusal = async (role: 'web' | 'sync') => {
     await holder.stop(true);
   }
 };
+
+test('a host is told of the web listener before a later role starts', async () => {
+  const holder = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+  const taken = holder.port ?? expect.unreachable('the holder opened no TCP port');
+  const told: string[] = [];
+  try {
+    const error = await startRoles({
+      roles: ['web', 'sync'],
+      port: taken - 1,
+      metricsPort: 0,
+      buildId: 'test',
+      runtime: fixtureRuntime(ROOT),
+      env: {},
+      routes: [],
+      http: { dev: true, hostname: '127.0.0.1' },
+      onListen: (url) => told.push(url),
+    }).then(
+      () => 'started',
+      (thrown: unknown) => thrown,
+    );
+    // The sync role never started: the web role's url did not wait for it.
+    expect(error).toBeUltimateError('X_PORT_IN_USE');
+    expect(told).toEqual([`http://127.0.0.1:${String(taken - 1)}`]);
+  } finally {
+    await holder.stop(true);
+  }
+});
+
+test('a host that throws when it is told leaves no sync node behind', async () => {
+  const prepare = sync.prepareSync;
+  let stopped = 0;
+  const watched = spyOn(sync, 'prepareSync').mockImplementation(async (options) => {
+    const node = await prepare(options);
+    const stop = async (): Promise<void> => {
+      stopped += 1;
+      await node.stop();
+    };
+    return { ...node, stop };
+  });
+  try {
+    const refused = startRoles({
+      roles: ['web', 'sync'],
+      port: 0,
+      metricsPort: 0,
+      buildId: 'test',
+      runtime: fixtureRuntime(ROOT),
+      env: {},
+      routes: [],
+      http: { dev: true, hostname: '127.0.0.1' },
+      onListen: () => {
+        throw new UltimateError({
+          code: 'X_CLI_UNEXPECTED',
+          cause: 'the host is gone',
+          fix: 'x dev',
+        });
+      },
+    });
+    await expect(refused).rejects.toBeUltimateError('X_CLI_UNEXPECTED');
+    expect(stopped).toBe(1);
+  } finally {
+    watched.mockRestore();
+  }
+});
 
 describe('a container whose port is taken', () => {
   test.each(['web', 'sync'] as const)(

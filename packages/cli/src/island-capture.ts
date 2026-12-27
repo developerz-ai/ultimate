@@ -25,8 +25,8 @@ import { SETTLE_POLL_MS, settleReadiness } from './shot-settle';
  * The smallest complete PNG (signature, IHDR, one IDAT, IEND) — a cheap backstop ahead of the
  * pixel judgement in `shot-blank.ts`, for an answer that cannot be an image at all: a handshake,
  * an empty buffer, a signature with nothing behind it. Never a quality bar: a flat 36 px button is
- * a few hundred honest bytes, and a floor of 512 refused it as blank (2077pc's theme toggle,
- * 372 bytes). Whether the picture shows anything is the PIXELS' question. `0` turns the whole
+ * a few hundred honest bytes, and a floor of 512 refused it as blank (one adopter's theme
+ * toggle, 372 bytes). Whether the picture shows anything is the PIXELS' question. `0` turns the whole
  * judgement off — the seam a fake driver needs.
  */
 export const MIN_SHOT_BYTES = 67;

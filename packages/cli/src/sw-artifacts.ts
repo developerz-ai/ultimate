@@ -10,16 +10,30 @@ import type { RouteDescriptor } from '@ultimat3/render';
 import type { IslandBundle } from './island-bundle';
 import { ISLAND_BASE_PATH } from './island-bundle';
 import { msg } from './messages';
+import type { NavigationDocumentHead } from './page-navigation';
 import type { PwaArtifacts } from './pwa-artifacts';
 import type { StyleBundle } from './style-bundle';
+import { STYLE_BASE_PATH } from './style-bundle';
 import type { RenderedDocument } from './sw-precache-plan';
-import { localePrefixes, precacheAssets, pwaRoutes } from './sw-precache-plan';
+import { localePrefixes, precacheAssets, pwaRoutes, withOfflineRoute } from './sw-precache-plan';
+import { FRAMEWORK_ASSET_BASE_PATH } from './worker-bundle';
 
 export type { RenderedDocument, RoutedLocales } from './sw-precache-plan';
 
 /** Root scope, so `/sw.js` and nothing under a directory — `assertScope` refuses the rest. */
 export const SERVICE_WORKER_PATH = '/sw.js';
 export const SW_SCOPE = '/';
+
+/**
+ * Where every asset the precache may leave out is served from, each URL named by its content. The
+ * worker keeps one at a page's first request for it: without its prefix here it is never kept, and
+ * a page opened before opens offline without its style.
+ */
+const RUNTIME_ASSETS: readonly string[] = [
+  ISLAND_BASE_PATH,
+  STYLE_BASE_PATH,
+  FRAMEWORK_ASSET_BASE_PATH,
+].map((base) => `${base}/`);
 
 /**
  * The registration is an EXTERNAL script, never inline, and that is a CSP fact rather than a
@@ -54,9 +68,9 @@ export interface ServiceWorkerInput {
   readonly routes: readonly RouteDescriptor[];
   readonly islands: IslandBundle;
   /**
-   * The surface stylesheets every document links. Precached beside the island chunks and for the
-   * same reason: they are content-addressed and served `immutable`, and a document that reaches
-   * the offline fallback with no CSS is a page the visitor cannot read.
+   * The surface stylesheets every document links. The sheet of a surface with a precached page, or
+   * with the offline document, rides the precache; a page with no CSS is one nobody can read. Any
+   * other is kept when a page first asks for it (`RUNTIME_ASSETS`).
    */
   readonly styles: StyleBundle;
   /**
@@ -68,11 +82,17 @@ export interface ServiceWorkerInput {
   readonly documents?: ReadonlyMap<string, RenderedDocument>;
   /**
    * The page's framework scripts — realtime's page boot and sync worker (`pageSync(…).scripts`), and
-   * the client router when a surface opted in (`pageNavigation(…).script`).
-   * Precached beside the island chunks for their reason: byte-addressed and `immutable`, and an
-   * offline reload that cannot load the boot restores no record and shows the old count.
+   * the client router when a surface opted in (`pageNavigation(…).script`). Precached where a
+   * precached document names one, kept at the first request otherwise: an offline reload that cannot
+   * load the boot restores no record and shows the old count.
    */
   readonly scripts?: readonly { readonly url: string; readonly bytes: number }[];
+  /**
+   * `pageNavigation(…).head`, from a boot that has rendered no document: the router rides the
+   * precache where a precached page is on a surface that uses it. A static export leaves it out, and
+   * its documents name the router themselves.
+   */
+  readonly navigation?: NavigationDocumentHead | undefined;
   /**
    * The installed Web Push runtime's public key and subject (`@ultimat3/pwa`'s `installedVapid()`),
    * which the boot put there from `pwa.push` and the VAPID pair — or absent where no runtime runs:
@@ -161,11 +181,12 @@ export function serviceWorkerArtifacts(
   // The set the manifests were built from (`PwaArtifacts.locales`), never the ambient locale
   // config: one answer, so a locale an installed manifest names is always one the worker prefixes.
   const locales = pwa.locales;
+  const routes = withOfflineRoute(input.routes, fallback);
   const output = generateServiceWorker(
-    pwaRoutes(input.routes, documents, locales),
+    pwaRoutes(routes, documents, locales),
     {
       scope: SW_SCOPE,
-      runtimeAssets: [`${ISLAND_BASE_PATH}/`],
+      runtimeAssets: RUNTIME_ASSETS,
       localePrefixes: localePrefixes(locales),
       swPath: SERVICE_WORKER_PATH,
       ...(fallbackDocument === undefined
@@ -184,12 +205,13 @@ export function serviceWorkerArtifacts(
       capabilities: { backgroundSync: pwa.backgroundSync, push: pwa.push },
       ...(pwa.push && input.vapid !== undefined ? { vapid: input.vapid } : {}),
       assets: precacheAssets({
-        routes: input.routes,
+        routes,
         documents,
         locales,
         islands: input.islands,
         styles: input.styles,
         scripts: input.scripts ?? [],
+        navigation: input.navigation,
         fallback,
         placeholders: {
           urls: [pwa.offline.image, pwa.offline.font].filter((url): url is string => url !== null),

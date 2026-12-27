@@ -515,6 +515,32 @@ await invitee.close();
 | `newBrowserContext(session)` | `Target.createBrowserContext`: `{ id, newTab(), close() }`. Its tabs are attached, configured (offline switch, init scripts, `Accept-Language`) and audited as `session.newTab()`'s are; `close()` disposes every tab in it |
 | a tab or session the harness did not build | `X_TEST_FIXTURE_UNAVAILABLE`, naming what it needs |
 
+## Counting what the e2e browser sent
+
+`As of 2026-12`. `session.requests()` answers every request as `METHOD url` and `session.sockets()` every WebSocket url, from pages and from dedicated, shared and service workers, in the order Chrome first reported them: one page's or worker's own is the order it sent them, and between two of them it proves nothing. Both logs run for the whole browser, across files: read them from a mark.
+
+```ts
+import { e2eBaseUrl, e2eBrowser, expect } from '@ultimat3/testing';
+
+const { page, session } = e2eBrowser();
+await page.goto(`${e2eBaseUrl()}/feed`);
+const mark = session.requests().length;
+await page.click('#like');
+await page.waitFor(`document.querySelector('#like').ariaPressed === 'true'`, 'the like to land');
+const sent = session.requests().slice(mark);
+expect(sent.filter((line) => line.startsWith('POST '))).toHaveLength(1);
+```
+
+| Sent | In the log |
+|---|---|
+| a request of a service worker | one line, however many tabs of its origin are open. Up to 33.3.0 it was one line for the browser and one more for each open tab: a test that divided the count stops doing so |
+| the same address again | another line |
+| a redirect | one line per hop |
+| a page's request that its service worker answers | the page's line, whether or not the network was asked; a `fetch` the worker makes for it is a second line, the worker's |
+| the offline switch's own probe | none |
+| a service worker's own script; what a worker started by another worker sends | none |
+| the first request of a dedicated worker or of a cross-site frame | may be missing: both run before they are watched. Count a later one, or count at the server |
+
 ## A push message in the e2e browser
 
 `As of 2026-12`. `deliverPush(session, { origin, data, scope?, tab?, timeoutMs? })` runs the `push` listener of the service worker a page registered on `origin`, with `event.data.text() === data`: no push service, no subscription, no VAPID keys. It resolves the registration from what Chrome's `ServiceWorker` domain reports for the profile of `tab` (default: the first open tab, in the order they opened, that takes the domain — in an e2e run, among the current file's context's tabs, so the file's own tab unless it was closed, then one the file opened; on a standalone browser, among every open tab, so once the first profile's tabs are closed it can be a tab of another context; a `newBrowserContext(session)` tab reaches that context's workers): not deleted, on `origin` (and `scope`, when given), a version `activated`. `timeoutMs` (default: the session's load budget) is one deadline from the call, covering the domains' enable, the wait for a worker still activating — `navigator.serviceWorker.ready` can resolve while it is still `activating` — and the wait for its `push` event to end. None by then is `X_TEST_PUSH_NO_ACTIVE_WORKER`, naming that origin's registrations; two active on the origin with no `scope` is `X_TEST_PUSH_WORKER_AMBIGUOUS`. Either way nothing is sent: Chrome accepts a push for an origin or an id it does not know and delivers nothing.

@@ -51,6 +51,10 @@ test.each([
   ['prebuilt', 'tag', ['--tag', 'app:1']],
   ['prebuilt', 'out', ['--out', 'dist']],
   ['prebuilt', 'preflight', ['--no-preflight']],
+  // The export reads git itself, a binary carries no pages, and an image has no history to ask.
+  ['static', 'record-lastmod', ['--record-lastmod']],
+  ['binary', 'record-lastmod', ['--record-lastmod']],
+  ['prebuilt', 'record-lastmod', ['--record-lastmod']],
 ])('--target %s refuses --%s before anything is spawned', async (target, flag, extra) => {
   const { thrown, ran } = await refusal(['build', '--target', target, ...extra]);
   expect(thrown).toBeUltimateError('X_CLI_BAD_FLAG');
@@ -63,3 +67,18 @@ test('a flag the target reads is not refused', async () => {
   const { thrown } = await refusal(['build', '--target', 'docker', '--tag', 'app:1']);
   expect(thrown).toBeUndefined();
 }, 60_000);
+
+// It writes one file and builds nothing, so a tag or a gate asked for beside it would be dropped.
+test.each([
+  ['tag', ['--tag', 'app:1']],
+  ['preflight', ['--no-preflight']],
+  // Read by no image build either: the fix still writes the record, and builds no image.
+  ['out', ['--out', 'dist']],
+  ['platform', ['--target', 'docker', '--platform', 'linux-x64']],
+])('--record-lastmod refuses --%s before anything is spawned', async (flag, extra) => {
+  const { thrown, ran } = await refusal(['build', '--record-lastmod', ...extra]);
+  expect(thrown).toBeUltimateError('X_CLI_BAD_FLAG');
+  expect((thrown as { cause: string }).cause).toContain(`never reads --${flag}`);
+  expect((thrown as { fix: string }).fix).toBe('x build --record-lastmod');
+  expect(ran).toEqual([]);
+});

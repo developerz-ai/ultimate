@@ -189,8 +189,12 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
         setOpen(false);
         // A value the page gave in the same turn stands. Given by a `reset` listener of its own, it
         // may have been drawn before the browser reset what is sent.
-        if (picks() === found) commit(initial.filter((value) => sendable().includes(value)));
-        else for (const option of posted?.options ?? []) option.selected = isChosen(option.value);
+        if (picks() === found) {
+          const offered = new Set(sendable());
+          commit(initial.filter((value) => offered.has(value)));
+        } else {
+          for (const option of posted?.options ?? []) option.selected = isChosen(option.value);
+        }
         // The same for the field, which it emptied.
         if (input !== undefined) input.value = rt.untrack(text);
       };

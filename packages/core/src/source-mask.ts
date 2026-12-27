@@ -9,6 +9,7 @@
 // `ReadonlySet`, so a consumer cannot mutate what every scan reads.
 export const QUOTES: ReadonlySet<string> = new Set(["'", '"', '`']);
 const WORD = /[\w$]/;
+const SPACE = /\s/;
 
 /** After one of these words a `/` opens a regex; after any other identifier it divides. */
 const REGEX_AFTER_WORDS = new Set(
@@ -50,7 +51,7 @@ function endOfInterpolation(text: string, from: number): number {
     // A regex before the comment test: in `${p.replace(/^\//, '')}` the `\//` is the regex's own
     // escaped slash and its close, and read as a `//` comment it swallowed the `}` and the closing
     // backtick — every declaration below masked as template text (`admin/src/errors.ts` hid one).
-    if (ch === '/' && opensRegex(text, i, from)) i = endOfRegex(text, i);
+    if (ch === '/' && opensRegex(text, i, lastBefore(text, i, from), from)) i = endOfRegex(text, i);
     else if (ch === '/' && (text[i + 1] === '/' || text[i + 1] === '*')) {
       const line = text[i + 1] === '/';
       const end = line ? text.indexOf('\n', i) : text.indexOf('*/', i + 2);
@@ -72,21 +73,26 @@ function endOfInterpolation(text: string, from: number): number {
  * Whether the `/` at `at` opens a regex rather than divides — the call no scanner without a parser
  * avoids. A regex cannot follow what ends an expression: an identifier that is not one of the words
  * above, a number, `)`, `]`, a string's closing quote. Every other position is an operator's and
- * opens one; `</` and `/>` are JSX delimiters; `//` and `/*` open comments. Read from the masked
- * prefix, so a comment is space — or, inside a `${}`, from the raw body from `floor` on, where the
- * placeholder's own start is an operator position.
+ * opens one; `</` and `/>` are JSX delimiters; `//` and `/*` open comments. `last` is the last
+ * character of code before it, comments not counted, or below `floor` where there is none: the
+ * file's start, or inside a `${}` the placeholder's own, which is an operator position.
  */
-function opensRegex(out: ArrayLike<string>, at: number, floor = 0): boolean {
-  if (out[at + 1] === '>' || out[at + 1] === '/' || out[at + 1] === '*') return false;
-  let i = at - 1;
-  while (i >= floor && /\s/.test(out[i] as string)) i -= 1;
-  if (i < floor) return true;
-  const ch = out[i] as string;
+function opensRegex(text: string, at: number, last: number, floor = 0): boolean {
+  if (text[at + 1] === '>' || text[at + 1] === '/' || text[at + 1] === '*') return false;
+  if (last < floor) return true;
+  const ch = text[last] as string;
   if (ch === '<' || ch === ')' || ch === ']' || QUOTES.has(ch)) return false;
   if (!WORD.test(ch)) return true;
-  let start = i;
-  while (start >= floor && WORD.test(out[start] as string)) start -= 1;
-  return REGEX_AFTER_WORDS.has(Array.prototype.slice.call(out, start + 1, i + 1).join(''));
+  let start = last;
+  while (start >= floor && WORD.test(text[start] as string)) start -= 1;
+  return REGEX_AFTER_WORDS.has(text.slice(start + 1, last + 1));
+}
+
+/** The last character in `[floor, at)` that is not whitespace, or `floor - 1`. */
+function lastBefore(text: string, at: number, floor: number): number {
+  let i = at - 1;
+  while (i >= floor && SPACE.test(text[i] as string)) i -= 1;
+  return i;
 }
 
 /**
@@ -109,44 +115,64 @@ function endOfRegex(text: string, from: number): number {
   return from + 1;
 }
 
+/** `text` with every character but the newlines a space: per UTF-16 unit, so offsets hold. */
+const spaces = (text: string): string =>
+  text.includes('\n')
+    ? text
+        .split('\n')
+        .map((line) => ' '.repeat(line.length))
+        .join('\n')
+    : ' '.repeat(text.length);
+
 /**
  * Comments — and optionally string contents — replaced by spaces, newlines kept so line numbers
  * survive and quote delimiters kept so the caller can still find where a literal starts and ends.
  * A regex body is masked the same way: `/(['"`])/` holds three quotes that delimit nothing, and
  * reading one as an opening quote desyncs every literal after it.
+ *
+ * The answer is joined from slices of `text`, one per region, so every index is a UTF-16 unit of the
+ * input and an astral character (`piñata 🎉`) moves nothing. An array of single characters gave the
+ * same answer and was most of the CPU of every guard that reads a mask.
  */
 function blankRegions(text: string, strings: boolean): string {
-  // `split('')` and NOT `[...text]`: the spread yields one element per CODE POINT while every
-  // index below runs over UTF-16 units (`text.length`, `text[i]`). One astral character — an emoji
-  // in a fixture, `piñata 🎉` — and `out` is shorter than `text`, so every write past it lands a
-  // slot early and the returned mask no longer aligns with the input. Measured: 22 files in this
-  // tree desynced, shipped source included, and eight rules read this mask.
-  const out = text.split('');
-  const blank = (from: number, to: number): void => {
-    for (let n = from; n < to; n += 1) if (out[n] !== '\n') out[n] = ' ';
-  };
+  let out = '';
+  /** Everything before it is in `out`. */
+  let copied = 0;
+  /** The last character of code so far, comments not counted: what a `/` is judged by. */
+  let last = -1;
+  /** Just past the last comment, literal or regex: code since then is unread by `last`. */
+  let since = 0;
   let i = 0;
   while (i < text.length) {
-    const ch = text[i] as string;
-    if (ch === '/' && (text[i + 1] === '/' || text[i + 1] === '*')) {
-      const line = text[i + 1] === '/';
-      const end = line ? text.indexOf('\n', i) : text.indexOf('*/', i + 2);
-      const stop = end === -1 ? text.length : line ? end : end + 2;
-      blank(i, stop);
-      i = stop;
+    const code = text.charCodeAt(i);
+    // `"`, `'`, `/` and a backtick: nothing else opens a comment, a literal or a regex.
+    if (code !== 47 && code !== 39 && code !== 34 && code !== 96) {
+      i += 1;
       continue;
     }
-    // Not code: a regex body or a literal. `end === i + 1` blanks nothing and steps one char.
-    const end =
-      ch === '/' && opensRegex(out, i)
-        ? endOfRegex(text, i)
-        : QUOTES.has(ch)
-          ? endOfLiteral(text, i)
-          : i + 1;
-    if (strings) blank(i + 1, end - 1);
+    const seen = lastBefore(text, i, since);
+    if (seen >= since) last = seen;
+    let end = i + 1;
+    if (code === 47 && (text[i + 1] === '/' || text[i + 1] === '*')) {
+      const line = text[i + 1] === '/';
+      const close = line ? text.indexOf('\n', i) : text.indexOf('*/', i + 2);
+      end = close === -1 ? text.length : line ? close : close + 2;
+      out += text.slice(copied, i) + spaces(text.slice(i, end));
+      copied = end;
+    } else {
+      // Not code: a regex body or a literal. `end === i + 1` blanks nothing and steps one char.
+      if (code !== 47) end = endOfLiteral(text, i);
+      else if (opensRegex(text, i, last)) end = endOfRegex(text, i);
+      if (strings && end - 1 > i + 1) {
+        out += text.slice(copied, i + 1) + spaces(text.slice(i + 1, end - 1));
+        copied = end - 1;
+      }
+      last = end - 1;
+    }
+    since = end;
     i = end;
   }
-  return out.join('');
+  return out + text.slice(copied);
 }
 
 /**
