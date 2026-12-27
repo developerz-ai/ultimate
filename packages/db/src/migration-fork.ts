@@ -4,12 +4,28 @@
 // `x db gen` diffs against the newest sidecar, so two branches generated from one parent each write
 // a sidecar that has never heard of the other's work. Every `.sql` stays valid; only the newest
 // sidecar is wrong. Taking it at its word made `drift` ask for a second `create table`.
+//
+// In doubt there is no collision: a chain that runs and is refused is an outage, and one that cannot
+// run is named by the statement that stops it. Of a bare name that is not where it is expected, or of
+// what a block may have done, the newest sidecar is believed (`migration-fork-oracle.live.test.ts`).
 
-import type { SchemaDescription, TableDescription } from './introspect';
-import { apply } from './migration-fork-fold';
-import { byName, overlay, partsOf, predicateOf } from './migration-fork-overlay';
+import type { SchemaDescription } from './introspect';
+import { apply, dropColumn } from './migration-fork-fold';
+import { describedView, indexesOf } from './migration-fork-index';
+import { byName, overlay } from './migration-fork-overlay';
 import { forkEventsOf } from './migration-fork-sql';
-import { type Fold, indexDroppedBy, key } from './migration-fork-state';
+import {
+  type Applied,
+  type Fold,
+  isAt,
+  key,
+  type Named,
+  type PartKind,
+  partKey,
+  pathOf,
+  type Relation,
+  relationsOf,
+} from './migration-fork-state';
 import type { Migration } from './migration-ledger';
 
 export type ForkObjectKind = 'table' | 'column' | 'index' | 'foreign key' | 'check' | 'view';
@@ -79,148 +95,180 @@ export interface MigrationFork {
   readonly collisions: readonly ForkCollision[];
 }
 
-function lostFrom(fold: Fold, newest: SchemaDescription, newestId: string): readonly ForkLoss[] {
-  const recordedBy = (kind: ForkObjectKind, table: string, name: string): string =>
-    fold.recordedBy.get(key(kind, table, name)) ?? newestId;
-  const recorded = new Map(newest.tables.map((table) => [table.name, table]));
+/**
+ * What of a thing says it is another than it was: not its place, nor a key that only one version of the
+ * CLI writes, nor how Postgres spells an expression.
+ */
+function shapeOf(item: Named): string {
+  const says = [
+    ...['dataType', 'nullable', 'columns', 'unique', 'where', 'expression', 'create'],
+    ...['referencedTable', 'referencedColumns', 'onDelete'],
+  ];
+  return JSON.stringify(
+    says.map((each) => (item as Partial<Record<string, unknown>>)[each] ?? null),
+  )
+    .replace(/\\"|[()\s]/g, '')
+    .toLowerCase();
+}
+
+const kindOf = (of: Relation): 'table' | 'view' => ('create' in of ? 'view' : 'table');
+
+/** Everything that hangs on a table or a view, by its kind and its key in the fold. */
+function partsIn(of: Relation) {
+  const part = (kind: ForkObjectKind, on: PartKind, items: readonly Named[] = []) =>
+    items.map((item) => ({ kind, item, name: item.name, at: partKey(on, of, item.name) }));
+  const indexes = part('index', 'index', of.indexes);
+  return 'create' in of
+    ? indexes
+    : [
+        ...part('column', 'column', of.columns),
+        ...indexes,
+        ...part('foreign key', 'constraint', of.foreignKeys),
+        ...part('check', 'constraint', of.checks),
+      ];
+}
+
+/** Its name where one is known: a sidecar that names no index of a primary key says the key alone. */
+const isKeyNamed = (of: Relation): boolean =>
+  of.indexes.some((index) => 'primary' in index && index.primary);
+
+/** What the chain builds and the newest sidecar omits, or has as it was before it was made anew. */
+function lostFrom(fold: Fold, last: Applied): readonly ForkLoss[] {
   const lost: ForkLoss[] = [];
-  for (const table of [...fold.tables.values()].sort(byName)) {
-    const stated = recorded.get(table.name);
-    if (stated === undefined) {
-      const by = recordedBy('table', table.name, table.name);
-      lost.push({ kind: 'table', table: table.name, name: table.name, recordedBy: by });
-      continue;
+  const compare = (part: Omit<ForkLoss, 'recordedBy'>, at: string, held: Named, stated?: Named) => {
+    // Its own statement found another's under the name, and made none.
+    const by = last.skipped.has(at) || stated === undefined ? fold.recordedBy : fold.settled;
+    const recordedBy = by.get(at) ?? '';
+    const isBehind = recordedBy !== '' && recordedBy !== last.id;
+    const isSame = stated !== undefined && shapeOf(held) === shapeOf(stated);
+    if (stated === undefined || (isBehind && !isSame)) lost.push({ ...part, recordedBy });
+  };
+  const stated = relationsOf(last.snapshot);
+  const held = [
+    ...[...fold.tables.values()].sort(byName),
+    ...[...fold.views.values()].sort(byName),
+  ];
+  for (const of of held) {
+    const { name } = of;
+    const kind = kindOf(of);
+    const own = stated.find((each) => isAt(each, of) && kindOf(each) === kind);
+    const isAnew = kind === 'view' && own !== undefined;
+    if (own === undefined || isAnew) compare({ kind, table: name, name }, key(kind, of), of, own);
+    if (own === undefined) continue;
+    const said = new Map(partsIn(own).map((part) => [`${part.kind} ${part.name}`, part.item]));
+    for (const part of partsIn(of)) {
+      const loss = { kind: part.kind, table: name, name: part.name };
+      compare(loss, part.at, part.item, said.get(`${part.kind} ${part.name}`));
     }
-    const statedParts = partsOf(stated);
-    partsOf(table).forEach(([kind, items], index) => {
-      const names = new Set((statedParts[index]?.[1] ?? []).map((item) => item.name));
-      for (const item of items) {
-        if (names.has(item.name)) continue;
-        const by = recordedBy(kind, table.name, item.name);
-        lost.push({ kind, table: table.name, name: item.name, recordedBy: by });
-      }
-    });
-    lost.push(...redefinedChecks(fold, table, stated));
-  }
-  const views = new Set((newest.views ?? []).map((view) => view.name));
-  for (const view of [...fold.views.values()].sort(byName)) {
-    if (views.has(view.name)) continue;
-    const by = recordedBy('view', view.name, view.name);
-    lost.push({ kind: 'view', table: view.name, name: view.name, recordedBy: by });
+    const recordedBy = fold.settled.get(partKey('primary key', of)) ?? '';
+    const isTold = 'create' in of || 'create' in own || of.primaryKey.length === 0;
+    if (isTold || isKeyNamed(of) || recordedBy === '' || recordedBy === last.id) continue;
+    const [there, here] = [own, of].map((each) => String(each.primaryKey));
+    if (there === here) continue;
+    lost.push({ kind: 'index', table: name, name: `${name}_pkey`, recordedBy });
   }
   return lost;
 }
 
 /**
- * A CHECK the newest sidecar records with another branch's older predicate: lost too, as its
- * definition. `recordedBy` is the migration that redefined it, the first to record what it is.
+ * What the newest sidecar has and another migration took away, or never made. The dropping one's own may
+ * record its constraint, its view or its index: a later step makes it again.
  */
-function redefinedChecks(
-  fold: Fold,
-  built: TableDescription,
-  stated: TableDescription,
-): readonly ForkLoss[] {
-  return (built.checks ?? []).flatMap((check) => {
-    const recorded = stated.checks?.find((item) => item.name === check.name);
-    if (recorded === undefined || predicateOf(recorded) === predicateOf(check)) return [];
-    const checkKey = key('check', built.name, check.name);
-    const recordedBy = fold.redefinedBy.get(checkKey) ?? fold.recordedBy.get(checkKey) ?? '';
-    return [{ kind: 'check' as const, table: built.name, name: check.name, recordedBy }];
-  });
-}
-
-/** The dropping migration's own sidecar may record its constraint: a later step makes it again. */
-function staleFrom(fold: Fold, newest: SchemaDescription, newestId: string): readonly ForkStale[] {
+function staleFrom(fold: Fold, last: Applied) {
   const stale: ForkStale[] = [];
-  for (const table of newest.tables) {
-    const droppedTable = fold.gone.get(key('table', table.name, table.name));
-    if (droppedTable !== undefined) {
-      const name = table.name;
-      stale.push({ kind: 'table', table: name, name, droppedBy: droppedTable });
+  const staleIndexes: ForkStaleIndex[] = [];
+  const { id, snapshot, skipped, isUnread } = last;
+  for (const stated of relationsOf(snapshot)) {
+    const kind = kindOf(stated);
+    const own = key(kind, stated);
+    const held = kind === 'view' ? fold.views.get(pathOf(stated)) : fold.tables.get(pathOf(stated));
+    const { name: table } = stated;
+    if (held === undefined) {
+      const droppedBy = fold.gone.get(own);
+      if (droppedBy === undefined || (kind === 'view' && droppedBy === id)) continue;
+      const is = kind === 'view' ? { is: kind } : {};
+      stale.push({ kind: 'table', ...is, table, name: table, droppedBy });
       continue;
     }
-    for (const column of table.columns) {
-      const droppedBy = fold.gone.get(key('column', table.name, column.name));
-      if (droppedBy === undefined) continue;
-      stale.push({ kind: 'column', table: table.name, name: column.name, droppedBy });
+    // Its own `create table if not exists` found that one there: what only it has was never made.
+    const first = skipped.has(own) && !isUnread ? fold.recordedBy.get(own) : undefined;
+    const isHeld = new Set(partsIn(held).map((part) => part.at));
+    let left: Relation = stated;
+    for (const { kind: of, name, at } of partsIn(stated)) {
+      const gone = fold.gone.get(at);
+      const isOwn = gone === id && of !== 'column';
+      const droppedBy = isHeld.has(at) || isOwn ? undefined : (gone ?? first);
+      // What hung on a column went with it, and is not told a second time.
+      if (droppedBy === undefined || !partsIn(left).some((part) => part.at === at)) continue;
+      if (of === 'index') staleIndexes.push({ table, name, droppedBy });
+      else if (of !== 'column')
+        stale.push({ kind: 'column', is: 'constraint', table, name, droppedBy });
+      else {
+        stale.push({ kind: 'column', table, name, droppedBy });
+        if (!('create' in left)) left = dropColumn(left, name);
+      }
     }
-    for (const { name } of [...(table.checks ?? []), ...table.foreignKeys]) {
-      const droppedBy = fold.gone.get(key('constraint', table.name, name));
-      if (droppedBy === undefined || droppedBy === newestId) continue;
-      stale.push({ kind: 'column', is: 'constraint', table: table.name, name, droppedBy });
-    }
+    const droppedBy = fold.gone.get(partKey('primary key', stated));
+    if (droppedBy === undefined || droppedBy === id || 'create' in left || isKeyNamed(left))
+      continue;
+    if (left.primaryKey.length === 0) continue;
+    stale.push({ kind: 'column', is: 'constraint', table, name: `${table}_pkey`, droppedBy });
   }
-  for (const { name } of newest.views ?? []) {
-    const droppedBy = fold.gone.get(key('view', name, name));
-    if (droppedBy === undefined || droppedBy === newestId) continue;
-    stale.push({ kind: 'table', is: 'view', table: name, name, droppedBy });
-  }
-  return stale;
+  return { stale, staleIndexes };
 }
 
-/** The dropping migration's own sidecar may record its index: its concurrent follow-up rebuilds it. */
-function staleIndexesFrom(
-  fold: Fold,
-  newest: SchemaDescription,
-  newestId: string,
-): readonly ForkStaleIndex[] {
-  return newest.tables.flatMap((table) =>
-    table.indexes.flatMap((index) => {
-      const droppedBy = indexDroppedBy(fold, table.schema, index.name);
-      return droppedBy === undefined || droppedBy === newestId
-        ? []
-        : [{ table: table.name, name: index.name, droppedBy }];
-    }),
-  );
-}
+const emptyFold = (schemas: ReadonlySet<string>): Fold => ({
+  tables: new Map(),
+  views: new Map(),
+  names: new Map(),
+  schemas,
+  recordedBy: new Map(),
+  gone: new Map(),
+  settled: new Map(),
+  collisions: [],
+  unresolved: [],
+});
 
 /**
  * The fork in `migrations`, or `undefined` for a chain that agrees with itself.
  *
- * A fold over the chain: every sidecar adds what it records, every `up` removes what it drops.
- * What survives is what a replay builds, so it needs no record of which branch wrote what, and a
- * loss a later sidecar restored is no loss. A migration with no sidecar was written by hand and may
- * do anything, so what earlier sidecars claim ends there. A newest one with no sidecar is
- * `X_MIGRATION_SNAPSHOT_MISSING`'s, and answers `undefined` here.
+ * A fold over the chain: every `up` does what it does to what is held by then, and every sidecar adds
+ * what it alone knows. What survives is what a replay builds, so it needs no record of which branch
+ * wrote what, and a loss a later sidecar restored is no loss. A migration with no sidecar was written
+ * by hand and may do anything, so what earlier sidecars claim ends there. A newest one with no sidecar
+ * is `X_MIGRATION_SNAPSHOT_MISSING`'s, and answers `undefined` here.
  */
 export function migrationFork(migrations: readonly Migration[]): MigrationFork | undefined {
   const ordered = [...migrations].sort((a, b) => (a.id < b.id ? -1 : 1));
   const newest = ordered.at(-1);
   if (newest?.snapshot === undefined) return undefined;
-  const fold: Fold = {
-    tables: new Map(),
-    views: new Map(),
-    viewSchemas: new Map(),
-    built: new Map(),
-    recordedBy: new Map(),
-    gone: new Map(),
-    became: new Map(),
-    redefinedBy: new Map(),
-    collisions: [],
-    unresolved: [],
-  };
-  for (const migration of ordered) {
-    if (migration.snapshot === undefined) {
-      fold.tables.clear();
-      fold.views.clear();
-      fold.viewSchemas.clear();
-      fold.built.clear();
-      fold.gone.clear();
-      fold.became.clear();
-      fold.recordedBy.clear();
-      fold.redefinedBy.clear();
+  const said = ordered.flatMap(({ snapshot }) =>
+    snapshot === undefined ? [] : relationsOf(snapshot),
+  );
+  const schemas = new Set(said.map(({ schema }) => schema));
+  let fold = emptyFold(schemas);
+  let last: Applied | undefined;
+  for (const { id, up: sql, snapshot } of ordered) {
+    if (snapshot === undefined) {
+      const { collisions, unresolved } = fold;
+      fold = { ...emptyFold(schemas), collisions, unresolved };
       continue;
     }
-    const { snapshot } = migration;
-    for (const event of forkEventsOf(migration.up)) apply(fold, event, migration.id, snapshot);
-    overlay(fold, snapshot, migration.id);
+    const up: Applied = {
+      ...{ id, snapshot, isUnread: false },
+      ...{ made: new Set(), skipped: new Set(), named: new Map() },
+      indexes: indexesOf(snapshot),
+    };
+    last = up;
+    for (const event of forkEventsOf(sql)) apply(fold, up, event);
+    overlay(fold, up);
   }
-  const lost = lostFrom(fold, newest.snapshot, newest.id);
-  const stale = staleFrom(fold, newest.snapshot, newest.id);
-  const staleIndexes = staleIndexesFrom(fold, newest.snapshot, newest.id);
+  if (last === undefined) return undefined;
+  const lost = lostFrom(fold, last);
+  const { stale, staleIndexes } = staleFrom(fold, last);
   const clean = lost.length === 0 && stale.length === 0 && staleIndexes.length === 0;
   if (clean && fold.collisions.length === 0) return undefined;
-  const views = [...fold.views.values()].sort(byName);
+  const views = [...fold.views.values()].sort(byName).map(describedView);
   return {
     newest: newest.id,
     merged: {

@@ -2,9 +2,10 @@
 // sidecar that never saw it, or never saw a drop, brings the old name back in no form.
 
 import { describe, expect, test } from 'bun:test';
-import type { IndexDescription, SchemaDescription, TableDescription } from './introspect';
+import type { IndexDescription, TableDescription } from './introspect';
 import { migrationForked } from './migration-errors';
 import { type MigrationFork, migrationFork } from './migration-fork';
+import { ANEW_UNDER_ITS_NAME, DROPPED, notesOf, viewOf } from './migration-fork-chains-fixture';
 import { check, index, key, schema, step, table } from './migration-fork-fixture';
 import type { Migration } from './migration-ledger';
 
@@ -128,8 +129,12 @@ describe('migrationFork: a rename one branch wrote, and the sidecar of one that 
     const fork = mergedOf([
       step(
         '1_a',
-        'create table "posts" (id text, title text);',
-        schema(table('notes', ['id', 'body']), table('posts', ['id', 'title'])),
+        `create table "posts" (id text, title text);
+         create table "notes" (id text, body text constraint "notes_body_check" check (body <> ''));`,
+        schema(
+          table('notes', ['id', 'body'], { checks: [check('notes_body_check', `body <> ''`)] }),
+          table('posts', ['id', 'title']),
+        ),
       ),
       step(
         '2_left',
@@ -138,7 +143,9 @@ describe('migrationFork: a rename one branch wrote, and the sidecar of one that 
          alter table "notes" rename column "body" to "text"; alter table "notes" add column "body" text;`,
         schema(
           table('articles', ['id', 'title']),
-          table('notes', ['body', 'id', 'text']),
+          table('notes', ['body', 'id', 'text'], {
+            checks: [check('notes_body_check', `text <> ''`)],
+          }),
           table('posts', ['slug']),
         ),
       ),
@@ -150,7 +157,7 @@ describe('migrationFork: a rename one branch wrote, and the sidecar of one that 
     expect(namesOf(tableIn(fork, 'articles')?.columns)).toEqual(['id', 'title']);
     expect(namesOf(tableIn(fork, 'posts')?.columns)).toEqual(['slug']);
     // Of the old `body`, which is `text` now: the new one has no such rule.
-    expect(tableIn(fork, 'notes')?.checks).toBeUndefined();
+    expect(tableIn(fork, 'notes')?.checks).toEqual([check('notes_body_check', `text <> ''`)]);
   });
 });
 
@@ -361,35 +368,13 @@ describe('migrationFork: a rename that cannot run', () => {
 });
 
 describe('migrationFork: what the chain holds is not overwritten by a sidecar that is behind', () => {
-  const unique = { unique: true } as const;
   test('a constraint, a key or a view that one branch dropped stays dropped, and is told', () => {
-    const view = { name: 'v', create: ['create view "v" as select 1;'] };
-    const old = table('notes', ['id'], {
-      checks: [check('c')],
-      foreignKeys: [key('posts')],
-      indexes: [index('u', unique)],
-    });
-    const fork = mergedOf([
-      step('1_a', 'create table "notes" (id text);', {
-        ...schema(old, table('posts')),
-        views: [view],
-      }),
-      step(
-        '2_left',
-        `drop view "v"; alter table "notes" drop constraint "c", drop constraint "notes_id_fkey";
-         alter table "notes" drop constraint "u";`,
-        schema(table('notes'), table('posts')),
-      ),
-      {
-        ...beside(old, table('posts')),
-        snapshot: { ...schema(table('betas'), old, table('posts')), views: [view] },
-      },
-    ]);
+    const fork = mergedOf(DROPPED);
     expect(tableIn(fork, 'notes')).toEqual(table('notes'));
     expect(fork.merged.views).toBeUndefined();
     expect(fork.stale.map(({ is, name, droppedBy }) => [is, name, droppedBy])).toEqual([
-      ['constraint', 'c', '2_left'],
       ['constraint', 'notes_id_fkey', '2_left'],
+      ['constraint', 'c', '2_left'],
       ['view', 'v', '2_left'],
     ]);
     expect(fork.staleIndexes?.map(({ name }) => name)).toEqual(['u']);
@@ -414,36 +399,9 @@ describe('migrationFork: what the chain holds is not overwritten by a sidecar th
   });
 
   test('what one branch wrote anew under the same name is what the merge holds', () => {
-    const notes = (anew: boolean) =>
-      table('notes', ['id', 'org'], {
-        primaryKey: anew ? ['id', 'org'] : ['id'],
-        foreignKeys: [key('posts', 'k', anew ? 'cascade' : null)],
-        indexes: [index('i', anew ? { columns: ['org'] } : {})],
-      });
-    const view = (anew: boolean) => ({
-      name: 'v',
-      create: [`create view "v" as select ${anew ? 'org' : 'id'} from notes;`],
-    });
-    const state = (anew: boolean, ...more: readonly TableDescription[]): SchemaDescription => ({
-      ...schema(...more, notes(anew), table('posts')),
-      views: [view(anew)],
-    });
-    const chain = [
-      step('1_a', 'create table "notes" (id text, org text);', state(false)),
-      step(
-        '2_left',
-        `create table "extra" (id text); drop view "v"; alter table "notes" drop constraint "notes_pkey"; alter table "notes" add primary key (id, org);
-         alter table "notes" drop constraint "k"; alter table "notes" add constraint "k" foreign key (id) references "posts" (id) on delete cascade;
-         drop index "i"; create index "i" on "notes" (org); create view "v" as select org from notes;`,
-        state(true, table('extra')),
-      ),
-    ];
-    expect(migrationFork(chain)).toBeUndefined();
-    const fork = mergedOf([
-      ...chain,
-      step('3_right', 'create table "betas" (id text);', state(false, table('betas'))),
-    ]);
-    expect(tableIn(fork, 'notes')).toEqual(notes(true));
-    expect(fork.merged.views).toEqual([view(true)]);
+    expect(migrationFork(ANEW_UNDER_ITS_NAME.slice(0, 2))).toBeUndefined();
+    const fork = mergedOf(ANEW_UNDER_ITS_NAME);
+    expect(tableIn(fork, 'notes')).toEqual(notesOf(true));
+    expect(fork.merged.views).toEqual([viewOf(true)]);
   });
 });

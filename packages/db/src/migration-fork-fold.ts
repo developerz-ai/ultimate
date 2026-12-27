@@ -1,295 +1,382 @@
 // Single responsibility: the running answer to "what has this chain built so far", one event of an
-// `up` at a time: what it takes away, renames, or cannot run without. Its sidecar is laid over that
+// `up` at a time: what it makes, takes away, renames, or cannot run without. Its sidecar describes that
 // after (`migration-fork-overlay.ts`), and `migration-fork.ts` reads the result.
 
 import { namesColumn, withColumnRenamed } from './column-names';
-import type { SchemaDescription, TableDescription } from './introspect';
-import { createIndex, dropIndex, renameIndex } from './migration-fork-index';
-import type { ForkEvent } from './migration-fork-sql';
+import type { ForeignKeyDescription, TableDescription } from './introspect';
 import {
-  columnAt,
+  createIndex,
+  createView,
+  dropIndex,
+  dropView,
+  renameIndex,
+  renameView,
+} from './migration-fork-index';
+import type { Change, ForkEvent, Rule } from './migration-fork-sql';
+import {
+  type Applied,
+  claimFor,
   constraintAt,
   type Fold,
-  indexKey,
-  isTaken,
+  forget,
+  holderAt,
+  isAt,
   key,
-  mapTables,
-  needs,
-  relationAt,
+  madeAt,
+  make,
+  missing,
+  moveKey,
+  moveNames,
+  type Named,
+  type PartKind,
+  type Place,
+  partKey,
+  pathOf,
+  placeOf,
+  putTable,
+  RELATIONS,
+  relationTaken,
+  staysGone,
+  taken,
+  takeRelation,
 } from './migration-fork-state';
 import { indexDependsOn } from './retype-dependents';
 
-const withoutNamed = <T extends { readonly name: string }>(
-  items: readonly T[],
-  name: string,
-): readonly T[] => items.filter((item) => item.name !== name);
+const without = <T extends Named>(items: readonly T[], name: string): readonly T[] =>
+  items.filter((item) => item.name !== name);
+const renamed = <T extends Named>(items: readonly T[], name: string, to: string): readonly T[] =>
+  items.map((item) => (item.name === name ? { ...item, name: to } : item));
 
-/** A name that no CHECK, key or index of it has may be the primary key's: what is said of that next is new. */
-function dropConstraint(
-  fold: Fold,
-  { table, name }: Extract<ForkEvent, { op: 'drop-constraint' }>,
-  id: string,
-): void {
-  const held = fold.tables.get(table);
-  const at = constraintAt(held, name);
-  const isKey = held?.indexes.some((index) => index.primary && index.name === name) === true;
-  fold.gone.set(key('constraint', table, name), id);
-  fold.redefinedBy.set(key('check', table, name), id);
-  if (held === undefined) return;
-  if (at?.kind === 'index') fold.gone.set(indexKey(held.schema, name), id);
-  fold.tables.set(table, {
-    ...held,
-    ...(at?.kind === 'index' ? { indexes: withoutNamed(held.indexes, name) } : {}),
-    ...(at === undefined || isKey ? { primaryKey: [] } : {}),
-    foreignKeys: withoutNamed(held.foreignKeys, name),
-    ...(held.checks === undefined ? {} : { checks: withoutNamed(held.checks, name) }),
-  });
+/** Absent, never `[]`: what `snapshotOf` writes for a table with none. */
+export function withChecks(
+  { checks: _, ...rest }: TableDescription,
+  checks: TableDescription['checks'] = [],
+): TableDescription {
+  return checks.length === 0 ? rest : { ...rest, checks };
 }
 
 /** Postgres takes an index, key or check over a dropped column with it, and writes no statement. */
-export function dropColumn(table: TableDescription, column: string): TableDescription {
-  const { checks = [], ...rest } = table;
-  const held = checks.filter((check) => !namesColumn(check.expression, column));
-  return {
-    ...rest,
-    columns: withoutNamed(table.columns, column),
-    primaryKey: table.primaryKey.includes(column) ? [] : table.primaryKey,
-    indexes: table.indexes.filter((index) => !indexDependsOn(index, column)),
-    foreignKeys: table.foreignKeys.filter((foreign) => !foreign.columns.includes(column)),
-    // Absent, never `[]`: what `snapshotOf` writes for a table with none.
-    ...(held.length === 0 ? {} : { checks: held }),
-  };
+export const dropColumn = (table: TableDescription, column: string): TableDescription =>
+  withChecks(
+    {
+      ...table,
+      columns: without(table.columns, column),
+      primaryKey: table.primaryKey.includes(column) ? [] : table.primaryKey,
+      indexes: table.indexes.filter((index) => !indexDependsOn(index, column)),
+      foreignKeys: table.foreignKeys.filter((foreign) => !foreign.columns.includes(column)),
+    },
+    table.checks?.filter((check) => !namesColumn(check.expression, column)),
+  );
+
+/** The parts of a table, by the kind their key says. */
+export const partsOf = (table: TableDescription): readonly (readonly [PartKind, string])[] => [
+  ...table.columns.map(({ name }) => ['column', name] as const),
+  ...table.indexes.map(({ name }) => ['index', name] as const),
+  ...[...(table.checks ?? []), ...table.foreignKeys].map(
+    ({ name }) => ['constraint', name] as const,
+  ),
+  ...(table.primaryKey.length > 0 ? [['primary key', ''] as const] : []),
+];
+
+/** The table as `kept`, or none at all, with each part that it had more gone. */
+function reduce(fold: Fold, up: Applied, held: TableDescription, kept?: TableDescription): void {
+  const left = new Set((kept === undefined ? [] : partsOf(kept)).map((part) => part.join('\0')));
+  for (const part of partsOf(held)) {
+    if (!left.has(part.join('\0'))) forget(fold, up, partKey(part[0], held, part[1]));
+  }
+  if (kept === undefined) takeRelation(fold, held);
+  else putTable(fold, kept);
 }
 
-function dropTable(fold: Fold, table: string, id: string): void {
-  fold.tables.delete(table);
-  for (const [held, index] of fold.built) if (index.table === table) fold.built.delete(held);
-  fold.gone.set(key('table', table, table), id);
-  dropKeysOnto(fold, table);
-}
+/** Whether `foreign`, a key of `owner`, is onto the table at `at`: it says no schema. */
+const isOnto = (fold: Fold, owner: Place, foreign: ForeignKeyDescription, at: Place): boolean =>
+  foreign.referencedTable === at.name &&
+  (owner.schema === at.schema || !fold.tables.has(pathOf({ ...at, schema: owner.schema })));
 
 /** The keys onto a table that goes, or onto one column of it, go too: it would not go without them. */
-function dropKeysOnto(fold: Fold, table: string, column?: string): void {
-  mapTables(fold, (each) => ({
-    ...each,
-    foreignKeys: each.foreignKeys.filter(
+function dropKeysOnto(fold: Fold, up: Applied, at: Place, column?: string): void {
+  for (const owner of [...fold.tables.values()]) {
+    const foreignKeys = owner.foreignKeys.filter(
       (foreign) =>
-        foreign.referencedTable !== table ||
+        !isOnto(fold, owner, foreign, at) ||
         (column !== undefined && !foreign.referencedColumns.includes(column)),
-    ),
-  }));
+    );
+    if (foreignKeys.length < owner.foreignKeys.length)
+      reduce(fold, up, owner, { ...owner, foreignKeys });
+  }
 }
 
-type Part = Omit<Extract<ForkEvent, { op: 'needs' }>, 'op'>;
+function dropTable(fold: Fold, up: Applied, at: Place): void {
+  dropKeysOnto(fold, up, at);
+  const held = fold.tables.get(pathOf(at));
+  if (held === undefined) takeRelation(fold, at);
+  else reduce(fold, up, held);
+  forget(fold, up, key('table', at));
+}
 
-/** Its key in `gone` and in `became`. */
-const partKey = ({ kind, table, name }: Part): string => key(kind, table, name);
+/** The tables with a key onto the one at `at`. */
+const ownersOf = (fold: Fold, at: Place): readonly TableDescription[] =>
+  [...fold.tables.values()].filter((owner) =>
+    owner.foreignKeys.some((foreign) => isOnto(fold, owner, foreign, at)),
+  );
 
-/** Everything the chain says of a table's columns and constraints, by the table's name. */
-const partKeys = (table: string): readonly string[] =>
-  (['column', 'constraint', 'check', 'foreign key'] as const).map((kind) => key(kind, table, ''));
-
-/** Nothing of a table that is there, or there again, is gone, and none of it had another name. */
-function isBack(fold: Fold, table: string): void {
-  fold.gone.delete(key('table', table, table));
-  for (const said of [fold.gone, fold.became]) {
-    for (const name of said.keys()) {
-      if (partKeys(table).some((part) => name.startsWith(part))) said.delete(name);
+/** Its columns, its constraints and each key onto it follow it, whichever branch wrote them. */
+function renameTable(fold: Fold, up: Applied, at: Place, to: Place): void {
+  const held = fold.tables.get(pathOf(at));
+  const pointed = ownersOf(fold, at).map(
+    (owner): TableDescription => ({
+      ...owner,
+      foreignKeys: owner.foreignKeys.map((foreign) => {
+        if (!isOnto(fold, owner, foreign, at)) return foreign;
+        follow(fold, partKey('constraint', owner, foreign.name));
+        return { ...foreign, referencedTable: to.name };
+      }),
+    }),
+  );
+  for (const owner of pointed) putTable(fold, owner);
+  moveKey(fold, up, key('table', at), key('table', to));
+  const now = fold.tables.get(pathOf(at));
+  moveNames(fold, at, to);
+  if (held === undefined || now === undefined) return;
+  // What is gone of the one is gone of the other: a sidecar may have it under the new name.
+  for (const kind of ['column', 'constraint', 'primary key'] as const) {
+    for (const [each, by] of fold.gone) {
+      const own = partKey(kind, at);
+      if (each.startsWith(own)) fold.gone.set(`${partKey(kind, to)}${each.slice(own.length)}`, by);
     }
+  }
+  for (const [kind, name] of partsOf(held)) {
+    // An index has no table in its name: it is where it was.
+    if (kind !== 'index') moveKey(fold, up, partKey(kind, at, name), partKey(kind, to, name));
+  }
+  putTable(fold, { ...now, name: to.name });
+}
+
+/** It is no more as it was recorded, though no statement made it anew. */
+function follow(fold: Fold, at: string): void {
+  if (!fold.settled.has(at)) fold.settled.set(at, '');
+}
+
+const hasColumn = (table: TableDescription | undefined, name: string): boolean =>
+  table?.columns.some((column) => column.name === name) === true;
+
+function addColumn(
+  fold: Fold,
+  up: Applied,
+  at: Place,
+  change: Extract<Change, { op: 'add-column' }>,
+): void {
+  const { column: name, guarded, rules } = change;
+  const own = partKey('column', at, name);
+  if (hasColumn(fold.tables.get(pathOf(at)), name)) {
+    up.skipped.add(own);
+    if (!guarded) taken(fold, up, { kind: 'column', table: at.name, name }, own);
+    return;
+  }
+  make(fold, up, own);
+  for (const rule of rules) addRule(fold, up, at, rule, guarded);
+}
+
+/** What reads the column goes on reading it, under its new name: Postgres drops none of it. */
+function renameColumn(fold: Fold, up: Applied, at: Place, name: string, to: string): void {
+  const held = fold.tables.get(pathOf(at));
+  const own = partKey('column', at, to);
+  if (hasColumn(held, to)) {
+    taken(fold, up, { kind: 'column', table: at.name, name: to }, own);
+    return;
+  }
+  moveKey(fold, up, partKey('column', at, name), own);
+  if (held === undefined) return;
+  const read = [held, ...ownersOf(fold, at).filter((owner) => !isAt(owner, at))];
+  // Another table of the name, in another schema, is another table.
+  const others = read.map((each) => (isAt(each, at) ? each : { ...each, name: `\0${each.name}` }));
+  withColumnRenamed(others, at.name, name, to).forEach((now, index) => {
+    const was = read[index] ?? now;
+    putTable(fold, { ...now, name: was.name });
+    for (const [kind, part] of partsOf(was)) {
+      if (kind !== 'column') follow(fold, partKey(kind, was, part));
+    }
+  });
+}
+
+/** One with a name is that; one without is among what its own sidecar has of the table. */
+function addRule(fold: Fold, up: Applied, at: Place, { name, kind }: Rule, guarded: boolean): void {
+  if (kind === 'primary') {
+    const own = up.snapshot.tables.find((table) => isAt(table, at));
+    // They are `not null` from now on, which stays when the key goes.
+    for (const column of own?.primaryKey ?? []) {
+      follow(fold, partKey('column', at, column));
+      up.made.add(partKey('column', at, column));
+    }
+    make(fold, up, partKey('primary key', at));
+    fold.settled.set(partKey('primary key', at), up.id);
+  }
+  if (name === undefined) {
+    up.made.add(partKey('constraint', at));
+    return;
+  }
+  const held = fold.tables.get(pathOf(at));
+  const index = { schema: at.schema, name };
+  const by = constraintAt(held, name);
+  const holder = kind === 'other' ? undefined : holderAt(fold, index);
+  if (by !== undefined && by !== 'index') {
+    up.skipped.add(partKey('constraint', at, name));
+    const has = { kind: by, table: at.name, name };
+    if (!guarded) taken(fold, up, has, partKey('constraint', at, name));
+  } else if (holder !== undefined) {
+    up.skipped.add(key('index', index));
+    if (!guarded) relationTaken(fold, up, holder, index);
+  } else if (kind === 'other') make(fold, up, partKey('constraint', at, name));
+  else {
+    make(fold, up, key('index', index));
+    claimFor(fold, index, { kind: 'index', owner: at });
   }
 }
 
 /**
- * What the migration's own sidecar has over what its `up` just made is as new as that: the index of a
- * `unique` in its clause, a CHECK or a key there that Postgres names.
+ * The one of the table that `name` is. One that no sidecar has a name of is the primary key's where that
+ * is what Postgres calls it, or its own sidecar has the key no more.
  */
-function isMadeWith(fold: Fold, snapshot: SchemaDescription, table: string, column?: string): void {
-  const own = snapshot.tables.find((each) => each.name === table);
-  if (own === undefined) return;
-  const rest = column === undefined ? undefined : dropColumn(own, column);
-  const made = <T extends { readonly name: string }>(all: readonly T[], left?: readonly T[]) =>
-    all.filter((each) => left?.includes(each) !== true).map(({ name }) => name);
-  for (const name of made(own.indexes, rest?.indexes)) {
-    fold.gone.delete(indexKey(own.schema, name));
-    fold.gone.delete(indexKey(undefined, name));
+function dropRule(fold: Fold, up: Applied, at: Place, name: string, guarded: boolean): void {
+  const held = fold.tables.get(pathOf(at));
+  const own = partKey('constraint', at, name);
+  const by = constraintAt(held, name);
+  const index = { schema: at.schema, name };
+  if (by === undefined && up.made.has(key('index', index))) {
+    dropIndex(fold, up, index);
+    return;
   }
-  const rules = [
-    ...made(own.checks ?? [], rest === undefined ? undefined : (rest.checks ?? [])),
-    ...made(own.foreignKeys, rest?.foreignKeys),
-  ];
-  for (const name of rules) fold.gone.delete(key('constraint', table, name));
-}
-
-function createTable(
-  fold: Fold,
-  event: Extract<ForkEvent, { op: 'create-table' }>,
-  id: string,
-  snapshot: SchemaDescription,
-): void {
-  const { table } = event;
-  const held = fold.tables.has(table) ? ({ kind: 'table', table } as const) : undefined;
-  if (!event.guarded) isTaken(fold, held, table, id);
-  isBack(fold, table);
-  isMadeWith(fold, snapshot, table);
-}
-
-function addColumn(
-  fold: Fold,
-  event: Extract<ForkEvent, { op: 'add-column' }>,
-  id: string,
-  snapshot: SchemaDescription,
-): void {
-  if (!event.guarded) isTaken(fold, columnAt(fold, event.table, event.column), event.column, id);
-  fold.gone.delete(key('column', event.table, event.column));
-  isMadeWith(fold, snapshot, event.table, event.column);
-}
-
-/** The old name is gone, the new one is back, and a name that led to the old one leads to the new. */
-function remember(
-  fold: Fold,
-  { kind, table, name, to }: Part & { readonly to: string },
-  id: string,
-): void {
-  const at = (own: string): string => key(kind, kind === 'table' ? own : table, own);
-  const among = kind === 'table' ? 'table\0' : key(kind, table, '');
-  for (const [was, now] of fold.became) {
-    if (now === name && was.startsWith(among)) fold.became.set(was, to);
+  if (held === undefined || by === undefined) {
+    const stated = up.snapshot.tables.find((table) => isAt(table, at));
+    const isGone = stated !== undefined && stated.primaryKey.length === 0;
+    const isUnsaid = held?.indexes.some((index) => index.primary) === false;
+    const isKey = isUnsaid && held !== undefined && held.primaryKey.length > 0;
+    if (isKey && (isGone || name === `${at.name}_pkey`)) {
+      reduce(fold, up, held, { ...held, primaryKey: [] });
+    } else if (held !== undefined && !guarded) missingRule(fold, up, at, name);
+    forget(fold, up, own);
+    return;
   }
-  fold.became.set(at(name), to);
-  fold.gone.set(at(name), id);
-  fold.gone.delete(at(to));
+  const isKey = held.indexes.some((index) => index.primary && index.name === name);
+  const kept = {
+    ...held,
+    ...(by === 'index' ? { indexes: without(held.indexes, name) } : {}),
+    ...(isKey ? { primaryKey: [] } : {}),
+    foreignKeys: without(held.foreignKeys, name),
+  };
+  reduce(fold, up, held, withChecks(kept, without(held.checks ?? [], name)));
 }
 
-/** Its columns, its constraints and each key onto it follow it, whichever branch wrote them. */
-function renameTable(fold: Fold, table: string, to: string, id: string): void {
-  const held = fold.tables.get(table);
-  // Gone already: `needs` ahead of it said so, or it is guarded and does nothing.
-  if (fold.gone.has(key('table', table, table))) return;
-  const at = held === undefined ? undefined : relationAt(fold, held.schema, to);
-  if (isTaken(fold, at, to, id)) return;
-  isBack(fold, to);
-  remember(fold, { kind: 'table', table, name: table, to }, id);
-  for (const said of [fold.gone, fold.became, fold.recordedBy, fold.redefinedBy]) {
-    movedKeys(said, partKeys(table), to);
-  }
-  fold.tables.delete(table);
-  if (held !== undefined) fold.tables.set(to, { ...held, name: to });
-  mapTables(fold, (each) => ({
-    ...each,
-    foreignKeys: each.foreignKeys.map((foreign) =>
-      foreign.referencedTable === table ? { ...foreign, referencedTable: to } : foreign,
-    ),
-  }));
-}
-
-function movedKeys(said: Map<string, string>, parts: readonly string[], to: string): void {
-  for (const [at, value] of said) {
-    if (!parts.some((part) => at.startsWith(part))) continue;
-    const [kind = '', , name = ''] = at.split('\0');
-    said.delete(at);
-    said.set([kind, to, name].join('\0'), value);
-  }
-}
-
-/** What reads the column goes on reading it, under its new name: Postgres drops none of it. */
-function renameColumn(
-  fold: Fold,
-  { table, column, to }: Extract<ForkEvent, { op: 'rename-column' }>,
-  id: string,
-): void {
-  if (fold.gone.has(key('column', table, column))) return;
-  if (isTaken(fold, columnAt(fold, table, to), to, id)) return;
-  remember(fold, { kind: 'column', table, name: column, to }, id);
-  for (const each of withColumnRenamed([...fold.tables.values()], table, column, to)) {
-    fold.tables.set(each.name, each);
-  }
+/** Its name is a constraint's or, where that has one, an index's. */
+function missingRule(fold: Fold, up: Applied, at: Place, name: string): void {
+  const of = { kind: 'constraint', table: at.name, name } as const;
+  for (const kind of ['constraint', 'index'] as const)
+    missing(fold, up, of, partKey(kind, at, name));
 }
 
 /** The index of a UNIQUE one has its name too, and is renamed as one. */
-function renameConstraint(
-  fold: Fold,
-  { table, name, to }: Extract<ForkEvent, { op: 'rename-constraint' }>,
-  id: string,
-  snapshot: SchemaDescription,
-): void {
-  const held = fold.tables.get(table);
-  if (fold.gone.has(key('constraint', table, name))) return;
-  if (isTaken(fold, constraintAt(held, to), to, id)) return;
-  if (constraintAt(held, name)?.kind === 'index') {
-    renameIndex(
-      fold,
-      { op: 'rename-index', schema: held?.schema, name, to, guarded: true },
-      id,
-      snapshot,
-    );
+function renameRule(fold: Fold, up: Applied, at: Place, name: string, to: string): void {
+  const held = fold.tables.get(pathOf(at));
+  const by = constraintAt(held, name);
+  const [from, next] = [name, to].map((each) => ({ schema: at.schema, name: each }));
+  const other = constraintAt(held, to);
+  if (held === undefined || from === undefined || next === undefined) return;
+  if (other !== undefined && other !== 'index') {
+    taken(fold, up, { kind: other, table: at.name, name: to }, partKey('constraint', at, to));
+  } else if (by === 'index' || (by === undefined && up.made.has(key('index', from)))) {
+    const holder = holderAt(fold, next);
+    if (holder === undefined) renameIndex(fold, up, from, next);
+    else relationTaken(fold, up, holder, next);
+  } else {
+    const own = partKey('constraint', at, name);
+    if (by === undefined && !up.made.has(own)) {
+      missingRule(fold, up, at, name);
+      return;
+    }
+    staysGone(fold, key('index', from), key('index', next));
+    const foreignKeys = renamed(held.foreignKeys, name, to);
+    putTable(fold, withChecks({ ...held, foreignKeys }, renamed(held.checks ?? [], name, to)));
+    moveKey(fold, up, own, partKey('constraint', at, to));
   }
-  remember(fold, { kind: 'constraint', table, name, to }, id);
-  if (held === undefined) return;
-  const named = <T extends { readonly name: string }>(items: readonly T[]): readonly T[] =>
-    items.map((item) => (item.name === name ? { ...item, name: to } : item));
-  const checks = held.checks === undefined ? {} : { checks: named(held.checks) };
-  const now = fold.tables.get(table) ?? held;
-  fold.tables.set(table, { ...now, foreignKeys: named(held.foreignKeys), ...checks });
 }
 
-/** One event of the `up` of migration `id`, whose sidecar is `snapshot`. */
-export function apply(fold: Fold, event: ForkEvent, id: string, snapshot: SchemaDescription): void {
-  const altered = 'table' in event ? fold.tables.get(event.table) : undefined;
-  switch (event.op) {
-    case 'needs':
-      needs(fold, event, event.name, fold.gone.get(partKey(event)), id);
-      return;
-    case 'create-table':
-      createTable(fold, event, id, snapshot);
-      return;
-    case 'drop-table':
-      dropTable(fold, event.table, id);
-      return;
-    case 'rename-table':
-      renameTable(fold, event.table, event.to, id);
-      return;
-    case 'add-column':
-      addColumn(fold, event, id, snapshot);
-      return;
-    case 'drop-column':
-      fold.gone.set(key('column', event.table, event.column), id);
-      if (altered !== undefined) fold.tables.set(event.table, dropColumn(altered, event.column));
-      dropKeysOnto(fold, event.table, event.column);
-      return;
-    case 'rename-column':
-      renameColumn(fold, event, id);
-      return;
-    case 'rename-constraint':
-      renameConstraint(fold, event, id, snapshot);
-      return;
-    case 'drop-constraint':
-      dropConstraint(fold, event, id);
-      return;
-    case 'add-constraint':
-      if (event.name === undefined) {
-        isMadeWith(fold, snapshot, event.table);
-        return;
-      }
-      fold.gone.delete(key('constraint', event.table, event.name));
-      fold.gone.delete(indexKey(altered?.schema, event.name));
-      fold.gone.delete(indexKey(undefined, event.name));
-      return;
-    case 'create-index':
-      createIndex(fold, event);
-      return;
-    case 'drop-index':
-      dropIndex(fold, event, id, snapshot);
-      return;
-    case 'rename-index':
-      renameIndex(fold, event, id, snapshot);
-      return;
-    case 'create-view':
-      fold.gone.delete(key('view', event.name, event.name));
-      fold.views.delete(event.name);
-      return;
-    case 'drop-view':
-      fold.gone.set(key('view', event.name, event.name), id);
-      fold.views.delete(event.name);
-      fold.viewSchemas.delete(event.name);
+function changeTable(fold: Fold, up: Applied, at: Place, change: Change): void {
+  const held = fold.tables.get(pathOf(at));
+  if (change.op === 'add-column') addColumn(fold, up, at, change);
+  else if (change.op === 'add-constraint') addRule(fold, up, at, change.rule, change.guarded);
+  else if (change.op === 'drop-constraint') dropRule(fold, up, at, change.name, change.guarded);
+  else if (change.op === 'rename-constraint') renameRule(fold, up, at, change.name, change.to);
+  else {
+    const { column: name } = change;
+    const own = partKey('column', at, name);
+    const isThere = hasColumn(held, name) || up.made.has(own);
+    // Of a table it made itself nothing was taken.
+    if (!isThere && held !== undefined && !(change.op === 'drop-column' && change.guarded)) {
+      missing(fold, up, { kind: 'column', table: at.name, name }, own);
+    }
+    if (!isThere) return;
+    if (change.op === 'rename-column') renameColumn(fold, up, at, name, change.to);
+    else if (change.op === 'alter-column') {
+      up.made.add(own);
+      fold.settled.set(own, up.id);
+    } else {
+      dropKeysOnto(fold, up, at, name);
+      const now = fold.tables.get(pathOf(at));
+      if (now !== undefined) reduce(fold, up, now, dropColumn(now, name));
+      forget(fold, up, own);
+    }
   }
+}
+
+/** The relation a statement is of, or that it is missing: one that asks first does nothing then. */
+function changeRelation(
+  fold: Fold,
+  up: Applied,
+  event: Extract<ForkEvent, { op: 'alter-table' | 'drop' | 'rename' }>,
+): void {
+  const kind = event.op === 'alter-table' ? 'table' : event.kind;
+  const takes = event.op !== 'alter-table';
+  const at = placeOf(fold, up, event.at, { asks: event.guarded, takes });
+  if (at === undefined) {
+    if (kind === 'index') fold.unresolved.push({ name: event.at.name, by: up.id });
+    return;
+  }
+  const holder = holderAt(fold, at);
+  const { name } = at;
+  if (holder === undefined) {
+    const to = event.op === 'rename' ? event.to : undefined;
+    const on = up.snapshot.tables.find((table) => table.indexes.some((index) => index.name === to));
+    const isSaid = !event.guarded && (kind === 'table' || event.op === 'rename');
+    const table = kind === 'index' ? (on?.name ?? '') : name;
+    if (isSaid) missing(fold, up, { kind, table, name }, key(kind, at));
+    for (const each of RELATIONS) {
+      if (to !== undefined) staysGone(fold, key(each, at), key(each, { ...at, name: to }));
+    }
+  } else if (event.op === 'alter-table') {
+    if (holder.kind !== kind) return;
+    for (const change of event.changes) changeTable(fold, up, at, change);
+  } else if (event.op === 'drop') {
+    if (holder.kind !== kind) return;
+    if (kind === 'table') dropTable(fold, up, at);
+    else (kind === 'index' ? dropIndex : dropView)(fold, up, at);
+  } else if (kind !== 'view' || holder.kind === kind) {
+    // `alter table` and `alter index` rename a relation of any kind.
+    const to = { schema: at.schema, name: event.to ?? name };
+    const by = holderAt(fold, to);
+    for (const each of RELATIONS) {
+      if (up.skipped.has(key(each, at))) up.skipped.add(key(each, to));
+    }
+    if (by !== undefined) relationTaken(fold, up, by, to);
+    else if (holder.kind === 'table') renameTable(fold, up, at, to);
+    else (holder.kind === 'index' ? renameIndex : renameView)(fold, up, at, to);
+  }
+}
+
+/** One event of the `up` of the migration that is applied. */
+export function apply(fold: Fold, up: Applied, event: ForkEvent): void {
+  if (event.op === 'create-table') madeAt(fold, up, 'table', event);
+  else if (event.op === 'create-index') createIndex(fold, up, event);
+  else if (event.op === 'create-view') createView(fold, up, event);
+  else if (event.op === 'unread') up.isUnread = true;
+  else changeRelation(fold, up, event);
 }

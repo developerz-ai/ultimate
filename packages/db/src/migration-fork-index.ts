@@ -1,155 +1,179 @@
-// Single responsibility: the indexes a migration's `up` builds, drops and renames, in the fold of its
-// chain: each by its schema and name, since no such statement but the build says a table.
+// Single responsibility: the indexes and the views a migration's `up` makes, drops and renames, in the
+// fold of its chain, and the name Postgres gives an index that its statement does not name.
 
-import type { IndexDescription, SchemaDescription } from './introspect';
-import { freeName } from './migration-fork-name';
+import type { SchemaDescription, ViewDescription } from './introspect';
+import { freeName, nameAt } from './migration-fork-name';
 import type { ForkEvent } from './migration-fork-sql';
 import {
-  type BuiltIndex,
+  type Applied,
+  claimFor,
   type Fold,
-  type Holder,
-  indexDroppedBy,
-  indexKey,
-  inSchema,
-  isTaken,
-  mapTables,
-  needs,
-  relationAt,
+  forget,
+  type HeldView,
+  holderAt,
+  isOld,
+  key,
+  madeAt,
+  make,
+  missing,
+  moveKey,
+  moveNames,
+  type Place,
+  pathOf,
+  placeOf,
+  putTable,
+  putView,
+  type Relation,
+  relationsOf,
+  relationTaken,
+  takeRelation,
 } from './migration-fork-state';
 
-type CreateIndex = Extract<ForkEvent, { op: 'create-index' }>;
+type Of<Op extends ForkEvent['op']> = Extract<ForkEvent, { op: Op }>;
 
-/** A build's schema: the one its table is qualified with, else the one the fold holds that table in. */
-const buildSchema = (fold: Fold, event: CreateIndex) =>
-  event.schema ?? fold.tables.get(event.table)?.schema;
+const NAME = String.raw`(?:"(?:[^"]|"")+"|[\w$\u0080-\uffff]+)`;
 
-function builtIndex(fold: Fold, index: BuiltIndex): void {
-  fold.gone.delete(indexKey(index.schema, index.name));
-  fold.gone.delete(indexKey(undefined, index.name));
-  fold.built.set(indexKey(index.schema, index.name), index);
-}
-
-export function createIndex(fold: Fold, event: CreateIndex): void {
-  const schema = buildSchema(fold, event);
-  const name =
-    'name' in event
-      ? event.name
-      : freeName((each) => relationAt(fold, schema, each) !== undefined, event.table, event.keys);
-  builtIndex(fold, { schema, table: event.table, name });
-}
-
-/** Whether `snapshot` records an index `name` on a table of `schema`. */
-const records = (snapshot: SchemaDescription, schema: string, name: string): boolean =>
-  snapshot.tables.some(
-    (table) => table.schema === schema && table.indexes.some((index) => index.name === name),
+/** `statement` with the relation after `word` under its new name, in the schema it is in. */
+const respelled = (statement: string, word: 'view' | 'index' | 'on', to: string): string => {
+  const guard = String.raw`(?:concurrently\s+)?(?:if\s+not\s+exists\s+)?`;
+  const named = String.raw`(\b${word}\s+${guard}(?:${NAME}\s*\.\s*)?)${NAME}`;
+  return statement.replace(
+    new RegExp(named, 'i'),
+    (_, before: string) => `${before}"${to.replaceAll('"', '""')}"`,
   );
-
-/**
- * The schema an unqualified `drop index` or `alter index` reaches. The default `search_path` reads
- * `public` first, so a `public` index wins; one schema holding the name is that one. Among two
- * others, the one the statement's own sidecar no longer records; when it cannot tell (it records
- * both, or neither: after a rebuild, or beside a sibling branch's index it never saw) the target is
- * unknown: `null`. The statement marks nothing, and the fork it is part of cannot be merged until
- * the statement names its schema (`unresolved`).
- */
-function targetSchema(
-  fold: Fold,
-  name: string,
-  snapshot: SchemaDescription,
-): string | undefined | null {
-  const holders = new Set(
-    [...fold.tables.values()]
-      .filter((table) => table.indexes.some((index) => index.name === name))
-      .map((table) => table.schema),
-  );
-  for (const index of fold.built.values()) {
-    if (index.name === name && index.schema !== undefined) holders.add(index.schema);
-  }
-  if (holders.has('public')) return 'public';
-  if (holders.size <= 1) return [...holders][0];
-  const lost = [...holders].filter((schema) => !records(snapshot, schema, name));
-  return lost.length === 1 ? lost[0] : null;
-}
-
-/** The table of the index `name` the fold holds in `schema`: built by this `up`, or recorded before. */
-const tableOf = (fold: Fold, schema: string, name: string): string | undefined =>
-  fold.built.get(indexKey(schema, name))?.table ??
-  [...fold.tables.values()].find(
-    (table) => table.schema === schema && table.indexes.some((index) => index.name === name),
-  )?.name;
-
-/** Every index of `schema` named `name` renamed by `rename`, or dropped when it answers `undefined`. */
-function changeIndexes(
-  fold: Fold,
-  schema: string | undefined,
-  name: string,
-  rename: (index: IndexDescription) => IndexDescription | undefined,
-): void {
-  mapTables(fold, (table) =>
-    inSchema(table, schema)
-      ? {
-          ...table,
-          indexes: table.indexes.flatMap((index) => {
-            if (index.name !== name) return [index];
-            const kept = rename(index);
-            return kept === undefined ? [] : [kept];
-          }),
-        }
-      : table,
-  );
-  for (const [held, index] of fold.built) {
-    if (index.name === name && inSchema(index, schema)) fold.built.delete(held);
-  }
-}
-
-type NamedIndex = { readonly name: string; readonly schema: string | undefined };
-
-export function dropIndex(
-  fold: Fold,
-  event: NamedIndex,
-  id: string,
-  snapshot: SchemaDescription,
-): void {
-  const schema = event.schema ?? targetSchema(fold, event.name, snapshot);
-  if (schema === null) {
-    fold.unresolved.push({ name: event.name, by: id });
-    return;
-  }
-  fold.gone.set(indexKey(schema, event.name), id);
-  changeIndexes(fold, schema, event.name, () => undefined);
-}
-
-/** The table an index was on, off the key its first recording has. */
-const wasAt = (fold: Fold, name: string): Holder => {
-  const at = [...fold.recordedBy.keys()]
-    .map((each) => each.split('\0'))
-    .find(([kind, , own]) => kind === 'index' && own === name);
-  return { kind: 'index', table: at?.[1] ?? '' };
 };
 
+export const describedView = (view: HeldView): ViewDescription => ({
+  name: view.name,
+  ...(view.materialized ? { materialized: true as const } : {}),
+  create: [view.create, ...view.indexes.map((index) => index.statement)],
+});
+
+/** The key and whether it is unique of each index of a sidecar, those of its views included. */
+export function indexesOf(snapshot: SchemaDescription): ReadonlyMap<string, boolean> {
+  const isUnique = (index: Relation['indexes'][number]): boolean =>
+    'unique' in index ? index.unique : /^\s*create\s+unique\b/i.test(index.statement);
+  const all = relationsOf(snapshot).flatMap(({ schema, indexes }) =>
+    indexes.map((each) => [key('index', { schema, name: each.name }), isUnique(each)] as const),
+  );
+  return new Map(all);
+}
+
 /**
- * A rename drops the old name and builds the new one, in the old one's schema. With no index of the
- * old name held, `alter index if exists` does nothing (and without the guard the file fails), so
- * no drop of the new name is undone.
+ * The name Postgres gives an unnamed index here, and which one of its own sidecar it is: another,
+ * where one of the two names is taken. It is its sidecar's as long as the chain does not say why not.
  */
-export function renameIndex(
-  fold: Fold,
-  event: Extract<ForkEvent, { op: 'rename-index' }>,
-  id: string,
-  snapshot: SchemaDescription,
-): void {
-  const schema = event.schema ?? targetSchema(fold, event.name, snapshot);
-  if (schema === null) fold.unresolved.push({ name: event.name, by: id });
-  // An unqualified name no schema holds resolves to `undefined`: nothing to rename either.
-  const table = schema == null ? undefined : tableOf(fold, schema, event.name);
-  if (schema == null || table === undefined) {
-    // Unqualified, the server looks in `public` first.
-    const by = schema === null ? undefined : indexDroppedBy(fold, schema ?? 'public', event.name);
-    if (!event.guarded) needs(fold, wasAt(fold, event.name), event.name, by, id);
+function generated(fold: Fold, up: Applied, on: Place, event: Of<'create-index'>): string {
+  const { keys, unique } = event;
+  const at = (name: string): Place => ({ schema: on.schema, name });
+  const keyOf = (name: string): string => key('index', at(name));
+  const isTaken = (name: string): boolean => holderAt(fold, at(name)) !== undefined;
+  const free = freeName(isTaken, on.name, keys);
+  let known: string | undefined;
+  for (let pass = 0; pass <= up.indexes.size; pass += 1) {
+    const name = nameAt(on.name, keys, pass);
+    const isSaid = up.named.has(keyOf(name)) || up.made.has(keyOf(name));
+    if (isSaid || up.indexes.get(keyOf(name)) !== unique) continue;
+    known = name;
+    if (!fold.recordedBy.has(keyOf(name))) break;
+  }
+  if (known === undefined) return free;
+  const name = isTaken(known) || isOld(fold, up, keyOf(free)) ? free : known;
+  up.named.set(keyOf(known), keyOf(name));
+  // The name its own sidecar has for it is nobody's here, by the hand of who left the other one free.
+  const by = fold.gone.get(keyOf(name));
+  if (name !== known && by !== undefined) fold.gone.set(keyOf(known), by);
+  return name;
+}
+
+export function createIndex(fold: Fold, up: Applied, event: Of<'create-index'>): void {
+  const on = placeOf(fold, up, event.at);
+  if (on === undefined) return;
+  const holder = holderAt(fold, on);
+  if (holder === undefined) {
+    missing(fold, up, { kind: 'table', table: on.name, name: on.name }, key('table', on));
     return;
   }
-  if (isTaken(fold, relationAt(fold, schema, event.to), event.to, id)) return;
-  fold.gone.set(indexKey(schema, event.name), id);
-  changeIndexes(fold, schema, event.name, (index) => ({ ...index, name: event.to }));
-  builtIndex(fold, { schema, table, name: event.to });
+  const name = event.name ?? generated(fold, up, on, event);
+  const at = { schema: on.schema, name };
+  const by = holderAt(fold, at);
+  if (by === undefined) {
+    make(fold, up, key('index', at));
+    claimFor(fold, at, { kind: 'index', owner: on });
+    return;
+  }
+  up.skipped.add(key('index', at));
+  if (!event.guarded) relationTaken(fold, up, by, at);
+}
+
+/** An index under another name, in the statement a view has of it too. */
+export const called = <T extends { readonly name: string }>(index: T, name: string): T => ({
+  ...index,
+  name,
+  ...('statement' in index ? { statement: respelled(String(index.statement), 'index', name) } : {}),
+});
+
+/** The table or the view at `owner` with its indexes as `change` leaves them. */
+function changeIndexes(
+  fold: Fold,
+  owner: Place,
+  change: <T extends { readonly name: string }>(index: T) => readonly T[],
+): void {
+  const table = fold.tables.get(pathOf(owner));
+  const view = fold.views.get(pathOf(owner));
+  if (table !== undefined) putTable(fold, { ...table, indexes: table.indexes.flatMap(change) });
+  if (view !== undefined) putView(fold, { ...view, indexes: view.indexes.flatMap(change) });
+}
+
+/** The index at `at`, that is there. */
+export function dropIndex(fold: Fold, up: Applied, at: Place): void {
+  const holder = holderAt(fold, at);
+  if (holder === undefined) return;
+  changeIndexes(fold, holder.owner, (index) => (index.name === at.name ? [] : [index]));
+  fold.names.delete(pathOf(at));
+  forget(fold, up, key('index', at));
+}
+
+/** The index at `at`, that is there, under a name that is free. */
+export function renameIndex(fold: Fold, up: Applied, at: Place, to: Place): void {
+  const holder = holderAt(fold, at);
+  if (holder === undefined) return;
+  changeIndexes(fold, holder.owner, (index) =>
+    index.name === at.name ? [called(index, to.name)] : [index],
+  );
+  fold.names.delete(pathOf(at));
+  if (holderAt(fold, to) === undefined) claimFor(fold, to, holder);
+  moveKey(fold, up, key('index', at), key('index', to));
+}
+
+export function createView(fold: Fold, up: Applied, event: Of<'create-view'>): void {
+  const guarded = event.guarded || event.replaces;
+  const { at, holder } = madeAt(fold, up, 'view', { at: event.at, guarded });
+  if (!event.replaces || holder?.kind !== 'view') return;
+  // `or replace` makes what is there anew.
+  make(fold, up, key('view', at));
+  fold.settled.set(key('view', at), up.id);
+}
+
+export function dropView(fold: Fold, up: Applied, at: Place): void {
+  for (const { name } of fold.views.get(pathOf(at))?.indexes ?? []) {
+    forget(fold, up, key('index', { schema: at.schema, name }));
+  }
+  takeRelation(fold, at);
+  forget(fold, up, key('view', at));
+}
+
+/** The view at `at`, that is there, under a name that is free, with what is on it. */
+export function renameView(fold: Fold, up: Applied, at: Place, to: Place): void {
+  const held = fold.views.get(pathOf(at));
+  moveNames(fold, at, to);
+  if (held !== undefined) {
+    const create = respelled(held.create, 'view', to.name);
+    const indexes = held.indexes.map(({ name, statement }) => ({
+      name,
+      statement: respelled(statement, 'on', to.name),
+    }));
+    putView(fold, { ...held, name: to.name, create, indexes });
+  }
+  moveKey(fold, up, key('view', at), key('view', to));
 }

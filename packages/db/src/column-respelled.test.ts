@@ -94,6 +94,9 @@ describe('unit · an expression over a renamed column', () => {
       ['flag is not null', 'flag', 'true', '"true" is not null'],
       ['posts.flag > 0', 'flag', 'order', 'posts."order" > 0'],
       ['flag > 0', 'flag', 'value', 'value > 0'],
+      // And in lower case it would be another column, or two words.
+      ['flag > 0', 'flag', 'isFlag', '"isFlag" > 0'],
+      ['flag > 0', 'flag', 'is flag', '"is flag" > 0'],
     ] as const;
     for (const [before, from, to, after] of cases) expect(respelled(before, from, to)).toBe(after);
   });

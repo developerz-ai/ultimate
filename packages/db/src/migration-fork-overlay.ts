@@ -1,161 +1,185 @@
-// Single responsibility: one migration's sidecar laid over what the chain holds once its `up` ran. The
-// sidecar of a branch that has not seen another adds what the chain neither has nor took away: what is
-// held is held as it is, and a name that was dropped or renamed comes back from no old copy.
+// Single responsibility: one migration's sidecar laid over what the chain holds once its `up` ran. It
+// describes what that made, and what no statement was read of. The rest of the sidecar of a branch that
+// has not seen another is behind: what is held is held, and what was taken away comes back from no copy.
 
-import type {
-  CheckDescription,
-  ColumnDescription,
-  SchemaDescription,
-  TableDescription,
-} from './introspect';
-import type { ForkNameKind, ForkObjectKind } from './migration-fork';
-import { dropColumn } from './migration-fork-fold';
-import { type Fold, indexDroppedBy, key } from './migration-fork-state';
+import type { ColumnDescription, TableDescription } from './introspect';
+import { dropColumn, partsOf, withChecks } from './migration-fork-fold';
+import { called } from './migration-fork-index';
+import {
+  type Applied,
+  type Fold,
+  type HeldView,
+  holderAt,
+  isAt,
+  isOld,
+  key,
+  type Named,
+  type PartKind,
+  type Place,
+  partKey,
+  pathOf,
+  putTable,
+  putView,
+  unclaim,
+  viewsOf,
+} from './migration-fork-state';
 
-type Named = { readonly name: string };
-
-/** The schema a sidecar describes: a view in it records none of its own. */
-const schemaOf = (snapshot: SchemaDescription): string => snapshot.tables[0]?.schema ?? 'public';
-
-export const byName = <T extends { readonly name: string }>(a: T, b: T): number =>
+export const byName = <T extends Named>(a: T, b: T): number =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 
-/** `first`, plus what only `more` has, in name order. */
-function union<T extends Named>(first: readonly T[], more: readonly T[]): readonly T[] {
-  const names = new Set(first.map((item) => item.name));
-  const extra = more.filter((item) => !names.has(item.name));
-  return extra.length === 0 ? first : [...first, ...extra].sort(byName);
+const has = (items: readonly Named[], name: string): boolean =>
+  items.some((item) => item.name === name);
+
+/** How a sidecar's table or view stands to the one that is held. */
+interface Stand {
+  readonly at: Place;
+  /** Made by this migration: all of it is as its sidecar says. */
+  readonly isNew: boolean;
+  /** Its `create … if not exists` found another's here: nothing of it was made. */
+  readonly isBehind: boolean;
 }
 
-/** A CHECK's predicate, its whitespace aside: a respelling is not a redefinition. */
-export const predicateOf = (check: CheckDescription): string =>
-  check.expression.replace(/\s+/g, ' ').trim();
-
-/** Dense and alphabetical, what `snapshotOf` writes, whenever the merge changed the set. */
-function mergedColumns(
-  held: readonly ColumnDescription[],
-  next: readonly ColumnDescription[],
-): readonly ColumnDescription[] {
-  const columns = union(next, held);
-  return columns === next
-    ? next
-    : columns.map((column, index) => ({ ...column, position: index + 1 }));
-}
-
-/** An index an earlier migration dropped and no `create` since rebuilt: this sidecar predates it. */
-const droppedBefore = (fold: Fold, schema: string, name: string, id: string): boolean => {
-  const by = indexDroppedBy(fold, schema, name);
-  return by !== undefined && by !== id;
+const standOf = (up: Applied, own: string, at: Place): Stand => {
+  const isNew = up.made.has(own);
+  return { at, isNew, isBehind: !isNew && up.skipped.has(own) };
 };
 
-type PartKind = Extract<ForkNameKind, 'table' | 'column' | 'constraint'>;
-/** Whether the sidecar has a name of what the chain dropped or renamed before. */
-type IsOld = (kind: PartKind, table: string, name: string) => boolean;
+/** Whether a table or a view of the sidecar that is not held is behind, or its name is another's. */
+const isLeft = (fold: Fold, up: Applied, { at, isBehind }: Stand, own: string): boolean =>
+  isBehind || isOld(fold, up, own) || holderAt(fold, at) !== undefined;
 
-/** The names of one kind that `tables` have: of all, or of one table. */
-function namesOf(
-  tables: readonly TableDescription[],
-  kind: PartKind,
-  table: string,
-): readonly string[] {
-  if (kind === 'table') return tables.map((each) => each.name);
-  const own = tables.find((each) => each.name === table);
-  const items =
-    kind === 'column' ? own?.columns : [...(own?.checks ?? []), ...(own?.foreignKeys ?? [])];
-  return (items ?? []).map((item) => item.name);
+/** Whether a part of the sidecar that is not held is there: made by a statement, or by one not read. */
+function isThere(fold: Fold, up: Applied, stand: Stand, kind: PartKind, name = ''): boolean {
+  const { at, isNew, isBehind } = stand;
+  const own = partKey(kind, at, name);
+  if (isNew || up.made.has(own)) return true;
+  // A constraint that its statement does not name is any of those that were not there.
+  const isLoose = kind !== 'column' && up.made.has(partKey('constraint', at));
+  return !isBehind && !up.skipped.has(own) && (isLoose || !isOld(fold, up, own));
 }
 
-/**
- * A name is old while nothing else has it. Where something has, the sidecar has the old one if it
- * lacks what that is called now, and the chain does not. The constraint a migration drops itself may be
- * in its own sidecar, as an index may: a later step makes it again.
- */
-function oldNames(fold: Fold, snapshot: SchemaDescription, id: string): IsOld {
-  return (kind, table, name) => {
-    const by = fold.gone.get(key(kind, table, name));
-    if (by !== undefined) return kind !== 'constraint' || by !== id;
-    const became = fold.became.get(key(kind, table, name));
-    return (
-      became !== undefined &&
-      namesOf([...fold.tables.values()], kind, table).includes(became) &&
-      !namesOf(snapshot.tables, kind, table).includes(became)
-    );
-  };
-}
+/** Whether what is held is described by the sidecar: not where that is of before a change to it. */
+const isTold = (fold: Fold, up: Applied, { isBehind }: Stand, own: string): boolean =>
+  up.made.has(own) || !(isBehind || up.skipped.has(own) || fold.settled.has(own));
 
-function overlayTable(
+/** The parts of one kind: those that are held, as they are described by now, and those that are new. */
+function merged<T extends Named>(
   fold: Fold,
-  next: TableDescription,
-  id: string,
-  isOld: IsOld,
-): TableDescription {
+  up: Applied,
+  stand: Stand,
+  kind: PartKind,
+  held: readonly T[],
+  stated: readonly T[],
+  rest: readonly T[] = stated,
+): readonly T[] {
+  const ownOf = (name: string): string => partKey(kind, stand.at, name);
+  const kept = held.map((item) => {
+    const said = stated.find(({ name }) => name === item.name && !up.named.has(ownOf(name)));
+    return said !== undefined && isTold(fold, up, stand, ownOf(item.name)) ? said : item;
+  });
+  const added = stated.flatMap((item): readonly T[] => {
+    const said = up.named.get(ownOf(item.name));
+    const name = said?.split('\0')[2] ?? item.name;
+    // The name is a new one's here: what had it when this was written is gone.
+    if (said === undefined && [...up.named.values()].includes(ownOf(name))) return [];
+    const isMade = stand.isNew || up.made.has(ownOf(name));
+    if (has(held, name) || !(isMade || rest.includes(item))) return [];
+    const holder = kind === 'index' ? holderAt(fold, { ...stand.at, name }) : undefined;
+    const isFree = holder === undefined || isAt(holder.owner, stand.at);
+    if (!isFree || !isThere(fold, up, stand, kind, name)) return [];
+    return [name === item.name ? item : called(item, name)];
+  });
+  for (const { name } of added) {
+    if (fold.gone.delete(ownOf(name))) fold.settled.set(ownOf(name), up.id);
+  }
+  return added.length === 0 ? kept : [...kept, ...added].sort(byName);
+}
+
+/** In the sidecar's order where it has the same ones, else dense and alphabetical, as `snapshotOf`. */
+function inOrder(
+  columns: readonly ColumnDescription[],
+  stated: readonly ColumnDescription[],
+): readonly ColumnDescription[] {
+  const isSame = columns.length === stated.length && columns.every(({ name }) => has(stated, name));
+  return isSame
+    ? stated.map((each) => ({
+        ...(columns.find(({ name }) => name === each.name) ?? each),
+        position: each.position,
+      }))
+    : [...columns].sort(byName).map((column, index) => ({ ...column, position: index + 1 }));
+}
+
+function primaryKeyOf(
+  fold: Fold,
+  up: Applied,
+  stand: Stand,
+  held: readonly string[],
+  stated: readonly string[],
+): readonly string[] {
+  const own = partKey('primary key', stand.at);
+  if (held.length === 0 && stated.length > 0) {
+    if (!isThere(fold, up, stand, 'primary key')) return held;
+    fold.gone.delete(own);
+    return stated;
+  }
+  // A sidecar that has none may be of before it was made.
+  return isTold(fold, up, stand, own) && (stated.length > 0 || up.made.has(own)) ? stated : held;
+}
+
+function overlayTable(fold: Fold, up: Applied, stated: TableDescription): void {
+  const own = key('table', stated);
+  const found = fold.tables.get(pathOf(stated));
+  const stand = standOf(up, own, stated);
+  if (found === undefined && !stand.isNew && isLeft(fold, up, stand, own)) return;
+  const none = { ...stated, columns: [], primaryKey: [], indexes: [], foreignKeys: [] };
+  const held = found ?? withChecks(none);
   // With all that hung off it: the other branch's sidecar still records the CHECK, the index and the
   // key of a column this chain dropped or renamed, and the next diff would drop each a second time.
-  const { checks: written = [], ...stated } = next.columns
-    .filter((column) => isOld('column', next.name, column.name))
-    .reduce((table, column) => dropColumn(table, column.name), next);
-  const held = fold.tables.get(next.name);
-  const isOwn = ({ name }: Named): boolean => !isOld('constraint', next.name, name);
-  const checks = union(held?.checks ?? [], written.filter(isOwn));
-  const foreignKeys = stated.foreignKeys.filter(
-    (foreign) =>
-      isOwn(foreign) &&
-      !isOld('table', foreign.referencedTable, foreign.referencedTable) &&
-      !foreign.referencedColumns.some((column) => isOld('column', foreign.referencedTable, column)),
-  );
-  const indexes = stated.indexes.filter(
-    (index) => !droppedBefore(fold, next.schema, index.name, id),
-  );
-  return {
+  const rest = stated.columns
+    .filter(({ name }) => !has(held.columns, name) && !isThere(fold, up, stand, 'column', name))
+    .reduce((table, column) => dropColumn(table, column.name), stated);
+  const part = <T extends Named>(
+    kind: PartKind,
+    of: (table: TableDescription) => readonly T[],
+  ): readonly T[] => merged(fold, up, stand, kind, of(held), of(stated), of(rest));
+  fold.gone.delete(own);
+  const columns = part('column', (each) => each.columns);
+  const checks = part('constraint', (each) => each.checks ?? []);
+  const table = {
     ...stated,
-    primaryKey:
-      held === undefined || held.primaryKey.length === 0 ? stated.primaryKey : held.primaryKey,
-    columns: mergedColumns(held?.columns ?? [], stated.columns),
-    indexes: union(held?.indexes ?? [], indexes),
-    foreignKeys: union(held?.foreignKeys ?? [], foreignKeys),
-    // Absent, never `[]`: what `snapshotOf` writes for a table with none.
-    ...(checks.length === 0 ? {} : { checks }),
+    columns: inOrder(columns, stated.columns),
+    primaryKey: primaryKeyOf(fold, up, stand, held.primaryKey, rest.primaryKey),
+    indexes: part('index', (each) => each.indexes),
+    foreignKeys: part('constraint', (each) => each.foreignKeys),
   };
+  putTable(fold, withChecks(table, checks));
 }
 
-export const partsOf = (table: TableDescription) =>
-  [
-    ['column', table.columns],
-    ['index', table.indexes],
-    ['foreign key', table.foreignKeys],
-    ['check', table.checks ?? []],
-  ] as const;
+function overlayView(fold: Fold, up: Applied, stated: HeldView): void {
+  const own = key('view', stated);
+  const found = fold.views.get(pathOf(stated));
+  const stand = standOf(up, own, stated);
+  if (found === undefined && !stand.isNew && isLeft(fold, up, stand, own)) return;
+  fold.gone.delete(own);
+  const held = found ?? { ...stated, indexes: [] };
+  const indexes = merged(fold, up, stand, 'index', held.indexes, stated.indexes);
+  putView(fold, { ...(isTold(fold, up, stand, own) ? stated : held), indexes });
+}
 
-export function overlay(fold: Fold, snapshot: SchemaDescription, id: string): void {
-  const isOld = oldNames(fold, snapshot, id);
-  const recorded = (kind: ForkObjectKind, table: string, name: string): void => {
-    const at = key(kind, table, name);
+/** The first sidecar to have each thing of the chain. */
+function record(fold: Fold, id: string): void {
+  const recorded = (at: string): void => {
     if (!fold.recordedBy.has(at)) fold.recordedBy.set(at, id);
   };
-  // What a migration dropped and still records it made again, in a statement that is not read.
-  const isThere = (kind: 'constraint' | 'view', table: string, name: string): void => {
-    const at = key(kind, table, name);
-    if (fold.gone.get(at) === id) fold.gone.delete(at);
-  };
-  // Each judged by what the chain held before the first of them was laid over it.
-  const tables = snapshot.tables
-    .filter(({ name }) => !isOld('table', name, name))
-    .map((next) => overlayTable(fold, next, id, isOld));
-  for (const table of tables) {
-    fold.tables.set(table.name, table);
-    recorded('table', table.name, table.name);
-    for (const [kind, items] of partsOf(table)) {
-      for (const item of items) recorded(kind, table.name, item.name);
-      if (kind !== 'check' && kind !== 'foreign key') continue;
-      for (const item of items) isThere('constraint', table.name, item.name);
-    }
+  for (const [name, { kind }] of fold.names) recorded(`${kind}\0${name}\0`);
+  for (const table of fold.tables.values()) {
+    for (const [kind, name] of partsOf(table)) recorded(partKey(kind, table, name));
   }
-  fold.built.clear();
-  for (const view of snapshot.views ?? []) {
-    isThere('view', view.name, view.name);
-    if (fold.views.has(view.name) || fold.gone.has(key('view', view.name, view.name))) continue;
-    fold.views.set(view.name, view);
-    fold.viewSchemas.set(view.name, schemaOf(snapshot));
-    recorded('view', view.name, view.name);
-  }
+}
+
+export function overlay(fold: Fold, up: Applied): void {
+  unclaim(fold);
+  for (const table of up.snapshot.tables) overlayTable(fold, up, table);
+  for (const view of viewsOf(up.snapshot)) overlayView(fold, up, view);
+  record(fold, up.id);
 }
