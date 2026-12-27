@@ -8,6 +8,10 @@
 - [Bare VM](Bare-VM)
 - [Project layout](Project-Layout)
 - [Migrating an existing app](Migrating-An-Existing-App)
+- [Migrating from Rails](Migrating-From-Rails)
+- [Migrating from Django](Migrating-From-Django)
+- [Migrating from Laravel](Migrating-From-Laravel)
+- [Migrating from Node and Drizzle](Migrating-From-Node-Drizzle)
 - [Compared to other stacks](Compared)
 
 **Tutorials**
