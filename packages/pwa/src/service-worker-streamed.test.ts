@@ -182,6 +182,10 @@ describe('a streamed response through the worker', () => {
       expect(new TextDecoder().decode(first?.value)).toBe('first chunk');
       gate.finish();
       await sw.settled();
+      // Whole, from the copy made meanwhile; the mode that keeps no private page has none.
+      sw.goOffline();
+      const kept = personalPages === 'last-member' || !('x-ultimate-scope' in extra);
+      expect(await navigate(sw, path)).toBe(kept ? 'first chunk and the rest' : '');
     },
   );
 });

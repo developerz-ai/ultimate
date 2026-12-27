@@ -132,7 +132,8 @@ per save ([`app-reload-graph.ts`](https://github.com/developerz-ai/ultimate/blob
 
 **The open tab refreshes itself, `As of 2026-12`.** Once the new code is served, a page `x dev`
 rendered before it is refreshed, after a reload and after a restart. The three tabs that connected last
-are told at once, any other when it is shown or focused, and one with text you typed asks first. The terminal's line says how many open tabs were offered the update, as `, 1 open tab(s) told to refresh` for one, and nothing of it when no tab is open.
+are offered the update, any other when it is shown or focused, and one with text you typed asks first. A
+tab that is slow to read gets the newest verdict when it reads again. The terminal's line says how many open tabs were offered the update, as `, 1 open tab(s) told to refresh` for one, and nothing of it when no tab is open.
 
 | Case | The tab |
 |---|---|
@@ -143,7 +144,7 @@ are told at once, any other when it is shown or focused, and one with text you t
 | somebody typed text in it that is not sent | asks first: "This page changed", with a Refresh button, off from a save until its build is served, while the build is red, and while the server is away |
 | the save was to a `*.test.ts(x)` or `*.spec.ts(x)` file alone | stays, unless that save turned the build red or green |
 | the server restarts, or is stopped and started by hand | asks twice a second for a minute, then every 5 s, and refreshes when it answers. A hidden tab stops asking after that minute, until it is shown |
-| more than three tabs | the three that connected last are told at once, the others when they are shown or focused. A tab connects when it loads, and when you come back to it after it lost its place; coming back to one that is still connected does not move it up. One stream per tab would use up the six connections a browser opens to a host |
+| more than three tabs | the three that connected last are offered the update, the others when they are shown or focused. A tab connects when it loads, and when you come back to it after it lost its place; coming back to one that is still connected does not move it up. One stream per tab would use up the six connections a browser opens to a host |
 
 It is one event stream, `GET /_x/refresh`, and the script `/_x/refresh.js` in the page's head, both
 answered like the rest of `/_x`: to this machine, under a loopback name. A page served to a phone on

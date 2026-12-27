@@ -315,8 +315,43 @@ describe('the clear-pages message', () => {
     },
   );
 
-  // Two tabs sign out, or one button is pressed twice. Whichever listing answers late, the other
-  // sign-out has ended by then, and must not have let a page in before the first has.
+  // The first to be refused is not the last to end: the cache still being deleted is the one pages go to.
+  test.each(['never', 'last-member'] as const)(
+    'a deletion that is refused ends no sign-out while another is under way (%s)',
+    async (personalPages) => {
+      const sw = swHarness();
+      const app = { ...config, offline: { ...config.offline, personalPages } };
+      sw.load(generateServiceWorker(routes, app, 'build-1').source);
+      await sw.install();
+      await sw.request('/about');
+      sw.caches.set('x-pages-build-0', sw.caches.get('x-pages-build-1') ?? never());
+      let deleted: () => void = () => {};
+      const slow = new Promise<void>((resolve) => {
+        deleted = resolve;
+      });
+      const remove = sw.caches.delete.bind(sw.caches);
+      sw.caches.delete = ((name: string) =>
+        name === 'x-pages-build-0'
+          ? Promise.reject(new DOMException('the disk is full', 'UnknownError'))
+          : slow.then(() => remove(name))) as never;
+      const left = sw.message({ type: 'clear-pages' }).then(
+        () => 'cleared',
+        (refused: unknown) => String(refused),
+      );
+      sw.answerWith(() => new Response('about, since'));
+      await sw.respond('/about');
+      for (let turn = 0; turn < 10; turn += 1) await new Promise((done) => setTimeout(done, 0));
+      deleted();
+      // And the page that asked is told of it: it gets no `pages-cleared`.
+      expect(await left).toContain('the disk is full');
+      await sw.settled();
+      sw.goOffline();
+      expect(await (await sw.request('/about')).text()).toBe('about, since');
+    },
+  );
+
+  // Two tabs sign out, or one button is pressed twice. Whichever listing of the two answers late,
+  // neither sign-out deletes a page that was asked for after both.
   // The mode that keeps a member's pages lists theirs first, each time.
   test.each([
     { mode: 'never', late: 0 },

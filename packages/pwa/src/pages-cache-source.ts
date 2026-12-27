@@ -134,12 +134,16 @@ let asks=0,cleared=0;
 // asked for since the sign-out goes into a cache opened after it, never into one on its way out. Two
 // sign-outs at once end one after the other, and clearing is the end of the last.
 let clearing=Promise.resolve();
+// Over when every deletion is, refused or not; then a refusal is passed on.
+async function remove(names){
+  for(const d of await Promise.allSettled(names.map((n)=>caches.delete(n))))if(d.status==='rejected')throw d.reason
+}
 const opened=()=>clearing.then(()=>caches.open(PAGES));
 function dropPages(before){
   const first=clearing,dropped=(async()=>{
     await first;await before;
     const names=await caches.keys();
-    await Promise.all(names.filter((n)=>n.startsWith(PAGES_PREFIX)).map((n)=>caches.delete(n)))
+    await remove(names.filter((n)=>n.startsWith(PAGES_PREFIX)))
   })();
   clearing=dropped.catch(()=>{});return dropped
 }`;
@@ -203,7 +207,7 @@ async function note(name){
 async function sweep(name){
   try{
     const names=await caches.keys();
-    await Promise.all(names.filter((n)=>n.startsWith(PAGES+'~')&&n!==name).map((n)=>caches.delete(n)))
+    await remove(names.filter((n)=>n.startsWith(PAGES+'~')&&n!==name))
   }catch(e){failed=true}
 }
 // The device changes hands, ONCE for every answer that says so, and one change after the other. The

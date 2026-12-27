@@ -371,7 +371,7 @@ describe('unit · searchDocs · a question that is a command line', () => {
   });
 
   test('a heading says it as well as the prose under it does', () => {
-    const titled = { ...page('wiki.B', 'writes what you name'), title: 'Generators: `x g`' };
+    const titled = { ...page('wiki.B', 'writes what you name'), title: 'Generators:  `x  g`' };
     expect(searchDocs([page('wiki.A', 'an x and a g'), titled], 'x g')).toMatchObject([
       { entry: { topic: 'wiki.B' }, matched: ['x g'] },
     ]);

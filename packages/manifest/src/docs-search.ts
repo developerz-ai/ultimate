@@ -146,7 +146,7 @@ function prepare(entry: DocEntry): Prepared {
     symbolsLower: entry.symbols.map((symbol) => symbol.toLowerCase()),
     topicStems: tokenize(entry.topic).map(stem),
     packageStem: stem(entry.package.split('/').at(-1)?.toLowerCase() ?? ''),
-    titleLower: joinSignIn(entry.title).toLowerCase(),
+    titleLower: joinSignIn(entry.title).toLowerCase().replaceAll(/\s+/g, ' '),
     // One blank wherever the prose wraps: a command is looked for across a line's end.
     textLower: joinSignIn(entry.text).toLowerCase().replaceAll(/\s+/g, ' '),
   };

@@ -248,9 +248,10 @@ describe('connections', () => {
   test('a tab past the third takes the oldest one’s place, which is told to rest', async () => {
     const of = started();
     const tabs = [];
-    for (let index = 0; index <= REFRESH_STREAMS; index += 1) tabs.push(await open(of));
+    for (let index = 0; index < REFRESH_STREAMS; index += 1) tabs.push(await open(of));
+    await pageOf(tabs[0] ?? expect.unreachable('no tab'));
+    tabs.push(await open(of));
     const [oldest, ...held] = tabs;
-    await pageOf(oldest ?? expect.unreachable('no tab'));
     expect(await oldest?.next()).toEqual({ event: 'rest', data: '' });
     expect(await oldest?.next()).toBeUndefined();
     expect(held).toHaveLength(REFRESH_STREAMS);
@@ -291,48 +292,47 @@ describe('connections', () => {
 
   test('a stream that ends says first what its tab was behind by', async () => {
     const of = started();
-    const [tab, evicted] = [await open(of), await open(of)];
+    const [tab, other] = [await open(of), await open(of)];
     of.land(PAGE, []);
     const newest = generationIn(of.tag());
-    of.close();
-    for (const each of [tab, evicted]) {
+    await drain('test');
+    for (const each of [tab, other]) {
       expect((await pageOf(each)).generation).not.toBe(newest);
       expect(await pageOf(each)).toEqual({ generation: newest, ready: true });
       expect(await each.next()).toBeUndefined();
     }
   });
 
-  test('a tab that has not read its last word is given no second one, not even that it lost its place', async () => {
-    const full: string[] = [];
-    const real = ReadableStreamDefaultController.prototype.enqueue;
-    const given = spyOn(ReadableStreamDefaultController.prototype, 'enqueue').mockImplementation(
-      function (this: ReadableStreamDefaultController, chunk) {
-        const text = chunk instanceof Uint8Array ? new TextDecoder().decode(chunk) : '';
-        if ((this.desiredSize ?? 0) <= 0) full.push(text);
-        real.call(this, chunk);
-      },
-    );
+  test('ten tabs that never read: three streams are open, and none has more than a frame waiting', async () => {
+    const proto = ReadableStreamDefaultController.prototype;
+    const real = proto.enqueue;
+    const crowded: unknown[] = [];
+    const ended = spyOn(proto, 'close');
+    const given = spyOn(proto, 'enqueue').mockImplementation(function (
+      this: ReadableStreamDefaultController,
+      chunk,
+    ) {
+      if ((this.desiredSize ?? 0) <= 0) crowded.push(chunk);
+      real.call(this, chunk);
+    });
     try {
       const of = started();
-      const oldest = await open(of);
-      for (let index = 0; index < REFRESH_STREAMS; index += 1) await open(of);
-      expect(given).toHaveBeenCalledTimes(REFRESH_STREAMS + 1);
-      expect((await oldest.next())?.event).toBe('page');
-      expect((await oldest.next())?.event).toBe('rest');
-      expect(await oldest.next()).toBeUndefined();
-      expect(full).toEqual([]);
+      const tabs = [];
+      for (let index = 0; index < 10; index += 1) tabs.push(await open(of));
+      expect(ended).toHaveBeenCalledTimes(10 - REFRESH_STREAMS);
+      expect(of.land(PAGE, []).tabs).toBe(REFRESH_STREAMS);
+      expect([given.mock.calls.length, crowded]).toEqual([10, []]);
+      // One that lost its place without a word finds its stream ended, and asks again.
+      const [oldest, newest] = [tabs[0], tabs.at(-1)];
+      expect([(await oldest?.next())?.event, await oldest?.next()]).toEqual(['page', undefined]);
+      expect([(await newest?.next())?.event, (await newest?.next())?.event]).toEqual([
+        'page',
+        'page',
+      ]);
     } finally {
+      ended.mockRestore();
       given.mockRestore();
     }
-  });
-
-  test('a drain ends the stream of a tab that has not read that it lost its place', async () => {
-    const of = started();
-    const oldest = await open(of);
-    for (let index = 0; index < REFRESH_STREAMS; index += 1) await open(of);
-    of.close();
-    const said = [await oldest.next(), await oldest.next(), await oldest.next()];
-    expect(said.map((one) => one?.event)).toEqual(['page', 'rest', undefined]);
   });
 
   test('a tab that left is counted no more', async () => {
