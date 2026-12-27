@@ -30,6 +30,8 @@ describe.skipIf(!hasPostgres)('live · postgres · a revoke beside a view that i
       'create view rebuilt as select 1 as one',
       `grant select on rebuilt to ${serving}, ${tool}`,
     );
+    const oid = (): Promise<unknown> => other.one(raw(`select 'rebuilt'::regclass::oid as oid`));
+    const named = await oid();
     let revoked: Promise<unknown> | undefined;
     const waiting = async (): Promise<boolean> =>
       (
@@ -44,15 +46,10 @@ describe.skipIf(!hasPostgres)('live · postgres · a revoke beside a view that i
       execute: async (query) => {
         // The other session is quick: its revoke is there before the view goes.
         if (query.text.startsWith('drop view')) {
-          let settled = false;
-          revoked = run(other, `revoke select on rebuilt from ${tool}`)
-            .catch((error) => error)
-            .finally(() => {
-              settled = true;
-            });
+          revoked = run(other, `revoke select on rebuilt from ${tool}`).catch((error) => error);
           const limit = performance.now() + 4000;
-          while (!settled && !(await waiting())) {
-            if (performance.now() > limit) return expect.unreachable('the revoke never came');
+          while (!(await waiting())) {
+            if (performance.now() > limit) return expect.unreachable('the revoke never waited');
             await Bun.sleep(10); // real-clock: Postgres queues the lock, in another process
           }
         }
@@ -78,8 +75,12 @@ describe.skipIf(!hasPostgres)('live · postgres · a revoke beside a view that i
           `select has_table_privilege('${serving}', 'rebuilt', 'select') as serving, has_table_privilege('${tool}', 'rebuilt', 'select') as tool`,
         ),
       );
-    // It waited for the migration, and says that it failed: nobody is told that a right is gone.
-    expect(await revoked).toBeInstanceOf(UltimateError);
+    // It waited for the migration, which wrote the view's row and replaced the view, and says that it
+    // failed: nobody is told that a right is gone.
+    const failed = await revoked;
+    expect(failed).toBeInstanceOf(UltimateError);
+    expect(String((failed as UltimateError).cause)).toContain('tuple concurrently updated');
+    expect(await oid()).not.toEqual(named);
     expect(await may()).toEqual({ serving: true, tool: true });
     // Made again, on the view that is there, it holds.
     await run(other, `revoke select on rebuilt from ${tool}`);

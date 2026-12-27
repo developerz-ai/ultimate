@@ -186,7 +186,9 @@ function relationOf(statement: string, what: 'view' | 'index'): string | undefin
   const tokens = tokensOf(statement);
   if (!isWord(tokens[0], 'create')) return undefined;
   if (what === 'view') {
-    return isWord(tokens[1], 'materialized') ? qualifiedNameAt(tokens, 3)?.name : undefined;
+    const guarded = isWord(tokens[3], 'if') && isWord(tokens[4], 'not');
+    const at = guarded ? 6 : 3;
+    return isWord(tokens[1], 'materialized') ? qualifiedNameAt(tokens, at)?.name : undefined;
   }
   if (!isWord(tokens[isWord(tokens[1], 'unique') ? 2 : 1], 'index')) return undefined;
   if (isConcurrentIndexStatement(statement)) return undefined;

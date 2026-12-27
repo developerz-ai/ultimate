@@ -164,6 +164,27 @@ describe('unit · the rebuild of a view in such a step', () => {
     }
   });
 
+  test('knows the view by its name, behind a guard, in quotes or with its schema', async () => {
+    for (const [made, over] of [
+      ['if not exists totals', 'totals'],
+      ['IF NOT EXISTS "totals"', '"totals"'],
+      ['if not exists public."totals"', 'public.totals'],
+      ['"if"', '"if"'],
+    ]) {
+      client.reset();
+      const view = `create materialized view ${made} as select 1 as one with no data;`;
+      const index = `create unique index "totals_one_key" on ${over} ("one");`;
+      await migrate({ migrations: [rebuild(view, index)], appVersion: 'test', client });
+      const at = sent().lastIndexOf('grants') + 1;
+      const next = sent().slice(at, at + 2);
+      expect([made, ...next.map((text) => text.toLowerCase())]).toEqual([
+        made,
+        'create unique index',
+        'commit',
+      ]);
+    }
+  });
+
   test('names the statement of it that the server refuses, at its line', async () => {
     const refusing: DbClient = {
       query: (fragment) => client.query(fragment),

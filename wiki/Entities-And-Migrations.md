@@ -160,8 +160,9 @@ is only a string.
 The value is read once per call, before the first statement. A key that is `undefined` is left out and
 logged (`entity.json.unset_key`), and the call answers for what is left. An `updateAll` or `deleteAll`
 by `contains` or `neq` is `X_WRITE_UNFILTERED` where an object lost every key it had, at whatever
-depth: `{ account: { id: undefined } }` would reach every row whose `account` is an object. An empty
-object you wrote yourself is meant, and answered.
+depth. `{ account: { id: undefined } }` is `{ account: {} }` then: `contains` would reach every row
+whose `account` is an object, and `neq` every row but those that hold exactly that. An empty object
+you wrote yourself is meant, and answered.
 
 ### Which invariants reach the database
 
@@ -1826,7 +1827,7 @@ answer both.
 | Every migration has a `down` | `x db gen` writes both halves of one file, split by a lone `-- down` line |
 | A generated column drop | takes two releases. Not retired first: `X_MIGRATION_ROLLING_UNSAFE`, whose fix prints the path. Retired: `X_MIGRATION_IRREVERSIBLE` — its `down` cannot restore the rows — until `x db gen "<name>" --allow-destructive` |
 | A renamed column | `As of 2026-12`: never guessed. `x db gen "rename title to headline" --rolling-unsafe` writes one `rename column`, and its `down` brings the old name back with every value. Without that name `x db gen` asks: [Renaming a column](Migrations-And-Backfills#renaming-a-column) |
-| A renamed entity, or another `table:` | one table gone and one new, refused with `X_MIGRATION_IRREVERSIBLE`. `table: '<old name>'` on the entity keeps every row, and is what the `fix:` opens with: [Renaming an entity or its table](Migrations-And-Backfills#renaming-an-entity-or-its-table) |
+| A renamed entity, or another `table:` | one table gone and one new, refused with `X_MIGRATION_IRREVERSIBLE`. `table: '<old name>'` on the entity keeps every row, and is what the `fix:` opens with. `--allow-destructive` drops the old table with its rows, unless the migration's name asks to rename it, finished or not: that is refused under the flag too: [Renaming an entity or its table](Migrations-And-Backfills#renaming-an-entity-or-its-table) |
 | A changed primary key | `As of 2026-10-02`: `alter table … drop constraint if exists "<table>_pkey"` ahead of the table's column statements and `add constraint "<table>_pkey" primary key (…)` after them, reversed in `down`. Until then it wrote **no statement** and `x db gen` re-recorded the hash sidecar as if nothing had changed. A key another table's foreign key is written against refuses with `X_MIGRATION_IRREVERSIBLE` naming those constraints: drop the keys in one migration, change the key in the next,  restore them in a third. A key over a column the same migration adds with no default refuses the same way — every existing row would hold `NULL` there: add the column, backfill it, then key it. A nullable column leaving the key gets `drop not null`, in `up` and in `down`, because Postgres keeps a key column `NOT NULL` after the key is gone |
 | A destructive `up` | must carry `-- destructive: true` as a line in the file. `x db gen` writes it for you; an unmarked one fails `x verify`'s `drift` step with `X_MIGRATION_DESTRUCTIVE` |
 | What counts as destructive | `drop table`, `drop column`, `truncate`, `alter column … type` — a closed list. `drop constraint`, `drop default`, `drop not null` and `drop index` do not: the database rebuilds those. A truncate is a statement that **starts with** `TRUNCATE`. `create trigger … before truncate` and `grant`/`revoke … truncate` only name the operation to guard or permit it, and are not truncates (`As of 2026-09-24`, #522) |
