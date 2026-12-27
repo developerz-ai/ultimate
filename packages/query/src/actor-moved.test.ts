@@ -135,6 +135,23 @@ const CASES: readonly Case[] = [
     },
   ],
   [
+    'a member its own iterator leaves out',
+    () => {
+      const friends = new Set(['a', 'b']);
+      Object.defineProperty(friends, Symbol.iterator, { value: () => ['a'].values() });
+      return [{ friends }, () => friends.delete('b')];
+    },
+  ],
+  [
+    'a set on a list whose names come in another order',
+    () => {
+      const friends = new Set(['a', 'b']);
+      const list = Object.assign(['x'], { friends });
+      const ids = new Proxy(list, { ownKeys: () => ['friends', '0', 'length'] });
+      return [{ ids }, () => friends.delete('b')];
+    },
+  ],
+  [
     'a set in a map in a list',
     () => {
       const inner = new Set(['a']);

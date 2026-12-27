@@ -51,6 +51,7 @@ export const MAX_FOLLOWED = 1_000_000;
 /** After what one object holds, so that no two shapes are followed alike. */
 const END = Symbol('end');
 const HOLE = Symbol('hole');
+const INDEX = /^\d+$/;
 /** Before what `Object.keys` leaves out. */
 const HIDDEN = Symbol('hidden');
 
@@ -102,25 +103,27 @@ const nextOf = (inside: Iterator<unknown>): IteratorResult<unknown> => {
 
 function* insideOf(value: object): Generator<unknown> {
   const kind: unknown = Object.getPrototypeOf(value);
-  if (value instanceof Date) yield value.getTime();
-  else if (value instanceof Set) yield* value;
-  else if (value instanceof Map) for (const entry of value) yield* entry;
+  // By what the language does, never by an iterator of the value's own, which may leave one out.
+  if (value instanceof Date) yield Date.prototype.getTime.call(value);
+  else if (value instanceof Set) yield* Set.prototype.values.call(value);
+  else if (value instanceof Map)
+    for (const entry of Map.prototype.entries.call(value)) yield* entry;
   else if (kind !== Object.prototype && kind !== null && !Array.isArray(value)) return;
   yield END;
-  let items = 0;
-  if (Array.isArray(value)) {
+  const isList = Array.isArray(value);
+  if (isList) {
     for (let at = 0; at < value.length; at += 1) {
       const own = Object.getOwnPropertyDescriptor(value, at);
       if (own === undefined) yield HOLE;
       else {
-        items += 1;
         if (own.enumerable !== true) yield HIDDEN;
         yield held(own);
       }
     }
   }
-  // Own keys begin with the indexes, in order.
-  for (const key of Reflect.ownKeys(value).slice(items)) {
+  for (const key of Reflect.ownKeys(value)) {
+    // Followed above. By the name and not by its place, which a proxy may choose.
+    if (isList && typeof key === 'string' && INDEX.test(key)) continue;
     const own = Object.getOwnPropertyDescriptor(value, key);
     if (own?.enumerable !== true) yield HIDDEN;
     yield key;
