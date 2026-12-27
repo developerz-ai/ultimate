@@ -104,24 +104,32 @@ ${setup}
 /**
  * What `contract-diff` compares with, for the part that runs it. A checkout one commit deep holds
  * neither the commit a branch left the default branch at nor the one before a push, and `origin/HEAD`
- * is how the step learns what that branch is called. A failed fetch is said, never red: the step then
- * answers as it does with no history, and an app's gate must not hang on a runner without `gh`.
+ * is how the step learns what that branch is called. A failed fetch is red, as a failed checkout is:
+ * only a new app gets this file, so nothing green today turns red (`contract-diff` itself only says
+ * it until the next major). Two bases that are not there are no failure: the first push, before the
+ * branch GitHub calls the default exists, and a schedule, whose event names no repository.
  */
 export const CONTRACT_BASE_STEP = `      # The contract as it was before this commit: \`contract-diff\` compares with it, and a checkout one
-      # commit deep has neither it nor a name for the default branch.
+      # commit deep has neither it nor a name for the default branch. In a workflow without this
+      # matrix, leave the \`if:\` out: it is false there and the step never runs.
       - if: contains(matrix.only, 'contract-diff')
         shell: bash
         env:
           GH_TOKEN: \${{ github.token }}
-          BASE: \${{ github.base_ref || github.event.repository.default_branch }}
+          BASE: \${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
         run: |
+          authed() { git -c credential.helper='!gh auth git-credential' "$@"; }
+          # 2 is a remote that answered without that branch: a repository's first push, its own base.
+          found=0
+          authed ls-remote --exit-code origin "refs/heads/$BASE" > /dev/null || found=$?
+          if [ "$found" = 2 ]; then BASE="$GITHUB_REF_NAME"; fi
           deep=''
           if [ "$(git rev-parse --is-shallow-repository)" = true ]; then deep=--unshallow; fi
-          if git -c credential.helper='!gh auth git-credential' fetch -q \${deep:+"$deep"} origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"; then
-            git remote set-head origin "$BASE"
-          else
-            echo "::warning::the history of $BASE was not fetched, so contract-diff compares this commit with itself"
+          if ! authed fetch -q \${deep:+"$deep"} origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"; then
+            echo "::error::the history of $BASE was not fetched, so contract-diff would compare this commit with itself. Re-run this job; on a runner of your own, install gh, which reads a private repository with the job's token"
+            exit 1
           fi
+          git remote set-head origin "$BASE"
 `;
 
 /** The gate job's condition. An output that is none of the three runs no part, and `verify` is red. */

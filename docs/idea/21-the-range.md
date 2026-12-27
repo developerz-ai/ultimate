@@ -24,10 +24,10 @@ Measured on a scaffold written by this checkout, `As of 2026-08-23`. Re-derive:
 
 | The small end's cost | Measured |
 |---|---|
-| questions asked | **0** — all five of `x new`'s flags carry a default (`bun run x -- help new`) |
+| questions asked | **0** — every flag of `x new` has a default (`bun run x -- help new`) |
 | infrastructure to install first | **none** — no Docker daemon, no Postgres, no Redis, no NATS |
 | env values to supply before the first boot | **0** — `.env.development` ships committed non-secret defaults, and an empty `DATABASE_URL` means embedded PGlite |
-| files you write before the first page | **0 of 151** — re-derived `As of 2026-09-11`; `scripts/generator-counts.ts` turns a stale count red on the commit that moves it |
+| files you write before the first page | **0** — `x new` writes them all: `data.files` of `bun run x -- new probe --dry-run --json` |
 | commands from nothing to a running app | **4** |
 | packages installed | **104**, in the one `bun install` `bun run setup` runs |
 | `bun run setup` wall time, warm cache | **6,802ms** for the script as it stood `As of 2026-09-11` — install, the env file, generate the first migration, apply it, seed, write the manifest. A **cold** first install takes it to 12.0s ([Bare VM](../../wiki/Bare-VM.md)) |

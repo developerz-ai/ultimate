@@ -56,7 +56,7 @@ export { type ChannelDescription, describeChannels } from './channel-describe';
 export { DEFAULT_MAX_TOPICS_PER_ACTOR } from './channel-principal-topics';
 // What a job or an action publishes an event with: the process's own bus, no hub needed.
 // Its installer is the boot's, on `./adapter` (`adapter.ts`), never here.
-export { publishChannelEvent } from './channel-publish';
+export { captureChannelPosition, publishChannelEvent } from './channel-publish';
 // What server code waits on an event with — the same bus and subject, any process's publish.
 export {
   type ChannelEventSubscription,

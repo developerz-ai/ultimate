@@ -100,7 +100,7 @@ export class McpSplitInvalidError extends UltimateError {
     super({
       code: 'X_MCP_SPLIT_INVALID',
       cause: input.cause,
-      fix: "defineAppMcp({ surface: 'meta-split', split: { fields: { reason: { description: 'Why this call is made.' } }, stricter: (call) => false } }) — the cause names the entry to fix; a field is a plain name other than resource, action, params, live and confirmed_by_user",
+      fix: "defineAppMcp({ surface: 'meta-split', split: { fields: { reason: { description: 'Why this call is made.' } }, stricter: (call) => false } })   // the cause names the entry to fix; a field is a plain name other than resource, action, params, live, confirmed_by_user and __proto__",
     });
   }
 }

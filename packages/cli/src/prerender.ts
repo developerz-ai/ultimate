@@ -469,6 +469,7 @@ export async function prerenderSite(options: PrerenderOptions): Promise<Prerende
     // and no reason. Written into the report is what makes the instruction true.
     unmeasured,
     serviceWorkerWarnings: serviceWorker?.warnings ?? [],
+    ...(serviceWorker === undefined ? {} : { precached: serviceWorker.precache.entries.length }),
   });
   return {
     out: options.out,

@@ -1,0 +1,5 @@
+### Fixed
+
+- `@ultimat3/realtime`: capture a page's events-only channel position with `captureChannelPosition(declared, params)` from `@ultimat3/realtime/server` before reading its data, then pass it to `useChannel(ref, params, { position, onEvent, onGap })`. Mixed records/events declarations cannot capture positions. An `onGap` handler calling `scheduleRefresh()` repairs changes missed between a page read and its channel join, on visits and refreshes. Shared invalidation works without a subscriber; unchanged joins need no second page read. This is invalidation, not durable event replay or exactly-once delivery.
+- Compare every distinct held page read, notify only matching holders, and retain those comparisons across shared-socket heartbeats after transient failures. Live events never replace a page's read position.
+- Require each held position's own successful comparison before reporting live, recompute state when stale holders release, and keep shared-socket teardown independent of tab comparison routing.

@@ -6,9 +6,9 @@
 bunx create-ultimate myapp && cd myapp && bun run setup && bun run dev
 ```
 
-No Docker and no service: embedded Postgres, in-process NATS, local storage, a seeded database and a dev dashboard at `/_x`. `bun run setup` is not optional: `x new` installs nothing, so without it `bun run dev` only names it → [Getting started](Getting-Started) · [Bare VM](Bare-VM).
+No Docker and no service: embedded Postgres, an in-process event bus, local storage, a seeded database and a dev dashboard at `/_x`. `bun run setup` is not optional: `x new` installs nothing, so without it `bun run dev` only names it → [Getting started](Getting-Started) · [Bare VM](Bare-VM).
 
-**Look first: [the live demo](https://social-media.ultimate.demo.developerz.ai)**, a social network deployed from `main` on every green push. Fabricated data, every row decided by a policy. Source: [`dummy/social-media-clone/`](https://github.com/developerz-ai/ultimate/tree/main/dummy/social-media-clone).
+**Look first: [the live demo](https://social-media.ultimate.demo.developerz.ai)**, a social network, its image published from `main` after a green CI run that changed what the image ships. Fabricated data, every row decided by a policy. Source: [`dummy/social-media-clone/`](https://github.com/developerz-ai/ultimate/tree/main/dummy/social-media-clone).
 
 ## Why pick it, and when not to
 
@@ -17,7 +17,7 @@ No Docker and no service: embedded Postgres, in-process NATS, local storage, a s
 | an agent writes most of your code: one way per task, `--json` everywhere, every error a code, a cause and a `fix:` command | you need Node.js or Deno: Bun only |
 | you want authz written once: one `policy` guards HTTP, live queries, jobs, MCP and admin | your database is not Postgres, or your UI is not SolidJS |
 | you want jobs, realtime, auth, mail, storage, i18n, SEO, admin and MCP decided and gated | you deploy to Vercel functions, Lambda or Workers: containers only |
-| the app may grow: the same code from one PaaS process to Kubernetes | you want a plugin API (an app wraps a primitive instead), or realtime throughput and socket capacity measured across nodes today — delivery, ordering and resume across nodes are proven, the rates are not ([Realtime](Realtime#across-nodes-over-a-real-bus)) |
+| the app may grow: the same code from one PaaS process to Kubernetes | you want a plugin API (an app wraps a primitive instead), or real-socket capacity measured across nodes: delivery, ordering, resume and fan-out over 3 nodes are measured, real sockets on one node only ([Realtime](Realtime#across-nodes-over-a-real-bus)) |
 
 ## Is it for a project this size
 
@@ -25,7 +25,7 @@ No Docker and no service: embedded Postgres, in-process NATS, local storage, a s
 
 The measured version of that claim, with the command behind every number: [`docs/idea/21-the-range.md`](https://github.com/developerz-ai/ultimate/blob/main/docs/idea/21-the-range.md).
 
-**Proof, each with a command:** what npm serves is `npm view @ultimat3/core version`; that every package is published and attested, `bun run scripts/registry-audit.ts --json` in the repository; the rolling-restart proof is `ci.yml`'s `deploy-proof` job; realtime recovery on one node is measured in [`scripts/bench/results/`](https://github.com/developerz-ai/ultimate/tree/main/scripts/bench/results) → [Realtime](Realtime). How each release was published, attestations included: [`PUBLISHING.md`](https://github.com/developerz-ai/ultimate/blob/main/PUBLISHING.md#publication-history). This wiki is the only public documentation surface.
+**Proof, each with a command:** what npm serves is `npm view @ultimat3/core version`; that every package is published and attested, `bun run scripts/registry-audit.ts --json` in the repository; the rolling-restart proof is `ci.yml`'s `deploy-proof` job; realtime recovery on one node is measured in [`scripts/bench/results/`](https://github.com/developerz-ai/ultimate/tree/main/scripts/bench/results) → [Realtime](Realtime). How each release was published, attestations included: [`PUBLISHING.md`](https://github.com/developerz-ai/ultimate/blob/main/PUBLISHING.md#publication-history). The same pages are at [ultimate.developerz.ai](https://ultimate.developerz.ai), searchable.
 
 Those facts are repeated on several pages because the wiki is plain markdown with no build step. Change them at the source first, then here: [`docs/idea/14-roadmap.md`](https://github.com/developerz-ai/ultimate/blob/main/docs/idea/14-roadmap.md) owns milestone status, [`CHANGELOG.md`](https://github.com/developerz-ai/ultimate/blob/main/CHANGELOG.md) owns the version, `scripts/bench/results/` owns the benchmark, and `VERIFY_STEP_NAMES` in [`packages/cli/src/verify-step.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/cli/src/verify-step.ts) owns the `x verify` step list.
 
@@ -48,6 +48,10 @@ Those facts are repeated on several pages because the wiki is plain markdown wit
 | [Bare VM](Bare-VM) | the four commands a fresh Ubuntu box with bun and git runs, and why no Docker and no service is needed |
 | [Project layout](Project-Layout) | the generated monorepo, the four surfaces, feature slices, the hard boundaries |
 | [Migrating an existing app](Migrating-An-Existing-App) | strangler fig off Rails/Node/Django, adopting a live schema, identity during cutover, and what does not work yet |
+| [Migrating from Rails](Migrating-From-Rails) | the concept map: what each Rails term becomes |
+| [Migrating from Django](Migrating-From-Django) | the concept map: what each Django term becomes |
+| [Migrating from Laravel](Migrating-From-Laravel) | the concept map: what each Laravel term becomes |
+| [Migrating from Node and Drizzle](Migrating-From-Node-Drizzle) | the concept map: what each Node and Drizzle term becomes |
 | [Compared](Compared) | each stack this gets compared to: when to pick it instead, what you give up here, and the measured figures with the commands that reproduce them |
 | [Shapes](Shapes) | `x new --shape api`, `blog` and `dashboard`: what each writes and what it leaves out |
 
@@ -100,21 +104,26 @@ Follow in order. Each page states what it was executed against in its own first 
 | [Storage and uploads](Storage-And-Uploads) | named disks, safe keys, the three-call signed upload, upload scanning, orphans |
 | [Feature flags](Feature-Flags) | permanent switches and temporary ones that cannot be forgotten |
 | [SEO](SEO) | enforced meta, typed JSON-LD, sitemaps, fail-closed robots, feeds, responsive images |
+| [Static assets](Static-Assets) | a public file lives in `apps/web/site/assets/`, and a page names it with `asset()` |
 
 ## Cross-cutting
 
 | Page | What it covers |
 |---|---|
 | [I18n](I18n) | flat catalogs, loud misses, locale routing, `hreflang` |
-| [Theming](Theming) | 24 semantic colour roles as RGB channels, every token scale, breakpoint and layout mixins, `defineTheme()`, what contrast is gated |
+| [Theming](Theming) | 32 palette roles and 4 alias roles as RGB channels, every token scale, breakpoint and layout mixins, `defineTheme()`, what contrast is gated |
 | [Interface rules](Interface-Rules) | how a screen must behave, and which of the app's `guards/` refuses each rule |
 | [UI components](UI-Components) | the four page composites, and the generated catalog of 102 source-derived UI components |
+| [Effects](Effects) | background, interaction and text effects; an app that does not import them pays 0 B |
+| [Motion](Motion) | one animation engine, the browser's own, driven by the motion tokens |
+| [Design research](Design-Research) | `x design research <url…>`: a reference page turned into theme, motion and effect calls |
 | [Timezones and dates](Timezones-And-Dates) | store UTC, format with an explicit IANA zone, frozen clocks in tests |
 | [Money](Money) | `Money = { minor, currency }`, never a float |
 | [Outbound HTTP](Outbound-HTTP) | `outbound()`: one vendor call with a whole-call deadline, the caller's signal, safe-only retry, idle and byte bounds, `dial: 'public'` pinning, and `breaker()` |
 | [Resource management](Resource-Management) | `Disposable` db resources, `using`/`await using`, idempotent release, compile-time pins |
 | [Migrations and backfills](Migrations-And-Backfills) | one migration engine and ledger, concurrent index builds and drops outside a transaction, the destructive-migration rail, `backfill()` as a `job` factory |
 | [Testing](Testing) | six test types, cloned databases, sealed network, the coverage floor, silent runs, `x verify` |
+| [CI: the gate across parallel jobs](CI-Parallel-Gate) | `x verify` cut into CI parts, one verdict |
 
 ## Reference
 
@@ -129,7 +138,7 @@ Follow in order. Each page states what it was executed against in its own first 
 | [Observability](Observability) | counters, gauges, histograms, process and pool gauges, `MetricExporter`, the Prometheus body, `/metrics` on its own port, and what the chart still cannot reach |
 | [Known gaps](Known-Gaps) | every defect and unfinished seam in the published release, named |
 | [Upgrading](Upgrading) | one section per major with every manual edit, the newest first, each as a checklist, version skew — and how `x upgrade` walks them, one major per run |
-| [Stability](Stability) | what semver covers and what it does not, at most one major per 90 days, which major gets fixes, deprecation, the security exception |
+| [Stability](Stability) | what semver covers and what it does not, at most one major per 90 days from now on, which major gets fixes, deprecation, the security exception |
 | [Troubleshooting](Troubleshooting) | symptom → cause → fix |
 | [FAQ](FAQ) | why Bun only, why no GraphQL, is it production ready |
 | [Contributing](Contributing) | a pointer: `CONTRIBUTING.md` is the one contributor guide |

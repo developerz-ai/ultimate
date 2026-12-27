@@ -16,6 +16,10 @@ export interface ChannelRef<K extends string = string> {
 export type ChannelState = 'joining' | 'live' | 'catching-up' | 'offline' | 'failed';
 
 export interface ChannelHandlers {
+  /** Page state captured before its read, independent of the records cursor. */
+  readonly position?: string;
+  /** Re-read the page (scheduleRefresh). Stays catching-up until release or a new socket join. */
+  readonly onGap?: () => void;
   /** An app's own ephemeral `events` frame on this channel. Never written to the store. */
   readonly onEvent?: (event: JsonObject) => void;
   /** A presence roster or delta — the `events` frames `readPresence` recognises. */
@@ -36,6 +40,8 @@ export interface ChannelEntry {
   readonly listeners: Set<() => void>;
   state: ChannelState;
   error: unknown;
+  /** Each page read needs its own comparison, distinct from ordinary event delivery. */
+  readonly positions: Map<string, 'pending' | 'current' | 'gap'>;
   /** The epoch the cursor counts in; `null` before the first frame. */
   epoch: string | null;
   /** Highest seq with no hole below it — what a resubscribe resumes from. */
