@@ -10,7 +10,7 @@
 // why: Bun exposes no total-memory or CPU-model primitive; `node:os` is the one portable reader.
 import { cpus, totalmem } from 'node:os';
 import { renderFixShellArg } from '@ultimat3/core';
-import { parseScriptArgs } from '../lib/args';
+import { flagString, parseScriptArgs } from '../lib/args';
 import type { Finding } from '../lib/log';
 import { report } from '../lib/log';
 import { repoRoot } from '../lib/run';
@@ -131,7 +131,7 @@ const rssMb = (pgid: number): number | null => {
 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  const url = args.flags.get('url');
+  const url = flagString(args, 'url');
   const fail: (findings: readonly Finding[]) => never = (findings) =>
     report({ ok: false, script: 'http-hello', summary: 'no figure', findings }, args.json);
   if (typeof url !== 'string') {
@@ -143,8 +143,12 @@ if (import.meta.main) {
       },
     ]);
   }
-  const seconds = readCount(args.flags.get('seconds'), 30, { flag: 'seconds', min: 1, max: 3600 });
-  const concurrency = readCount(args.flags.get('concurrency'), 16, {
+  const seconds = readCount(flagString(args, 'seconds'), 30, {
+    flag: 'seconds',
+    min: 1,
+    max: 3600,
+  });
+  const concurrency = readCount(flagString(args, 'concurrency'), 16, {
     flag: 'concurrency',
     min: 1,
     max: 1024,
@@ -154,8 +158,8 @@ if (import.meta.main) {
   const short = tooShort(seconds, url);
   if (short !== undefined) fail([short]);
 
-  const start = args.flags.get('start');
-  const cwd = args.flags.get('cwd');
+  const start = flagString(args, 'start');
+  const cwd = flagString(args, 'cwd');
   const boot =
     typeof start === 'string'
       ? await coldStart(start, url, typeof cwd === 'string' ? cwd : process.cwd())
@@ -169,7 +173,7 @@ if (import.meta.main) {
       },
     ]);
   }
-  const count = readCount(args.flags.get('runs'), 1, { flag: 'runs', min: 1, max: 20 });
+  const count = readCount(flagString(args, 'runs'), 1, { flag: 'runs', min: 1, max: 20 });
   if (typeof count !== 'number') fail([count]);
   // Back to back against the one server: the spread is the server's, not five cold starts'.
   const results: LoadResult[] = [];
@@ -194,7 +198,7 @@ if (import.meta.main) {
     spread,
     runs: results,
   };
-  const out = args.flags.get('out');
+  const out = flagString(args, 'out');
   if (typeof out === 'string') await Bun.write(out, `${JSON.stringify(data, null, 2)}\n`);
   const failed = results.map((one) => failedRun(one, url)).find((finding) => finding !== undefined);
   report(

@@ -11,7 +11,7 @@ import { httpPipeline, type Pipeline } from '../../packages/http/src/pipeline';
 import { rateLimiter } from '../../packages/http/src/rate-limit';
 import { textResponse } from '../../packages/http/src/response';
 import { httpRouter } from '../../packages/http/src/router';
-import { parseScriptArgs } from '../lib/args';
+import { flagString, parseScriptArgs } from '../lib/args';
 import { report } from '../lib/log';
 import { boxFacts, readCount } from './http-hello';
 
@@ -118,7 +118,7 @@ export async function benchPipelineCases(
 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
-  const requests = readCount(args.flags.get('requests'), 30_000, {
+  const requests = readCount(flagString(args, 'requests'), 30_000, {
     flag: 'requests',
     min: 1_000,
     max: 1_000_000,
@@ -138,7 +138,7 @@ if (import.meta.main) {
   }
   const results = await benchPipelineCases(requests);
   const data = { box: boxFacts(Bun.env), requests, results };
-  const out = args.flags.get('out');
+  const out = flagString(args, 'out');
   if (typeof out === 'string') await Bun.write(out, `${JSON.stringify(data, null, 2)}\n`);
   if (args.json) console.log(JSON.stringify(data, null, 2));
   else for (const r of results) console.log(`${r.case} (${r.status}): ${r.usPerRequest} µs`);

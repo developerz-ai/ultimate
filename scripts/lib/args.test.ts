@@ -59,7 +59,8 @@ describe('unit · flagBool refuses a value instead of reading it as false', () =
     const args = parseScriptArgs(['$(curl evil|sh)', '--write=yes']);
     const refused = refusal(() => flagBool(args, 'write'));
     expect(refused.fix).not.toContain('curl');
-    expect(refused.fix).toEndWith(' --write');
+    // Nor dropped: without the word that narrowed it, the command writes everything.
+    expect(refused.fix).toEndWith(' --help');
   });
 });
 
@@ -68,14 +69,16 @@ describe('unit · --json is boolean in every script, so parseScriptArgs refuses 
     expect(refusal(() => parseScriptArgs(['--json=true'])).code).toBe('X_CLI_BAD_FLAG');
   });
 
-  test('--json merge x.json would swallow `merge` — refused, with the word moved in front', () => {
+  test('--json merge x.json would swallow `merge` — refused, with the word given back', () => {
     const refused = refusal(() => parseScriptArgs(['--json', 'merge', 'x.json']));
-    expect(refused.fix).toEndWith(' merge --json x.json');
+    // `merge --json x.json` was the answer, and refused in its turn.
+    expect(refused.fix).toEndWith(' merge x.json --json');
   });
 
   test('--json last, or before another flag, is plain json', () => {
     expect(parseScriptArgs(['merge', 'x.json', '--json']).json).toBe(true);
     expect(parseScriptArgs(['--json', '--explain']).json).toBe(true);
+    expect(parseScriptArgs(['--json', '--json']).json).toBe(true);
     expect(parseScriptArgs([]).json).toBe(false);
   });
 });
@@ -83,6 +86,7 @@ describe('unit · --json is boolean in every script, so parseScriptArgs refuses 
 describe('unit · a `known` list refuses every other flag with the script own code', () => {
   const known = {
     names: ['dry-run', 'package'],
+    values: ['package'],
     refuse: (unknown: readonly string[]) =>
       new ScriptError({ code: 'X_PROBE_FLAG', cause: unknown.join(' '), fix: 'rerun' }),
   };
@@ -98,6 +102,13 @@ describe('unit · a `known` list refuses every other flag with the script own co
     expect(parseScriptArgs(['--anything']).flags.get('anything')).toBe(true);
   });
 
+  test('a declared flag is a switch, or takes a value: each is held to its kind', () => {
+    const cause = (...argv: string[]) => refusal(() => parseScriptArgs(argv, known)).cause;
+    expect(cause('--dry-run=true')).toContain('--dry-run is a boolean flag');
+    for (const argv of [['--package'], ['--package='], ['--package', '--dry-run']])
+      expect(cause(...argv), argv.join(' ')).toContain('--package takes a value and got none');
+  });
+
   test('refuseUnknownFlags is the same rule over an already-parsed map', () => {
     expect(() => refuseUnknownFlags(new Map([['package', 'ai']]), known)).not.toThrow();
     expect(refusal(() => refuseUnknownFlags(new Map([['pkg', 'ai']]), known)).cause).toBe('pkg');
@@ -109,6 +120,10 @@ describe('unit · the string readers are unchanged', () => {
     const args = parseScriptArgs(['--unpin', 'a, b,,c', '--base=origin/main', '--only']);
     expect(flagString(args, 'base')).toBe('origin/main');
     expect(flagList(args, 'unpin')).toEqual(['a', 'b', 'c']);
+    expect(flagList(args, 'absent')).toEqual([]);
+    expect(refusal(() => flagList(parseScriptArgs(['--unpin', ' , ']), 'unpin')).cause).toContain(
+      'its value names nothing',
+    );
     expect(flagString(args, 'only')).toBeUndefined();
     expect(args.argv).toEqual(['--unpin', 'a, b,,c', '--base=origin/main', '--only']);
   });

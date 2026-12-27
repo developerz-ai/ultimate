@@ -6,7 +6,7 @@
 //
 //   bun run scripts/ci-changes.ts <file-of-paths> [--event <github.event_name>] [--json]
 
-import { parseScriptArgs } from './lib/args';
+import { flagString, parseScriptArgs } from './lib/args';
 import { scaffoldPlan } from './lib/ci/scaffold-matrix';
 import { report } from './lib/log';
 
@@ -58,7 +58,7 @@ if (import.meta.main) {
   const text = file !== undefined && (await file.exists()) ? await file.text() : undefined;
   const files = parseChangedFiles(text);
   const verdict = classifyChanges(files);
-  const event = args.flags.get('event');
+  const event = flagString(args, 'event');
   const scaffold = scaffoldPlan(files, typeof event === 'string' ? event : '');
   report(
     {

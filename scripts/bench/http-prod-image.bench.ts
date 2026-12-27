@@ -14,7 +14,7 @@
 // same for `x dev`): one client past a 120-request burst is a 429, and a 429 is not a figure.
 
 import { finiteOption } from '../../packages/core/src/finite-option';
-import { parseScriptArgs } from '../lib/args';
+import { flagString, parseScriptArgs } from '../lib/args';
 import { ScriptError } from '../lib/script-error';
 import { boxFacts, MIN_SECONDS, readCount } from './http-hello';
 import { type LoadResult, loadVerdict, runLoad } from './http-hello-load';
@@ -132,16 +132,16 @@ export async function benchPods(input: PodsInput): Promise<PodsRun> {
 /** The flags, or the refusal naming them. */
 export function podsArgs(argv: readonly string[]) {
   const args = parseScriptArgs(argv);
-  const app = args.flags.get('app');
-  const rawPods = args.flags.get('pods');
+  const app = flagString(args, 'app');
+  const rawPods = flagString(args, 'pods');
   const podCounts = typeof rawPods === 'string' ? rawPods.split(',').map(Number) : [1, 3];
-  const path = args.flags.get('path');
-  const seconds = readCount(args.flags.get('seconds'), 30, {
+  const path = flagString(args, 'path');
+  const seconds = readCount(flagString(args, 'seconds'), 30, {
     flag: 'seconds',
     min: MIN_SECONDS,
     max: 600,
   });
-  const concurrency = readCount(args.flags.get('concurrency'), 16, {
+  const concurrency = readCount(flagString(args, 'concurrency'), 16, {
     flag: 'concurrency',
     min: 1,
     max: 256,
@@ -159,7 +159,7 @@ export function podsArgs(argv: readonly string[]) {
       fix: 'bun run scripts/bench/http-prod-image.bench.ts --app <work>/proofapp --pods 1,3',
     });
   }
-  const out = args.flags.get('out');
+  const out = flagString(args, 'out');
   return {
     app,
     podCounts,

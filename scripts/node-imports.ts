@@ -39,9 +39,10 @@ import { isBuiltinSpecifier } from './lib/node-builtins';
 import { NODE_IMPORT_PINS, NODE_PINS_FILE } from './lib/node-import-pins';
 import type { PinTarget } from './lib/pin-edit';
 import { pinRaiseFix, pinRaiseOf } from './lib/pin-edit';
+import type { PinEditSpec } from './lib/pin-edit-main';
 import { ratchetPinMain } from './lib/pin-edit-main';
 import type { PinTable, RatchetGap } from './lib/ratchet';
-import { ratchetGaps } from './lib/ratchet';
+import { ratchetCheck, ratchetGaps } from './lib/ratchet';
 import type { SiteProbe } from './lib/ratchet-sites';
 import { leadSite, newSitesFirst, siteList, siteTarget } from './lib/ratchet-sites';
 import { isCode, lineOf } from './lib/source-scan';
@@ -231,15 +232,18 @@ export const nodeImportGaps = async (root: string): Promise<readonly NodeImportG
 export const nodeImportFindings = async (root: string): Promise<readonly Finding[]> =>
   (await nodeImportGaps(root)).map(nodeImportFindingFor);
 
-if (import.meta.main) {
-  await ratchetPinMain({
-    target: NODE_IMPORT_PIN_TARGET,
-    script: SCRIPT,
-    pinsFile: NODE_PINS_FILE,
-    pins: NODE_IMPORT_PINS,
-    sites: nodeImportSites,
-    findingFor: nodeImportFindingFor,
-    probe: PROBE,
-    clean: 'every node: import above its pin says why it is unavoidable',
-  });
-}
+const RATCHET: PinEditSpec<NodeImportSite> = {
+  target: NODE_IMPORT_PIN_TARGET,
+  script: SCRIPT,
+  pinsFile: NODE_PINS_FILE,
+  pins: NODE_IMPORT_PINS,
+  sites: nodeImportSites,
+  findingFor: nodeImportFindingFor,
+  probe: PROBE,
+  clean: 'every node: import above its pin says why it is unavoidable',
+};
+
+/** The bare command's answer, for a caller in one process with the others (`preflight-ratchets.ts`). */
+export const check = ratchetCheck(RATCHET);
+
+if (import.meta.main) await ratchetPinMain(RATCHET);

@@ -1,28 +1,20 @@
-// The npm dist-tag that names a version (wiki/Stability.md): the latest major is `latest`, a
-// prerelease is `next`, and a tree on an older major is `maint-<major>`, so no reader of this answer
-// ever points `latest` back at one. Nothing PUBLISHES an older major: `distTagFor` refuses it, and
-// it is the last check on a tag cut by hand. Pure; `scripts/dist-tag.ts` reads the registry,
+// The npm dist-tag that names a version (wiki/Stability.md): a release is `latest`, a prerelease is
+// `next`, and an older major has none. Nothing publishes one: `distTagFor` refuses it, and it is the
+// last check on a tag cut by hand. Pure; `scripts/dist-tag.ts` reads the registry,
 // `registry-audit.ts` audits the tag.
 
 import type { Finding } from './log';
 import { compareReleaseVersions, ONLY_LATEST_MAJOR } from './release-preflight';
 
-export const maintTag = (major: number): string => `maint-${major}`;
-
 const majorOf = (version: string): number => Number.parseInt(version.split('.')[0] ?? '', 10);
 
-const olderMajor = (version: string, latest: string | undefined): latest is string =>
+/** Whether npm's `latest` names a newer major: such a checkout is not released from, or audited. */
+export const olderMajor = (version: string, latest: string | undefined): latest is string =>
   latest !== undefined && latest !== 'none' && majorOf(version) < majorOf(latest);
 
-/**
- * The tag that must point at `version` once it is on npm, given what `latest` points at now. The
- * daily audit of a tree on an older major reads it: answered `latest` there, its fix line would be
- * `npm dist-tag add … latest` and hand every `npm install` the older major.
- */
-export function servingTag(version: string, latest: string | undefined): string {
-  if (version.includes('-')) return 'next';
-  return olderMajor(version, latest) ? maintTag(majorOf(version)) : 'latest';
-}
+/** The tag that must point at `version` once it is on npm. */
+export const servingTag = (version: string): 'latest' | 'next' =>
+  version.includes('-') ? 'next' : 'latest';
 
 const refused = (cause: string, fix: string): { readonly finding: Finding } => ({
   finding: { code: 'X_RELEASE_VERSION_INVALID', cause, fix, at: '.github/workflows/release.yml' },
@@ -43,7 +35,7 @@ export function distTagFor(
       'git switch main && bun run scripts/release.ts --bump patch --dry-run --json   # the release that carries the fix',
     );
   }
-  const tag = servingTag(version, latest);
+  const tag = servingTag(version);
   if (tag !== 'latest' || latest === undefined || compareReleaseVersions(version, latest) >= 0) {
     return { tag };
   }

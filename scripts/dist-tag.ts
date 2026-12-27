@@ -20,7 +20,7 @@ import {
   type RegistryFetch,
 } from './registry-audit';
 
-export { distTagFor, maintTag, servingTag } from './lib/dist-tag';
+export { distTagFor } from './lib/dist-tag';
 
 const SCRIPT = 'dist-tag';
 /** Tier 0 and in every lockstep release: its `latest` is the release's `latest`. */

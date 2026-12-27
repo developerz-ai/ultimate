@@ -8,6 +8,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { tempTree } from '../packages/testing/src/temp-tree';
 import { unitWeight } from './lib/coverage-schedule';
 import {
   COVERAGE_GATE_FLAGS,
@@ -15,6 +16,7 @@ import {
   scheduledWeight,
   shardUnits,
   testFileCount,
+  timingsFile,
   unitOf,
   unitsFor,
   unitsToGate,
@@ -104,6 +106,22 @@ describe('--shard i/n', () => {
   });
 });
 
+describe('the timings file', () => {
+  test('is written for a suite of several workers, and for nothing else', async () => {
+    const tree = tempTree('coverage-timings-');
+    try {
+      const of = (...widths: number[]) => timingsFile(tree.path, { 'a.test.ts': 5 }, widths);
+      expect(await of(1, 1)).toBeUndefined();
+      expect(await of()).toBeUndefined();
+      expect([...new Bun.Glob('**/*').scanSync({ cwd: tree.path, dot: true })]).toEqual([]);
+      const path = (await of(1, 2)) ?? expect.unreachable('a suite of two workers has none');
+      expect(await Bun.file(path).json()).toEqual({ version: 1, files: { 'a.test.ts': 5 } });
+    } finally {
+      await tree.dispose();
+    }
+  });
+});
+
 describe('the flags the gate reads', () => {
   const root = repoRoot();
   const flags = (
@@ -165,7 +183,7 @@ describe('the flags the gate reads', () => {
     }
   });
 
-  test('--merge <dir> folds the cut units alone, and refuses to run a suite beside it', () => {
+  test('--merge <dir> folds the cut units alone, and refuses to be given no directory', () => {
     // Which units are cut follows from what their files measured: read off the plan, never listed.
     const parts = unitsFor(root, flags({ all: true })).filter((name) => name.includes('#'));
     const cut = new Set(parts.map((name) => name.split('#')[0] ?? ''));
@@ -173,15 +191,11 @@ describe('the flags the gate reads', () => {
     expect(unitsFor(root, flags({ merge: '.x/coverage-parts' })).toSorted()).toEqual(
       [...cut].toSorted(),
     );
-    for (const entries of [
-      { merge: true },
-      { merge: 'd', all: true },
-      { merge: 'd', package: 'cli' },
-    ]) {
-      const refused = refusal(entries) as { code: string; fix: string };
-      expect(refused.code).toBe('X_CLI_BAD_FLAG');
-      expect(refused.fix).toBe('bun run scripts/coverage-gate.ts --merge .x/coverage-parts');
-    }
+    // What runs a suite is refused beside it by the script's table of modes (`script-modes.test.ts`).
+    expect(refusal({ merge: true })).toMatchObject({
+      code: 'X_CLI_BAD_FLAG',
+      fix: 'bun run scripts/coverage-gate.ts --merge .x/coverage-parts',
+    });
   });
 
   test('--all given a value is refused, never read as off', () => {

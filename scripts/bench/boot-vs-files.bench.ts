@@ -13,7 +13,7 @@
 
 // why: Bun ships no directory create or recursive delete of its own.
 import { mkdir, rm } from 'node:fs/promises';
-import { parseScriptArgs } from '../lib/args';
+import { flagString, parseScriptArgs } from '../lib/args';
 import { repoRoot } from '../lib/run';
 import { ScriptError } from '../lib/script-error';
 import { DEFAULT_FILE_COUNTS, median, moduleName, moduleSource } from './boot-vs-files-shape';
@@ -101,12 +101,12 @@ export async function benchBoot(counts: readonly number[], runs: number): Promis
 /** `--files` and `--runs`, or the refusal naming both. */
 export function bootArgs(argv: readonly string[]) {
   const args = parseScriptArgs(argv);
-  const rawFiles = args.flags.get('files');
+  const rawFiles = flagString(args, 'files');
   const counts =
     typeof rawFiles === 'string'
       ? rawFiles.split(',').map((part) => Number(part))
       : DEFAULT_FILE_COUNTS;
-  const runs = readCount(args.flags.get('runs'), 3, { flag: 'runs', min: 1, max: 15 });
+  const runs = readCount(flagString(args, 'runs'), 3, { flag: 'runs', min: 1, max: 15 });
   if (
     typeof runs !== 'number' ||
     !counts.every((n) => Number.isInteger(n) && n >= 1 && n <= 50_000)
@@ -118,7 +118,7 @@ export function bootArgs(argv: readonly string[]) {
       fix: 'bun run scripts/bench/boot-vs-files.bench.ts --files 500,2000,5000 --runs 3',
     });
   }
-  const out = args.flags.get('out');
+  const out = flagString(args, 'out');
   return { counts, runs, out: typeof out === 'string' ? out : undefined, json: args.json };
 }
 
