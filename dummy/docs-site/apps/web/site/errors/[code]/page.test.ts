@@ -33,12 +33,12 @@ unitTest('a code with two rows shows both, each under its own section', async ()
     { ...page, config: { ...page.config, load } },
     { url: 'https://example.test/errors/X_TWICE', params: { code: 'X_TWICE' } },
   );
-  for (const said of ['seen from the one side', 'and from the other']) {
-    expect(view.text).toContain(said);
-  }
-  expect(view.html).toContain('href="/first-owner"');
-  expect(view.html).toContain('href="/second-owner"');
-  expect(view.html.match(/<section\b/g)).toHaveLength(2);
+  const sections = view.html.split(/<section\b/).slice(1);
+  expect(sections).toHaveLength(2);
+  expect(sections[0]).toContain('href="/first-owner"');
+  expect(sections[0]).toContain('seen from the one side');
+  expect(sections[1]).toContain('href="/second-owner"');
+  expect(sections[1]).toContain('and from the other');
 });
 
 unitTest('a code with no page is X_NOT_FOUND', async () => {

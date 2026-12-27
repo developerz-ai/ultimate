@@ -12,17 +12,19 @@ import type { CommandContext } from './command';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 import { siteSeo } from './site-seo';
-import { LASTMOD_RECORD, lastmodOf, resetLastmodCache } from './sitemap-lastmod';
+import { IMAGE_RECORD, LASTMOD_RECORD, lastmodOf, resetLastmodCache } from './sitemap-lastmod';
 import {
   app,
   build,
   commit,
+  copied,
   datesIn,
   FIRST,
   git,
   gitButFor,
   HOME,
   installed,
+  leftOver,
   PRICES,
   page,
   root,
@@ -30,9 +32,6 @@ import {
   tree,
   useDatedApp,
 } from './sitemap-lastmod-build-fixture';
-import { imageRules } from './templates/guard-dockerignore-rules';
-import { names } from './templates/naming';
-import { containerFiles } from './templates/scaffold-container';
 
 useDatedApp();
 
@@ -51,16 +50,6 @@ describe('x build --record-lastmod, for an image x does not build', () => {
       bunVersion: REQUIRED_BUN,
     };
     return { result: await buildCommand.run(context), asked };
-  };
-
-  /** The context `docker/build-push-action` sends for `context: .`, by the ignore file of `x new`. */
-  const sent = async (image: string, from = root): Promise<void> => {
-    const ignore = containerFiles(names('dated')).find((file) => file.path.endsWith('ignore'));
-    const letInBy = imageRules(String(ignore?.contents));
-    await cp(from, image, {
-      recursive: true,
-      filter: (path) => path === from || letInBy(path.slice(from.length + 1)) !== undefined,
-    });
   };
 
   /** `[<loc>, <lastmod>]` for each `<url>` the image's web role writes. */
@@ -94,7 +83,7 @@ describe('x build --record-lastmod, for an image x does not build', () => {
     expect(asked.filter((line) => !line.startsWith('git '))).toEqual([]);
 
     const image = join(tree.path, 'image');
-    await sent(image);
+    await copied(root, image);
     expect(await sitemapIn(image)).toEqual([
       ['https://dated.test', FIRST],
       ['https://dated.test/prices', SECOND],
@@ -113,6 +102,27 @@ describe('x build --record-lastmod, for an image x does not build', () => {
     expect(datesIn(image)).toEqual([FIRST, SECOND]);
     expect(await kept.text()).toBe(written.replaceAll(FIRST, SECOND));
     expect(await git(root, FIRST, 'status', '--porcelain')).toBe(`?? ${LASTMOD_RECORD}\n`);
+  });
+
+  test('a page the build of an image leaves undated stays so, whatever this record says of it', async () => {
+    await app('git');
+    await record();
+    // Deleted in one commit and put back byte for byte: no commit has it now.
+    await git(root, SECOND, 'rm', '-q', HOME);
+    await git(root, SECOND, '-c', 'commit.gpgsign=false', 'commit', '-qm', 'gone');
+    await Bun.write(join(root, HOME), page('Home'));
+    const image = join(tree.path, 'image');
+    expect((await build(image)).result.ok).toBe(true);
+    expect(datesIn(image)).toEqual([undefined, SECOND]);
+  });
+
+  test('what a killed docker build left is not in the context sent after it', async () => {
+    await app('git');
+    await Bun.write(join(root, IMAGE_RECORD), leftOver());
+    await record();
+    const image = join(tree.path, 'image');
+    await copied(root, image);
+    expect(datesIn(image)).toEqual([FIRST, SECOND]);
   });
 
   // git reads `[slug]` as one of four letters, and `s` is one of them.
@@ -136,7 +146,7 @@ describe('x build --record-lastmod, for an image x does not build', () => {
     await record();
     await Bun.file(join(root, LASTMOD_RECORD)).delete();
     const image = join(tree.path, 'image');
-    await sent(image);
+    await copied(root, image);
     expect(await sitemapIn(image)).toEqual([
       ['https://dated.test', undefined],
       ['https://dated.test/prices', undefined],
