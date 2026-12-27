@@ -81,8 +81,11 @@ describe('unit · bigint()', () => {
   test('a number that has already lost digits is refused rather than stored', () => {
     // `2 ** 53` rather than the literal: a literal that loses precision is itself a lint error,
     // which is the same fact this line asserts one layer down.
-    expect(caught(() => external.$parse(2 ** 53))).toContain('2^53');
-    expect(caught(() => external.$parse(1.5))).toContain('2^53');
+    for (const refused of [2 ** 53, 1.5]) {
+      expect(caught(() => external.$parse(refused))).toContain(
+        `${refused} is no whole number within ±${Number.MAX_SAFE_INTEGER} (Number.MAX_SAFE_INTEGER)`,
+      );
+    }
     expect(caught(() => external.$parse('12.0'))).toContain('whole digits');
     expect(caught(() => external.$parse('one'))).toContain('whole digits');
   });

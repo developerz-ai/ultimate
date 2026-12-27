@@ -115,7 +115,7 @@ export const bigint = (): Column<string> =>
         ? String(value)
         : refuseColumn(
             'bigint',
-            `${String(value)} is past ±2^53, where a JS number is no longer exact`,
+            `${String(value)} is no whole number within ±${Number.MAX_SAFE_INTEGER} (Number.MAX_SAFE_INTEGER), beyond which a JS number no longer tells one from the next`,
             "insert({ amount: '9007199254740993' })   // quote the digits — bigint() takes and returns a decimal string, never a number literal",
           );
     }

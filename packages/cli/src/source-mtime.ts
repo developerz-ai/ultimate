@@ -4,10 +4,11 @@
 // walked: a deleted page changes no remaining file's mtime, only its directory's.
 
 // why: Bun ships no directory listing with entry kinds; the walk must not enter an install.
-import { readdir } from 'node:fs/promises';
+import { readdir, realpath } from 'node:fs/promises';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { APP_CONFIG_FILE, SURFACES } from '@ultimat3/core';
+import { APP_CONFIG_FILE, mapBounded, SURFACES } from '@ultimat3/core';
+import { linkedPackages, READS_AT_ONCE } from './budgets-inputs';
 import { isGenerated, isTest } from './source-files';
 
 /** Where an app keeps what a page can import: `SOURCE_GLOBS`' directories, whole. */
@@ -25,9 +26,16 @@ const BYTE_INPUTS = [
   'tsconfig.base.json',
 ] as const;
 
-/** Never an input: an install (the lockfile speaks for it), build output, a tool's own state. */
+/**
+ * Never an input: an install (the lockfile speaks for it, and `linkedPackages` for a framework
+ * that is linked), build output, a tool's own state.
+ */
 const isSkippedDir = (name: string): boolean =>
   name === 'node_modules' || name === 'dist' || name.startsWith('.');
+
+/** Nor a test, a declaration, or what `tsc -b` notes beside a package's `src` in every gate. */
+const isSkippedFile = (name: string): boolean =>
+  isTest(name) || isGenerated(name) || name.endsWith('.tsbuildinfo');
 
 /** `0` for a path that vanished between the listing and the stat: it is newer than nothing. */
 const mtimeOf = async (path: string): Promise<number> => {
@@ -43,27 +51,45 @@ const mtimeOf = async (path: string): Promise<number> => {
  * counts too: the cost of that is one build, and of the reverse a budget read off another tree.
  */
 export async function newestSourceMtime(root: string): Promise<number | undefined> {
+  const width = READS_AT_ONCE;
   let newest = 0;
   const consider = async (path: string): Promise<void> => {
     // Stat first: a sibling's answer lands while this one waits.
     const ms = await mtimeOf(path);
     if (ms > newest) newest = ms;
   };
-  const walk = async (dir: string): Promise<void> => {
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => undefined);
-    if (entries === undefined) return;
-    await consider(dir);
-    await Promise.all(
-      entries.map((entry) => {
-        const path = join(dir, entry.name);
-        if (entry.isDirectory()) return isSkippedDir(entry.name) ? undefined : walk(path);
-        return isTest(entry.name) || isGenerated(entry.name) ? undefined : consider(path);
-      }),
+  // As the linked packages are told, so that one of the app's own that is linked too is walked once.
+  const base = await realpath(root).catch(() => root);
+  // A folder that a cache is made in is not edited by that, so its own time does not count.
+  const linked = new Set(await linkedPackages(root));
+  await mapBounded(BYTE_INPUTS, (path) => consider(join(base, path)), { width });
+  let dirs = [...SOURCE_DIRS.map((dir) => join(base, dir)), ...linked];
+  const walked = new Set<string>();
+  while (dirs.length > 0) {
+    const round = [...new Set(dirs)].filter((dir) => !walked.has(dir));
+    for (const dir of round) walked.add(dir);
+    dirs = [];
+    const files: string[] = [];
+    const listed = await mapBounded(
+      round,
+      (dir) => readdir(dir, { withFileTypes: true }).catch(() => undefined),
+      { width },
     );
-  };
-  await Promise.all([
-    ...SOURCE_DIRS.map((dir) => walk(join(root, dir))),
-    ...BYTE_INPUTS.map((path) => consider(join(root, path))),
-  ]);
+    for (const [at, dir] of round.entries()) {
+      const entries = listed[at];
+      if (entries === undefined) continue;
+      if (!linked.has(dir)) files.push(dir);
+      for (const entry of entries) {
+        const path = join(dir, entry.name);
+        if (!entry.isDirectory()) {
+          if (!isSkippedFile(entry.name)) files.push(path);
+        } else if (!isSkippedDir(entry.name) && !(linked.has(dir) && entry.name === 'coverage')) {
+          // `coverage` at a package's root alone: below it, and in an app, that may be a page.
+          dirs.push(path);
+        }
+      }
+    }
+    await mapBounded(files, consider, { width });
+  }
   return newest === 0 ? undefined : newest;
 }

@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 
 // The one command a worker runs before reporting: for the units this checkout changed since it
-// left `origin/main`, the cheap ratchets, coverage per touched unit, the touched test files run
-// twice in one process, and the serve-graph test when a source file moved — one verdict.
+// left `origin/main`, the cheap ratchets, coverage per touched unit, up to 20 of the touched test
+// files run twice in one process (the step says how many it left out), and the serve-graph test when a
+// source file moved — one verdict.
 // Per-package coverage broken by a worker used to surface only in CI's `packages (n/3)`
 // (create-ultimate at 94.44%, sweep 6); this asks the same question first.
 //

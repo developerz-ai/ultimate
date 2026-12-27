@@ -90,16 +90,26 @@ describe.skipIf(!hasPostgres)('live · postgres · a revoke beside a view that i
 
   // By `public, app` a bare name is of the view in `app`, where nothing before that has the name.
   test.each([
-    ['the path is of the session', 'set search_path = public, pathed', '', 1],
-    ['the step sets the path', 'reset search_path', 'set search_path = public, pathed;', 1],
     [
-      'a temporary table shadows the view',
+      'the path is of the session: the rebuild goes back',
+      'set search_path = public, pathed',
+      '',
+      1,
+    ],
+    [
+      'the step sets the path: the rebuild goes back',
+      'reset search_path',
+      'set search_path = public, pathed;',
+      1,
+    ],
+    [
+      'a temporary table shadows the view, and the index is on that: the rebuild stays',
       'set search_path = public, pathed; create temp table totals as select 1 as one union all select 1',
       '',
       2,
     ],
   ])(
-    'an index that the new rows refuse takes the rebuild of its view back: %s',
+    'an index that the new rows refuse, and the rebuild of its view: %s',
     async (_, before, own, n) => {
       const { migrator, server, owner } = database;
       const rows = async (): Promise<unknown> =>

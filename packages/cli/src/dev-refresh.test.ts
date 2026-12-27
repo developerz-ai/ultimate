@@ -303,7 +303,7 @@ describe('connections', () => {
     }
   });
 
-  test('ten tabs that never read: three streams are open, and none has more than a frame waiting', async () => {
+  test('ten tabs that never read: all but three are closed by the server, and each was given one frame', async () => {
     const proto = ReadableStreamDefaultController.prototype;
     const real = proto.enqueue;
     const crowded: unknown[] = [];

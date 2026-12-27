@@ -172,6 +172,19 @@ const CASES: readonly Case[] = [
     },
   ],
   [
+    'a set on a list whose length a proxy tells as no number',
+    () => {
+      const friends = new Set(['a', 'b']);
+      const own = Reflect.getOwnPropertyDescriptor;
+      const two = Symbol('two');
+      const ids = new Proxy(['x', friends], {
+        getOwnPropertyDescriptor: (list, key) =>
+          key === 'length' ? { ...own(list, key), value: two } : own(list, key),
+      });
+      return [{ ids }, () => friends.delete('b')];
+    },
+  ],
+  [
     'a set in a map in a list',
     () => {
       const inner = new Set(['a']);

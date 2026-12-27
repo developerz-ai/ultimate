@@ -82,6 +82,26 @@ describe('unit · flake-hunt · one round', () => {
     expect(doc.tail).toContain('segmentation fault');
   });
 
+  test('a credential the run printed is in nothing the round hands on: an issue quotes it', async () => {
+    const url = 'postgres://app:hunter2-long@db.test/a';
+    const step = {
+      name: 'live',
+      ok: false,
+      findings: [
+        { code: 'X_TEST_FAILED', cause: `no answer from ${url}`, fix: 'API_TOKEN=hunter2-long x' },
+      ],
+      output: `packages/core/src/a.test.ts:\nAPI_TOKEN=hunter2-long\n(fail) a > asks ${url} [2.00ms]`,
+    };
+    const red = JSON.stringify({ ok: false, command: 'test', steps: [step] });
+    // As the end of a run that printed no document, and inside of the document of one that did.
+    for (const output of [`dialing ${url}\nsegmentation fault`, `dialing ${url}\n${red}`]) {
+      const runner = async (): Promise<RunResult> => result(output);
+      const doc = await huntRound({ root: '.', suite: 'live', seed: 5, round: 1, runner });
+      expect(JSON.stringify(doc)).not.toContain('hunter2-long');
+      expect(doc.tail).toContain('db.test/a');
+    }
+  });
+
   test('a document that says ok over a non-zero exit is still red', async () => {
     const doc = await huntRound({
       root: '.',

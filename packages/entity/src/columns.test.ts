@@ -19,6 +19,8 @@ import { entity } from './entity';
 import { clearRegistry } from './registry';
 import type { MoneyInput, MoneyValue, RowWrite } from './types';
 
+const PAST_SAFE = `past ±${Number.MAX_SAFE_INTEGER} (Number.MAX_SAFE_INTEGER)`;
+
 afterAll(() => {
   // The registry is process-global; a leaked entity breaks an unrelated package's tests.
   clearRegistry();
@@ -71,14 +73,18 @@ describe('money', () => {
     }
   });
 
-  test('a minor unit past ±2^53 is refused, never rounded into the row', () => {
+  test('a minor unit past the safe integers is refused, never rounded into the row', () => {
     // The `bigint` column holds more than a JS number does, so this is the one narrowing in the
     // package that can lose information — and the only honest answer is a coded refusal. Rounding
     // it would write a wrong amount; carrying it as a bigint is what broke `JSON.stringify`.
     const beyond = 9_007_199_254_740_993n;
-    expect(() => price.$parse({ minor: beyond, currency: 'EUR' })).toThrow(/past ±2\^53/);
-    expect(() => price.$parse({ minor: String(beyond), currency: 'EUR' })).toThrow(/past ±2\^53/);
-    expect(() => price.$parse({ minor: -beyond, currency: 'EUR' })).toThrow(/past ±2\^53/);
+    expect(() => price.$parse({ minor: beyond, currency: 'EUR' })).toThrow(PAST_SAFE);
+    expect(() => price.$parse({ minor: String(beyond), currency: 'EUR' })).toThrow(PAST_SAFE);
+    expect(() => price.$parse({ minor: -beyond, currency: 'EUR' })).toThrow(PAST_SAFE);
+    // 2^53 itself is the first one refused, so the bound that is named is the one before it.
+    for (const first of [2n ** 53n, 2 ** 53, -(2 ** 53)]) {
+      expect(() => price.$parse({ minor: first, currency: 'EUR' })).toThrow(PAST_SAFE);
+    }
     // The largest amount that IS exact still reads back exactly.
     expect(price.$parse({ minor: 9_007_199_254_740_991n, currency: 'EUR' }).minor).toBe(
       Number.MAX_SAFE_INTEGER,
@@ -132,7 +138,7 @@ describe('money', () => {
     );
     expect(() =>
       narrowMoney(columns, { price: { minor: 9_007_199_254_740_993n, currency: 'EUR' } }),
-    ).toThrow(/past ±2\^53/);
+    ).toThrow(PAST_SAFE);
   });
 
   test('narrowRow is the same rule typed for a write METHOD: what a caller may spell in, the row out', () => {
@@ -169,7 +175,7 @@ describe('money', () => {
         id: 'a',
         price: { minor: 9_007_199_254_740_993n, currency: 'EUR' },
       }),
-    ).toThrow(/past ±2\^53/);
+    ).toThrow(PAST_SAFE);
   });
 
   test('narrowRow lower-cases a uuid Postgres would accept, and refuses a malformed one', () => {

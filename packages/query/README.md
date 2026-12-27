@@ -429,10 +429,11 @@ narrowed source returns; a row it refuses is dropped (`read-scope.test.ts`).
   whole scope in one statement. `from()` re-applies a node only when no `via` is under it; a provider
   that never looks into `nodes` while one is has its read refused. An item is a look, so a loop,
   `structuredClone(window)` and JSON are; the length and a spread of the window are none. That what was
-  looked into was applied is not checked: a provider may ask a client of its own.
+  looked into was applied is not checked: a provider may ask a client of its own. One that applies them
+  without looking says so: `from('posts', provider, { appliesNodes: true })`.
 - Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`): a tree on a LIVE read (the matcher patches a flat shape),
-  and a `via` over `from()` given a list of rows (no statement to run the hop in) or a function that
-  never looked into `window.nodes`.
+  and a `via` over `from()` given a list of rows (no statement to run the hop in, whatever is said of
+  it) or a function that never looked into `window.nodes` and does not say `appliesNodes: true`.
 - A rule STRICTER than its scope never ends a listing early: a page's cursor and `hasMore` come
   from the rows the source read, not the rows the rule left. Dropped rows are refilled from up to
   `RULE_REFILL_WINDOWS` (4) further windows; a page the bound cuts short still carries a cursor at
@@ -994,7 +995,7 @@ or a stream with `size`, served without buffering.
 | `X_QUERY_POLICY_MISSING` | registration without `policy:` | add `policy: can('…')` |
 | `X_MATCHER_UNSUPPORTED` | live query the matcher cannot patch | reshape it, or `live: false` |
 | `X_LIVE_ORDER_COLLATION` | thrown at subscribe: a live query ordered by a declared text column not `.collate('C')` | append `.collate('C')` to the column's existing declaration (`name: text({ max: 40 }).collate('C')`, its bound and modifiers kept) + `x db gen`, or order by a key the entity already declares that both readers order alike (a timestamp, a number, a uuid, a `collate('C')` text) — the refusal names one, or says to declare one |
-| `X_QUERY_SCOPE_UNCOMPOSABLE` | a `scoped()` policy on a read whose `sql` returns a hand-written `SqlSource`, not `from()` | return `from(entity, (window) => repo.window(window))`, or drop `scoped()` |
+| `X_QUERY_SCOPE_UNCOMPOSABLE` | a `scoped()` policy on a read whose `sql` returns a hand-written `SqlSource`, not `from()` | return `from(entity, (window) => repo.window(window))`, applying `window.nodes` too, or, where `sql` itself keeps out every row the scope does, answer `[]` from the scope. Never drop `scoped()` for this |
 | `X_CURSOR_INVALID` | tampered / foreign / malformed cursor | request the first page again |
 | `X_QUERY_NOT_PAGEABLE` | a paged or live read returned a row with no `id` | select the primary key: `db.<rows>.select({ id: true, … })` |
 | `X_INPUT_INVALID` | input failed the Standard Schema (`meta.issues` by path, at most `MAX_ISSUES`, `meta.issuesTruncated` when cut); a page control the wire refuses; a `search()` handed a blank term, a cursor, or a window that would cut rows | `x queries show <name> --json` |

@@ -3,6 +3,7 @@
 // twice in one process, the serve-graph test when a `packages/*/src` file moved — and which findings
 // are this diff's, so a teammate's red in a shared checkout is printed beside the verdict.
 
+import { LOCAL_CORE_CAP } from '../packages/cli/src/heavy-cores';
 import { rerunPaths } from './lib/ci/rerun-changed';
 import { unitOfName } from './lib/coverage-parts';
 import { UNIT_TIMEOUT_MS } from './lib/coverage-schedule';
@@ -74,29 +75,52 @@ export interface RerunTargets {
 const TEST_FILE = /\.test\.tsx?$/;
 const SOURCE_FILE = /\.tsx?$/;
 
-/** A changed test file, and the `.test.ts`/`.test.tsx` beside each changed source: sorted, once. */
+/**
+ * The tests that hold a generated file to its sources, by what they read: the forms of the shipped
+ * guards, the codemod of a changed template, the page of guards. They stand beside none of it, so each
+ * went red in CI alone. They are run, never repaired: a checkout is shared, and what is written from it
+ * holds everybody's half-done work. Each one's own red names the command.
+ */
+const READERS: readonly (readonly [reads: RegExp, test: string])[] = [
+  [/^packages\/cli\/src\/templates\/guard-/, 'packages/cli/src/guards-vendored.test.ts'],
+  [/^packages\/cli\/src\/(?:templates|codemods)\//, 'scripts/template-codemods.test.ts'],
+  [/^scripts\/(?:lib\/)?[^/]+\.ts$/, 'scripts/guards-doc.test.ts'],
+];
+
+/**
+ * A changed test file, the `.test.ts`/`.test.tsx` beside each changed source, and the readers of a
+ * generated file: sorted, once.
+ */
 export function rerunCandidates(changed: readonly string[]): string[] {
   const out = changed.flatMap((path) => {
     if (TEST_FILE.test(path)) return [path];
-    if (!SOURCE_FILE.test(path) || path.endsWith('.d.ts')) return [];
+    const readers = READERS.filter(([reads]) => reads.test(path)).map(([, test]) => test);
+    if (!SOURCE_FILE.test(path) || path.endsWith('.d.ts')) return readers;
     const stem = path.replace(SOURCE_FILE, '');
-    return [`${stem}.test.ts`, `${stem}.test.tsx`];
+    return [`${stem}.test.ts`, `${stem}.test.tsx`, ...readers];
   });
   return [...new Set(out)].sort();
 }
 
-/** The candidates in a touched unit that exist and a unit suite owns (CI's rule), capped. */
+/**
+ * The candidates that exist and a unit suite owns (CI's rule), capped: every reader, wherever it
+ * stands, then those in a touched unit.
+ */
 export const rerunTargets = (
   changed: readonly string[],
   touched: readonly string[],
   exists: (path: string) => boolean,
 ): RerunTargets => {
-  const inUnit = rerunCandidates(changed).filter((path) => unitOfPath(path, touched) !== undefined);
+  const reader = (path: string): boolean => READERS.some(([, test]) => test === path);
+  const inUnit = rerunCandidates(changed).filter(
+    (path) => reader(path) || unitOfPath(path, touched) !== undefined,
+  );
   const all = rerunPaths(inUnit, exists);
-  return {
-    paths: all.slice(0, PREFLIGHT_RERUN_CAP),
-    skipped: Math.max(0, all.length - PREFLIGHT_RERUN_CAP),
-  };
+  // `./`-anchored by now. No other step runs a reader, where coverage runs what is beside a source.
+  const readers = all.filter((path) => reader(path.slice(2)));
+  const beside = all.filter((path) => !readers.includes(path));
+  const paths = [...readers, ...beside].slice(0, PREFLIGHT_RERUN_CAP).sort();
+  return { paths, skipped: all.length - paths.length };
 };
 
 export const SERVE_GRAPH_TEST = './packages/cli/src/serve-graph.test.ts';
@@ -162,9 +186,11 @@ export function preflightSteps(input: {
   });
   const coverage = (input.scheduled ?? input.touched).map((name): PreflightStep => {
     const unit = unitOfName(name);
+    // No wider than what the step reserves (`runStep`): by the cores alone `cli#4/4` ran six workers.
+    const width = ['--jobs', String(LOCAL_CORE_CAP)];
     return {
       name: `coverage ${name}`,
-      command: ['bun', 'run', 'scripts/coverage-gate.ts', '--package', name, '--json'],
+      command: ['bun', 'run', 'scripts/coverage-gate.ts', '--package', name, ...width, '--json'],
       kind: 'script',
       heavy: true,
       timeoutMs: UNIT_TIMEOUT_MS + OUTLASTS_MS,

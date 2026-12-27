@@ -258,7 +258,7 @@ class AmountPastMinor extends EntityError {
 /**
  * The minor unit an aggregate answers with, narrowed exactly where every other reader of that
  * column narrows it. The column is `bigint` and `MoneyValue.minor` is a `number`, so a total past
- * ±2^53 is a REFUSAL and never a rounded amount — the same bound `parseMinor` applies to one row,
+ * the safe integers is a REFUSAL and never a rounded amount — the same bound `parseMinor` applies to one row,
  * applied to the sum of many, where it is far easier to reach.
  */
 export const aggregateMinor = <Row>(
@@ -273,7 +273,7 @@ export const aggregateMinor = <Row>(
   }
   // The answer is here already: a smallest or a largest IS one row, which no filter may leave out and
   // a read of the rows refuses. Asked again, the rows may have changed.
-  const cause = `${entity.$name}.${fn}('${property}') is ${total} minor units, past ±2^53 — no JS number holds it and MoneyValue.minor is one`;
-  const fix = `BigInt(error.meta.minor)   // error being this refusal, as the catch around ${fn}('${property}') has it: the exact amount in minor units`;
+  const cause = `${entity.$name}.${fn}('${property}') is ${total} minor units, past ±${Number.MAX_SAFE_INTEGER} — beyond it a JS number no longer tells one amount from the next, and MoneyValue.minor is one`;
+  const fix = `if (!isUltimateError(error) || typeof error.meta?.['minor'] !== 'string') throw error; const minor = BigInt(error.meta['minor']);   // in the catch around ${fn}('${property}'), isUltimateError from @ultimat3/core: the exact amount in minor units`;
   throw new AmountPastMinor({ cause, fix }, total);
 };

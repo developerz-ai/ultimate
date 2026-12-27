@@ -12,7 +12,16 @@ import { ScriptError } from './script-error';
 import type { Typed } from './script-typed';
 import { asSwitch, keepOne, OFF, renamed, spelled, timesOf, typedOf } from './script-typed';
 import type { ScriptUsage } from './script-usage';
-import { headerSentence, headerText, INERT, misuseOf, spelledFlags, usageOf } from './script-usage';
+import {
+  headerSentence,
+  headerText,
+  INERT,
+  misuseOf,
+  repeatable,
+  shown,
+  spelledFlags,
+  usageOf,
+} from './script-usage';
 
 export interface ScriptArgs {
   readonly positionals: readonly string[];
@@ -58,9 +67,6 @@ export interface ScriptMode {
  */
 export type ScriptModes = Readonly<Record<string, ScriptMode>>;
 
-const shownValue = (value: string): string =>
-  INERT.test(value) ? value : 'a word that is not one shell word';
-
 /**
  * The script being run, repo-relative and `/`-spelt — what `bun run` takes on every host — and
  * single-quoted unless inert. Compared `/`-normalised: on Windows `Bun.main` is `D:\…\x.ts`,
@@ -77,12 +83,12 @@ export const scriptNameOf = (main: string): string =>
 
 /**
  * This script run again as `typed`. `--help` where no command is known to be the one that was meant,
- * and where a word is not shell-inert: left out, the rest would run over more than was asked.
+ * and where a word may not be repeated: left out, the rest would run over more than was asked.
  */
 const commandOf = (typed: readonly Typed[] | undefined): string => {
   const words = typed === undefined ? ['--help'] : spelled(typed);
-  const inert = words.every((word) => INERT.test(word)) ? words : ['--help'];
-  return ['bun', 'run', scriptPathOf(Bun.main, repoRoot()), ...inert].join(' ');
+  const typable = words.every(repeatable) ? words : ['--help'];
+  return ['bun', 'run', scriptPathOf(Bun.main, repoRoot()), ...typable].join(' ');
 };
 
 /** `argv` IS this process's own — what every script hands in, never a test's literal array. */
@@ -125,7 +131,7 @@ export const refuseValue = (argv: readonly string[], name: string, value: string
   refuse(
     argv,
     badFlag(
-      `--${name} is a boolean flag and was given a value (${shownValue(value)}) — read as a boolean it would have meant OFF, and a dry run that runs for real is the failure this refuses`,
+      `--${name} is a boolean flag and was given a value (${shown(value)}) — read as a boolean it would have meant OFF, and a dry run that runs for real is the failure this refuses`,
       commandOf(asSwitch(typedOf(argv), name)),
     ),
   );
@@ -133,12 +139,12 @@ export const refuseValue = (argv: readonly string[], name: string, value: string
 /** One flag with several values: a map keeps the last, and `--only a --only b` ran `b` alone. */
 function refuseRepeated(argv: readonly string[], name: string, takesValue: boolean): never {
   const all = timesOf(typedOf(argv), name);
-  const values = all.map(({ value }) => (value === true ? 'bare' : shownValue(value)));
+  const values = all.map(({ value }) => (value === true ? 'bare' : shown(value)));
   const times = all.length === 2 ? 'twice' : `${String(all.length)} times`;
   return refuse(
     argv,
     badFlag(
-      `--${shownValue(name)} was given ${times} (${values.join(', then ')}), and only the last one would count`,
+      `--${shown(name)} was given ${times} (${values.join(', then ')}), and only the last one would count`,
       commandOf(keepOne(typedOf(argv), name, takesValue)),
     ),
   );
@@ -263,6 +269,8 @@ export function judgeArgv(args: ScriptArgs, known: KnownFlags | undefined): void
     words: read?.words ?? true,
     raw: read?.raw ?? true,
   };
+  const off = flags.get('help');
+  if (typeof off === 'string' && OFF.test(off)) refuseValue(argv, 'help', off);
   const help = positionals.includes('-h') || (flags.has('help') && !known?.names.includes('help'));
   if (source !== undefined && help) reportHelp(source, usage, args.json);
   const unknown = unknownFlags(flags.keys(), known?.names ?? []);
@@ -284,7 +292,9 @@ export function judgeArgv(args: ScriptArgs, known: KnownFlags | undefined): void
   }
   const { rename } = misuse;
   const meant = rename === undefined ? undefined : renamed(typed, rename.from, rename.to);
-  refuse(argv, badFlag(misuse.cause, commandOf(meant)));
+  // Both spellings on one line are one flag given twice, which would be refused again.
+  const twice = rename !== undefined && timesOf(meant ?? [], rename.to).length > 1;
+  refuse(argv, badFlag(misuse.cause, commandOf(twice ? undefined : meant)));
 }
 
 /** The flag names in `flags` that `known` does not declare, sorted. */
