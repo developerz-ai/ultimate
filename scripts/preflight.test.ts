@@ -145,6 +145,22 @@ describe('the plan', () => {
     ]);
     expect(of('scripts/lib/script-error.ts', 'scripts')).toEqual(['./scripts/guards-doc.test.ts']);
     expect(of('packages/core/src/secret.ts', 'core')).not.toContain('./scripts/guards-doc.test.ts');
+    // In a large diff it is the files beside a source that the cap leaves out.
+    const many = Array.from(
+      { length: PREFLIGHT_RERUN_CAP + 3 },
+      (_, index) => `packages/cli/src/f${String(index).padStart(2, '0')}.test.ts`,
+    );
+    const large = rerunTargets(
+      [...many, 'packages/cli/src/templates/guard-raw-fetch.ts'],
+      ['cli'],
+      () => true,
+    );
+    expect(large.paths).toHaveLength(PREFLIGHT_RERUN_CAP);
+    expect(large.paths).toContain('./packages/cli/src/guards-vendored.test.ts');
+    expect(large.paths).toContain('./scripts/template-codemods.test.ts');
+    expect(large.paths).toEqual([...large.paths].sort());
+    // The 23, the guard's own two and the two readers.
+    expect(large.skipped).toBe(PREFLIGHT_RERUN_CAP + 7 - PREFLIGHT_RERUN_CAP);
   });
 
   test('preflightSteps: the rerun is one heavy test step, its bound in its name', () => {

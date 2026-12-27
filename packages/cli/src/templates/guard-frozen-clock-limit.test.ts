@@ -227,6 +227,25 @@ describe('unit · frozen-clock-limit · what is right', () => {
     expect(found(after)).toEqual(LIMIT);
     const arrow = `test('a', () => { const at = (started: number) => ${within}; });\nif (${within}) run();`;
     expect(found(arrow)).toEqual(LIMIT);
+    // An arrow with no braces ends with its expression, whatever brackets stand around it.
+    for (const own of [
+      `const isRecent = (started: number) => ${within};`,
+      `const isRecent = (started: number): Map<string, number> => ages(${within}, 1);`,
+      `const isRecent = (started: number): boolean => { return ${within}; };`,
+    ])
+      expect(found(`${own}\nif (${within}) run();`), own).toEqual(LIMIT);
+    expect(found(`pick((started: number) => ${within}, ${within});`)).toEqual(LIMIT);
+    // A function in it that takes another name does not end it; one with no body at all ends too.
+    const two = 'const started = Date.now();\nconst at = Date.now();\n';
+    const both = `const old = (started: number) => ids.some((at: number) => at) && ${within};`;
+    expect(found(both, two)).toEqual([]);
+    expect(found(`${both}\nif (${within}) run();`, two)).toEqual(LIMIT);
+    const typed = `declare function isRecent(started: number): boolean;\nif (${within}) run();`;
+    expect(found(typed)).toEqual(LIMIT);
+    // The middle of a choice, or a default, is what is there already.
+    expect(found(`note(flag ? started : number);\nif (${within}) run();`)).toEqual(LIMIT);
+    expect(found(`note(flag ? started : number, ${within});`)).toEqual(LIMIT);
+    expect(found(`note((at = started) => ${within});`)).toEqual(LIMIT);
     // Handed to a call, or named in a type, it is no parameter.
     expect(found(`interface Run { started: number }\nif (${within}) run();`)).toEqual(LIMIT);
     expect(found(`note(started, started);\nif (${within}) run();`)).toEqual(LIMIT);

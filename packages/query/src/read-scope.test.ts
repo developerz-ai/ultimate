@@ -230,6 +230,30 @@ describe('a scoped policy composed into the read', () => {
       }
     });
 
+    test('and a list has nothing to apply them in, whatever is said of it', async () => {
+      const said = { appliesNodes: true };
+      const hop: ScopeNode = {
+        via: { column: 'orgId', entity: 'friends', target: 'orgId' },
+        where: [{ column: 'userId', op: 'eq', value: 'u1' }],
+      };
+      // @ts-expect-error the word is a function's to give
+      const listed = from<Row>('scoped_rows', ALL, said);
+      await expect(listed.whereNode(hop).execute()).rejects.toBeUltimateError(
+        'X_QUERY_SCOPE_UNCOMPOSABLE',
+      );
+      // It is kept through the chain, and so is the refusal.
+      await expect(
+        listed.whereNode(hop).orderBy('rank').limit(2).total().execute(),
+      ).rejects.toThrow('a list of rows');
+      const target = query({ input: t.object({}), policy: friends, sql: () => listed });
+      const reading = runQuery(target.named('listed'), {}, { ctx: ctxFor('org-a') });
+      await expect(reading).rejects.toBeUltimateError('X_QUERY_SCOPE_UNCOMPOSABLE');
+      // With no hop there is nothing to refuse, and a function is taken at its word as before.
+      expect(await listed.execute()).toHaveLength(ALL.length);
+      const provided = from<Row>('scoped_rows', () => ALL.slice(0, 2), said);
+      expect(await provided.whereNode(hop).execute()).toHaveLength(2);
+    });
+
     test('and with no hop to watch the window is plain data, which a function may clone', async () => {
       const either = scoped(can<unknown, Row>('post:read'), (): readonly ScopeNode<Row>[] => [
         { or: [{ column: 'rank', op: 'lt', value: 3 }] },

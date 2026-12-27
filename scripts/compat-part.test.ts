@@ -94,7 +94,9 @@ describe('unit · compat part · run', () => {
     const step = {
       name: 'live',
       ok: false,
-      findings: [{ code: 'X_TESTS_FAILED', cause: `no answer from ${url}`, fix: `psql ${url}` }],
+      findings: [
+        { code: 'X_TESTS_FAILED', cause: `no answer from ${url}`, fix: 'API_TOKEN=hunter2-long x' },
+      ],
       output: `packages/a/src/b.test.ts:\nAPI_TOKEN=hunter2-long\n(fail) b > asks ${url} [3ms]`,
     };
     const red = JSON.stringify({ ok: false, steps: [step] });

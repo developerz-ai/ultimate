@@ -40,9 +40,10 @@ export function refuseUnsendable(values: readonly unknown[]): void {
 }
 
 /**
- * A NEW ARRAY ONLY WHEN SOMETHING CHANGED — every statement in the process passes through here, so
- * the common path is one `some` and the caller's own array, byte for byte (axiom 6). A
- * `Uint8Array` is BYTEA, never an array: `Array.isArray` answers `false` for a typed array.
+ * A NEW ARRAY ONLY WHEN SOMETHING CHANGED — every statement a pool sends passes through here (one of
+ * PGlite's through `refuseUnsendable`), so the common path is one `some` and the caller's own array,
+ * byte for byte (axiom 6). A `Uint8Array` is BYTEA, never an array: `Array.isArray` answers `false`
+ * for a typed array.
  *
  * It REFUSES what cannot be sent — a ragged array, an Invalid Date, too many values — with
  * `X_INVARIANT`, so the funnel calls it BEFORE the driver's `try`: inside it, a refusal was

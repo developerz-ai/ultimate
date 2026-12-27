@@ -50,6 +50,13 @@ const exact = (error: unknown): bigint => {
 /** The code of a fix, without the words after it. */
 const codeOf = (fix: string): string => fix.split('   //')[0] ?? '';
 
+/** All that `exact` does before it answers, as this file has it, on one line. */
+const compiled = async (): Promise<string> => {
+  const source = await Bun.file(import.meta.path).text();
+  const [, body = ''] = /\): bigint => \{\n(.*?)\n {2}return minor;\n\};/s.exec(source) ?? [];
+  return body.trim().replace(/\s+/g, ' ');
+};
+
 const refusalOf = async (asked: Promise<unknown>): Promise<EntityError> =>
   (await asked.then(
     (answer) => expect.unreachable(`answered ${JSON.stringify(answer)}`),
@@ -67,8 +74,7 @@ const expectExact = async (db: Books, fn: 'sum' | 'min' | 'max', minor: string) 
     expect(error.cause).toContain(`${fn}('amount') is ${minor} minor units`);
     expect(error.cause).toContain(`past ±${Number.MAX_SAFE_INTEGER}`);
     expect(exact(error)).toBe(BigInt(minor));
-    const source = await Bun.file(import.meta.path).text();
-    expect(source.replace(/\s+/g, ' ')).toContain(codeOf(error.fix));
+    expect(codeOf(error.fix)).toBe(await compiled());
   }
 };
 

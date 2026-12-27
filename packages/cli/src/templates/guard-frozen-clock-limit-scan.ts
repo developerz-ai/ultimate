@@ -93,8 +93,9 @@ export function codeOf(text: string): string {
 
 /** What every finding needs: most tests never read the clock, and are never scanned. */
 const READS_CLOCK = /\bDate\s*\.\s*now\b/;
-/** `Date.now()`, a bracket or a comma, or a name with the dot before it. */
-const EVENT = /(?<![\w$.])Date\s*\.\s*now\s*\(\s*\)|[([{]|[)\]},]|(\??\.\s*)?([A-Za-z_$][\w$]*)/g;
+/** `Date.now()`, an arrow, a bracket, a comma or a `;`, or a name with the dot before it. */
+const EVENT =
+  /(?<![\w$.])Date\s*\.\s*now\s*\(\s*\)|=>|[([{]|[)\]},;]|(\??\.\s*)?([A-Za-z_$][\w$]*)/g;
 const MINUS = /\s*-\s*([A-Za-z_$][\w$]*)(?![\w$.([])/y;
 const BINDS = /\s*(?::\s*number\s*)?=(?![=>])\s*/y;
 /** What follows a name where a function takes it: `started: number`, `(started) =>`. */
@@ -188,19 +189,38 @@ export function frozenElapsed(
     word = { name, next: SPACE.lastIndex };
   };
   let binding = { name: '', from: -1, using: false };
-  /** What the names a function takes were outside of it, until its body opens, `depth` brackets in. */
-  let taken: { readonly depth: number; readonly were: Map<string, Held | undefined> } | undefined;
+  /**
+   * What the names a function takes were outside of it, `depth` brackets in: until its `{` opens, which
+   * puts them back, or the expression behind its `arrow` ends.
+   */
+  let taken:
+    | { readonly depth: number; readonly were: Map<string, Held | undefined>; arrow?: true }
+    | undefined;
   const putBack = (were: ReadonlyMap<string, Held | undefined> = new Map()): void => {
     for (const [name, was] of were) {
       if (was === undefined) held.delete(name);
       else held.set(name, was);
     }
   };
+  /** The event before this one: a parameter stands behind a bracket or a comma, and nothing else. */
+  let last = { text: '', end: 0 };
   for (const match of code.matchAll(EVENT)) {
     const at = match.index;
     const [text, dot, name] = match;
     let end = at + text.length;
     const beside = word.next === at;
+    const first = /^[({,]$/.test(last.text) && code.slice(last.end, at).trim() === '';
+    last = { text, end };
+    if (text === '=>') {
+      if (taken?.depth === frames.length) taken.arrow = true;
+      continue;
+    }
+    const over = text === ';' || (text === ',' && taken?.arrow === true);
+    if (over && taken?.depth === frames.length) {
+      putBack(taken.were);
+      taken = undefined;
+    }
+    if (text === ';') continue;
     if (text === ',') {
       const open = frames.at(-1);
       if (open?.own === true && open.frame.expects !== undefined) open.frame.expects.past = true;
@@ -250,11 +270,12 @@ export function frozenElapsed(
       if (outside?.has(name) === false) outside.set(name, held.get(name));
       held.delete(name);
     }
-    if (name !== undefined && declared === undefined && held.has(name)) {
+    if (name !== undefined && declared === undefined && first && held.has(name)) {
       // `({ started }: { started: number })` says it one bracket further in; an interface is no call.
       const inner = frames.at(-1)?.block === true ? 2 : 1;
       if (frames.at(-inner)?.block === false && sticky(PARAMETER, code, end)) {
-        taken = { depth: frames.length - inner, were: taken?.were ?? new Map() };
+        // One function inside of another: what both take is hidden until the outer one ends.
+        taken ??= { depth: frames.length - inner, were: new Map() };
         taken.were.set(name, held.get(name));
         held.delete(name);
         continue;

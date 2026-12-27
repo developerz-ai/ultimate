@@ -161,8 +161,8 @@ The value is read once per call, before the first statement. A key that is `unde
 logged (`entity.json.unset_key`), and the call answers for what is left. An `updateAll` or `deleteAll`
 by `contains` or `neq` is `X_WRITE_UNFILTERED` where an object lost every key it had, at whatever
 depth. `{ account: { id: undefined } }` is `{ account: {} }` then: `contains` would reach every row
-whose `account` is an object, and `neq` every row but those that hold exactly that. An empty object
-you wrote yourself is meant, and answered.
+whose `account` is an object, and `neq` every row but those whose whole value is `{ account: {} }`:
+one with another key beside it is reached. An empty object you wrote yourself is meant, and answered.
 
 ### Which invariants reach the database
 

@@ -264,17 +264,33 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
         `function public.mine() owner to "${migrator}"`,
       );
       await server.execute(raw('drop function mine()'));
-      // A right it handed on: Postgres refuses the revoke unless that one goes too, and whose it is
-      // is said, since the command takes it from them.
-      await server.execute(raw(`create role ${name}_c`));
+      // A right it handed on, and one more did after it: Postgres refuses the revoke unless both go
+      // too, and everybody it is taken from is named.
+      const [near, far] = [`${name}_c`, `${name}_d`];
+      await server.execute(raw(`create role ${near}`));
+      await server.execute(raw(`create role ${far}`));
       await server.execute(raw(`grant create on schema public to ${ROLE} with grant option`));
       const handing = postgresClient({ url: bound.toString(), profile: { max: 1 } });
-      await handing.execute(raw(`grant create on schema public to ${name}_c`));
+      await handing.execute(raw(`grant create on schema public to ${near} with grant option`));
       await handing.close();
+      for (const statement of [
+        `set role ${near}`,
+        `grant create on schema public to ${far}`,
+        'reset role',
+      ]) {
+        await server.execute(raw(statement));
+      }
+      const mayCreate = (role: string): Promise<unknown> | undefined =>
+        server?.one(raw(`select has_schema_privilege('${role}', 'public', 'CREATE') as may`));
+      expect([await mayCreate(near), await mayCreate(far)]).toEqual([{ may: true }, { may: true }]);
       const handed = (await warned()).at(-1)?.fix ?? '';
       const ends = /^psql "\$DATABASE_URL" -c '([^']+)'/.exec(handed)?.[1] ?? '';
       for (const statement of ends.split('; ')) await server.execute(raw(statement));
-      expect(handed).toContain(`${name}_c has it from there and loses it too`);
+      expect([await mayCreate(near), await mayCreate(far)]).toEqual([
+        { may: false },
+        { may: false },
+      ]);
+      expect(handed).toContain(`cascade takes it from ${near}, ${far} too`);
       expect(await warned()).toHaveLength(1);
       // And where nothing says who it is, the command names nobody it cannot know.
       await server.execute(raw('drop table x_migrations'));
@@ -286,7 +302,9 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
     } finally {
       await server?.close();
       await admin.execute(raw(`drop database if exists ${name} with (force)`));
-      await admin.execute(raw(`drop role if exists ${migrator}, ${name}_a, ${name}_b, ${name}_c`));
+      await admin.execute(
+        raw(`drop role if exists ${migrator}, ${name}_a, ${name}_b, ${name}_c, ${name}_d`),
+      );
       await admin.close();
     }
   });

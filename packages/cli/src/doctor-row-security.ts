@@ -96,7 +96,7 @@ interface SchemaOpening {
    * and the schema's owner, who would give it to itself again: that is said of what the role owns.
    */
   readonly holders: string | null;
-  /** Who has the right from one of them: no revoke that spares these takes it from the holder. */
+  /** Who has the right from one of them, handed on once or more: a revoke has to take it from all. */
   readonly handed: string | null;
 }
 
@@ -161,9 +161,13 @@ async function openingsIn(client: DbClient): Promise<readonly Finding[]> {
         from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE' and a.grantee <> n.nspowner
         and case when a.grantee = 0 then true else ${actsAs('a.grantee')}
           and a.grantee is distinct from ${migrator?.oid ?? null}::oid end) as holders,
-      (select string_agg(distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end, ', ')
-        from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE' and a.grantor <> n.nspowner
-        and ${actsAs('a.grantor')} and a.grantor is distinct from ${migrator?.oid ?? null}::oid) as handed
+      (with recursive onward as (select a.grantee from aclexplode(n.nspacl) a
+            where a.privilege_type = 'CREATE' and a.grantor <> n.nspowner
+            and ${actsAs('a.grantor')} and a.grantor is distinct from ${migrator?.oid ?? null}::oid
+          union select a.grantee from aclexplode(n.nspacl) a join onward o on a.grantor = o.grantee
+            where a.privilege_type = 'CREATE' and a.grantor <> n.nspowner)
+        select string_agg(case when o.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(o.grantee)) end, ', ' order by o.grantee)
+        from onward o) as handed
     from pg_namespace n where (n.nspname = any (current_schemas(false))
       or has_schema_privilege(${migrator?.oid ?? null}::oid, n.oid, 'USAGE') and exists (
         select 1 from regexp_matches(${used}::text, '"((?:[^"]|"")*)"|([^",[:space:]]+)', 'g') m
@@ -221,7 +225,11 @@ function openingFinding(opening: SchemaOpening, migrator: string | null): Findin
   const { spelled, holders, handed } = opening;
   const grant = `grant create on schema ${spelled} to `;
   const revoke = `revoke create on schema ${spelled} from ${holders}${handed === null ? '' : ' cascade'}`;
-  const loses = handed === null ? '' : `${singleLine(handed)} has it from there and loses it too; `;
+  // Whoever has it from the owner as well keeps it, which is how one of these is spared.
+  const loses =
+    handed === null
+      ? ''
+      : `cascade takes it from ${singleLine(handed)} too, to whom it was handed on, unless the owner gave it to them as well; `;
   // Its own right first: a migrator may have had it through PUBLIC alone.
   const statement = migrator === null ? revoke : `${grant}${migrator}; ${revoke}`;
   const unknown =

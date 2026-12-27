@@ -1,12 +1,14 @@
 // The framework a static build ran on, as one comparable string: every `@ultimat3/*` package the
 // app resolves, by name and installed version, found where Bun's resolution finds it.
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 // why: Bun has no mkdtemp, recursive remove, mkdir or symlink.
+import * as files from 'node:fs/promises';
+// why: the same.
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os'; // why: Bun exposes no tmpdir().
 import { dirname, join } from 'node:path'; // why: Bun exposes no path-join primitive.
-import { frameworkVersions, linkedSources } from './budgets-inputs';
+import { frameworkVersions, linkedPackages, READS_AT_ONCE } from './budgets-inputs';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -91,7 +93,7 @@ describe('unit · frameworkVersions', () => {
   });
 });
 
-describe('unit · linkedSources', () => {
+describe('unit · linkedPackages', () => {
   /** `at` as a link to `folder`, both below `root`. */
   const link = async (root: string, at: string, folder: string): Promise<void> => {
     await mkdir(join(root, folder), { recursive: true });
@@ -113,9 +115,31 @@ describe('unit · linkedSources', () => {
     await link(root, `packages/render/${scope}/cli`, 'packages/cli');
     await link(root, `app/apps/web/${scope}/effects`, 'packages/effects');
     await link(root, `${scope}/ui`, 'packages/ui');
-    expect([...(await linkedSources(join(root, 'app')))].sort()).toEqual(
-      ['cli', 'effects', 'render', 'ui'].map((name) => join(root, 'packages', name, 'src')),
+    expect([...(await linkedPackages(join(root, 'app')))].sort()).toEqual(
+      ['cli', 'effects', 'render', 'ui'].map((name) => join(root, 'packages', name)),
     );
+  });
+
+  test('however many links there are, so many are read at once and no more', async () => {
+    const root = await made();
+    for (const from of [scope, `apps/web/${scope}`, `packages/p0/${scope}`])
+      for (let one = 0; one < READS_AT_ONCE; one += 1)
+        await link(root, `${from}/p${String(one)}`, `packages/p${String(one)}`);
+    let [now, most] = [0, 0];
+    const real = files.realpath;
+    const spy = spyOn(files, 'realpath').mockImplementation((async (path: string) => {
+      now += 1;
+      most = Math.max(most, now);
+      return await real(path).finally(() => {
+        now -= 1;
+      });
+    }) as typeof files.realpath);
+    try {
+      expect(await linkedPackages(root)).toHaveLength(READS_AT_ONCE);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(most).toBe(READS_AT_ONCE);
   });
 
   test('none for an install from the registry, however its folders are linked', async () => {
@@ -124,7 +148,7 @@ describe('unit · linkedSources', () => {
     const store = `node_modules/.bun/@ultimat3+ui@33.3.0/${scope}/ui`;
     await link(root, `${scope}/ui`, store);
     await link(root, `apps/web/${scope}/ui`, store);
-    expect(await linkedSources(root)).toEqual([]);
-    expect(await linkedSources(await made())).toEqual([]);
+    expect(await linkedPackages(root)).toEqual([]);
+    expect(await linkedPackages(await made())).toEqual([]);
   });
 });

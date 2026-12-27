@@ -32,16 +32,37 @@ describe('unit · what an issue is told of a run', () => {
     ]);
   });
 
-  test('a finding keeps its words, without the password of a URL in them', () => {
-    const finding = {
+  test('every field of a finding is cut as output is: a check quotes what a run printed', () => {
+    const quoted = `exited 1: API_TOKEN=${SECRET}`;
+    const shown = issueFinding({
       code: 'X_A',
-      cause: `no token: ${URL_WITH_ONE}`,
-      fix: `psql ${URL_WITH_ONE}`,
-    };
-    expect(issueFinding(finding)).toEqual({
-      code: 'X_A',
-      cause: 'no token: postgres://app:[redacted]@db.test/a',
-      fix: 'psql postgres://app:[redacted]@db.test/a',
+      cause: quoted,
+      fix: `API_TOKEN=${SECRET} x test unit`,
     });
+    expect(shown).toEqual({
+      code: 'X_A',
+      cause: 'exited 1: API_TOKEN=[redacted]',
+      fix: 'API_TOKEN=[redacted]',
+    });
+    expect(issueFinding({ code: 'X_A', cause: `at ${URL_WITH_ONE}`, fix: 'x test unit' })).toEqual({
+      code: 'X_A',
+      cause: 'at postgres://app:[redacted]@db.test/a',
+      fix: 'x test unit',
+    });
+  });
+
+  test('a title is a name to search for, and loses what is known to be a secret', () => {
+    const before = process.env['ISSUE_TEXT_TOKEN'];
+    process.env['ISSUE_TEXT_TOKEN'] = SECRET;
+    try {
+      const output = `src/a.test.ts:\n(fail) a > sends ${SECRET} [2ms]\n(fail) a > id-token: write [1ms]`;
+      expect(issueFailures(output).map((one) => one.test)).toEqual([
+        'a > sends [redacted]',
+        'a > id-token: write',
+      ]);
+    } finally {
+      if (before === undefined) delete process.env['ISSUE_TEXT_TOKEN'];
+      else process.env['ISSUE_TEXT_TOKEN'] = before;
+    }
   });
 });

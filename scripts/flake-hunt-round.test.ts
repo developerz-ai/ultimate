@@ -87,7 +87,9 @@ describe('unit · flake-hunt · one round', () => {
     const step = {
       name: 'live',
       ok: false,
-      findings: [{ code: 'X_TEST_FAILED', cause: `no answer from ${url}`, fix: `psql ${url}` }],
+      findings: [
+        { code: 'X_TEST_FAILED', cause: `no answer from ${url}`, fix: 'API_TOKEN=hunter2-long x' },
+      ],
       output: `packages/core/src/a.test.ts:\nAPI_TOKEN=hunter2-long\n(fail) a > asks ${url} [2.00ms]`,
     };
     const red = JSON.stringify({ ok: false, command: 'test', steps: [step] });

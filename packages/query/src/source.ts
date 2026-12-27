@@ -55,7 +55,8 @@ export interface SqlSource<TRow> {
  * shape: a repository provider hands each to its chain as `.andWhereNode(node)` and the whole scope
  * is one statement. The builder re-applies a node in memory only when no `via` is under it — a hop
  * needs its target's rows, which only the provider's statement reads. A provider that never looks into
- * the list while a `via` is in it has its read refused; that one which looks applies it is not checked.
+ * the list while a `via` is in it, nor says that it applies it (`appliesNodes`), has its read refused;
+ * that one which looks applies it is not checked.
  */
 export interface RowWindow {
   readonly after: SeekKey | null;
@@ -86,11 +87,18 @@ export type RowProvider<TRow> =
  */
 export function from<TRow extends object>(
   entity: string,
-  rows: RowProvider<TRow>,
+  provider: (window: RowWindow) => readonly TRow[] | Promise<readonly TRow[]>,
   /**
    * `appliesNodes`: this function applies `window.nodes` in every read, in a way nobody sees it look: by
    * their number, or in a statement of its own that says the same. A `via` scope then goes by its word.
+   * A function's alone: a list of rows has no statement to apply a hop in, whatever is said of it.
    */
+  options?: { readonly appliesNodes?: boolean },
+): Builder<TRow>;
+export function from<TRow extends object>(entity: string, rows: RowProvider<TRow>): Builder<TRow>;
+export function from<TRow extends object>(
+  entity: string,
+  rows: RowProvider<TRow>,
   { appliesNodes = false }: { readonly appliesNodes?: boolean } = {},
 ): Builder<TRow> {
   return new Builder<TRow>(entity, rows, [], [], null, null, [], false, [], entity, appliesNodes);
@@ -223,7 +231,7 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
     // The one place a scope node becomes a `ScopedNode`: typed against the policy's row where
     // `scoped()` declared it, and entity's `PredicateNode` structurally (`scope.ts`).
     const nodes = this.nodes as readonly ScopeNode[] as readonly ScopedNode[];
-    let lookedInto = this.appliesNodes;
+    let lookedInto = this.provides && this.appliesNodes;
     const heard = (): void => {
       lookedInto = true;
     };
@@ -239,7 +247,7 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
     const source = typeof this.rows === 'function' ? await this.rows(window) : this.rows;
     // Only the provider's statement can answer a hop, and it never looked: rows nobody narrowed.
     if (this.needsProvider && !lookedInto) {
-      throw new QueryScopeUncomposableError(this.scopedFor, 'unread');
+      throw new QueryScopeUncomposableError(this.scopedFor, this.provides ? 'unread' : 'rows');
     }
     const columns = new Set([...this.filters, ...this.order].map((entry) => entry.column));
     for (const row of source) assertCarries(this.entity, row, columns);

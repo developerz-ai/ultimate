@@ -103,8 +103,8 @@ export function rerunCandidates(changed: readonly string[]): string[] {
 }
 
 /**
- * The candidates that exist and a unit suite owns (CI's rule), capped: those in a touched unit, and a
- * reader wherever it stands.
+ * The candidates that exist and a unit suite owns (CI's rule), capped: every reader, wherever it
+ * stands, then those in a touched unit.
  */
 export const rerunTargets = (
   changed: readonly string[],
@@ -116,10 +116,11 @@ export const rerunTargets = (
     (path) => reader(path) || unitOfPath(path, touched) !== undefined,
   );
   const all = rerunPaths(inUnit, exists);
-  return {
-    paths: all.slice(0, PREFLIGHT_RERUN_CAP),
-    skipped: Math.max(0, all.length - PREFLIGHT_RERUN_CAP),
-  };
+  // `./`-anchored by now. No other step runs a reader, where coverage runs what is beside a source.
+  const readers = all.filter((path) => reader(path.slice(2)));
+  const beside = all.filter((path) => !readers.includes(path));
+  const paths = [...readers, ...beside].slice(0, PREFLIGHT_RERUN_CAP).sort();
+  return { paths, skipped: all.length - paths.length };
 };
 
 export const SERVE_GRAPH_TEST = './packages/cli/src/serve-graph.test.ts';

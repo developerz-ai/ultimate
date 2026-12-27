@@ -3,7 +3,11 @@
 // one (`flake-hunt-round.ts`, `compat-part.ts`); what is a credential, `verify-stalled-redact.ts` says.
 
 import { redactUrlPassword } from '@ultimat3/core';
-import { lineAsShown, redactedText } from '../../packages/cli/src/verify-stalled-redact';
+import {
+  holdsKnownSecret,
+  lineAsShown,
+  redactedText,
+} from '../../packages/cli/src/verify-stalled-redact';
 import { type FailedTest, failedTests } from '../flake-hunt-parse';
 import type { Finding } from './log';
 
@@ -13,8 +17,9 @@ export const issueTail = (output: string, lines: number): string =>
 
 /**
  * The failing tests `output` names. They are read out of it as it was printed, for a line that hides
- * the rest would hide who failed. A title is source and stays a name to search for: a URL's password
- * is all that is cut of it.
+ * the rest would hide who failed. A title is source and a name to search for, and one in five hundred
+ * here reads like a secret (`id-token: write …`): it loses a URL's password, and is cut as output is
+ * where it holds a value this process knows as one.
  */
 export function issueFailures(output: string): readonly FailedTest[] {
   const failed = failedTests(output);
@@ -22,14 +27,14 @@ export function issueFailures(output: string): readonly FailedTest[] {
   const asShown = lineAsShown(output, redactedText(output));
   return failed.map((one) => ({
     ...one,
-    test: redactUrlPassword(one.test),
+    test: holdsKnownSecret(one.test) ? redactedText(one.test) : redactUrlPassword(one.test),
     excerpt: one.excerpt.split('\n').map(asShown).join('\n'),
   }));
 }
 
-/** A finding of the run's own document: its words were chosen by a check, a URL in them was not. */
+/** A finding of the run's own document, each field cut as output is: a check may quote what was printed. */
 export const issueFinding = ({ code, cause, fix }: Finding): Finding => ({
-  code,
-  cause: redactUrlPassword(cause),
-  fix: redactUrlPassword(fix),
+  code: redactedText(code),
+  cause: redactedText(cause),
+  fix: redactedText(fix),
 });
