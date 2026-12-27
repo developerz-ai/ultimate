@@ -19,14 +19,22 @@ setDefaultTimeout(60_000);
 const workflow = String(
   githubFiles(names('ledger-demo')).find((file) => file.path === CI_WORKFLOW_PATH)?.contents,
 );
+interface Step {
+  readonly run?: string;
+  readonly env?: Readonly<Record<string, string>>;
+}
 const { jobs } = Bun.YAML.parse(workflow) as {
-  readonly jobs: Readonly<
-    Record<string, { readonly steps?: readonly { readonly run?: string }[] }>
-  >;
+  readonly jobs: Readonly<Record<string, { readonly steps?: readonly Step[] }>>;
 };
-const runs = Object.values(jobs).flatMap(({ steps = [] }) =>
-  steps.flatMap((step) => step.run ?? []),
-);
+const steps = Object.values(jobs).flatMap((job) => job.steps ?? []);
+/** What the step names itself, with the job's token where it asks for it: `''` is a job without one. */
+const envOf = ({ env = {} }: Step, token: string): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    Object.entries(env).map(([name, value]) => [
+      name,
+      value.replace(/\$\{\{ *github\.token *\}\}/, () => token),
+    ]),
+  );
 
 let tree: TempTree;
 let server: ReturnType<typeof tokenRemote>;
@@ -53,10 +61,13 @@ describe.skipIf(process.platform === 'win32')(
   () => {
     // The scope step asks GitHub first, and its fetch may fail: its line is the prose job's own.
     test.each([
-      ['the history of the prose run', '--is-shallow-repository)" = true ]; then\n  git'],
-      ['the base contract-diff compares with', 'authed()'],
-    ])('%s', async (_what, mark) => {
-      const step = runs.find((run) => run.includes(mark)) ?? expect.unreachable(`no step: ${mark}`);
+      ['the history of the prose run', '--is-shallow-repository)" = true ]; then\n  git', 'main'],
+      ['the base contract-diff compares with', 'authed()', 'main'],
+      // The first push: only an answer of the remote says that the default branch is not there yet.
+      ['the branch that is pushed, where that base is not there', 'authed()', 'trunk'],
+    ])('%s', async (_what, mark, base) => {
+      const step =
+        steps.find(({ run }) => run?.includes(mark)) ?? expect.unreachable(`no step: ${mark}`);
       const origin = join(tree.path, 'origin');
       await git(tree.path, 'init', '-q', '-b', 'main', origin);
       for (const message of ['one', 'two'])
@@ -74,17 +85,16 @@ describe.skipIf(process.platform === 'win32')(
       const sha = (await git(dir, 'rev-parse', 'HEAD')).trim();
       const env = {
         ...(await ghEnv(tree.path)),
-        BASE: 'main',
         GITHUB_REF_NAME: 'main',
         GITHUB_SHA: sha,
       };
-      const paste = (own: Readonly<Record<string, string>>) =>
-        exec(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step], {
+      const ranWith = (token: string) =>
+        exec(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run ?? ''], {
           cwd: dir,
-          env: { ...env, ...own },
+          env: { ...env, ...envOf(step, token), BASE: base },
         });
-      expect((await paste({})).ok).toBe(false);
-      const ran = await paste({ GH_TOKEN: TOKEN });
+      expect((await ranWith('')).ok).toBe(false);
+      const ran = await ranWith(TOKEN);
       expect([ran.code, ran.ok ? '' : ran.stderr]).toEqual([0, '']);
       expect((await git(dir, 'rev-list', '--count', 'HEAD')).trim()).toBe('2');
       expect((await git(dir, 'config', '--get-all', '--local', 'credential.helper')).trim()).toBe(

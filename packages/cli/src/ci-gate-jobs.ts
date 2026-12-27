@@ -43,14 +43,19 @@ const off = (holder: Fields): boolean =>
 
 /**
  * The steps of a composite action that run something; none for an action of any other kind. Each
- * starts in the workspace, whatever folder the step before it or the job that calls it names.
+ * starts in the workspace, whatever folder the step before it or the job that calls it names, and
+ * keeps its own condition.
  */
 export const actionSteps = (action: unknown): readonly Fields[] => {
   const { steps } = fields(fields(action)['runs']);
   return (Array.isArray(steps) ? steps : [])
     .map(fields)
     .filter((step) => !off(step))
-    .map((step) => ({ run: step['run'], 'working-directory': step['working-directory'] ?? '.' }));
+    .map((step) => ({
+      run: step['run'],
+      if: step['if'],
+      'working-directory': step['working-directory'] ?? '.',
+    }));
 };
 
 /** Whether a gate run with these arguments reaches `contract-diff`. */
@@ -104,7 +109,9 @@ const lacks = (on: unknown, depth: number): 'base' | 'start' | undefined => {
   if (events.includes('pull_request') || events.includes('pull_request_target')) return 'base';
   // Two commits hold the one before a push, and before a tag. A push of several started further back.
   const push = fields(fields(on)['push']);
-  const branches = !('tags' in push) || 'branches' in push || 'branches-ignore' in push;
+  // A filter of tags alone, of either kind, is a workflow that no push to a branch starts.
+  const tags = 'tags' in push || 'tags-ignore' in push;
+  const branches = !tags || 'branches' in push || 'branches-ignore' in push;
   const several = events.includes('push') && branches;
   return several && depth < REACH ? 'start' : undefined;
 };
@@ -123,9 +130,9 @@ export function shallowGateJobs(
       .filter((step) => !off(step))
       .flatMap((step) => {
         const uses = text(step['uses']);
-        // Under the condition of the step that calls it.
+        // Under the condition of the step that calls it, beside its own.
         const own = uses.startsWith('./') ? (sources.action(uses) ?? []) : undefined;
-        return own?.map((one) => ({ ...one, if: step['if'] })) ?? [step];
+        return own?.map((one) => ({ ...one, caller: step['if'] })) ?? [step];
       });
     const starts = text(directory(job) ?? directory(file)) || '.';
     const at = (step: Fields): string => text(step['working-directory']) || starts;
@@ -142,12 +149,11 @@ export function shallowGateJobs(
           inside(path(one), at(step)) !== undefined,
       );
     const gate = steps.findIndex((step, index) => {
+      const before = runs[index]?.gate;
+      // One that left its folder first runs in an app the text does not name.
+      if (before === undefined || before.moves) return false;
       const own = steps[under(step, index)];
-      return (
-        own !== undefined &&
-        inside(path(own), at(step)) === sources.app &&
-        runs[index]?.gate !== undefined
-      );
+      return own !== undefined && inside(path(own), at(step)) === sources.app;
     });
     const from = under(steps[gate] ?? {}, gate);
     const checkout = steps[from];
@@ -170,7 +176,8 @@ export function shallowGateJobs(
         brings(step, index === gate ? runs[index]?.gate : runs[index]?.all),
     );
     const never = (step: Fields): boolean =>
-      fields(job['strategy'])['matrix'] === undefined && needsMatrix(text(step['if']));
+      fields(job['strategy'])['matrix'] === undefined &&
+      [step['if'], step['caller']].some((guard) => needsMatrix(text(guard)));
     if (brought.some((step) => !never(step))) return [];
     const kept = fields(checkout['with'])['persist-credentials'];
     const credential = String(kept) === 'false';

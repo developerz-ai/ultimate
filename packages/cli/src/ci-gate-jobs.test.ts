@@ -103,6 +103,25 @@ describe('ci-gate-jobs · the scripts of an app', () => {
   });
 });
 
+test('ci-gate-jobs · a job without a gate costs its steps, not each of them above every other', () => {
+  const reads = (setups: number): number => {
+    let count = 0;
+    const checkout = {
+      uses: 'actions/checkout@v5',
+      get with() {
+        count += 1;
+        return {};
+      },
+    };
+    const steps = [checkout, { uses: './setup' }];
+    const action = () => Array.from({ length: setups }, () => ({ run: 'bun install' }));
+    const jobs = { build: { steps } };
+    expect(shallowGateJobs({ on: 'push', jobs }, { scripts: {}, app: '.', action })).toEqual([]);
+    return count;
+  };
+  expect(reads(200)).toBe(reads(2));
+});
+
 describe('ci-gate-jobs · what a script is handed', () => {
   const tree = tempTree('x-ci-gate-jobs-');
   afterAll(() => tree.dispose());

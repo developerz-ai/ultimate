@@ -447,9 +447,10 @@ export async function joinQueue(
     for (;;) {
       const ticket = takePlace(root, line, entry, tryLock);
       if (ticket !== 'passed') return ticket;
-      if (performance.now() >= by) return 'over';
       // Apart from whoever else goes without the lock, or they take each other's file again.
       await Bun.sleep(random() * JOIN_POLL_MS);
+      // After the pause, which may be what was left: the first try alone is made whatever the time.
+      if (performance.now() >= by) return 'over';
     }
   } finally {
     joining?.release();

@@ -9,6 +9,7 @@
 import { asyncContext, isRedactedKey, REDACTED, replaceUrlUserinfo } from '@ultimat3/core';
 import { plainBunOutput, testFileHeader } from './bun-output';
 import type { ExecResult } from './exec';
+import { knownIn, type Span, without } from './verify-stalled-spans';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -16,40 +17,6 @@ type Env = Readonly<Record<string, string | undefined>>;
 const MIN_KNOWN = 6;
 /** One line of a credential of several is one too, once it is too long to be a word of prose. */
 const MIN_KNOWN_LINE = 16;
-
-/** From one character of a text to before another: what a rule hides of it. */
-interface Span {
-  readonly from: number;
-  readonly to: number;
-}
-
-/**
- * Puts one that begins no earlier than the last of `spans` behind them, or makes that one longer: many
- * hits side by side are one span, those on lines of their own too, for no line end is ever hidden.
- */
-function put(spans: { from: number; to: number }[], text: string, { from, to }: Span): void {
-  const last = spans.at(-1);
-  if (last !== undefined && (from <= last.to || (from === last.to + 1 && text[last.to] === '\n')))
-    last.to = Math.max(last.to, to);
-  else spans.push({ from, to });
-}
-
-/**
- * `text` without its `spans`, however they lie over each other. Line for line, so that line 40 of the
- * raw text is still line 40 of what is shown.
- */
-function without(text: string, spans: readonly Span[]): string {
-  const apart: { from: number; to: number }[] = [];
-  for (const span of spans.filter(({ from, to }) => to > from).sort((a, b) => a.from - b.from))
-    put(apart, text, span);
-  let out = '';
-  let at = 0;
-  for (const { from, to } of apart) {
-    out += text.slice(at, from) + text.slice(from, to).replace(/[^\n]+/g, REDACTED);
-    at = to;
-  }
-  return out + text.slice(at);
-}
 
 /**
  * A name and what stands between it and its value: `NAME=`, `name: `, `"name": `, `\"name\":`,
@@ -172,18 +139,9 @@ const schemesIn = (text: string): readonly Span[] =>
     to: index + all.length,
   }));
 
-/** Each of the values in `known`, none of them empty, wherever it stands: inside of itself as well. */
-export const knownIn = (text: string, known: readonly string[]): readonly Span[] =>
-  known.flatMap((value) => {
-    const spans: { from: number; to: number }[] = [];
-    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1))
-      put(spans, text, { from: at, to: at + value.length });
-    return spans;
-  });
-
 /**
  * A secret as a child may print it: whole, without the blanks around it or its scheme, each of these as
- * JSON and as a URL writes it, or one of its lines. Of these the ones of `least` characters or more,
+ * JSON and as a URL or a form writes it, or one of its lines. Of these the ones of `least` characters or more,
  * blanks not counted.
  */
 function spellings(secret: string, least = MIN_KNOWN): readonly string[] {
@@ -195,6 +153,7 @@ function spellings(secret: string, least = MIN_KNOWN): readonly string[] {
       JSON.stringify(one).slice(1, -1),
       // It throws on half of a surrogate pair, which no URL can hold.
       encodeURIComponent(one.replace(/\p{Surrogate}/gu, '\uFFFD')),
+      new URLSearchParams([['', one]]).toString().slice(1),
     ]),
     ...lines.filter((line) => line.length >= MIN_KNOWN_LINE),
   ].filter((one) => one.trim().length >= least);
@@ -447,7 +406,10 @@ export function redactedWords(
   const known = [...new Set([...knownSecrets(), ...argvSecrets(command, 1)])];
   return argv.map((arg, at) => {
     const from = hiddenFrom(arg, argv[at - 1]);
-    if (from !== undefined) return arg.slice(0, from) + REDACTED;
+    if (from !== undefined) {
+      const before = arg.slice(0, from);
+      return without(before, knownIn(before, known)) + REDACTED;
+    }
     const cut = withoutGap(cutText(arg, known).shown);
     return cut === plainBunOutput(arg) ? arg : cut;
   });

@@ -253,13 +253,20 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
     expect(await asked(after)).toEqual([]);
     // As far as the pasted line reaches, or for builds of one commit each: nothing to add.
     expect(await asked(workflow(deep(100), '[push]'))).toEqual([]);
-    for (const on of ['[workflow_dispatch]', '\n  push:\n    tags: ["v*"]']) {
+    // Either filter of tags alone limits a workflow to tags.
+    for (const on of [
+      '[workflow_dispatch]',
+      '\n  push:\n    tags: ["v*"]',
+      '\n  push:\n    tags-ignore: ["v*"]',
+    ]) {
       expect(await asked(workflow(deep(2), on))).toEqual([]);
+      expect(await asked(workflow(deep(1), on))).toHaveLength(1);
     }
     for (const only of [
       'branches: [main]',
       'branches: [main]\n    tags: ["v*"]',
       'branches-ignore: [wip]\n    tags: ["v*"]',
+      'branches: [main]\n    tags-ignore: ["v*"]',
     ]) {
       expect(await asked(workflow(deep(2), `\n  push:\n    ${only}`))).toHaveLength(1);
     }
@@ -410,10 +417,38 @@ describe('x doctor · a workflow with nothing to say about', () => {
     expect(await asked(workflow(calls))).toEqual([]);
     await appIn(join(tree.path, 'apps/shop'));
     expect(await ciCheckoutWarnings(join(tree.path, 'apps/shop'))).toHaveLength(1);
+    // Neither the app at the root nor the one it goes to: a line that leaves its folder says no app.
+    await act('{ run: cd apps/shop && bunx x verify, shell: bash }');
+    expect(await asked(workflow(calls))).toEqual([]);
+    expect(await ciCheckoutWarnings(join(tree.path, 'apps/shop'))).toEqual([]);
     // Each step starts anew: the folder of one is not where the next one stands.
     const setup = '{ working-directory: apps/shop, run: bun install, shell: bash }';
     await act(setup, '{ run: bunx x verify, shell: bash }');
     expect(await asked(workflow(calls))).toHaveLength(1);
+  });
+
+  test('a step of a local action runs under two conditions: its own and that of the step that calls it', async () => {
+    const only = "contains(matrix.only, 'contract-diff')";
+    const matrix = `    strategy:\n      matrix: ${expression('fromJSON(inputs.parts)')}\n`;
+    for (const [own, caller] of [
+      [only, 'always()'],
+      ['always()', only],
+      [only, only],
+    ]) {
+      await Bun.write(
+        join(tree.path, '.github/actions/base/action.yml'),
+        `runs:\n  using: composite\n  steps:\n    - if: ${own ?? ''}\n      run: git fetch origin main\n      shell: bash\n`,
+      );
+      const steps = [
+        STEPS[0] ?? '',
+        `- if: ${caller ?? ''}`,
+        '  uses: ./.github/actions/base',
+        GATE,
+      ];
+      const [warning] = await asked(workflow(steps));
+      expect(warning?.cause, `${own ?? ''} · ${caller ?? ''}`).toContain('no matrix');
+      expect(await asked(workflow(steps, 'push', matrix))).toEqual([]);
+    }
   });
 
   test('a file that is no workflow, and an app that commits no manifest', async () => {

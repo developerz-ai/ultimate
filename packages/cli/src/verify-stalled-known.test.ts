@@ -70,6 +70,9 @@ describe('unit · what a child was started with', () => {
       ...['tool', '--password', '[redacted]', '--token=[redacted]'],
       ...['--password', '[redacted]', 'to [redacted]'],
     ]);
+    // Before a value that is hidden to its end as well.
+    const twice = ['tool', '--password', 'abcde', '--define=abcde=TOKEN=y'];
+    expect(redactedWords(twice, twice).at(-1)).toBe('--define=[redacted]=TOKEN=[redacted]');
     // It is that command's alone, and no rule for a text of the run.
     expect(redactedWords(['as abcde'])).toEqual(['as abcde']);
     expect(redactedText('as abcde')).toBe('as abcde');

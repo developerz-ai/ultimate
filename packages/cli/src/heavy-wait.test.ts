@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runnableHere } from './cli-runner';
 import { waitLine } from './heavy';
-import { lockPath, prepareLedger } from './heavy-files';
+import { joinQueue, lockPath, prepareLedger } from './heavy-files';
 import type { TryLock } from './heavy-flock';
 import { flockBinding } from './heavy-flock';
 import type { LedgerWait } from './heavy-ledger';
@@ -106,7 +106,8 @@ describe.skipIf(NO_FLOCK)('reserve with maxWaitMs', () => {
 
   /** `performance.now` stands still, and goes on by what a test says. */
   const clockByHand = () => {
-    let at = performance.now();
+    // A whole number: five times 100 on top of a fraction is not always 500 more.
+    let at = Math.ceil(performance.now());
     const clock = spyOn(performance, 'now').mockImplementation(() => at);
     clocks.push(clock);
     return { pass: (ms: number) => (at += ms) };
@@ -132,25 +133,31 @@ describe.skipIf(NO_FLOCK)('reserve with maxWaitMs', () => {
     joining.release();
   });
 
+  /** Takes the file of whoever joins away before it has a place, `times` times. */
+  const robbed = (
+    dir: string,
+    clock: ReturnType<typeof clockByHand>,
+    lock: TryLock,
+    times: number,
+  ) => {
+    const seen = { times: 0 };
+    const tryIt: TryLock = (fd, shared) => {
+      const got = lock(fd, shared);
+      const joining = readdirSync(dir).filter((name) => name.startsWith('tmp-join-'));
+      if (joining.length === 0 || seen.times === times) return got;
+      for (const name of joining) rmSync(join(dir, name));
+      seen.times += 1;
+      clock.pass(300);
+      return got;
+    };
+    return { seen, tryLock: tryIt };
+  };
+
   test('and so is every try at one that another joiner took back', async () => {
     const dir = scratch();
     const clock = clockByHand();
-    /** Takes the file of whoever joins away before it has a place, `times` times. */
-    const robbed = (lock: TryLock, times: number) => {
-      const seen = { times: 0 };
-      const tryIt: TryLock = (fd, shared) => {
-        const got = lock(fd, shared);
-        const joining = readdirSync(dir).filter((name) => name.startsWith('tmp-join-'));
-        if (joining.length === 0 || seen.times === times) return got;
-        for (const name of joining) rmSync(join(dir, name));
-        seen.times += 1;
-        clock.pass(300);
-        return got;
-      };
-      return { seen, tryLock: tryIt };
-    };
     const plan = await input(dir, 'next', 1_000);
-    const always = robbed(plan.tryLock, 20);
+    const always = robbed(dir, clock, plan.tryLock, 20);
     const late = await reserve({ ...plan, tryLock: always.tryLock }).catch(
       (error: unknown) => error,
     );
@@ -158,10 +165,27 @@ describe.skipIf(NO_FLOCK)('reserve with maxWaitMs', () => {
     expect((late as { cause: string }).cause).toContain('needs 10 MB, was 1 of 1 in the queue');
     expect(always.seen.times).toBe(4);
     // `0` has asked for nothing yet when its file is taken.
-    const once = robbed(plan.tryLock, 1);
+    const once = robbed(dir, clock, plan.tryLock, 1);
     const held = await reserve({ ...plan, maxWaitMs: 0, tryLock: once.tryLock });
     expect([held.units, once.seen.times]).toEqual([1, 1]);
     held.release();
+  });
+
+  test('a time that ends between two tries leaves no second one', async () => {
+    const dir = scratch();
+    prepareLedger(dir);
+    const clock = clockByHand();
+    const entry = { pid: 1, mb: 1, label: 'next', cwd: '/w', at: 1 };
+    const { tryLock: once } = robbed(dir, clock, await tryLock(), 1);
+    // Asked for the length of the pause: time is left before it, and none after.
+    const pause = () => {
+      clock.pass(1_000);
+      return 0;
+    };
+    expect(await joinQueue(dir, 'main', entry, once, performance.now() + 1_000, pause)).toBe(
+      'over',
+    );
+    expect(readdirSync(join(dir, 'queue'))).toEqual([]);
   });
 
   test('a place that is free once it is over is not taken, but by the one attempt of 0', async () => {
