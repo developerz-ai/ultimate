@@ -49,13 +49,13 @@ const KEY =
 /** What stands before a path from the app's root: `./`, `../`, `$PWD/`, `${{ github.workspace }}/`. */
 const ROOTED = /^(?:(?:\$\{\{ ?github\.workspace ?\}\}|\$\{\w+\}|\$\w+|\$\(pwd\)|\.{1,2})?\/)+/;
 /** A path with nothing left to fill in: `$FILE`, the `-` of a stdin and a URL are none. */
-const PLAIN = /^[\w.][\w.@+-]*(?:\/[\w.@+-]+)*$/;
+const PLAIN = /^[\w.][\w.@+ \t-]*(?:\/[\w.@+ \t-]+)*$/;
 /**
  * An image build and what it is handed, to the end of that one command: a `;`, a `&&`, a pipe, a
- * redirection, or the quote a `package.json` script closes with.
+ * redirection, or the quote a `package.json` script closes with. None of them ends it in quotes.
  */
 const IMAGE_BUILD =
-  /\b(?:docker|podman|nerdctl|depot|buildah)\s+(?:(?:buildx|image)\s+)?(?:--?[\w-]+(?:[= ][^\s;&|-]\S*)?\s+){0,4}(?:build|bud)\b((?:\$\{\{[^}\n]{0,200}\}\}|(?!"\s*[,}\]])[^\n;&|<>])*)/g;
+  /\b(?:docker|podman|nerdctl|depot|buildah)\s+(?:(?:buildx|image)\s+)?(?:--?[\w-]+(?:[= ][^\s;&|-]\S*)?\s+){0,4}(?:build|bud)\b((?:\$\{\{[^}\n]{0,200}\}\}|(?!"\s*[,}\]])(?:(?<=[\s=]\\?)(?:"[^"\n]*"|'[^'\n]*')|[^\n;&|<>]))*)/g;
 /** One word with spaces in it: an expression, or what stands in quotes, to the end where none closes. */
 const SPACED = /\$\{\{[^}\n]{0,200}\}\}|"[^"]*"?|'[^']*'?/g;
 /** One flag of a build with the value it takes; a switch takes none, and leaves the next word be. */
@@ -82,14 +82,19 @@ function pathUnder(base: string | undefined, path: unknown): string | undefined 
   return parts.join('/');
 }
 
-const unquoted = (word: string): string => word.replaceAll(/^["'`\\]+|["'`\\)]+$/g, '');
+/** A word as it is meant: without its quotes, and with the spaces and tabs `commandOf` held in them. */
+const unquoted = (word: string): string =>
+  word
+    .replaceAll(/^["'`\\]+|["'`\\)]+$/g, '')
+    .replaceAll('\0', ' ')
+    .replaceAll('\x01', '\t');
 
 /** What a command names: its `-f`, and the last word that is no flag's, `''` where it is the root. */
 function commandOf(args: string): { readonly context: string; readonly file: string | undefined } {
   let file: string | undefined;
   // The digit is what is left of a `2>&1`.
   const words = args
-    .replaceAll(SPACED, (one) => one.replaceAll(' ', ''))
+    .replaceAll(SPACED, (one) => one.replaceAll(' ', '\0').replaceAll('\t', '\x01'))
     .replace(/\s\d$/, '')
     .replaceAll(FLAG, (_, flag: string | undefined, value: string) => {
       if (flag === '-f' || flag === '--file') file = unquoted(value);

@@ -111,7 +111,9 @@ const BROWSER = /\.evaluate\w*$/;
 const REAL_CLOCK = /(?:^|\.)(?:realClock|restoreDeterminism)$/;
 /** A call that moves the test's clock, or puts another there: what a limit is on is not in the text. */
 const MOVES_CLOCK =
-  /(?<![\w$])(?:(?:advanceClock|advanceTimersByTime|clock\s*\??\.\s*(?:advance|set)|installDeterminism|setFrozenClock|setSystemTime|useFakeTimers|withFrozenClock)\s*\(|advanceClock\s+as\b|spyOn\(Date\b|Date\.now\s*=(?!=))/;
+  /(?<![\w$])(?:(?:advanceClock|advanceTimersByTime|clock\s*\??\.\s*(?:advance|set)|installDeterminism|setFrozenClock|setSystemTime|useFakeTimers|withFrozenClock)\s*(?:\?\.\s*)?\(|spyOn\(Date\b|Date\.now\s*=(?!=))/;
+/** Another name a file gives it: `import { advanceClock as tick }`. */
+const RENAMED = /\badvanceClock\s+as\s+([\w$]+)/;
 /** The callee alone, between `using _real =` and its `(`: the block it stands in ends it. */
 const CALLEE = /^[\w$.\s]*$/;
 /** What declares a name for its block alone; any other `=` writes the one that is there. */
@@ -133,11 +135,11 @@ interface Frame {
   readonly outside: Map<string, Held | undefined>;
 }
 
-/** What a name holds: a `Date.now()`, or a difference of two. */
-type Held = 'instant' | 'elapsed';
+/** What a name holds: a `Date.now()`, a difference of two, or `advanceClock` under another name. */
+type Held = 'instant' | 'elapsed' | 'mover';
 
-/** What stands between a word and what is written after it, read once per word. */
-const SPACE = /\s*/y;
+/** What stands between a word and what is written after it, a `?.(`'s dot too. Read once per word. */
+const SPACE = /\s*(?:\?\.\s*(?=\())?/y;
 
 const sticky = (pattern: RegExp, text: string, at: number): RegExpExecArray | null => {
   pattern.lastIndex = at;
@@ -169,7 +171,8 @@ export function frozenElapsed(
   const code = memo?.(codeOf, source) ?? codeOf(source);
   if (MOVES_CLOCK.test(code)) return [];
   const found: FrozenElapsed[] = [];
-  const held = new Map<string, Held>();
+  const renamed = RENAMED.exec(code)?.[1];
+  const held = new Map<string, Held>(renamed === undefined ? [] : [[renamed, 'mover']]);
   const frames: { readonly frame: Frame; readonly own: boolean; readonly block: boolean }[] = [];
   /** The open `{` alone, innermost last: where a declared name lives. */
   const blocks: Frame[] = [];
@@ -194,6 +197,7 @@ export function frozenElapsed(
       const top = frames.at(-1)?.frame;
       if ('([{'.includes(text)) {
         const called = text === '(' && beside ? word.name : '';
+        if (held.get(called) === 'mover') return [];
         if (REAL_CLOCK.test(called)) {
           const scope = binding.using ? blocks.at(-1) : undefined;
           if (scope === undefined || !CALLEE.test(code.slice(binding.from, at))) return [];
@@ -233,7 +237,7 @@ export function frozenElapsed(
       continue;
     }
     const kind = name === undefined ? 'instant' : held.get(name);
-    if (kind === undefined) continue;
+    if (kind === undefined || kind === 'mover') continue;
     if (kind === 'instant') {
       const start = sticky(MINUS, code, end)?.[1];
       if (start === undefined) {

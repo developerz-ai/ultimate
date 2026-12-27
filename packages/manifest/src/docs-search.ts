@@ -27,19 +27,26 @@ const RATIONALE = /^\s*(why|should|when should)\b/i;
  * Its words are too few to rank by (`x` and `g` are one letter), so it is looked for as it is
  * written: the page that says to run it.
  */
-const COMMAND = /^\s*(?:bunx\s+)?x((?:\s+[a-z][a-z0-9:-]*)+)(?:\s+-|\s*$)/;
+const COMMAND = /^\s*(?:bunx\s+)?x((?:\s+[a-z][a-z0-9:-]*)+)(?:(\s+-)|\s*$)/;
 const COMMAND_BONUS = 6;
 /** What of a command names it, `x g route offline`: past that stand the names an app gives a thing. */
 const COMMAND_WORDS = 3;
 
-/** The words after `x`, or none: one stop word among them and it is a sentence, `x is what`. */
+/**
+ * The words after `x`, or none for a sentence, `x is what`: a stop word says so where no flag follows.
+ * Where one does it is a name, and it and all after it are left out: `x g route my --json` is `g route`.
+ */
 function commandWords(query: string): readonly string[] {
-  const words = COMMAND.exec(joinSignIn(query))?.[1]?.trim().split(/\s+/) ?? [];
-  return words.some((word) => STOPWORDS.has(word)) ? [] : words.slice(0, COMMAND_WORDS);
+  const [, said, flag] = COMMAND.exec(joinSignIn(query)) ?? [];
+  const words = said?.trim().split(/\s+/) ?? [];
+  const stop = words.findIndex((word) => STOPWORDS.has(word));
+  if (stop === -1) return words.slice(0, COMMAND_WORDS);
+  return flag === undefined ? [] : words.slice(0, Math.min(stop, COMMAND_WORDS));
 }
 
 /** One way a page may say the command, and what saying it is worth. */
 interface CommandForm {
+  readonly text: string;
   readonly said: RegExp;
   readonly bonus: number;
 }
@@ -54,6 +61,7 @@ function commandForms(words: readonly string[]): readonly CommandForm[] {
   for (let kept = words.length; kept >= Math.min(2, words.length) && kept > 0; kept -= 1) {
     const text = ['x', ...words.slice(0, kept)].join(' ');
     forms.push({
+      text,
       said: new RegExp(`(?<![\\w-])${text}(?!\\w|[:-]\\w)`),
       bonus: (COMMAND_BONUS * kept) / words.length,
     });
@@ -131,6 +139,9 @@ interface Prepared {
  */
 const PREPARED = new WeakMap<DocEntry, Prepared>();
 
+/** One blank wherever the prose wraps: a command is looked for across a line's end. */
+const searched = (text: string): string => joinSignIn(text).toLowerCase().replaceAll(/\s+/g, ' ');
+
 function prepare(entry: DocEntry): Prepared {
   const known = PREPARED.get(entry);
   if (known !== undefined) return known;
@@ -138,9 +149,8 @@ function prepare(entry: DocEntry): Prepared {
     symbolsLower: entry.symbols.map((symbol) => symbol.toLowerCase()),
     topicStems: tokenize(entry.topic).map(stem),
     packageStem: stem(entry.package.split('/').at(-1)?.toLowerCase() ?? ''),
-    titleLower: joinSignIn(entry.title).toLowerCase(),
-    // One blank wherever the prose wraps: a command is looked for across a line's end.
-    textLower: joinSignIn(entry.text).toLowerCase().replaceAll(/\s+/g, ' '),
+    titleLower: searched(entry.title),
+    textLower: searched(entry.text),
   };
   PREPARED.set(entry, prepared);
   return prepared;
@@ -219,8 +229,9 @@ function scoreEntry(entry: DocEntry, question: Question): DocHit | undefined {
     if (score + textScore > before && owed.has(word)) covered += 1;
   }
   score += Math.min(textScore, MAX_TEXT_SCORE);
-  const said = command.find((form) => form.said.test(textLower));
+  const said = command.find((form) => form.said.test(titleLower) || form.said.test(textLower));
   score += said?.bonus ?? 0;
+  if (said !== undefined && matched.length === 0) matched.push(said.text);
   // The coverage floor exists to refuse an entry that merely MENTIONS one word of a long question.
   // Two are not a mention: the page that says the whole command, and the export a synonym names, since
   // the table asserts that the question names its task ("wait until the user stops typing" is `debounce`).
@@ -255,8 +266,8 @@ export function searchDocs(
   limit = 8,
 ): readonly DocHit[] {
   const tokens = tokenize(query);
-  if (tokens.length === 0) return [];
   const words = commandWords(query);
+  if (tokens.length === 0 && words.length === 0) return [];
   const question: Question = {
     tokens,
     owed: new Set(words.length === 0 ? tokens : tokenize(words.join(' '))),
