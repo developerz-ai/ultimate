@@ -34,7 +34,7 @@ export type Change =
       readonly guarded: boolean;
       readonly rules: readonly Rule[];
     }
-  /** After `cascade`: what reads that column, or constraint, went with it. */
+  /** After `cascade`: what reads that column went with it. `''` for a constraint, which has no column. */
   | { readonly op: 'alter-column' | 'drop-readers'; readonly column: string }
   | { readonly op: 'drop-column'; readonly column: string; readonly guarded: boolean }
   | { readonly op: 'rename-column'; readonly column: string; readonly to: string }
@@ -55,13 +55,12 @@ export type ForkEvent = { readonly at: Name; readonly guarded: boolean } & (
       readonly keys: string;
     }
   | { readonly op: 'create-view'; readonly replaces: boolean }
-  | { readonly op: 'drop'; readonly kind: RelationKind }
+  | { readonly op: 'drop'; readonly kind: RelationKind; readonly cascades: boolean }
   | { readonly op: 'rename'; readonly kind: RelationKind; readonly to: string }
   /** A block that takes away or runs text: what is there after it is the database's to say. */
   | { readonly op: 'unread' }
   /** What a bare name is of from there on is not known: past this migration too, where not guarded. */
   | { readonly op: 'path' }
-  | { readonly op: 'drop-readers' }
 );
 
 export type RelationKind = 'table' | 'index' | 'view';
@@ -123,10 +122,10 @@ function droppedBy(part: readonly string[], second: string): readonly Change[] {
   if (part[at] === undefined) return [];
   const name = nameOf(part[at]);
   const cascades = part.some((each) => isWord(each, 'cascade'));
-  const readers = cascades ? [{ op: 'drop-readers', column: name } as const] : [];
+  const readers = (column: string) => (cascades ? [{ op: 'drop-readers', column } as const] : []);
   return isConstraint
-    ? [{ op: 'drop-constraint', name, guarded }, ...readers]
-    : [{ op: 'drop-column', column: name, guarded }, ...readers];
+    ? [{ op: 'drop-constraint', name, guarded }, ...readers('')]
+    : [{ op: 'drop-column', column: name, guarded }, ...readers(name)];
 }
 
 function changesOf(part: readonly string[]): readonly Change[] {
@@ -168,11 +167,10 @@ function dropEvents(tokens: readonly string[]): readonly ForkEvent[] {
   if (kind === undefined || next === undefined) return [];
   const { at, guarded } = pastGuard(tokens, isWord(tokens[next], 'concurrently') ? next + 1 : next);
   const cascades = tokens.some((token) => isWord(token, 'cascade'));
-  const ops = cascades ? (['drop', 'drop-readers'] as const) : (['drop'] as const);
   // `a, "b", public.c`: each of them a list.
   return itemsOf(tokens.slice(at)).flatMap((part): readonly ForkEvent[] => {
     const named = qualifiedNameAt(part, 0);
-    return named === undefined ? [] : ops.map((op) => ({ op, kind, at: named, guarded }));
+    return named === undefined ? [] : [{ op: 'drop', kind, at: named, guarded, cascades }];
   });
 }
 

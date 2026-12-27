@@ -181,6 +181,7 @@ function isAutocommitOnly(statement: string): boolean {
   return AUTOCOMMIT_ONLY.test(bare) || BARE_CLUSTER.test(bare);
 }
 
+const SETS_PATH = /\b(?:search_path|set\s+schema)\b/i;
 type Relation = Exclude<ReturnType<typeof qualifiedNameAt>, undefined>;
 
 const schemaIn = async (session: DbClient, asked: SqlFragment): Promise<string | undefined> =>
@@ -228,7 +229,12 @@ async function unitsOf(
   const placeOf = ({ schema, name }: Relation, bare = home): string =>
     JSON.stringify([schema ?? bare, name]);
   const rebuilt = new Set(views.flatMap((view) => (view === undefined ? [] : [placeOf(view)])));
+  // Where the step sets the path itself, it is not the one that would be asked about.
+  const isSet = placed.slice(0, first).some(({ statement }) => SETS_PATH.test(statement));
+  const isNamed = ({ schema, name }: Relation): boolean =>
+    isSet && schema === undefined && views.some((view) => view?.name === name);
   const isRebuilt = async (over: Relation): Promise<boolean> =>
+    isNamed(over) ||
     rebuilt.has(placeOf(over)) ||
     (isAsked && rebuilt.has(placeOf(over, await schemaIn(session, foundBy(over)))));
   let end = last + 1;

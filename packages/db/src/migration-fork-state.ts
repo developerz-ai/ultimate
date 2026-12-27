@@ -83,7 +83,7 @@ export interface Fold {
   readonly names: Map<string, Holder>;
   /** The schemas the chain's sidecars speak of. */
   readonly schemas: ReadonlySet<string>;
-  /** The first sidecar to record each thing. */
+  /** The first sidecar to record each thing, `''` once it is in doubt whether that is there. */
   readonly recordedBy: Map<string, string>;
   /** The table each index is on, or was: no statement but its build says that. */
   readonly indexedOn: Map<string, string>;
@@ -227,7 +227,7 @@ function collide(fold: Fold, up: Applied, of: Thing, first: string | undefined, 
 
 /** That a name has a holder already: Postgres refuses to give it again, and the merge does too. */
 export const taken = (fold: Fold, up: Applied, of: Thing, at: string): void =>
-  collide(fold, up, of, fold.recordedBy.get(at));
+  collide(fold, up, of, fold.recordedBy.get(at) || undefined);
 
 /** The same of a relation, whatever has the name. */
 export const relationTaken = (fold: Fold, up: Applied, { kind, owner }: Holder, at: Place): void =>

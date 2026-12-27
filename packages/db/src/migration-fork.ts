@@ -119,23 +119,18 @@ function lostFrom(fold: Fold, last: Applied): readonly ForkLoss[] {
   const lost: ForkLoss[] = [];
   const compare = (part: Omit<ForkLoss, 'recordedBy'>, at: string, held: Named, stated?: Named) => {
     const recordedBy = (stated === undefined ? fold.recordedBy : fold.settled).get(at) ?? '';
-    const isBehind = recordedBy !== '' && recordedBy !== last.id;
-    if (stated === undefined || (isBehind && shapeOf(held) !== shapeOf(stated))) {
-      lost.push({ ...part, recordedBy });
-    }
+    // `''`: whether it is there, or as it was, is in doubt.
+    const isSame = stated && (recordedBy === last.id || shapeOf(held) === shapeOf(stated));
+    if (recordedBy !== '' && isSame !== true) lost.push({ ...part, recordedBy });
   };
   const pathIn = (of: Relation): string => key(kindOf(of), of);
   const stated = new Map(relationsOf(last.snapshot).map((each) => [pathIn(each), each]));
-  const held = [
-    ...[...fold.tables.values()].sort(byName),
-    ...[...fold.views.values()].sort(byName),
-  ];
+  const held = [fold.tables, fold.views].flatMap((of): Relation[] => [...of.values()].sort(byName));
   for (const of of held) {
     const { name } = of;
     const kind = kindOf(of);
     const own = stated.get(pathIn(of));
-    const isAnew = kind === 'view' && own !== undefined;
-    if (own === undefined || isAnew) compare({ kind, table: name, name }, key(kind, of), of, own);
+    if (!own || kind === 'view') compare({ kind, table: name, name }, pathIn(of), of, own);
     if (own === undefined) continue;
     const said = new Map(partsIn(own).map((part) => [`${part.kind} ${part.name}`, part.item]));
     for (const part of partsIn(of)) {
@@ -146,8 +141,7 @@ function lostFrom(fold: Fold, last: Applied): readonly ForkLoss[] {
     const isTold = 'create' in of || 'create' in own || of.primaryKey.length === 0;
     if (isTold || isKeyNamed(of) || recordedBy === '' || recordedBy === last.id) continue;
     const [there, here] = [own, of].map((each) => String(each.primaryKey));
-    if (there === here) continue;
-    lost.push({ kind: 'index', table: name, name: `${name}_pkey`, recordedBy });
+    if (there !== here) lost.push({ kind: 'index', table: name, name: `${name}_pkey`, recordedBy });
   }
   return lost;
 }
@@ -189,9 +183,8 @@ function staleFrom(fold: Fold, last: Applied) {
       }
     }
     const droppedBy = fold.gone.get(partKey('primary key', stated));
-    if (droppedBy === undefined || droppedBy === id || 'create' in left || isKeyNamed(left))
-      continue;
-    if (left.primaryKey.length === 0) continue;
+    const isTold = 'create' in left || isKeyNamed(left) || left.primaryKey.length === 0;
+    if (isTold || droppedBy === undefined || droppedBy === id) continue;
     stale.push({ kind: 'column', is: 'constraint', table, name: `${table}_pkey`, droppedBy });
   }
   return { stale, staleIndexes };
@@ -248,7 +241,8 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
     last = up;
     for (const event of events) {
       isElsewhere ||= event.op === 'path';
-      if (isElsewhere && event.at.schema === undefined) doubt(fold, up, event);
+      const to = event.op === 'rename' ? event.to : event.at.name;
+      if (isElsewhere && event.at.schema === undefined) doubt(fold, up, event.at.name, to);
       else apply(fold, up, event);
     }
     overlay(fold, up);

@@ -259,6 +259,71 @@ export const VIEW_BESIDE_A_RENAME: readonly Migration[] = [
   }),
 ];
 
+/** One branch that drops a CHECK named like a column, and then the key that a GROUP BY leans on. */
+const cascaded = (names: string, isRuled: boolean, isKeyed: boolean): SchemaDescription => {
+  const posts = table(
+    'posts',
+    ['a', 'id'],
+    isRuled ? { checks: [ruled('a', `(a <> ''::text)`)] } : {},
+  );
+  // What a primary key makes `not null` stays so without it.
+  const left = { ...keyed(posts, 'id'), primaryKey: [], indexes: [] };
+  const views = {
+    free: 'select a, count(*) as n from posts group by a',
+    leans: 'select a, id from posts group by id',
+    onto: 'select id from leans',
+    v: 'select a from posts',
+  };
+  return {
+    ...schema(isKeyed ? keyed(posts, 'id') : left),
+    views: Object.entries(views)
+      .filter(([name]) => names.split(' ').includes(name))
+      .map(([name, body]) => ({ name, create: [`create view ${name} as ${body};`] })),
+  };
+};
+const WITH_VIEWS = cascaded('free leans onto v', true, true);
+export const CASCADED: readonly Migration[] = [
+  step(
+    '1_a',
+    `create table posts (a text constraint a check (a <> ''), id text primary key);
+     ${(WITH_VIEWS.views ?? []).map(({ create }) => create[0]).join(' ')}`,
+    WITH_VIEWS,
+  ),
+  step(
+    '2_b',
+    'alter table posts drop constraint a cascade;',
+    cascaded('free leans onto v', false, true),
+  ),
+  step(
+    '3_c',
+    'alter table posts drop constraint posts_pkey cascade;',
+    cascaded('free v', false, false),
+  ),
+  step('4_d', 'create view onto as select id from posts;', {
+    ...cascaded('free v', false, false),
+    views: [
+      ...(cascaded('free', false, false).views ?? []),
+      { name: 'onto', create: ['create view onto as select id from posts;'] },
+      ...(cascaded('v', false, false).views ?? []),
+    ],
+  }),
+];
+
+/** One branch that renames the index behind a constraint of its own table, by a name that was free again. */
+export const ITS_OWN_INDEX: readonly Migration[] = [
+  step(
+    '1_a',
+    'create table posts (id text constraint k unique);',
+    schema(table('posts', ['id'], { indexes: [index('k', unique)] })),
+  ),
+  step('2_b', 'drop table posts; create table z (id text);', schema(table('z'))),
+  step(
+    '3_c',
+    'create table articles (id text constraint k unique); alter index k rename to "Big";',
+    schema(table('articles', ['id'], { indexes: [index('Big', unique)] }), table('z')),
+  ),
+];
+
 /** What a foreign key is onto. */
 const target = table('posts', ['id'], { indexes: [index('posts_id_key', unique)] });
 const TARGET = 'create table "posts" (id text unique);';

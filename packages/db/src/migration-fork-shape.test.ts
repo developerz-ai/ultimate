@@ -4,7 +4,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { SchemaDescription, TableDescription } from './introspect';
 import { migrationFork } from './migration-fork';
-import { EACH_ITS_OWN, UNDER_A_PATH, VIEW_BESIDE_A_RENAME } from './migration-fork-chains-fixture';
+import {
+  CASCADED,
+  EACH_ITS_OWN,
+  UNDER_A_PATH,
+  VIEW_BESIDE_A_RENAME,
+} from './migration-fork-chains-fixture';
 import { check, index, key, schema, step, table } from './migration-fork-fixture';
 import type { Migration } from './migration-ledger';
 import { spelledAlike, withRelation } from './sql-tokens';
@@ -118,21 +123,21 @@ describe('migrationFork: a thing one branch made anew, and the sidecar of before
 describe('migrationFork: what is compared of an index and of a view', () => {
   test('the columns that an index only includes', () => {
     const own = (...include: readonly string[]) =>
-      schema(table('posts', ['a', 'id'], { indexes: [index('i', { include })] }));
+      schema(table('posts', ['a', 'b', 'id'], { indexes: [index('i', { include })] }));
     const make = (included: string) =>
       `create index if not exists i on posts (id) include (${included});`;
     const base: Step = [
-      'create table posts (a text, id text);',
-      schema(table('posts', ['a', 'id'])),
+      'create table posts (a text, b text, id text);',
+      schema(table('posts', ['a', 'b', 'id'])),
     ];
     const [left, right]: readonly Step[] = [
       [make('a'), own('a')],
-      [make('id'), own('id')],
+      [make('b'), own('b')],
     ];
     if (left === undefined || right === undefined) return expect.unreachable('two');
     expect(lostOf(base, left, right)).toEqual(['index i 2_m']);
     expect(forkOf(base, left, left)).toBeUndefined();
-    const plain = schema(table('posts', ['a', 'id'], { indexes: [index('i')] }));
+    const plain = schema(table('posts', ['a', 'b', 'id'], { indexes: [index('i')] }));
     const bare = 'create index if not exists i on posts (id);';
     expect(forkOf(base, [bare, plain], [bare, plain])).toBeUndefined();
   });
@@ -175,7 +180,7 @@ describe('migrationFork: a search path that the migration sets', () => {
     const left: Step = ['create table z (id text);', schema(t, x, z)];
     const own = schema(table('t', ['id', 'n']));
     const right: Step = [
-      'drop table public.x; set local search_path = app; alter table t add column n text;',
+      'drop table public.x; set local search_path = app, public; alter table t add column n text;',
       own,
     ];
     // The table of the other branch is no business of the bare name, and is told.
@@ -189,7 +194,15 @@ describe('migrationFork: a search path that the migration sets', () => {
     expect(forkOf(base, right, after)?.collisions).toHaveLength(1);
   });
 
-  // What a rename or a `cascade` reaches is not under the name: its own sidecar says it, for all.
+  test('a view that does not name what a bare rename is of is told', () => {
+    const [first, left, right] = VIEW_BESIDE_A_RENAME;
+    if (first === undefined || left === undefined || right === undefined)
+      return expect.unreachable('three');
+    const bare = { ...right, up: `set local search_path = public; ${right.up}` };
+    expect(migrationFork([first, left, bare])?.lost.map(({ name }) => name)).toEqual(['v']);
+  });
+
+  // What a rename or a `cascade` reaches is not under the name: its own sidecar says it.
   test.each([
     ['alter table t rename to u;', [table('u')], 'u'],
     ['alter table t rename column id to no;', [table('t', ['no'])], 't'],
@@ -204,13 +217,16 @@ describe('migrationFork: a search path that the migration sets', () => {
       const views =
         to === undefined
           ? []
-          : [{ name: 'v', create: [`create view v as select ${column} from ${to};`] }];
+          : [
+              { name: 'v', create: [`create view v as select ${column} from ${to};`] },
+              { name: 'w', create: ['create view w as select id from v;'] },
+            ];
       return { ...schema(noted(to, column), ...tables), ...(to === undefined ? {} : { views }) };
     };
     const make =
-      'create table t (id text unique); create table notes (id text constraint notes_id_fkey references t (id)); create view v as select id from t;';
+      'create table t (id text unique); create table notes (id text constraint notes_id_fkey references t (id)); create view v as select id from t; create view w as select id from v;';
     const anew =
-      'alter table notes drop constraint notes_id_fkey; alter table notes add constraint notes_id_fkey foreign key (id) references t (id); drop view v; create view v as select id from t;';
+      'alter table notes drop constraint notes_id_fkey; alter table notes add constraint notes_id_fkey foreign key (id) references t (id); drop view w; drop view v; create view v as select id from t; create view w as select id from v;';
     const base: Step = [make, state([table('t')], 't')];
     expect(
       forkOf(base, [anew, base[1]], [`set local search_path = public; ${up}`, state(own, on)]),
@@ -219,7 +235,7 @@ describe('migrationFork: a search path that the migration sets', () => {
 
   test('a migration without a sidecar moves the path of the session too', () => {
     const [bare, wide] = [schema(table('t')), schema(table('t', ['id', 'n']))];
-    const { snapshot: _, ...hand } = step('3_hand', 'set search_path = app;', bare);
+    const { snapshot: _, ...hand } = step('3_hand', 'set search_path = app, public;', bare);
     const add = 'alter table t add column n text;';
     const chain = (path: readonly Migration[]) => [
       step('1_a', 'create table t (id text);', bare),
@@ -234,13 +250,13 @@ describe('migrationFork: a search path that the migration sets', () => {
 
   // The same two adds of one table: a collision where the text says that it is one table.
   test.each([
-    ['set search_path = app;', '', false],
-    ["select pg_catalog.set_config('search_path', 'app', false);", '', false],
-    ["set schema 'app';", '', false],
-    ["do $$ begin perform set_config('search_path', 'app', false); end $$;", '', false],
-    ['', 'set search_path = app;', false],
-    ['', 'set local search_path = app;', true],
-    ['', "select set_config('search_path', 'app', true);", true],
+    ['set search_path = app, public;', '', false],
+    ["select pg_catalog.set_config('search_path', 'app, public', false);", '', false],
+    ["set schema 'public';", '', false],
+    ["do $$ begin perform set_config('search_path', 'app, public', false); end $$;", '', false],
+    ['', 'set search_path = app, public;', false],
+    ['', 'set local search_path = app, public;', true],
+    ['', "select set_config('search_path', 'app, public', true);", true],
     [`create function f() returns int language sql set search_path = app as 'select 1';`, '', true],
     [
       `do $$ declare path text := current_setting('search_path'); begin
@@ -249,7 +265,7 @@ describe('migrationFork: a search path that the migration sets', () => {
       '',
       true,
     ],
-    ["insert into z values ('set search_path = app');", '', true],
+    ["comment on table t is 'set search_path = app';", '', true],
     ["select 'x; set search_path = app';", '', true],
     ["select $$set_config ( 'search_path' , 'app' , false )$$;", '', true],
     ["select set_config('x.tenant', 'search_path', true);", '', true],
@@ -371,6 +387,51 @@ describe('migrationFork: a drop with `cascade`, and a rename in a statement', ()
     expect(lostOf(first, reads('select a from posts'), both)).toEqual([]);
     expect(lostOf(first, reads('select * from posts'), both)).toEqual([]);
     expect(lostOf(first, reads('select a from notes'), both)).toEqual(told);
+    // An alias, and what stands before a dot, is no reference.
+    expect(lostOf(first, reads('select posts.b as a from posts'), both)).toEqual(told);
+    const all: Step = ['drop table if exists app.notes cascade;', schema(...wide)];
+    expect(lostOf(first, reads('select a from notes'), all)).toEqual(told);
+  });
+
+  // Asked on Postgres (`CASCADED`): it goes with a constraint only by a GROUP BY that leans on the key.
+  test('a constraint that goes with `cascade` takes no view for the column of its name', () => {
+    CASCADED.forEach(({ id }, at) => {
+      expect([id, migrationFork(CASCADED.slice(0, at + 1))]).toEqual([id, undefined]);
+    });
+    const bare = table('posts', ['a', 'id']);
+    const own = { ...bare, checks: [check('a', "a <> ''"), check('c', "id <> ''")] };
+    const first: Step = [
+      "create table posts (a text constraint a check (a <> ''), id text constraint c check (id <> ''));",
+      schema(own),
+    ];
+    const right: Step = [
+      'alter table posts drop constraint a cascade, drop constraint c cascade;',
+      schema(bare),
+    ];
+    const reads = (body: string): Step => [
+      `create view x as ${body};`,
+      { ...schema(own), views: [view('x', body)] },
+    ];
+    for (const body of ['a from posts', 'posts.id as c from posts', '* from posts']) {
+      expect([body, lostOf(first, reads(`select ${body}`), right)]).toEqual([body, ['view x 2_m']]);
+    }
+    // One with a GROUP BY is in doubt: it is not told, and the merge that something else asks for has it.
+    const grouped = reads('select a, count(*) as n from posts group by a');
+    expect(forkOf(first, grouped, right)).toBeUndefined();
+    const more: Step = [
+      'create table z (id text);',
+      { ...schema(own, table('z')), ...{ views: grouped[1].views ?? [] } },
+    ];
+    const fork = forkOf(first, grouped, more, right);
+    expect(fork?.lost.map(({ name }) => name)).toEqual(['z']);
+    expect(fork?.merged.views?.map(({ name }) => name)).toEqual(['x']);
+    // Made again later, it is not made twice.
+    expect(
+      forkOf(first, grouped, right, [
+        grouped[0],
+        { ...schema(bare), views: grouped[1].views ?? [] },
+      ]),
+    ).toBeUndefined();
   });
 
   test('a view that another branch made over another table stays, and is told', () => {

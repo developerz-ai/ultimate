@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { migrationFork } from './migration-fork';
-import { LINEAR, linearChain, REMADE } from './migration-fork-chains-fixture';
+import { ITS_OWN_INDEX, LINEAR, linearChain, REMADE } from './migration-fork-chains-fixture';
 import type { Migration } from './migration-ledger';
 
 /** At every point of it: each of them was the newest once. */
@@ -21,5 +21,6 @@ describe('migrationFork: one branch, whatever way its SQL is written, is no fork
 
   test('a name that is dropped and made again in a straight line is there', () => {
     isNoFork(REMADE);
+    isNoFork(ITS_OWN_INDEX);
   });
 });

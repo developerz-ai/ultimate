@@ -121,8 +121,7 @@ function merged<T extends Named>(
     const said = up.named.get(ownOf(item.name));
     const name = said?.split('\0')[2] ?? item.name;
     // The name is a new one's here: what had it when this was written is gone.
-    if (said === undefined && given.has(ownOf(name))) return [];
-    if (heldNames.has(name)) return [];
+    if (heldNames.has(name) || (said === undefined && given.has(ownOf(name)))) return [];
     const isMade = stand.isNew || up.made.has(ownOf(name)) || rest.includes(item);
     const holder = kind === 'index' ? holderAt(fold, { ...stand.at, name }) : undefined;
     const isFree = holder === undefined || isAt(holder.owner, stand.at);

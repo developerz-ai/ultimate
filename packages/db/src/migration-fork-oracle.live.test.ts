@@ -7,8 +7,10 @@ import { migrationFork } from './migration-fork';
 import { chainOf, compared, isRenaming, printed } from './migration-fork-chain-fixture';
 import {
   ANEW_UNDER_ITS_NAME,
+  CASCADED,
   DROPPED,
   EACH_ITS_OWN,
+  ITS_OWN_INDEX,
   LINEAR,
   linearChain,
   REMADE,
@@ -95,7 +97,9 @@ describe.skipIf(url === '')('migrationFork, by what Postgres says of the chain',
     ['a name that is dropped and made again', REMADE] as const,
     ['a search path of its own', UNDER_A_PATH] as const,
     ['a column of two tables of one name', EACH_ITS_OWN] as const,
+    ['an index of its own table', ITS_OWN_INDEX] as const,
     ['a view beside a rename', VIEW_BESIDE_A_RENAME] as const,
+    ['constraints that go with `cascade`', CASCADED] as const,
     ['what one branch dropped', DROPPED] as const,
     ['what one branch wrote anew', ANEW_UNDER_ITS_NAME] as const,
   ])(

@@ -88,32 +88,46 @@ describe.skipIf(!hasPostgres)('live · postgres · a revoke beside a view that i
     await run(migrator, 'drop view rebuilt');
   });
 
-  // By `public, app` a bare name is of the view in `app`, where `public` has none of the name.
-  test('an index that the new rows refuse takes the rebuild back, whichever schema the view is in', async () => {
-    const { migrator, server, owner } = database;
-    const rows = async (): Promise<unknown> =>
-      migrator.one(raw('select count(*)::int as n from pathed.totals'));
-    const view = (body: string): string => `create materialized view pathed.totals as ${body}`;
-    await run(server, `create schema pathed authorization ${owner}`);
-    await run(migrator, view('select 1 as one'), 'set search_path = public, pathed');
-    const refused = await applyMigrationStep(migrator, {
-      id: '20261227130000_totals',
-      up: '-- transaction: false',
-      script: [
-        '-- transaction: false',
-        keepViewGrantsSql(['totals']),
-        'drop materialized view pathed.totals;',
-        `${view('select 1 as one union all select 1')};`,
-        giveViewGrantsSql(['totals']),
-        'create unique index totals_one_key on totals (one);',
-      ].join('\n'),
-      lockTimeoutMs: 0,
-      record: async () => {},
-    }).catch((error: unknown) => error);
-    expect(refused).toMatchObject({ meta: { sqlState: '23505' } });
-    expect(await rows()).toEqual({ n: 1 });
-    await run(migrator, 'reset search_path', 'drop schema pathed cascade');
-  });
+  // By `public, app` a bare name is of the view in `app`, where nothing before that has the name.
+  test.each([
+    ['the path is of the session', 'set search_path = public, pathed', '', 1],
+    ['the step sets the path', 'reset search_path', 'set search_path = public, pathed;', 1],
+    [
+      'a temporary table shadows the view',
+      'set search_path = public, pathed; create temp table totals as select 1 as one union all select 1',
+      '',
+      2,
+    ],
+  ])(
+    'an index that the new rows refuse takes the rebuild of its view back: %s',
+    async (_, before, own, n) => {
+      const { migrator, server, owner } = database;
+      const rows = async (): Promise<unknown> =>
+        migrator.one(raw('select count(*)::int as n from pathed.totals'));
+      const view = (body: string): string => `create materialized view pathed.totals as ${body}`;
+      await run(server, `create schema pathed authorization ${owner}`);
+      await run(migrator, view('select 1 as one'), ...before.split('; '));
+      const refused = await applyMigrationStep(migrator, {
+        id: '20261227130000_totals',
+        up: '-- transaction: false',
+        script: [
+          '-- transaction: false',
+          own,
+          keepViewGrantsSql(['totals']),
+          'drop materialized view pathed.totals;',
+          `${view('select 1 as one union all select 1')};`,
+          giveViewGrantsSql(['totals']),
+          'create unique index totals_one_key on totals (one);',
+        ].join('\n'),
+        lockTimeoutMs: 0,
+        record: async () => {},
+      }).catch((error: unknown) => error);
+      expect(refused).toMatchObject({ meta: { sqlState: '23505' } });
+      expect(await rows()).toEqual({ n });
+      await run(migrator, 'drop table if exists pg_temp.totals', 'reset search_path');
+      await run(migrator, 'drop schema pathed cascade');
+    },
+  );
 
   test('rights read in one transaction are given back in no other, and the error says which they were', async () => {
     const { migrator, serving } = database;
