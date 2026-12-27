@@ -1,10 +1,12 @@
-// The framework a static build ran on, as one string the budgets step can compare: every resolved
-// `@ultimat3/*` package by name and installed version. An upgrade changes the bytes every route
-// ships while no file the app owns moves, and `bun.lock`'s mtime does not move either when the
-// lockfile was committed before the install that applied it.
+// The framework a static build ran on: as one string the budgets step can compare, every resolved
+// `@ultimat3/*` package by name and installed version (an upgrade moves no file the app owns, nor
+// `bun.lock`'s mtime where the lockfile was committed before the install that applied it), and
+// where it is linked to its source, the folders an edit of it lands in.
 
+import { readdir, realpath } from 'node:fs/promises'; // why: Bun follows no link and lists no names.
 import { dirname, join } from 'node:path'; // why: Bun ships no path-join or dirname primitive.
 import { stringField } from '@ultimat3/core';
+import { hasPathSegment } from './path-segments';
 
 const SCOPE = join('node_modules', '@ultimat3');
 
@@ -63,4 +65,37 @@ export async function frameworkVersions(root: string): Promise<string | undefine
     .map(([name, version]) => `@ultimat3/${name}@${version}`)
     .sort()
     .join(',');
+}
+
+const namesIn = (dir: string): Promise<readonly string[]> => readdir(dir).catch(() => []);
+
+/**
+ * The `src` of every `@ultimat3/*` package an app has as a link to its source, where an edit moves
+ * bytes and no version: the framework's own repository. An install from the registry has none,
+ * whichever way its folders are linked: they end in a `node_modules`, and the versions speak for
+ * them. Each package's own links are followed too, as an isolated install gives an app the few it
+ * names itself.
+ */
+export async function linkedSources(root: string): Promise<readonly string[]> {
+  const found = new Set<string>();
+  const follow = async (scope: string): Promise<void> => {
+    await Promise.all(
+      (await namesIn(scope)).map(async (name) => {
+        const folder = await realpath(join(scope, name)).catch(() => undefined);
+        if (folder === undefined || found.has(folder) || hasPathSegment(folder, 'node_modules')) {
+          return;
+        }
+        found.add(folder);
+        await follow(join(folder, SCOPE));
+      }),
+    );
+  };
+  const above: string[] = [];
+  for (let dir = root; ; dir = dirname(dir)) {
+    above.push(join(dir, SCOPE));
+    if (dirname(dir) === dir) break;
+  }
+  const apps = (await namesIn(join(root, 'apps'))).map((app) => join(root, 'apps', app, SCOPE));
+  await Promise.all([...above, ...apps].map(follow));
+  return [...found].map((folder) => join(folder, 'src'));
 }

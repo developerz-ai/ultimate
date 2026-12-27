@@ -84,8 +84,16 @@ export type RowProvider<TRow> =
  * In-memory reference source. `from<Post>('posts', rows).where({ orgId }).orderBy('createdAt')`
  * generates real SQL text for `explainQuery()` while executing against the provided rows.
  */
-export function from<TRow extends object>(entity: string, rows: RowProvider<TRow>): Builder<TRow> {
-  return new Builder<TRow>(entity, rows, [], [], null, null, []);
+export function from<TRow extends object>(
+  entity: string,
+  rows: RowProvider<TRow>,
+  /**
+   * `appliesNodes`: this function applies `window.nodes` in every read, in a way nobody sees it look: by
+   * their number, or in a statement of its own that says the same. A `via` scope then goes by its word.
+   */
+  { appliesNodes = false }: { readonly appliesNodes?: boolean } = {},
+): Builder<TRow> {
+  return new Builder<TRow>(entity, rows, [], [], null, null, [], false, [], entity, appliesNodes);
 }
 
 /** `items` in an array that clones, spreads and prints as any does, and tells `heard` of a read. */
@@ -113,6 +121,8 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
     private readonly nodes: readonly ScopeNode[] = [],
     /** The query whose scope the nodes are, to name it when a provider leaves them unread. */
     private readonly scopedFor: string = entity,
+    /** The provider says so itself: `from(…, { appliesNodes: true })`. */
+    private readonly appliesNodes: boolean = false,
   ) {}
 
   /**
@@ -213,7 +223,7 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
     // The one place a scope node becomes a `ScopedNode`: typed against the policy's row where
     // `scoped()` declared it, and entity's `PredicateNode` structurally (`scope.ts`).
     const nodes = this.nodes as readonly ScopeNode[] as readonly ScopedNode[];
-    let lookedInto = false;
+    let lookedInto = this.appliesNodes;
     const heard = (): void => {
       lookedInto = true;
     };
@@ -310,6 +320,7 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
       patch.totalized ?? this.totalized,
       patch.nodes ?? this.nodes,
       patch.scopedFor ?? this.scopedFor,
+      this.appliesNodes,
     );
   }
 }

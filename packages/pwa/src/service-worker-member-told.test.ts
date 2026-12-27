@@ -105,6 +105,35 @@ describe("personalPages: 'last-member', what a member's pages cost the device", 
     expect(device.partitions()).toEqual(HIS);
   });
 
+  test('a member has arrived when every deletion has ended, not when the first is refused', async () => {
+    const device = await sharedDevice();
+    const { sw, answer, offline, partitions } = device;
+    // Of a member before ana, which the browser would not remove then either.
+    sw.caches.set('x-pages-build-1~cleo~0.5', device.pagesFor('ana'));
+    const remove = sw.caches.delete.bind(sw.caches);
+    let removed: () => void = () => {};
+    const slow = new Promise<void>((resolve) => {
+      removed = resolve;
+    });
+    sw.caches.delete = ((name: string) =>
+      name.includes('~cleo~')
+        ? Promise.reject(new DOMException('the disk is full', 'UnknownError'))
+        : slow.then(() => remove(name))) as never;
+    await answer('/feed', () => pageOf('ben', 'the feed of ben'));
+    let arrived = false;
+    const event = sw.settled().then(() => {
+      arrived = true;
+    });
+    await turns();
+    // An event that has ended is a worker the browser may stop, with ana's pages still to go.
+    expect(arrived).toBe(false);
+    expect(partitions()).toContain('x-pages-build-1~ana');
+    removed();
+    await event;
+    expect(partitions().sort()).toEqual(['x-pages-build-1~ben', 'x-pages-build-1~cleo']);
+    expect(await offline('/feed')).toBe('the feed of ben');
+  });
+
   test('what the browser would not remove is asked for again with the next answer, till it is gone', async () => {
     const device = await sharedDevice();
     const remove = device.sw.caches.delete.bind(device.sw.caches);

@@ -5,6 +5,7 @@
 
 import { nearestName } from '../../packages/core/src/nearest-name';
 import { stripComments } from '../../packages/core/src/source-mask';
+import { replaceUrlUserinfo } from '../../packages/core/src/url-userinfo';
 
 /** Every flag is a switch or takes a value: there is no third kind, and nothing to be unsure of. */
 export type FlagKind = 'value' | 'boolean';
@@ -28,6 +29,20 @@ export interface ScriptUsage {
  * a digit is a git revision's (`HEAD~1`); anywhere else a shell may read a home directory in it.
  */
 export const INERT = /^(?:[\w./:@,=+-]|(?<=\w)~)+$/;
+
+/** A URL with a user or a password in it. No script takes a credential in another form. */
+const holdsUser = (word: string): boolean => replaceUrlUserinfo(word, () => '') !== word;
+
+/** Whether a refusal may repeat `word`, in what it says and in the command it hands back. */
+export const repeatable = (word: string): boolean => INERT.test(word) && !holdsUser(word);
+
+/** `word` as a refusal shows it: itself, or what it is. */
+export const shown = (word: string, prefix = ''): string => {
+  if (repeatable(word)) return `${prefix}${word}`;
+  return holdsUser(word)
+    ? 'a URL with a user or a password in it'
+    : 'a word that is not one shell word';
+};
 
 const READER = /\bflag(String|List|Bool)\(\s*(?:[^,()]|\([^()]*\))*,\s*'([a-z][\w-]*)'/g;
 const RAW_READ = /\bflags\s*\.(get|has)\(\s*'([a-z][\w-]*)',?\s*\)(\s*===\s*true\b)?/g;
@@ -74,9 +89,6 @@ export interface Misuse {
   /** The flag that was most likely meant: what the corrected command says instead. */
   readonly rename?: { readonly from: string; readonly to: string };
 }
-
-const shown = (word: string, prefix = ''): string =>
-  INERT.test(word) ? `${prefix}${word}` : 'a word that is not one shell word';
 
 /** Two edits, not the default three: `--no-write` is three from `--write`, and its opposite. */
 const TYPO_EDITS = 2;

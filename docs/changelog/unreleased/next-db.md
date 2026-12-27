@@ -1,0 +1,3 @@
+### Fixed
+
+- `@ultimat3/cli`, `x doctor`: the line that takes the right to create in a schema from a serving role works where that role had handed the right on. Postgres refused it (`dependent privileges exist`). It now takes the handed-on right too, and says whose that is, so you can give them one of their own first.

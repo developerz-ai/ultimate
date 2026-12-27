@@ -89,6 +89,24 @@ describe('unit · compat part · run', () => {
     );
   });
 
+  test('a credential the run printed is in nothing the part hands on: an issue quotes it', async () => {
+    const url = 'postgres://app:hunter2-long@db.test/a';
+    const step = {
+      name: 'live',
+      ok: false,
+      findings: [{ code: 'X_TESTS_FAILED', cause: `no answer from ${url}`, fix: `psql ${url}` }],
+      output: `packages/a/src/b.test.ts:\nAPI_TOKEN=hunter2-long\n(fail) b > asks ${url} [3ms]`,
+    };
+    const red = JSON.stringify({ ok: false, steps: [step] });
+    // As the end of a run that printed no document, and inside of the document of one that did.
+    for (const output of [`dialing ${url}\nSegmentation fault`, `dialing ${url}\n${red}`]) {
+      const runner = async (): Promise<RunResult> => result(output, 1);
+      const doc = await runPart({ root: '.', cell: cell('postgres', '18'), part: PART, runner });
+      expect(JSON.stringify(doc)).not.toContain('hunter2-long');
+      expect(doc.tail).toContain('db.test/a');
+    }
+  });
+
   test('no document at all is red and quotes the tail of what was printed', async () => {
     const runner = async (): Promise<RunResult> => result('Segmentation fault', 139);
     const doc = await runPart({ root: '.', cell: cell('bun', 'canary'), part: PART, runner });

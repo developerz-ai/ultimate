@@ -8,6 +8,7 @@ import { readdir } from 'node:fs/promises';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { APP_CONFIG_FILE, SURFACES } from '@ultimat3/core';
+import { linkedSources } from './budgets-inputs';
 import { isGenerated, isTest } from './source-files';
 
 /** Where an app keeps what a page can import: `SOURCE_GLOBS`' directories, whole. */
@@ -25,7 +26,10 @@ const BYTE_INPUTS = [
   'tsconfig.base.json',
 ] as const;
 
-/** Never an input: an install (the lockfile speaks for it), build output, a tool's own state. */
+/**
+ * Never an input: an install (the lockfile speaks for it, and `linkedSources` for a framework that
+ * is linked), build output, a tool's own state.
+ */
 const isSkippedDir = (name: string): boolean =>
   name === 'node_modules' || name === 'dist' || name.startsWith('.');
 
@@ -64,6 +68,7 @@ export async function newestSourceMtime(root: string): Promise<number | undefine
   await Promise.all([
     ...SOURCE_DIRS.map((dir) => walk(join(root, dir))),
     ...BYTE_INPUTS.map((path) => consider(join(root, path))),
+    linkedSources(root).then((dirs) => Promise.all(dirs.map(walk))),
   ]);
   return newest === 0 ? undefined : newest;
 }

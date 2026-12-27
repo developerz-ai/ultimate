@@ -429,7 +429,8 @@ narrowed source returns; a row it refuses is dropped (`read-scope.test.ts`).
   whole scope in one statement. `from()` re-applies a node only when no `via` is under it; a provider
   that never looks into `nodes` while one is has its read refused. An item is a look, so a loop,
   `structuredClone(window)` and JSON are; the length and a spread of the window are none. That what was
-  looked into was applied is not checked: a provider may ask a client of its own.
+  looked into was applied is not checked: a provider may ask a client of its own. One that applies them
+  without looking says so: `from('posts', provider, { appliesNodes: true })`.
 - Refused (`X_QUERY_SCOPE_UNCOMPOSABLE`): a tree on a LIVE read (the matcher patches a flat shape),
   and a `via` over `from()` given a list of rows (no statement to run the hop in) or a function that
   never looked into `window.nodes`.

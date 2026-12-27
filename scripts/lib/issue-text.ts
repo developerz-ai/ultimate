@@ -1,0 +1,35 @@
+// What may be told of a run in an issue, which everybody reads: its last lines, its failing tests and
+// its findings, each without the credentials the run printed. The one door for the scripts that file
+// one (`flake-hunt-round.ts`, `compat-part.ts`); what is a credential, `verify-stalled-redact.ts` says.
+
+import { redactUrlPassword } from '@ultimat3/core';
+import { lineAsShown, redactedText } from '../../packages/cli/src/verify-stalled-redact';
+import { type FailedTest, failedTests } from '../flake-hunt-parse';
+import type { Finding } from './log';
+
+/** The last `lines` of `output`. All of it is cut first: half of a credential is what no rule knows. */
+export const issueTail = (output: string, lines: number): string =>
+  redactedText(output).split('\n').slice(-lines).join('\n');
+
+/**
+ * The failing tests `output` names. They are read out of it as it was printed, for a line that hides
+ * the rest would hide who failed. A title is source and stays a name to search for: a URL's password
+ * is all that is cut of it.
+ */
+export function issueFailures(output: string): readonly FailedTest[] {
+  const failed = failedTests(output);
+  if (failed.length === 0) return failed;
+  const asShown = lineAsShown(output, redactedText(output));
+  return failed.map((one) => ({
+    ...one,
+    test: redactUrlPassword(one.test),
+    excerpt: one.excerpt.split('\n').map(asShown).join('\n'),
+  }));
+}
+
+/** A finding of the run's own document: its words were chosen by a check, a URL in them was not. */
+export const issueFinding = ({ code, cause, fix }: Finding): Finding => ({
+  code,
+  cause: redactUrlPassword(cause),
+  fix: redactUrlPassword(fix),
+});

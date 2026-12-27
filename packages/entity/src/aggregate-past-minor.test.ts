@@ -2,11 +2,12 @@
 // reads it there and asks nothing again. No write of ours stores one row past the bound, so SQL does.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { isUltimateError } from '@ultimat3/core';
 import { generateMigration, pgliteClient, raw, setDbClient, statementsOf } from '@ultimat3/db';
 import { money, text, uuid } from './columns';
 import { type Database, type Driver, database, memoryDriver } from './database';
 import { entity } from './entity';
-import type { EntityError } from './errors';
+import { type EntityError, notFound } from './errors';
 import { postgresDriver } from './pg-driver';
 import { clearRegistry } from './registry';
 
@@ -36,9 +37,18 @@ afterAll(async () => {
 
 type Books = Database<{ ledger: typeof ledger }>;
 
-/** What the printed fix answers, `error` being the refusal it was printed with. */
-const pasted = (error: EntityError): unknown =>
-  (new Function('error', `return ${error.fix}`) as (error: unknown) => unknown)(error);
+/**
+ * The printed fix as an app writes it, in a `catch` whose `error` is `unknown`. Compiled here with
+ * every other test of this repo (`tsconfig.tests.json`, strict), and held to the printed text below.
+ */
+const exact = (error: unknown): bigint => {
+  if (!isUltimateError(error) || typeof error.meta?.['minor'] !== 'string') throw error;
+  const minor = BigInt(error.meta['minor']);
+  return minor;
+};
+
+/** The code of a fix, without the words after it. */
+const codeOf = (fix: string): string => fix.split('   //')[0] ?? '';
 
 const refusalOf = async (asked: Promise<unknown>): Promise<EntityError> =>
   (await asked.then(
@@ -55,7 +65,10 @@ const expectExact = async (db: Books, fn: 'sum' | 'min' | 'max', minor: string) 
     expect(error).toBeUltimateError('X_AGGREGATE_UNSUPPORTED');
     expect(error.meta).toEqual({ minor });
     expect(error.cause).toContain(`${fn}('amount') is ${minor} minor units`);
-    expect(pasted(error)).toBe(BigInt(minor));
+    expect(error.cause).toContain(`past ±${Number.MAX_SAFE_INTEGER}`);
+    expect(exact(error)).toBe(BigInt(minor));
+    const source = await Bun.file(import.meta.path).text();
+    expect(source.replace(/\s+/g, ' ')).toContain(codeOf(error.fix));
   }
 };
 
@@ -64,21 +77,33 @@ const drivers: readonly (readonly [string, () => Driver])[] = [
   ['postgres (embedded)', postgresDriver],
 ];
 
-test.each(drivers)('two halves of a sum past the bound, on %s', async (_name, open) => {
+test('the fix leaves another failure what it was', () => {
+  for (const other of [new RangeError('no server'), 'text', undefined, notFound('a', 'b')]) {
+    let thrown: unknown = 'nothing';
+    try {
+      exact(other);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBe(other);
+  }
+});
+
+// Odd amounts: a JS number holds none of them, so one that was rounded on the way is another.
+test.each(drivers)('two amounts whose sum is past the bound, on %s', async (_name, open) => {
   await client.execute(raw('truncate past_minor_ledger'));
   const db = database({ ledger }, { driver: open() });
-  const half = { minor: Number.MAX_SAFE_INTEGER, currency: 'EUR' };
   await db.ledger.insertAll([
-    { label: 'a', amount: half },
-    { label: 'b', amount: half },
+    { label: 'a', amount: { minor: Number.MAX_SAFE_INTEGER, currency: 'EUR' } },
+    { label: 'b', amount: { minor: 2, currency: 'EUR' } },
   ]);
-  await expectExact(db, 'sum', '18014398509481982');
+  await expectExact(db, 'sum', '9007199254740993');
 });
 
 describe('one row past the bound, on postgres (embedded)', () => {
   test.each([
-    ['max', '9007199254740992'],
-    ['min', '-9007199254740992'],
+    ['max', '9007199254740993'],
+    ['min', '-9007199254740993'],
   ] as const)('the %s is that row, and no other stands in for it', async (fn, minor) => {
     await client.execute(raw('truncate past_minor_ledger'));
     const db = database({ ledger }, { driver: postgresDriver() });
@@ -93,6 +118,6 @@ describe('one row past the bound, on postgres (embedded)', () => {
     // The answer is the refused call's own: the row may be gone by the time the fix is read.
     const error = await refusalOf(db.ledger[fn]('amount'));
     await client.execute(raw("delete from past_minor_ledger where label = 'past'"));
-    expect(pasted(error)).toBe(BigInt(minor));
+    expect(exact(error)).toBe(BigInt(minor));
   });
 });

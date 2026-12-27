@@ -157,6 +157,8 @@ describe('partitionSetupIn', () => {
     // In whatever schema: nothing tracks where it is, and written once more it is the same one.
     `drop function "App" . ${PARTITION_SIGNATURE};`,
     'DROP\nFUNCTION public.Ultimate_Maintain_Partitions CASCADE;',
+    // One statement drops several, and an overload of the name before it is not the one looked for.
+    `drop function "ultimate_maintain_partitions"(text, text, text, integer, bigint, timestamptz), ${PARTITION_SIGNATURE};`,
     `drop routine other(int, text), "public" . ${PARTITION_SIGNATURE.replace('timestamptz', 'timestamp with time zone')} restrict;`,
   ])('dropped by a migration it is written again, and `down` drops it: %s', (up) => {
     const setup = partitionSetupIn([{ up: first.up }, { up }]);

@@ -96,7 +96,9 @@ An error is about the row when it is a `TypeError`, `RangeError`, `SyntaxError` 
   list. To leave a row out, return `false`;
 - the rule threw on more of the rows it was asked about than it let through: then it is the rule. A row
   it refused does not count for it, since a rule may refuse before it comes to the part that fails. A
-  live screen that is open keeps the rows it shows and is brought up to date once the rule answers again;
+  live screen that is open keeps the rows it shows and is brought up to date once the rule answers again.
+  A page asks about its own rows and the next one: one that is full before it comes to the rows the rule
+  fails on is served, says that more follow, and the page that comes to them fails;
 - it was thrown with `row: null`: nothing was decided about anybody's row.
 
 **`or()` holds when one clause holds, whichever is written first** (`As of 2026-12`). A clause that throws

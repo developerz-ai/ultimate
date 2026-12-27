@@ -212,6 +212,24 @@ describe('a scoped policy composed into the read', () => {
       expect(rows).toHaveLength(2);
     });
 
+    test('is taken for applied by one that says so, and by no other that only counts them', async () => {
+      const counts = (options?: { readonly appliesNodes: boolean }) => {
+        resetQueries();
+        const provider = ({ nodes }: RowWindow): readonly Row[] =>
+          nodes?.length === 1 ? ALL.slice(0, 2) : ALL;
+        const target = query({
+          input: t.object({}),
+          policy: friends,
+          sql: () => from<Row>('scoped_rows', provider, options).orderBy('rank').limit(10),
+        }).named('counts');
+        return runQuery(target, {}, { ctx: ctxFor('org-a') });
+      };
+      expect(await counts({ appliesNodes: true })).toHaveLength(2);
+      for (const said of [undefined, { appliesNodes: false }]) {
+        await expect(counts(said)).rejects.toBeUltimateError('X_QUERY_SCOPE_UNCOMPOSABLE');
+      }
+    });
+
     test('and with no hop to watch the window is plain data, which a function may clone', async () => {
       const either = scoped(can<unknown, Row>('post:read'), (): readonly ScopeNode<Row>[] => [
         { or: [{ column: 'rank', op: 'lt', value: 3 }] },

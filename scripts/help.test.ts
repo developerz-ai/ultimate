@@ -81,6 +81,8 @@ describe('live tree · which script is for what', () => {
   test('a code its helper raises finds the script, and one a comment names does not', async () => {
     // Raised in `lib/pin-edit.ts`, which every ratchet that places a pin reaches.
     expect(await commands('X_PIN_EDIT_UNPLACED')).toContain('bun run scripts/fix-prose.ts');
+    // Raised in `preflight-step.ts`, beside the script and not in `lib/`.
+    expect(await commands('X_PREFLIGHT_STEP_FAILED')).toEqual(['bun run preflight']);
     const root = await mkdtemp(join(tmpdir(), 'help-codes-'));
     try {
       const script = (body: string): string =>

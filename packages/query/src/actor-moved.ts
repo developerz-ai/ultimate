@@ -110,9 +110,11 @@ function* insideOf(value: object): Generator<unknown> {
   else if (kind !== Object.prototype && kind !== null && !Array.isArray(value)) return;
   yield END;
   // Once, and as the property it is: asked for each time, a proxy may answer each time something else.
-  const length = Array.isArray(value)
-    ? Number(Object.getOwnPropertyDescriptor(value, 'length')?.value)
+  // Told anything but a number, no index is walked here and each is followed by its name below.
+  const told: unknown = Array.isArray(value)
+    ? Object.getOwnPropertyDescriptor(value, 'length')?.value
     : 0;
+  const length = typeof told === 'number' ? told : 0;
   for (let at = 0; at < length; at += 1) {
     const own = Object.getOwnPropertyDescriptor(value, at);
     if (own === undefined) yield HOLE;

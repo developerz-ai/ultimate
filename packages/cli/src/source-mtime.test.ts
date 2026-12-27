@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 // why: Bun has no temp-directory, recursive-remove or set-mtime native.
-import { mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync } from 'node:fs';
 // why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
@@ -86,6 +86,24 @@ describe('unit · newestSourceMtime', () => {
       for (let dir = dirname(path); dir !== '.'; dir = dirname(dir)) at(root, dir, 1000);
     }
     expect(await newestSourceMtime(root)).toBe(1_000_000);
+  });
+
+  // In the framework's own repository an edit of `packages/ui` moved the bytes of every app there,
+  // and `budgets` answered with the build before it.
+  test('a framework linked to its source is an input, one from the registry is not', async () => {
+    const root = await tree();
+    const beside = await tree();
+    const [page, test] = ['src/page.ts', 'src/page.test.ts'];
+    for (const path of [page, test]) await Bun.write(join(beside, path), 'export {};\n');
+    const scope = join(root, 'node_modules', '@ultimat3');
+    await Bun.write(join(scope, 'core', page), 'export {};\n');
+    at(root, 'node_modules/@ultimat3/core/src/page.ts', 8000);
+    symlinkSync(beside, join(scope, 'ui'), 'dir');
+    for (const path of [page, 'src']) at(beside, path, 1000);
+    at(beside, test, 9000);
+    expect(await newestSourceMtime(root)).toBe(1_000_000);
+    at(beside, page, 5000);
+    expect(await newestSourceMtime(root)).toBe(5_000_000);
   });
 
   test('app.config.ts and bun.lock count, outside every source glob', async () => {

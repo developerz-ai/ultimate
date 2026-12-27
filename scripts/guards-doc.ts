@@ -10,7 +10,7 @@
 //   bun run scripts/guards-doc.ts [--check | --write] [--json]
 
 // why: host-separator paths to each script; Bun ships no path API.
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { stripComments } from '../packages/core/src/source-mask';
 import { asksToWrite, parseScriptArgs } from './lib/args';
 import type { Finding } from './lib/log';
@@ -41,7 +41,7 @@ const codesIn = (source: string): readonly string[] =>
 
 /**
  * A module by its top-level declarations, `''` being its statements, and what each name it imports
- * is called in which `scripts/lib` module. Biome-formatted, so only a statement starts a line.
+ * is called in which module of `scripts/`. Biome-formatted, so only a statement starts a line.
  */
 interface ModuleText {
   readonly parts: ReadonlyMap<string, string>;
@@ -53,21 +53,23 @@ interface ModuleText {
 const DECLARED =
   /^(?:export )?(?:async )?(?:function\*?|const|let|class|interface|type|enum) ([\w$]+)/;
 const FROM_LIB =
-  /^(?:import|export)\s*(?:type\s*)?(?:\{([^}]*)\}\s*from\s*)?['"]\.\/(?:lib\/)?([a-z0-9-]+)(?:\.ts)?['"]/;
+  /^(?:import|export)\s*(?:type\s*)?(?:\{([^}]*)\}\s*from\s*)?['"](\.{1,2}\/[a-z0-9/-]+)(?:\.ts)?['"]/;
 
-function moduleText(source: string): ModuleText {
+function moduleText(source: string, path: string): ModuleText {
   const parts = new Map<string, string>();
   const imports = new Map<string, { readonly lib: string; readonly name: string }>();
   const loaded: string[] = [];
   for (const part of stripComments(source).split(/^(?=[a-z])/m)) {
-    const [taken, names, lib] = FROM_LIB.exec(part) ?? [];
-    if (taken === undefined) {
+    const [, names, from] = FROM_LIB.exec(part) ?? [];
+    const lib = from === undefined ? '' : `${posix.join(posix.dirname(path), from)}.ts`;
+    // What is imported from outside of `scripts/` is the framework's, whose codes are its own.
+    if (!lib.startsWith('scripts/')) {
       const name = DECLARED.exec(part)?.[1] ?? '';
       parts.set(name, `${parts.get(name) ?? ''}${part}`);
-    } else if (names === undefined) loaded.push(`scripts/lib/${lib}.ts`);
+    } else if (names === undefined) loaded.push(lib);
     else {
       for (const [, name = '', as = name] of names.matchAll(/([\w$]+)(?:\s+as\s+([\w$]+))?/g))
-        imports.set(as, { lib: `scripts/lib/${lib}.ts`, name });
+        imports.set(as, { lib, name });
     }
   }
   return { parts, imports, loaded };
@@ -100,13 +102,13 @@ export const SHARED_LIBS: ReadonlySet<string> = new Set(
 
 /**
  * A pin table (`scripts/lib/*-pins.ts`, `pin-raises`' own glob) is data: its `reason` sentences
- * NAME codes (`X_VERIFY_STEP_TIMEOUT`) and raise none.
+ * NAME codes (`X_VERIFY_STEP_TIMEOUT`) and raise none. So are the lists beside `error-map.ts`.
  */
 const contributesCodes = (lib: string): boolean =>
-  !SHARED_LIBS.has(lib) && !lib.endsWith('-pins.ts');
+  !SHARED_LIBS.has(lib) && !/(?:-pins|\/error-map-[a-z-]+)\.ts$/.test(lib);
 
 /**
- * The codes a script can raise: its own, and those of each `scripts/lib` declaration it reaches by
+ * The codes a script can raise: its own, and those of each declaration in `scripts/` it reaches by
  * name, through as many modules as that takes. By declaration and not by module: `registry-audit`
  * takes one sentence from `lib/release-preflight.ts` and runs none of its checks.
  */
@@ -118,6 +120,9 @@ export function codeReader(root: string): (file: string) => Promise<readonly str
     return known;
   };
   return async (file) => {
+    // Beside a script only what is named after it is part of it: `preflight-step.ts` of `preflight.ts`.
+    const ownPart = (lib: string): boolean =>
+      lib.startsWith('scripts/lib/') || lib.startsWith(file.replace(/\.ts$/, '-'));
     const codes = new Set<string>();
     // `undefined` is the whole module: the script itself, or one loaded for what it does.
     const reached = new Set([key(file, undefined)]);
@@ -132,7 +137,8 @@ export function codeReader(root: string): (file: string) => Promise<readonly str
         name === undefined ? imports.keys() : [name, ...(text.match(/[A-Za-z_$][\w$]*/g) ?? [])];
       for (const word of words) {
         const from = imports.get(word);
-        if (from !== undefined && contributesCodes(from.lib)) reached.add(key(from.lib, from.name));
+        if (from !== undefined && ownPart(from.lib) && contributesCodes(from.lib))
+          reached.add(key(from.lib, from.name));
         else if (from === undefined && parts.has(word)) reached.add(key(at, word));
       }
     }
@@ -145,7 +151,7 @@ const key = (file: string, name: string | undefined): string =>
 
 async function readModule(root: string, path: string): Promise<ModuleText> {
   const file = Bun.file(join(root, path));
-  return moduleText((await file.exists()) ? await file.text() : '');
+  return moduleText((await file.exists()) ? await file.text() : '', path);
 }
 
 /** `bun run <name>` where `package.json` names the script, else the path itself. */

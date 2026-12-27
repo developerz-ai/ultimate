@@ -3,8 +3,9 @@
 // `--randomize --seed` does the shuffle (Bun 1.4: file order AND test order, reproducible per
 // seed), so no file list is reordered here and the suite is the one the gate selects.
 
-import { type FailedTest, failedTests } from './flake-hunt-parse';
+import type { FailedTest } from './flake-hunt-parse';
 import { jsonDocument } from './lib/health-narrow';
+import { issueFailures, issueFinding, issueTail } from './lib/issue-text';
 import type { Finding } from './lib/log';
 import type { RunResult } from './lib/run';
 import { run } from './lib/run';
@@ -73,7 +74,7 @@ const findingOf = (value: unknown): Finding[] => {
   const one = rec(value);
   const [code, cause, fix] = [one?.['code'], one?.['cause'], one?.['fix']];
   return typeof code === 'string' && typeof cause === 'string' && typeof fix === 'string'
-    ? [{ code, cause, fix }]
+    ? [issueFinding({ code, cause, fix })]
     : [];
 };
 
@@ -92,7 +93,7 @@ export async function huntRound(input: {
     [...command, '--', '--randomize', `--seed=${seed}`],
     input.root,
   );
-  const tail = spawned.output.split('\n').slice(-TAIL_LINES).join('\n');
+  const tail = issueTail(spawned.output, TAIL_LINES);
   const doc = rec(jsonDocument(spawned.output));
   if (doc === undefined || typeof doc['ok'] !== 'boolean') {
     const unreadable: Finding = {
@@ -111,7 +112,7 @@ export async function huntRound(input: {
     seed,
     round,
     ok: doc['ok'] && spawned.ok,
-    failures: output.flatMap((text) => (typeof text === 'string' ? failedTests(text) : [])),
+    failures: output.flatMap((text) => (typeof text === 'string' ? issueFailures(text) : [])),
     findings: [
       ...list(doc['findings']).flatMap(findingOf),
       ...steps.flatMap((step) => list(step?.['findings']).flatMap(findingOf)),

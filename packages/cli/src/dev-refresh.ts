@@ -154,6 +154,8 @@ export function devRefresh(input: {
     closed = true;
     clearInterval(beat);
     for (const tab of tabs) {
+      // A second frame may wait here, and no third ever does: the stream ends with it. Held back until
+      // the tab reads, it would hold the drain too.
       catchUp(tab);
       tab.to.close();
     }

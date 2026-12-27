@@ -2,9 +2,10 @@
 // that answer from one process.
 
 import { describe, expect, test } from 'bun:test';
+import { unitsThatFit } from '../packages/cli/src/heavy-ledger';
 import { result } from './preflight-fixture';
 import { PREFLIGHT_RERUN_EACH, preflightSteps } from './preflight-plan';
-import { runCheap, runStep, scriptDocument } from './preflight-step';
+import { reservationOf, runCheap, runStep, scriptDocument } from './preflight-step';
 
 describe('a step', () => {
   test('scriptDocument finds the document among stderr noise, and refuses a non-document', () => {
@@ -15,6 +16,23 @@ describe('a step', () => {
     expect(scriptDocument('{"ok":"yes"}')).toBeUndefined();
     expect(scriptDocument('{"ok":tru')).toBeUndefined();
     expect(scriptDocument('nothing')).toBeUndefined();
+  });
+
+  test('a coverage step waits for all the gate it starts takes, a single test process does not', () => {
+    const steps = preflightSteps({ touched: ['cli'], moved: ['packages/cli/src/new.ts'] });
+    const [coverage, graph] = ['coverage cli', 'serve-graph'].map((name) =>
+      steps.find((step) => step.name === name),
+    );
+    if (coverage === undefined || graph === undefined) return expect.unreachable('not planned');
+    const held = reservationOf(coverage);
+    // The width it reserves is the width it is told to take.
+    expect(coverage.command.join(' ')).toContain(`--jobs ${String(held.units)} `);
+    const besideAnother = {
+      capacityMb: held.baseMb + held.units * held.unitMb,
+      usedMb: held.baseMb + held.unitMb,
+    };
+    expect(unitsThatFit({ ...held, ...besideAnother })).toBe(0);
+    expect(unitsThatFit({ ...reservationOf(graph), ...besideAnother })).toBeGreaterThan(0);
   });
 
   test('a red script with no finding, a crash and a red test each still name a finding', async () => {

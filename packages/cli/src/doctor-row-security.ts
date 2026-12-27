@@ -96,6 +96,8 @@ interface SchemaOpening {
    * and the schema's owner, who would give it to itself again: that is said of what the role owns.
    */
   readonly holders: string | null;
+  /** Who has the right from one of them: no revoke that spares these takes it from the holder. */
+  readonly handed: string | null;
 }
 
 /** The role `x db migrate` runs as, and the path it is configured with, as `search_path` takes one. */
@@ -158,7 +160,10 @@ async function openingsIn(client: DbClient): Promise<readonly Finding[]> {
       (select string_agg(distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end, ', ')
         from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE' and a.grantee <> n.nspowner
         and case when a.grantee = 0 then true else ${actsAs('a.grantee')}
-          and a.grantee is distinct from ${migrator?.oid ?? null}::oid end) as holders
+          and a.grantee is distinct from ${migrator?.oid ?? null}::oid end) as holders,
+      (select string_agg(distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end, ', ')
+        from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE' and a.grantor <> n.nspowner
+        and ${actsAs('a.grantor')} and a.grantor is distinct from ${migrator?.oid ?? null}::oid) as handed
     from pg_namespace n where (n.nspname = any (current_schemas(false))
       or has_schema_privilege(${migrator?.oid ?? null}::oid, n.oid, 'USAGE') and exists (
         select 1 from regexp_matches(${used}::text, '"((?:[^"]|"")*)"|([^",[:space:]]+)', 'g') m
@@ -213,9 +218,10 @@ const memberFinding = (migrator: string, members: string): Finding => ({
 });
 
 function openingFinding(opening: SchemaOpening, migrator: string | null): Finding {
-  const { spelled, holders } = opening;
+  const { spelled, holders, handed } = opening;
   const grant = `grant create on schema ${spelled} to `;
-  const revoke = `revoke create on schema ${spelled} from ${holders}`;
+  const revoke = `revoke create on schema ${spelled} from ${holders}${handed === null ? '' : ' cascade'}`;
+  const loses = handed === null ? '' : `${singleLine(handed)} has it from there and loses it too; `;
   // Its own right first: a migrator may have had it through PUBLIC alone.
   const statement = migrator === null ? revoke : `${grant}${migrator}; ${revoke}`;
   const unknown =
@@ -225,7 +231,7 @@ function openingFinding(opening: SchemaOpening, migrator: string | null): Findin
   return {
     code: 'X_DB_ROW_SECURITY_BYPASSED',
     cause: `database.rowSecurity is on and the serving role ${JSON.stringify(opening.role)} may create in schema ${JSON.stringify(opening.schema)}, where migrations work, and a role that serves is to make nothing there`,
-    fix: `psql "$DATABASE_URL" -c ${quoteArg(statement)}   # DATABASE_URL as ${singleLine(opening.owner)}, which owns the schema; ${unknown}another tool that creates there needs a grant of its own first`,
+    fix: `psql "$DATABASE_URL" -c ${quoteArg(statement)}   # DATABASE_URL as ${singleLine(opening.owner)}, which owns the schema; ${unknown}${loses}another tool that creates there needs a grant of its own first`,
     docs: errorDocsUrl('X_DB_ROW_SECURITY_BYPASSED'),
     at: APP_CONFIG_FILE,
   };

@@ -28,6 +28,9 @@ describe('unit · shipped guard · unzoned-date', () => {
     const time = await findingsFor('export const t = (at: Date) => at.toTimeString ();');
     expect(time.map((finding) => finding.code)).toEqual(['X_UNZONED_DATE']);
     expect(time[0]?.fix).toContain("toLocaleTimeString(currentLocale(), { timeZone: 'UTC' })");
+    // It takes no options, whatever it is handed: the zone cannot go into them.
+    const handed = await findingsFor('export const h = (at: Date) => at.toDateString(undefined);');
+    expect(handed[0]?.fix).toBe(String(date[0]?.fix));
     // The lookup is by method name: `toLocaleString` must not resolve off a prototype.
     const bare = await findingsFor(
       "export const n = (count: number) => count.toLocaleString('en');",
@@ -75,6 +78,9 @@ describe('unit · shipped guard · unzoned-date', () => {
     expect(await fixOf("count.toLocaleString('en', { style: 'percent' })")).toContain(
       'new Intl.NumberFormat(',
     );
+    // Its own form is code as well, with `n` for the number: a `…` in it does not parse.
+    const [, number = ''] = /n → (.+?) instead/.exec(await fixOf('n.toLocaleString()')) ?? [];
+    expect(number).toBe('new Intl.NumberFormat(currentLocale()).format(n)');
   });
 
   test('a zone written as a key, a shorthand or beside timeZoneName satisfies it', async () => {

@@ -3,7 +3,7 @@
 // that role may create where the migrator does; with the flag off it never connects. Skips unless
 // `TEST_DATABASE_URL` is set.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs'; // why: Bun has no mkdtemp and no recursive remove.
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
@@ -20,6 +20,8 @@ import {
 const url = Bun.env['TEST_DATABASE_URL'] ?? '';
 const ROLE = 'x_doctor_rls_probe';
 const env = { ROLE: 'web' };
+// A database of its own and a few hundred statements: a busy machine needs more than five seconds.
+setDefaultTimeout(30_000);
 
 async function app(rowSecurity: boolean): Promise<string> {
   const root = mkdtempSync(join(tmpdir(), 'x-doctor-rls-'));
@@ -262,6 +264,18 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
         `function public.mine() owner to "${migrator}"`,
       );
       await server.execute(raw('drop function mine()'));
+      // A right it handed on: Postgres refuses the revoke unless that one goes too, and whose it is
+      // is said, since the command takes it from them.
+      await server.execute(raw(`create role ${name}_c`));
+      await server.execute(raw(`grant create on schema public to ${ROLE} with grant option`));
+      const handing = postgresClient({ url: bound.toString(), profile: { max: 1 } });
+      await handing.execute(raw(`grant create on schema public to ${name}_c`));
+      await handing.close();
+      const handed = (await warned()).at(-1)?.fix ?? '';
+      const ends = /^psql "\$DATABASE_URL" -c '([^']+)'/.exec(handed)?.[1] ?? '';
+      for (const statement of ends.split('; ')) await server.execute(raw(statement));
+      expect(handed).toContain(`${name}_c has it from there and loses it too`);
+      expect(await warned()).toHaveLength(1);
       // And where nothing says who it is, the command names nobody it cannot know.
       await server.execute(raw('drop table x_migrations'));
       const fix = (await warned())[0]?.fix ?? '';
@@ -272,7 +286,7 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
     } finally {
       await server?.close();
       await admin.execute(raw(`drop database if exists ${name} with (force)`));
-      await admin.execute(raw(`drop role if exists ${migrator}, ${name}_a, ${name}_b`));
+      await admin.execute(raw(`drop role if exists ${migrator}, ${name}_a, ${name}_b, ${name}_c`));
       await admin.close();
     }
   });

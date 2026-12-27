@@ -3,10 +3,10 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 // why: Bun has no mkdtemp, recursive remove, mkdir or symlink.
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os'; // why: Bun exposes no tmpdir().
-import { join } from 'node:path'; // why: Bun exposes no path-join primitive.
-import { frameworkVersions } from './budgets-inputs';
+import { dirname, join } from 'node:path'; // why: Bun exposes no path-join primitive.
+import { frameworkVersions, linkedSources } from './budgets-inputs';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -88,5 +88,43 @@ describe('unit · frameworkVersions', () => {
     const root = await mkdtemp(join(tmpdir(), 'x-budgets-inputs-none-'));
     roots.push(root);
     expect(await frameworkVersions(root)).toBeUndefined();
+  });
+});
+
+describe('unit · linkedSources', () => {
+  /** `at` as a link to `folder`, both below `root`. */
+  const link = async (root: string, at: string, folder: string): Promise<void> => {
+    await mkdir(join(root, folder), { recursive: true });
+    await mkdir(dirname(join(root, at)), { recursive: true });
+    await symlink(join(root, folder), join(root, at), 'dir');
+  };
+  const made = async (): Promise<string> => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'x-budgets-linked-')));
+    roots.push(root);
+    return root;
+  };
+  const scope = 'node_modules/@ultimat3';
+
+  test('every package a link leads to, through the links of each, and one time each', async () => {
+    const root = await made();
+    await link(root, `app/${scope}/cli`, 'packages/cli');
+    await link(root, `packages/cli/${scope}/render`, 'packages/render');
+    // Two that name each other end.
+    await link(root, `packages/render/${scope}/cli`, 'packages/cli');
+    await link(root, `app/apps/web/${scope}/effects`, 'packages/effects');
+    await link(root, `${scope}/ui`, 'packages/ui');
+    expect([...(await linkedSources(join(root, 'app')))].sort()).toEqual(
+      ['cli', 'effects', 'render', 'ui'].map((name) => join(root, 'packages', name, 'src')),
+    );
+  });
+
+  test('none for an install from the registry, however its folders are linked', async () => {
+    const root = await made();
+    await pkg(root, '@ultimat3/core', '33.3.0');
+    const store = `node_modules/.bun/@ultimat3+ui@33.3.0/${scope}/ui`;
+    await link(root, `${scope}/ui`, store);
+    await link(root, `apps/web/${scope}/ui`, store);
+    expect(await linkedSources(root)).toEqual([]);
+    expect(await linkedSources(await made())).toEqual([]);
   });
 });
