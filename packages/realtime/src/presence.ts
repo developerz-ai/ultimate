@@ -74,8 +74,12 @@ export class PresenceRegistry {
   readonly #ttlMs: number;
   readonly #maxMembers: number;
   readonly #nodeId: string;
-  /** Diffing cache only — the truth is always `transport.shared`. Safe to lose. */
-  readonly #seen = new Map<string, Set<string>>();
+  /**
+   * Diffing cache only — the truth is always `transport.shared`. Safe to lose. Each id with the number of
+   * the last join said here of it, by which a sweep knows one who came as it was reading.
+   */
+  readonly #seen = new Map<string, Map<string, number>>();
+  #joins = 0;
   /** Per topic this node LEADS: the roster on its lease, as written. */
   readonly #shipped = new Map<string, string>();
   /** Per topic this node FOLLOWS: the ids the leader's lease last named. */
@@ -134,7 +138,7 @@ export class PresenceRegistry {
   }
 
   async #sayJoined(name: Topic, member: PresenceMember): Promise<void> {
-    this.#track(name).add(member.id);
+    this.#joined(name, member.id);
     await this.#emit(name, 'join', [member]);
   }
 
@@ -160,7 +164,7 @@ export class PresenceRegistry {
       updatedAt,
     };
     await this.#write(name, member);
-    this.#track(name).add(member.id);
+    this.#joined(name, member.id);
     await this.#emit(name, current ? 'update' : 'join', [member]);
     return member;
   }
@@ -188,44 +192,51 @@ export class PresenceRegistry {
       await this.#emit(name, 'leave', gone);
     } catch (error) {
       // Asked for again: a pass that found the room empty meanwhile has dropped the set above.
-      for (const member of gone) this.#track(name).add(member.id);
+      for (const member of gone) this.#saw(name, member.id);
       throw error;
     }
   }
 
-  /** Who is there. Not one of this node's seats that is being taken out, or that nobody was told of yet. */
+  /** Whom the bus has, all of them: a seat of this node's too that is on its way in or out. */
   async list(name: Topic): Promise<readonly PresenceMember[]> {
     const entries = await this.#transport.shared.entries(this.#key(name));
     const members: PresenceMember[] = [];
     for (const entry of entries) {
       const member = parseMember(entry.member, entry.value);
-      if (member && this.seats.shows(name, member)) members.push(member);
+      if (member) members.push(member);
     }
     members.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     return members;
   }
 
   /**
-   * What a full-set frame carries. `list` stays the whole set because the sweep decides who left by
-   * differencing it — capping *that* would report every member past the cap as gone.
+   * What a full-set frame carries: not one of this node's seats that is being taken out, or that nobody
+   * was told of yet. `list` stays the whole set because the sweep decides who left by differencing it —
+   * capping *that* would report every member past the cap as gone, and hiding a seat there whoever is
+   * on their way in.
    */
   async roster(name: Topic): Promise<PresenceRoster> {
-    const members = await this.list(name);
+    const members = (await this.list(name)).filter((member) => this.seats.shows(name, member));
     return { members: members.slice(0, this.#maxMembers), total: members.length };
   }
 
-  /** Turns TTL expiry into explicit `leave` frames. Called on an interval by the `sync` node. */
+  /**
+   * Turns TTL expiry into explicit `leave` frames. Called on an interval by the `sync` node. One who came
+   * after the read began is not in it and is not gone: only who was known before is, and was not said to
+   * join since.
+   */
   async sweep(name: Topic): Promise<readonly PresenceMember[]> {
+    const before = new Map(this.#track(name));
     const live = await this.list(name);
     const liveIds = new Set(live.map((member) => member.id));
     const tracked = this.#track(name);
     const gone: PresenceMember[] = [];
-    for (const id of tracked) {
-      if (!liveIds.has(id)) {
+    for (const [id, join] of tracked) {
+      if (!liveIds.has(id) && before.get(id) === join) {
         gone.push({ id, actorId: null, meta: {}, updatedAt: this.#clock.now().getTime() });
       }
     }
-    for (const id of liveIds) tracked.add(id);
+    for (const id of liveIds) this.#saw(name, id);
     if (gone.length > 0) await this.#sayLeft(name, gone);
     return gone;
   }
@@ -305,13 +316,15 @@ export class PresenceRegistry {
     const now = new Set(roster);
     // Dropped by the leader while it is alive means the leader announced it.
     for (const id of this.#heard.get(name) ?? []) if (!now.has(id)) tracked.delete(id);
-    for (const id of now) tracked.add(id);
+    for (const id of now) this.#saw(name, id);
     this.#heard.set(name, now);
   }
 
   /** The leader's roster, written onto its lease when it changed. */
   async #ship(name: Topic): Promise<void> {
-    const ids = [...(this.#seen.get(name) ?? [])].sort().slice(0, PRESENCE_LEASE_ROSTER_LIMIT);
+    const ids = [...(this.#seen.get(name)?.keys() ?? [])]
+      .sort()
+      .slice(0, PRESENCE_LEASE_ROSTER_LIMIT);
     const value = JSON.stringify(ids);
     if (this.#shipped.get(name) === value) return;
     this.#shipped.set(name, value);
@@ -339,12 +352,22 @@ export class PresenceRegistry {
     return `${PRESENCE_KEY_PREFIX}.${name}`;
   }
 
-  #track(name: Topic): Set<string> {
+  #track(name: Topic): Map<string, number> {
     const existing = this.#seen.get(name);
     if (existing) return existing;
-    const created = new Set<string>();
+    const created = new Map<string, number>();
     this.#seen.set(name, created);
     return created;
+  }
+
+  #saw(name: Topic, id: string): void {
+    const tracked = this.#track(name);
+    if (!tracked.has(id)) tracked.set(id, 0);
+  }
+
+  #joined(name: Topic, id: string): void {
+    this.#joins += 1;
+    this.#track(name).set(id, this.#joins);
   }
 
   async #write(name: Topic, member: PresenceMember): Promise<void> {
@@ -369,10 +392,14 @@ export class PresenceRegistry {
   ): Promise<void> {
     if (!this.#hub) return;
     // A client refuses a roster past `FRAME_LIMITS.members` whole, so one oversized leave (a sweep
-    // after a node died with its room) would reach every subscriber as nothing at all.
+    // after a node died with its room) would reach every subscriber as nothing at all. All in one turn:
+    // who comes back between two frames is said to join after both.
+    const frames: Promise<void>[] = [];
     for (let at = 0; at < members.length; at += FRAME_LIMITS.members) {
-      await this.#hub.emit(name, presenceEvent(op, members.slice(at, at + FRAME_LIMITS.members)));
+      const event = presenceEvent(op, members.slice(at, at + FRAME_LIMITS.members));
+      frames.push(this.#hub.emit(name, event));
     }
+    await Promise.all(frames);
   }
 }
 

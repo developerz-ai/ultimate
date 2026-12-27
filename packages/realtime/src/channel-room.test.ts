@@ -313,7 +313,8 @@ test('one who was taken out by a step that was refused, and is let in again, is 
   await answer('yes');
   await away;
   expect([await at.inside(), await at.shown()]).toEqual([['ada'], ['ada']]);
-  expect(await at.told()).toEqual([]);
+  // Said again, for a sweep may have told of her end meanwhile.
+  expect(await at.told()).toEqual(['join ada']);
 });
 
 test('and is shown again to a room that was told of their end by a word that was refused', async () => {
@@ -337,6 +338,39 @@ test('and is shown again to a room that was told of their end by a word that was
   await away;
   expect(await at.told()).toEqual(['join ada']);
   expect(await at.shown()).toEqual(['ada']);
+});
+
+test('a word of one that is on its way as their seat is held is followed by the word of their end', async () => {
+  const at = await lobby();
+  const word = gate(at.hub.emit.bind(at.hub), (next) => {
+    at.hub.emit = next;
+  });
+  const entering = at.enter();
+  await word.reached;
+  slow = true;
+  const changing = at.changed('s-1', member('bob'));
+  expect([await at.told(), await at.shown()]).toEqual([[], []]);
+  word.go();
+  await entering;
+  expect(await at.told()).toEqual(['join ada', 'leave ada']);
+  await answer('yes');
+  await changing;
+  expect(await at.told()).toEqual(['join bob']);
+});
+
+test('one whose join was refused before anybody heard it is still said to leave, by their name', async () => {
+  const at = await lobby();
+  const { hub } = at;
+  const emit = hub.emit.bind(hub);
+  hub.emit = async () => {
+    hub.emit = emit;
+    return JSON.parse('{');
+  };
+  await expect(at.enter()).rejects.toThrow(SyntaxError);
+  expect([await at.told(), await at.shown()]).toEqual([[], []]);
+  // The node cannot know that nobody did. It is not said of Bob, whom they are told of next.
+  await at.changed('s-1', member('bob'));
+  expect(await at.told()).toEqual(['leave ada', 'join bob']);
 });
 
 test('a member that was written and not announced is not on this node’s roster', async () => {

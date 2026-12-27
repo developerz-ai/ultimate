@@ -36,7 +36,7 @@ interface Seat {
   running: Promise<void> | undefined;
   /** Tries of the removal that is due, one after the other: a write that failed is none of them. */
   tries: number;
-  /** Given up on while nobody holds it: the bus lets the entry go by then, and this is forgotten. */
+  /** While nobody holds it, its socket open or not: the bus lets the entry go by then, and this is forgotten. */
   until: number;
 }
 
@@ -104,11 +104,20 @@ export class PresenceSeats {
     return sure && member?.actorId === actorId && admitted(seat) === actorId;
   }
 
+  /** The seats kept. */
+  get size(): number {
+    let size = 0;
+    for (const seats of this.#seats.values()) size += seats.size;
+    return size;
+  }
+
   /** Forget the seats that were given up on, once the bus has let their entries go. */
   prune(): void {
     const now = this.#steps.now();
     for (const [id, seats] of this.#seats) {
-      for (const [name, seat] of seats) if (seat.until <= now) seats.delete(name);
+      // One that is under way is being taken again, or taken out: it says itself how long it is kept.
+      for (const [name, seat] of seats)
+        if (seat.running === undefined && seat.until <= now) seats.delete(name);
       if (seats.size === 0) this.#seats.delete(id);
     }
   }
@@ -139,7 +148,7 @@ export class PresenceSeats {
     } finally {
       // With no turn between the last look and here: whoever asks from now on starts anew.
       seat.running = undefined;
-      seat.until = seat.socket.closed ? this.#steps.now() + this.#steps.ttlMs : Infinity;
+      seat.until = admitted(seat) === undefined ? this.#steps.now() + this.#steps.ttlMs : Infinity;
       if (this.#isEmpty(seat)) this.#forget(seat);
     }
   }
@@ -180,6 +189,9 @@ export class PresenceSeats {
       // There from here on, for all anybody knows: a write that is refused may have been stored.
       bus.member = member;
       bus.sure = false;
+      // An entry that has to be put may have been away, and a sweep, of any node, says so to the room: it is
+      // told of them anew, and told of their end if that comes first.
+      room.sure = false;
       seat.renew = false;
       await this.#steps.put(name, member);
       bus.sure = true;
@@ -194,11 +206,7 @@ export class PresenceSeats {
     }
     if (!seat.renew) return false;
     seat.renew = false;
-    if (!(await this.#steps.touch(name, socket.id))) {
-      // Expired. The others may show them still: told anew, and told of their end if that comes first.
-      bus.member = undefined;
-      room.sure = false;
-    }
+    if (!(await this.#steps.touch(name, socket.id))) bus.member = undefined; // Expired.
     return true;
   }
 }
