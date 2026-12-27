@@ -517,7 +517,7 @@ await invitee.close();
 
 ## Counting what the e2e browser sent
 
-`As of 2026-12`. `session.requests()` answers every request as `METHOD url` and `session.sockets()` every WebSocket url, from pages and from dedicated, shared and service workers, in the order Chrome first reported them: one page's or worker's own is the order it sent them, and between two of them it proves nothing. Both logs run for the whole browser, across files: read them from a mark.
+`As of 2026-12`. `session.requests()` answers each request the driver saw as `METHOD url` and `session.sockets()` each WebSocket url, from pages and from dedicated, shared and service workers, in the order Chrome first reported them: one page's or worker's own is the order it sent them, and between two of them it proves nothing. Both logs run for the whole browser, across files: read them from a mark. What the driver does not see is in the last rows of the table: an empty list is no proof that nothing was sent.
 
 ```ts
 import { e2eBaseUrl, e2eBrowser, expect } from '@ultimat3/testing';
