@@ -315,10 +315,12 @@ sizes one admitted lane. Its pool widths are ceilings, not four simultaneous res
 including the tracked app's whole build and verify tree. The startup report gives available bytes,
 lane ceilings and a worker plan for each selected parallel suite before the first step runs.
 
-**An overlap also has to fit the limit at its measured peak**, `As of 2026-12-23`. The lanes above
-share the run's budget, a courtesy to the machine; past the LIMIT (the lower of cgroup `memory.high` and
-`memory.max`, else RAM) the kernel stalls the run or kills it. A step runs beside `live` only while the gate's parent, the serial suite and every
-admitted step's peak sum to no more than it. A step that does not fit runs in its turn.
+**An overlap also has to fit its mode's peak ceiling**, `As of 2026-12`.
+The lane bookings divide the run's spendable budget. Separately, the sum of the parent, the serial
+suite and the admitted steps must fit the lower of 12 GiB and the effective memory limit in shared
+mode. CI uses the effective memory limit alone: the lower of cgroup `memory.high` and `memory.max`,
+or host RAM without a finite cgroup cap. A step that does not fit runs in its turn. Passing this
+admission check does not prove that a run fits the fleet reservation ceiling, which includes headroom.
 
 | Peak (`packages/cli/src/heavy-weights.ts`) | MiB | What |
 |---|---|---|
@@ -344,23 +346,14 @@ the sum of independent pool maxima.
 
 ## Matched local profile
 
-The change is on `main` (commit `91fe4b0a8`, PR #1646, an ancestor of HEAD `f2ad1dca5`). The
-before revision is `fb37ecdcd`, its parent; both trees are local. The gate sizes concurrent work
-from the effective cgroup cap (`memory-limit.ts:30`, `test-workers.ts:225`), reports the plan before
-step 1 (`verify-memory.ts:99`), and samples whole-tree RSS (`process-tree.ts:159`).
+Historical diagnostics from the earlier sizing change (`91fe4b0a8`, PR #1646). None is a matched
+full-gate baseline for the current scheduler.
 
 | Reading | Value | Conditions |
 |---|---|---|
 | Fleet maximum | 17,057 MiB | Max over 34 manual-mode runs of the deployed gate; no worker attribution, not a local baseline |
 | Unmatched local diagnostic sample | 7775.17578125 MiB at `2026-12-03T23:44:02.582Z` | 4 CPUs; `e2e` and `live` active; workers 6889.09375 MiB, parent 886.08203125 MiB, unclassified 0 MiB; revision, cgroup cap, services and cache state not recorded |
 | Diagnostic run outcome | exit 1, seven steps skipped | lint red; not a gate verdict, so its peak is diagnostic only |
-| Diagnostic peak minus 10,240 MiB target | -2464.82421875 MiB | Signed difference only; this unmatched sample does not establish that the target was met |
-| After matched gate run | not established | No green, matched pair exists; see below |
-
-A matched pair needs the complete gate on both revisions with identical setup: a cold `.x` cache,
-CPU allowance, cgroup cap, selections and the services from
-`docker/docker-compose.test.yml`/`docker/test-services.env`. The revision under test is built by
-the repo's own setup; two source trees alone are not enough. `As of 2026-12`.
 
 An archive pair was attempted on this box: both revisions were exported, installed, and run with
 8 CPUs, the services up and `ULTIMATE_TEST_MEMORY_BUDGET=10g`. Neither run was a gate run:
@@ -368,17 +361,23 @@ unbuilt workspace `.d.ts` files and cross-linked package types produced thousand
 both sides failed typecheck before the remaining steps. Those peaks (about 5.6 GB before and
 2.5 GB after, one step each) are not comparable and are not evidence of the gate's peak.
 
-The sizing limits are pinned by CLI tests: `memoryLimit()` reads the effective cgroup cap,
-`shareBytes()` caps non-CI sizing at 10 GiB without an effective cgroup cap and 16 GiB with one;
-CI uses the whole memory limit. The startup lines report
-the memory source, usable budget and each suite's planned width before work starts. To close the
-measurement, run `bun run setup` on each revision in turn on the same box, then the complete gate
-(no `--only`, no `--workers` override) with the same CPU allowance and cgroup cap. Record each
-stderr tail: the timestamped `peak memory … MiB` line, its simultaneous phases and pools, exit
-status and skip count. Publish the pair only when the candidate exits 0 with no skips, then report
-both peaks, confirm the after peak is below 16,384 MiB, and give after peak minus 10,240 MiB with
-its sign. The 16 GiB ceiling and 10 GiB target are profiling thresholds for whole-tree RSS, not
-enforced RSS bounds. The sizing limits do not establish a measured gate result.
+Capture the unmodified base before tuning. Run `bun run setup` on each revision, verify that required
+workspace declarations and links are present, and use the test-service recipe it prints. Match tool
+versions, CPU allowance, effective cgroup limit, service topology, ledger state and initial `.x`
+cache and compiler build-info state. Run the full `bun run verify` in manual mode, with default
+workers and no step selection or shard.
+
+Keep the verdict and stderr outside the checkout. Record the startup memory source, budget and
+widths, plus the timestamped peak, same-sample phases and pools, and elapsed time.
+`scripts/heavy-peak.ts` samples a command's whole-tree RSS every 200 ms for a separate RSS reading.
+Confirm the fleet metric, headroom and rounding before translating either peak to a reservation.
+If the fleet charges cgroup memory, use a fresh per-run cgroup peak for each reservation and keep
+the RSS breakdown for attribution only.
+
+Require a green candidate with unchanged check coverage. Compare step and suite counts, separating
+the existing app-only exemptions in `x.verify.json` from new skips. Report both peaks, both fleet
+reservations and the elapsed-time change. The candidate reservation must be strictly below
+16,384 MiB; report its signed difference from 10,240 MiB. These reservation thresholds do not cap RSS.
 
 ## Skipping the build's duplicate preflight
 
