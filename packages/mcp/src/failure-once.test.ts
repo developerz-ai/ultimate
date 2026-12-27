@@ -208,6 +208,7 @@ describe('a tool that fails once', () => {
     }
   });
 
+  // was: "a catalog cut short by the caller who hung up is nobody’s failure"
   test.each(['tools/list', 'tools/call'])(
     'a catalog cut short by the caller who hung up is nobody’s failure, nor is its answer to %s raised',
     async (method) => {

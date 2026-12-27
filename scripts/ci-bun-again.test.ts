@@ -21,6 +21,7 @@ const stepsOf = async (name: string): Promise<readonly Step[]> => {
 };
 
 describe('unit · Bun is asked for again when its download is refused', () => {
+  // was: "one pin and one version, and the second only after a refused first"
   test('one pin and one version, and each try only after a refused one', async () => {
     const steps = await stepsOf('bun');
     const tries = steps.filter((step) => step.uses !== undefined);

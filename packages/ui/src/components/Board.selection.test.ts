@@ -249,6 +249,7 @@ describe('Board selection with a callback', () => {
     expect(seen).toEqual([]);
   });
 
+  // was: "without a callback no long press is bound"
   test('a callback that comes after the card is built hears it; with none the press is the browser’s', () => {
     jest.useFakeTimers();
     const seen: RowSelection[] = [];

@@ -175,6 +175,7 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (name, open) =>
     expect(after?.updatedAt.getTime()).toBeGreaterThan(CREATED.getTime());
   });
 
+  // was: "of two rows left with one key, the one with the lowest id is kept up to date"
   test('of two rows left with one key, the one with the lowest id is kept up to date, and both are named', async () => {
     const ids = ['c', 'a', 'b'].map((last) => `00000000-0000-7000-8000-00000000000${last}`);
     for (const id of ids) await db.plans.insert({ id, region: null, code: 'pro', price: 1 });

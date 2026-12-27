@@ -232,6 +232,7 @@ describe.skipIf(noBrowser)('a save reaches the open tab', () => {
     TEST_MS,
   );
 
+  // was: "a page that moved to another address leaves the 404 of the app, which goes when it is back"
   test(
     'a page whose file is deleted leaves the 404 of the app, which goes when it is back',
     async () => {
