@@ -152,7 +152,15 @@ describe('live process · what nothing reads is refused before anything runs', (
       '--json',
     ]);
     expect(merge.code).toBe(1);
-    expect(merge.out).toContain('--only is for a run of the gate');
+    expect(answerOf(merge.out)).toMatchObject({
+      findings: [{ fix: 'bun run scripts/verify.ts merge no-part.json --json' }],
+    });
+    // The list was dropped for the edit. On a regression the name it is given lowers nothing.
+    const effects = 'scripts/side-effects.ts';
+    const listed = await ran(effects, ['--unpin', 'no/such', '--explain', '--json']);
+    expect(answerOf(listed.out)).toMatchObject({
+      findings: [{ code: 'X_CLI_BAD_FLAG', fix: `bun run ${effects} --explain --json` }],
+    });
   });
 
   test("a script's own refusal is a finding too, never a stack trace", async () => {

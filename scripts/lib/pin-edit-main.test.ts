@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { parseScriptArgs } from './args';
 import { PIN_WHY_PLACEHOLDER } from './pin-edit';
 import type { PinEditSpec } from './pin-edit-main';
-import { draftsPins, writePinResult, writePins } from './pin-edit-main';
+import { draftsPins, PIN_EDIT_FLAGS, writePinResult, writePins } from './pin-edit-main';
 
 const made: string[] = [];
 afterAll(async () => {
@@ -84,10 +84,12 @@ describe('writePins', () => {
 });
 
 describe('draftsPins — one line, one edit', () => {
-  const drafts = (...argv: string[]) => draftsPins(parseScriptArgs(argv));
+  const drafts = (...argv: string[]) => draftsPins(parseScriptArgs(argv, PIN_EDIT_FLAGS));
   test('a raise beside a lowering is refused, and so is a list beside either', () => {
     expect(() => drafts('--write-pin', 'core', '--unpin', 'core')).toThrow('two different runs');
-    expect(() => drafts('--explain', '--write-pin', 'core')).toThrow('two different runs');
+    expect(() => drafts('--explain', '--write-pin', 'core')).toThrow(
+      '--explain takes no --write-pin',
+    );
     expect([drafts('--write-pin', 'core'), drafts('--unpin', 'core'), drafts()]).toEqual([
       true,
       false,

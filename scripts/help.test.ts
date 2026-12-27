@@ -9,8 +9,10 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive; Bun.write takes one already joined.
 import { join } from 'node:path';
 import { VERIFY_STEP_NAMES } from '@ultimat3/cli';
-import { findScripts, SCRIPTS } from './help';
+import { stripComments } from '../packages/core/src/source-mask';
+import { findScripts, SCRIPTS, WRITES } from './help';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
+import { headerText } from './lib/script-usage';
 
 // `findScripts` reads every script in the tree, so the file runs on the repo-scan backstop.
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
@@ -112,6 +114,72 @@ describe('live tree · which script is for what', () => {
 
   test('a script that writes by default is listed in the form that reports', async () => {
     expect(await commands('schema-dumps')).toEqual(['bun run schema-dumps --check']);
+  });
+
+  // `help test-weights` printed the form that overwrites the committed weights.
+  test('a script that writes when it is run as asked is shown by its --help, and says so', async () => {
+    const [weights] = await findScripts(repoRoot(), ['scripts/test-weights.ts']);
+    expect(weights?.command).toBe('bun run scripts/test-weights.ts --help');
+    expect(weights?.does).toEndWith(' (writes: bun run scripts/test-weights.ts .x/ci-run/*)');
+    // One with a dry run is shown in that.
+    expect(await commands('scripts/release.ts')).toContain(
+      'bun run scripts/release.ts --bump minor --dry-run',
+    );
+  });
+
+  test('every script that writes a file is known to: on the list, behind a flag, or named here', async () => {
+    // Writes only for a flag its command does not hold, to CI's own output, or to a scratch folder.
+    const harmless = new Set(
+      [
+        'bench/boot-vs-files.bench',
+        'coverage-gate',
+        'deploy-proof-due',
+        'readme-fences',
+        'release-rehearsal',
+        'side-effects',
+        'test-typecheck-gate',
+        'tutorial-run',
+        'wiki-fences',
+      ].map((name) => `scripts/${name}.ts`),
+    );
+    const unsorted: string[] = [];
+    for (const path of new Bun.Glob('scripts/**/*.ts').scanSync({ cwd: repoRoot() })) {
+      const file = path.replaceAll('\\', '/');
+      if (/\.test\.ts$|\.fixtures\.|-child\.ts$/.test(file)) continue;
+      if (WRITES.has(file) || harmless.has(file)) continue;
+      const source = await Bun.file(join(repoRoot(), file)).text();
+      const usage = headerText(source).find((line) => line.trim().startsWith('bun ')) ?? '';
+      const runs = source.includes('import.meta.main') && (usage !== '' || !/\/.*\//.test(file));
+      // `--out <file>`: written where it is given alone, which is how each of these asks for it.
+      const code = stripComments(source).replaceAll(
+        /if \((?:typeof )?(?:args\.)?out\b[^\n]*Bun\.write\(/g,
+        '',
+      );
+      const writes = /\bBun\.write\((?!\s*Bun\.stdout)|\bwriteFile(?:Sync)?\(/.test(code);
+      if (runs && writes && !/--(?:write|check|dry-run)\b/.test(usage)) unsorted.push(file);
+    }
+    expect(unsorted).toEqual([]);
+  });
+
+  test('the command shown for a script that writes is one that only reads', async () => {
+    const all = await findScripts(repoRoot(), ['']);
+    for (const file of WRITES) {
+      const [entry, ...rest] = all.filter((one) => one.command.includes(` ${file}`));
+      expect(rest, file).toEqual([]);
+      expect(entry?.command, file).toMatch(/^bun run \S+ --help$|^head -n \d+ \S+$/);
+      expect(entry?.does, file).toContain(' (writes: bun run ');
+      for (const one of SCRIPTS.filter((listed) => listed.command.includes(file)))
+        expect(one.does).toContain('(writes)');
+    }
+  });
+
+  test('a code every script can raise is one line, and not every script', async () => {
+    const [first, ...own] = await findScripts(repoRoot(), ['X_CLI_BAD_FLAG']);
+    expect(first?.command).toBe('bun run scripts/<name>.ts --help');
+    expect(first?.does).toContain('any script can raise X_CLI_BAD_FLAG');
+    // Those that raise it for a reason of their own.
+    expect(own.map((entry) => entry.command).join('\n')).toContain('scripts/tag-on-origin.ts');
+    expect(own.length).toBeLessThan(60);
   });
 
   test('every script says what it does: an entry without a sentence helps nobody', async () => {

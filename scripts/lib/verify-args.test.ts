@@ -4,7 +4,6 @@ import { parseScriptArgs } from './args';
 import {
   REPO_GATE,
   readVerifyArgs,
-  refuseRunFlags,
   VERIFY_FLAGS,
   VERIFY_KNOWN,
   VERIFY_SUBCOMMANDS,
@@ -94,20 +93,14 @@ describe('unit · bun run verify --only narrows, and refuses what it cannot read
 });
 
 describe('unit · bun run verify merge folds parts, and runs nothing', () => {
-  const merged = (...argv: string[]) =>
-    refuseRunFlags(parseScriptArgs(['merge', 'a.json', ...argv]));
-
-  test('a flag of a run beside it is refused, and one of the report is not', () => {
-    for (const argv of [['--only', 'lint'], ['--workers', '4'], ['--within', '60'], ['--shard']])
-      expect(() => merged(...argv), argv.join(' ')).toThrow(
-        `${argv[0] ?? ''} is for a run of the gate`,
-      );
-    expect(() => merged('--verbose', '--json')).not.toThrow();
-  });
-
-  test('every flag that is no switch is one of a run', () => {
+  test('every flag of a run is refused beside it, and one of the report is not', () => {
+    const merged = (...argv: string[]) =>
+      parseScriptArgs(['merge', 'a.json', ...argv], VERIFY_KNOWN);
     const run = VERIFY_FLAGS.filter((name) => name !== 'json' && name !== 'verbose');
-    expect([...VERIFY_KNOWN.values].sort()).toEqual([...run].sort());
+    expect(run.length).toBeGreaterThan(3);
+    for (const name of run)
+      expect(() => merged(`--${name}`, '1'), name).toThrow(`merge takes no --${name}`);
+    expect(() => merged('--verbose', '--json')).not.toThrow();
   });
 });
 

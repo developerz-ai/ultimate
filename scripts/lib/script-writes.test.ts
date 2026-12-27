@@ -3,8 +3,13 @@
 // what the script renders already, a write that should not have been changes nothing and says nothing.
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+// why: Bun does not say where a link leads.
+import { realpath } from 'node:fs/promises';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
+import { SCRATCH as GUARD_SCRATCH } from './guard-refresh-archive';
+import { FORMS_FILE as GUARD_FORMS } from './guard-refresh-forms';
+import { FORMS_FILE as KIT_FORMS, SCRATCH as KIT_SCRATCH } from './kit-refresh-forms';
 import { REPO_SCAN_TIMEOUT_MS } from './run';
 import type { ScriptTree } from './script-tree-fixture';
 import { scriptTree } from './script-tree-fixture';
@@ -50,24 +55,32 @@ describe('live process · nothing is written by a run that asked for two things,
     expect(await Bun.file(path).text()).not.toContain('part: old');
   });
 
-  // Reading the released forms empties a scratch tree and fills it from every release tag.
-  test.each(['guard', 'kit'])(
-    '%s-refresh-forms --check --write is refused before its scratch tree is touched',
-    async (kind) => {
-      const { out, code } = await refusedForms(kind);
+  // Reading the released forms empties a scratch folder, then fills it from every release tag.
+  test.each([
+    ['guard', GUARD_SCRATCH],
+    ['kit', KIT_SCRATCH],
+  ])(
+    '%s-refresh-forms --check --write is refused before its scratch folder is touched',
+    async (kind, scratch) => {
+      const { tree, run } = await treeOf(`scripts/lib/${kind}-refresh-forms.ts`);
+      // The fixture's own, asked before it is written to: a regression empties this folder.
+      const home = await realpath(join(tree.path, 'packages/cli/node_modules'));
+      expect(home).toStartWith(await realpath(tree.path));
+      const path = join(tree.path, scratch, 'kept.txt');
+      await Bun.write(path, 'mine');
+      const { code, out } = await run('--check', '--write');
       expect([code, out.includes('two different runs')]).toEqual([1, true]);
+      expect(await Bun.file(path).text()).toBe('mine');
+      // The control: the run that was not refused empties it.
+      await run('--check');
+      expect(await Bun.file(path).exists()).toBe(false);
     },
   );
-});
 
-/** The mode is settled above the first line that builds: read off the script, whose scratch is shared. */
-const refusedForms = async (kind: string) => {
-  const script = `scripts/lib/${kind}-refresh-forms.ts`;
-  const { tree, run } = await treeOf(script);
-  const main =
-    (await Bun.file(join(tree.path, script)).text()).split('if (import.meta.main)')[1] ?? '';
-  const settled = main.indexOf('asksToWrite(');
-  expect(settled).toBeGreaterThanOrEqual(0);
-  expect(settled).toBeLessThan(main.indexOf('releasedForms('));
-  return run('--check', '--write');
-};
+  test('what a script writes in packages/ is the root it runs over, never the checkout', async () => {
+    const { tree } = await treeOf('scripts/lib/kit-refresh-forms.ts');
+    const own = await realpath(tree.path);
+    for (const file of [GUARD_FORMS, KIT_FORMS])
+      expect(await realpath(join(tree.path, file)), file).toStartWith(own);
+  });
+});

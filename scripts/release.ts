@@ -14,7 +14,13 @@ import { renderFixShellArg } from '../packages/core/src/error-render';
 import { isJsonObject } from '../packages/core/src/json-object';
 import { CHART_FILE, setChartVersions } from './chart-version';
 import { rewriteMainCells } from './doc-unreleased';
-import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
+import {
+  flagBool,
+  flagString,
+  type KnownFlags,
+  parseScriptArgs,
+  type ScriptArgs,
+} from './lib/args';
 import { CHANGELOG_PATH, UNRELEASED_PATH } from './lib/changelog-format';
 import { highlightFindings } from './lib/changelog-highlights';
 import { noteFindings, pendingPaths } from './lib/changelog-notes';
@@ -396,13 +402,17 @@ export const unknownFlagsResult = (unknown: readonly string[]): ScriptResult => 
   data: { unknown },
 });
 
+/** What the script takes. */
+export const RELEASE_KNOWN = {
+  names: RELEASE_FLAGS,
+  values: ['version', 'bump', 'check', 'security'],
+  modes: { '--check': [] },
+  refuse: (unknown, flags) => report(unknownFlagsResult(unknown), flags.get('json') === true),
+} satisfies KnownFlags;
+
 if (import.meta.main) {
   // Before anything is decided, let alone written — `--check` included: a flag this script does not
   // declare is a mistake, and the mistake this guard exists for wrote 47 manifests.
-  const args = parseScriptArgs(Bun.argv.slice(2), {
-    names: RELEASE_FLAGS,
-    values: ['version', 'bump', 'check', 'security'],
-    refuse: (unknown, flags) => report(unknownFlagsResult(unknown), flags.get('json') === true),
-  });
+  const args = parseScriptArgs(Bun.argv.slice(2), RELEASE_KNOWN);
   report(await releaseResult(args, { root: repoRoot(), run, now: new Date() }), args.json);
 }

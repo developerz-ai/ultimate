@@ -38,7 +38,7 @@ const MODULE = [
   '}',
 ].join('\n');
 
-/** A second worker begins within a second. One that never does is said by the file that waits. */
+/** How long a file waits for the other workers to begin: one that never does is said by that file. */
 const BEGIN_WITHIN_MS = 30_000;
 /** And a child that says nothing at all is ended, before the case that waits for it is. */
 const CHILD_TIMEOUT_MS = 60_000;

@@ -85,6 +85,8 @@ const refuse = (flag: string, reason: string, fix: string): BadFlagError =>
 export const COVERAGE_KNOWN = {
   names: COVERAGE_GATE_FLAGS,
   values: ['package', 'jobs', 'shard', 'unit-timeout', 'merge'],
+  // It folds the parts the shards measured and runs no suite.
+  modes: { '--merge': [] },
   refuse: ([name = '']: readonly string[]) =>
     refuse(name, `unknown flag --${name}`, `${SELF} --all`),
 } satisfies KnownFlags;
@@ -123,9 +125,15 @@ export type Weights = Readonly<Record<string, number>>;
 
 /**
  * `weights` in Bun's own form, for `--timings`: one file for every unit of a run. By process, since
- * two gates may measure one checkout, and a suite reads it as it starts.
+ * two gates may measure one checkout, and a suite reads it as it starts. None when no suite has more
+ * than one worker (`widths`): a single one takes the files as they come and reads no timings.
  */
-export async function timingsFile(root: string, weights: Weights): Promise<string> {
+export async function timingsFile(
+  root: string,
+  weights: Weights,
+  widths: readonly number[],
+): Promise<string | undefined> {
+  if (!widths.some((workers) => workers > 1)) return undefined;
   const path = join(root, '.x', 'coverage', `timings-${String(process.pid)}.json`);
   await Bun.write(path, JSON.stringify({ version: 1, files: weights }));
   return path;
@@ -214,12 +222,9 @@ export function unitsFor(
   const shard = flags.get('shard');
   const merge = flags.get('merge');
   if (merge !== undefined) {
-    const fix = `${SELF} --merge ${PARTS_DIR}`;
     if (typeof merge !== 'string') {
-      throw refuse('merge', '--merge takes the directory the shards wrote their parts to', fix);
-    }
-    if (only !== undefined || all || shard !== undefined) {
-      throw refuse('merge', '--merge folds parts the shards measured and runs no suite', fix);
+      const reason = '--merge takes the directory the shards wrote their parts to';
+      throw refuse('merge', reason, `${SELF} --merge ${PARTS_DIR}`);
     }
     // The units that are cut: a whole unit was judged by the shard that ran it.
     return unitsToGate(root).filter((name) => unitPlan(root, name, weights).length > 1);

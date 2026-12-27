@@ -228,7 +228,7 @@ interface MeasureOptions {
   readonly workers: number;
   readonly timeoutMs: number;
   /** What each file takes, one file for every unit of the run (`timingsFile`). */
-  readonly timings: string;
+  readonly timings: string | undefined;
 }
 
 /** Runs one suite with coverage — a whole unit, or a part's files — and answers its lcov. */
@@ -378,7 +378,7 @@ if (import.meta.main) {
           : partWorkersFor(item.part.files.length, jobs),
       ]),
     );
-    const timings = await timingsFile(root, weights);
+    const timings = await timingsFile(root, weights, [...width.values()]);
     const settled = await leasePool(
       items,
       jobs,
@@ -408,7 +408,7 @@ if (import.meta.main) {
         }
       },
     );
-    rmSync(timings, { force: true });
+    if (timings !== undefined) rmSync(timings, { force: true });
     for (const outcome of settled) {
       if (outcome.kind === 'verdict') outcomes.push(outcome.verdict);
       else if (outcome.kind === 'finding') outcomes.push(outcome.finding);

@@ -5,7 +5,7 @@
 
 import { renderFixShellArg } from '../../packages/core/src/error-render';
 import type { KnownFlags, ScriptArgs } from './args';
-import { flagBool, flagList, flagString, parseScriptArgs } from './args';
+import { flagList, flagString, parseScriptArgs } from './args';
 import type { ScriptResult } from './log';
 import { report } from './log';
 import type { PinRaise, PinTarget } from './pin-edit';
@@ -49,13 +49,13 @@ export async function writePins<S extends { readonly path: string }>(
 export const PIN_EDIT_FLAGS = {
   names: [...RATCHET_FLAGS.names, 'write-pin'],
   values: [...RATCHET_FLAGS.values, 'write-pin'],
+  modes: RATCHET_FLAGS.modes,
 } satisfies KnownFlags;
 
 /** `--write-pin` raises and `--unpin` lowers: a line that asks for both would have done one. */
 export function draftsPins(args: ScriptArgs): boolean {
   if (flagString(args, 'write-pin') === undefined) return false;
   if (flagString(args, 'unpin') !== undefined) refuseBoth(args.argv, ['write-pin', 'unpin']);
-  if (flagBool(args, 'explain')) refuseBoth(args.argv, ['write-pin', 'explain'], 'explain');
   return true;
 }
 

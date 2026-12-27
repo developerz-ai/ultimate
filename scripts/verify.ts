@@ -51,13 +51,7 @@ import {
 import type { Finding } from './lib/log';
 import { report, writeOut } from './lib/log';
 import { repoRoot } from './lib/run';
-import {
-  REPO_GATE,
-  readVerifyArgs,
-  refuseRunFlags,
-  VERIFY_KNOWN,
-  VERIFY_SUBCOMMANDS,
-} from './lib/verify-args';
+import { REPO_GATE, readVerifyArgs, VERIFY_KNOWN, VERIFY_SUBCOMMANDS } from './lib/verify-args';
 import { REMOTE_PROJECT } from './remote-verify';
 import { HOST_CHECKS } from './verify-host-checks';
 
@@ -273,7 +267,6 @@ if (import.meta.main) {
         fix: 'bun run verify --only lint',
       });
     }
-    if (word === 'merge') refuseRunFlags(args);
     const gate = readVerifyArgs(args);
     // A busy-box setup writes an override and shifted env; judge them before any step runs, so a
     // stale pair is a coded refusal and not a gate that silently targets the other run's services.

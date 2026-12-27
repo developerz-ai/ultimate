@@ -77,15 +77,14 @@ export function evaluateIf(condition: string, context: IfContext): boolean | und
     if (right === undefined) return undefined;
     return equal(left, right) === (operator === '==');
   };
+  // One of its operands, never whether it is true: `(2) == 1` compares the 2.
   const chain = (operator: '&&' | '||', next: () => Value | undefined): Value | undefined => {
-    const first = next();
-    if (first === undefined) return undefined;
-    let result = truthy(first);
-    while (words[at] === operator) {
+    let result = next();
+    while (result !== undefined && words[at] === operator) {
       at++;
       const operand = next();
       if (operand === undefined) return undefined;
-      result = operator === '&&' ? result && truthy(operand) : result || truthy(operand);
+      if (truthy(result) === (operator === '&&')) result = operand;
     }
     return result;
   };

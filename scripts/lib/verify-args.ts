@@ -80,6 +80,8 @@ const unknownFlagFix = (name: string, value: string | boolean | undefined): stri
 export const VERIFY_KNOWN = {
   names: VERIFY_FLAGS,
   values: ['workers', 'only', 'shard', 'timings', 'within'],
+  // It folds the parts it is handed and runs no step.
+  modes: { merge: ['verbose'] },
   refuse: ([name = '']: readonly string[], flags: ScriptArgs['flags']) =>
     new BadFlagError({
       flag: name,
@@ -106,21 +108,6 @@ const readOnly = (raw: string | boolean | undefined): readonly VerifyStepName[] 
     fix: fixFor(items),
   });
 };
-
-/**
- * `merge` folds the parts it is handed and runs no step, so a flag of a run would be dropped: `--only
- * lint` beside it answered for every part. The flags of a run are the ones that take a value.
- */
-export function refuseRunFlags(args: ScriptArgs): void {
-  const flag = VERIFY_KNOWN.values.find((name) => args.flags.has(name));
-  if (flag === undefined) return;
-  throw new BadFlagError({
-    flag,
-    command: 'verify merge',
-    reason: `--${flag} is for a run of the gate, and merge folds the parts it is handed`,
-    fix: 'bun run verify merge parts/*.json --json',
-  });
-}
 
 /** Refuses an unknown flag or step with `X_CLI_BAD_FLAG`; never narrows to nothing. */
 export function readVerifyArgs(args: ScriptArgs): VerifyArgs {

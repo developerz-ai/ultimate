@@ -80,20 +80,26 @@ export interface VanishedResult {
 
 /** Why nothing was compared: the commit is not here, or git has it and could not list the changes. */
 async function uncompared(root: string, base: string | undefined): Promise<Finding> {
+  const rerun = 'bun run scripts/vanished-tests.ts';
   const ref = renderFixShellArg(base ?? 'origin/main', '<the ref --base names>');
-  const rerun = `then rerun: bun run scripts/vanished-tests.ts${base === undefined ? '' : ` --base ${ref}`}`;
   const commit = `${base ?? 'origin/main'}^{commit}`;
   const found = await run(['git', 'rev-parse', '--verify', '--quiet', '--end-of-options', commit], {
     cwd: root,
   });
+  if (found.ok) {
+    return {
+      code: 'X_PREFLIGHT_BASE_MISSING',
+      cause: `git could not list what changed since ${ref}, a commit it has, so no test file was compared`,
+      fix: `git diff --name-only ${ref} -- && git ls-files --others --exclude-standard   # one of them says what failed; then rerun: ${rerun}${base === undefined ? '' : ` --base ${ref}`}`,
+    };
+  }
   return {
     code: 'X_PREFLIGHT_BASE_MISSING',
-    cause: found.ok
-      ? `git could not list what changed since ${ref}, a commit it has, so no test file was compared`
-      : `this checkout has no such commit as ${ref}, so no test file can be compared with it`,
-    fix: found.ok
-      ? `git diff --name-only ${ref} -- && git ls-files --others --exclude-standard   # one of them says what failed; ${rerun}`
-      : `git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main   # ${rerun}`,
+    cause: `this checkout has no such commit as ${ref}, so no test file can be compared with it`,
+    fix:
+      base === undefined
+        ? `git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main   # then rerun: ${rerun}`
+        : `${rerun}   # compares with origin/main; for another base, give --base a commit this checkout has, spelled as git log shows it: ${ref} is none`,
   };
 }
 

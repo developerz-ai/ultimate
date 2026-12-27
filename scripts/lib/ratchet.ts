@@ -13,7 +13,6 @@ import { report } from './log';
 import type { SiteProbe } from './ratchet-sites';
 import { newSitesFirst } from './ratchet-sites';
 import { repoRoot } from './run';
-import { refuseBoth } from './script-argv';
 import { ScriptError } from './script-error';
 
 /** A package's allowance: a bare count, or a count that must carry the sentence saying why. */
@@ -175,6 +174,7 @@ export interface RatchetSpec<S extends { readonly path: string }> {
 export const RATCHET_FLAGS = {
   names: ['explain', 'unpin'],
   values: ['unpin'],
+  modes: { '--explain': [] },
 } satisfies KnownFlags;
 
 /** The two things a guard's command does: report the ratchet, or `--unpin` it. */
@@ -210,8 +210,6 @@ export async function ratchetResult<S extends { readonly path: string }>(
   }
   const counts = siteCounts(sites, spec.groupOf);
   const named = flagList(args, 'unpin');
-  if (named.length > 0 && flagBool(args, 'explain'))
-    refuseBoth(args.argv, ['unpin', 'explain'], 'explain');
   const unpin =
     spec.unpinRows === undefined
       ? named

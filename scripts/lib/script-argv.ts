@@ -33,12 +33,22 @@ export interface KnownFlags {
   readonly names: readonly string[];
   /** Those of `names` that take a value: refused bare and empty. Any other is a switch. */
   readonly values: readonly string[];
+  /** The modes the script has, when it has some, and the flags of `names` each one takes. */
+  readonly modes?: ScriptModes;
   /** The script's own coded refusal, handed the unknown names, sorted: thrown, or `report`ed. */
   readonly refuse?: (
     unknown: readonly string[],
     flags: ReadonlyMap<string, string | boolean>,
   ) => Error;
 }
+
+/**
+ * What each mode of a script takes beside itself and `--json`. A mode is spelt as it is typed: `--dump`
+ * for a flag that asks for one, `merge` for the word a line begins with. A flag the chosen mode does
+ * not take is refused and never dropped: `--dump 5 --dry-run` wrote, and `merge --only lint` answered
+ * for every part. A line that asks for no mode in the table is not judged by it.
+ */
+export type ScriptModes = Readonly<Record<string, readonly string[]>>;
 
 const shownValue = (value: string): string =>
   INERT.test(value) ? value : 'a word that is not one shell word';
@@ -126,6 +136,9 @@ function refuseRepeated(argv: readonly string[], name: string, takesValue: boole
   );
 }
 
+const twoRuns = (one: string, other: string): string =>
+  `${one} and ${other} ask for two different runs, and doing one would drop the other`;
+
 /**
  * Two flags that name two different runs: doing one would silently drop the other. What is handed back
  * is the one that writes nothing (`keeps`), or neither where both of them write.
@@ -138,7 +151,7 @@ export const refuseBoth = (
   refuse(
     argv,
     badFlag(
-      `--${one} and --${other} ask for two different runs, and doing one would drop the other`,
+      twoRuns(`--${one}`, `--${other}`),
       commandOf(
         typedOf(argv).filter(
           (typed) => 'word' in typed || typed.name === keeps || ![one, other].includes(typed.name),
@@ -146,6 +159,30 @@ export const refuseBoth = (
       ),
     ),
   );
+
+/** The mode `args` asks for, held to the flags it takes. Two at once are two runs: neither is meant. */
+function judgeMode({ argv, flags, positionals }: ScriptArgs, modes: ScriptModes): void {
+  const [mode, other] = Object.keys(modes).filter((name) =>
+    name.startsWith('--') ? flags.has(name.slice(2)) : positionals[0] === name,
+  );
+  if (mode === undefined) return;
+  if (other !== undefined) refuse(argv, badFlag(twoRuns(mode, other), commandOf(undefined)));
+  const takes = [...(modes[mode] ?? []), mode.replace('--', ''), 'json'];
+  const left = [...flags.keys()].filter((name) => !takes.includes(name));
+  if (left.length === 0) return;
+  refuse(
+    argv,
+    badFlag(
+      `${mode} takes no ${left.map((name) => `--${name}`).join(' and no ')}: ignored, the run would be another than the one the line asks for`,
+      // Whoever typed `--dry-run` wants nothing written, and a mode without one may write.
+      commandOf(
+        left.includes('dry-run')
+          ? undefined
+          : typedOf(argv).filter((typed) => 'word' in typed || takes.includes(typed.name)),
+      ),
+    ),
+  );
+}
 
 /** A value flag whose value holds nothing (`--unpin ,`): read as absent, the run would be another. */
 export const refuseEmpty = (argv: readonly string[], name: string): never =>
@@ -231,7 +268,10 @@ export function judgeArgv(args: ScriptArgs, known: KnownFlags | undefined): void
     if (values.includes(true)) judged.set(name, true);
   }
   const misuse = misuseOf(usage, { flags: judged, positionals });
-  if (misuse === undefined) return;
+  if (misuse === undefined) {
+    judgeMode(args, known?.modes ?? {});
+    return;
+  }
   const { rename } = misuse;
   const meant = rename === undefined ? undefined : renamed(typed, rename.from, rename.to);
   refuse(argv, badFlag(misuse.cause, commandOf(meant)));

@@ -43,7 +43,7 @@ import type { Finding } from './lib/log';
 import { renderFinding, report } from './lib/log';
 import { buildApp } from './lib/reference-app-build';
 import { repoRoot } from './lib/run';
-import { badFlag, unpin } from './reference-app-unpin';
+import { APP_GATE_KNOWN, badFlag, unpin } from './reference-app-unpin';
 
 export const ROOT_TSCONFIG = 'tsconfig.json';
 
@@ -404,7 +404,7 @@ export const runAppGate = async (
 const SCRIPT = 'reference-app-gate';
 
 if (import.meta.main) {
-  const args = parseScriptArgs(Bun.argv.slice(2));
+  const args = parseScriptArgs(Bun.argv.slice(2), APP_GATE_KNOWN);
   const root = repoRoot();
   const requested = flagString(args, 'unpin');
   // The edit, not the gate: running both would report the ratchet as it was a moment ago.

@@ -100,7 +100,10 @@ describe('vanishedTests, over a real repository', () => {
     expect(result.findings.map((finding) => finding.code)).toEqual(['X_PREFLIGHT_BASE_MISSING']);
     expect(result.findings[0]?.cause).toContain('no-such-ref');
     expect(result.findings[0]?.cause).toContain('has no such commit');
-    expect(result.findings[0]?.fix).toEndWith('scripts/vanished-tests.ts --base no-such-ref');
+    // Nothing to fetch makes it one: the ref is what has to change.
+    expect(result.findings[0]?.fix).not.toContain('git fetch');
+    expect(result.findings[0]?.fix).toStartWith('bun run scripts/vanished-tests.ts   # ');
+    expect(result.findings[0]?.fix).toContain('no-such-ref');
     // Nothing was compared, so nothing is counted as vanished.
     const { ok, summary } = await check(dir, 'no-such-ref');
     expect({ ok, summary }).toEqual({ ok: false, summary: 'no test file was compared' });
@@ -125,6 +128,7 @@ describe('vanishedTests, over a real repository', () => {
     const result = await vanishedTests(dir);
     expect(result.ok).toBe(false);
     expect(result.findings[0]?.code).toBe('X_PREFLIGHT_BASE_MISSING');
+    expect(result.findings[0]?.fix).toStartWith('git fetch --no-tags origin ');
   });
 });
 

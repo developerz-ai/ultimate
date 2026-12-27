@@ -6,7 +6,7 @@ import type { KnownFlags, ScriptArgs } from './script-argv';
 import { judgeArgv, refuseBoth, refuseEmpty, refuseValue, unknownFlags } from './script-argv';
 import { timesOf, typedOf } from './script-typed';
 
-export type { KnownFlags, ScriptArgs } from './script-argv';
+export type { KnownFlags, ScriptArgs, ScriptModes } from './script-argv';
 export { rerunWith, scriptNameOf, scriptPathOf, unknownFlags } from './script-argv';
 
 /** Throws the script's refusal when any flag is undeclared, for a map parsed earlier. */

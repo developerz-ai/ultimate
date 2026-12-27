@@ -9,6 +9,7 @@ import { renderFixShellArg } from '../../packages/core/src/error-render';
 import { escapeHtml } from '../../packages/core/src/html-escape';
 import { h } from '../../packages/render/src/jsx';
 import { renderToHtml } from '../../packages/render/src/render-html';
+import type { KnownFlags } from '../lib/args';
 import { flagBool, flagString, parseScriptArgs } from '../lib/args';
 import { DEFAULT_RUN_TIMEOUT_MS } from '../lib/run';
 import { ScriptError } from '../lib/script-error';
@@ -205,11 +206,15 @@ export const heapInFreshProcess = (rows: number): number => inFreshProcess(HEAP_
 
 export const liveInFreshProcess = (rows: number): number => inFreshProcess(LIVE_FLAG, rows);
 
+/** What the bench takes. */
+export const RENDER_BENCH_KNOWN = {
+  names: ['rows', 'out', HEAP_FLAG, LIVE_FLAG],
+  values: ['rows', 'out'],
+  modes: { [`--${HEAP_FLAG}`]: ['rows'], [`--${LIVE_FLAG}`]: ['rows'] },
+} satisfies KnownFlags;
+
 if (import.meta.main) {
-  const args = parseScriptArgs(Bun.argv.slice(2), {
-    names: ['rows', 'out', HEAP_FLAG, LIVE_FLAG],
-    values: ['rows', 'out'],
-  });
+  const args = parseScriptArgs(Bun.argv.slice(2), RENDER_BENCH_KNOWN);
   const asked = flagString(args, 'rows');
   const counts = typeof asked === 'string' ? [Number(asked)] : [10_000, 50_000];
   if (flagBool(args, HEAP_FLAG)) console.log(await heapGrowth(counts[0] ?? 0));

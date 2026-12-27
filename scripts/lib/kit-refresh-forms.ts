@@ -21,7 +21,8 @@ import { ScriptError } from './script-error';
 
 export const FORMS_FILE = 'packages/cli/src/templates/kit-released-forms.ts';
 const TEMPLATES = 'packages/cli/src/templates';
-const SCRATCH = 'packages/cli/node_modules/.cache/kit-released-forms';
+/** Emptied by every run that reads the forms: a run that is refused must not come this far. */
+export const SCRATCH = 'packages/cli/node_modules/.cache/kit-released-forms';
 /** The two template files that wrote the files the kit now owns, and the function each exports. */
 const SOURCES: readonly {
   readonly file: string;
