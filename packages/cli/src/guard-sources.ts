@@ -5,7 +5,7 @@
 
 // why: `join` builds the host-separator path a glob entry is read at; Bun ships no path API.
 import { join } from 'node:path';
-import { renderThrowable, stringField } from '@ultimat3/core';
+import { memoText, renderThrowable, stringField } from '@ultimat3/core';
 
 export interface GuardFile {
   /** App-root-relative POSIX path, so a finding names the file an author opens. */
@@ -38,6 +38,12 @@ export interface GuardSources {
    * so a `GuardSources` an app built itself, before this existed, still satisfies the type.
    */
   compileError?(path: string): Promise<string | undefined>;
+  /**
+   * Reuse a pure blanking transform's result for exact text within this run. Rules are identified
+   * by callback identity unless given a namespaced, versioned `sharedKey`. Only use the same key
+   * for callbacks that produce byte-identical results for every input. Optional for app-built sources.
+   */
+  memoBlank?(blank: (text: string) => string, text: string, sharedKey?: string): string;
 }
 
 /**
@@ -49,6 +55,9 @@ const RESOLVER_SLOT = Symbol.for('ultimate.render.assetResolver');
 
 /** Path segments that are never the app's own source. */
 const NOT_SOURCE = /(?:^|\/)(?:node_modules|dist|\.x|\.git)\//;
+
+/** Each rule holds its own text memo, so bound the number of rules a run retains. */
+const BLANK_RULE_CAP = 64;
 
 /**
  * `seed` is text the gate step ALREADY read — the `boundaries` step reads every surface file for
@@ -64,6 +73,7 @@ export function guardSources(
   for (const file of seed) texts.set(file.path, Promise.resolve(file.source));
   const walks = new Map<string, Promise<readonly GuardFile[]>>();
   const sheets = new Map<string, Promise<GuardStylesheet | string>>();
+  const blanks = new Map<string | ((text: string) => string), (text: string) => string>();
 
   const textOf = (path: string): Promise<string> => {
     let text = texts.get(path);
@@ -139,6 +149,16 @@ export function guardSources(
     async compileError(path) {
       const sheet = await compiledOnce(path);
       return typeof sheet === 'string' ? sheet : undefined;
+    },
+    memoBlank(blank, text, sharedKey) {
+      const rule = sharedKey ?? blank;
+      let memo = blanks.get(rule);
+      if (memo === undefined) {
+        if (blanks.size >= BLANK_RULE_CAP) return blank(text);
+        memo = memoText(blank);
+        blanks.set(rule, memo);
+      }
+      return memo(text);
     },
   };
 }

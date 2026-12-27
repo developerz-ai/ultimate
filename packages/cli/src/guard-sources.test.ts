@@ -2,7 +2,7 @@
 // one compile per stylesheet, and a guard handed a text it did not ask the disk for still gets the
 // text that is on disk.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 // why: Bun ships no temp-directory API; `mkdtemp`/`rm` own a throwaway app root's lifetime.
 import { mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
@@ -25,6 +25,12 @@ const withApp = async (
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+};
+
+const memoBlankAt = (root: string) => {
+  const { memoBlank } = guardSources(root);
+  if (memoBlank === undefined) return expect.unreachable('guardSources must provide memoBlank');
+  return memoBlank;
 };
 
 describe('unit · guard sources · one read of the app per gate run', () => {
@@ -122,6 +128,63 @@ describe('unit · guard sources · one read of the app per gate run', () => {
         expect(absent).not.toContain(root);
       },
     );
+  });
+
+  test('memoBlank reuses exact text for the same callback only within one run', async () => {
+    await withApp({}, async (root) => {
+      const memoBlank = memoBlankAt(root);
+      const blankDigits = mock((text: string) => text.replace(/\d/g, ' '));
+      const blankLetters = mock((text: string) => text.replace(/[a-z]/g, ' '));
+
+      expect(memoBlank(blankDigits, 'a1')).toBe('a ');
+      expect(memoBlank(blankDigits, 'a1')).toBe('a ');
+      expect(blankDigits).toHaveBeenCalledTimes(1);
+      expect(memoBlank(blankDigits, '1a')).toBe(' a');
+      expect(blankDigits).toHaveBeenCalledTimes(2);
+      expect(memoBlank(blankLetters, 'a1')).toBe(' 1');
+      expect(blankLetters).toHaveBeenCalledTimes(1);
+
+      expect(memoBlankAt(root)(blankDigits, 'a1')).toBe('a ');
+      expect(blankDigits).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  test('memoBlank shares equivalent callbacks only under the same explicit key', async () => {
+    await withApp({}, async (root) => {
+      const memoBlank = memoBlankAt(root);
+      const first = mock((text: string) => text.replace(/\d/g, ' '));
+      const second = mock((text: string) => text.replace(/\d/g, ' '));
+      const key = 'test:blank-digits:v1';
+
+      expect(memoBlank(first, 'a1', key)).toBe('a ');
+      expect(memoBlank(second, 'a1', key)).toBe('a ');
+      expect(first).toHaveBeenCalledTimes(1);
+      expect(second).toHaveBeenCalledTimes(0);
+
+      expect(memoBlank(second, 'a1', 'test:blank-digits:v2')).toBe('a ');
+      expect(second).toHaveBeenCalledTimes(1);
+      expect(memoBlank(second, 'a1')).toBe('a ');
+      expect(second).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  test('memoBlank keeps 64 rule identities and computes uncached beyond that limit', async () => {
+    await withApp({}, async (root) => {
+      const memoBlank = memoBlankAt(root);
+      const first = mock((text: string) => text.replace(/\d/g, ' '));
+      expect(memoBlank(first, 'a1')).toBe('a ');
+      for (let i = 0; i < 63; i++) {
+        expect(memoBlank(first, 'a1', `test:blank-digits-${i}:v1`)).toBe('a ');
+      }
+
+      const overflow = mock((text: string) => text.replace(/[a-z]/g, ' '));
+      expect(memoBlank(overflow, 'a1')).toBe(' 1');
+      expect(memoBlank(overflow, 'a1')).toBe(' 1');
+      expect(overflow).toHaveBeenCalledTimes(2);
+      expect(memoBlank(first, 'a1')).toBe('a ');
+      expect(memoBlank(first, 'a1', 'test:blank-digits-62:v1')).toBe('a ');
+      expect(first).toHaveBeenCalledTimes(64);
+    });
   });
 
   test('every guard in one run is handed the SAME sources', async () => {
