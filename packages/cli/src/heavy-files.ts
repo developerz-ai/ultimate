@@ -423,19 +423,21 @@ const JOIN_LIMIT_MS = 1_000;
 /**
  * Stand in `line`. The lock lets one join at a time, so that nobody has its file taken but for a
  * reason. It guards neither memory nor the order (`takePlace` keeps that), so past the limit the place
- * is taken without it: nobody waits for a stopped process. Of what a run may wait in all, half goes to
- * that at most, so that it still gets a place which is free.
+ * is taken without it: nobody waits for a stopped process. Of the time to `by`, which `performance.now`
+ * tells, half goes to that at most, so that a run still gets a place which is free. `over` once `by`
+ * is past and each try was taken back.
  */
 export async function joinQueue(
   root: string,
   line: LedgerLine,
   entry: LedgerEntry,
   tryLock: TryLock,
-  maxWaitMs: number = Number.POSITIVE_INFINITY,
+  by: number = Number.POSITIVE_INFINITY,
   random: () => number = Math.random,
-): Promise<(Held & { readonly name: string }) | undefined> {
+): Promise<(Held & { readonly name: string }) | 'over' | undefined> {
   const path = join(root, 'joining');
-  const until = performance.now() + Math.min(JOIN_LIMIT_MS, maxWaitMs / 2);
+  const began = performance.now();
+  const until = began + Math.min(JOIN_LIMIT_MS, (by - began) / 2);
   let joining = tryLockPath(path, entry.label, tryLock);
   while (joining === undefined && performance.now() < until) {
     await Bun.sleep(JOIN_POLL_MS);
@@ -445,6 +447,7 @@ export async function joinQueue(
     for (;;) {
       const ticket = takePlace(root, line, entry, tryLock);
       if (ticket !== 'passed') return ticket;
+      if (performance.now() >= by) return 'over';
       // Apart from whoever else goes without the lock, or they take each other's file again.
       await Bun.sleep(random() * JOIN_POLL_MS);
     }

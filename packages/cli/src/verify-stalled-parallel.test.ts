@@ -53,6 +53,24 @@ describe('a parallel run', () => {
     ]);
   });
 
+  test('with each first worker named, one that bun says nothing of was a replacement', () => {
+    // To the line, but for the names: six were killed, and five files and no more were told.
+    const files = [...ABCD, 'e.test.ts'];
+    const [a = '', c = '', d = ''] = ['a.test.ts', 'c.test.ts', 'd.test.ts'];
+    const text = [pass(a), pass(c), pass(d), stop(c), stop(d), stop('e.test.ts')].join('\n');
+    const run = { ...parallel(files, text, [c, d, 'e.test.ts']), unnamedStops: 1 };
+    expect(said(runOutcomes(run))).toEqual([
+      'a.test.ts finished/passed',
+      'b.test.ts unknown',
+      'c.test.ts interrupted',
+      'd.test.ts interrupted',
+      'e.test.ts unknown',
+    ]);
+    // Of three workers one of the first may be the one, and it may have held `a`.
+    const wider = { ...parallel(files, text, [c, d, 'e.test.ts'], 3), unnamedStops: 1 };
+    expect(said(runOutcomes(wider))[0]).toBe('a.test.ts unknown');
+  });
+
   test('the files printed before the stops were cut; a worker bun started again held none before', () => {
     const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => `${name}.test.ts`);
     // As bun 1.5.0 does it: each killed worker is replaced, handed the next file, and killed again.

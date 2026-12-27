@@ -41,11 +41,11 @@ const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
 /**
  * The run as the ledger's files, the wait lines and a finding name it: a command line may hold a
  * credential, and each of them is read by others, so none is ever given it as it was typed. What the
- * command is given as one is known by now (`runHeavy`), and cut from the label as well.
+ * command is given as one is cut from the label as well, however short it is.
  */
 function shownRun(ctx: CommandContext) {
   const { json, passthrough } = ctx.args;
-  const shown = (words: readonly string[]) => redactedWords(words);
+  const shown = (words: readonly string[]) => redactedWords(words, passthrough);
   const kept = ['cwd', 'label', 'mb', MAX_WAIT_FLAG].flatMap((name) => {
     const value = flagString(ctx.args, name);
     return value === undefined ? [] : [`--${name}`, value];
@@ -88,7 +88,7 @@ async function runKnown(ctx: CommandContext, limitMs: number): Promise<CommandRe
   const envelope = { command: 'heavy', ...(stream === undefined ? {} : { stream }) };
   const path = ctx.env['PATH'];
   if (Bun.which(first, { cwd: ctx.cwd, ...(path === undefined ? {} : { PATH: path }) }) === null) {
-    const [named = ''] = redactedWords([first]);
+    const [named = ''] = redactedWords([first], command);
     const finding = findingFrom(new HeavyCommandNotFoundError(named));
     return { ...envelope, ok: false, summary: finding.cause, findings: [finding], exitCode: 127 };
   }

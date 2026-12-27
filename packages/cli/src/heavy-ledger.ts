@@ -111,7 +111,10 @@ const takenInMain = (all: readonly LedgerEntry[]): Taken => {
  */
 const takenInBoth = (all: readonly LedgerEntry[]): Taken => ({ usedMb: sumMb(all), holds: all });
 
-/** What `maxWaitMs: 0` waits for a gate that another line's check has: until then nothing was asked. */
+/**
+ * What `maxWaitMs: 0` waits for others that join, and for a gate that another line's check has: until
+ * then nothing was asked.
+ */
 const GATE_BUSY_MS = 1_000;
 const GATE_POLL_MS = 5;
 
@@ -194,8 +197,15 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
     line,
     { ...base, mb: baseMb + units * unitMb, ...madeNow() },
     tryLock,
-    maxWaitMs,
+    maxWaitMs === undefined ? undefined : started + (maxWaitMs === 0 ? GATE_BUSY_MS : maxWaitMs),
   );
+  const needMb = Math.min(baseMb + units * unitMb, capacityMb);
+  if (ticket === 'over') {
+    // It stood nowhere, so it would have been the next to join.
+    const last = liveEntries(join(dir, QUEUES[line]), tryLock, false).length + 1;
+    const wait = { needMb, ...taken(false), capacityMb, position: last, queued: last };
+    throw new HeavyWaitExpiredError({ label: input.label, maxWaitMs: maxWaitMs ?? 0, wait });
+  }
   if (ticket === undefined) throw new HeavyLedgerUnavailableError('a new queue file was locked');
   const minUnits = input.minUnits ?? 1;
   let said = '';
@@ -287,7 +297,7 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
         if (reading?.busy === true) cpu = reading;
       }
       const wait: LedgerWait = {
-        needMb: Math.min(baseMb + units * unitMb, capacityMb),
+        needMb,
         ...now,
         capacityMb,
         position: position + 1,

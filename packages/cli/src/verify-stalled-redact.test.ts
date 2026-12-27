@@ -8,6 +8,7 @@ import type { StepExpiry } from './verify-deadline';
 import { stepTimeoutFinding } from './verify-stalled';
 import { stepStalledFinding } from './verify-stalled-idle';
 import {
+  knownIn,
   lineAsShown,
   redactedArgv,
   redactedPart,
@@ -64,6 +65,38 @@ describe('unit · redactedText', () => {
       const text = redactedText(printed, { MY_SECRET: value });
       expect(text).toBe(shown ?? '[redacted]\n[redacted]\n[redacted]');
     }
+  });
+
+  test('a value is known as it is printed: alone, without its scheme or its blanks, or in a URL', () => {
+    for (const [value, printed, shown] of [
+      ['tok-from-env\n', 'using tok-from-env now', 'using [redacted] now'],
+      ['Bearer tok-from-env', 'using tok-from-env now', 'using [redacted] now'],
+      ['a/b+c d&e', 'GET /x?q=a%2Fb%2Bc%20d%26e&n=1', 'GET /x?q=[redacted]&n=1'],
+      // One that is no text to a URL is known as it is.
+      ['tok-\ud800-half', 'using tok-\ud800-half now', 'using [redacted] now'],
+      ['        ', 'indented:\n        now', 'indented:\n        now'],
+      // What is left of it is a word: that is not looked for.
+      ['Bearer abcde', 'abcde', 'abcde'],
+    ] as const)
+      expect(redactedText(printed, { API_TOKEN: value })).toBe(shown);
+  });
+
+  test('a value that overlaps itself is hidden whole, and many of them are one span', () => {
+    const env = { API_TOKEN: 'abcabcab' };
+    // One that begins inside another: its end was shown.
+    expect(redactedText('said abcabcabcab, abcabcabcabcabcab.', env)).toBe(
+      'said [redacted], [redacted].',
+    );
+    // A bound on what is kept, not on the clock: one, and not one for each of four million.
+    const one = [{ from: 0, to: 4_000_000 }];
+    expect(knownIn('a'.repeat(4_000_000), ['aaaaaa'])).toEqual(one);
+    expect(knownIn('token-1 '.repeat(500_000), ['token-1 '])).toEqual(one);
+    // Each on a line of its own is hidden there, as one span too.
+    const lines = 'token-1\n'.repeat(500_000);
+    expect(knownIn(lines, ['token-1'])).toEqual([{ from: 0, to: 3_999_999 }]);
+    expect(redactedText('token-1\ntoken-1\n\ntoken-1', { API_TOKEN: 'token-1' })).toBe(
+      '[redacted]\n[redacted]\n\n[redacted]',
+    );
   });
 
   test('the password of a URL in the environment is known alone, once it is too long to be a word', () => {

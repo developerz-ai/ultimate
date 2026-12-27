@@ -53,10 +53,14 @@ export interface TestRunOutput {
 const PARALLEL = '--parallel';
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
-/** The files a `bun test` argv names, each once: a filter (`.e2e.test.`) names none. */
-export const filesOfRun = (command: readonly string[]): readonly string[] => [
-  ...new Set(command.slice(2).filter((arg) => !arg.startsWith('--') && TEST_FILE.test(arg))),
-];
+/**
+ * The files a `bun test` argv names, each once. A filter (`.e2e.test.`) names none, nor does an argv
+ * with a filter beside its files: what else that one picks no list of these can say.
+ */
+export const filesOfRun = (command: readonly string[]): readonly string[] => {
+  const picked = command.slice(2).filter((arg) => !arg.startsWith('-'));
+  return picked.every((arg) => TEST_FILE.test(arg)) ? [...new Set(picked)] : [];
+};
 
 /** `path` as the step's root has it, of a run that was started in `dir`. */
 export const fromRoot = (path: string, dir = ''): string =>
@@ -193,7 +197,8 @@ function givenUp(line: string): string | undefined {
 /**
  * A `--parallel` run prints a header with a file's first result, so a header is no sign of the end.
  * What was still held is said by the worker stops, one for each worker that was there: where bun named
- * a file for all of them, one that has a result and is not among these had finished.
+ * a file for all of them, or for each first one, one that has a result and is not among these had
+ * finished.
  *
  * Bun starts a worker again for each one killed, and the stop kills those too. No more stops than
  * workers, and none was a replacement's. Else one that had printed before the first stop, or by it, was
@@ -208,8 +213,12 @@ function parallelOutcomes(run: ReadRun): readonly FileOutcome[] {
   const since = stops[0] ?? lines.length;
   const before = new Set(read.headers.flatMap(({ path, at }) => (at < since ? [path] : [])));
   const cut = new Set(stops.map((at) => normalPath(workerStopPath(lines[at] ?? '') ?? '')));
-  const first = unnamedStops === 0 && cut.size <= (widthOfRun(command) ?? 0);
-  const told = stopped === true ? cut.size > 0 && unnamedStops === 0 : ended;
+  const width = widthOfRun(command);
+  const first = unnamedStops === 0 && cut.size <= (width ?? 0);
+  // Each first worker is named: one that bun says nothing of was a replacement, and held none of these.
+  const all =
+    [...cut].filter((path) => before.has(path)).length >= (width ?? Number.POSITIVE_INFINITY);
+  const told = stopped === true ? all || (cut.size > 0 && unnamedStops === 0) : ended;
   const left = new Set(lines.flatMap((line) => givenUp(line) ?? []));
   return files.map((path) => {
     const under = sections.get(path);

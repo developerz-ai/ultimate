@@ -126,9 +126,42 @@ describe.skipIf(NO_FLOCK)('reserve with maxWaitMs', () => {
       return got;
     };
     const held = await reserve({ ...plan, tryLock: slow });
-    expect(held.waitedMs).toBeLessThan(1_000);
+    // Half of it went to that lock, and was counted.
+    expect(held.waitedMs).toBe(500);
     held.release();
     joining.release();
+  });
+
+  test('and so is every try at one that another joiner took back', async () => {
+    const dir = scratch();
+    const clock = clockByHand();
+    /** Takes the file of whoever joins away before it has a place, `times` times. */
+    const robbed = (lock: TryLock, times: number) => {
+      const seen = { times: 0 };
+      const tryIt: TryLock = (fd, shared) => {
+        const got = lock(fd, shared);
+        const joining = readdirSync(dir).filter((name) => name.startsWith('tmp-join-'));
+        if (joining.length === 0 || seen.times === times) return got;
+        for (const name of joining) rmSync(join(dir, name));
+        seen.times += 1;
+        clock.pass(300);
+        return got;
+      };
+      return { seen, tryLock: tryIt };
+    };
+    const plan = await input(dir, 'next', 1_000);
+    const always = robbed(plan.tryLock, 20);
+    const late = await reserve({ ...plan, tryLock: always.tryLock }).catch(
+      (error: unknown) => error,
+    );
+    expect(late).toMatchObject({ code: 'X_HEAVY_WAIT_EXPIRED' });
+    expect((late as { cause: string }).cause).toContain('needs 10 MB, was 1 of 1 in the queue');
+    expect(always.seen.times).toBe(4);
+    // `0` has asked for nothing yet when its file is taken.
+    const once = robbed(plan.tryLock, 1);
+    const held = await reserve({ ...plan, maxWaitMs: 0, tryLock: once.tryLock });
+    expect([held.units, once.seen.times]).toEqual([1, 1]);
+    held.release();
   });
 
   test('a place that is free once it is over is not taken, but by the one attempt of 0', async () => {

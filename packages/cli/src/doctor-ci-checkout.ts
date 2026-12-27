@@ -9,8 +9,8 @@ import { dirname, join } from 'node:path';
 import { errorDocsUrl, singleLine } from '@ultimat3/core';
 import { MANIFEST_FILENAME } from '@ultimat3/manifest';
 import { t } from '@ultimat3/schema';
-import type { ShallowGateJob } from './ci-gate-jobs';
-import { actionRuns, shallowGateJobs } from './ci-gate-jobs';
+import type { Fields, ShallowGateJob } from './ci-gate-jobs';
+import { actionSteps, shallowGateJobs } from './ci-gate-jobs';
 import type { Finding } from './output';
 import { posixRelative } from './posix-path';
 import { quoteArg } from './shell-quote';
@@ -19,10 +19,13 @@ import { BASE_FETCH } from './verify-contract-self';
 
 const PACKAGE = t.object({ scripts: t.optional(t.record(t.string)) });
 
-/** `BASE_FETCH` where nothing keeps a credential: said to each command that asks the remote. */
+/**
+ * `BASE_FETCH` where nothing keeps a credential: said to each command that asks the remote. The empty
+ * one first: git asks its helpers in turn and takes the first answer, a revoked one too.
+ */
 const TOKEN_FETCH = BASE_FETCH.replace(
   /\bgit (?=fetch|remote)/g,
-  "git -c credential.helper='!gh auth git-credential' ",
+  "git -c credential.helper= -c credential.helper='!gh auth git-credential' ",
 );
 
 /**
@@ -60,13 +63,13 @@ const parsed = (text: string): unknown => {
   }
 };
 
-/** What each local action the repository holds runs, by the `uses:` that names it. */
-async function localActions(repository: string): Promise<ReadonlyMap<string, string>> {
-  const actions = new Map<string, string>();
+/** The steps of each local action the repository holds, by the `uses:` that names it. */
+async function localActions(repository: string): Promise<ReadonlyMap<string, readonly Fields[]>> {
+  const actions = new Map<string, readonly Fields[]>();
   const glob = new Bun.Glob('.github/**/action.{yml,yaml}');
   for (const path of glob.scanSync({ cwd: repository, dot: true })) {
     const action = parsed(await read(join(repository, path)));
-    actions.set(`./${dirname(path).replaceAll('\\', '/')}`, actionRuns(action));
+    actions.set(`./${dirname(path).replaceAll('\\', '/')}`, actionSteps(action));
   }
   return actions;
 }
@@ -77,7 +80,7 @@ function warning(path: string, shallow: ShallowGateJob): Finding {
   const commits = depth === 1 ? 'one commit' : `${String(depth)} commits`;
   const holds = depth === 1 || longer ? commits : `${commits} and not the base branch`;
   const unseen = longer
-    ? `so contract-diff compares the last commit alone of a push of ${String(depth)} or more, and a break in an earlier one is green`
+    ? `so contract-diff compares the last commit alone of a push of ${String(depth)} or more, where the manifest before it can be read, and a break in an earlier one is green`
     : 'so contract-diff compares nothing there and a break of the published contract is green';
   const why = dead
     ? ', and its step that fetches the base is under a matrix condition in a job with no matrix, so it never runs'

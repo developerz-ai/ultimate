@@ -24,18 +24,24 @@ interface Span {
 }
 
 /**
+ * Puts one that begins no earlier than the last of `spans` behind them, or makes that one longer: many
+ * hits side by side are one span, those on lines of their own too, for no line end is ever hidden.
+ */
+function put(spans: { from: number; to: number }[], text: string, { from, to }: Span): void {
+  const last = spans.at(-1);
+  if (last !== undefined && (from <= last.to || (from === last.to + 1 && text[last.to] === '\n')))
+    last.to = Math.max(last.to, to);
+  else spans.push({ from, to });
+}
+
+/**
  * `text` without its `spans`, however they lie over each other. Line for line, so that line 40 of the
  * raw text is still line 40 of what is shown.
  */
 function without(text: string, spans: readonly Span[]): string {
   const apart: { from: number; to: number }[] = [];
-  for (const { from, to } of spans
-    .filter((span) => span.to > span.from)
-    .sort((a, b) => a.from - b.from)) {
-    const last = apart.at(-1);
-    if (last !== undefined && from <= last.to) last.to = Math.max(last.to, to);
-    else apart.push({ from, to });
-  }
+  for (const span of spans.filter(({ from, to }) => to > from).sort((a, b) => a.from - b.from))
+    put(apart, text, span);
   let out = '';
   let at = 0;
   for (const { from, to } of apart) {
@@ -166,24 +172,32 @@ const schemesIn = (text: string): readonly Span[] =>
     to: index + all.length,
   }));
 
-/** Each of the values in `known`, wherever it stands. */
-const knownIn = (text: string, known: readonly string[]): readonly Span[] =>
+/** Each of the values in `known`, none of them empty, wherever it stands: inside of itself as well. */
+export const knownIn = (text: string, known: readonly string[]): readonly Span[] =>
   known.flatMap((value) => {
-    const spans: Span[] = [];
-    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + value.length))
-      spans.push({ from: at, to: at + value.length });
+    const spans: { from: number; to: number }[] = [];
+    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1))
+      put(spans, text, { from: at, to: at + value.length });
     return spans;
   });
 
-/** A secret as a child may print it: whole, as JSON writes it, or one of its lines. */
-function spellings(secret: string): readonly string[] {
-  if (secret.length < MIN_KNOWN) return [];
+/**
+ * A secret as a child may print it: whole, without the blanks around it or its scheme, each of these as
+ * JSON and as a URL writes it, or one of its lines. Of these the ones of `least` characters or more,
+ * blanks not counted.
+ */
+function spellings(secret: string, least = MIN_KNOWN): readonly string[] {
+  const bare = secret.trim();
   const lines = secret.split('\n').map((line) => line.trim());
   return [
-    secret,
-    JSON.stringify(secret).slice(1, -1),
+    ...[secret, bare, bare.replace(/^(?:bearer|basic|token)[ \t]+/i, '')].flatMap((one) => [
+      one,
+      JSON.stringify(one).slice(1, -1),
+      // It throws on half of a surrogate pair, which no URL can hold.
+      encodeURIComponent(one.replace(/\p{Surrogate}/gu, '\uFFFD')),
+    ]),
     ...lines.filter((line) => line.length >= MIN_KNOWN_LINE),
-  ];
+  ].filter((one) => one.trim().length >= least);
 }
 
 /**
@@ -207,14 +221,12 @@ const envSecrets = (env: Env): readonly string[] =>
 
 /**
  * The credentials an argv has as arguments of their own, or behind the `=` or the header's name that
- * one begins with. Each is known as it is, a quote in it too, and without its scheme.
+ * one begins with. Each is known as it is, a quote in it too.
  */
-const argvSecrets = (argv: readonly string[]): readonly string[] =>
+const argvSecrets = (argv: readonly string[], least?: number): readonly string[] =>
   argv.flatMap((arg, at) => {
     const from = hiddenFrom(arg, argv[at - 1]);
-    if (from === undefined) return [];
-    const value = arg.slice(from);
-    return [value, value.replace(/^(?:bearer|basic|token)[ \t]+/i, '')].flatMap(spellings);
+    return from === undefined ? [] : spellings(arg.slice(from), least);
   });
 
 /**
@@ -424,12 +436,19 @@ function hiddenFrom(arg: string, before = ''): number | undefined {
  * An argv as it may be shown, cut per ARGUMENT: the argument after one that leaves a credential to
  * come (`hidesNext`) and the value of a secret-named `NAME=` one are hidden whole, however many words
  * they hold; every other argument is cut as `redactedText` cuts, and is the very same without one.
+ *
+ * `command` is the one these words are about, itself or its label: what it is given as a credential is
+ * cut from them however short it is. In a text of the run a short one would match everywhere.
  */
-export function redactedWords(argv: readonly string[], env?: Env): readonly string[] {
+export function redactedWords(
+  argv: readonly string[],
+  command: readonly string[] = [],
+): readonly string[] {
+  const known = [...new Set([...knownSecrets(), ...argvSecrets(command, 1)])];
   return argv.map((arg, at) => {
     const from = hiddenFrom(arg, argv[at - 1]);
     if (from !== undefined) return arg.slice(0, from) + REDACTED;
-    const cut = withoutGap(redactedText(arg, env));
+    const cut = withoutGap(cutText(arg, known).shown);
     return cut === plainBunOutput(arg) ? arg : cut;
   });
 }

@@ -247,7 +247,7 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
     // A push of several is compared by its last commit alone.
     const push = await asked(workflow(deep(2), '[push]'));
     expect(push[0]?.cause).toBe(
-      'not judged as a whole: job gate of .github/workflows/ci.yml checks out 2 commits, so contract-diff compares the last commit alone of a push of 2 or more, and a break in an earlier one is green',
+      'not judged as a whole: job gate of .github/workflows/ci.yml checks out 2 commits, so contract-diff compares the last commit alone of a push of 2 or more, where the manifest before it can be read, and a break in an earlier one is green',
     );
     const after = pasted(workflow(deep(2), '[push]'), stepOf(push), '- run: bun run verify');
     expect(await asked(after)).toEqual([]);
@@ -256,7 +256,13 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
     for (const on of ['[workflow_dispatch]', '\n  push:\n    tags: ["v*"]']) {
       expect(await asked(workflow(deep(2), on))).toEqual([]);
     }
-    expect(await asked(workflow(deep(2), '\n  push:\n    branches: [main]'))).toHaveLength(1);
+    for (const only of [
+      'branches: [main]',
+      'branches: [main]\n    tags: ["v*"]',
+      'branches-ignore: [wip]\n    tags: ["v*"]',
+    ]) {
+      expect(await asked(workflow(deep(2), `\n  push:\n    ${only}`))).toHaveLength(1);
+    }
   });
 
   test('an app in a folder of the repository, by the path its reader opens', async () => {
@@ -369,9 +375,15 @@ describe('x doctor · a workflow with nothing to say about', () => {
     await Bun.write(join(tree.path, '.github/actions/base/action.yml'), action);
     const steps = [STEPS[0] ?? '', '- uses: ./.github/actions/base', STEPS[2] ?? ''];
     expect(await asked(workflow(steps))).toEqual([]);
-    // Its steps stand where they say, which the workflow does not hold.
+    // Its steps start in the workspace, and not in the checkout below it, unless they say so.
     const own = ['- uses: actions/checkout@v5', '  with: { path: app }'];
     const gate = ['- working-directory: app', '  run: bun run verify'];
+    expect(await asked(workflow([...own, steps[1] ?? '', ...gate]))).toHaveLength(1);
+    const inside = action.replace(
+      '      shell: bash',
+      '      shell: bash\n      working-directory: app',
+    );
+    await Bun.write(join(tree.path, '.github/actions/base/action.yml'), inside);
     expect(await asked(workflow([...own, steps[1] ?? '', ...gate]))).toEqual([]);
     expect(
       await asked(workflow([STEPS[0] ?? '', '- uses: ./.github/actions/gone', STEPS[2] ?? ''])),
@@ -396,6 +408,12 @@ describe('x doctor · a workflow with nothing to say about', () => {
     expect(await asked(workflow(calls))).toEqual([]);
     await act('{ working-directory: apps/shop, run: bunx x verify, shell: bash }');
     expect(await asked(workflow(calls))).toEqual([]);
+    await appIn(join(tree.path, 'apps/shop'));
+    expect(await ciCheckoutWarnings(join(tree.path, 'apps/shop'))).toHaveLength(1);
+    // Each step starts anew: the folder of one is not where the next one stands.
+    const setup = '{ working-directory: apps/shop, run: bun install, shell: bash }';
+    await act(setup, '{ run: bunx x verify, shell: bash }');
+    expect(await asked(workflow(calls))).toHaveLength(1);
   });
 
   test('a file that is no workflow, and an app that commits no manifest', async () => {

@@ -13,8 +13,8 @@ const WORKER_STOP = /^\s*✗ (.+) \(worker crashed: SIGKILL\)$/;
 export const workerStopPath = (line: string): string | undefined =>
   WORKER_STOP.exec(line.trimEnd())?.[1];
 
-/** Bun's word for a worker killed before it had a file: it starts the next one. */
-const NO_FILE = /^(?:warn|error): test worker \d+ exited during startup \(SIGKILL\)/;
+/** Bun's word for a worker killed before it had a file. It starts the next one, while files are left. */
+const NO_FILE = /^(?:(?:warn|error): )?test worker \d+ exited during startup \(SIGKILL\)/;
 
 /**
  * How many of the `stopped` workers bun said nothing of in `afterKill`. One was idle, or had not died

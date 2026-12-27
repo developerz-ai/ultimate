@@ -6,8 +6,13 @@ import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { tempTrees } from '@ultimat3/testing';
+import { runHeavy } from './cmd-heavy';
+import { heavySpec } from './cmd-heavy-spec';
+import type { CommandContext } from './command';
 import type { Runner } from './exec';
-import { execOutput } from './exec';
+import { exec, execOutput } from './exec';
+import { CI_RUNNER_ENV } from './heavy-env';
+import { parseArgs } from './parse';
 import { guardStep } from './verify-deadline';
 import { stalledOutput } from './verify-stalled';
 import { keepStoppedOutput } from './verify-stalled-output';
@@ -19,6 +24,7 @@ import {
   redactedOutput,
   redactedRun,
   redactedText,
+  redactedWords,
 } from './verify-stalled-redact';
 import { recordRuns, stopStep } from './verify-stalled-stop';
 
@@ -56,6 +62,56 @@ describe('unit · what a child was started with', () => {
       );
     }
   });
+
+  test('of a command alone, any length: what it is given as a credential is cut from words about it', () => {
+    const command = ['tool', '--password', 'abcde', '--token=x', '--password', '', 'to abcde'];
+    expect(redactedWords(['as abcde', 'box'], command)).toEqual(['as [redacted]', 'bo[redacted]']);
+    expect(redactedWords(command, command)).toEqual([
+      ...['tool', '--password', '[redacted]', '--token=[redacted]'],
+      ...['--password', '[redacted]', 'to [redacted]'],
+    ]);
+    // It is that command's alone, and no rule for a text of the run.
+    expect(redactedWords(['as abcde'])).toEqual(['as abcde']);
+    expect(redactedText('as abcde')).toBe('as abcde');
+  });
+
+  // The ledger is read by others: its label repeats the value.
+  // No flock(2) on Windows, and no queue there (`heavy-flock.ts`).
+  test.skipIf(process.platform === 'win32')(
+    'x heavy cuts it from the label and the command it prints',
+    async () => {
+      const argv = [
+        'heavy',
+        'run',
+        '--short',
+        '--label',
+        'as abcde',
+        '--',
+        'sh',
+        '-c',
+        'sleep 60 # abcde',
+      ];
+      // A queue of its own: neither a CI runner's rules nor the reservation this test may run in.
+      const { CI: _ci, ULTIMATE_HEAVY_HOLD: _hold, ...env } = Bun.env;
+      for (const name of CI_RUNNER_ENV) delete env[name];
+      const ctx: CommandContext = {
+        args: parseArgs([...argv, 'sh', '--password', 'abcde'], [heavySpec]),
+        cwd: import.meta.dir,
+        runner: exec,
+        env: { ...env, ULTIMATE_HEAVY_DIR: trees.make('x-known-'), ULTIMATE_HEAVY_MEMORY: '12g' },
+        bunVersion: Bun.version,
+      };
+      const { findings } = await runHeavy(ctx, 200);
+      expect(findings?.[0]).toMatchObject({
+        cause: expect.stringContaining('"as [redacted]"'),
+        fix: expect.stringContaining(
+          "--label 'as [redacted]' -- sh -c 'sleep 60 # [redacted]' sh ",
+        ),
+      });
+      expect(JSON.stringify(findings)).not.toContain('abcde');
+    },
+    60_000,
+  );
 
   test('a value of a few letters is not looked for, and a word that is no value is not one', async () => {
     expect(await known(['tool', '--token', 'abcde', '--port', '300000'], 'abcde 300000')).toBe(

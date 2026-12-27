@@ -241,8 +241,9 @@ describe.skipIf(NO_FLOCK)('joinQueue', () => {
     for (const name of ['tmp-join-7-a', 'tmp-7-b']) writeFileSync(join(dir, name), '{}');
     const entry = { pid: 1, mb: 1, label: 'next', cwd: '/w', at: 1 };
     const ticket = await joinQueue(dir, 'main', entry, await tryLock());
+    if (ticket === undefined || ticket === 'over') return expect.unreachable('it has all the time');
     expect(readdirSync(dir).filter((one) => one.startsWith('tmp-'))).toEqual(['tmp-7-b']);
-    expect(readdirSync(join(dir, 'queue'))).toEqual([ticket?.name ?? '']);
-    ticket?.release();
+    expect(readdirSync(join(dir, 'queue'))).toEqual([ticket.name]);
+    ticket.release();
   });
 });

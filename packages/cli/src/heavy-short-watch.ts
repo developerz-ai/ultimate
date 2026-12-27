@@ -107,11 +107,12 @@ export async function signalHolders(
     return (led !== undefined && signalGroup(led, 0)) || (await holdersOf(hold, seen)).length > 0;
   }
   const inside = await holdersOf(hold, seen);
-  const groups = inside.length === 0 ? new Map<number, number>() : await groupsOf(inside);
+  const pids = new Set(inside);
+  const groups = pids.size === 0 ? new Map<number, number>() : await groupsOf(inside);
   const whole = new Set(led === undefined ? [] : [led]);
   for (const pid of inside) {
     const group = groups.get(pid);
-    if (group !== undefined && (group === led || inside.includes(group))) whole.add(group);
+    if (group !== undefined && (group === led || pids.has(group))) whole.add(group);
     else signalOne(pid, signal);
   }
   let alive = inside.length > 0;

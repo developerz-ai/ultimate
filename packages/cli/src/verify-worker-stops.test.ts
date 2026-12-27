@@ -73,6 +73,10 @@ describe('unnamedStops', () => {
     const again = 'error: test worker 1 exited during startup (SIGKILL) 2 times';
     expect(unnamedStops(`${crash('a.test.ts')}\n${early}\n${again}`, 3)).toBe(0);
     expect(unnamedStops(`${crash('a.test.ts')}\n${early}\n${again}`, 5)).toBe(2);
+    // To the line, of the last one bun starts when no file is left: neither a warning nor an error.
+    const bare = 'test worker 2 exited during startup (SIGKILL)';
+    expect(unnamedStops(`${crash('a.test.ts')}\n${bare}`, 2)).toBe(0);
+    expect(unnamedStops(`a test said: ${bare}`, 1)).toBe(1);
     expect(unnamedStops('', 1)).toBe(1);
     // More said than were stopped: one had died before, and the others may still be missing one.
     expect(unnamedStops(`${crash('oom.test.ts')}\n${crash('a.test.ts')}`, 1)).toBe(1);

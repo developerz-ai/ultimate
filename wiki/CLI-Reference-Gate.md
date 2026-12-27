@@ -285,7 +285,7 @@ from it, and the line counts `known file(s)`.
 | `finished` | ran to its end, by what `bun` printed of it itself, with its `verdict`: `passed`, `failed`, `skipped` (it ran none of its tests) or `none` (it has no test; said of a serial run only). The count in a summary proves nothing |
 | `interrupted` | was running. `verdict: "failed"` when a test in it had failed by then |
 | `never_started` | had not been handed to any run, or its serial run had printed the name of each file up to one before it, in the order they were handed in. Never said of a file in a `--parallel` run |
-| `unknown` | its run did not say: everything that is none of the above. Any run: it gave no result, or it prints failures alone (`onlyFailures`). Serial: from a file's name out of turn on (a shuffled run, or a test's own text), and the last file of all when a summary stands behind it. Under `--parallel`: a file with no result, for `bun` prints nothing of one with no test and of one it had not begun; and any file where `bun` was killed before it named what each worker held, as on Windows, or named more files than it had workers |
+| `unknown` | its run did not say: everything that is none of the above. Any run: it gave no result, or it prints failures alone (`onlyFailures`). Serial: from a file's name out of turn on (a shuffled run, or a test's own text), and the last file of all when a summary stands behind it. Under `--parallel`: a file with no result, for `bun` prints nothing of one with no test and of one it had not begun; any file where `bun` was killed before it named what each worker held, as on Windows; and, where it named more files than it had workers, one that may have been a replacement's. In a run handed a filter, alone or beside paths: each file it does not name as held |
 
 The `fix:` runs the interrupted file alone when every other file had finished without a failure. If not,
 it names each file without a verdict, or the whole step when they are more than ten or no file had
@@ -311,7 +311,7 @@ Credentials are hidden in the file and in the output shown below the finding (`A
 | behind a credential's name or flag: `API_KEY=`, `"password":`, `--token` | the rest of the line. Where it leaves a quote or a bracket open, has a quote in it that is not plain, or stands behind a `:` with a line deeper in or a list below it, the value may go on: nothing more of that output is shown, nor what the command printed on its other stream, and one line says so and why |
 | `Bearer`, `Basic`, in any case | the word behind it |
 | a private key, the password in a URL | all of it. A key with no end is open, as a quote is: nothing more is shown, on either stream |
-| the value of a credential variable, or of a credential argument a child of the run was started with | wherever it stands, in what an earlier child printed too |
+| the value of a credential variable, or of a credential argument a child of the run was started with | wherever it stands, in what an earlier child printed too, without its scheme and as a URL writes it |
 | a command with a credential inside of a text, as in `sh -c 'tool --token …'`, or with a password in a URL | all it printed; one line says so and why |
 
 A value shorter than six characters is not looked for apart from its name, since it would be found

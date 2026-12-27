@@ -27,11 +27,11 @@ export interface GateSources {
   readonly scripts: Readonly<Record<string, string>>;
   /** The app's directory, from the repository's root: `.` for the root itself. */
   readonly app: string;
-  /** What a local action (`./.github/actions/setup`) runs, or undefined when there is none. */
-  readonly action: (uses: string) => string | undefined;
+  /** The steps of a local action (`./.github/actions/setup`), or undefined when there is none. */
+  readonly action: (uses: string) => readonly Fields[] | undefined;
 }
 
-type Fields = Readonly<Record<string, unknown>>;
+export type Fields = Readonly<Record<string, unknown>>;
 
 const fields = (value: unknown): Fields =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Fields) : {};
@@ -42,19 +42,15 @@ const off = (holder: Fields): boolean =>
   /^\s*(?:false|\$\{\{\s*false\s*\}\})\s*$/.test(String(holder['if']));
 
 /**
- * The steps of a composite action as one shell text; empty for an action of any other kind. A step
- * with a folder of its own is a line that changes to one: which, no caller of this asks.
+ * The steps of a composite action that run something; none for an action of any other kind. Each
+ * starts in the workspace, whatever folder the step before it or the job that calls it names.
  */
-export const actionRuns = (action: unknown): string => {
+export const actionSteps = (action: unknown): readonly Fields[] => {
   const { steps } = fields(fields(action)['runs']);
   return (Array.isArray(steps) ? steps : [])
     .map(fields)
     .filter((step) => !off(step))
-    .map(
-      (step) =>
-        `${step['working-directory'] === undefined ? '' : 'cd elsewhere\n'}${text(step['run'])}`,
-    )
-    .join('\n');
+    .map((step) => ({ run: step['run'], 'working-directory': step['working-directory'] ?? '.' }));
 };
 
 /** Whether a gate run with these arguments reaches `contract-diff`. */
@@ -107,8 +103,9 @@ const lacks = (on: unknown, depth: number): 'base' | 'start' | undefined => {
   // A pull request's base has no name in any depth.
   if (events.includes('pull_request') || events.includes('pull_request_target')) return 'base';
   // Two commits hold the one before a push, and before a tag. A push of several started further back.
-  const { tags, branches } = fields(fields(on)['push']);
-  const several = events.includes('push') && (tags === undefined || branches !== undefined);
+  const push = fields(fields(on)['push']);
+  const branches = !('tags' in push) || 'branches' in push || 'branches-ignore' in push;
+  const several = events.includes('push') && branches;
   return several && depth < REACH ? 'start' : undefined;
 };
 
@@ -123,16 +120,17 @@ export function shallowGateJobs(
     if (off(job)) return [];
     const steps = (Array.isArray(job['steps']) ? job['steps'] : [])
       .map(fields)
-      .filter((step) => !off(step));
+      .filter((step) => !off(step))
+      .flatMap((step) => {
+        const uses = text(step['uses']);
+        // Under the condition of the step that calls it.
+        const own = uses.startsWith('./') ? (sources.action(uses) ?? []) : undefined;
+        return own?.map((one) => ({ ...one, if: step['if'] })) ?? [step];
+      });
     const starts = text(directory(job) ?? directory(file)) || '.';
-    /** An action's steps start in the workspace, whatever the job's own do. */
-    const at = (step: Fields): string =>
-      text(step['uses']) === '' ? text(step['working-directory']) || starts : '.';
+    const at = (step: Fields): string => text(step['working-directory']) || starts;
     const read = commandReader(sources.scripts, (args) => comparesContract(args, job));
-    const runs = steps.map((step) => {
-      const uses = text(step['uses']);
-      return read(uses.startsWith('./') ? (sources.action(uses) ?? '') : text(step['run']));
-    });
+    const runs = steps.map((step) => read(text(step['run'])));
     const path = (checkout: Fields): string => text(fields(checkout['with'])['path']) || '.';
     /** The checkout a step stands in: the last one above it, of this repository, that holds it. */
     const under = (step: Fields, index: number): number =>
@@ -148,9 +146,7 @@ export function shallowGateJobs(
       return (
         own !== undefined &&
         inside(path(own), at(step)) === sources.app &&
-        runs[index]?.gate !== undefined &&
-        // An action that changes its folder may run the gate of another app.
-        (text(step['uses']) === '' || !runs[index].gate.moves)
+        runs[index]?.gate !== undefined
       );
     });
     const from = under(steps[gate] ?? {}, gate);
@@ -165,7 +161,7 @@ export function shallowGateJobs(
     const brings = (step: Fields, ran: Ran | undefined): boolean => {
       if (ran === undefined || !ran.git || !ran.fetches) return false;
       const stands = at(step).includes('$') || inside(folder, at(step)) !== undefined;
-      return stands || ran.moves || text(step['uses']) !== '';
+      return stands || ran.moves;
     };
     const brought = steps.filter(
       (step, index) =>

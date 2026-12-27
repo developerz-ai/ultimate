@@ -2,6 +2,7 @@
 // is its output to the line. A doubt is never read as a pass. `--parallel`: `verify-stalled-parallel.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
+import { stalledRun } from './verify-stalled';
 import type { TestRunOutput } from './verify-stalled-files';
 import { fileOutcomes, runOutcomes } from './verify-stalled-files';
 import { ABCD, parallel, pass, said, serial } from './verify-stalled-files-fixture';
@@ -264,6 +265,16 @@ describe('fileOutcomes', () => {
       [green, cut],
     ])
       expect(said(fileOutcomes([], runs))).toEqual(['b.test.ts unknown/failed']);
+  });
+
+  test('nor does one that was handed a path and a filter: the filter may have picked any file', () => {
+    const text = `${pass('a.test.ts')}\n\nb.live.test.ts:\n(pass) one [1ms]\n`;
+    const command = ['bun', 'test', './a.test.ts', '.live.test.'];
+    const suite = ['a.test.ts', 'b.live.test.ts', 'c.live.test.ts'];
+    expect(said(fileOutcomes(suite, [{ command, text, stopped: true }]))).toEqual(
+      suite.map((file) => `${file} unknown`),
+    );
+    expect(stalledRun({ command, output: text })?.stuck).toEqual(['b.live.test.ts']);
   });
 
   test('a run that was handed a filter may have been in any file it was not told of', () => {
