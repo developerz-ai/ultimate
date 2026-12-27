@@ -26,7 +26,7 @@ const source =
 // \`@view-transition\`. \`transition: all\` is \`animated-layout-property\`'s finding, not this one's.
 // Read: \`{apps,packages}/**/*.scss\`. REPORT ONLY (\`severity: 'warning'\`): listed, never red.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -214,10 +214,13 @@ function blockSweep(blocks: readonly Block[]): (index: number) => Block | undefi
 }
 
 /** Keyframe name → whether it moves anything. A body with any non-STILL property moves. */
-export function keyframeMotion(files: readonly StyleFile[]): ReadonlyMap<string, boolean> {
+export function keyframeMotion(
+  files: readonly StyleFile[],
+  memo?: GuardSources['memoBlank'],
+): ReadonlyMap<string, boolean> {
   const moves = new Map<string, boolean>();
   for (const file of files) {
-    const text = blank(file.scss);
+    const text = memo?.(blank, file.scss) ?? blank(file.scss);
     for (const block of blocksOf(text, file.scss)) {
       if (block.keyframes === null) continue;
       const body = text.slice(block.open + 1, block.close);
@@ -279,13 +282,16 @@ function transitionTargets(value: string): readonly (string | undefined)[] {
 const WRAP = '@media (prefers-reduced-motion: no-preference) { … }';
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function unguardedMotion(files: readonly StyleFile[]): readonly Finding[] {
-  const known = keyframeMotion(files);
+export function unguardedMotion(
+  files: readonly StyleFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
+  const known = keyframeMotion(files, memo);
   const findings: Finding[] = [];
   for (const file of files) {
-    const text = blank(file.scss);
+    const text = memo?.(blank, file.scss) ?? blank(file.scss);
     const blocks = blocksOf(text, file.scss);
-    const local = keyframeMotion([file]);
+    const local = keyframeMotion([file], memo);
     const lineOf = lineIndex(text);
     const report = (index: number, what: string, why: string): void => {
       const at = \`\${file.path}:\${lineOf(index)}\`;
@@ -367,7 +373,10 @@ export const guard: Guard = {
   severity: 'warning',
   async check(_root, sources) {
     const sheets = await sources.files('{apps,packages}/**/*.scss');
-    return unguardedMotion(sheets.map((file) => ({ path: file.path, scss: file.text })));
+    return unguardedMotion(
+      sheets.map((file) => ({ path: file.path, scss: file.text })),
+      sources.memoBlank,
+    );
   },
 };
 `;

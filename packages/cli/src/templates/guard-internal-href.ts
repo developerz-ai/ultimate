@@ -27,7 +27,7 @@ const source =
 // file (\`/robots.txt\`). No \`x.manifest.json\`: nothing to judge against, so nothing is reported.
 // REPORT ONLY (\`severity: 'warning'\`): listed, never red.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -163,8 +163,11 @@ const LINK =
   /(?<![\\w-])href\\s*=\\s*(?:"([^"\\n]*)"(?!\\s*\\+)|'([^'\\n]*)'(?!\\s*\\+)|\\{\\s*(['"\`])([^'"\`]*)\\3\\s*\\})|(?<![\\w$.-])href\\s*:\\s*(['"\`])([^'"\`\\n]*)\\5(?=\\s*(?:[,})\\];]|$))/g;
 
 /** Every literal internal-looking link in one file, with its index, in file order. */
-export function linksIn(source: string): readonly { index: number; value: string }[] {
-  return [...blankScript(source).matchAll(LINK)].map((match) => ({
+export function linksIn(
+  source: string,
+  memo?: GuardSources['memoBlank'],
+): readonly { index: number; value: string }[] {
+  return [...blankScriptComments(source, memo).matchAll(LINK)].map((match) => ({
     index: match.index,
     value: match[1] ?? match[2] ?? match[4] ?? match[6] ?? '',
   }));
@@ -187,13 +190,17 @@ function answeredIn({ routes, locales }: Registry): (path: string) => boolean {
 }
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function deadLinks(files: readonly ScriptFile[], registry: Registry): readonly Finding[] {
+export function deadLinks(
+  files: readonly ScriptFile[],
+  registry: Registry,
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   const answered = answeredIn(registry);
   for (const file of files) {
     let line = 1;
     let counted = 0;
-    for (const { index, value } of linksIn(file.source)) {
+    for (const { index, value } of linksIn(file.source, memo)) {
       const path = internalPath(value, registry.locales);
       if (path === undefined || notAPage(path, registry.mounts) || answered(path)) continue;
       // The links come in file order, so the lines are counted once, forwards.
@@ -253,7 +260,7 @@ export const guard: Guard = {
         files.push({ path: file.path, source: file.text });
       }
     }
-    return deadLinks(files, registry);
+    return deadLinks(files, registry, sources.memoBlank);
   },
 };
 `;

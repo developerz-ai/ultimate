@@ -5,7 +5,9 @@
 
 // why: `join` builds the host-separator path a glob entry is read at; Bun ships no path API.
 import { join } from 'node:path';
-import { memoText, renderThrowable, stringField } from '@ultimat3/core';
+import { renderThrowable, stringField } from '@ultimat3/core';
+
+type TextTransform = (text: string) => string;
 
 export interface GuardFile {
   /** App-root-relative POSIX path, so a finding names the file an author opens. */
@@ -39,9 +41,9 @@ export interface GuardSources {
    */
   compileError?(path: string): Promise<string | undefined>;
   /**
-   * Reuse a pure blanking transform's result for exact text within this run. Rules are identified
-   * by callback identity unless given a namespaced, versioned `sharedKey`. Only use the same key
-   * for callbacks that produce byte-identical results for every input. Optional for app-built sources.
+   * Reuse a pure transform's answer for identical text while retained in this run. Use a stable
+   * unary function. A shared key is only for byte-equivalent transforms in separate modules;
+   * namespace and version it, and change it if the transform changes. Optional for old sources.
    */
   memoBlank?(blank: (text: string) => string, text: string, sharedKey?: string): string;
 }
@@ -56,8 +58,16 @@ const RESOLVER_SLOT = Symbol.for('ultimate.render.assetResolver');
 /** Path segments that are never the app's own source. */
 const NOT_SOURCE = /(?:^|\/)(?:node_modules|dist|\.x|\.git)\//;
 
-/** Each rule holds its own text memo, so bound the number of rules a run retains. */
-const BLANK_RULE_CAP = 64;
+/**
+ * What one run keeps of its masks, in characters over all keys: a text once and each answer about it,
+ * the oldest text out first. All shipped guards need 165M over this repository's 12,000 files, so
+ * an app of 7,000 fits. Here, processor time and largest RSS, `As of 2026-12-27`: 17 s and
+ * 1.0 GB with nothing kept, 16 s and 1.3 GB with 64 Mi, 13 s and 1.4 GB with 96, 11 s and 1.7 GB with
+ * 192, where everything fits.
+ */
+const MASK_BUDGET = 96 * 1024 * 1024;
+/** Beside its characters, so that a fresh closure per file, over an empty one too, counts. */
+const ANSWER_COST = 64;
 
 /**
  * `seed` is text the gate step ALREADY read — the `boundaries` step reads every surface file for
@@ -68,12 +78,17 @@ const BLANK_RULE_CAP = 64;
 export function guardSources(
   root: string,
   seed: readonly { readonly path: string; readonly source: string }[] = [],
+  maskBudget = MASK_BUDGET,
 ): GuardSources {
   const texts = new Map<string, Promise<string>>();
   for (const file of seed) texts.set(file.path, Promise.resolve(file.source));
   const walks = new Map<string, Promise<readonly GuardFile[]>>();
   const sheets = new Map<string, Promise<GuardStylesheet | string>>();
-  const blanks = new Map<string | ((text: string) => string), (text: string) => string>();
+  // The x: keys pair identical embedded scanners: two-pass comments ([:word] lookbehind),
+  // those comments followed by full quote masking, the indexed repo mask, Docker build text,
+  // and the string-aware TS scanner's two distinct modes. All other masks use function identity.
+  const masks = new Map<string, Map<TextTransform | string, string>>();
+  let held = 0;
 
   const textOf = (path: string): Promise<string> => {
     let text = texts.get(path);
@@ -134,6 +149,23 @@ export function guardSources(
   };
 
   return {
+    memoBlank(blank, text, sharedKey) {
+      const key = sharedKey ?? blank;
+      const known = masks.get(text)?.get(key);
+      if (known !== undefined) return known;
+      const answer = blank(text);
+      const answers = masks.get(text) ?? new Map<TextTransform | string, string>();
+      if (answers.size === 0) held += text.length;
+      masks.set(text, answers.set(key, answer));
+      held += answer.length + ANSWER_COST;
+      for (const [oldest, gone] of masks) {
+        if (held <= maskBudget) break;
+        masks.delete(oldest);
+        held -= oldest.length;
+        for (const one of gone.values()) held -= one.length + ANSWER_COST;
+      }
+      return answer;
+    },
     files(glob) {
       let found = walks.get(glob);
       if (found === undefined) {
@@ -149,16 +181,6 @@ export function guardSources(
     async compileError(path) {
       const sheet = await compiledOnce(path);
       return typeof sheet === 'string' ? sheet : undefined;
-    },
-    memoBlank(blank, text, sharedKey) {
-      const rule = sharedKey ?? blank;
-      let memo = blanks.get(rule);
-      if (memo === undefined) {
-        if (blanks.size >= BLANK_RULE_CAP) return blank(text);
-        memo = memoText(blank);
-        blanks.set(rule, memo);
-      }
-      return memo(text);
     },
   };
 }

@@ -35,7 +35,7 @@ const source =
 // browser's clock. Not read: a limit written before the difference (\`5 > took\`), a start kept in a
 // property, a difference a function returns.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -49,13 +49,16 @@ export interface TestFile {
 ${SCAN}
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function frozenClockLimits(files: readonly TestFile[]): readonly Finding[] {
+export function frozenClockLimits(
+  files: readonly TestFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
     let line = 1;
     let counted = 0;
     let last = 0;
-    for (const { index, text, use } of frozenElapsed(file.source)) {
+    for (const { index, text, use } of frozenElapsed(file.source, memo)) {
       // They come in file order, so the lines are counted once, forwards.
       for (; counted < index; counted += 1) if (file.source[counted] === '\\n') line += 1;
       // A limit and the message beside it are one mistake.
@@ -88,6 +91,7 @@ export const guard: Guard = {
       code
         .filter((file) => /\\.test\\.tsx?$/.test(file.path))
         .map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
     );
   },
 };

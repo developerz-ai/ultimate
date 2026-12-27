@@ -23,7 +23,7 @@ const source =
 // Not read: an array literal, which is bounded where it is written. Admitted: a \`// why:\` on the
 // line or the line above it.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -63,11 +63,14 @@ const argumentAt = (text: string, open: number): string => {
 };
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function unboundedFanouts(files: readonly SourceFile[]): readonly Finding[] {
+export function unboundedFanouts(
+  files: readonly SourceFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
     const lines = file.source.split('\\n');
-    const text = blank(file.source);
+    const text = memo?.(blank, file.source, 'x:two-pass-code:v1') ?? blank(file.source);
     for (const match of text.matchAll(ALL)) {
       const argument = argumentAt(text, match.index + match[0].length - 1);
       const mapped = argument.search(MAPPED);
@@ -100,6 +103,7 @@ export const guard: Guard = {
       code
         .filter((file) => readsFile(file.path))
         .map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
     );
   },
 };

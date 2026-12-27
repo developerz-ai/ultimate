@@ -25,7 +25,7 @@ const source =
 // Admitted: a \`// why:\` on the call's line or the line above it. Not read: a file that binds its
 // own \`requestAnimationFrame\`. An error.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -43,11 +43,14 @@ ${LOCAL_BINDING_SOURCE}
 
 ${TS_BLANK_SOURCE}
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function rawFrameLoops(files: readonly SourceFile[]): readonly Finding[] {
+export function rawFrameLoops(
+  files: readonly SourceFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
     const lines = file.source.split('\\n');
-    const text = blankScript(file.source, true);
+    const text = blankScriptCode(file.source, memo);
     const local = bindsLocally(text, 'requestAnimationFrame');
     for (const match of text.matchAll(CALL)) {
       // A bare call to the file's own \`requestAnimationFrame\` is not the browser's; \`window.\` is.
@@ -74,6 +77,7 @@ export const guard: Guard = {
       code
         .filter((file) => !/\\.(?:test|spec|d)\\.tsx?$/.test(file.path))
         .map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
     );
   },
 };

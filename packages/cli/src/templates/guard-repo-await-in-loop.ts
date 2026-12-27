@@ -21,7 +21,7 @@ const source =
 // Admitted: a loop written inside \`expectedQueryLoop('<why>', fn)\` from \`@ultimat3/db\`, the same
 // declaration the ledger honours. REPORT ONLY (\`severity: 'warning'\`): listed, never red.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -145,10 +145,13 @@ function loopAt(text: string, word: string, start: number, end: number): Span | 
 const lineOf = (text: string, index: number): number => text.slice(0, index).split('\\n').length;
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function awaitsInLoops(files: readonly RepoFile[]): readonly Finding[] {
+export function awaitsInLoops(
+  files: readonly RepoFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const text = blank(file.source);
+    const text = memo?.(blank, file.source, 'x:repo-indexed-code:v1') ?? blank(file.source);
     const loops: Span[] = [];
     const declared: Span[] = [];
     const awaits: number[] = [];
@@ -202,7 +205,10 @@ export const guard: Guard = {
     // The run's ONE read of these files: \`repo-raw-sql\` asks for the same glob, so they share it.
     const repos = await sources.files('{apps,packages}/**/repo{,-*}.ts');
     const read = repos.filter((file) => !file.path.endsWith('.test.ts'));
-    return awaitsInLoops(read.map((file) => ({ path: file.path, source: file.text })));
+    return awaitsInLoops(
+      read.map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
+    );
   },
 };
 `;

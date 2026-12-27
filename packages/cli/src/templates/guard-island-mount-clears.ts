@@ -22,7 +22,7 @@ const source =
 // first parameter) in a \`*.island.tsx\` that calls no \`mountOver(\`. Not read: a clear of an element
 // inside the wrapper, a comment, a string, a test, a file that is not an island.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -65,10 +65,13 @@ const clears = (source: string, text: string): readonly number[] => {
 };
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function islandMountClears(files: readonly SourceFile[]): readonly Finding[] {
+export function islandMountClears(
+  files: readonly SourceFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const text = blank(file.source);
+    const text = memo?.(blank, file.source, 'x:two-pass-code:v1') ?? blank(file.source);
     if (MOUNT_OVER.test(text)) continue;
     for (const index of [...clears(file.source, text)].sort((a, b) => a - b)) {
       const at = \`\${file.path}:\${text.slice(0, index).split('\\n').length}\`;
@@ -96,6 +99,7 @@ export const guard: Guard = {
       code
         .filter((file) => readsFile(file.path))
         .map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
     );
   },
 };

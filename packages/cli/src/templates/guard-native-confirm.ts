@@ -23,7 +23,7 @@ const source =
 // under \`apps/web/\`. Not read: a bare \`confirm(\` in a file that binds its own \`confirm\`
 // (declared, imported, a parameter, destructured). Admitted: a \`// why:\` on the line or above it.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -96,11 +96,14 @@ function definesMethod(text: string, at: number, open: number): boolean {
 }
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function nativeConfirms(files: readonly SourceFile[]): readonly Finding[] {
+export function nativeConfirms(
+  files: readonly SourceFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
     const lines = file.source.split('\\n');
-    const text = blank(file.source);
+    const text = memo?.(blank, file.source) ?? blank(file.source);
     const local = bindsLocally(text, 'confirm');
     for (const match of text.matchAll(CALL)) {
       // A bare call to the file's own \`confirm\` is not the dialog; \`window.confirm(\` always is.
@@ -139,6 +142,7 @@ export const guard: Guard = {
       code
         .filter((file) => readsFile(file.path))
         .map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
     );
   },
 };

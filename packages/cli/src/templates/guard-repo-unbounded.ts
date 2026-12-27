@@ -21,7 +21,7 @@ const source = `// repo-unbounded: a repo.ts read says how many rows it wants, n
 // \`.limit(\`, \`.page(\`, \`.keyset(\` or \`.one(\` in it, in \`{apps,packages}/**/repo{,-*}.ts\`, never a
 // test. Admitted: a \`// why:\` on the chain's first line or the line above it, naming the bound.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -140,10 +140,13 @@ function chainBefore(text: string, dot: number): readonly Link[] {
 const lineOf = (text: string, index: number): number => text.slice(0, index).split('\\n').length;
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function unboundedReads(files: readonly RepoFile[]): readonly Finding[] {
+export function unboundedReads(
+  files: readonly RepoFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const text = blank(file.source);
+    const text = memo?.(blank, file.source, 'x:repo-indexed-code:v1') ?? blank(file.source);
     const lines = file.source.split('\\n');
     let from = text.indexOf('all', 0);
     while (from !== -1) {
@@ -182,7 +185,10 @@ export const guard: Guard = {
     // The run's ONE read of these files: \`repo-raw-sql\` asks for the same glob, so they share it.
     const repos = await sources.files('{apps,packages}/**/repo{,-*}.ts');
     const read = repos.filter((file) => !file.path.endsWith('.test.ts'));
-    return unboundedReads(read.map((file) => ({ path: file.path, source: file.text })));
+    return unboundedReads(
+      read.map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
+    );
   },
 };
 `;

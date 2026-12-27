@@ -22,7 +22,7 @@ const source =
 // Read: a nonzero number written as \`duration\`, \`delay\` or \`endDelay\` inside a \`.animate(\` call,
 // and any \`cubic-bezier(\` string, in a script outside tests. REPORT ONLY (\`severity: 'warning'\`).
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -32,11 +32,14 @@ ${TS_ANIMATE_SCAN_SOURCE}
 const NUMBER_OPTION = /(?<![\\w$.])(duration|delay|endDelay)\\s*:\\s*(\\d*\\.?\\d+)(?![\\w.])/g;
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function rawMotionScripts(files: readonly ScriptFile[]): readonly Finding[] {
+export function rawMotionScripts(
+  files: readonly ScriptFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
     if (!isAppScript(file.path)) continue;
-    const text = blankScriptComments(file.source);
+    const text = blankScriptComments(file.source, memo);
     for (const call of animateCalls(text)) {
       for (const match of call.body.matchAll(NUMBER_OPTION)) {
         const ms = Number(match[2]);
@@ -68,7 +71,10 @@ export const guard: Guard = {
   severity: 'warning',
   async check(_root, sources) {
     const scripts = await sources.files('{apps,packages}/**/*.{ts,tsx}');
-    return rawMotionScripts(scripts.map((file) => ({ path: file.path, source: file.text })));
+    return rawMotionScripts(
+      scripts.map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
+    );
   },
 };
 `;
