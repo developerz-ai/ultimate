@@ -145,6 +145,24 @@ Served only by a trigram index: `indexes: [{ on: ['title'], using: 'gin', operat
 sequential scan as `X_QUERY_UNINDEXED`, its fix that exact declaration (`trigramDeclaration(col)`,
 exported). Ranked full-text search stays [`.search()`](#full-text-search--the-searchindex-port).
 
+### A `json()` column is compared as a value
+
+`eq`, `neq` and `in` take the value itself, `As of 2026-12`: `andWhere('settings', 'eq', { theme:
+'dark' })`. Both drivers compare as `jsonb` does: keys in any order, numbers by amount, a list in
+its own order. A bare `null` in these filters is the test for SQL NULL; the JSON `null` a NOT NULL
+column can store is `andWhere('settings', 'contained-by', null)`, and every row but those
+`andWhere('settings', 'neq', { toJSON: () => null })`. `contains` is the operator for "holds at
+least this".
+`JSON.stringify(value)`, the one operand Postgres answered before, still finds the value it spells
+and is logged once per column (`entity.json.text_operand`), not once per call; from 34.0.0 a string
+is only a string.
+
+The value is read once per call, before the first statement. A key that is `undefined` is left out and
+logged (`entity.json.unset_key`), and the call answers for what is left. An `updateAll` or `deleteAll`
+by `contains` or `neq` is `X_WRITE_UNFILTERED` where an object lost every key it had, at whatever
+depth: `{ account: { id: undefined } }` would reach every row whose `account` is an object. An empty
+object you wrote yourself is meant, and answered.
+
 ### Which invariants reach the database
 
 "Where expressible" is a rule, not a hedge. An invariant reports a `sql:` string or `sql: null`, and
@@ -1269,7 +1287,8 @@ well as data for one.
 | Rule | Detail |
 |---|---|
 | Tier | `reference` ships to production through this same command; `dev` is fixture data and is the default. `x db seed` runs `reference` alone under `ULTIMATE_ENV=production` — naming `--tier dev` (or `ULTIMATE_SEED_TIER=dev`) is both the selection and the consent → [CLI reference](CLI-Reference-Data#x-db) |
-| Transaction | one per seed, never one around the run: a seed that throws must not roll back the seeds that already landed |
+| Transaction | one per seed, never one around the run: a seed that throws must not roll back the seeds that already landed. Two seeds at once on one database take turns, `As of 2026-12`: each holds one lock from its first write to its commit, so neither waits for a row of the other while the other waits for it. An `upsert` of a row that is already as asked takes no lock. In a transaction of your own, seed first, then write: one that wrote before it seeds can wait for a seed that waits for its row, and Postgres ends one of the two after `deadlock_timeout`, `X_DB_SERIALIZATION_FAILURE`, with nothing written twice; `withTransaction(fn, { retry: 3 })` runs it again. On the memory driver whole runs take turns, dry ones included, since nothing there keeps one from reading another's half; a seed that runs another goes on in its own turn. In a Postgres transaction the first row of a key with a `null` needs READ COMMITTED; at a stricter level it is `X_INVARIANT_VIOLATED` |
+| A `null` in `by` | in a NOT NULL `json()` column it is the JSON `null`, a value like any other. Elsewhere it is SQL NULL: the row for every region (`region: null`) is found and updated like any other, by its primary key: `on conflict` never matches a `null`. Where two rows hold the key, the one with the lowest id is kept up to date. Two containers that insert the FIRST such row at once leave one; only a hand-written driver without `lockKey` can still leave two |
 | `createdAt` | an `upsert` that lands on a stored row does **not** overwrite it. A replay must not move when a row first arrived; `preserve: [...]` names other columns to spare |
 | Tenancy | `upsert` on a tenant-scoped entity needs the tenant column inside `by`, else `X_TENANCY_UNSCOPED` — the same rule `upsertAll` carries. `insert` has no such requirement: `do nothing` writes nothing to a row it does not own |
 | Generated key | `insert` refuses a row that leaves a `uuid().primaryKey()` unnamed. `$parse` would fill it with a fresh uuid, the conflict target would match nothing, and run five would leave five copies — the one duplication nothing else can see |
@@ -1535,7 +1554,7 @@ export const accounts = entity('account', {
 
 | Override | What follows it | What does not |
 |---|---|---|
-| `entity(name, { table })` | every statement, index name and foreign key | the entity NAME stays the key: the registry, the cache tag `entity:account`, `x entities show`, every relation and every policy |
+| `entity(name, { table })` | every statement, index name and foreign key | the entity NAME stays the key: the registry, the cache tag `entity:account`, `x entities show`, every relation and every policy. A renamed entity keeps its rows the same way, with `table: '<old name>'` |
 | `.column(name)` | the DDL, the binding, the decoder, predicates, sort keys, cursors | nothing — name it LAST in a chain, since the link returns the general column; `uuid()` and `timestamp()` keep their own methods across it |
 | `money({ columns })` | the three physical columns, per part, merged over the defaults | `scale: null` says the table has no scale column: every amount is then at the currency's own minor unit, which is what an absent scale already meant |
 
@@ -1657,7 +1676,7 @@ export const postTotals = entity('post_totals', {
 |---|---|
 | `columns` | the view's output columns, by physical name; `primaryKey` is the read identity, no constraint |
 | `x db gen` | emits `create [materialized] view` after every table; a materialized view's indexes with it |
-| A change | the query, an index, `materialized`, or a retype/drop under it: every recorded view is dropped before the table statements and every declared one recreated after — declare a view after a view it reads |
+| A change | a view is rebuilt, dropped before the table statements and created after them, when its own query, index or `materialized` changed, when the migration drops, retypes or renames a column of a table it reads or drops that table, and when it reads a view that is rebuilt. All of them when you declare them in another order. The others stay as they are. A rebuilt one keeps what was granted on it by hand, in `down` too; a grant on a column the new one does not have stops the migration and is named, and so does one that a role other than the view's owner handed on (`with grant option`): that role revokes it, and hands it on again after. Declare a view after a view it reads |
 | Refused at declaration | a blank query, a second statement, `appendOnly`, a `.sealed()` column, an index on a plain view |
 | Refresh | `refreshView()` — a job ([Jobs and workflows](Jobs-And-Workflows#rollups-and-materialized-views)) |
 | Drift, source | the snapshot records each view's statements; `x verify`'s `drift` step compares them to the entities, so a view declared and never generated, changed since, or recorded and no longer declared is `X_DB_SCHEMA_UNMIGRATED` / `X_DB_SCHEMA_UNDECLARED` naming `view "<name>"` — one code per direction, as for a table |
@@ -1810,7 +1829,7 @@ answer both.
 | A destructive `up` | must carry `-- destructive: true` as a line in the file. `x db gen` writes it for you; an unmarked one fails `x verify`'s `drift` step with `X_MIGRATION_DESTRUCTIVE` |
 | What counts as destructive | `drop table`, `drop column`, `truncate`, `alter column … type` — a closed list. `drop constraint`, `drop default`, `drop not null` and `drop index` do not: the database rebuilds those. A truncate is a statement that **starts with** `TRUNCATE`. `create trigger … before truncate` and `grant`/`revoke … truncate` only name the operation to guard or permit it, and are not truncates (`As of 2026-09-24`, #522) |
 | Only `up` is judged | reversing a `create table` is a `drop table`, so a rail that read `down` would mark every migration ever generated |
-| Mark it before it is applied | the marker is SQL the checksum covers, so adding it to an applied migration is an edit — `X_MIGRATION_CONFLICT`, correctly |
+| Mark it before it is applied | the marker is SQL the checksum covers, so adding it to an applied migration is an edit — `X_MIGRATION_CONFLICT`, correctly. Only `-- ungeneratable: <n>` may come later: right under `-- down`, outside the checksum |
 | Rollout | expand → migrate → contract across two releases is what the generator enforces for a column: `retired`, deploy, drop |
 
 ```sql

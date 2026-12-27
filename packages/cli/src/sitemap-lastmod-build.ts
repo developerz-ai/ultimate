@@ -186,6 +186,8 @@ export async function lastmodForBuild(
   const release = async (): Promise<void> => {
     if (image) await dropLastmodRecord(root, IMAGE_RECORD);
   };
+  // A build that was killed left one: its dates are not from this checkout, whatever comes of ours.
+  await release();
   const warned = ({ cause, fix }: Undated): BuildLastmod => ({
     warnings: [`${cause} — fix: ${fix}`],
     release,
@@ -194,8 +196,6 @@ export async function lastmodForBuild(
   // The builder's to refuse, not this one's: it may hold what this host lacks. Never in silence.
   if (typeof asked === 'object') return warned(asked);
   if (asked !== 'git') return { warnings: [], release };
-  // A build that was killed left one: these dates are not from this checkout.
-  await release();
   const git = gitAt(root, runner);
   const missing = await historyMissing(git);
   if (missing !== undefined) return warned(missing);

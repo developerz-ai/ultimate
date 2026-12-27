@@ -18,7 +18,7 @@ import { TopicBridges } from './channel-bridge';
 import type { Channel, Topic } from './channel-decl';
 import { DenialLatch } from './channel-latch';
 import { ChannelLogs, type ChannelTopic } from './channel-logs';
-import { comparePosition } from './channel-position';
+import { comparePosition, type PositionComparison } from './channel-position';
 import { sendChannelEvent } from './channel-publish';
 import { getChannel, registeredChannels } from './channel-registry';
 import type { ChannelSubscribeTarget } from './channel-wire';
@@ -117,7 +117,11 @@ export class ChannelHub {
    * is latched per (socket, topic). With `since`, the ring replays what was missed or a
    * `replay-gap` says to re-read. Answers the topic, which presence keys its set by.
    */
-  async subscribeChannel(socket: SyncSocket, target: ChannelSubscribeTarget): Promise<Topic> {
+  async subscribeChannel(
+    socket: SyncSocket,
+    target: ChannelSubscribeTarget,
+    onComparison?: (verdict: PositionComparison['verdict']) => void,
+  ): Promise<Topic> {
     const declared =
       this.#only === null ? getChannel(target.channel) : this.#only.get(target.channel);
     if (declared === undefined) {
@@ -192,6 +196,9 @@ export class ChannelHub {
         await this.#settle(socket, name, seat, UNDECIDED);
       } while (socket.actor !== authorized);
       if (!socket.topics.has(name) || socket.closed) return name;
+      onComparison?.(comparison.verdict);
+      // The roster carries its own verdict. Keep this best-effort notice for legacy clients
+      // and callers that join through the hub without a roster.
       if (comparison.verdict !== 'unchanged') {
         socket.send({
           type: 'replay-gap',

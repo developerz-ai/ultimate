@@ -80,7 +80,10 @@ const fixtures: Record<FrameKind, Frame> = {
     type: 'events',
     v: PROTOCOL_VERSION,
     channel: 'org-feed.o1',
-    event: { typing: 'alice' },
+    event: { presence: 'sync', members: [], total: 0 },
+    eventPosition: 'page',
+    comparisonSid: '1|channel:org-feed.o1',
+    comparisonVerdict: 'unchanged',
   },
   'replay-gap': { type: 'replay-gap', v: PROTOCOL_VERSION, channel: 'org-feed.o1', epoch: 'e1' },
 };

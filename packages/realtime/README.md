@@ -152,12 +152,13 @@ must carry the channel's own `policy` object — it is served with the channel p
 
 ### What `useChannel()` reports
 
-`useChannel(ref, params)()` is a `ChannelState`. Every channel that carries `records` or `events`
-leaves `joining` on the node's first answer; nothing waits for app traffic.
+`useChannel(ref, params)()` is a `ChannelState`. An events-only join with a page position
+requires a roster carrying an explicit comparison verdict for the requested token. A bare or
+dropped roster cannot establish that the page is current. Heartbeats retry pending comparisons.
 
 | State | Entered when | Left when |
 |---|---|---|
-| `joining` | the subscribe is sent (on hold, and again on every reconnect); or the node refused it with `X_TRANSPORT_UNAVAILABLE` — its bus is away, which is its condition and not its verdict. The heartbeat re-asks every interval | the node's answer: a `records` channel's `replay-gap` (a fresh seat) or the `records` frame at a current cursor; an `events` channel's roster — sent on every seat, an empty one from a node with no presence (24.0.0) |
+| `joining` | the subscribe is sent (on hold, and again on every reconnect); or the node refused it with `X_TRANSPORT_UNAVAILABLE`, its bus is away, not a verdict. The heartbeat re-asks every interval | a `records` channel's `replay-gap` (a fresh seat) or the `records` frame at a current cursor; an unpositioned `events` channel's roster (empty without presence); a positioned join goes `live` once all held tokens are confirmed `unchanged`, or `catching-up` on a page-position gap |
 | `catching-up` | a records gap starts the `catchUp` read; a page-position gap calls `onGap` without a records read | records read lands: `live`; page-position gap: release (usually a refreshed island), or a new socket join |
 | `live` | as above | the socket drops → `offline`; a gap → `catching-up` |
 | `offline` | the page socket closed | it reopens → `joining` |
@@ -200,10 +201,14 @@ function holdPage(props: { position: string; orgId: string }, scheduleRefresh: (
 As of 2026-12, a fixed shared member per topic retains a unique opaque token for 24 hours.
 Application publishes replace it before live delivery, even with no subscribers; presence does
 not advance it. After installing the live bridge, a position-bearing events-only join compares
-the captured token. Changed or missing/expired state sends one explicit invalidation, not exact
-event replay. An unchanged token causes no extra page read; shared-socket gaps are routed by the
-requested token to its asking tabs, not to tabs holding another token. Shared-state failures reject rather
-than claiming a trustworthy resume. Custom transports must implement shared state consistently
+the captured token. The roster carries the requested token and its `comparisonVerdict` in the
+same frame, so dropping a separate gap cannot make a stale page look current. `unchanged`
+confirms the token without an extra page read; `changed` or `unknown` calls `onGap` once for
+each holder of that token. This invalidates the page for a refresh, not durable event replay or
+a records `catchUp` read. If the roster is bare or dropped and the comparison is still pending,
+the next heartbeat can ask again. On a shared socket, each comparison roster goes only to the
+requesting tab. Shared-state failures reject rather than claiming a trustworthy resume.
+Custom transports must implement shared state consistently
 across their nodes through `Transport.shared`; positions are neither timestamps nor node sequences.
 Each distinct held page position is compared, including multiple islands in one tab. A live event
 does not advance a page position: only a new page read supplies a new token. Shared-worker

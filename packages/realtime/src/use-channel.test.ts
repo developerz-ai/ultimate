@@ -79,7 +79,10 @@ describe('useChannel — membership', () => {
       channel: 'org-feed.o1',
       event: presenceEvent('sync', []),
       eventPosition: 'page-one',
+      comparisonVerdict: 'unchanged',
     });
+    expect(first.state()).toBe('live');
+    expect(gaps).toBe(0);
     book.beat();
     expect(Object.hasOwn(sent.at(-1)?.target ?? {}, 'eventPosition')).toBe(false);
     const gap = {

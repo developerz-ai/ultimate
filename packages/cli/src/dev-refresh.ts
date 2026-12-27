@@ -99,7 +99,11 @@ const untagged = (document: Response): Response =>
     })
     .transform(document);
 
-type Tab = ReadableStreamDefaultController<Uint8Array>;
+interface Tab {
+  readonly to: ReadableStreamDefaultController<Uint8Array>;
+  /** It had not read the last thing it was sent when there was a verdict: it is owed the newest. */
+  behind: boolean;
+}
 
 const encoder = new TextEncoder();
 const frame = (event: string, data: string): Uint8Array =>
@@ -127,19 +131,32 @@ export function devRefresh(input: {
   const ready = (): boolean => waitsFor.length === 0 && touched.size === 0 && building.size === 0;
   const page = (): Uint8Array =>
     frame('page', JSON.stringify({ generation: generation(), ready: ready() }));
-  const tell = (what: Uint8Array): void => {
-    for (const tab of tabs) tab.enqueue(what);
+  /** Room for one: a tab that has not read the last thing it was sent would queue the rest for good. */
+  const reads = ({ to }: Tab): boolean => (to.desiredSize ?? 0) > 0;
+  const catchUp = (tab: Tab): void => {
+    if (!tab.behind) return;
+    // Before it is given: a tab that waits for it has it at once, and asks for more from in here.
+    tab.behind = false;
+    tab.to.enqueue(page());
   };
-  /** Room for one: a tab that has not read the last thing it was sent would queue these for good. */
+  const tell = (): void => {
+    for (const tab of tabs) {
+      tab.behind = true;
+      if (reads(tab)) catchUp(tab);
+    }
+  };
   const beat = setInterval(() => {
-    for (const tab of tabs) if ((tab.desiredSize ?? 0) > 0) tab.enqueue(frame('beat', ''));
+    for (const tab of tabs) if (reads(tab)) tab.to.enqueue(frame('beat', ''));
   }, REFRESH_BEAT_MS);
   beat.unref();
 
   const close = (): void => {
     closed = true;
     clearInterval(beat);
-    for (const tab of tabs) tab.close();
+    for (const tab of tabs) {
+      catchUp(tab);
+      tab.to.close();
+    }
     tabs.clear();
   };
   // At the drain's first phase: a stream never ends by itself, and a restart waited for each one
@@ -151,11 +168,12 @@ export function devRefresh(input: {
     for (const oldest of tabs) {
       if (tabs.size < REFRESH_STREAMS) break;
       tabs.delete(oldest);
-      oldest.enqueue(frame('rest', ''));
-      oldest.close();
+      // One that has no room for the word is not waited for: it finds its stream ended, and asks again.
+      if (reads(oldest)) oldest.to.enqueue(frame('rest', ''));
+      oldest.to.close();
     }
     tabs.add(tab);
-    tab.enqueue(page());
+    tab.to.enqueue(page());
   };
 
   const events = (request: UltimateRequest): Response => {
@@ -165,9 +183,13 @@ export function devRefresh(input: {
     if (closed || isDraining()) return new Response(null, { status: 204 });
     let held: Tab | undefined;
     const body = new ReadableStream<Uint8Array>({
-      start(tab) {
-        held = tab;
-        admit(tab);
+      start(to) {
+        held = { to, behind: false };
+        admit(held);
+      },
+      // It has read: the verdicts it missed are one now.
+      pull() {
+        if (held !== undefined) catchUp(held);
       },
       cancel() {
         if (held !== undefined) tabs.delete(held);
@@ -212,7 +234,7 @@ export function devRefresh(input: {
     touch: (file) => {
       const was = ready();
       touched.add(file);
-      if (was) tell(page());
+      if (was) tell();
     },
     take() {
       for (const file of touched) building.add(file);
@@ -229,14 +251,14 @@ export function devRefresh(input: {
         count += 1;
         untold = true;
       }
-      tell(page());
+      tell();
       const told = untold && touched.size === 0;
       if (told) untold = false;
       return { tabs: told ? tabs.size : 0, waitsFor };
     },
     fail(why) {
       waitsFor = [...new Set(why)];
-      tell(page());
+      tell();
     },
     close() {
       unregister();

@@ -6,7 +6,7 @@ import { type AggregateFn, aggregateColumnOf } from './aggregate';
 import { columnFor } from './column';
 import type { EntityCore } from './entity';
 import { EntityError } from './errors';
-import { screenPredicates } from './predicate-screen';
+import { screenPredicates, settledWhere } from './predicate-screen';
 import type { FindManyArgs } from './repo';
 import type { Predicate } from './tenancy';
 import type { AnyColumn } from './types';
@@ -92,7 +92,7 @@ export const screenMeasureFilter = <Row>(
     }
   }
   screenPredicates(entity, where);
-  return where;
+  return settledWhere(entity as EntityCore, where);
 };
 
 const planOne = <Row>(entity: EntityCore<Row>, name: string, measure: unknown): PlannedMeasure => {

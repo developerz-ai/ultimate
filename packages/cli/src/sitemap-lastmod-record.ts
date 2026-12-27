@@ -7,7 +7,7 @@ import { loadApp } from './app-load';
 import type { Runner } from './exec';
 import { msg } from './messages';
 import type { CommandResult, Finding } from './output';
-import { LASTMOD_RECORD } from './sitemap-lastmod';
+import { IMAGE_RECORD, LASTMOD_RECORD } from './sitemap-lastmod';
 import type { Undated } from './sitemap-lastmod-build';
 import {
   dropLastmodRecord,
@@ -30,6 +30,8 @@ const undated = ({ cause, fix }: Undated): CommandResult =>
 export async function recordLastmod(root: string, runner: Runner): Promise<CommandResult> {
   // First, so that no refusal below leaves an earlier run's dates for the image to copy.
   await dropLastmodRecord(root, LASTMOD_RECORD);
+  // A killed docker build's too: the image would take it for its own and read it before this one.
+  await dropLastmodRecord(root, IMAGE_RECORD);
   const asked = await lastmodAsked(root);
   if (typeof asked === 'object') return undated(asked);
   if (asked !== 'git') {

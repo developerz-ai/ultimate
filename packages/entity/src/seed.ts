@@ -4,13 +4,25 @@
 // every machine), `upsert` where the table owns it and a natural key is all there is.
 
 import { type Environment, resolveEnvironment } from '@ultimat3/core';
-import { overwrittenBy } from './bulk-write';
+import { conflictOperand, overwrittenBy } from './bulk-write';
 import { entityNow } from './clock';
 import type { Driver } from './database';
 import { memoryDriver } from './database';
 import { type EntityCore, SOFT_DELETE_COLUMN } from './entity';
 import { EntityError } from './errors';
-import type { Tx } from './repo';
+import type { RepoOptions, Tx } from './repo';
+import {
+  assertSeesCommitted,
+  holdsNullKey,
+  keyNeverHeld,
+  MAX_KEY_READS,
+  type SeedTurn,
+  type SeedTurns,
+  seedBody,
+  seedTurns,
+  updateByNullKey,
+  wholeSeed,
+} from './seed-null-key';
 import type { Predicate } from './tenancy';
 import { stampedColumns, touch } from './touch';
 import type { ColumnMap, Insertable, RowPatch } from './types';
@@ -114,8 +126,12 @@ export interface SeedContext {
    * One row whose id the TABLE owns, matched on the natural key `by` names. Reads first so the
    * answer can be `'skipped'`, then writes with a single `on conflict … do update`, which is what
    * settles the race between two containers booting at once — the read is for the report, never
-   * for the decision. On an `appendOnly` entity the write is `on conflict do nothing`: an absent
-   * row is appended, and a stored row the seed would CHANGE is refused (`X_ENTITY_APPEND_ONLY`).
+   * for the decision. A NULL in the key is the exception: `on conflict` never matches one, so a
+   * row already stored is written by its primary key while it still holds that key, and the first
+   * one is inserted under the seeds' one lock (`seed-null-key.ts`), which settles that race on
+   * every driver that has `lockKey`. On an
+   * `appendOnly` entity the write is `on conflict do nothing`: an absent row is appended, and a
+   * stored row the seed would CHANGE is refused (`X_ENTITY_APPEND_ONLY`).
    */
   upsert<Row, C extends ColumnMap>(
     entity: EntityCore<Row, C>,
@@ -297,10 +313,87 @@ export const defineSeed = (
       const dryRun = options.dryRun ?? false;
       const metrics: SeedMetrics = { inserted: 0, updated: 0, skipped: 0 };
       /** The context a seed body writes through; `tx` is the dry run's, and absent otherwise. */
-      const contextFor = (tx: Tx | undefined): SeedContext => {
+      const contextFor = (tx: Tx | undefined, given: SeedTurns | undefined): SeedContext => {
         // The in-memory driver undoes through the `tx` a write is handed; Postgres finds the open
         // transaction itself and ignores it.
-        const undo = tx === undefined ? {} : { tx };
+        const undo: RepoOptions = tx === undefined ? {} : { tx };
+        const turns = given ?? seedTurns();
+        /**
+         * One read of the key and, in a turn (`seedTurns`), the write it asks for. `undefined` when
+         * the row went in between, and with no turn when there is something to write: what is read
+         * outside one decides nothing else.
+         */
+        const upsertOnce = async <Row, C extends ColumnMap>(
+          entity: EntityCore<Row, C>,
+          key: SeedKey<Row>,
+          values: Insertable<C>,
+          row: Row,
+          turn?: SeedTurn,
+        ): Promise<SeedWrite | undefined> => {
+          const repo = driver.repo(entity);
+          const where = equalityPredicates(
+            Object.fromEntries(
+              key.by.map((property) => [
+                property,
+                conflictOperand(entity, property, cellOf(row, property)),
+              ]),
+            ),
+          );
+          // `includeDeleted`: a stamped row is still the row the key names. Read without it, it
+          // was absent, the write landed on it with `deleted_at` spared, and every replay said
+          // `'inserted'` for a row nobody can see. A soft delete is a decision a seed replayed on
+          // every boot does not undo — skipped, as `insert`'s do-nothing conflict skips it.
+          const found = await repo.findMany({
+            where,
+            limit: 1,
+            includeDeleted: true,
+          });
+          const stored = found.rows[0];
+          if (stored !== undefined && entity.$softDelete && isStamped(stored)) return 'skipped';
+          const preserve: readonly string[] = key.preserve ?? [CREATED_AT_COLUMN];
+          // Only what the CALLER named, and never a key the table generates: `$parse` fills a
+          // fresh uuid and a `defaultNow()` into `row`, which no stored row can equal — so a
+          // re-run reported every row `'updated'` and never once `'skipped'`.
+          const compared = Object.keys(row as Record<string, unknown>).filter(
+            (property) =>
+              !preserve.includes(property) &&
+              (values as Readonly<Record<string, unknown>>)[property] !== undefined &&
+              (!entity.$primaryKey.includes(property) || key.by.includes(property as never)),
+          );
+          if (
+            stored !== undefined &&
+            compared.every((property) => sameCell(cellOf(stored, property), cellOf(row, property)))
+          ) {
+            return 'skipped';
+          }
+          if (turn === undefined) return undefined;
+          const nullKey = holdsNullKey(entity, row, key.by);
+          if (stored === undefined && nullKey) assertSeesCommitted(entity.$name, turn);
+          if (stored === undefined && entity.$appendOnly) {
+            // An appendOnly table refuses `do update` outright, even with nothing to update; a
+            // do-nothing conflict still settles two boots racing on the key, and the loser's row
+            // was the winner's — the same seed — so it is reported skipped, never a refusal.
+            // A CHANGED stored row still falls through below, to the append-only refusal.
+            const written = await repo.upsertAll([row], {
+              ...turn.undo,
+              onConflict: key.by,
+              onMatch: 'nothing',
+            });
+            return written.length > 0 ? 'inserted' : 'skipped';
+          }
+          // What the caller named, as `db.*.upsertAll` does: `$parse` filled the rest, and a
+          // re-run must not reset a column this seed never mentioned to its default.
+          const overwrites = seedOverwrites(entity, values, preserve);
+          if (stored !== undefined && nullKey) {
+            const write = { stored, row, by: key.by, where, overwrites, undo: turn.undo };
+            return (await updateByNullKey(entity, repo, write)) ? 'updated' : undefined;
+          }
+          await repo.upsertAll(
+            [touch(entity, stored === undefined ? row : withoutPreserved(row, preserve))],
+            { ...turn.undo, onConflict: key.by, onMatch: 'update', overwrites },
+          );
+          return stored === undefined ? 'inserted' : 'updated';
+        };
         const context: SeedContext = {
           insert: async (entity, rows) => {
             // Judged on the row as WRITTEN, before `$parse` fills the column that would hide it.
@@ -313,83 +406,35 @@ export const defineSeed = (
               if (missing !== undefined) throw generatedKey(entity, missing, position);
             }
             const parsed = rows.map((row) => entity.$parse(row));
-            const written = await driver.repo(entity).upsertAll(parsed, {
-              ...undo,
-              onConflict: primaryKeyTarget(entity),
-              // Never `'update'`: a do-nothing conflict needs no tenant column in the target, so this
-              // is the one form that replays on a tenant-scoped entity whose unique keys are global.
-              onMatch: 'nothing',
-            });
+            const repo = driver.repo(entity);
+            const written = await turns.write(repo, undo, false, (turn) =>
+              repo.upsertAll(parsed, {
+                ...turn.undo,
+                onConflict: primaryKeyTarget(entity),
+                // Never `'update'`: a do-nothing conflict needs no tenant column in the target, so
+                // this is the one form that replays on a tenant-scoped entity whose unique keys are
+                // global.
+                onMatch: 'nothing',
+              }),
+            );
             metrics.inserted += written.length;
             metrics.skipped += parsed.length - written.length;
           },
 
           upsert: async (entity, key, values) => {
             const row = entity.$parse(values);
-            const repo = driver.repo(entity);
-            const where = Object.fromEntries(
-              key.by.map((property) => [property, cellOf(row, property)]),
-            );
-            // `includeDeleted`: a stamped row is still the row the key names. Read without it, it
-            // was absent, the write landed on it with `deleted_at` spared, and every replay said
-            // `'inserted'` for a row nobody can see. A soft delete is a decision a seed replayed on
-            // every boot does not undo — skipped, as `insert`'s do-nothing conflict skips it.
-            const found = await repo.findMany({
-              where: equalityPredicates(where),
-              limit: 1,
-              includeDeleted: true,
-            });
-            const stored = found.rows[0];
-            if (stored !== undefined && entity.$softDelete && isStamped(stored)) {
-              metrics.skipped += 1;
-              return 'skipped';
-            }
-            const preserve: readonly string[] = key.preserve ?? [CREATED_AT_COLUMN];
-            // Only what the CALLER named, and never a key the table generates: `$parse` fills a
-            // fresh uuid and a `defaultNow()` into `row`, which no stored row can equal — so a
-            // re-run reported every row `'updated'` and never once `'skipped'`.
-            const compared = Object.keys(row as Record<string, unknown>).filter(
-              (property) =>
-                !preserve.includes(property) &&
-                Object.hasOwn(values, property) &&
-                (!entity.$primaryKey.includes(property) || key.by.includes(property as never)),
-            );
-            if (
-              stored !== undefined &&
-              compared.every((property) =>
-                sameCell(cellOf(stored, property), cellOf(row, property)),
-              )
-            ) {
-              metrics.skipped += 1;
-              return 'skipped';
-            }
-            if (stored === undefined && entity.$appendOnly) {
-              // An appendOnly table refuses `do update` outright, even with nothing to update; a
-              // do-nothing conflict still settles two boots racing on the key, and the loser's row
-              // was the winner's — the same seed — so it is reported skipped, never a refusal.
-              // A CHANGED stored row still falls through below, to the append-only refusal.
-              const written = await repo.upsertAll([row], {
-                ...undo,
-                onConflict: key.by,
-                onMatch: 'nothing',
-              });
-              const outcome: SeedWrite = written.length > 0 ? 'inserted' : 'skipped';
-              metrics[outcome] += 1;
-              return outcome;
-            }
-            const write: SeedWrite = stored === undefined ? 'inserted' : 'updated';
-            // What the caller named, as `db.*.upsertAll` does: `$parse` filled the rest, and a
-            // re-run must not reset a column this seed never mentioned to its default.
-            await repo.upsertAll(
-              [touch(entity, stored === undefined ? row : withoutPreserved(row, preserve))],
-              {
-                ...undo,
-                onConflict: key.by,
-                onMatch: 'update',
-                overwrites: seedOverwrites(entity, values, preserve),
-              },
-            );
-            metrics[write === 'inserted' ? 'inserted' : 'updated'] += 1;
+            const inTurn = async (turn: SeedTurn): Promise<SeedWrite> => {
+              for (let read = 0; read < MAX_KEY_READS; read += 1) {
+                const write = await upsertOnce(entity, key, values, row, turn);
+                if (write !== undefined) return write;
+              }
+              throw keyNeverHeld(entity.$name);
+            };
+            // A row that is as asked already needs no write, and waits for no lock.
+            const seen = turns.isHeld() ? undefined : await upsertOnce(entity, key, values, row);
+            const needsLock = holdsNullKey(entity, row, key.by);
+            const write = seen ?? (await turns.write(driver.repo(entity), undo, needsLock, inTurn));
+            metrics[write] += 1;
             return write;
           },
 
@@ -402,7 +447,8 @@ export const defineSeed = (
 
           deleteWhere: async (entity, where) => {
             if (entity.$softDelete) throw softDeleteWipe(entity);
-            return driver.repo(entity).deleteWhere(where, undo);
+            const repo = driver.repo(entity);
+            return turns.write(repo, undo, false, (turn) => repo.deleteWhere(where, turn.undo));
           },
 
           id: seedId,
@@ -414,18 +460,19 @@ export const defineSeed = (
         };
         return context;
       };
-      if (!dryRun) {
-        await build(contextFor(undefined));
-        return { name, tier, metrics };
-      }
-      try {
-        await driver.transactor().run(async (tx) => {
-          await build(contextFor(tx));
-          throw UNDO;
-        });
-      } catch (thrown) {
-        if (thrown !== UNDO) throw thrown;
-      }
+      const body = (tx: Tx | undefined) =>
+        seedBody(driver, (turns) => build(contextFor(tx, turns)));
+      const rolledBack = async (): Promise<void> => {
+        try {
+          await driver.transactor().run(async (tx) => {
+            await body(tx);
+            throw UNDO;
+          });
+        } catch (thrown) {
+          if (thrown !== UNDO) throw thrown;
+        }
+      };
+      await wholeSeed(driver, () => (dryRun ? rolledBack() : body(undefined)));
       return { name, tier, metrics };
     },
   };

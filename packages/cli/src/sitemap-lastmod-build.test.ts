@@ -18,6 +18,7 @@ import {
   git,
   HOME,
   installed,
+  leftOver,
   PRICES,
   page,
   root,
@@ -155,8 +156,12 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
   test('a config that does not load dates nothing, and the build says why', async () => {
     await app('git');
     await Bun.write(join(root, 'app.config.ts'), "throw new TypeError('no such setting');\n");
-    const { warnings } = await build(join(tree.path, 'image'));
+    // Nor has it those of a build that was killed.
+    await Bun.write(join(root, IMAGE_RECORD), leftOver());
+    const image = join(tree.path, 'image');
+    const { warnings } = await build(image);
     expect(warnings).toEqual([expect.stringContaining('no such setting')]);
+    expect(datesIn(image)).toEqual([undefined, undefined]);
   });
 
   test('any other source asks git nothing and writes nothing', async () => {
