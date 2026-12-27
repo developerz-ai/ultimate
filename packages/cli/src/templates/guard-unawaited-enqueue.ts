@@ -31,7 +31,7 @@ const source =
 // whole body — its promise has a holder. Admitted: \`void\`, which says it on the line, and a
 // \`// why:\` on it or the line above.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -56,13 +56,16 @@ const FRAMEWORK_IMPORT = /\\bimport\\s*\\{([^{}]*)\\}\\s*from\\s*['"]@ultimat3\\
 
 ${jobIndexSource()}
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function unawaitedEnqueues(files: readonly SourceFile[]): readonly Finding[] {
+export function unawaitedEnqueues(
+  files: readonly SourceFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   // Read off the whole app, and only once a statement asks: most apps drop no enqueue at all.
   let index: JobIndex | undefined;
   for (const [at, file] of files.entries()) {
     if (!file.source.includes('enqueue')) continue;
-    const text = blankScript(file.source, true);
+    const text = blankScriptCode(file.source, memo);
     // Each line asked once: a minified file is one long line, and every call in it asks about it.
     const admitted = file.source.split('\\n').map((one) => WHY.test(one));
     const framework = new Set(
@@ -81,7 +84,7 @@ export function unawaitedEnqueues(files: readonly SourceFile[]): readonly Findin
         // \`ctx.jobs\`, \`api.jobs.sendReceipt\`, \`jobs.sendReceipt\`, and the queue itself, \`jobs\`.
         names.includes('jobs');
       if (!job) {
-        index ??= jobIndex(files);
+        index ??= jobIndex(files, memo);
         // \`queue.enqueue(sendReceipt, input)\`: a call that is handed the job, then its input.
         FIRST.lastIndex = match.index + match[0].length;
         const handed = FIRST.exec(text)?.[1]?.split('.') ?? [];
@@ -122,6 +125,7 @@ export const guard: Guard = {
       code
         .filter((file) => readsFile(file.path))
         .map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
     );
   },
 };

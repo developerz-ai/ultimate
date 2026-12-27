@@ -6,7 +6,7 @@
 //   bun run scripts/lib/guard-refresh-forms.ts [--write] [--json]
 
 // why: Bun ships no temp-directory or recursive-remove API.
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { guardFormHash } from '../../packages/cli/src/guards-vendored';
@@ -85,8 +85,10 @@ export async function releasedForms(
 ): Promise<{ readonly forms: Forms; readonly tests: TestForms }> {
   const forms: Forms = {};
   const tests: TestForms = {};
-  const scratch = join(root, SCRATCH);
-  rmSync(scratch, { recursive: true, force: true });
+  const cache = join(root, SCRATCH);
+  mkdirSync(cache, { recursive: true });
+  // A simultaneous refresh must never delete this run's extracted release trees.
+  const scratch = mkdtempSync(join(cache, 'run-'));
   try {
     for (const tag of await releaseTags(root)) {
       const dir = join(scratch, tag);

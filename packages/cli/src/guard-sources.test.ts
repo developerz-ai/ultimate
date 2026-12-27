@@ -1,6 +1,5 @@
-// What sharing one read has to guarantee: sixteen guards over one tree is one walk per glob and
-// one compile per stylesheet, and a guard handed a text it did not ask the disk for still gets the
-// text that is on disk.
+// The boundaries guards share reads, compiled sheets and text masks within a run without changing
+// the findings or warnings that gate reports.
 
 import { describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory API; `mkdtemp`/`rm` own a throwaway app root's lifetime.
@@ -9,9 +8,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
+import { APP_CONFIG_FILE } from '@ultimat3/core';
 import { asset, setAssetResolver } from '@ultimat3/render';
-import { guardSources } from './guard-sources';
-import { GUARD_DIR, guardFindings } from './guards';
+import { CLI_COMMAND_ENV } from './cli-runner';
+import { type GuardSources, guardSources } from './guard-sources';
+import { GUARD_DIR, type Guard, guardFindings } from './guards';
+import { SHIPPED_GUARD_CONFIG } from './guards-built-in';
+import { SHIPPED_GUARD_NAMES } from './guards-shipped-names';
+import { shippedGuardSource } from './templates/scaffold-guards';
 
 const withApp = async (
   files: Readonly<Record<string, string>>,
@@ -26,6 +30,201 @@ const withApp = async (
     await rm(root, { recursive: true, force: true });
   }
 };
+
+test.each(['warning', 'error'] as const)(
+  'boundaries preserves ordered finding and warning bytes with raw-fetch at %s',
+  async (mode) => {
+    const severity = Object.fromEntries(SHIPPED_GUARD_NAMES.map((name) => [name, 'off']));
+    severity['raw-fetch'] = mode;
+    severity['raw-z-index'] = 'warning';
+    const ts =
+      "// fetch(url);\nconst example = 'fetch(url)';\nexport const ping = () => fetch(url);\n";
+    const scss = '/* z-index: 5; */\n.menu { z-index: 200; }\n';
+    const fetches = ['a', 'b'].map((name) => {
+      const at = `apps/web/api/${name}.ts:3`;
+      return {
+        code: 'X_RAW_FETCH',
+        cause: `${at} calls fetch with no signal in its own options, so the call outlives the request that made it: a stalled vendor holds the handler, the drain and a socket`,
+        fix: `call outbound({ url, vendor, dial: 'public', deadlineMs: 10_000 }) from @ultimat3/core/outbound in place of the fetch at ${at}, or pass { signal: ctx.signal } in its options — then: x verify --only boundaries`,
+        at,
+      };
+    });
+    const warnings = [
+      ...(mode === 'warning'
+        ? fetches.map(({ at, code, cause, fix }) => `${at}: ${code} ${cause} — fix: ${fix}`)
+        : []),
+      ...['a', 'b'].map((name) => {
+        const at = `apps/web/${name}.module.scss:2`;
+        return `${at}: X_RAW_Z_INDEX ${at} writes \`z-index: 200\` — a number only this file knows, on no ladder another layer can be placed against — fix: z-index: tokens.z(dropdown) — at ${at} (layers: base raised sticky dropdown drawer dialog popover tooltip toast skip-nav), then: x verify --only boundaries`;
+      }),
+    ];
+    await withApp(
+      {
+        [APP_CONFIG_FILE]: "export const config = { name: 'fixture' };\n",
+        'package.json': JSON.stringify({ engines: { bun: '1.4.4' } }),
+        [SHIPPED_GUARD_CONFIG]: JSON.stringify({ severity }),
+        'apps/web/api/b.ts': ts,
+        'apps/web/api/a.ts': ts,
+        'apps/web/b.module.scss': scss,
+        'apps/web/a.module.scss': scss,
+      },
+      async (root) => {
+        const bin = join(import.meta.dir, 'bin.ts');
+        const proc = Bun.spawn(
+          [process.execPath, bin, 'verify', '--only', 'boundaries', '--json'],
+          {
+            cwd: root,
+            // Keep the fixture's fix commands independent of the checkout's absolute path.
+            env: { ...Bun.env, [CLI_COMMAND_ENV]: 'x' },
+            stdout: 'pipe',
+            stderr: 'pipe',
+          },
+        );
+        const [stdout, stderr, code] = await Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+          proc.exited,
+        ]);
+        const result = JSON.parse(stdout) as {
+          steps?: readonly { name: string; findings: unknown; warnings: unknown }[];
+        };
+        expect(
+          result.steps?.map((step) => step.name),
+          stderr,
+        ).toEqual(['boundaries']);
+        expect(JSON.stringify(result.steps?.[0]?.findings)).toBe(
+          JSON.stringify(mode === 'error' ? fetches : []),
+        );
+        expect(JSON.stringify(result.steps?.[0]?.warnings)).toBe(JSON.stringify(warnings));
+        expect(code).toBe(mode === 'error' ? 1 : 0);
+      },
+    );
+  },
+  30_000,
+);
+
+test('emitted TS guards share a mask per text and mode, only within a run', async () => {
+  const emitted = (name: string): string => {
+    const source = shippedGuardSource(name) ?? expect.unreachable(`missing guard ${name}`);
+    // Count entries into the actual scanner, not calls to the memo adapter.
+    const start = 'export const blankScript = (text: string, strings = false): string => {';
+    expect(source).toContain(start);
+    return source.replace(
+      start,
+      `export const maskRuns: boolean[] = [];\n${start}\n  maskRuns.push(strings);`,
+    );
+  };
+  const one = `${GUARD_DIR}/one.ts`;
+  const two = `${GUARD_DIR}/two.ts`;
+  const three = `${GUARD_DIR}/three.ts`;
+  const text = "// requestAnimationFrame(tick);\nconst sample = 'requestAnimationFrame(tick)';\n";
+  await withApp(
+    {
+      [one]: emitted('animated-layout-script'),
+      [two]: emitted('raw-motion-script'),
+      [three]: emitted('raw-frame-loop'),
+      [SHIPPED_GUARD_CONFIG]: JSON.stringify({
+        severity: Object.fromEntries(SHIPPED_GUARD_NAMES.map((name) => [name, 'off'])),
+      }),
+      'apps/web/api/a.ts': text,
+      'apps/web/api/b.ts': text,
+    },
+    async (root) => {
+      type Emitted = { blankScript: unknown; maskRuns: boolean[]; guard: Guard };
+      const first: Emitted = await import(join(root, one));
+      const second: Emitted = await import(join(root, two));
+      const third: Emitted = await import(join(root, three));
+      expect(first.blankScript).toBeFunction();
+      expect(second.blankScript).toBeFunction();
+      expect(first.blankScript).not.toBe(second.blankScript);
+      expect(await guardFindings(root)).toEqual([]);
+      expect([first.maskRuns, second.maskRuns, third.maskRuns]).toEqual([[false], [], [true]]);
+      expect(await guardFindings(root)).toEqual([]);
+      expect([first.maskRuns, second.maskRuns, third.maskRuns]).toEqual([
+        [false, false],
+        [],
+        [true, true],
+      ]);
+
+      const oldSources: GuardSources = {
+        files: async () => [
+          { path: 'apps/web/api/old.ts', text: `${text}requestAnimationFrame(tick);` },
+        ],
+        compiled: async () => undefined,
+      };
+      expect(await third.guard.check(root, oldSources)).toMatchObject([
+        { code: 'X_RAW_FRAME_LOOP', at: 'apps/web/api/old.ts:3' },
+      ]);
+      expect(third.maskRuns).toEqual([true, true, true]);
+    },
+  );
+});
+
+test('unkeyed masks never alias a different function over identical text', () => {
+  const memo = guardSources('.').memoBlank;
+  if (memo === undefined) return expect.unreachable('the runner has no text memo');
+  const calls: string[] = [];
+  const upper = (text: string): string => {
+    calls.push('upper');
+    return text.toUpperCase();
+  };
+  const lower = (text: string): string => {
+    calls.push('lower');
+    return text.toLowerCase();
+  };
+  expect(memo(upper, 'Text')).toBe('TEXT');
+  expect(memo(lower, 'Text')).toBe('text');
+  expect(memo(upper, 'Text')).toBe('TEXT');
+  expect(calls).toEqual(['upper', 'lower']);
+});
+
+test('masks are recomputed after the run memo evicts them', () => {
+  const memo = guardSources('.').memoBlank;
+  if (memo === undefined) return expect.unreachable('the runner has no text memo');
+  // Core charges twice the input length toward its 64 Mi-unit cap.
+  const size = 17 * 1024 * 1024;
+  const a = 'a'.repeat(size);
+  const b = 'b'.repeat(size);
+  const calls: string[] = [];
+  const blank = (text: string): string => {
+    const first = text.charAt(0);
+    calls.push(first);
+    return first;
+  };
+  expect(memo(blank, a)).toBe('a');
+  expect(memo(blank, a)).toBe('a');
+  expect(memo(blank, b)).toBe('b');
+  expect(memo(blank, a)).toBe('a');
+  expect(calls).toEqual(['a', 'b', 'a']);
+});
+
+test('emitted raw-length masks uses once across duplicate stylesheets', async () => {
+  const source = shippedGuardSource('raw-length') ?? expect.unreachable('missing raw-length');
+  const start = 'const usesOf = (commentless: string): string =>\n  ';
+  expect(source).toContain(start);
+  const path = `${GUARD_DIR}/length.ts`;
+  const a = 'apps/web/a.module.scss';
+  const b = 'apps/web/b.module.scss';
+  const scss = ".menu { content: '999px'; padding: 12px; }\n";
+  await withApp(
+    {
+      [path]: source
+        .replace(
+          start,
+          `export let useMasks = 0;\n${start.trimEnd()} {\n  useMasks += 1;\n  return `,
+        )
+        .replace(').replaceAll(MEDIA, blank);', ').replaceAll(MEDIA, blank);\n};'),
+      [a]: scss,
+      [b]: scss,
+    },
+    async (root) => {
+      const emitted: { guard: Guard; useMasks: number } = await import(join(root, path));
+      const findings = await emitted.guard.check(root, guardSources(root));
+      expect(findings.map((finding) => finding.at)).toEqual([`${a}:1`, `${b}:1`]);
+      expect(emitted.useMasks).toBe(1);
+    },
+  );
+});
 
 describe('unit · guard sources · one read of the app per gate run', () => {
   test('files() answers app-root-relative paths, sorted, with their text', async () => {

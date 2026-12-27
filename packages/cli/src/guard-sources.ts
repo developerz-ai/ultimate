@@ -5,7 +5,9 @@
 
 // why: `join` builds the host-separator path a glob entry is read at; Bun ships no path API.
 import { join } from 'node:path';
-import { renderThrowable, stringField } from '@ultimat3/core';
+import { memoText, renderThrowable, stringField } from '@ultimat3/core';
+
+type TextTransform = (text: string) => string;
 
 export interface GuardFile {
   /** App-root-relative POSIX path, so a finding names the file an author opens. */
@@ -38,6 +40,12 @@ export interface GuardSources {
    * so a `GuardSources` an app built itself, before this existed, still satisfies the type.
    */
   compileError?(path: string): Promise<string | undefined>;
+  /**
+   * Reuse a pure transform's answer for identical text while retained in this run. Use a stable
+   * unary function. A shared key is only for byte-equivalent transforms in separate modules;
+   * namespace and version it, and change it if the transform changes. Optional for old sources.
+   */
+  memoBlank?(blank: (text: string) => string, text: string, sharedKey?: string): string;
 }
 
 /**
@@ -64,6 +72,10 @@ export function guardSources(
   for (const file of seed) texts.set(file.path, Promise.resolve(file.source));
   const walks = new Map<string, Promise<readonly GuardFile[]>>();
   const sheets = new Map<string, Promise<GuardStylesheet | string>>();
+  // The x: keys pair identical embedded scanners: two-pass comments ([:word] lookbehind),
+  // those comments followed by full quote masking, the indexed repo mask, Docker build text,
+  // and the string-aware TS scanner's two distinct modes. All other masks use function identity.
+  const masks = new Map<TextTransform | string, TextTransform>();
 
   const textOf = (path: string): Promise<string> => {
     let text = texts.get(path);
@@ -124,6 +136,15 @@ export function guardSources(
   };
 
   return {
+    memoBlank(blank, text, sharedKey) {
+      const key = sharedKey ?? blank;
+      let mask = masks.get(key);
+      if (mask === undefined) {
+        mask = memoText(blank);
+        masks.set(key, mask);
+      }
+      return mask(text);
+    },
     files(glob) {
       let found = walks.get(glob);
       if (found === undefined) {

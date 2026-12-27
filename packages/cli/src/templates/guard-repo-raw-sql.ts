@@ -24,7 +24,7 @@ const source =
 // and a hand row comparison \`(a, b) < (?, ?)\`, whose repair is \`keyset()\` from \`@ultimat3/db\`, and a
 // \`pg_advisory_xact_lock(…)\`, whose repair is the handle's \`lockKeys\`. A quoted literal is data, never shape.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -264,16 +264,20 @@ export function handleCallFor(sql: string): string | undefined {
   return undefined;
 }
 
+/** Keep literals for date_trunc's unit, unlike the shape the other two predicates read. */
+const orderText = (sql: string): string =>
+  sql
+    .replaceAll(/--[^\\n]*/g, ' ')
+    .toLowerCase()
+    .replaceAll(/\\s+/g, ' ');
+
 /**
  * \`order by date_trunc('milliseconds', col)\`: the cure for a JS \`Date\` dropping microseconds, and
  * the plan's loss — an expression the index does not hold sorts every row. A line comment inside
  * the statement is not code, so it is dropped before the match.
  */
-export function truncatedOrder(sql: string): boolean {
-  const text = sql
-    .replaceAll(/--[^\\n]*/g, ' ')
-    .toLowerCase()
-    .replaceAll(/\\s+/g, ' ');
+export function truncatedOrder(sql: string, memo?: GuardSources['memoBlank']): boolean {
+  const text = memo?.(orderText, sql) ?? orderText(sql);
   return /\\border by [^;]*\\bdate_trunc ?\\( ?'milliseconds'/.test(text);
 }
 
@@ -300,15 +304,16 @@ const COLUMN = '"?[a-z_][a-z0-9_.]*"?';
 /** \`(created_at, id) < (?, ?)\`: the seek of a keyset page, written by hand. */
 const ROW_COMPARISON = new RegExp(\`\\\\( ?\${COLUMN}(?: ?, ?\${COLUMN})+ ?\\\\) ?(?:<=|>=|<|>) ?\\\\(\`);
 
-export const rowComparison = (sql: string): boolean => ROW_COMPARISON.test(shapeOf(sql));
+export const rowComparison = (sql: string, memo?: GuardSources['memoBlank']): boolean =>
+  ROW_COMPARISON.test(memo?.(shapeOf, sql) ?? shapeOf(sql));
 
 /** A transaction-scoped advisory lock taken by hand, under a key only this statement knows. */
-export const advisoryLock = (sql: string): boolean =>
-  /\\bpg_advisory_xact_lock ?\\(/.test(shapeOf(sql));
+export const advisoryLock = (sql: string, memo?: GuardSources['memoBlank']): boolean =>
+  /\\bpg_advisory_xact_lock ?\\(/.test(memo?.(shapeOf, sql) ?? shapeOf(sql));
 
 /** The shapes reported in ANY statement, join or not, each with the call that replaces it. */
 const ANY_STATEMENT: readonly {
-  readonly matches: (sql: string) => boolean;
+  readonly matches: (sql: string, memo?: GuardSources['memoBlank']) => boolean;
   readonly finding: (at: string) => Finding;
 }[] = [
   { matches: truncatedOrder, finding: (at) => truncatedFinding(at) },
@@ -333,11 +338,14 @@ const ANY_STATEMENT: readonly {
 ];
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function rawRepoSql(files: readonly RepoFile[]): readonly Finding[] {
+export function rawRepoSql(
+  files: readonly RepoFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
     for (const statement of sqlStatements(file.source)) {
-      const shape = ANY_STATEMENT.find((one) => one.matches(statement.text));
+      const shape = ANY_STATEMENT.find((one) => one.matches(statement.text, memo));
       if (shape !== undefined) {
         findings.push(shape.finding(\`\${file.path}:\${statement.line}\`));
         continue;
@@ -364,7 +372,10 @@ export const guard: Guard = {
     // \`repo-<part>.test.ts\`, which the same glob reaches and whose fixture SQL is no repo's.
     const repos = await sources.files('{apps,packages}/**/repo{,-*}.ts');
     const read = repos.filter((file) => !file.path.endsWith('.test.ts'));
-    return rawRepoSql(read.map((file) => ({ path: file.path, source: file.text })));
+    return rawRepoSql(
+      read.map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
+    );
   },
 };
 `;

@@ -21,7 +21,7 @@ const source =
 // Read: a layout property (\`width\`, \`marginLeft\`, \`'box-shadow'\`) as a KEY of the keyframes a
 // \`.animate(\` call is given (its first argument), in a script outside tests. REPORT ONLY (\`severity: 'warning'\`).
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -84,11 +84,14 @@ const insideString = (text: string, index: number): boolean => {
 const kebab = (key: string): string => key.replaceAll(/[A-Z]/g, (ch) => \`-\${ch.toLowerCase()}\`);
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function animatedLayoutScripts(files: readonly ScriptFile[]): readonly Finding[] {
+export function animatedLayoutScripts(
+  files: readonly ScriptFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
     if (!isAppScript(file.path)) continue;
-    const text = blankScriptComments(file.source);
+    const text = blankScriptComments(file.source, memo);
     for (const call of animateCalls(text)) {
       const keyframes = firstArgument(call.body);
       for (const match of keyframes.matchAll(KEYFRAME_KEY)) {
@@ -113,7 +116,10 @@ export const guard: Guard = {
   severity: 'warning',
   async check(_root, sources) {
     const scripts = await sources.files('{apps,packages}/**/*.{ts,tsx}');
-    return animatedLayoutScripts(scripts.map((file) => ({ path: file.path, source: file.text })));
+    return animatedLayoutScripts(
+      scripts.map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
+    );
   },
 };
 `;

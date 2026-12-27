@@ -19,7 +19,7 @@ const source =
 // \`hover\` and a height query ask a different question and are never reported; a \`@container\`
 // query sizes by the component and is the better tool, so it is not reported either.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -87,10 +87,13 @@ const includeFor = (prelude: string, ns: string): string | undefined => {
 const SHADOWING = /@mixin\\s+(respond-to|respond-down|respond-between)\\b/g;
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function rawBreakpoints(files: readonly StyleFile[]): readonly Finding[] {
+export function rawBreakpoints(
+  files: readonly StyleFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const scss = blankComments(file.scss);
+    const scss = memo?.(blankComments, file.scss, 'x:two-pass-comments:v1') ?? blankComments(file.scss);
     const ns = namespaceOf(file.scss);
     for (const match of scss.matchAll(SHADOWING)) {
       const line = lineOf(scss, match.index);
@@ -123,7 +126,10 @@ export const guard: Guard = {
   summary: 'a viewport query names a breakpoint rung, never a width',
   async check(_root, sources) {
     const sheets = await sources.files('{apps,packages}/**/*.scss');
-    return rawBreakpoints(sheets.map((file) => ({ path: file.path, scss: file.text })));
+    return rawBreakpoints(
+      sheets.map((file) => ({ path: file.path, scss: file.text })),
+      sources.memoBlank,
+    );
   },
 };
 `;

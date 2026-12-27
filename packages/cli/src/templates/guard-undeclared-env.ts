@@ -52,7 +52,7 @@ const source =
 // \`envSchema\` declares: one built from \`envSchema.X\` reads it twice, never a second declaration.
 // Allowed: every name the framework reads itself, \`NODE_ENV\` among them, and the OS's own.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -116,9 +116,9 @@ const topLevelKeys = (text: string, open: number): readonly string[] => {
 };
 
 /** Every name \`app.config.ts\` declares: the top-level keys of each declaration it opens. */
-export function declaredNames(config: string): ReadonlySet<string> {
+export function declaredNames(config: string, memo?: GuardSources['memoBlank']): ReadonlySet<string> {
   const names = new Set<string>();
-  const text = blank(config);
+  const text = memo?.(blank, config, 'x:two-pass-comments:v1') ?? blank(config);
   for (const open of text.matchAll(OPENS)) {
     for (const key of topLevelKeys(text, open.index + open[0].length - 1)) names.add(key);
   }
@@ -166,9 +166,9 @@ const codeOnly = (text: string): string => {
 };
 
 /** \`app.config.ts\` declaring its env any other way than the \`envSchema\` export. */
-const formFindings = (config: string): readonly Finding[] => {
-  const text = blank(config);
-  const code = codeOnly(text);
+const formFindings = (config: string, memo?: GuardSources['memoBlank']): readonly Finding[] => {
+  const text = memo?.(blank, config, 'x:two-pass-comments:v1') ?? blank(config);
+  const code = memo?.(codeOnly, text) ?? codeOnly(text);
   return [...text.matchAll(OTHER_FORM)]
     .filter((match) => code.charAt(match.index) !== ' ')
     .map((match) => ({
@@ -198,9 +198,13 @@ const says = (code: string, name: string): boolean =>
   new RegExp(\`(?<![\\\\w$.])\${name}(?![\\\\w$])\`).test(code);
 
 /** A \`defineEnv(\` record in app source naming a key \`envSchema\` does not: invisible to \`x env\`. */
-const recordFindings = (file: SourceFile, declared: ReadonlySet<string>): readonly Finding[] => {
-  const text = blank(file.source);
-  const code = codeOnly(text);
+const recordFindings = (
+  file: SourceFile,
+  declared: ReadonlySet<string>,
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] => {
+  const text = memo?.(blank, file.source, 'x:two-pass-comments:v1') ?? blank(file.source);
+  const code = memo?.(codeOnly, text) ?? codeOnly(text);
   const from = configFrom(file.path);
   const held = says(code, 'envSchema');
   const findings: Finding[] = [];
@@ -225,13 +229,17 @@ const recordFindings = (file: SourceFile, declared: ReadonlySet<string>): readon
 };
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function undeclaredEnv(files: readonly SourceFile[], config: string): readonly Finding[] {
-  const declared = declaredNames(config);
-  const findings: Finding[] = [...formFindings(config)];
+export function undeclaredEnv(
+  files: readonly SourceFile[],
+  config: string,
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
+  const declared = declaredNames(config, memo);
+  const findings: Finding[] = [...formFindings(config, memo)];
   for (const file of files) {
-    findings.push(...recordFindings(file, declared));
-    const text = blank(file.source);
-    const code = codeOnly(text);
+    findings.push(...recordFindings(file, declared, memo));
+    const text = memo?.(blank, file.source, 'x:two-pass-comments:v1') ?? blank(file.source);
+    const code = memo?.(codeOnly, text) ?? codeOnly(text);
     const from = configFrom(file.path);
     const held = says(code, 'env');
     for (const match of text.matchAll(READ)) {
@@ -264,7 +272,7 @@ export const guard: Guard = {
         files.push({ path: file.path, source: file.text });
       }
     }
-    return undeclaredEnv(files, config);
+    return undeclaredEnv(files, config, sources.memoBlank);
   },
 };
 `;

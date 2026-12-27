@@ -19,7 +19,7 @@ const source =
 // one place, which is what a token is, and are never reported. What is reported is a px literal
 // written where a property, an \`@include\` or an inline \`style\` takes its value.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -106,10 +106,10 @@ const MEDIA = /@media[^{]*/g;
 const INTERPOLATION = /#\\{([^}]*)\\}/g;
 
 /** What is left is every place a length is USED. Same length as the source, offset for offset. */
-const usesOf = (scss: string): string =>
+const usesOf = (commentless: string): string =>
   blankCalls(
     blankCalls(
-      blankQuoted(blankComments(scss))
+      blankQuoted(commentless)
         .replaceAll(INTERPOLATION, (_match, inner: string) => \`#(\${inner})\`)
         .replaceAll(VARIABLE, blank),
       PARAMETERS,
@@ -154,11 +154,15 @@ const tokenFor = (px: string, negative: boolean, property: string, ns: string): 
 const SHADOWING = /@function\\s+(rem|fluid)\\s*\\(/g;
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function rawLengths(files: readonly StyleFile[]): readonly Finding[] {
+export function rawLengths(
+  files: readonly StyleFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
     const ns = namespaceOf(file.scss);
-    const commentless = blankComments(file.scss);
+    const commentless =
+      memo?.(blankComments, file.scss, 'x:two-pass-comments:v1') ?? blankComments(file.scss);
     for (const match of commentless.matchAll(SHADOWING)) {
       const line = lineOf(commentless, match.index);
       findings.push({
@@ -169,7 +173,7 @@ export function rawLengths(files: readonly StyleFile[]): readonly Finding[] {
       });
     }
 
-    const uses = usesOf(file.scss);
+    const uses = memo?.(usesOf, commentless) ?? usesOf(commentless);
     const reported = new Set<number>();
     for (const match of uses.matchAll(PX)) {
       if (Number(match[1]) === 1 || Number(match[1]) === 0) continue;
@@ -238,7 +242,10 @@ export const guard: Guard = {
     const sheets = await sources.files('{apps,packages}/**/*.scss');
     const markup = await sources.files('{apps,packages}/**/*.tsx');
     return [
-      ...rawLengths(sheets.map((file) => ({ path: file.path, scss: file.text }))),
+      ...rawLengths(
+        sheets.map((file) => ({ path: file.path, scss: file.text })),
+        sources.memoBlank,
+      ),
       ...rawInlineLengths(markup.map((file) => ({ path: file.path, tsx: file.text }))),
     ];
   },

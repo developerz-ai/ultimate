@@ -8,9 +8,12 @@ interface TextFile {
   readonly text: string;
 }
 
+type BuildTextMemo = (blank: (text: string) => string, text: string, sharedKey?: string) => string;
+
 /** The run's one walk of the app, as every guard is handed it. */
 interface Walk {
   files(glob: string): Promise<readonly TextFile[]>;
+  memoBlank?: BuildTextMemo;
 }
 
 /** The ignore file read, and what is not certain about it. */
@@ -117,8 +120,12 @@ export interface Built {
   readonly elsewhere: readonly string[];
 }
 
+// One command per line, which a `\` joins to the next.
+const buildText = (written: string): string =>
+  written.replaceAll(/(?:^|\s)#[^\n]*/g, '\n').replaceAll(/\\\r?\n/g, ' ');
+
 /** What these files say is built, a comment's word for one not counted. */
-export function builtDockerfiles(builds: readonly TextFile[]): Built {
+export function builtDockerfiles(builds: readonly TextFile[], memo?: BuildTextMemo): Built {
   const named = new Set<string>();
   const elsewhere = new Set<string>();
   const add = (context: string | undefined, path: string | undefined): void => {
@@ -133,8 +140,7 @@ export function builtDockerfiles(builds: readonly TextFile[]): Built {
     if (/^dockerfile/i.test(key) || DOCKERFILE.test(path)) add(context, path);
   };
   const readText = (written: string): void => {
-    // One command per line, which a `\` joins to the next.
-    const text = written.replaceAll(/(?:^|\s)#[^\n]*/g, '\n').replaceAll(/\\\r?\n/g, ' ');
+    const text = memo?.(buildText, written, 'x:docker-build-text:v1') ?? buildText(written);
     for (const [, key = '', value] of text.matchAll(KEY)) keyed(key, value, '');
     for (const [, args = ''] of text.matchAll(IMAGE_BUILD)) {
       const { context, file } = commandOf(args);
@@ -188,7 +194,7 @@ export function builtDockerfiles(builds: readonly TextFile[]): Built {
 export async function ignoreFileInUse(walk: Walk): Promise<IgnoreFile | undefined> {
   const read = async (globs: readonly string[]): Promise<readonly TextFile[]> =>
     (await Promise.all(globs.map((glob) => walk.files(glob)))).flat();
-  const { named, elsewhere } = builtDockerfiles(await read(BUILDS));
+  const { named, elsewhere } = builtDockerfiles(await read(BUILDS), walk.memoBlank);
   /** What a build says of a Dockerfile: the app's, or another folder's. Its name says it otherwise. */
   const said = new Map(elsewhere.map((path) => [path, false]));
   for (const path of named) said.set(path, true);

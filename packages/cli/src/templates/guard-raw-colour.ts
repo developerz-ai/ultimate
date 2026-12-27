@@ -21,7 +21,7 @@ const source =
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
 // step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -155,10 +155,13 @@ const declarations = (css: string) =>
   }));
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function rawColours(files: readonly StyleFile[]): readonly Finding[] {
+export function rawColours(
+  files: readonly StyleFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const scss = blankComments(file.scss);
+    const scss = memo?.(blankComments, file.scss, 'x:two-pass-comments:v1') ?? blankComments(file.scss);
     for (const { property, value, index } of declarations(scss)) {
       const literal = rawLiteral(value);
       if (literal === undefined) continue;
@@ -197,10 +200,11 @@ const styleEntries = (text: string, attribute: RegExpMatchArray) => {
 /** The same rule over a component's inline \`style\`, the colour a stylesheet would have held. */
 export function inlineColours(
   files: readonly { readonly path: string; readonly source: string }[],
+  memo?: GuardSources['memoBlank'],
 ): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const text = blankComments(file.source);
+    const text = memo?.(blankComments, file.source, 'x:two-pass-comments:v1') ?? blankComments(file.source);
     for (const attribute of text.matchAll(STYLE_ATTRIBUTE)) {
       for (const { property, value } of styleEntries(text, attribute)) {
         const literal = rawLiteral(value);
@@ -231,8 +235,11 @@ export const guard: Guard = {
       }
     }
     return [
-      ...rawColours(sheets.map((file) => ({ path: file.path, scss: file.text }))),
-      ...inlineColours(components),
+      ...rawColours(
+        sheets.map((file) => ({ path: file.path, scss: file.text })),
+        sources.memoBlank,
+      ),
+      ...inlineColours(components, sources.memoBlank),
     ];
   },
 };

@@ -20,7 +20,7 @@ const source =
 // host's ambient one. \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside
 // the \`boundaries\` step — nothing registers this file, so nothing can forget to.
 
-import type { Finding, Guard } from '@ultimat3/cli';
+import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
@@ -118,10 +118,13 @@ function argumentsOf(text: string, open: number): string {
 const lineOf = (text: string, index: number): number => text.slice(0, index).split('\\n').length;
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
-export function unzonedDates(files: readonly SourceFile[]): readonly Finding[] {
+export function unzonedDates(
+  files: readonly SourceFile[],
+  memo?: GuardSources['memoBlank'],
+): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const text = blank(file.source);
+    const text = memo?.(blank, file.source, 'x:two-pass-comments:v1') ?? blank(file.source);
     for (const match of text.matchAll(FORMATTER)) {
       const open = match.index + match[0].length - 1;
       const args = argumentsOf(text, open);
@@ -165,6 +168,7 @@ export const guard: Guard = {
       code
         .filter((file) => !/\\.(?:test|d)\\.tsx?$/.test(file.path))
         .map((file) => ({ path: file.path, source: file.text })),
+      sources.memoBlank,
     );
   },
 };
