@@ -45,7 +45,11 @@ export const OFFLINE_BUDGET = `  // measured: 158,171 B (\`bunx x verify --only 
   // raised 191kb → 200kb, measured: 201,392 B (2026-12-25; x verify --only budgets) — the page boot
   // 96,414 + the island 103,128 + inline 1,850. why: each control sits in @ultimat3/ui's Field, so
   // its label is its name and an error added later is read out with it (+8,333 B in the island).
-  budget: { js: '200kb' },`;
+  // raised 200kb to 203kb, measured: 205,471 B (2026-12-27; CI scaffold smoke), from the page boot
+  // 100,456 B, form island 103,165 B and inline scripts 1,850 B. The boot accounts for 4,042 B of
+  // the 4,079 B growth. 2,401 B of headroom. why: the realtime boot restores the offline outbox
+  // and replays queued writes on reconnect.
+  budget: { js: '203kb' },`;
 
 const lan = (): string => `## 📶 Offline, and on your LAN
 

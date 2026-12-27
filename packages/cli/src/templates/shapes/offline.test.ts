@@ -94,9 +94,14 @@ describe('unit · x new --shape offline', () => {
     expect(page).toContain("props: ['locale', 'currency', 'labels'],");
     expect(page).toContain("queued: t('app.post.queued'),");
     expect(page).not.toContain('derivePath');
-    // The raise is measured and stated in the page, where the budgets step reads it.
-    expect(page).toContain("budget: { js: '200kb' },");
     expect(textAt('packages/i18n/catalogs/en.json')).toContain('"queued": ');
+  });
+
+  test('the posts budget states the measured cost of offline replay', () => {
+    const page = textAt('apps/web/app/posts/page.tsx');
+    expect(page).toMatch(
+      /  \/\/[^\n]*measured: 205,471 B[^\n]*\n(?:  \/\/[^\n]*\n)*?  \/\/[^\n]*why: the realtime boot[^\n]*\n(?:  \/\/[^\n]*\n)*  budget: \{ js: '203kb' \},/,
+    );
   });
 
   test('createPost is idempotent, so a replayed write answers the first result', () => {
