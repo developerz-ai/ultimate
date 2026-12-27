@@ -4,10 +4,8 @@
 
 import { canonicalJson, logger } from '@ultimat3/core';
 import { canonicalDecimal } from './numeric-compare';
-import { asStored, hasNul } from './storable-text';
-
-/** `jsonb` keeps its strings as `text`: no NUL, no half of a surrogate pair. */
-const storable = (text: string): boolean => !hasNul(text) && asStored(text) === text;
+// `jsonb` keeps its strings as `text`: no NUL, no half of a surrogate pair.
+import { isStorableText as storable } from './storable-text';
 
 /** `JSON.rawJSON('9007199254740993')`: ES2025, and in no declared `JSON` yet. */
 const isRawJson = (part: unknown): part is { readonly rawJSON: string } =>

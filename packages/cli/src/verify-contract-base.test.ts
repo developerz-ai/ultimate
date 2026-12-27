@@ -1,6 +1,6 @@
 // What a push to the default branch is compared with: the commit it started from, which GitHub
-// writes into the event file, so a break in any commit of the push is seen. Real clones; a break is
-// a warning and what could not be read is a finding, and neither turns the step red.
+// writes into the event file, so a break in any commit of the push is seen. Real clones; a break
+// turns the step red, and what could not be read is a finding that does not.
 
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
 // why: Bun ships no path joiner.
@@ -37,7 +37,10 @@ const broken = buildManifest({
 });
 const manifestless = buildManifest({ app: { name: 'fixture', version: '1.0.0' }, routes: [] });
 const DAMAGED = '<<<<<<< ours\n';
-const SEEN = expect.stringMatching(/^X_MANIFEST_BREAKING .*\/about/);
+const SEEN = expect.objectContaining({
+  code: 'X_MANIFEST_BREAKING',
+  cause: expect.stringMatching(/^1 breaking change\(s\) .*\/about/),
+});
 
 let tree: TempTree;
 let origin: string;
@@ -90,10 +93,9 @@ describe('contract-diff · a push of several commits', () => {
     const dir = await clone();
     // What `HEAD^1` alone answers, and did: the break is on both sides of it.
     const alone = await contractDiffOutcome(dir, exec, broken, { CI: 'true' });
-    expect(alone.warnings).toBeUndefined();
+    expect([alone.ok, alone.findings]).toEqual([true, []]);
     const outcome = await contractDiffOutcome(dir, exec, broken, await pushEnv(before));
-    expect([outcome.ok, outcome.findings]).toEqual([true, []]);
-    expect(outcome.warnings).toEqual([SEEN]);
+    expect([outcome.ok, outcome.findings]).toEqual([false, [SEEN]]);
     expect(outcome.output).toBe(
       `baseline: ${MANIFEST_FILENAME} at ${before.slice(0, 12)}, the commit this push started from`,
     );
@@ -104,7 +106,7 @@ describe('contract-diff · a push of several commits', () => {
     await commit(broken, 'the break');
     const dir = await clone();
     const outcome = await contractDiffOutcome(dir, exec, broken, await pushEnv('0'.repeat(40)));
-    expect([outcome.ok, outcome.findings, outcome.warnings]).toEqual([true, [], [SEEN]]);
+    expect([outcome.ok, outcome.findings]).toEqual([false, [SEEN]]);
     expect(outcome.output).toContain('the commit before HEAD');
     expect(outcome.output).toContain('this push created the branch');
   });
@@ -128,7 +130,7 @@ describe('contract-diff · a push of several commits', () => {
     const ran = await exec(['sh', '-c', finding?.fix ?? ''], { cwd: dir, env: TEMP_TREE_GIT_ENV });
     expect(ran.ok).toBe(true);
     const after = await contractDiffOutcome(dir, exec, broken, env);
-    expect([after.findings, after.warnings]).toEqual([[], [SEEN]]);
+    expect([after.ok, after.findings]).toEqual([false, [SEEN]]);
   });
 
   test.each([
@@ -162,7 +164,7 @@ describe('contract-diff · a push of several commits', () => {
       });
       expect([ran.ok, ran.ok ? '' : ran.stderr]).toEqual([true, '']);
       const after = await contractDiffOutcome(dir, exec, broken, env);
-      expect([after.findings, after.warnings]).toEqual([[], [SEEN]]);
+      expect([after.ok, after.findings]).toEqual([false, [SEEN]]);
     },
   );
 
@@ -190,7 +192,7 @@ describe('contract-diff · a push of several commits', () => {
       });
       expect([ran.ok, ran.ok ? '' : ran.stderr]).toEqual([true, '']);
       const after = await contractDiffOutcome(dir, exec, broken, env);
-      expect([after.findings, after.warnings]).toEqual([[], [SEEN]]);
+      expect([after.ok, after.findings]).toEqual([false, [SEEN]]);
     },
   );
 
@@ -241,7 +243,7 @@ describe('contract-diff · a push of several commits', () => {
     }
     // The control: a push to a branch does say where it started.
     const push = await contractDiffOutcome(dir, exec, broken, await pushEnv(tagged));
-    expect(push.warnings).toEqual([SEEN]);
+    expect([push.ok, push.findings]).toEqual([false, [SEEN]]);
   });
 
   // The build waited, or was run again, and the branch was moved under it: where HEAD left what is
@@ -264,7 +266,7 @@ describe('contract-diff · a push of several commits', () => {
       expect(moved.trim()).toBe((await git(origin, 'rev-parse', 'main')).trim());
       const env = { ...(await pushEnv(before)), GITHUB_REF: 'refs/heads/main' };
       const outcome = await contractDiffOutcome(dir, exec, broken, env);
-      expect(outcome.warnings).toEqual([SEEN]);
+      expect([outcome.ok, outcome.findings]).toEqual([false, [SEEN]]);
       expect(outcome.output).toContain(`at ${before.slice(0, 12)}, the commit this push started`);
       // Another branch's push, and the weekly run, are judged by what is there now.
       for (const other of [
@@ -286,7 +288,7 @@ describe('contract-diff · a push of several commits', () => {
     const dir = await clone();
     await git(dir, 'checkout', '-q', 'feature');
     const outcome = await contractDiffOutcome(dir, exec, broken, await pushEnv(before));
-    expect(outcome.warnings).toEqual([SEEN]);
+    expect([outcome.ok, outcome.findings]).toEqual([false, [SEEN]]);
     expect(outcome.output).toContain('the merge base with origin/main');
   });
 });
@@ -313,7 +315,7 @@ describe('contract-diff · the start of a push is a baseline of its own', () => 
     await commit(held, 'the manifest is gone');
     const dir = await clone();
     const outcome = await contractDiffOutcome(dir, exec, broken, await pushEnv(before));
-    expect([outcome.ok, outcome.findings, outcome.warnings]).toEqual([true, [], [SEEN]]);
+    expect([outcome.ok, outcome.findings]).toEqual([false, [SEEN]]);
     expect(outcome.output).toContain(
       `${MANIFEST_FILENAME} ${held === undefined ? 'is not committed' : ''}`.trim(),
     );
@@ -335,15 +337,17 @@ describe('contract-diff · the start of a push is a baseline of its own', () => 
     await git(dir, 'update-ref', '-d', 'refs/remotes/origin/main');
     await git(dir, 'branch', '-qm', 'main', 'here');
     const outcome = await contractDiffOutcome(dir, exec, broken, await eventOf(before, 'main'));
-    expect([outcome.findings, outcome.warnings]).toEqual([[], [SEEN]]);
+    expect([outcome.ok, outcome.findings]).toEqual([false, [SEEN]]);
     expect(outcome.output).toEndWith(WHOLE);
     // A branch beside it may have broken more in a push before this one: compared, and told.
     const branch = await contractDiffOutcome(dir, exec, broken, await eventOf(before, 'feature'));
-    expect(branch.warnings).toEqual([SEEN]);
-    expect(branch.findings.map((one) => one.cause)).toEqual([
-      expect.stringMatching(
-        new RegExp(`^not judged as a whole: origin/main is not in this checkout, so ${ALONE}`),
-      ),
+    expect(branch.findings).toEqual([
+      SEEN,
+      expect.objectContaining({
+        cause: expect.stringMatching(
+          new RegExp(`^not judged as a whole: origin/main is not in this checkout, so ${ALONE}`),
+        ),
+      }),
     ]);
   });
 });
@@ -369,10 +373,12 @@ describe('contract-diff · a manifest at the base of a push that cannot be read'
     await commit(published, 'repaired');
     await commit(broken, 'the break');
     const outcome = await contractDiffOutcome(await clone(), exec, broken, await pushEnv(before));
-    expect(outcome.findings.map((one) => one.cause)).toEqual([
-      expect.stringMatching(/^not judged as a whole: .* is not a manifest/),
+    expect(outcome.findings).toEqual([
+      SEEN,
+      expect.objectContaining({
+        cause: expect.stringMatching(/^not judged as a whole: .* is not a manifest/),
+      }),
     ]);
-    expect(outcome.warnings).toEqual([SEEN]);
   });
 
   test('without an event file, and at the merge base of a branch', async () => {

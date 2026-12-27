@@ -91,11 +91,16 @@ const afterFix = async (dir: string, fix: string) => {
   });
   expect([ran.code, ran.ok ? '' : ran.stderr]).toEqual([0, '']);
   const outcome = await contractDiffOutcome(dir, exec, broken, CI);
-  expect([outcome.ok, outcome.findings]).toEqual([true, []]);
-  return outcome.warnings;
+  expect([outcome.ok, outcome.warnings]).toEqual([false, undefined]);
+  return outcome.findings;
 };
 const NO_OWN = `HEAD has no ${MANIFEST_FILENAME} that can be read`;
-const SEEN = [expect.stringMatching(/^X_MANIFEST_BREAKING .*\/about/)];
+const SEEN = [
+  expect.objectContaining({
+    code: 'X_MANIFEST_BREAKING',
+    cause: expect.stringMatching(/^1 breaking change\(s\) .*\/about/),
+  }),
+];
 
 describe.skipIf(process.platform === 'win32')('contract-diff · one commit in CI', () => {
   test('a push to the default branch at depth 1 is told, and its fix makes the break seen', async () => {
