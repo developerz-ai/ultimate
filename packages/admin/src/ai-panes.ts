@@ -124,8 +124,7 @@ export function aiPanes(opts: AiPanesOptions = {}): readonly AiPane[] {
 }
 
 export type AiPaneResult =
-  | { readonly ok: true; readonly text: string }
-  | { readonly ok: false; readonly reason: string };
+  { readonly ok: true; readonly text: string } | { readonly ok: false; readonly reason: string };
 
 /** A disabled pane, or a missing runner, is a refusal — never a silent no-op. */
 export async function runAiPane(

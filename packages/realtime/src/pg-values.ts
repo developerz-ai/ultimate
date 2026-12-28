@@ -23,11 +23,7 @@ import { arrayElementOid } from './pg-array';
  * format a patch frame has to converge on.
  */
 export type PhysicalValue =
-  | JsonValue
-  | Date
-  | Uint8Array
-  | PhysicalValue[]
-  | { [key: string]: PhysicalValue };
+  JsonValue | Date | Uint8Array | PhysicalValue[] | { [key: string]: PhysicalValue };
 
 export type PhysicalRow = { [key: string]: PhysicalValue };
 

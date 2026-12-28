@@ -9,15 +9,7 @@ import styles from './Input.module.scss';
 import type { Size } from './variants';
 
 export type InputType =
-  | 'text'
-  | 'email'
-  | 'password'
-  | 'search'
-  | 'tel'
-  | 'url'
-  | 'date'
-  | 'time'
-  | 'datetime-local';
+  'text' | 'email' | 'password' | 'search' | 'tel' | 'url' | 'date' | 'time' | 'datetime-local';
 
 export interface InputProps {
   id?: string | undefined;

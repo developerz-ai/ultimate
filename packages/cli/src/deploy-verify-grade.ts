@@ -102,9 +102,7 @@ export const windowClosed = (tally: SampleTally, windowMs: number, perWindow: nu
   tally.sinceGood.bad * perWindow < tally.sinceGood.total;
 
 export type SampleFailure =
-  | 'X_DEPLOY_BUILD_MISMATCH'
-  | 'X_DEPLOY_BUILD_UNSTAMPED'
-  | 'X_DEPLOY_UNSTABLE';
+  'X_DEPLOY_BUILD_MISMATCH' | 'X_DEPLOY_BUILD_UNSTAMPED' | 'X_DEPLOY_UNSTABLE';
 
 /**
  * Why a wait ended without the window closing. "The build answered" reads the header on any status:

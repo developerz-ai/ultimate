@@ -34,8 +34,7 @@ const withoutSeverity = (text: string): string =>
 
 /** What one copy becomes: deleted at a severity, or kept as the app's own guard. */
 type Verdict =
-  | { readonly kind: 'delete'; readonly severity: 'error' | 'warning' }
-  | { readonly kind: 'keep' };
+  { readonly kind: 'delete'; readonly severity: 'error' | 'warning' } | { readonly kind: 'keep' };
 
 /** The copy against every current form of its guard: exact, then exact but for severity. */
 /** Every rule-file text a release shipped, by guard: `RELEASED_GUARD_FORMS`' shape. */

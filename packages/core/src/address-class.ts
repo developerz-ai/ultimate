@@ -9,14 +9,7 @@
  * all of them, which is the point of naming them rather than calling them public.
  */
 export type AddressClass =
-  | 'loopback'
-  | 'private'
-  | 'link-local'
-  | 'ula'
-  | 'cgnat'
-  | 'unspecified'
-  | 'reserved'
-  | 'public';
+  'loopback' | 'private' | 'link-local' | 'ula' | 'cgnat' | 'unspecified' | 'reserved' | 'public';
 
 /** `[network, prefixBits]` over the 32-bit value; ordered, first match wins. */
 const V4_RULES: readonly (readonly [number, number, AddressClass])[] = [

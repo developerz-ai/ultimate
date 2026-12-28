@@ -24,9 +24,7 @@ export const UNSIGNED_PAYLOAD = 'UNSIGNED-PAYLOAD';
  * `UNSIGNED_PAYLOAD` signs no body at all, which S3 accepts over TLS.
  */
 export type AwsPayload =
-  | { readonly body: Uint8Array | string }
-  | { readonly sha256Hex: string }
-  | typeof UNSIGNED_PAYLOAD;
+  { readonly body: Uint8Array | string } | { readonly sha256Hex: string } | typeof UNSIGNED_PAYLOAD;
 
 export interface SignAwsRequestInput {
   readonly method: string;

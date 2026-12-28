@@ -20,13 +20,7 @@ import type { StepRecord } from './steps';
  * needs the new member then.
  */
 export type JobOutcome =
-  | 'completed'
-  | 'suspended'
-  | 'retried'
-  | 'dead-lettered'
-  | 'dropped'
-  | 'interrupted'
-  | 'refused';
+  'completed' | 'suspended' | 'retried' | 'dead-lettered' | 'dropped' | 'interrupted' | 'refused';
 
 export interface JobExecution {
   readonly outcome: JobOutcome;

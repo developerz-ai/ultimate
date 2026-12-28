@@ -19,8 +19,7 @@ import type { BackfillProgress } from './backfill-inspect';
 import type { BackfillDeclaration } from './backfill-registry';
 
 export type BackfillGate =
-  | { readonly run: true }
-  | { readonly run: false; readonly error: UltimateError };
+  { readonly run: true } | { readonly run: false; readonly error: UltimateError };
 
 const ALLOWED: BackfillGate = { run: true };
 

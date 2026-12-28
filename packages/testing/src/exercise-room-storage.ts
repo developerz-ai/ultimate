@@ -14,8 +14,7 @@ const WRITES = [
 
 /** A write's effect `op`: the verb, or `multipart.<op>` for a change to an upload session. */
 export type StorageWrite =
-  | (typeof WRITES)[number][0]
-  | `multipart.${'create' | 'part' | 'complete' | 'abort'}`;
+  (typeof WRITES)[number][0] | `multipart.${'create' | 'part' | 'complete' | 'abort'}`;
 
 interface WriteEvent {
   readonly payload: { readonly disk: string; readonly error?: unknown };

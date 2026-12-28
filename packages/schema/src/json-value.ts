@@ -22,12 +22,7 @@ import { unstorable } from './unstorable-text';
  * `t.json()` answers is its own, so nothing it holds is shared with the caller's input.
  */
 export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | readonly JsonValue[]
-  | { readonly [key: string]: JsonValue };
+  string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 
 /**
  * How many containers `t.json()` lets nest. A FIXED bound, not an option: the walk recurses once

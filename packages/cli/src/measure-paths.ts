@@ -82,8 +82,7 @@ export function paramsUndeclared(entry: RouteEntry, listed: boolean): Unmeasured
 
 /** The paths to render `entry` at, or the finding that says why there are none. */
 export type MeasurePlan =
-  | { readonly paths: readonly MeasurePath[] }
-  | { readonly unmeasured: UnmeasuredRoute };
+  { readonly paths: readonly MeasurePath[] } | { readonly unmeasured: UnmeasuredRoute };
 
 /**
  * A per-request route (`render: 'ssr'` or `'stream'`) with params and no `budget.params`: it may not declare `prerender()`

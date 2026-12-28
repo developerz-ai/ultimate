@@ -42,8 +42,7 @@ function booleanish(raw: unknown): unknown {
 }
 
 export type QuerySource =
-  | URLSearchParams
-  | Readonly<Record<string, string | readonly string[] | undefined>>;
+  URLSearchParams | Readonly<Record<string, string | readonly string[] | undefined>>;
 
 /**
  * Coerce one raw value toward `node`. Never throws and never invents data: anything it cannot

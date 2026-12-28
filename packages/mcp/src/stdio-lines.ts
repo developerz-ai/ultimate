@@ -4,8 +4,7 @@
 
 /** One unit of the wire: a complete line's text, or a line refused for its size. */
 export type StdioFrame =
-  | { readonly kind: 'line'; readonly text: string }
-  | { readonly kind: 'over-limit' };
+  { readonly kind: 'line'; readonly text: string } | { readonly kind: 'over-limit' };
 
 export interface LineSplitter {
   /** The frames this chunk completes, in wire order. */

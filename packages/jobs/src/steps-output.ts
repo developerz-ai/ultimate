@@ -44,11 +44,7 @@ type Flat<T> = { [K in keyof T]: T[K] };
 
 /** Instances whose state lives in slots or on the prototype: `JSON.stringify` writes `{}`. */
 type WritesNoMembers =
-  | ReadonlyMap<unknown, unknown>
-  | ReadonlySet<unknown>
-  | RegExp
-  | ArrayBuffer
-  | DataView;
+  ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> | RegExp | ArrayBuffer | DataView;
 
 /** `new Uint8Array([1])` writes `{"0":1}`, an object keyed by index, never an array. */
 type TypedArray = Exclude<ArrayBufferView, DataView>;

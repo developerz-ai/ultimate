@@ -23,8 +23,7 @@ export interface ApiSymbol {
 }
 
 export type ApiChange =
-  | { readonly kind: 'same' }
-  | { readonly kind: 'compatible' | 'break'; readonly why: string };
+  { readonly kind: 'same' } | { readonly kind: 'compatible' | 'break'; readonly why: string };
 
 export const breaks = (why: string): Exclude<ApiChange, { kind: 'same' }> => ({
   kind: 'break',

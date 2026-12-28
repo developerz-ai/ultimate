@@ -41,8 +41,7 @@ export interface TimeRangeUrlOptions {
 }
 
 export type TimeRangeChange =
-  | { readonly preset: string }
-  | { readonly from: Date; readonly to: Date };
+  { readonly preset: string } | { readonly from: Date; readonly to: Date };
 
 export interface TimeRangeUrl {
   /** The preset shown; `undefined` for a custom window. */

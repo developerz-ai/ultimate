@@ -89,8 +89,7 @@ export type InboundRow =
 
 /** What a provider's door answers: a message to queue, or its own protocol's response. */
 export type InboundDoor =
-  | { readonly eventId: string; readonly row: InboundRow }
-  | { readonly answer: Response };
+  { readonly eventId: string; readonly row: InboundRow } | { readonly answer: Response };
 
 /** One inbound format. Built by `sesInbound()` / `resendInbound()`, which refuse config at boot. */
 export interface InboundProvider {

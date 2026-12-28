@@ -17,8 +17,7 @@ export const LOOKUP_SEGMENT = 'lookup';
 
 /** Predicates, or predicates of the acting actor (`mine`, `my team's`). */
 export type AdminScopeWhere =
-  | readonly AdminFilter[]
-  | ((actor: AdminActor) => readonly AdminFilter[]);
+  readonly AdminFilter[] | ((actor: AdminActor) => readonly AdminFilter[]);
 
 export interface AdminScopeOptions {
   readonly where: AdminScopeWhere;

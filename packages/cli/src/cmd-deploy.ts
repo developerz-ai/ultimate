@@ -155,8 +155,7 @@ const OCI_REFERENCE = new RegExp(
 
 /** What was asked for: the method, and for helm the release it is aimed at. */
 export type DeployRequest =
-  | { readonly method: 'compose' }
-  | ({ readonly method: 'helm' } & HelmDeployTarget);
+  { readonly method: 'compose' } | ({ readonly method: 'helm' } & HelmDeployTarget);
 
 /** A helm target plus the `--set` pairs that size the chart's grace periods (`cmd-deploy-drain.ts`). */
 export interface HelmDeployTarget extends HelmTarget {

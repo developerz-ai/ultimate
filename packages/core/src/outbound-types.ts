@@ -13,12 +13,7 @@ export type OutboundMethod = 'GET' | 'HEAD' | 'PUT' | 'DELETE' | 'POST' | 'PATCH
 
 /** Re-sendable bodies only: a retry or a 307 hop sends the body again, and a stream cannot. */
 export type OutboundBody =
-  | string
-  | Uint8Array<ArrayBuffer>
-  | ArrayBuffer
-  | Blob
-  | URLSearchParams
-  | FormData;
+  string | Uint8Array<ArrayBuffer> | ArrayBuffer | Blob | URLSearchParams | FormData;
 
 /** A proxy as Bun's `fetch` takes it: an `http:`/`https:` URL, with the `CONNECT` headers. */
 export interface OutboundProxyInit {

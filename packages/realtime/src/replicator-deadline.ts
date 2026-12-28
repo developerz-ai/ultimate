@@ -11,8 +11,7 @@ import type { Scheduler } from './thundering-herd';
 export const STOP_DEADLINE_MS = 5_000;
 
 export type DeadlineOutcome =
-  | { readonly how: 'done' | 'late' }
-  | { readonly how: 'failed'; readonly error: unknown };
+  { readonly how: 'done' | 'late' } | { readonly how: 'failed'; readonly error: unknown };
 
 /** `goodbye` raced against `STOP_DEADLINE_MS`. Never rejects; the timer is cancelled either way. */
 export async function withinStopDeadline(

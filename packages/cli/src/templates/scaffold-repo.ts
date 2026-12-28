@@ -30,7 +30,7 @@ import { verifyFloor } from './scaffold-verify-floor';
  * config as out of date on every `bun run lint`. A formatter is a build input: a floating range
  * is a `lint` step whose verdict depends on the day the app was installed.
  */
-const BIOME_VERSION = '2.6.10';
+const BIOME_VERSION = '2.6.11';
 
 /**
  * Pinned EXACTLY, to the version the framework is gated on (`scaffold-repo.test.ts` holds it to the

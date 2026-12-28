@@ -60,8 +60,7 @@ export const dtsPathOf = (source: string): string =>
   source.replace(/^packages\//, '').replace(TS_FILE, '.d.ts');
 
 export type EmitResult =
-  | { readonly ok: true; readonly tree: DtsTree }
-  | { readonly ok: false; readonly problem: string };
+  { readonly ok: true; readonly tree: DtsTree } | { readonly ok: false; readonly problem: string };
 
 /** Emit every entry's declarations into a per-process scratch dir, read them, remove the dir. */
 export async function emitDeclarations(

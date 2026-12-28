@@ -83,8 +83,7 @@ export interface ReferenceOptions {
  * the same `Expr`. A NULL operand is not counted, as a SQL `where` decides it.
  */
 export type CountedIn =
-  | (() => AnyColumn)
-  | { readonly to: () => AnyColumn; readonly where?: (() => Expr) | undefined };
+  (() => AnyColumn) | { readonly to: () => AnyColumn; readonly where?: (() => Expr) | undefined };
 
 /**
  * The single value a money column puts on the row. Two physical columns back it.
