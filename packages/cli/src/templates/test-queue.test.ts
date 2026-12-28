@@ -13,7 +13,7 @@ import { generate } from '../cmd-generate';
 import { exec } from '../exec';
 import { type ExerciseEntry, editExerciseFile } from '../exercise-entry-edit';
 import { linkOnce } from '../link-fixture';
-import type { GeneratedFile } from './naming';
+import { camel, type GeneratedFile } from './naming';
 import { QUEUE_INSTALLED } from './test-queue';
 
 const SLICE = 'apps/web/app/invoice';
@@ -24,6 +24,10 @@ const JOB = 'import { reindexInvoice } from';
  */
 const ENQUEUE_FIRST = 'await reindexInvoice.enqueue({ id: input.id, orgId: input.orgId });\n    ';
 const NOT_WRITTEN = /throw new NotImplementedError\(\{[\s\S]*?\}\);/;
+const WRITTEN = [
+  ['action', 'ship-invoice'],
+  ['mutator', 'rename-invoice'],
+] as const;
 
 /** Every suite the cases below run over an enqueue. */
 const EXERCISED = [
@@ -77,6 +81,72 @@ const suites = async (...paths: readonly string[]): Promise<string> => {
   return result.ok ? 'green' : `${result.stdout}\n${result.stderr}`;
 };
 
+/** Both the positive and negative controls need the same authored enqueue calls. */
+async function writeEnqueues(): Promise<void> {
+  const create = `${SLICE}/actions/create-invoice.ts`;
+  await edit(
+    create,
+    "import * as service from '../service';",
+    `${JOB} '../jobs/reindex-invoice';\nimport * as service from '../service';`,
+  );
+  await edit(
+    create,
+    'return service.create({ ...input, orgId: orgOf(ctx.actor) });',
+    `const orgId = orgOf(ctx.actor);
+    const row = await service.create({ ...input, orgId });
+    await reindexInvoice.enqueue({ id: row.id, orgId });
+    return row;`,
+  );
+  const archive = `${SLICE}/actions/archive-invoice.ts`;
+  await edit(
+    archive,
+    "import * as service from '../service';",
+    `${JOB} '../jobs/reindex-invoice';\nimport * as service from '../service';`,
+  );
+  await edit(
+    archive,
+    'return service.archive(input.id, ctx.now());',
+    `${ENQUEUE_FIRST}return service.archive(input.id, ctx.now());`,
+  );
+
+  const service = `${SLICE}/service.ts`;
+  await edit(
+    service,
+    "import * as repo from './repo';",
+    `${JOB} './jobs/reindex-invoice';\nimport * as repo from './repo';`,
+  );
+  await edit(
+    service,
+    'return repo.insert(input);',
+    `const row = await repo.insert(input);
+  await reindexInvoice.enqueue({ id: row.id, orgId: row.orgId });
+  return row;`,
+  );
+
+  for (const [, name] of WRITTEN) {
+    const source = `${SLICE}/actions/${name}.ts`;
+    await edit(source, 'const row = ', `${ENQUEUE_FIRST}const row = `);
+    await edit(source, NOT_WRITTEN, 'return row;');
+    await edit(
+      source,
+      "import * as repo from '../repo';",
+      `${JOB} '../jobs/reindex-invoice';\nimport * as repo from '../repo';`,
+    );
+    // The unwritten-body assertion and the entry's `off` line must go so both suites reach enqueue.
+    await edit(
+      `${SLICE}/actions/${name}.test.ts`,
+      "expect(refused).toBeUltimateError('X_NOT_IMPLEMENTED');",
+      'expect(refused).toMatchObject({ id: row.id });',
+    );
+    const entry = `  ${camel(name)}: {`;
+    await edit(
+      'apps/web/exercise.ts',
+      new RegExp(`${entry}\\n {4}off: 'no body yet[^\\n]*`),
+      entry,
+    );
+  }
+}
+
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'x-test-queue-'));
   // What `bun install` would have linked: this package's own `@ultimat3/*` workspace links.
@@ -106,8 +176,10 @@ export const db = database({ invoices: invoice }, { driver });
     sliceErrors: emitted('errors'),
     slicePolicy: emitted('policy'),
   };
-  await land(generate({ kind: 'action', name: 'ship-invoice', ...on }));
-  await land(generate({ kind: 'mutator', name: 'rename-invoice', ...on }));
+  for (const [kind, name] of WRITTEN) {
+    await land(generate({ kind, name, ...on }));
+  }
+  await writeEnqueues();
 });
 
 afterAll(async () => {
@@ -116,31 +188,6 @@ afterAll(async () => {
 
 describe('unit · the first enqueue leaves the generated tests green', () => {
   test('in the create and the archive action', async () => {
-    const create = `${SLICE}/actions/create-invoice.ts`;
-    await edit(
-      create,
-      "import * as service from '../service';",
-      `${JOB} '../jobs/reindex-invoice';\nimport * as service from '../service';`,
-    );
-    await edit(
-      create,
-      'return service.create({ ...input, orgId: orgOf(ctx.actor) });',
-      `const orgId = orgOf(ctx.actor);
-    const row = await service.create({ ...input, orgId });
-    await reindexInvoice.enqueue({ id: row.id, orgId });
-    return row;`,
-    );
-    const archive = `${SLICE}/actions/archive-invoice.ts`;
-    await edit(
-      archive,
-      "import * as service from '../service';",
-      `${JOB} '../jobs/reindex-invoice';\nimport * as service from '../service';`,
-    );
-    await edit(
-      archive,
-      'return service.archive(input.id, ctx.now());',
-      `${ENQUEUE_FIRST}return service.archive(input.id, ctx.now());`,
-    );
     const actions = ['create-invoice', 'archive-invoice'].flatMap((name) => [
       `actions/${name}.test.ts`,
       `actions/${name}.contract.test.ts`,
@@ -149,45 +196,14 @@ describe('unit · the first enqueue leaves the generated tests green', () => {
   }, 60_000);
 
   test('in the service, which its own test calls with no action around it', async () => {
-    const service = `${SLICE}/service.ts`;
-    await edit(
-      service,
-      "import * as repo from './repo';",
-      `${JOB} './jobs/reindex-invoice';\nimport * as repo from './repo';`,
-    );
-    await edit(
-      service,
-      'return repo.insert(input);',
-      `const row = await repo.insert(input);
-  await reindexInvoice.enqueue({ id: row.id, orgId: row.orgId });
-  return row;`,
-    );
     expect(await suites('service.test.ts')).toBe('green');
   }, 60_000);
 
-  for (const [kind, name] of [
-    ['action', 'ship-invoice'],
-    ['mutator', 'rename-invoice'],
-  ] as const) {
+  for (const [kind, name] of WRITTEN) {
     test(`as the work of a written ${kind}`, async () => {
-      const source = `${SLICE}/actions/${name}.ts`;
-      await edit(source, 'const row = ', `${ENQUEUE_FIRST}const row = `);
-      await edit(source, NOT_WRITTEN, 'return row;');
-      await edit(
-        source,
-        "import * as repo from '../repo';",
-        `${JOB} '../jobs/reindex-invoice';\nimport * as repo from '../repo';`,
+      expect(await suites(`actions/${name}.test.ts`, `actions/${name}.contract.test.ts`)).toBe(
+        'green',
       );
-      // What the generated comments ask of the author: the test of the unwritten body goes, and so
-      // does the entry's `off` line, which turns the contract's sixteen drawn runs on.
-      const unit = `actions/${name}.test.ts`;
-      await edit(
-        `${SLICE}/${unit}`,
-        "expect(refused).toBeUltimateError('X_NOT_IMPLEMENTED');",
-        'expect(refused).toMatchObject({ id: row.id });',
-      );
-      await edit('apps/web/exercise.ts', /\n {4}off: 'no body yet[^\n]*/, '');
-      expect(await suites(unit, `actions/${name}.contract.test.ts`)).toBe('green');
     }, 60_000);
   }
 
@@ -195,11 +211,15 @@ describe('unit · the first enqueue leaves the generated tests green', () => {
   test.each(EXERCISED)(
     'and without the queue %s is red',
     async (path) => {
-      const written = await read(`${SLICE}/${path}`);
-      await edit(`${SLICE}/${path}`, QUEUE_INSTALLED, '');
-      const answer = await suites(path);
-      await write(`${SLICE}/${path}`, written);
-      expect(answer).toContain('X_DRIVER_UNAVAILABLE');
+      const file = `${SLICE}/${path}`;
+      const written = await read(file);
+      expect(written).toContain(QUEUE_INSTALLED);
+      try {
+        await write(file, written.replace(QUEUE_INSTALLED, ''));
+        expect(await suites(path)).toContain('X_DRIVER_UNAVAILABLE');
+      } finally {
+        await write(file, written);
+      }
     },
     60_000,
   );
