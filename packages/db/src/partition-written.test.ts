@@ -2,7 +2,7 @@
 // migration of its own, once, and touches no shipped one; until it has been applied the serving
 // role's run names that command. The older text is the one the reference app's migration shipped.
 
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 // why: Bun ships no path joiner, and the shipped migration is found relative to this file.
 import { join } from 'node:path';
 import type { DbClient } from './client';
@@ -316,23 +316,14 @@ describe('partitionSetupIn', () => {
 });
 
 describe('an app that still has the older function', () => {
-  const testEarlier = (name: string, prove: (client: DbClient) => Promise<void>): void => {
-    test(
-      name,
-      async () => {
-        const client = pgliteClient();
-        try {
-          await ensureRowSecurityRoles(client);
-          await assumeRole(client, MIGRATOR_ROLE);
-          await applyScript(client, await earlier());
-          await prove(client);
-        } finally {
-          await client.close();
-        }
-      },
-      PGLITE_BOOT_MS,
-    );
-  };
+  let client: DbClient;
+  beforeEach(async () => {
+    client = pgliteClient();
+    await ensureRowSecurityRoles(client);
+    await assumeRole(client, MIGRATOR_ROLE);
+    await applyScript(client, await earlier());
+  }, PGLITE_BOOT_MS);
+  afterEach(() => client.close(), PGLITE_BOOT_MS);
 
   const later = async (client: DbClient): Promise<Date> => {
     const now = await serverNow(client);
@@ -349,45 +340,44 @@ describe('an app that still has the older function', () => {
     return expect.unreachable('the run was not refused');
   };
 
-  testEarlier('the refused run says which command ends it', async (client) => {
+  test('the refused run says which command ends it', async () => {
     const error = await refused(client);
     expect(error.code).toBe('X_DB_STATEMENT_FAILED');
     expect(error.cause).toContain('role "x_app" owns nothing');
     expect(error.fix).toStartWith('x db gen "partitions" && x db migrate');
   });
 
-  for (const args of ['seven', 'six']) {
-    testEarlier(
-      `till then the owner\`s run goes on with it, of ${args} arguments`,
-      async (client) => {
-        if (args === 'six') {
-          const shipped = statementsOf(await earlier()).find((each) =>
-            each.startsWith('create or replace function "ultimate_partitions"('),
-          );
-          const six = (shipped ?? expect.unreachable('it holds no partition function'))
-            .replace(', since timestamptz default null)', ')')
-            .replace(/date_trunc\(unit, since [^)]*\)/, 'head');
-          await run(client, 'drop function "ultimate_partitions"', six);
-        }
-        expect(
-          await client.query(
-            raw(`select proname, pronargs from pg_proc where proname like 'ultimate%partitions'`),
-          ),
-        ).toEqual([{ proname: 'ultimate_partitions', pronargs: args === 'six' ? 6 : 7 }]);
-        const now = await serverNow(client);
-        const last = monthPartition('events', now, 2);
-        await run(client, `drop table "${last}"`);
-        expect(await maintainPartitions(client, securedEvents, now)).toEqual({
-          created: [last],
-          dropped: [],
-        });
-      },
-    );
-  }
+  test.each(['seven', 'six'])(
+    'till then the owner`s run goes on with it, of %s arguments',
+    async (args) => {
+      if (args === 'six') {
+        const shipped = statementsOf(await earlier()).find((each) =>
+          each.startsWith('create or replace function "ultimate_partitions"('),
+        );
+        const six = (shipped ?? expect.unreachable('it holds no partition function'))
+          .replace(', since timestamptz default null)', ')')
+          .replace(/date_trunc\(unit, since [^)]*\)/, 'head');
+        await run(client, 'drop function "ultimate_partitions"', six);
+      }
+      expect(
+        await client.query(
+          raw(`select proname, pronargs from pg_proc where proname like 'ultimate%partitions'`),
+        ),
+      ).toEqual([{ proname: 'ultimate_partitions', pronargs: args === 'six' ? 6 : 7 }]);
+      const now = await serverNow(client);
+      const last = monthPartition('events', now, 2);
+      await run(client, `drop table "${last}"`);
+      expect(await maintainPartitions(client, securedEvents, now)).toEqual({
+        created: [last],
+        dropped: [],
+      });
+    },
+    PGLITE_BOOT_MS,
+  );
 
-  testEarlier(
+  test(
     'the generated step writes one beside it, and neither half touches the earlier one',
-    async (client) => {
+    async () => {
       const functions = () =>
         client.query(
           raw(
@@ -425,11 +415,12 @@ describe('an app that still has the older function', () => {
         { proname: 'ultimate_maintain_partitions', prosecdef: true },
       ]);
     },
+    PGLITE_BOOT_MS,
   );
 
-  testEarlier(
+  test(
     'a table the function merged last does not list is named, with the command',
-    async (client) => {
+    async () => {
       await applyScript(client, again(undefined).up);
       await run(client, 'create table audit (id uuid, at timestamptz) partition by range (at)');
       await assumeRole(client, APP_ROLE);
@@ -445,11 +436,12 @@ describe('an app that still has the older function', () => {
         meta: { table: 'audit', sqlState: '42809' },
       });
     },
+    PGLITE_BOOT_MS,
   );
 
-  testEarlier(
+  test(
     'a role without the grant is told the grant, which works as printed',
-    async (client) => {
+    async () => {
       await applyScript(client, again(undefined).up);
       const last = monthPartition('events', await serverNow(client), 2);
       await run(client, `drop table "${last}"`);
@@ -467,5 +459,6 @@ describe('an app that still has the older function', () => {
         dropped: [],
       });
     },
+    PGLITE_BOOT_MS,
   );
 });
