@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { withHeavy } from './heavy';
 import { CI_RUNNER_ENV, HEAVY_HOLD_ENV } from './heavy-env';
-import { isProcessRunning } from './heavy-holders';
+import { isProcessRunning as hasPid } from './heavy-holders';
 import { SHORT_LINE_MB } from './heavy-short';
 import { runShort } from './heavy-short-run';
 import { INTERRUPT_GRACE_MS } from './local-cli-handoff';
@@ -20,6 +20,18 @@ const NO_FLOCK = process.platform === 'win32';
 const RUN = join(import.meta.dir, 'heavy-short-run.ts');
 const WATCH = join(import.meta.dir, 'heavy-short-watch.ts');
 const HEAVY = join(import.meta.dir, 'heavy.ts');
+
+/** An exited child can still have a PID until its new parent reaps it. */
+function isProcessRunning(pid: number): boolean {
+  if (!hasPid(pid)) return false;
+  try {
+    const stat = readFileSync(`/proc/${String(pid)}/stat`, 'utf8');
+    return !/^[ZX]/.test(stat.slice(stat.lastIndexOf(')') + 2));
+  } catch {
+    // No procfs, or the process disappeared between the signal probe and the read.
+    return hasPid(pid);
+  }
+}
 
 const dirs: string[] = [];
 const pids: number[] = [];

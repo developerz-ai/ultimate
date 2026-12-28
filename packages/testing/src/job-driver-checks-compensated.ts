@@ -23,7 +23,8 @@ type Edit = EnqueueRequest & { readonly id: string; readonly runId: string };
 /** A queue of this check's own, and requests for one key of one compensating job on it. */
 function saga(driver: JobDriver) {
   minted += 1;
-  const tag = `${process.pid.toString(36)}-c${minted.toString(36)}`;
+  // Keep saga queues and job names disjoint from claim checks even when their counters align.
+  const tag = `saga-${process.pid.toString(36)}-${minted.toString(36)}`;
   const at = { queue: `conformance-${tag}`, name: `conformance.job-${tag}` };
   /** As the outbox sends one: a single id, for the job and for its run (`EnqueueRequest.runId`). */
   const edit = (v: number, extra: Partial<EnqueueRequest> = {}): Edit => {
