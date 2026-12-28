@@ -54,16 +54,15 @@ const SHOWS: Readonly<Record<string, string>> = {
   'trigger "od_posts_touch"': 'od_posts_touch',
 };
 
+type ConfiguredOutcome = 'configured-without-psql' | 'configured-with-psql';
+
 /**
  * What the suite can prove, as three distinct outcomes — never two that read alike. The gate
  * counts SKIPS, so a suite that stands down for two different reasons reports one silent
  * number, and a ratchet (`X_VERIFY_SUITE_VANISHED`) cannot tell "no database" from "no host
  * tool". Each outcome says which.
  */
-export type SuiteOutcome =
-  | 'database-unavailable'
-  | 'configured-without-psql'
-  | 'configured-with-psql';
+export type SuiteOutcome = 'database-unavailable' | ConfiguredOutcome;
 
 /** The one reader of "what can this run prove". `psql` is the path of the host client. */
 export const suiteOutcome = (

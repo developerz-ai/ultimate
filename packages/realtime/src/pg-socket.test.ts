@@ -97,11 +97,12 @@ const onSslRequest = (runtime: FakeRuntime, reply: () => void): void => {
   };
 };
 
-type HandshakeScript =
-  | { readonly ok: boolean; readonly error: Error | null }
-  | 'close'
-  | 'end'
-  | Error;
+type HandshakeResult = {
+  readonly ok: boolean;
+  readonly error: Error | null;
+};
+
+type HandshakeScript = HandshakeResult | 'close' | 'end' | Error;
 
 /**
  * Boots a stream whose SSLRequest is answered `S`, then plays `script` on the TLS socket's
