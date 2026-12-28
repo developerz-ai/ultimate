@@ -1,9 +1,9 @@
 // When a session was born, by a clock every replica shares: `revokeSessionsCreatedBefore` after a leak
 // must also end what a replica with a wrong clock opened. A real server's clock against two of ours.
 //
-// Skips unless `TEST_DATABASE_URL` is set. It works in a database of its own, dropped at the end.
+// Skips unless `TEST_DATABASE_URL` is set. Each case gets a database of its own.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import type { PostgresClient } from '@ultimat3/db';
 import { type Auth, defineAuth } from './auth';
@@ -16,13 +16,15 @@ import { createSession, rotateSession } from './session';
 const HOUR = 3_600_000;
 
 describe.skipIf(LIVE_URL === '')('live · a session opened on a replica with a wrong clock', () => {
-  let db: LiveDatabase;
+  let db: LiveDatabase | undefined;
   let client: PostgresClient;
-  const id = crypto.randomUUID();
+  let id: string;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
+    // The cutoff sweep is database-wide, so a fresh user alone would not isolate its count.
     db = await liveDatabase('session_birth');
     client = db.connect('replicas');
+    id = crypto.randomUUID();
     await postgresAuthAdapter(client).createUser({
       id,
       email: `${id}@corp.test`,
@@ -32,8 +34,10 @@ describe.skipIf(LIVE_URL === '')('live · a session opened on a replica with a w
       createdAt: new Date(),
     });
   }, LIVE_SETUP_MS);
-  afterAll(async () => {
-    await db.drop();
+  afterEach(async () => {
+    const opened = db;
+    db = undefined;
+    await opened?.drop();
   });
 
   const serverNow = async (): Promise<Date> => {
