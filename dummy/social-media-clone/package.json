@@ -18,7 +18,7 @@
     "db:seed": "bun run packages/db/src/seed.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.11",
     "@electric-sql/pglite": "^0.6.3",
     "@types/bun": "1.5.0",
     "@ultimat3/scraping": "33.4.0",

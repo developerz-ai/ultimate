@@ -109,7 +109,7 @@
     "x": "./packages/cli/src/bin.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.11",
     "@electric-sql/pglite": "0.6.3",
     "@solidjs/web": "2.0.5",
     "@types/bun": "1.5.0",
