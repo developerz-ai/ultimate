@@ -2,17 +2,16 @@
 // itself shows a row, from the migration on, and the role creates the next one. An owner's policies
 // of their own on the partitions stay.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { generateMigration } from './generate';
 import { monthPartition, partitionedEvents, partitionsOf } from './generate-partition-fixture';
 import { maintainPartitions } from './generate-partition-run';
-import { applyScript, run } from './partition-security-fixture';
+import { applyScript, run, serverNow } from './partition-security-fixture';
 import { partitionSetupIn } from './partition-written';
-import { pgliteClient } from './pglite';
+import { type PgliteClient, pgliteClient } from './pglite';
 import { MINE, OTHER } from './row-security-escape-fixture';
 import { APP_ROLE, assumeRole, ensureRowSecurityRoles, MIGRATOR_ROLE } from './row-security-roles';
 import { raw } from './sql';
-import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
 
 const PGLITE_BOOT_MS = 60_000;
@@ -30,7 +29,7 @@ const OWNER_STATEMENT = `do $$ declare part text; rule text; begin
   end loop; end $$;`;
 
 describe('a partition of a tenant table', () => {
-  const client = pgliteClient();
+  let client: PgliteClient;
   const plain = partitionedEvents('events');
   const kind = plain.columns.find((column) => column.column === 'kind');
   if (kind === undefined) expect.unreachable('the fixture declares no kind column');
@@ -43,8 +42,8 @@ describe('a partition of a tenant table', () => {
     name: 'events',
     rowSecurity: { enabled: true, tenants: [{ table: 'events', column: 'org_id' }] },
   });
-  const now = new Date();
-  const thisMonth = monthPartition('events', now, 0);
+  let now: Date;
+  let thisMonth: string;
   const tenantsSeen = async (table: string): Promise<readonly unknown[]> => {
     await assumeRole(client, APP_ROLE);
     const rows = await withTransaction(
@@ -57,19 +56,22 @@ describe('a partition of a tenant table', () => {
     return rows.map((row) => row.org_id);
   };
 
-  beforeAll(async () => {
+  beforeEach(async () => {
+    client = pgliteClient();
     await ensureRowSecurityRoles(client);
     await assumeRole(client, MIGRATOR_ROLE);
-    for (const statement of statementsOf(migration.up)) await client.execute(raw(statement));
-    for (const tenant of [MINE, OTHER]) {
-      await client.execute(
-        raw(
-          `insert into events (id, at, kind, org_id) values (gen_random_uuid(), now(), 'k', '${tenant}')`,
-        ),
-      );
-    }
+    await applyScript(client, migration.up);
+    // Partition DDL uses the server's clock, even if another test freezes the JS clock.
+    now = await serverNow(client);
+    thisMonth = monthPartition('events', now, 0);
+    await run(
+      client,
+      `insert into events (id, at, kind, org_id) values
+        (gen_random_uuid(), '${now.toISOString()}', 'k', '${MINE}'),
+        (gen_random_uuid(), '${now.toISOString()}', 'k', '${OTHER}')`,
+    );
   }, PGLITE_BOOT_MS);
-  afterAll(() => client.close());
+  afterEach(() => client.close(), PGLITE_BOOT_MS);
 
   test('named itself it shows no tenant, where the table shows one', async () => {
     expect(await tenantsSeen('events')).toEqual([MINE]);
@@ -93,11 +95,12 @@ describe('a partition of a tenant table', () => {
     const { up } = step(before, ['events', table]);
     await assumeRole(client, MIGRATOR_ROLE);
     await applyScript(client, before.up);
+    const at = await serverNow(client);
     await run(
       client,
-      `insert into visits (id, at, kind, org_id) values (gen_random_uuid(), now(), 'k', '${OTHER}')`,
+      `insert into visits (id, at, kind, org_id) values (gen_random_uuid(), '${at.toISOString()}', 'k', '${OTHER}')`,
     );
-    const part = monthPartition(table, now, 0);
+    const part = monthPartition(table, at, 0);
     expect(await tenantsSeen(part)).toEqual([OTHER]);
     await assumeRole(client, MIGRATOR_ROLE);
     await applyScript(client, up);

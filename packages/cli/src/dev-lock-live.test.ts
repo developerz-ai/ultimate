@@ -124,8 +124,16 @@ describe('unit · a read beside the x dev that holds the embedded database', () 
           read('explain (format json) select id from held', resolveQueryLimits(1)),
         );
         expect(JSON.stringify(plan.rows)).toContain('Seq Scan');
+        const queue = 'held-mcp-depth';
+        await dev.server.runtime.jobs.enqueue({
+          name: 'held.mcp-depth',
+          queue,
+          input: {},
+          idempotencyKey: 'held-mcp-depth',
+          maxAttempts: 3,
+        });
         const report = await lazy.use(({ jobs }) => inspectQueues(jobs));
-        expect(report.queues.map((queue) => queue.queue)).toContain('nobody');
+        expect(report.queues.find((stats) => stats.queue === queue)).toMatchObject({ ready: 1 });
         // The door stops at 500 and does not say so: a cut answer is never handed on as whole.
         const cut = await lazy
           .use(({ read }) =>
