@@ -17,7 +17,7 @@ import type { Migration } from './migrate';
 import { PARTITION_HERE_SQL, PARTITION_SIGNATURE, partitionSetupSql } from './partition-function';
 import { applyScript, run, securedEvents, serverNow } from './partition-security-fixture';
 import { partitionSetupIn } from './partition-written';
-import { pgliteClient } from './pglite';
+import { type PgliteClient, pgliteClient } from './pglite';
 import { APP_ROLE, assumeRole, ensureRowSecurityRoles, MIGRATOR_ROLE } from './row-security-roles';
 import { sidecarHash, snapshotChange, snapshotStates } from './snapshot-change';
 import { raw } from './sql';
@@ -316,7 +316,7 @@ describe('partitionSetupIn', () => {
 });
 
 describe('an app that still has the older function', () => {
-  let client: DbClient;
+  let client: PgliteClient;
   beforeEach(async () => {
     client = pgliteClient();
     await ensureRowSecurityRoles(client);
