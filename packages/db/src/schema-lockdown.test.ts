@@ -1,7 +1,7 @@
 // What a migrator that does not own the schema leaves behind: the migration goes on, and its WARNING
 // carries the lines that settle it. On PGlite, the one engine here whose notices a test can read.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { PGlite } from '@electric-sql/pglite';
 import { SCHEMA_LOCKDOWN_SQL } from './row-security';
 
@@ -29,13 +29,13 @@ describe('embedded · pglite · the schema lockdown of a migrator that owns noth
     (await database.query(`select has_schema_privilege('${role}', 'public', 'CREATE') as may`))
       .rows[0];
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     database = new PGlite();
     await database.exec(
       'create role "ops-migrator"; create role x_app; create role other; create role tool; grant create on schema public to public, x_app',
     );
   }, PGLITE_BOOT_MS);
-  afterAll(() => database.close());
+  afterEach(() => database.close(), PGLITE_BOOT_MS);
 
   test('what another tool made there is named and does not stop it; what x_app made does', async () => {
     await database.exec(
@@ -54,7 +54,6 @@ describe('embedded · pglite · the schema lockdown of a migrator that owns noth
         'database.rowSecurity: a serving role owns table public.mine in the schemas this migration works in',
       detail: expect.stringContaining('"owner": "x_app"'),
     });
-    await database.exec('rollback; reset role; drop table mine, reports; drop function sum_up()');
   });
 
   test('it says who, where and the lines for the owner; run, they end it and it is silent', async () => {

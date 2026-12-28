@@ -2,7 +2,7 @@
 // address under it exists — what a made-up one answers is what a declared one answers, so nobody
 // with an account can list the screens. Through the real HTTP pipeline.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import type { Actor } from '@ultimat3/core';
 import { tryUseContext, userActor } from '@ultimat3/core';
 import { clearRegistry } from '@ultimat3/entity';
@@ -94,6 +94,10 @@ const FORM: RequestInit = {
 };
 
 describe('unit · an admin whose auth.actor does not know the caller', () => {
+  beforeEach(() => {
+    ran.length = 0;
+  });
+
   test('a declared address answers a customer as a made-up one does: 404, naming no screen', async () => {
     const ways: readonly RequestInit[] = [
       { headers: { accept: 'text/html' } },

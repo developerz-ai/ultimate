@@ -134,11 +134,24 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(() => {
   app?.[Symbol.dispose]();
-  Reflect.deleteProperty(globalThis, '__state');
 });
 
-const mountOne = (file: string): Promise<MountedIsland> =>
-  mountIsland({ build: buildIslands, root: app?.path ?? expect.unreachable('no app'), file });
+// The generated app is shared, but its DOM and global setters belong to one test at a time.
+const withMount = async (file: string, probe: (mounted: MountedIsland) => void): Promise<void> => {
+  const mounted = await mountIsland({
+    build: buildIslands,
+    root: app?.path ?? expect.unreachable('no app'),
+    file,
+    globals: { __state: undefined },
+  });
+  try {
+    probe(mounted);
+  } finally {
+    mounted[Symbol.dispose]();
+  }
+};
+
+const MOUNT_TIMEOUT_MS = 60_000;
 
 interface Setters {
   set(name: string, next: string | boolean | undefined): void;
@@ -201,59 +214,65 @@ const expected = (name: string): unknown => {
 };
 
 describe('unit · a control follows its prop and keeps its first value as the default', () => {
-  let mounted: MountedIsland | undefined;
-  beforeAll(async () => {
-    mounted = await mountOne(FILES.registered);
-  }, 60_000);
-  afterAll(() => mounted?.[Symbol.dispose]());
-
-  test.each(names.registered)('%s', (name) => {
-    expect(lifeOf(mounted ?? expect.unreachable('not mounted'), name)).toEqual(expected(name));
-  });
+  test.each(names.registered)(
+    '%s',
+    (name) =>
+      withMount(FILES.registered, (mounted) => {
+        expect(lifeOf(mounted, name)).toEqual(expected(name));
+      }),
+    MOUNT_TIMEOUT_MS,
+  );
 
   test.each(['DatePicker', 'DateRangePicker'])(
     '%s: a later value that is no date is an error, as at first, and empties no field',
-    (name) => {
-      const island = mounted ?? expect.unreachable('not mounted');
-      const field = island.find(`[data-case="${name}"] input`) ?? expect.unreachable(name);
-      // The reader's own first: the range they picked is not read from the props again.
-      field.value = '2026-02-01';
-      island.fire(field, 'change');
-      // Where Solid says what an effect threw.
-      const told = spyOn(console, 'error').mockImplementation(() => {});
-      setters().set(name, '30/01/2026');
-      island.flush();
-      const [error] = told.mock.calls.flat();
-      told.mockRestore();
-      expect([Reflect.get(Object(error), 'code'), field.value]).toEqual([
-        'X_UI_INVALID_VALUE',
-        '2026-02-01',
-      ]);
-    },
+    (name) =>
+      withMount(FILES.registered, (island) => {
+        const field = island.find(`[data-case="${name}"] input`) ?? expect.unreachable(name);
+        // The reader's own first: the range they picked is not read from the props again.
+        field.value = '2026-02-01';
+        island.fire(field, 'change');
+        // Where Solid says what an effect threw.
+        const told = spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          setters().set(name, '30/01/2026');
+          island.flush();
+          const [error] = told.mock.calls.flat();
+          expect([Reflect.get(Object(error), 'code'), field.value]).toEqual([
+            'X_UI_INVALID_VALUE',
+            '2026-02-01',
+          ]);
+        } finally {
+          told.mockRestore();
+        }
+      }),
+    MOUNT_TIMEOUT_MS,
   );
 
-  test('a slider says where its thumb is, whoever moved it', () => {
-    const island = mounted ?? expect.unreachable('not mounted');
-    const says = (): string => island.text('[data-case="Slider"] output');
-    setters().set('Slider', '55');
-    island.flush();
-    expect(says()).toBe('55');
-    const thumb = island.find('[data-case="Slider"] input') ?? expect.unreachable('no slider');
-    thumb.value = '30';
-    island.fire(thumb, 'input');
-    island.flush();
-    expect(says()).toBe('30');
-  });
+  test(
+    'a slider says where its thumb is, whoever moved it',
+    () =>
+      withMount(FILES.registered, (island) => {
+        const says = (): string => island.text('[data-case="Slider"] output');
+        setters().set('Slider', '55');
+        island.flush();
+        expect(says()).toBe('55');
+        const thumb = island.find('[data-case="Slider"] input') ?? expect.unreachable('no slider');
+        thumb.value = '30';
+        island.fire(thumb, 'input');
+        island.flush();
+        expect(says()).toBe('30');
+      }),
+    MOUNT_TIMEOUT_MS,
+  );
 });
 
 describe('unit · the same with no runtime registered', () => {
-  let mounted: MountedIsland | undefined;
-  beforeAll(async () => {
-    mounted = await mountOne(FILES.plain);
-  }, 60_000);
-  afterAll(() => mounted?.[Symbol.dispose]());
-
-  test.each(names.plain)('%s', (name) => {
-    expect(lifeOf(mounted ?? expect.unreachable('not mounted'), name)).toEqual(expected(name));
-  });
+  test.each(names.plain)(
+    '%s',
+    (name) =>
+      withMount(FILES.plain, (mounted) => {
+        expect(lifeOf(mounted, name)).toEqual(expected(name));
+      }),
+    MOUNT_TIMEOUT_MS,
+  );
 });

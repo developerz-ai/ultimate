@@ -2,18 +2,20 @@
 // `X_USERS_MIGRATION_1_3` was exported for an app to run by hand and applied by nothing, so a
 // database created before 1.3 kept an `x_users` with no `scopes` and no `external_id` forever.
 
-import { afterAll, describe, expect, test } from 'bun:test';
-import { pgliteClient, raw } from '@ultimat3/db';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { type DbClient, type PgliteClient, pgliteClient, raw } from '@ultimat3/db';
 import { AUTH_TABLES, SQL_AUTH_SERVER_TABLES } from './tables';
 
 const PGLITE_BOOT_MS = 30_000;
-const client = pgliteClient();
+let client: PgliteClient;
 
-afterAll(async () => {
-  await client.close();
-});
+beforeEach(async () => {
+  client = pgliteClient();
+  await client.query(raw('select 1'));
+}, PGLITE_BOOT_MS);
+afterEach(() => client.close(), PGLITE_BOOT_MS);
 
-const apply = async (ddl: readonly string[]): Promise<void> => {
+const apply = async (client: DbClient, ddl: readonly string[]): Promise<void> => {
   for (const entry of ddl) {
     for (const statement of entry.split(';')) {
       if (statement.trim() !== '') await client.execute(raw(statement));
@@ -21,14 +23,14 @@ const apply = async (ddl: readonly string[]): Promise<void> => {
   }
 };
 
-const columnsOf = async (table: string): Promise<readonly string[]> =>
+const columnsOf = async (client: DbClient, table: string): Promise<readonly string[]> =>
   (
     await client.query<{ column_name: string }>(
       raw(`select column_name from information_schema.columns where table_name = '${table}'`),
     )
   ).map((row) => row.column_name);
 
-const indexesOf = async (table: string): Promise<readonly string[]> =>
+const indexesOf = async (client: DbClient, table: string): Promise<readonly string[]> =>
   (
     await client.query<{ indexdef: string }>(
       raw(`select indexdef from pg_indexes where tablename = '${table}'`),
@@ -48,16 +50,18 @@ describe('AUTH_TABLES upgrades an older table in place', () => {
           recovery_code_hashes text[] not null default '{}', disabled_at timestamptz,
           created_at timestamptz not null default now())`),
       );
-      await apply(AUTH_TABLES);
-      expect(await columnsOf('x_users')).toEqual(expect.arrayContaining(['scopes', 'external_id']));
-      await apply(AUTH_TABLES);
-      expect(await columnsOf('x_sessions')).toContain('mfa_satisfied');
+      await apply(client, AUTH_TABLES);
+      expect(await columnsOf(client, 'x_users')).toEqual(
+        expect.arrayContaining(['scopes', 'external_id']),
+      );
+      await apply(client, AUTH_TABLES);
+      expect(await columnsOf(client, 'x_sessions')).toContain('mfa_satisfied');
     },
     PGLITE_BOOT_MS,
   );
 
   test('x_accounts and x_api_keys as 33.2 made them gain the index each growing read needs', async () => {
-    await apply(AUTH_TABLES);
+    await apply(client, AUTH_TABLES);
     for (const table of ['x_accounts', 'x_api_keys']) {
       await client.execute(raw(`drop table if exists ${table}`));
     }
@@ -75,14 +79,14 @@ describe('AUTH_TABLES upgrades an older table in place', () => {
         expires_at timestamptz, revoked_at timestamptz,
         created_at timestamptz not null default now(), name text)`),
     );
-    await apply(AUTH_TABLES);
-    expect(await indexesOf('x_api_keys')).toContain(
+    await apply(client, AUTH_TABLES);
+    expect(await indexesOf(client, 'x_api_keys')).toContain(
       'CREATE INDEX x_api_keys_user_id_idx ON public.x_api_keys USING btree (user_id) WHERE (user_id IS NOT NULL)',
     );
-    expect(await indexesOf('x_accounts')).toContain(
+    expect(await indexesOf(client, 'x_accounts')).toContain(
       'CREATE INDEX x_accounts_user_id_idx ON public.x_accounts USING btree (user_id)',
     );
-    expect(await indexesOf('x_api_keys')).toContain(
+    expect(await indexesOf(client, 'x_api_keys')).toContain(
       'CREATE INDEX x_api_keys_org_id_created_at_idx ON public.x_api_keys USING btree (org_id, created_at DESC, id COLLATE "C" DESC)',
     );
   });
@@ -91,7 +95,7 @@ describe('AUTH_TABLES upgrades an older table in place', () => {
 describe('deleting a row another auth table references', () => {
   // Postgres looks up every referencing row on a delete, and indexes no foreign key by itself.
   test('finds what refers to it in an index, unless the table is swept', async () => {
-    await apply([...AUTH_TABLES, SQL_AUTH_SERVER_TABLES]);
+    await apply(client, [...AUTH_TABLES, SQL_AUTH_SERVER_TABLES]);
     const scanned = await client.query<{ reference: string }>(
       raw(`select c.conrelid::regclass || '.' || a.attname as reference
              from pg_constraint c
