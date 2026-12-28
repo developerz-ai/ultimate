@@ -76,9 +76,9 @@ describe.skipIf(!ready)(
   'live · a change lost on the bus, past the slot, with no later write',
   () => {
     /** The writer's session and the window's: a query each, never one behind the other. */
-    let sql: PgConnection;
-    let reader: PgConnection;
-    let relay: NatsRelay;
+    let sql: PgConnection | undefined;
+    let reader: PgConnection | undefined;
+    let relay: NatsRelay | undefined;
     const cleanups: (() => Promise<void> | void)[] = [];
     const app = `bus-drop-${crypto.randomUUID()}`;
 
@@ -116,23 +116,26 @@ describe.skipIf(!ready)(
       return { replicator, source };
     };
 
-    const insert = (id: string) =>
-      sql.query(`INSERT INTO ${TABLE} (id, org_id) VALUES ('${id}', 'o1')`);
+    const insert = (id: string) => {
+      if (sql === undefined) return expect.unreachable('the writer was not opened');
+      return sql.query(`INSERT INTO ${TABLE} (id, org_id) VALUES ('${id}', 'o1')`);
+    };
 
     /** A sync node's whole read path for one live query, and what its page was last shown. */
     const page = async () => {
+      const connection = reader ?? expect.unreachable('the reader was not opened');
       const window: LiveQueryDefinition = {
         name: `busDrop${crypto.randomUUID().slice(0, 8)}`,
         entities: [TABLE],
         snapshot: async () => {
           // Take the floor before reading rows, in the same orderable format as WAL changes.
-          const [at] = await reader.query('SELECT pg_current_wal_lsn()::text');
+          const [at] = await connection.query('SELECT pg_current_wal_lsn()::text');
           const position = at?.[0];
           if (typeof position !== 'string') {
             return expect.unreachable('missing snapshot WAL position');
           }
           const lsn = changeLsn(BigInt(`0x${parseLsn(position)}`), 0);
-          const rows = await reader.query(`SELECT id FROM ${TABLE} ORDER BY id`);
+          const rows = await connection.query(`SELECT id FROM ${TABLE} ORDER BY id`);
           return { rows: rows.map((row) => ({ id: String(row[0]) })), lsn };
         },
         visible: () => true,
@@ -189,7 +192,7 @@ describe.skipIf(!ready)(
       return { shows, changes, reread: () => snapshots.length - 1 };
     };
 
-    const dropFixture = async (): Promise<void> => {
+    const dropFixture = async (sql: PgConnection): Promise<void> => {
       await sql.query(`DROP PUBLICATION IF EXISTS ${PUBLICATION}`);
       // The walsender can still hold the slot briefly after the feed has stopped.
       const [slot] = await sql.query(
@@ -203,10 +206,11 @@ describe.skipIf(!ready)(
     };
 
     beforeEach(async () => {
+      expect([sql, reader, relay]).toEqual([undefined, undefined, undefined]);
       sql = await admin();
       reader = await admin();
       // An existing slot can announce a startup tail and trigger a repair before the cut.
-      await dropFixture();
+      await dropFixture(sql);
       await sql.query(`CREATE TABLE ${TABLE} (id text PRIMARY KEY, org_id text NOT NULL)`);
       await sql.query(`CREATE PUBLICATION ${PUBLICATION} FOR TABLE ${TABLE}`);
       const target = parseNatsUrl(natsUrl);
@@ -218,17 +222,24 @@ describe.skipIf(!ready)(
     };
 
     afterEach(async () => {
-      if (sql === undefined) return;
-      relay?.stop();
+      const [writer, window, proxy] = [sql, reader, relay];
+      sql = undefined;
+      reader = undefined;
+      relay = undefined;
       try {
-        await dropFixture();
+        proxy?.stop();
+        if (writer !== undefined) await dropFixture(writer);
       } finally {
-        await sql.close();
-        await reader?.close();
+        try {
+          await writer?.close();
+        } finally {
+          await window?.close();
+        }
       }
     });
 
     test('its connection comes back: the node re-reads at the reconnect', async () => {
+      if (relay === undefined) return expect.unreachable('the relay was not opened');
       const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
       try {
         const view = await page();
@@ -269,6 +280,8 @@ describe.skipIf(!ready)(
     }, 30_000);
 
     test('the process dies with it: the node re-reads when the next run starts', async () => {
+      if (relay === undefined || sql === undefined)
+        return expect.unreachable('setup did not finish');
       const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
       try {
         const view = await page();
