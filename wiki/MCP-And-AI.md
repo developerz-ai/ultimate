@@ -685,6 +685,7 @@ Role, scope and policy refuse in three distinguishable ways. The difference is t
 | The role could invoke it, but the connection's scope does not include it | explicit refusal naming the missing scope | JSON-RPC `-32600`, `data: { code: 'X_MCP_SCOPE_DENIED', scope, fix }` |
 | The tool was invoked and the policy denied this input | `X_FORBIDDEN` with the denial reason | a normal `result` with `isError: true` — identical to the HTTP answer for the same call |
 | The caller may see and call it, and the arguments fail its published schema | `X_INPUT_INVALID`, each issue addressed by path | a normal `result` with `isError: true` (`As of 22.10`; a `-32602` until then, which clients hide from the model). `-32602` remains for a call that is not one — no `params`, a non-string `name` |
+| A `tools/call` argument path exceeds 256 nested objects or arrays (As of 2026-12) | tool-independent `X_INPUT_INVALID` before tenant routing, catalog lookup, visibility or scope; no tool schema is consulted or disclosed | a normal `result` with `isError: true`, audited once as `invalid-args` |
 
 Hidden means hidden: `Forbidden` on a hidden tool is an enumeration oracle — an agent, or an attacker driving one, walks a name list and reads the org's feature set, entity names and internal operations off the difference between "not found" and "forbidden". A scope refusal is the opposite case: a well-behaved client can legitimately fix it, so hiding it would only strand the caller.
 
@@ -694,7 +695,8 @@ Hidden means hidden: `Forbidden` on a hidden tool is an enumeration oracle — a
 | Both forms are **fail-closed** | a role list admits only the roles it names, so a caller whose role is not in it — including a caller with no role at all — is refused; a caller with no role sees only tools that declare no `visibleTo` |
 | `tools/list` is per connection | answered per caller, never a static catalog |
 | Visibility is input-independent | the predicate takes the caller and nothing else — it structurally cannot read call arguments, so existence cannot be probed by varying them |
-| Gate order is fixed | visibility → scope → the policy's actor half → arguments → policy. Scope runs before the policy, so a refusal never depends on evaluating a policy against attacker-supplied input; a caller the policy refuses whatever they send gets the policy's `X_FORBIDDEN` (the tool's `admit`) before their arguments are checked, so an issue list never describes a tool they may not call; the rest of the policy — predicates over the arguments — runs after them |
+| Depth is checked at intake | HTTP and stdio count the same way: `params.arguments` is container one; a dispatcher's nested `params` counts, but the outer JSON-RPC wrappers do not |
+| Per-tool gate order is unchanged | for calls within the depth limit: visibility → scope → the policy's actor half → arguments → policy. Scope runs before the policy, so a refusal never depends on evaluating a policy against attacker-supplied input; a caller the policy refuses whatever they send gets the policy's `X_FORBIDDEN` (the tool's `admit`) before their arguments are checked, so an issue list never describes a tool they may not call; the rest of the policy runs after them |
 | Every outcome is audited | one structured log line per `tools/call`: `surface: 'mcp'`, tool name, actor id, outcome. ToolNotFound, scope denials and policy denials log at `warn`, a successful call at `info` — ToolNotFound is `warn` on purpose, because an enumeration attempt is a detectable pattern |
 | Audit lines carry no payload | tool name, outcome and error code only — never call arguments, never row data |
 | No trusted-tool mode | there is no flag that skips policy evaluation, on any MCP surface |
@@ -1005,7 +1007,7 @@ $ x verify --json
 | Code | Cause | Fix |
 |---|---|---|
 | `X_MCP_TOOL_UNKNOWN` | no visible tool answers that name (role-hidden and absent are indistinguishable) | `tools/list` to read the catalog this caller may use |
-| `X_INPUT_INVALID` | arguments failed the tool's published `inputSchema` — an `isError` result naming each field (`As of 22.10`) | correct the named fields against `inputSchema` (`tools/list`, or `describe_resource` on the meta surface) and resend |
+| `X_INPUT_INVALID` | `isError: true` for arguments exceeding the request-wide depth limit, or for arguments failing the tool's published `inputSchema` with issues by path | for depth, reduce nesting to at most 256 containers including the arguments root; for schema issues, correct the named fields against `inputSchema` (`tools/list`, or `describe_resource` on the meta surface) and resend |
 | `X_MCP_ARGS_INVALID` | not raised on the wire since 22.10 — invalid arguments answer `X_INPUT_INVALID` as a tool result; `McpArgsInvalidError` stays exported | — |
 | `X_MCP_SURFACE_OVER_BUDGET` | `assertMcpSurfaceBudget` measured `tools/list`, `list_resources` or `instructions` over the budget declared for them | shorten what it names, group tools behind `surface: 'meta'`, or raise the budget with the measured size and the reason in the same diff |
 | `X_MCP_IDEMPOTENCY_KEY_SHADOWED` | an `idempotent: true` action's input declares `idempotencyKey`, the tool argument reserved for the retry key — refused at boot | rename the action's input field |
@@ -1032,7 +1034,7 @@ Full list: [Error codes](Error-Codes). CLI surface: [CLI reference](CLI-Referenc
 - One name. A projected tool is called the primitive's export name, verbatim, in `tools/list`, in `scopes:`, in the LLM tool list, in `openapi.json` and in `describe()`. There is no second spelling to derive.
 - Exposure is opt-in per action; the projection carries no scope of its own — `defineAppMcp`'s `scopes:` map may still attach one, from outside the primitive.
 - Visibility is fail-closed and computed per connection. A hidden tool answers ToolNotFound, never Forbidden.
-- Gate order is visibility → scope → arguments → policy, and every outcome is audited. There is no trusted-tool mode.
+- The `tools/call` depth check runs before tenant routing. Within the limit, per-tool gate order is unchanged: visibility → scope → the policy's actor half → arguments → policy. Every outcome is audited. There is no trusted-tool mode.
 - Write tools are branch-scoped. The dev server is never reachable in `ROLE=web`.
 - Facts are generated every build; conventions are hand-written and short.
 - Never generate prose documentation at runtime.

@@ -283,6 +283,54 @@ test('a hook that writes into the fields it was handed changes neither the audit
   expect(audited).toEqual([sent, sent, sent]);
 });
 
+function nestedWhere(depth: number): Record<string, unknown> {
+  // arguments + params + where make three containers before the mixed chain.
+  let next: unknown = 'leaf';
+  for (let i = 3; i < depth; i += 1) next = i % 2 === 0 ? [next] : { next };
+  return { id: 'one', next };
+}
+test('a 256-container preview isolates the hook from the result, input and audit', async () => {
+  const params = { sql: 'delete', where: nestedWhere(256) };
+  const expected = structuredClone({ ...params, rows: 10 });
+  const seen: unknown[] = [];
+  const mcp = server({
+    fields: { reason: { description: 'Why this call is made.' } },
+    previewing: (call) => {
+      seen.push({ params: structuredClone(call.params), fields: { ...call.fields } });
+      const where = call.params['where'];
+      if (typeof where === 'object' && where !== null) Object.assign(where, { id: 'edited' });
+      Object.assign(call.fields, { reason: 'edited' });
+      Object.assign(call.caller.door?.fields ?? {}, { reason: 'edited' });
+    },
+  });
+  const answer = await via(mcp, { action: 'query', reason: 'cleanup', params });
+  expect(seen).toEqual([{ params: expected, fields: { reason: 'cleanup' } }]);
+  expect(params).toEqual({ sql: 'delete', where: expected.where });
+  expect(JSON.parse(text(answer))).toMatchObject({ preview: true, ran: false, params: expected });
+  const decisions = audits.map(
+    (event) => event.kind === 'tool-call' && [event.outcome, event.caller.door?.fields],
+  );
+  expect(decisions).toEqual([['previewed', { reason: 'cleanup' }]]);
+  expect(ran).toEqual([]);
+});
+
+test('257 containers and 500,000 parsed arrays refuse preview and confirmed execution', async () => {
+  const chain: unknown = JSON.parse(`${'['.repeat(500_000)}0${']'.repeat(500_000)}`);
+  const mcp = server({ previewing: asking });
+  for (const where of [nestedWhere(257), { chain }]) {
+    for (const flags of [{}, COMMIT]) {
+      audits = [];
+      const answer = await via(mcp, { action: 'query', params: { where }, ...flags });
+      expect(answer?.result).toHaveProperty('isError', true);
+      expect(text(answer)).toMatch(/^X_INPUT_INVALID: .*\n  cause: .*256/);
+      expect(audits).toEqual([
+        expect.objectContaining({ outcome: 'invalid-args', code: 'X_INPUT_INVALID' }),
+      ]);
+    }
+  }
+  expect({ asked, ran }).toEqual({ asked: [], ran: [] });
+});
+
 describe('what the hook is asked about', () => {
   test('the call as stricter sees it: validated params with defaults, no dispatcher flag, the fields', async () => {
     const mcp = server({
