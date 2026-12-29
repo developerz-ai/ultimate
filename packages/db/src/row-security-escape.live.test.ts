@@ -2,7 +2,7 @@
 // Postgres, served as `x_app`; two sessions where one is not enough; and how a table whose policy
 // an older release wrote gets today's. Skips unless `TEST_DATABASE_URL` is set.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { probeDatabaseName } from '@ultimat3/core';
 import { type PostgresClient, postgresClient } from './client';
 import { diffSchema } from './drift';
@@ -228,9 +228,11 @@ describe.skipIf(!hasPostgres)('live · postgres · nobody gets past the tenant p
       expect(await judged()).toEqual([]);
     };
 
-    beforeAll(async () => {
+    beforeEach(async () => {
+      // Renewal changes the policies in place. Rebuild only the legacy tables in our scratch DB.
       for (const table of Object.keys(OLDER)) {
         for (const statement of [
+          `drop table if exists ${table}`,
           `create table ${table} (id uuid primary key, tenant_id uuid not null)`,
           `insert into ${table} values ('${MINE}', '${MINE}'), ('${OTHER}', '${OTHER}')`,
           `alter table ${table} enable row level security`,
@@ -295,16 +297,12 @@ describe.skipIf(!hasPostgres)('live · postgres · nobody gets past the tenant p
         expect((await planOf(`select * from ${table}`)).join('\n')).not.toContain(
           'current_setting',
         );
+        await expect(
+          as(MINE, `insert into ${table} values (gen_random_uuid(), '${OTHER}')`),
+        ).rejects.toMatchObject({ code: 'X_DB_STATEMENT_FAILED' });
       }
       const tenantPolicies = tenantPoliciesIn([older, migration]);
       expect(generated({ ...recorded, ...migration.snapshot, tenantPolicies }).up.trim()).toBe('');
-    });
-
-    test('refuses a write for another tenant afterwards, as before', async () => {
-      const [table] = Object.keys(OLDER);
-      await expect(
-        as(MINE, `insert into ${table} values (gen_random_uuid(), '${OTHER}')`),
-      ).rejects.toMatchObject({ code: 'X_DB_STATEMENT_FAILED' });
     });
   });
 });
