@@ -32,7 +32,13 @@ import type { ServerHooks } from './hooks';
 import { acceptsHtml } from './html-render';
 import { type LagSampler, processLagSampler } from './lag-shed';
 import { callerLocality } from './local-caller';
-import { acceptLanguageConsulted, dropVary, routeLocalePrefix } from './locale-prefix';
+import {
+  acceptLanguageConsulted,
+  dropVary,
+  formInterstitialLocale,
+  postedByOwnForm,
+  routeLocalePrefix,
+} from './locale-prefix';
 import { compose, type Middleware } from './middleware';
 import { navigationGate, redirectForRouter } from './navigation';
 import { overlayResponse } from './overlay';
@@ -366,9 +372,15 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
         // app's own file first (#492, O-492). A 5xx keeps the overlay, and so does a 4xx the app
         // has no file for: in dev the diagnostic beats the framework's generic page.
         // A throw from the hook is caught by `recoverWith` and degrades to the problem document.
+        const nativeForm = postedByOwnForm(request.raw);
+        const requestLocale = ctx.locale;
+        if (nativeForm && !(local && facts.status >= 500)) {
+          ctx.locale = formInterstitialLocale(request.raw, ctx) ?? requestLocale;
+        }
         const override =
           local && facts.status >= 500 ? undefined : await hooks.errorPage?.(facts.status, ctx);
         if (local && override === undefined) {
+          if (nativeForm) ctx.locale = requestLocale;
           // Asked for inside the branch, never above it: the overlay is the only surface a notice
           // has, so a production process — or an agent that asked for json — must not pay a
           // diagnostic's per-request cost to produce findings nothing will render.
@@ -382,6 +394,8 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
             ...(hooks.devHead === undefined ? {} : { head: hooks.devHead() }),
           });
         }
+        // The context stage can fail before preference negotiation set this header.
+        if (nativeForm) ctx.headers.set('content-language', ctx.locale);
         return errorPageResponse(
           {
             status: facts.status,
