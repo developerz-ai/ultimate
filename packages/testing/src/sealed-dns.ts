@@ -10,9 +10,7 @@ import { installResolverSeal } from './sealed-dns-resolver';
 
 /** One query's verdict: the addresses to answer, a refusal to raise, or `real` for the resolver. */
 export type DnsVerdict =
-  | { readonly answer: readonly string[] }
-  | { readonly refused: Error }
-  | { readonly real: true };
+  { readonly answer: readonly string[] } | { readonly refused: Error } | { readonly real: true };
 
 /** `LOOKUP` (getaddrinfo), `REVERSE` (an address to its names) or a record type: `A`, `MX`, … */
 export type DnsGate = (name: string, query: string) => DnsVerdict;

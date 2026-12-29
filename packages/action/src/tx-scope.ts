@@ -123,8 +123,7 @@ const ROLLBACK: unique symbol = Symbol('ultimate.action.rollback');
 
 /** What `run` settled to inside the scope, carried past the rollback that ends it. */
 export type Settled<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: unknown };
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown };
 
 /** Whether a SQL transaction can hold the writes: one is open, or a client is installed. */
 const sqlScopeAvailable = (): boolean => liveTxConnection() !== undefined || dbClientInstalled();

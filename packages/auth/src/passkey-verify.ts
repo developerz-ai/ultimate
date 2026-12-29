@@ -32,8 +32,7 @@ export type PasskeyCheck =
   | 'signature';
 
 export type Checked<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly check: PasskeyCheck };
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly check: PasskeyCheck };
 
 const refuse = (check: PasskeyCheck): { readonly ok: false; readonly check: PasskeyCheck } => ({
   ok: false,

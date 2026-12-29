@@ -16,11 +16,7 @@ import { callerLeft, reportServerFault } from './failure-report';
 /** Why the transport refused before a caller existed. The 429 is `throttled` whichever came first. */
 /** `origin-refused`: a cross-origin `Origin`, refused 403 before the token is read. */
 export type McpAuthRefusal =
-  | 'missing-token'
-  | 'rejected-token'
-  | 'not-an-agent'
-  | 'throttled'
-  | 'origin-refused';
+  'missing-token' | 'rejected-token' | 'not-an-agent' | 'throttled' | 'origin-refused';
 
 /** One decision. `at` is the auditor's clock, never `new Date()`; the token never travels. */
 export type McpAuditEvent =

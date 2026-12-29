@@ -6,11 +6,7 @@ import type { BuildStats } from './budgets';
 
 /** `fresh` is the only state the step reads without building first. */
 export type BudgetsFreshness =
-  | 'fresh'
-  | 'missing'
-  | 'old-rule'
-  | 'framework-changed'
-  | 'older-than-source';
+  'fresh' | 'missing' | 'old-rule' | 'framework-changed' | 'older-than-source';
 
 export interface FreshnessInput {
   /** `readBuildStats`' answer: `undefined` is no file, `stale: true` a file of an earlier rule. */

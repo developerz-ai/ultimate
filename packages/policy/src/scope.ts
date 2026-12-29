@@ -16,15 +16,7 @@ import { markWrapped, scopedCall, scopedFix } from './scope-fix';
  * in `@ultimat3/query` (tier 3, which sees both) is where that subset is pinned.
  */
 export type ScopeOperator =
-  | 'eq'
-  | 'neq'
-  | 'in'
-  | 'gt'
-  | 'gte'
-  | 'lt'
-  | 'lte'
-  | 'is-null'
-  | 'is-not-null';
+  'eq' | 'neq' | 'in' | 'gt' | 'gte' | 'lt' | 'lte' | 'is-null' | 'is-not-null';
 
 /**
  * A column of the row the policy decides about; `string` for an untyped row (`keyof unknown` is

@@ -26,14 +26,7 @@ export type SchemaKind =
 
 /** JSON Schema `format`, plus the framework's own semantic formats. */
 export type SchemaFormat =
-  | 'uuid'
-  | 'email'
-  | 'uri'
-  | 'date-time'
-  | 'slug'
-  | 'timezone'
-  | 'locale'
-  | 'cursor';
+  'uuid' | 'email' | 'uri' | 'date-time' | 'slug' | 'timezone' | 'locale' | 'cursor';
 
 /**
  * A refinement as the IR carries it: the predicate's *declaration*, never the predicate. A closure

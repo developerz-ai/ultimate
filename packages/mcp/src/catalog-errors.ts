@@ -21,11 +21,7 @@ const codeFixLiteral = (value: unknown, placeholder: string): string =>
 
 /** Where a name the resolved catalog collided with came from. */
 export type McpCatalogNameSource =
-  | 'tools:'
-  | 'catalog'
-  | 'a meta tool'
-  | 'list_tenants'
-  | 'groups:';
+  'tools:' | 'catalog' | 'a meta tool' | 'list_tenants' | 'groups:';
 
 /**
  * A resolved catalog answers to one name twice: a static tool, a meta tool, `list_tenants`, a boot

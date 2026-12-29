@@ -21,8 +21,7 @@ export const appReplicaIdentity: ReplicaIdentityWanted = (tables) =>
   replicaIdentityTables(describeQueries(), tables);
 
 export type WantedIdentity =
-  | { readonly tables: ReadonlySet<string> }
-  | { readonly finding: Finding };
+  { readonly tables: ReadonlySet<string> } | { readonly finding: Finding };
 
 /**
  * `x db gen` refuses a `subscribes:` name no entity declares (`X_QUERY_SUBSCRIBES_UNKNOWN`), and the

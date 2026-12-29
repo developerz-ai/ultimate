@@ -97,13 +97,7 @@ export function compareVersions(a: string, b: string): number {
  * compared the shipped version against no sentence at all.
  */
 export type VersionGapKind =
-  | 'stale'
-  | 'duplicate'
-  | 'lockstep'
-  | 'dependency'
-  | 'lockfile'
-  | 'pin-stale'
-  | 'vacuous';
+  'stale' | 'duplicate' | 'lockstep' | 'dependency' | 'lockfile' | 'pin-stale' | 'vacuous';
 
 export interface VersionGap {
   readonly kind: VersionGapKind;

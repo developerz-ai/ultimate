@@ -13,12 +13,7 @@ export type DeliveryProvider = 'ses' | 'resend';
  * the reason to learn whether to fix a secret, a topic list or a clock.
  */
 export type DeliveryRefusal =
-  | 'unsigned'
-  | 'signature'
-  | 'stale'
-  | 'topic'
-  | 'certificate-url'
-  | 'signature-version';
+  'unsigned' | 'signature' | 'stale' | 'topic' | 'certificate-url' | 'signature-version';
 
 const CAUSES: Readonly<Record<DeliveryRefusal, string>> = {
   unsigned: 'carries no signature, so nothing proves who sent it',
@@ -98,12 +93,7 @@ export function deliveryEventUnverified(
 
 /** What could not be read. A closed vocabulary, so a cause never echoes the sender's bytes. */
 export type DeliveryShapeProblem =
-  | 'too-large'
-  | 'not-utf8'
-  | 'not-json'
-  | 'envelope'
-  | 'notification'
-  | 'timestamp';
+  'too-large' | 'not-utf8' | 'not-json' | 'envelope' | 'notification' | 'timestamp';
 
 const SHAPE_CAUSES: Readonly<Record<DeliveryShapeProblem, string>> = {
   'too-large': 'is larger than the receiver’s maxBytes',

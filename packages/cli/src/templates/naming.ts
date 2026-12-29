@@ -77,10 +77,7 @@ export interface GeneratedReplacingFile {
  * `cmd-generate.ts`'s JSON parser — the compiler refuses the call before the code can run.
  */
 export type GeneratedFile =
-  | GeneratedJsonFile
-  | GeneratedSourceFile
-  | GeneratedFoundationFile
-  | GeneratedReplacingFile;
+  GeneratedJsonFile | GeneratedSourceFile | GeneratedFoundationFile | GeneratedReplacingFile;
 
 const words = (input: string): readonly string[] =>
   input

@@ -14,13 +14,7 @@ export interface SesFailure {
 }
 
 type SesClass =
-  | 'throttled'
-  | 'rejected'
-  | 'invalid'
-  | 'paused'
-  | 'unverified'
-  | 'credentials'
-  | 'missing';
+  'throttled' | 'rejected' | 'invalid' | 'paused' | 'unverified' | 'credentials' | 'missing';
 
 /** Every SES (v1 and v2 spellings) and AWS-auth type this driver distinguishes. */
 const CLASS_OF: ReadonlyMap<string, SesClass> = new Map([

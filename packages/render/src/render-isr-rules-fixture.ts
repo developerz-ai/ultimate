@@ -18,14 +18,7 @@ import type { IsrController, IsrRendered } from './render-isr-types';
 import type { RevalidateConfig } from './route';
 
 export type StoreCall =
-  | 'get'
-  | 'set'
-  | 'delete'
-  | 'markStale'
-  | 'paths'
-  | 'sample'
-  | 'bump'
-  | 'any';
+  'get' | 'set' | 'delete' | 'markStale' | 'paths' | 'sample' | 'bump' | 'any';
 export type Upstream = 'well' | 'hangs' | 'throws' | 'answers 503' | 'is not to be kept';
 
 /** `@ultimat3/http`'s default `requestTimeoutMs`. */

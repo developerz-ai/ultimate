@@ -194,9 +194,7 @@ function hostOf(baseUrl: string): string {
  * object form is `'auto'` plus a session key — a constant, or derived per call (per org, say).
  */
 export type PromptCacheOption<A> =
-  | 'auto'
-  | 'off'
-  | { readonly session: string | ((args: A) => string) };
+  'auto' | 'off' | { readonly session: string | ((args: A) => string) };
 
 /** The hint one call sends on every request, or `undefined` for none. */
 export function promptCacheHint<A>(
