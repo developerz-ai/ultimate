@@ -5,7 +5,12 @@
 
 import { localeSegment } from '@ultimat3/core';
 import { type LocaleSources, localeConfig, resolveLocale, splitLocalePrefix } from '@ultimat3/i18n';
+import { stripBasePath } from './config';
 import type { RequestContext } from './context';
+import { selfOrigin } from './csrf';
+import { acceptsHtml } from './html-render';
+import { navigationPurpose } from './navigation';
+import { isFormBody } from './request';
 import { normalizePath } from './route-path';
 
 /** Methods whose redirect may change nothing but the URL. Anything else is a 308, never a 301. */
@@ -92,6 +97,45 @@ export function requestLocale(ctx: RequestContext, sources: LocaleSources): stri
 /** Whether this response's locale is a function of its URL alone. */
 export const localeFromPath = (ctx: RequestContext): boolean =>
   ctx.pathLocale !== undefined || ctx.route?.meta.localeSource === 'path';
+
+/** Older browsers omit Fetch Metadata, but the application router always identifies itself. */
+export function postedByOwnForm(request: Request): boolean {
+  if (request.method !== 'POST' || navigationPurpose(request) !== null) return false;
+  const mode = request.headers.get('sec-fetch-mode');
+  const site = request.headers.get('sec-fetch-site');
+  if (mode !== null && mode !== 'navigate') return false;
+  if (site !== null && site !== 'same-origin') return false;
+  return isFormBody(request) && acceptsHtml(request);
+}
+
+/** A native form's interstitial language only. Without a hint, keep ordinary request preferences. */
+export function formInterstitialLocale(request: Request, ctx: RequestContext): string | undefined {
+  const { basePath } = ctx.config;
+  // Some refusals run before the context stage recorded the request URL's explicit locale.
+  const pathLocale =
+    ctx.pathLocale ?? splitLocalePrefix(stripBasePath(ctx.url.pathname, basePath))?.locale;
+  if (pathLocale !== undefined) return pathLocale;
+  if (ctx.route?.meta.localeSource === 'path') return localeConfig().fallback;
+
+  const query = ctx.url.searchParams.get('locale');
+  if (query !== null) {
+    const resolved = resolveLocale({ query });
+    if (resolved.source === 'query') return resolved.locale;
+  }
+
+  const referer = request.headers.get('referer');
+  // Referer excludes fragments and userinfo, even when those components are empty.
+  if (
+    referer === null ||
+    referer.includes('#') ||
+    !/^https?:\/\/[^/\\?@]+(?:[/\\?]|$)/i.test(referer)
+  ) {
+    return undefined;
+  }
+  const from = URL.parse(referer);
+  if (from === null || from.origin !== selfOrigin(ctx.url, ctx.https)) return undefined;
+  return splitLocalePrefix(stripBasePath(from.pathname, basePath))?.locale;
+}
 
 /**
  * Whether `Accept-Language` can decide this response's locale — the one condition under which

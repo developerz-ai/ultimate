@@ -3,9 +3,15 @@
 // answered, and everything that is not a browser's own form post is answered as it always was.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { type FrozenClock, frozenClock, keyedFingerprint, readCookie } from '@ultimat3/core';
+import {
+  type FrozenClock,
+  frozenClock,
+  keyedFingerprint,
+  readCookie,
+  userActor,
+} from '@ultimat3/core';
 import { installClock } from '@ultimat3/core/adapter';
-import { FRAMEWORK_CATALOGS, registerCatalog, resetCatalogs } from '@ultimat3/i18n';
+import { configureLocales, defineCatalogs, resetCatalogs, resetLocaleConfig } from '@ultimat3/i18n';
 import { defineHttpConfig } from './config';
 import { redirect } from './response';
 import type { Route } from './router';
@@ -13,12 +19,14 @@ import { httpServer } from './server';
 
 const PAY = 'https://pay.test/begin?state=a%26b&note="<x>';
 const PAY_READ = new URL(PAY).href;
+const FROM_FORM = 'https://app.test/es/form?draft=private';
 const FORM = {
   accept: 'text/html,application/xhtml+xml',
   'content-type': 'application/x-www-form-urlencoded',
   'sec-fetch-site': 'same-origin',
   'sec-fetch-mode': 'navigate',
-  cookie: 'x-theme=dark',
+  cookie: 'x-theme=dark; x_locale=en',
+  'accept-language': 'en',
 };
 
 /** One action whose handler answers whatever the test says, and how often it ran. */
@@ -27,6 +35,7 @@ const world = (config: Parameters<typeof defineHttpConfig>[0] = {}) => {
     to: PAY,
     status: 303 as 302 | 303 | 307,
     ran: 0,
+    actionLocale: '',
     own: undefined as string | undefined,
   };
   const go: Route = {
@@ -35,6 +44,7 @@ const world = (config: Parameters<typeof defineHttpConfig>[0] = {}) => {
     meta: { name: 'go', auth: 'public' },
     handler: (_request, ctx) => {
       state.ran += 1;
+      state.actionLocale = ctx.locale;
       ctx.headers.append('set-cookie', 'from_ctx=1; Path=/');
       const answer = redirect(state.to, state.status);
       if (state.own === undefined) return answer;
@@ -54,6 +64,10 @@ const world = (config: Parameters<typeof defineHttpConfig>[0] = {}) => {
   const server = httpServer({
     routes: [go, rest],
     role: 'web',
+    hooks: {
+      authenticate: (request) =>
+        request.raw.method === 'POST' ? userActor({ id: 'reader', locale: 'en' }) : null,
+    },
     config: defineHttpConfig({
       // Production's: in development the policy only reports, which is why nobody met this there.
       dev: false,
@@ -78,7 +92,11 @@ const world = (config: Parameters<typeof defineHttpConfig>[0] = {}) => {
   };
   /** What the browser does next: the address it was sent to, with the cookies it was given. */
   const follow = (answer: Response, cookies?: string): Promise<Response> =>
-    send({ cookie: cookies ?? kept(answer) }, answer.headers.get('location') ?? '', 'GET');
+    send(
+      { cookie: cookies ?? `${kept(answer)}; x_locale=en` },
+      answer.headers.get('location') ?? '',
+      'GET',
+    );
   return { state, send, follow };
 };
 
@@ -93,14 +111,24 @@ const refreshOf = (page: string): string | undefined =>
 const linkOf = (page: string): string | undefined => /<a href="([^"]*)"/.exec(page)?.[1];
 const ESCAPED = PAY_READ.replaceAll('&', '&amp;');
 
+const documentIn = async (response: Response, locale: string, copy: string): Promise<string> => {
+  const body = await response.text();
+  expect(body).toContain(copy);
+  expect(body).toContain(`<html lang="${locale}">`);
+  expect(response.headers.get('content-language')).toBe(locale);
+  return body;
+};
+
 let clock: FrozenClock;
 let undoClock: () => void;
 beforeEach(() => {
+  defineCatalogs({ default: 'en', locales: { en: {}, es: {}, ro: {} } });
   clock = frozenClock('2026-12-25T12:00:00Z');
   undoClock = installClock(clock);
 });
 afterEach(() => {
   resetCatalogs();
+  resetLocaleConfig();
   undoClock();
 });
 
@@ -151,42 +179,93 @@ describe('a form post that lands on another origin', () => {
 
   test('is mounted where the app is', async () => {
     const { send, follow } = world({ basePath: '/shop/' });
-    const posted = await send({}, '/shop/api/go');
+    const posted = await send({ referer: 'https://app.test/shop/es/form' }, '/shop/api/go');
     expect(posted.headers.get('location')).toStartWith('/shop/_x/leave?id=');
-    expect(refreshOf(await (await follow(posted)).text())).toBe(ESCAPED);
+    expect(refreshOf(await documentIn(await follow(posted), 'es', 'Continuar en pay.test'))).toBe(
+      ESCAPED,
+    );
     // With nowhere left to lead, the way back is the app's start page and not the host's.
     const over = await send({}, '/shop/_x/leave', 'GET');
     expect([over.status, linkOf(await over.text())]).toEqual([410, '/shop/']);
   });
 
-  test('speaks the language of the request', async () => {
-    registerCatalog('es', FRAMEWORK_CATALOGS['es'] ?? {});
+  test('keeps the form language across the 303, even without a Referer on the GET', async () => {
+    const { state, send, follow } = world();
+    const posted = await send({ referer: FROM_FORM });
+    expect(posted.status).toBe(303);
+    expect(state.actionLocale).toBe('en');
+    const location = posted.headers.get('location') ?? '';
+    expect(location).toMatch(/^\/_x\/leave\?id=[0-9a-f-]{36}&lang=es$/);
+    const page = await follow(posted);
+    const text = await documentIn(page, 'es', 'Continuar en pay.test');
+    expect(refreshOf(text)).toBe(ESCAPED);
+    expect(linkOf(text)).toBe(ESCAPED);
+    const prefixed = await send({ cookie: kept(posted) }, `/ro${location}`, 'GET');
+    expect(prefixed.headers.get('content-language')).toBe('ro');
+    const inexact = await send(
+      { cookie: kept(posted) },
+      location.replace('lang=es', 'lang=es-MX'),
+      'GET',
+    );
+    await documentIn(inexact, 'en', 'Continue to pay.test');
+    const noCookie = await send({}, location, 'GET');
+    expect(noCookie.status).toBe(410);
+    expect(noCookie.headers.get('content-language')).toBe('en');
+    clock.advance(60_000);
+    const expired = await follow(posted);
+    expect(expired.status).toBe(410);
+    expect(expired.headers.get('content-language')).toBe('en');
+  });
+
+  test.each(['/ro/api/go?locale=es', '/api/go?locale=ro'])(
+    'honors an explicit locale at %s',
+    async (path) => {
+      const { send, follow } = world();
+      const posted = await send({ referer: FROM_FORM }, path);
+      expect((await follow(posted)).headers.get('content-language')).toBe('ro');
+    },
+  );
+
+  test('ignores a disabled query source and an unsupported query tag', async () => {
     const { send, follow } = world();
-    const posted = await send();
+    const unsupported = await send({ referer: FROM_FORM }, '/api/go?locale=zz');
+    await documentIn(await follow(unsupported), 'es', 'Continuar en pay.test');
+    configureLocales({ order: ['cookie', 'user', 'header'] });
+    const disabled = await send({ referer: FROM_FORM }, '/api/go?locale=ro');
+    await documentIn(await follow(disabled), 'es', 'Continuar en pay.test');
+  });
+
+  test('without a usable hint the GET still negotiates its own language', async () => {
+    const { send, follow } = world();
+    const posted = await send({ referer: 'https://else.test/es/form' });
     const page = await send(
       { cookie: kept(posted), 'accept-language': 'es' },
       posted.headers.get('location') ?? '',
       'GET',
     );
-    const text = await page.text();
-    expect(text).toContain('<html lang="es">');
-    expect(text).toContain('Continuar en pay.test');
-    expect(await (await follow(posted)).text()).toContain('<html lang="en">');
+    await documentIn(page, 'es', 'Continuar en pay.test');
+    await documentIn(await follow(posted), 'en', 'Continue to pay.test');
   });
 });
 
 describe('where a cookie cannot be relied on, the page answers the post itself', () => {
-  const direct = async (answer: Response, target = ESCAPED): Promise<void> => {
+  const direct = async (answer: Response, target = ESCAPED): Promise<string> => {
     expect(answer.status).toBe(200);
     expect(answer.headers.get('location')).toBeNull();
     expect(answer.headers.get('cache-control')).toBe('no-store');
     expect(answer.headers.get('referrer-policy')).toBe('no-referrer');
     expect(answer.headers.getSetCookie().join()).not.toContain('x_leave');
-    expect(refreshOf(await answer.text())).toBe(target);
+    const text = await answer.text();
+    expect(refreshOf(text)).toBe(target);
+    return text;
   };
 
   test('a browser that sent no cookie may keep none', async () => {
-    await direct(await world().send({ cookie: '' }));
+    const answer = await world().send({ cookie: '', referer: FROM_FORM });
+    const text = await direct(answer);
+    expect(text).toContain('<html lang="es">');
+    expect(text).toContain('Continuar en pay.test');
+    expect(answer.headers.get('content-language')).toBe('es');
   });
 
   test('a target too long for one, and one more than the unread ones leave room for', async () => {
@@ -201,6 +280,15 @@ describe('where a cookie cannot be relied on, the page answers the post itself',
   test('plain http on a host that is not this machine: the browser would drop a Secure cookie', async () => {
     const { send } = world();
     await direct(await send({ 'x-forwarded-proto': 'http' }));
+  });
+
+  test('speaks the form language despite the English locale cookie and preferences', async () => {
+    const { send } = world();
+    const answer = await send({ 'x-forwarded-proto': 'http', referer: 'http://app.test/es/form' });
+    const text = await direct(answer);
+    expect(text).toContain('<html lang="es">');
+    expect(text).toContain('Continuar en pay.test');
+    expect(answer.headers.get('content-language')).toBe('es');
   });
 });
 

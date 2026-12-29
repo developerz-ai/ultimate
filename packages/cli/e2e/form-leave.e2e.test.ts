@@ -7,6 +7,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Route } from '@ultimat3/http';
 import { defineHttpConfig, httpServer, redirect } from '@ultimat3/http';
+import { defineCatalogs } from '@ultimat3/i18n';
 import type { E2eTab } from '../../testing/src/cdp-e2e-page';
 import { tabPortOf } from '../../testing/src/cdp-ports';
 import { noBrowser, session, TIMEOUT_MS, useBrowser } from './client-navigation-fixture';
@@ -35,6 +36,9 @@ const service = Bun.serve({
   },
 });
 const TARGET = `http://127.0.0.1:${String(service.port)}/begin?state=a%26b`;
+const LONG_HOST = `${'a'.repeat(63)}.localhost:${String(service.port)}`;
+const LONG_TARGET = `http://${LONG_HOST}/begin?state=a%26b`;
+const NARROW_HOST = 'narrow.localhost';
 
 let ran = 0;
 const route = (method: 'GET' | 'POST', path: string, handler: Route['handler']): Route => ({
@@ -45,6 +49,8 @@ const route = (method: 'GET' | 'POST', path: string, handler: Route['handler']):
 });
 const FORM =
   '<h1 id="form">Form</h1><form method="post" action="/api/go"><button>Go</button></form>';
+// Prefix routing only serves languages declared by the app. Use the framework's own copy.
+defineCatalogs({ default: 'en', locales: { en: {}, es: {} } });
 const pipeline = httpServer({
   role: 'web',
   // Production's: in development the policy only reports.
@@ -53,25 +59,44 @@ const pipeline = httpServer({
     route('GET', '/form', (_request, ctx) =>
       html(FORM, ctx.url.hostname === 'localhost' ? { 'set-cookie': 'theme=dark' } : {}),
     ),
-    route('POST', '/api/go', () => {
+    route('POST', '/api/go', (_request, ctx) => {
       ran += 1;
-      return redirect(TARGET, 303);
+      return redirect(ctx.url.hostname === NARROW_HOST ? LONG_TARGET : TARGET, 303);
     }),
   ],
 });
 /** The status each post was answered with: which of the two ways this browser was led on. */
 const answers: number[] = [];
+let narrowPost: { request: Request; headers: Headers } | undefined;
+let freezeRefresh = false;
 const site = Bun.serve({
   port: 0,
   fetch: async (request) => {
     const answer = await pipeline.fetch(request);
-    if (request.method === 'POST') answers.push(answer.status);
+    if (request.method === 'POST') {
+      answers.push(answer.status);
+      if (new URL(request.url).hostname === NARROW_HOST) {
+        narrowPost = { request, headers: answer.headers };
+        // Chrome stops answering layout calls once the refresh is pending, even with no reply
+        // from the destination. Freeze only the inspection pass, preserving its style and CSP.
+        if (freezeRefresh) {
+          return new HTMLRewriter()
+            .on('meta[http-equiv="refresh"]', {
+              element(meta) {
+                meta.remove();
+              },
+            })
+            .transform(answer);
+        }
+      }
+    }
     return answer;
   },
 });
 const KNOWN = `http://localhost:${String(site.port)}`;
 /** A host of its own, so no cookie of this browser's is ever sent to it. */
 const STRANGE = `http://strange.localhost:${String(site.port)}`;
+const NARROW = `http://${NARROW_HOST}:${String(site.port)}`;
 
 afterAll(() => {
   void site.stop(true);
@@ -91,6 +116,8 @@ describe.skipIf(noBrowser)('a form that lands on another origin, scripts off', (
     ran = 0;
     answers.length = 0;
     arrived.length = 0;
+    narrowPost = undefined;
+    freezeRefresh = false;
     door = undefined;
     knocked = () => undefined;
     tab = await browser.session.newTab();
@@ -102,10 +129,10 @@ describe.skipIf(noBrowser)('a form that lands on another origin, scripts off', (
   }, TIMEOUT_MS);
 
   // Both ask the browser to go somewhere: a page asked to leave is often gone before it has answered.
-  const open = async (origin: string): Promise<void> => {
+  const open = async (origin: string, path = '/form'): Promise<void> => {
     const { connection, sessionId } = tabPortOf(tab, 'a visit');
     // No `goto`: it waits on a page `load` listener, and with scripting off none runs.
-    await connection.send('Page.navigate', { url: `${origin}/form` }, sessionId);
+    await connection.send('Page.navigate', { url: `${origin}${path}` }, sessionId);
     await tab.waitFor(AT_FORM, 'the form');
   };
   const back = async (): Promise<void> => {
@@ -119,10 +146,10 @@ describe.skipIf(noBrowser)('a form that lands on another origin, scripts off', (
     await connection.send('Page.navigateToHistoryEntry', { entryId: before.id }, sessionId);
   };
 
-  /** A real press of the button. Not `pointerClick`: it waits for a frame's callback, a script's. */
-  const press = async (): Promise<void> => {
+  /** Real input. Not `pointerClick`: it waits for a frame's callback, a script's. */
+  const press = async (selector = 'form button'): Promise<void> => {
     const at = (await tab.evaluate(
-      '(() => { const b = document.querySelector("form button").getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()',
+      `(() => { const b = document.querySelector(${JSON.stringify(selector)}).getClientRects()[0]; return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`,
     )) as { readonly x: number; readonly y: number };
     const { connection, sessionId } = tabPortOf(tab, 'a press');
     for (const type of ['mousePressed', 'mouseReleased']) {
@@ -130,6 +157,107 @@ describe.skipIf(noBrowser)('a form that lands on another origin, scripts off', (
       await connection.send('Input.dispatchMouseEvent', event, sessionId);
     }
   };
+
+  const submitNarrow = async (freeze: boolean): Promise<void> => {
+    freezeRefresh = freeze;
+    const { connection, sessionId } = tabPortOf(tab, 'the narrow viewport');
+    if (tab.viewport === undefined) expect.unreachable('the tab cannot set the viewport');
+    await tab.viewport({ width: 390, height: 844 });
+    await connection.send('Network.enable', {}, sessionId);
+    await connection.send(
+      'Network.setExtraHTTPHeaders',
+      { headers: { 'Accept-Language': 'en' } },
+      sessionId,
+    );
+    await open(NARROW, '/es/form');
+    expect(await tab.evaluate('location.pathname')).toBe('/es/form');
+    await press();
+    await tab.waitFor(
+      freeze ? 'document.querySelector(".card a") !== null' : AT_SERVICE,
+      freeze ? 'the leave document' : 'the automatic arrival',
+    );
+    const post = narrowPost ?? expect.unreachable('the narrow form did not post');
+    expect(new URL(post.request.url).pathname).toBe('/api/go');
+    expect(post.request.headers.get('accept-language')).toBe('en');
+    expect(post.request.headers.get('cookie')).toBeNull();
+    expect(post.request.headers.get('referer')).toBe(`${NARROW}/es/form`);
+    expect(post.headers.get('content-security-policy')).toContain("form-action 'self'");
+    expect(answers).toEqual([200]);
+    expect(ran).toBe(1);
+  };
+
+  const atLongTarget = async (): Promise<void> => {
+    await tab.waitFor(AT_SERVICE, 'the other service');
+    expect(await tab.evaluate('location.href')).toBe(LONG_TARGET);
+    expect(arrived).toEqual([{ query: '?state=a%26b', referer: null }]);
+  };
+
+  test(
+    'wraps the long host in the heading and fallback link at 390 CSS px',
+    async () => {
+      await submitNarrow(true);
+      // Element boxes alone miss overflowing glyphs in a block heading. Measure the text runs.
+      const layout = await tab.evaluate(`(() => {
+        const card = document.querySelector('.card').getBoundingClientRect();
+        const text = (selector) => {
+          const element = document.querySelector(selector);
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const lines = [...range.getClientRects()];
+          return {
+            hasHost: element.textContent.includes(${JSON.stringify(LONG_HOST)}),
+            wrapped: lines.length > 1,
+            fits: lines.every(({left, right, top, bottom}) =>
+              left >= card.left && right <= card.right && top >= card.top && bottom <= card.bottom),
+          };
+        };
+        return {
+          width: innerWidth,
+          noScroll: document.documentElement.scrollWidth <= 390,
+          heading: text('.card h1'),
+          link: text('.card a'),
+          href: document.querySelector('.card a').getAttribute('href'),
+        };
+      })()`);
+      expect(layout).toEqual({
+        width: 390,
+        noScroll: true,
+        heading: { hasHost: true, wrapped: true, fits: true },
+        link: { hasHost: true, wrapped: true, fits: true },
+        href: LONG_TARGET,
+      });
+      await press('.card a');
+      await atLongTarget();
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'wraps the long host: the leave page uses the form language',
+    async () => {
+      await submitNarrow(true);
+      expect(await tab.evaluate('document.documentElement.lang')).toBe('es');
+      expect(await tab.evaluate('document.querySelector(".card h1").textContent')).toBe(
+        `Seguimos en ${LONG_HOST}`,
+      );
+      expect(await tab.evaluate('document.querySelector(".card .lede").textContent')).toBe(
+        'Sales de este sitio. Si no pasa nada, sigue el enlace.',
+      );
+      expect(await tab.evaluate('document.querySelector(".card a").textContent')).toBe(
+        `Continuar en ${LONG_HOST}`,
+      );
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'wraps the long host: the original refresh arrives automatically',
+    async () => {
+      await submitNarrow(false);
+      await atLongTarget();
+    },
+    TIMEOUT_MS,
+  );
 
   for (const [who, origin, status] of [
     ['a browser that has sent a cookie, where the target waits in one', KNOWN, 303],
