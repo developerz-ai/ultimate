@@ -3,10 +3,13 @@ import { expect, test } from 'bun:test';
 const readRootJson = (path: string): Promise<unknown> =>
   Bun.file(new URL(`../../../../${path}`, import.meta.url)).json();
 
-test('each standalone reference app declares the framework Biome pin and its matching schema', async () => {
+test('the root and standalone reference apps use schemas matching the framework Biome pin', async () => {
   const root = (await readRootJson('package.json')) as { devDependencies: Record<string, string> };
   const pin = root.devDependencies['@biomejs/biome'];
   expect(pin).toMatch(/^\d+\.\d+\.\d+$/);
+  const schema = `https://biomejs.dev/schemas/${pin}/schema.json`;
+  const config = (await readRootJson('biome.json')) as { $schema?: string };
+  expect(config.$schema).toBe(schema);
 
   for (const app of ['dummy/docs-site', 'dummy/social-media-clone']) {
     const manifest = (await readRootJson(`${app}/package.json`)) as {
@@ -20,7 +23,7 @@ test('each standalone reference app declares the framework Biome pin and its mat
     }).toEqual({
       app,
       pin,
-      schema: `https://biomejs.dev/schemas/${pin}/schema.json`,
+      schema,
     });
   }
 });
