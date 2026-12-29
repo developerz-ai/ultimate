@@ -3,7 +3,7 @@
 // a second run at the same instant changes nothing, and two that overlap both complete. Skips unless
 // `TEST_DATABASE_URL`.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import {
   ctxOf,
   frozenClock,
@@ -20,6 +20,7 @@ import {
   raw,
   setDbClient,
   statementsOf,
+  withTransaction,
 } from '@ultimat3/db';
 import { clearRegistry, entity, text, timestamp, uuid } from '@ultimat3/entity';
 import type { ClaimedJob } from './driver';
@@ -32,7 +33,6 @@ import { resetTasks } from './task';
 
 const url = Bun.env['TEST_DATABASE_URL'];
 const hasPostgres = typeof url === 'string' && url.length > 0;
-const PROBE_DB = probeDatabaseName('x_partitions_live');
 const DAY_MS = 86_400_000;
 
 const events = entity('pl_events', {
@@ -47,12 +47,13 @@ let serverNow = new Date(0);
 /** The first instant of the UTC month `offset` months from the server's (the migration's) now. */
 const monthStart = (offset: number): Date =>
   new Date(Date.UTC(serverNow.getUTCFullYear(), serverNow.getUTCMonth() + offset, 1));
+const midMonth = (offset: number): Date => new Date(monthStart(offset).getTime() + 14 * DAY_MS);
 const suffix = (at: Date): string =>
   `pl_events_p${at.toISOString().slice(0, 10).replaceAll('-', '')}`;
 
-const probeUrl = (): string => {
+const probeUrl = (name: string): string => {
   const parsed = new URL(url ?? 'postgres://localhost/postgres');
-  parsed.pathname = `/${PROBE_DB}`;
+  parsed.pathname = `/${name}`;
   return parsed.toString();
 };
 
@@ -65,31 +66,47 @@ afterAll(() => {
 describe.skipIf(!hasPostgres)('live · postgres · partitions()', () => {
   let admin: PostgresClient;
   let client: PostgresClient;
+  let probeDb: string;
 
-  beforeAll(async () => {
+  beforeAll(() => {
     admin = postgresClient({ url: url ?? '', role: 'web', profile: { max: 1 } });
-    await admin.execute(raw(`drop database if exists ${PROBE_DB} with (force)`));
+  });
+
+  beforeEach(async () => {
+    // Both cases detach partitions, so neither can start from the other's migrated table.
+    const database = probeDatabaseName('x_partitions_live');
+    probeDb = database;
+    client = postgresClient({ url: probeUrl(database), role: 'web', profile: { max: 2 } });
     await sweepProbeDatabases(
       dbExecutor(() => admin),
-      PROBE_DB,
+      database,
     );
-    await admin.execute(raw(`create database ${PROBE_DB}`));
-    client = postgresClient({ url: probeUrl(), role: 'web', profile: { max: 2 } });
-    setDbClient(client);
-    const [row] = await client.query<{ ms: string }>(
-      raw('select (extract(epoch from now()) * 1000)::bigint::text as ms'),
-    );
-    serverNow = new Date(Number(row?.ms));
+    await admin.execute(raw(`create database ${database}`));
     const { up } = generateMigration({ entities: [events.$describe()], name: 'partitioned' });
-    for (const statement of statementsOf(up)) await client.execute(raw(statement));
+    // Transaction-stable now() keeps the anchor and the migration in the same UTC month.
+    serverNow = await withTransaction(
+      async (tx) => {
+        for (const statement of statementsOf(up)) await tx.execute(raw(statement));
+        const row = await tx.one<{ ms: string }>(
+          raw('select floor(extract(epoch from now()) * 1000)::bigint::text as ms'),
+        );
+        return new Date(Number(row?.ms));
+      },
+      { client },
+    );
+    setDbClient(client);
+  }, 60_000);
+
+  afterEach(async () => {
+    setDbClient(undefined);
+    try {
+      await client.close();
+    } finally {
+      await admin.execute(raw(`drop database if exists ${probeDb} with (force)`));
+    }
   });
 
-  afterAll(async () => {
-    setDbClient(undefined);
-    await client.close();
-    await admin.execute(raw(`drop database if exists ${PROBE_DB} with (force)`));
-    await admin.close();
-  });
+  afterAll(() => admin.close());
 
   const children = async (): Promise<readonly string[]> =>
     (
@@ -101,7 +118,7 @@ describe.skipIf(!hasPostgres)('live · postgres · partitions()', () => {
     ).map((row) => row.name);
 
   test('the clock moving a month at a time makes the next partition and drops the expired', async () => {
-    const clock = frozenClock(new Date(monthStart(0).getTime() + 14 * DAY_MS));
+    const clock = frozenClock(midMonth(0));
     const maintain = partitions({ name: 'pl.partitions', clock });
     expect(maintain.schedule.name).toBe('pl.partitions.schedule');
     const run = async (input: { readonly from?: string } = {}) => {
@@ -134,12 +151,12 @@ describe.skipIf(!hasPostgres)('live · postgres · partitions()', () => {
     expect(await run()).toEqual({ tables: [{ table: 'pl_events', created: [], dropped: [] }] });
     expect(await children()).toEqual([suffix(monthStart(0)), suffix(monthStart(1))]);
 
-    clock.advance(31 * DAY_MS);
+    clock.set(midMonth(1));
     expect(await run()).toEqual({
       tables: [{ table: 'pl_events', created: [suffix(monthStart(2))], dropped: [] }],
     });
 
-    clock.advance(31 * DAY_MS);
+    clock.set(midMonth(2));
     expect(await run()).toEqual({
       tables: [
         { table: 'pl_events', created: [suffix(monthStart(3))], dropped: [suffix(monthStart(0))] },
@@ -193,7 +210,7 @@ describe.skipIf(!hasPostgres)('live · postgres · partitions()', () => {
   // Each has judged and marked one partition, and one of them finds it gone: its next attempt does the
   // rest, or finds nothing left.
   test('two runs that overlap both complete, the one that lost a partition by its retry', async () => {
-    const clock = frozenClock(new Date(monthStart(2).getTime() + 14 * DAY_MS));
+    const clock = frozenClock(midMonth(2));
     const retry = { attempts: 5, backoff: 'fixed', delay: 1_000, jitter: 'none' } as const;
     const refused: string[] = [];
     // A retry comes after its delay, when what it met is over. This queue's clock is moved by hand, so

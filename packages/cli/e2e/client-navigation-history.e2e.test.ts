@@ -5,6 +5,7 @@
 //   bun test packages/cli/e2e/client-navigation-history.e2e.test.ts
 
 import { describe, expect, test } from 'bun:test';
+import { tabPortOf } from '../../testing/src/cdp-ports';
 import {
   click,
   currentTab,
@@ -17,6 +18,18 @@ import {
   TIMEOUT_MS,
   useBrowser,
 } from './client-navigation-fixture';
+
+/** A document can leave before Runtime.evaluate returns. Ask the browser, not the document. */
+async function documentBack(): Promise<void> {
+  const { connection, sessionId } = tabPortOf(currentTab(), 'the back button');
+  const { result } = await connection.send('Page.getNavigationHistory', {}, sessionId);
+  const { currentIndex, entries } = result as {
+    readonly currentIndex: number;
+    readonly entries: readonly { readonly id: number }[];
+  };
+  const before = entries[currentIndex - 1] ?? expect.unreachable('there is no way back');
+  await connection.send('Page.navigateToHistoryEntry', { entryId: before.id }, sessionId);
+}
 
 describe.skipIf(noBrowser)('client navigation · history and scroll', () => {
   useBrowser();
@@ -77,7 +90,7 @@ describe.skipIf(noBrowser)('client navigation · history and scroll', () => {
       // `navigation: 'document'`: the router hands it to the browser, a real load.
       await click('to-doc');
       await currentTab().waitFor('document.title === "Doc"', 'Doc');
-      await read('history.back()');
+      await documentBack();
       await currentTab().waitFor(
         'document.title === "Tall" && window.__xNavigation !== undefined && scrollY === 1500',
         'Tall again, where it was',
@@ -108,7 +121,7 @@ describe.skipIf(noBrowser)('client navigation · history and scroll', () => {
       answer();
       await currentTab().waitFor('document.title === "Doc"', 'Doc');
       lastByte();
-      await read('history.back()');
+      await documentBack();
       await currentTab().waitFor('document.title !== "Doc"', 'the page before');
       expect(await read('location.pathname')).toBe('/unfinished');
     },
