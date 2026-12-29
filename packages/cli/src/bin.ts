@@ -26,8 +26,22 @@ const local = resolveLocalCli({
 });
 if (local !== undefined) {
   writeErrorLine(`x: using the app's own @ultimat3/cli at ${local}`);
+  // Keep Bun startup options on the runtime side of the script path, not in x's argv.
+  // Bun already applied its --cwd, so replaying a relative path would descend into it again.
+  const runtimeArgs: string[] = [];
+  for (let i = 0; i < process.execArgv.length; i++) {
+    const arg = process.execArgv[i];
+    if (arg === '--cwd' || arg?.startsWith('--cwd=')) {
+      runtimeArgs.push(`--cwd=${process.cwd()}`);
+      if (arg === '--cwd') i++;
+    } else if (arg !== undefined) {
+      runtimeArgs.push(arg);
+    }
+  }
   // Stop signals are forwarded and the child's code is ours: see local-cli-handoff.ts.
-  process.exit(await handOff([process.execPath, local, ...Bun.argv.slice(2)], Bun.env));
+  process.exit(
+    await handOff([process.execPath, ...runtimeArgs, local, ...Bun.argv.slice(2)], Bun.env),
+  );
 }
 
 // `x dev` supervises a child that serves (`dev-supervisor.ts`): a save that reaches a module which
