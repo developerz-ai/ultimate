@@ -22,7 +22,7 @@ import { demandsStricter, fieldsOf, missRefusal, previewRefusal } from './meta-s
 import type { MetaSurface } from './meta-surface';
 import { schemaOf } from './meta-surface';
 import type { AnyMcpTool, McpCaller, ToolArgs } from './registry';
-import { jsonResult } from './registry';
+import { previewResult } from './result-json';
 import { admitted } from './tool-thrown';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
 import { resultResponse } from './wire';
@@ -168,18 +168,20 @@ export async function splitCall(
   }
   // An action that declares `live` authors its own preview: it is handed `live: false` and runs.
   if (lifted.live || lifted.ownsPreview) return host.dispatch(id, action, resolved, caller);
-  host.audit.toolCall({ tool: action, outcome: 'previewed', caller });
-  return resultResponse(
-    id,
-    jsonResult({
-      preview: true,
-      ran: false,
-      resource,
-      action,
-      params: resolved.args,
-      commit_with: { live: true, [CONFIRMED]: true },
-    }),
-  );
+  const preview = previewResult({
+    preview: true,
+    ran: false,
+    resource,
+    action,
+    params: resolved.args,
+    commit_with: { live: true, [CONFIRMED]: true },
+  });
+  host.audit.toolCall({
+    tool: action,
+    outcome: preview.isError === true ? 'failed' : 'previewed',
+    caller,
+  });
+  return resultResponse(id, preview);
 }
 
 /** The dispatcher's flags in `params` that only `delete_resource` takes out: elsewhere, unknown input. */
