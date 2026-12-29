@@ -148,12 +148,42 @@ describe.skipIf(noBrowser)('a form that lands on another origin, scripts off', (
 
   /** Real input. Not `pointerClick`: it waits for a frame's callback, a script's. */
   const press = async (selector = 'form button'): Promise<void> => {
-    const at = (await tab.evaluate(
-      `(() => { const b = document.querySelector(${JSON.stringify(selector)}).getClientRects()[0]; return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`,
-    )) as { readonly x: number; readonly y: number };
     const { connection, sessionId } = tabPortOf(tab, 'a press');
+    const documentReply = await connection.send('DOM.getDocument', { depth: 0 }, sessionId);
+    const root = documentReply.result?.['root'];
+    const rootId =
+      typeof root === 'object' && root !== null && 'nodeId' in root ? root.nodeId : undefined;
+    if (typeof rootId !== 'number' || !Number.isInteger(rootId) || rootId <= 0) {
+      expect.unreachable('the browser did not return a DOM root');
+    }
+    const match = await connection.send(
+      'DOM.querySelector',
+      { nodeId: rootId, selector },
+      sessionId,
+    );
+    const nodeId = match.result?.['nodeId'];
+    if (typeof nodeId !== 'number' || !Number.isInteger(nodeId) || nodeId <= 0) {
+      expect.unreachable(`no element matches ${selector}`);
+    }
+
+    // A wrapped inline link has several quads. Aim inside its first line, not between lines.
+    const layout = await connection.send('DOM.getContentQuads', { nodeId }, sessionId);
+    const quads = layout.result?.['quads'];
+    const first: unknown = Array.isArray(quads) ? quads[0] : undefined;
+    if (!Array.isArray(first) || first.length !== 8) {
+      expect.unreachable(`no layout quad for ${selector}`);
+    }
+    let x = 0;
+    let y = 0;
+    for (const [index, value] of first.entries()) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        expect.unreachable(`invalid layout coordinate for ${selector}`);
+      }
+      if (index % 2 === 0) x += value / 4;
+      else y += value / 4;
+    }
     for (const type of ['mousePressed', 'mouseReleased']) {
-      const event = { type, ...at, button: 'left', clickCount: 1 };
+      const event = { type, x, y, button: 'left', clickCount: 1 };
       await connection.send('Input.dispatchMouseEvent', event, sessionId);
     }
   };
