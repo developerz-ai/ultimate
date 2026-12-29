@@ -1,6 +1,4 @@
-// The risk `overview.md` names: an old app's first `x upgrade` is the newest CLI, run inside an app
-// whose own CLI is older and has no such command. The real `bin.ts`, spawned, over a planted app CLI
-// that only says who it is — so a hand-over that came back is visible as that CLI's answer.
+// Spawn the real entrypoint to check which CLI answers and what Bun options survive the handoff.
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 // why: Bun has no mkdtemp and no recursive remove.
@@ -8,9 +6,9 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { exec } from './exec';
-import { LOCAL_CLI_BIN } from './local-cli';
+import { KEEP_GLOBAL_CLI_ENV, LOCAL_CLI_BIN } from './local-cli';
 import { cliVersion } from './registry';
 
 // Each test cold-spawns the real `bin.ts`: a fresh process loading the CLI, which under coverage
@@ -26,12 +24,17 @@ afterAll(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const appHolding = async (version: string): Promise<string> => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'x-upgrade-handover-')));
-  dirs.push(dir);
+const appHolding = async (
+  version: string,
+  localSource = `console.log(${JSON.stringify(CANARY)});\n`,
+  subdir = '',
+): Promise<string> => {
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'x-upgrade-handover-')));
+  dirs.push(parent);
+  const dir = join(parent, subdir);
   await Bun.write(join(dir, 'app.config.ts'), 'export const config = {};\n');
   await Bun.write(join(dir, 'package.json'), '{ "dependencies": {} }\n');
-  await Bun.write(join(dir, LOCAL_CLI_BIN), `console.log(${JSON.stringify(CANARY)});\n`);
+  await Bun.write(join(dir, LOCAL_CLI_BIN), localSource);
   await Bun.write(
     join(dir, 'node_modules/@ultimat3/cli/package.json'),
     JSON.stringify({ name: '@ultimat3/cli', version }),
@@ -68,6 +71,85 @@ describe('unit · the newest CLI, run in an app whose own CLI is older', () => {
     const dir = await appHolding(cliVersion());
     expect((await x(dir, 'upgrade', '--json')).stdout).toContain(CANARY);
   });
+});
+
+describe('unit · Bun runtime options survive the app CLI handoff', () => {
+  const localApp = () =>
+    appHolding(
+      cliVersion(),
+      `import { dispatch } from ${JSON.stringify(join(import.meta.dir, 'dispatch.ts'))};
+import { writeErrorLine, writeLine } from ${JSON.stringify(join(import.meta.dir, 'write-line.ts'))};
+process.exit(await dispatch({
+  argv: Bun.argv.slice(2), cwd: process.cwd(), env: Bun.env, bunVersion: Bun.version,
+  write: writeLine, writeError: writeErrorLine,
+}));`,
+    );
+
+  async function heavyRun(cwd: string, ...flags: string[]) {
+    const result = await exec(
+      [
+        process.execPath,
+        ...flags,
+        BIN,
+        'heavy',
+        'run',
+        '--',
+        process.execPath,
+        // The workload must report its inherited environment, not load the fixture's .env itself.
+        '--no-env-file',
+        '-e',
+        'console.log(JSON.stringify([Bun.env.HANDOFF_EXPORTED, Bun.env.HANDOFF_DOTENV]));',
+      ],
+      {
+        cwd,
+        env: {
+          [KEEP_GLOBAL_CLI_ENV]: undefined,
+          HANDOFF_EXPORTED: 'from-shell',
+          HANDOFF_DOTENV: undefined,
+          ULTIMATE_HEAVY_MEMORY: '0',
+        },
+      },
+    );
+    expect(result.stderr).toContain(
+      `x: using the app's own @ultimat3/cli at ${join(cwd, LOCAL_CLI_BIN)}`,
+    );
+    expect(result.code).toBe(0);
+    return result;
+  }
+
+  test('--no-env-file keeps the shell variable without leaking dotenv into heavy run', async () => {
+    const dir = await localApp();
+    await Bun.write(join(dir, '.env'), 'HANDOFF_DOTENV=yes\n');
+    expect((await heavyRun(dir)).stdout).toBe('["from-shell","yes"]\n');
+    expect((await heavyRun(dir, '--no-env-file')).stdout).toBe('["from-shell",null]\n');
+  });
+
+  test('--config runs the configured preload in the app-local CLI', async () => {
+    const dir = await localApp();
+    await Bun.write(join(dir, 'custom.toml'), 'preload = ["./preload.ts"]\n');
+    await Bun.write(
+      join(dir, 'preload.ts'),
+      `if (Bun.argv[1] === ${JSON.stringify(join(dir, LOCAL_CLI_BIN))}) console.error('app-local preload ran');\n`,
+    );
+    const result = await heavyRun(dir, '--config=./custom.toml');
+    expect(result.stderr).toContain('app-local preload ran');
+  });
+
+  test.each(['--cwd=app', '--cwd app'])(
+    'Bun %s keeps the local CLI in the app',
+    async (cwdFlag) => {
+      const dir = await appHolding(cliVersion(), 'console.log(process.cwd());\n', 'app');
+      const result = await exec([process.execPath, ...cwdFlag.split(' '), BIN, 'doctor'], {
+        cwd: dirname(dir),
+        env: { [KEEP_GLOBAL_CLI_ENV]: undefined },
+      });
+      expect(result.stderr).toContain(
+        `x: using the app's own @ultimat3/cli at ${join(dir, LOCAL_CLI_BIN)}`,
+      );
+      expect(result.stdout).toBe(`${dir}\n`);
+      expect(result.code).toBe(0);
+    },
+  );
 });
 
 describe('unit · cmd-upgrade.ts survives the install that replaces it', () => {
