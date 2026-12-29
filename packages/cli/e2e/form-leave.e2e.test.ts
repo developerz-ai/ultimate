@@ -233,7 +233,7 @@ describe.skipIf(noBrowser)('a form that lands on another origin, scripts off', (
   );
 
   test(
-    'wraps the long host: the leave page uses the form language',
+    'the leave page uses the form language',
     async () => {
       await submitNarrow(true);
       expect(await tab.evaluate('document.documentElement.lang')).toBe('es');
@@ -251,7 +251,7 @@ describe.skipIf(noBrowser)('a form that lands on another origin, scripts off', (
   );
 
   test(
-    'wraps the long host: the original refresh arrives automatically',
+    'the original refresh arrives automatically',
     async () => {
       await submitNarrow(false);
       await atLongTarget();

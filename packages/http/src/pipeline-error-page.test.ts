@@ -196,6 +196,8 @@ describe('native form error pages', () => {
     ['missing', ''],
     ['malformed', 'http://[invalid/es/form'],
     ['relative', '/es/form'],
+    ['fragment', 'http://localhost/es/form#x'],
+    ['userinfo', 'http://user@localhost/es/form'],
     ['wrong scheme', 'https://localhost/es/form'],
     ['non-HTTP scheme with a matching origin', 'blob:http://localhost/es/form'],
     ['wrong host', 'http://else.test/es/form'],

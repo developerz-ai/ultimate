@@ -1,7 +1,6 @@
-// The locale a URL names. A leading `/<locale>/` segment is split off BEFORE the route table is
-// matched — so `/en/precios` is the `/precios` route in English and `/fr/x` is still a 404 — and
-// it is authoritative over query, cookie, user and header. Which locales route, and how a path is
-// spelled in one, are `@ultimat3/i18n`'s; this file only applies them to a request.
+// Request locale handling: URL prefixes are authoritative over query, cookie, user and header.
+// Native form detection and same-origin Referer hints keep interstitials in the form's language.
+// Which locales route, and how a path is spelled in one, belong to `@ultimat3/i18n`.
 
 import { localeSegment } from '@ultimat3/core';
 import { type LocaleSources, localeConfig, resolveLocale, splitLocalePrefix } from '@ultimat3/i18n';
