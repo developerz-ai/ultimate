@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "version": "33.4.0",
+  "version": "33.4.1",
   "entries": {
     "@ultimat3/action": {
       "ACTION_ANSWER_COOKIE": {"hash":"0e5d26d4d453af41","shape":{"kind":"declaration","keyword":"const","head":"0e5d26d4"}},
@@ -4049,7 +4049,7 @@
       "NEXT_PARAM": {"hash":"a81f178d8e1f165e","shape":{"kind":"declaration","keyword":"const","head":"a81f178d"}},
       "NO_STORE": {"hash":"515df39d2f2942a1","shape":{"kind":"declaration","keyword":"const","head":"515df39d"}},
       "NavigationPurpose": {"hash":"bd02ab16cfdcc1dc","shape":{"kind":"literals","head":"cdb86d73","values":["68c1d0d5","7f706133"]}},
-      "OVERLAY_STYLE": {"hash":"6dff765e711b6f2c","shape":{"kind":"script","head":"1f86637d"}},
+      "OVERLAY_STYLE": {"hash":"b9e0a650d9ca6627","shape":{"kind":"script","head":"1f86637d"}},
       "ObjectRequest": {"hash":"356e05861af3835b","shape":{"kind":"members","head":"94e4f4bc","members":{"header":"a3bb4f12"}}},
       "ObjectResponseOptions": {"hash":"601916ad813a6ae1","shape":{"kind":"members","head":"129a66ea","members":{"cache":"?567d981b","headers":"?730abe21"}}},
       "ObjectSource": {"hash":"2adfa0ef4ae4fbf5","shape":{"kind":"members","head":"05c2e224","members":{"object":"be7e7ea9","open":"262f96c4"}}},
@@ -6962,6 +6962,7 @@
       "IssueCapInvalidError": {"hash":"5435a138cb01de94","shape":{"kind":"class","head":"3c23b643","members":{"name":"cf45175d","static code":"5d5862b2"},"ctor":["36d18206"]}},
       "IssueCapOptions": {"hash":"c2c8b8b45760cfab","shape":{"kind":"members","head":"bac0930e","members":{"maxIssues":"?5d7469a7"}}},
       "IssueRuleFacts": {"hash":"1ad24cb52d80d7f9","shape":{"kind":"members","head":"bc52dd3b","members":{"params":"?f2f6639d","rule":"?1fb0a448"}}},
+      "JSON_MAX_DEPTH": {"hash":"177816350b6b2665","shape":{"kind":"number","head":"e1a8d12a"}},
       "JsonSchema": {"hash":"2ad1395af6441214","shape":{"kind":"members","head":"c2c43307","members":{"\"x-ultimate-pattern-flags\"":"?1fb0a448","\"x-ultimate-refinements\"":"?63c54326","$schema":"?1fb0a448","additionalProperties":"?51b41622","anyOf":"?3d8333cd","const":"?726482d7","default":"?2456a234","description":"?1fb0a448","discriminator":"?f23f7407","enum":"?89e5e5e3","format":"?1fb0a448","items":"?cc0cb307","maxItems":"?4e57c805","maxLength":"?4e57c805","maximum":"?4e57c805","minItems":"?4e57c805","minLength":"?4e57c805","minimum":"?4e57c805","not":"?cc0cb307","pattern":"?1fb0a448","properties":"?5c73eef7","propertyNames":"?cc0cb307","required":"?f8639a23","title":"?1fb0a448","type":"?2bb57b3b","writeOnly":"?0cf4dddb"}}},
       "JsonSchemaDialect": {"hash":"91529c8fbe403da2","shape":{"kind":"literals","head":"cf15b3d2","values":["58296028","b5c208d9"]}},
       "JsonSchemaDiscriminator": {"hash":"865d55998fd0120c","shape":{"kind":"members","head":"7d76d05e","members":{"propertyName":"1fb0a448"}}},
