@@ -50,6 +50,8 @@ a { color: var(--x-accent); }
 .status { font-size: 2.5rem; line-height: 1.1; margin: 0; color: var(--x-muted); }
 /* A page that reports no defect: its heading is not the overlay's danger. */
 h1.plain { color: var(--x-text); }
+/* The leave card names the destination twice; even one DNS label can exceed a narrow card. */
+.card > h1.plain, .card:has(> h1.plain) a { overflow-wrap: anywhere; }
 .lede { margin: .25rem 0 1rem; }
 footer { display: flex; flex-wrap: wrap; gap: 1rem; color: var(--x-muted); }
 `;

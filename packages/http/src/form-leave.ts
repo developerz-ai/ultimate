@@ -4,17 +4,18 @@
 // The answer becomes a page of this origin that leads on, which a policy about forms does not reach.
 
 import { compareFingerprint, keyedFingerprint, readCookie, readCookies } from '@ultimat3/core';
+import { localeConfig } from '@ultimat3/i18n';
 import type { RequestContext } from './context';
 import { selfOrigin } from './csrf';
-import { acceptsHtml } from './html-render';
 import { leaveOverPage, leavePage } from './leave-page';
-import { isFormBody } from './request';
+import { formInterstitialLocale, postedByOwnForm } from './locale-prefix';
 import type { Route } from './router';
 import { setCookie } from './set-cookie';
 
 /** The address, under the framework's own namespace, that leads on. */
 export const LEAVE_PATH = '/_x/leave';
 const ID_PARAM = 'id';
+const LANG_PARAM = 'lang';
 
 /**
  * Where the target waits: a cookie per submission, never the address. A stranger can write a link
@@ -35,19 +36,6 @@ const BUDGET = 2048;
 /** The redirects a browser follows with a GET. A 307 or 308 would send the form on, body and all. */
 const FOLLOWED_BY_GET: ReadonlySet<number> = new Set([301, 302, 303]);
 const THIS_MACHINE: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
-
-/**
- * Did a page of THIS origin post a form, by the browser's own hand? A script's `fetch` is governed by
- * no `form-action`, and a post from another origin by that origin's policy, not by ours. A browser
- * too old for `Sec-Fetch-*` is told by what it sends.
- */
-function postedByOwnForm(request: Request): boolean {
-  const mode = request.headers.get('sec-fetch-mode');
-  const site = request.headers.get('sec-fetch-site');
-  if (mode !== null && mode !== 'navigate') return false;
-  if (site !== null && site !== 'same-origin') return false;
-  return request.method === 'POST' && isFormBody(request) && acceptsHtml(request);
-}
 
 /**
  * `to` when a page of ours may lead there: ANOTHER origin, over `https:` — or `http:`, where that is
@@ -104,6 +92,12 @@ function kept(id: string, target: URL, request: Request, ctx: RequestContext): b
 /** The app's own address, for a path that starts with `/`. */
 const mounted = (basePath: string, path: string): string => `${basePath.replace(/\/$/, '')}${path}`;
 
+/** A negotiated tag can name a document's language without naming a routable URL prefix. */
+function isLeaveLocale(locale: string): boolean {
+  const { fallback, supported } = localeConfig();
+  return locale === fallback || supported.includes(locale);
+}
+
 /**
  * The answer to a form of ours that lands on another origin, or `undefined` for every other one:
  * `303` to `LEAVE_PATH`, whose GET leads on, so a reload or the back button never sends the form
@@ -122,12 +116,19 @@ export function leadOn(
   const target = elsewhere(location, ctx);
   if (target === undefined) return undefined;
   const id = crypto.randomUUID();
+  const locale = formInterstitialLocale(request, ctx);
   // Whatever else the handler answered with goes along: a cookie on its own `Response`, above all.
   const headers = new Headers(response.headers);
   for (const name of ['location', 'content-type', 'content-length']) headers.delete(name);
-  if (!kept(id, target, request, ctx)) return leavePage(target, ctx.locale, headers);
+  if (!kept(id, target, request, ctx)) {
+    ctx.locale = locale ?? ctx.locale;
+    ctx.headers.set('content-language', ctx.locale);
+    return leavePage(target, ctx.locale, headers);
+  }
+  const params = new URLSearchParams({ [ID_PARAM]: id });
+  if (locale !== undefined && isLeaveLocale(locale)) params.set(LANG_PARAM, locale);
   headers.set('cache-control', 'no-store');
-  headers.set('location', `${mounted(basePath, LEAVE_PATH)}?${ID_PARAM}=${id}`);
+  headers.set('location', `${mounted(basePath, LEAVE_PATH)}?${params}`);
   return new Response(null, { status: 303, headers });
 }
 
@@ -141,9 +142,14 @@ export const leaveRoute = (basePath: string): Route => ({
     const to = unmarked(id, held, ctx.now());
     // Judged again, by what holds now.
     const target = to === undefined ? undefined : elsewhere(to, ctx);
-    return target === undefined
-      ? leaveOverPage(ctx.locale, mounted(basePath, '/'))
-      : leavePage(target, ctx.locale);
+    if (target === undefined) return leaveOverPage(ctx.locale, mounted(basePath, '/'));
+    // This is not a general locale query: it only applies to an existing submission's page.
+    const hint = ctx.url.searchParams.get(LANG_PARAM);
+    if (ctx.pathLocale === undefined && hint !== null && isLeaveLocale(hint)) {
+      ctx.locale = hint;
+      ctx.headers.set('content-language', hint);
+    }
+    return leavePage(target, ctx.locale);
   },
   meta: { name: 'x.leave', auth: 'public' },
 });
