@@ -42,8 +42,7 @@ const ASYNC_INPUT =
   'exercise.ts computes its input from the pass (an async input); a load has none';
 
 type Verdict =
-  | { readonly reason: string }
-  | { readonly bind: ((drawn: unknown) => unknown) | undefined };
+  { readonly reason: string } | { readonly bind: ((drawn: unknown) => unknown) | undefined };
 
 /** Why `candidate` cannot ride an anonymous load, or the override that binds its input. */
 function verdictOf(

@@ -12,12 +12,7 @@ export const DEFAULT_ROLE: Role = 'web';
 
 /** What each role scales on — machine-readable, so `x deploy` can emit sane defaults. */
 export type ScalingSignal =
-  | 'rps'
-  | 'ws-connections'
-  | 'queue-demand'
-  | 'singleton'
-  | 'run-once'
-  | 'per-database';
+  'rps' | 'ws-connections' | 'queue-demand' | 'singleton' | 'run-once' | 'per-database';
 
 export interface RoleInfo {
   readonly role: Role;

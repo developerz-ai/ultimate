@@ -53,10 +53,7 @@ export interface PredicateVia<Row = unknown> {
 
 /** A tree over `Row`'s columns. A `via`'s inner `where` is over the target's, typed `unknown`. */
 export type PredicateNode<Row = unknown> =
-  | PredicateLeaf<Row>
-  | PredicateOr<Row>
-  | PredicateAnd<Row>
-  | PredicateVia<Row>;
+  PredicateLeaf<Row> | PredicateOr<Row> | PredicateAnd<Row> | PredicateVia<Row>;
 
 declare const scopedNode: unique symbol;
 

@@ -46,13 +46,7 @@ export interface WorkloadToken {
 
 /** Which check refused a token — a name for a log line, never a claim's value. */
 export type WorkloadCheck =
-  | 'signature'
-  | 'payload'
-  | 'subject'
-  | 'expiry'
-  | 'issuer'
-  | 'audience'
-  | 'not-before';
+  'signature' | 'payload' | 'subject' | 'expiry' | 'issuer' | 'audience' | 'not-before';
 
 export type WorkloadTokenCheck =
   | { readonly ok: true; readonly token: WorkloadToken }

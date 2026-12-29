@@ -57,11 +57,7 @@ export const inboundMalformed = (problem: InboundMalformation): MailError =>
 
 /** Which bound an inbound message crossed. Each is an `InboundLimits` field. */
 export type InboundLimit =
-  | 'maxBytes'
-  | 'maxParts'
-  | 'maxDepth'
-  | 'maxAttachments'
-  | 'maxHeaderBytes';
+  'maxBytes' | 'maxParts' | 'maxDepth' | 'maxAttachments' | 'maxHeaderBytes';
 
 export const inboundTooLarge = (limit: InboundLimit, max: number): MailError =>
   new MailError({

@@ -6,11 +6,7 @@ import { DbError } from './errors';
 import type { SchemaDumpFile } from './schema-dump';
 
 export type SchemaDumpDifferenceKind =
-  | 'missing-file'
-  | 'changed-file'
-  | 'unexpected-file'
-  | 'unloadable'
-  | 'reload-differs';
+  'missing-file' | 'changed-file' | 'unexpected-file' | 'unloadable' | 'reload-differs';
 
 export interface SchemaDumpDifference {
   readonly kind: SchemaDumpDifferenceKind;

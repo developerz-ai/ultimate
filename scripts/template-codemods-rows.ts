@@ -41,7 +41,18 @@ const TEST_PORTS_KEEPS_IMAGES_WHY =
 const HEALTH_RARELY_WHY =
   'a running test service is asked for its health twice a minute instead of each second; Compose replaces a container whose file differs, so an edit made by x upgrade in one checkout would take the test Postgres, all its databases in RAM, from the runs of the others, and theirs would take it back; wiki/Upgrading.md has the lines to change in every checkout at once';
 
+const BIOME_PIN_WHY =
+  'new apps pin Biome 2.6.11 and its matching schema; existing apps can keep the old pair and stay green. Replacing their formatter on upgrade would make previously formatted type aliases fail lint';
+
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
+  ...['biome.json', 'package.json', 'packages/cli/src/templates/scaffold-repo.ts'].map(
+    (template) => ({ template, since: '33.4.1', none: BIOME_PIN_WHY }),
+  ),
+  {
+    template: 'packages/cli/src/templates/naming.ts',
+    since: '33.4.1',
+    none: 'Biome only reflowed the GeneratedFile type alias; the generator emits the same files and bytes',
+  },
   ...[
     'docker/docker-compose.dev.yml',
     'docker/docker-compose.test.yml',

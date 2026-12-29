@@ -58,11 +58,7 @@ export interface GenerateMigrationOptions {
  * `fork-merged` is the same honesty for `--merge-fork`: a sidecar moved and no migration exists.
  */
 export type GenerateOutcome =
-  | 'generated'
-  | 'hash-recorded'
-  | 'fork-merged'
-  | 'unchanged'
-  | 'blocked';
+  'generated' | 'hash-recorded' | 'fork-merged' | 'unchanged' | 'blocked';
 
 export interface GeneratedFiles {
   readonly outcome: GenerateOutcome;

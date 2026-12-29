@@ -17,8 +17,7 @@ export const SECRET_COMMAND = `gh ${ARGS.join(' ')}`;
 export const SECRET_FIX = `gh secret set ${ENV_NAME}`;
 
 export type SecretRead =
-  | { readonly kind: 'listed'; readonly secrets: unknown }
-  | { readonly kind: 'forbidden' };
+  { readonly kind: 'listed'; readonly secrets: unknown } | { readonly kind: 'forbidden' };
 
 export const secretReader = async (
   root: string,

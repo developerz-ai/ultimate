@@ -52,8 +52,7 @@ export interface AgentRunLimits {
  * `undefined` from it falls through to the prompt's `model`, then the gateway's `defaultModel`.
  */
 export type AgentModel<TInput extends StandardSchemaV1> =
-  | ModelId
-  | ((args: AgentVarsArgs<TInput>) => ModelId | undefined | Promise<ModelId | undefined>);
+  ModelId | ((args: AgentVarsArgs<TInput>) => ModelId | undefined | Promise<ModelId | undefined>);
 
 export interface AgentVarsArgs<TInput extends StandardSchemaV1> {
   readonly input: InferOutput<TInput>;

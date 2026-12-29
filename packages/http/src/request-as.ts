@@ -24,8 +24,7 @@ export interface ExerciseRequest {
 
 /** The request, or how to build it for the actor a call runs as (`null`: signed out). */
 export type ExerciseRequestOption =
-  | ExerciseRequest
-  | ((actor: Actor | null) => ExerciseRequest | Promise<ExerciseRequest>);
+  ExerciseRequest | ((actor: Actor | null) => ExerciseRequest | Promise<ExerciseRequest>);
 
 /** Where these requests say they came from: no host an app serves, and never sent. */
 const EXERCISE_ORIGIN = 'https://exercise.test';

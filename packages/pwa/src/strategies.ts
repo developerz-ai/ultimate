@@ -9,10 +9,7 @@ import type { OfflineStrategy, RenderMode } from '@ultimat3/core';
 import { PwaStrategyExhaustedError } from './errors';
 
 export type StrategyName =
-  | 'cache-first'
-  | 'network-first'
-  | 'stale-while-revalidate'
-  | 'network-only';
+  'cache-first' | 'network-first' | 'stale-while-revalidate' | 'network-only';
 
 export const STRATEGY_NAMES: readonly StrategyName[] = [
   'cache-first',

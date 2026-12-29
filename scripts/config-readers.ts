@@ -96,12 +96,7 @@ const SCRIPT = 'config-readers';
 const SOURCE_GLOB = CORPUS_PATTERNS.shipped.join(', ');
 
 export type ConfigReaderGapKind =
-  | 'unread'
-  | 'ambiguous'
-  | 'stale'
-  | 'unscanned'
-  | 'unexplained'
-  | 'app-unread';
+  'unread' | 'ambiguous' | 'stale' | 'unscanned' | 'unexplained' | 'app-unread';
 
 /**
  * The two ways a pin stops holding. One kind and one code, because the repair is the same edit

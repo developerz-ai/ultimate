@@ -64,8 +64,7 @@ export interface PromptEvalInput<V extends PromptVars = PromptVars> {
  * tool describes something the agent never runs. Narrow with `'prompt' in input`.
  */
 export type DefineEvalInput<V extends PromptVars = PromptVars> =
-  | PromptEvalInput<V>
-  | AgentEvalInput;
+  PromptEvalInput<V> | AgentEvalInput;
 
 export interface CaseResult {
   readonly case: string;

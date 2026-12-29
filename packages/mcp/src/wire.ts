@@ -138,8 +138,7 @@ export function paramsOf(req: JsonRpcRequest): Record<string, unknown> | null {
  * `/app-mcp`, which is how this came to be threaded rather than spelled.
  */
 export type McpWire =
-  | { readonly transport: 'http'; readonly path: string }
-  | { readonly transport: 'stdio' };
+  { readonly transport: 'http'; readonly path: string } | { readonly transport: 'stdio' };
 
 /** The unit a transport counts one request in — or the neutral word when no wire said. */
 export const messageUnitOf = (wire: McpWire | undefined): string => {

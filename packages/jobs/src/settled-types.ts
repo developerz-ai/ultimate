@@ -43,8 +43,7 @@ export interface JobCompletedRedriven<I, Replay = never> extends JobCompletedBas
  * live telling holds the value itself.
  */
 export type JobCompleted<I, R, Replay = never> =
-  | JobCompletedLive<I, R>
-  | JobCompletedRedriven<I, Replay>;
+  JobCompletedLive<I, R> | JobCompletedRedriven<I, Replay>;
 
 /**
  * The run ended without completing, for good. `dead-lettered`: parked in the dead-letter queue.

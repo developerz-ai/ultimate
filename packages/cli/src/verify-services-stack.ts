@@ -36,8 +36,7 @@ export interface TestStack {
 }
 
 export type StackRead =
-  | { readonly answered: true; readonly stack?: TestStack }
-  | { readonly answered: false };
+  { readonly answered: true; readonly stack?: TestStack } | { readonly answered: false };
 
 export type StackRelation =
   | { readonly kind: 'own' }

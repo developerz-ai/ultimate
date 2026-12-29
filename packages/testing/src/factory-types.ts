@@ -38,8 +38,7 @@ export interface FactoryContext<TTransient extends object = None> {
 
 /** A named partial. A function form gets the row's index, the seeded generators and the transients. */
 export type Trait<TRow, TTransient extends object = None> =
-  | Partial<TRow>
-  | ((index: number, ids: FactoryIds, transient: TTransient) => Partial<TRow>);
+  Partial<TRow> | ((index: number, ids: FactoryIds, transient: TTransient) => Partial<TRow>);
 
 export type TraitMap<TRow, TTransient extends object = None> = Readonly<
   Record<string, Trait<TRow, TTransient>>

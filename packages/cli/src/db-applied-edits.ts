@@ -50,8 +50,7 @@ export function refuseEdited(
 
 /** What the check found out: the rows, or why this run could not read them. */
 export type AppliedRead =
-  | { readonly applied: readonly AppliedRow[] }
-  | { readonly skipped: string | undefined };
+  { readonly applied: readonly AppliedRow[] } | { readonly skipped: string | undefined };
 
 /**
  * The embedded database's ledger, by whoever may read it: the live `x dev` that holds the

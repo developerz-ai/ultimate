@@ -104,8 +104,7 @@ export function pageLimit(subject: string, limit: number | undefined): number {
 
 /** What a person found out about a `once` step: it ran (and answered `output`), or it did not. */
 export type StepResolution =
-  | { readonly ran: true; readonly output: unknown }
-  | { readonly ran: false };
+  { readonly ran: true; readonly output: unknown } | { readonly ran: false };
 
 /** The step statuses an operator may resolve: a `once` step that began and never completed. */
 export const RESOLVABLE_STEP_STATUSES: ReadonlySet<string> = new Set(['started', 'failed']);

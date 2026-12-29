@@ -11,8 +11,7 @@ type Env = Readonly<Record<string, string>>;
 export type AdminStatement = (statement: string) => Promise<void>;
 
 export type FixtureDatabase =
-  | { readonly env: Env; readonly close: () => Promise<void> }
-  | { readonly refused: string };
+  { readonly env: Env; readonly close: () => Promise<void> } | { readonly refused: string };
 
 const PREFIX = 'x_upgrade_fixture_';
 const IDENTIFIER_MAX = 63;

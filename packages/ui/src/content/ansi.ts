@@ -4,14 +4,7 @@
 
 /** The roles a run's colour can name; `TerminalView.module.scss` styles each. */
 export type AnsiRole =
-  | 'muted'
-  | 'danger'
-  | 'success'
-  | 'warning'
-  | 'info'
-  | 'chart-5'
-  | 'chart-1'
-  | 'strong';
+  'muted' | 'danger' | 'success' | 'warning' | 'info' | 'chart-5' | 'chart-1' | 'strong';
 
 export interface AnsiStyle {
   readonly fg?: AnsiRole | undefined;

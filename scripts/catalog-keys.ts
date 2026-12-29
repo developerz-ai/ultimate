@@ -147,8 +147,7 @@ export function assignedNames(files: readonly SourceText[], carriers: Carriers):
 }
 
 export type CatalogKeyGap =
-  | { readonly kind: 'missing'; readonly site: CarriedKey }
-  | { readonly kind: 'unscanned' };
+  { readonly kind: 'missing'; readonly site: CarriedKey } | { readonly kind: 'unscanned' };
 
 /** Pure: the carried keys against the catalogs. No carried key at all is a scan that read nothing. */
 export function checkCarriedKeys(

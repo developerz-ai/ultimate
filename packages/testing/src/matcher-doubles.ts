@@ -31,8 +31,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   (typeof value === 'object' || typeof value === 'function') && value !== null;
 
 type Parsed =
-  | { readonly ok: true; readonly value: unknown }
-  | { readonly ok: false; readonly issue: unknown };
+  { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly issue: unknown };
 
 /** `raw` as `handle`'s body would receive it, or what its schema said instead. */
 function parseJobInput(handle: EnqueuedJobRef<unknown>, raw: unknown): Parsed {

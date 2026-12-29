@@ -10,8 +10,7 @@ import type { ParsedArgs } from './parse';
 import { flagBool, flagString } from './parse';
 
 export type SignInMode =
-  | { readonly kind: 'password' }
-  | { readonly kind: 'oidc'; readonly provider: string };
+  { readonly kind: 'password' } | { readonly kind: 'oidc'; readonly provider: string };
 
 /** A provider id is one URL segment and two env-key prefixes: lowercase, digits, hyphens. */
 const PROVIDER = /^[a-z][a-z0-9-]{0,62}$/;

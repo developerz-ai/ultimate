@@ -78,8 +78,7 @@ export interface RowWindow {
  * reads a window pushes `after` and `limit` down; one that reads everything ignores the argument.
  */
 export type RowProvider<TRow> =
-  | readonly TRow[]
-  | ((window: RowWindow) => readonly TRow[] | Promise<readonly TRow[]>);
+  readonly TRow[] | ((window: RowWindow) => readonly TRow[] | Promise<readonly TRow[]>);
 
 /**
  * In-memory reference source. `from<Post>('posts', rows).where({ orgId }).orderBy('createdAt')`

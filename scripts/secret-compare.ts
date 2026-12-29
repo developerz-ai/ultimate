@@ -82,12 +82,7 @@ export {
 } from './lib/secret-compare-operands';
 
 export type SecretCompareKind =
-  | 'equality'
-  | 'includes'
-  | 'prefix'
-  | 'switch'
-  | 'deep-equal'
-  | 'buffer-equal';
+  'equality' | 'includes' | 'prefix' | 'switch' | 'deep-equal' | 'buffer-equal';
 
 export interface SecretCompareSite {
   readonly path: string;

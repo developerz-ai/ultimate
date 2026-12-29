@@ -9,14 +9,7 @@ import type { Tone } from './variants';
 export const CHART_SERIES_SLOTS = 8;
 
 export type MarkerShape =
-  | 'circle'
-  | 'square'
-  | 'triangle'
-  | 'diamond'
-  | 'plus'
-  | 'triangle-down'
-  | 'cross'
-  | 'star';
+  'circle' | 'square' | 'triangle' | 'diamond' | 'plus' | 'triangle-down' | 'cross' | 'star';
 
 const MARKERS: readonly MarkerShape[] = [
   'circle',
