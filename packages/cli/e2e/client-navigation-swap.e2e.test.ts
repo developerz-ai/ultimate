@@ -177,6 +177,56 @@ describe.skipIf(noBrowser)('client navigation · the swap and its fallbacks', ()
   );
 
   test(
+    'the hold cap releases a detached sibling while another mount is still pending',
+    async () => {
+      await start('/b');
+      const tab = currentTab();
+      const { connection, sessionId } = tabPortOf(tab, 'held sibling collection');
+      await read(`document.getElementById('to-held').href = '/held?pending'`);
+      try {
+        await click('to-held');
+        await tab.waitFor(
+          `location.pathname === '/held' && !document.documentElement.hasAttribute('data-x-navigating') &&
+            typeof window.__finishHeld === 'function' &&
+            document.querySelector('[data-x-island="island-held"][data-x-mounted][data-x-hold]') !== null`,
+          'the sibling to settle while the group remains held',
+        );
+        await tab.waitFor(
+          'document.querySelectorAll("[data-x-hold]").length === 0',
+          'the cap to reveal the group before the pending mount settles',
+        );
+        expect(
+          await read(
+            'document.querySelector(\'[data-x-island="island-pending"]\').hasAttribute("data-x-mounted")',
+          ),
+        ).toBe(false);
+        // Detach this root separately: the pending boot may legitimately retain its own old body,
+        // which would otherwise keep a DOM sibling alive independently of the hold callback.
+        await read(`(() => {
+          const sibling = document.querySelector('[data-x-island="island-held"]');
+          window.__heldSibling = new WeakRef(sibling);
+          sibling.remove();
+        })()`);
+        await click('to-b');
+        await tab.waitFor(
+          `location.pathname === '/b' && !document.documentElement.hasAttribute('data-x-navigating') &&
+            document.querySelector('[data-x-island="island-b"][data-x-mounted]') !== null`,
+          'the return to B to settle',
+        );
+        expect(await sameDocument()).toBe(true);
+        expect(await read('window.__disposed?.includes("pending") ?? false')).toBe(false);
+        await connection.send('HeapProfiler.collectGarbage', {}, sessionId);
+        expect(await read('window.__heldSibling.deref() === undefined')).toBe(true);
+      } finally {
+        await read(
+          'window.__finishHeld?.(); delete window.__finishHeld; delete window.__heldSibling',
+        );
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
     'forms: a GET navigates to its query, a POST follows its 303 — in place, one execution',
     async () => {
       await start('/b');

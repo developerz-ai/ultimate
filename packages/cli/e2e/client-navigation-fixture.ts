@@ -41,10 +41,10 @@ export const APP = 'web:app';
 /** Every island mounts by writing its name and returns a disposer that records it. */
 const ISLAND = `export function mount(el, props) {
   (window.__mounts = window.__mounts || []).push(props.name);
+  if (props.name === 'pending') return new Promise(resolve => { window.__finishHeld = resolve; });
   el.textContent = 'mounted:' + props.name;
   return () => (window.__disposed = window.__disposed || []).push(props.name);
 }`;
-
 const islandMarkup = (name: string, hold = false): { html: string; directive: IslandDirective } => {
   const directive: IslandDirective = {
     islandId: `island-${name}`,
@@ -276,10 +276,10 @@ const routes: Route[] = [
       '<link rel="stylesheet" href="/b.css"><script type="application/ld+json">{"name":"B"}</script>' +
       `<script src="/head.js" defer></script><script>${INLINE_HEAD}</script>`,
   })),
-  page('/held', () => ({
+  page('/held', (url) => ({
     title: 'Held',
     path: '/held',
-    islands: ['held'],
+    islands: url.searchParams.has('pending') ? ['held', 'pending'] : ['held'],
     holdIslands: true,
     body: '<p>held page sibling</p>'.repeat(64),
   })),
