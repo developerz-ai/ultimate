@@ -9,7 +9,7 @@
 // the account. So this file is a FACTORY over `job()`, and a scrape inherits `.enqueue()`, the
 // worker's cancellation, the dead-letter path, `x jobs show` and its manifest row for free.
 
-import type { Ctx, HostRule, SleepClock } from '@ultimat3/core';
+import type { Ctx, HostRule, LogLevel, SleepClock } from '@ultimat3/core';
 import { assert } from '@ultimat3/core';
 import type {
   JobCompleted,
@@ -130,6 +130,10 @@ export interface ScrapeDefinition<I, Row> {
     | ((input: I, ctx: Ctx) => string | undefined | Promise<string | undefined>)
     | undefined;
   readonly retry?: RetryPolicy | undefined;
+  /** Overrides for `scrape.failed` only. `X_ABORTED` stays `info`; others default to `error`. */
+  readonly failureLogLevels?:
+    | Readonly<Partial<Record<string, Exclude<LogLevel, 'silent'>>>>
+    | undefined;
   /** Per attempt, whole-run. `'5m'`, `'1h30m'` or ms. */
   readonly timeout?: string | number | undefined;
   /** Per browser operation, default 30 s. The same grammar as `timeout`: `'30s'`, `'1m30s'` or ms. */

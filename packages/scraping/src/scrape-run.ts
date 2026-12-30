@@ -9,7 +9,7 @@
 // A step record saying "logged in" would be a checkpoint asserting something about a session that
 // may have expired an hour ago.
 
-import { ambientClock, finiteOption } from '@ultimat3/core';
+import { ambientClock, finiteOption, LOG_LEVELS } from '@ultimat3/core';
 import type { JobRunArgs } from '@ultimat3/jobs';
 import { parse } from '@ultimat3/schema';
 import { artifactWriter } from './artifacts';
@@ -246,7 +246,10 @@ export async function runScrape<I, Row>(
     // A failed run has no report, and it was billed all the same: the counts ride the one line
     // every failure already writes.
     const used = usage.snapshot(session.browserCost);
-    logger.error('scrape.failed', { code: errorCode(thrown), ...usageFields(used) });
+    const code = errorCode(thrown);
+    const level = failureLevel(code, definition.failureLogLevels);
+    // info: an abort still spent browser time, but does not need an operator to act.
+    logger[level]('scrape.failed', { code, ...usageFields(used) });
     // Kept for `onSettled`, and only when somebody declared one to read it.
     if (definition.onSettled !== undefined) rememberFailedUsage(args.runId, used);
     if (errorCode(thrown) === 'X_SCRAPE_AUTH_FAILED') {
@@ -261,6 +264,23 @@ export async function runScrape<I, Row>(
     await session.close();
   }
 }
+
+const failureLevel = (
+  code: string | undefined,
+  levels: ScrapeDefinition<unknown, unknown>['failureLogLevels'],
+) => {
+  if (code === 'X_ABORTED') return 'info';
+  if (code === undefined || typeof levels !== 'object' || levels === null) return 'error';
+  try {
+    const configured: unknown = Object.hasOwn(levels, code) ? levels[code] : undefined;
+    // A declaration from JavaScript must not dispatch to a non-emitting logger member.
+    const level = LOG_LEVELS.find((candidate) => candidate === configured);
+    return level === undefined || level === 'silent' ? 'error' : level;
+  } catch {
+    // An unreadable override must not replace the run's failure or skip its accounting.
+    return 'error';
+  }
+};
 
 /** The counts as log fields. `browserCost` stays off the line: it is on the report, as `Money`. */
 const usageFields = (used: ScrapeUsage): ScrapeEventFields => ({
