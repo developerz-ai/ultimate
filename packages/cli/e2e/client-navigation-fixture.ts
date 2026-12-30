@@ -45,12 +45,13 @@ const ISLAND = `export function mount(el, props) {
   return () => (window.__disposed = window.__disposed || []).push(props.name);
 }`;
 
-const islandMarkup = (name: string): { html: string; directive: IslandDirective } => {
+const islandMarkup = (name: string, hold = false): { html: string; directive: IslandDirective } => {
   const directive: IslandDirective = {
     islandId: `island-${name}`,
     strategy: 'idle',
     entry: '/island.js',
     props: { name },
+    hold,
   };
   return {
     directive,
@@ -65,6 +66,7 @@ interface Doc {
   readonly head?: string;
   readonly body?: string;
   readonly islands?: readonly string[];
+  readonly holdIslands?: boolean;
   /** `ultimate-scope`: the principal this document was rendered for. */
   readonly scope?: string;
   /** `false` for a `navigation: 'document'` page: `runtime-render.ts` names no router on it. */
@@ -112,7 +114,7 @@ export const INLINE_HEAD = 'window.__inlineRan = (window.__inlineRan || 0) + 1;'
 /** The document shape `runtime-render.ts` emits: head tags, then body, then the runtime. */
 const documentOf = (doc: Doc): string => {
   const kept = islandMarkup('shell');
-  const islands = (doc.islands ?? []).map(islandMarkup);
+  const islands = (doc.islands ?? []).map((name) => islandMarkup(name, doc.holdIslands));
   const nav =
     doc.router === false
       ? ''
@@ -269,9 +271,17 @@ const routes: Route[] = [
     title: 'B',
     path: '/b',
     islands: ['b'],
+    body: '<a id="to-held" href="/held">held</a>',
     head:
       '<link rel="stylesheet" href="/b.css"><script type="application/ld+json">{"name":"B"}</script>' +
       `<script src="/head.js" defer></script><script>${INLINE_HEAD}</script>`,
+  })),
+  page('/held', () => ({
+    title: 'Held',
+    path: '/held',
+    islands: ['held'],
+    holdIslands: true,
+    body: '<p>held page sibling</p>'.repeat(64),
   })),
   page(
     '/site',

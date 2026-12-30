@@ -2,9 +2,11 @@
 // under an enforced CSP, persisted elements, forms, cancellation, error pages — and every answer
 // that must be a full document load instead.
 //
-//   bun test packages/cli/e2e/client-navigation-swap.e2e.test.ts
+//   bun test ./packages/cli/e2e/client-navigation-swap.e2e.test.ts
 
 import { describe, expect, test } from 'bun:test';
+import { isJsonObject } from '@ultimat3/core';
+import { tabPortOf } from '../../testing/src/cdp-ports';
 import {
   base,
   click,
@@ -20,6 +22,22 @@ import {
   TIMEOUT_MS,
   useBrowser,
 } from './client-navigation-fixture';
+
+async function collectedNodes(): Promise<number> {
+  const { connection, sessionId } = tabPortOf(currentTab(), 'DOM node count');
+  await connection.send('HeapProfiler.collectGarbage', {}, sessionId);
+  const { result } = await connection.send('Performance.getMetrics', {}, sessionId);
+  const metrics = result?.['metrics'];
+  if (Array.isArray(metrics)) {
+    for (const metric of metrics) {
+      if (isJsonObject(metric) && metric['name'] === 'Nodes') {
+        const value = metric['value'];
+        if (typeof value === 'number' && Number.isFinite(value)) return value;
+      }
+    }
+  }
+  return expect.unreachable('CDP Performance.getMetrics returned no finite Nodes metric');
+}
 
 describe.skipIf(noBrowser)('client navigation · the swap and its fallbacks', () => {
   useBrowser();
@@ -111,6 +129,49 @@ describe.skipIf(noBrowser)('client navigation · the swap and its fallbacks', ()
       );
       expect(await read('window.__disposed')).toEqual(['a']);
       expect(await read('window.__mounts.filter((n) => n === "shell").length')).toBe(1);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'revealed held islands do not retain replaced pages',
+    async () => {
+      await start('/b');
+      const tab = currentTab();
+      const { connection, sessionId } = tabPortOf(tab, 'DOM node count');
+      await connection.send('Performance.enable', {}, sessionId);
+      try {
+        let baseline: number | undefined;
+        for (let visit = 1; visit <= 20; visit += 1) {
+          await click('to-held');
+          await tab.waitFor(
+            `location.pathname === '/held' && !document.documentElement.hasAttribute('data-x-navigating') &&
+              document.querySelector('[data-x-island="island-held"][data-x-mounted]:not([data-x-hold])') !== null`,
+            'the held island to mount and reveal',
+          );
+          await click('to-b');
+          await tab.waitFor(
+            `location.pathname === '/b' && !document.documentElement.hasAttribute('data-x-navigating') &&
+              document.querySelector('[data-x-island="island-b"][data-x-mounted]') !== null`,
+            'the return to B to settle',
+          );
+          expect(await sameDocument()).toBe(true);
+          if (visit === 5) baseline = await collectedNodes();
+        }
+        expect(ran).toEqual(
+          Array.from({ length: 20 }, () => ['GET /held soft', 'GET /b soft']).flat(),
+        );
+        if (baseline === undefined) return expect.unreachable('no Nodes sample after return 5');
+        const end = await collectedNodes();
+        // Chrome measured 1793 to 4898 with the leak and 758 to 758 without it.
+        // Allow noise smaller than one retained fixture page, not a slope with each visit.
+        expect(
+          end - baseline,
+          `CDP Nodes after returns 5 and 20: ${baseline}, ${end}`,
+        ).toBeLessThanOrEqual(64);
+      } finally {
+        await connection.send('Performance.disable', {}, sessionId);
+      }
     },
     TIMEOUT_MS,
   );
