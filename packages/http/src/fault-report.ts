@@ -60,6 +60,7 @@ export const recordFault = (
   hooks: ServerHooks,
   error: unknown,
   ctx: RequestContext,
+  retryAfter?: { readonly seconds: number | undefined },
 ): ErrorFacts => {
   const facts = factsOf(error);
   const route = ctx.route?.path ?? UNMATCHED_ROUTE;
@@ -88,6 +89,7 @@ export const recordFault = (
     status: facts.status,
     code: facts.code,
     error,
+    retryAfter,
     route,
     nowMs: performance.now(),
   });
