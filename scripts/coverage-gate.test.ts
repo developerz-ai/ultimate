@@ -368,7 +368,7 @@ describe('a suite that fails alone', () => {
     ].join('\n');
     const cause = suiteFailure('cli', 1, out)?.cause;
     expect(cause).toStartWith(
-      'bun test ./packages/cli failed when run alone in packages/cli/src/dev-hook.test.ts: (fail) (unnamed)',
+      'bun test ./packages/cli failed when run alone in packages/cli/src/dev-hook.test.ts\n      (fail) (unnamed)',
     );
     // Bun's summary says it again, and there is room for twelve.
     expect(cause?.split('(fail) (unnamed)')).toHaveLength(2);
@@ -383,7 +383,8 @@ describe('a suite that fails alone', () => {
     const files = ['scripts/ab.test.ts', 'scripts/b.test.ts'];
     const ran = { code: 1, output, timedOut: false };
     const cause = unitFailure('scripts', ran, 1_000, files)?.cause;
-    expect(cause).toStartWith('bun test ./scripts failed when run alone in scripts/b.test.ts — ');
+    expect(cause).toStartWith('bun test ./scripts failed when run alone in scripts/b.test.ts\n');
+    expect(cause).toContain('[the rest is not shown:');
     expect(cause).not.toContain('s3cr3t');
   });
 
@@ -399,7 +400,7 @@ describe('a suite that fails alone', () => {
       ['a', 'b', 'c', 'd', 'e', 'f'].flatMap(red).join('\n'),
     )?.cause;
     expect(cause).toStartWith(
-      'bun test ./packages/cli failed when run alone in a.test.ts, b.test.ts, c.test.ts, d.test.ts, e.test.ts: (fail) one',
+      'bun test ./packages/cli failed when run alone in a.test.ts, b.test.ts, c.test.ts, d.test.ts, e.test.ts\n      (fail) one',
     );
   });
 

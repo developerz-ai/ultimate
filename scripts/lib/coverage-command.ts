@@ -1,8 +1,12 @@
 // The `bun test` that measures one unit's coverage, and why each flag of it is there. The run, the
 // reading and the verdict are `scripts/coverage-gate.ts`'s.
 
+// why: Bun ships no path joiner.
+import { join } from 'node:path';
 import { E2E_PATH_GLOBS } from '../../packages/cli/src/verify-tests';
 import type { CoverageUnit } from './coverage-units';
+
+export const coverageJUnitPath = (dir: string): string => join(dir, 'junit.xml');
 
 /**
  * The `bun test` one unit is measured by. One worker is the command this gate always ran: ONE
@@ -65,6 +69,9 @@ export function testCommand(
     '--coverage',
     '--coverage-reporter=lcov',
     `--coverage-dir=${dir}`,
+    '--reporter=junit',
+    `--reporter-outfile=${coverageJUnitPath(dir)}`,
+    '--reporter-junit-suites=flat',
     ...wide,
     ...E2E_PATH_GLOBS.map((glob) => `--path-ignore-patterns=${glob}`),
     // A part names its files, each `./`-prefixed: a bare path is a substring filter to `bun test`.
