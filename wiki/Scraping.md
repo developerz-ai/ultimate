@@ -63,6 +63,7 @@ export const dailyOrders = scrape({
 | `auth` / `prompt` | — | session lifecycle, and where an out-of-band code comes from — see [A session a service is built on](#a-session-a-service-is-built-on) |
 | `egress` | — | `(input, ctx) => string \| undefined`, sync or async: the proxy URL THIS run leaves through, looked up in the worker. Wins over the driver's `proxy` |
 | `onSettled` | — | how the run ended, told once: the `ScrapeReport` on `completed`, the `code` and the last attempt's `usage` otherwise — see [Usage](#usage) |
+| `failureLogLevels` | — | severity overrides by error code for `scrape.failed` only. See [Usage](#usage) |
 | `recover` | — | a function — see [Recovery](#recovery) |
 | `artifacts` | — | where a failed run's HTML is written: `{ storage: () => disk('artifacts') }` — a thunk, read per write |
 | `driver` | — | which browser. Absent uses the process's — `scrapeDriver` in `apps/<app>/runtime.ts` |
@@ -434,6 +435,13 @@ prompt: async (request) => {
 ### Usage
 
 `ScrapeReport.usage`, and the same counts on the `scrape.ok` / `scrape.failed` log lines.
+
+`scrape.failed` logs `X_ABORTED` at `info`, even if the definition lists a different level for that
+code. Set levels for other codes on the scrape definition, for example
+`failureLogLevels: { X_SCRAPE_HOST_BLOCKED: 'warn' }`. Supported levels: `trace`, `debug`, `info`,
+`warn`, `error`, `fatal`. Failures without a matching override log at `error`. The logger's threshold
+still applies. This setting does not change job outcomes, retries, `scrape.step.failed`, or
+`jobs.attempt.failed`.
 
 | Field | Counts |
 |---|---|
