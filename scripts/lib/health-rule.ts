@@ -270,6 +270,8 @@ export interface NpmTreeInput {
   readonly audit: AuditDoc;
   /** What still runs that brings the stamped version to npm (`npmInFlight`), when something does. */
   readonly inFlight?: string | undefined;
+  /** Whether the checkout is known to be another commit than `main`'s tip: only that is mended by a pull. */
+  readonly offTip: boolean;
 }
 
 /** Row 5. The audit's own refusal is this row's unhealthy, not the script's; every field is re-read. */
@@ -283,7 +285,7 @@ export function npmTreeVerdict(input: NpmTreeInput): RowVerdict {
       reason: `npm does not serve this release yet: ${input.inFlight} — re-run before filing`,
     };
   }
-  const newer = newerOnNpm(audit);
+  const newer = input.offTip ? newerOnNpm(audit) : undefined;
   if (newer !== undefined) {
     return {
       ...base,

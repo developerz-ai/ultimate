@@ -10,6 +10,7 @@ import type { SleepClock } from '@ultimat3/core';
 import { finiteCount } from '@ultimat3/core';
 import { DEFAULT_MAX_DOWNLOAD_BYTES, readCapped } from './cdp-download-read';
 import type { CdpBrowserSessionLike, CdpPageLike, CdpSessionLike } from './cdp-port';
+import type { TabBook } from './cdp-tab-book';
 import { deadline } from './clock';
 import { downloadTimeout } from './error-throws';
 import type { ScrapeDownloadFile } from './target';
@@ -34,17 +35,24 @@ export interface DownloadCatcher {
   /** Subscribes to the browser's download events, and turns Chrome's own write to disk off. */
   arm(session: CdpBrowserSessionLike): Promise<void>;
   /**
-   * A TRIGGER happened — a click, a key, a navigation (`cdp-target.ts`). Every file that began
-   * before it is dropped: it belongs to an earlier trigger nobody asked about, or to a `download()`
-   * that already timed out, and handing it to this one is an answer off by one from then on.
-   * `page` is the tab it happened on: a `blob:` its script mints can be read there.
+   * A TRIGGER happened on `page`, already in the tab book (`cdp-target.ts`). Every file of that
+   * tab begun before it is dropped: it belongs to an earlier trigger nobody asked about, or to a
+   * `download()` that already timed out, and handing it to this one is an answer off by one from
+   * then on. Another tab's file is that tab's, and stays.
    */
   mark(page: CdpPageLike): void;
   /**
-   * The NEWEST file begun since the last trigger, every older one cleared — the file the last
-   * click produced, the same answer the offline drivers give — or `X_SCRAPE_DOWNLOAD_TIMEOUT`.
+   * The NEWEST file of `page` begun since its last trigger, every older one cleared — the file the
+   * last click produced, the same answer the offline drivers give — or
+   * `X_SCRAPE_DOWNLOAD_TIMEOUT`. A tab the run never took is its opener's: Chrome opens one for a
+   * `target="_blank"` file and closes it at once.
    */
-  next(timeoutMs: number, url: string, signal?: AbortSignal): Promise<ScrapeDownloadFile>;
+  next(
+    page: CdpPageLike,
+    timeoutMs: number,
+    url: string,
+    signal?: AbortSignal,
+  ): Promise<ScrapeDownloadFile>;
 }
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -119,6 +127,7 @@ const held = (map: Map<string, Uint8Array>, key: string, value: Uint8Array, maxB
 export function downloadCatcher(init: {
   readonly page: CdpPageLike;
   readonly clock: SleepClock;
+  readonly tabs: TabBook;
   /** `BrowserOptions.maxDownloadBytes`; `DEFAULT_MAX_DOWNLOAD_BYTES` when absent. */
   readonly maxBytes?: number | undefined;
 }): DownloadCatcher {
@@ -130,16 +139,25 @@ export function downloadCatcher(init: {
     1,
   );
   const bodies = new Map<string, Uint8Array>();
-  // One counter orders triggers and download starts: a file's stamp is taken when Chrome says it
-  // BEGAN, never when its bytes are in hand — a blob read finishes later, and its trigger is the
-  // one before the begin.
-  let sequence = 0;
-  let trigger = 0;
+  const { tabs } = init;
   let triggered = init.page;
-  const ready: { readonly stamp: number; readonly file: ScrapeDownloadFile }[] = [];
-  const finish = (stamp: number, file: ScrapeDownloadFile): void => {
-    if (stamp < trigger) return;
-    ready.push({ stamp, file });
+  /** What Chrome said as a file began. Its stamp is taken then, never when its bytes are in hand. */
+  interface Begun {
+    readonly stamp: number;
+    readonly family: readonly string[];
+    /** The tab of the last trigger, for a frame no tab the run holds is known by. */
+    readonly by: CdpPageLike;
+  }
+  const ready: (Begun & { readonly file: ScrapeDownloadFile })[] = [];
+  // Asked again each time: `popup()` may have handed the tab out since.
+  const ownerOf = (begun: Begun): CdpPageLike => tabs.heldBy(begun.family) ?? begun.by;
+  const stale = (begun: Begun): boolean => begun.stamp < tabs.markOf(ownerOf(begun));
+  const drop = (which: (begun: Begun) => boolean): void => {
+    ready.splice(0, ready.length, ...ready.filter((each) => !which(each)));
+  };
+  const finish = (begun: Begun, file: ScrapeDownloadFile): void => {
+    if (stale(begun)) return;
+    ready.push({ ...begun, file });
     if (ready.length > MAX_HELD_DOWNLOADS) ready.shift();
   };
 
@@ -147,20 +165,21 @@ export function downloadCatcher(init: {
   // run inside protocol event handlers, where a throw has no caller to reach and a floated
   // rejection is one Bun ends the process on.
   const begin = async (payload: unknown): Promise<void> => {
-    const stamp = ++sequence;
     const event = record(payload);
+    const family = tabs.family(event?.['frameId']);
+    const begun: Begun = { stamp: tabs.tick(), family, by: triggered };
     const url = typeof event?.['url'] === 'string' ? event['url'] : '';
     const suggested = event?.['suggestedFilename'];
     const filename = typeof suggested === 'string' && suggested !== '' ? suggested : 'download';
     const captured = bodies.get(url);
     if (captured !== undefined) {
       bodies.delete(url);
-      finish(stamp, { filename, bytes: captured });
+      finish(begun, { filename, bytes: captured });
       return;
     }
     if (!url.startsWith('blob:') && !url.startsWith('data:')) return;
-    const encoded = await triggered.evaluate(blobReadExpression(url, maxBytes));
-    if (typeof encoded === 'string') finish(stamp, { filename, bytes: bytesOf(encoded, true) });
+    const encoded = await ownerOf(begun).evaluate(blobReadExpression(url, maxBytes));
+    if (typeof encoded === 'string') finish(begun, { filename, bytes: bytesOf(encoded, true) });
   };
 
   return {
@@ -201,16 +220,15 @@ export function downloadCatcher(init: {
     },
     mark(page): void {
       triggered = page;
-      trigger = ++sequence;
-      ready.length = 0;
+      drop(stale);
     },
-    async next(timeoutMs, url, signal): Promise<ScrapeDownloadFile> {
+    async next(page, timeoutMs, url, signal): Promise<ScrapeDownloadFile> {
       const budget = deadline(init.clock, timeoutMs, 'page.download()');
       for (;;) {
         // Newest wins and the rest are cleared, so a second `download()` with no new trigger
         // waits for a new file rather than answering with a stale sibling.
-        const newest = ready.at(-1);
-        ready.length = 0;
+        const newest = ready.findLast((each) => ownerOf(each) === page && !stale(each));
+        drop((each) => ownerOf(each) === page);
         if (newest !== undefined) return newest.file;
         if (budget.expired()) throw downloadTimeout(timeoutMs, url);
         await init.clock.sleep(Math.min(POLL_MS, budget.remainingMs()), signal);

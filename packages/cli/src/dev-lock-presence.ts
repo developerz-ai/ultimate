@@ -3,8 +3,9 @@
 // has the dev lock, or supervises who has it, holds a shared flock(2) beside it. The kernel drops
 // that with the process, in whatever namespace it runs, so nothing here is ever stale.
 
-// why: flock needs a real descriptor, and Bun ships no descriptor-level file API.
-import { closeSync, openSync } from 'node:fs';
+// why: flock needs a real descriptor, and Bun ships no descriptor-level file API; it reads no link
+// and answers '' for a file of /proc, which says it is empty.
+import { closeSync, openSync, readFileSync, readlinkSync } from 'node:fs';
 // why: Bun names the host nowhere.
 import { hostname } from 'node:os';
 // why: Bun ships no path API.
@@ -13,6 +14,11 @@ import { flockBinding } from './heavy-flock';
 import { quoteArg } from './shell-quote';
 
 const PRESENCE_FILE = 'dev.lock.held';
+/** Locked by whoever is claiming, judging or clearing the dev lock right now. */
+const CLAIM_FILE = 'dev.lock.claim';
+/** Far past what a claim takes: only a process stopped in the middle of one is waited out. */
+const CLAIM_TRIES = 400;
+const CLAIM_RETRY_MS = 5;
 /** A probe has the file to itself for one syscall; a holder that met it asks again. */
 const HOLD_TRIES = 20;
 const HOLD_RETRY_MS = 5;
@@ -23,11 +29,100 @@ const HOST = /^[\w.-]{1,255}$/;
 export const readHost = (value: unknown): string | undefined =>
   typeof value === 'string' && HOST.test(value) ? value : undefined;
 
-/** `{ host }` for a lock written here. */
-export const lockedHost = (): { readonly host?: string } => {
-  const host = readHost(hostname());
-  return host === undefined ? {} : { host };
+/** Where a lock was written: whose numbering its pids are in, and how to reach it from outside. */
+export interface LockedHost {
+  readonly host?: string;
+  /** The PID namespace: containers may share one host name, the machine's own included. */
+  readonly pidns?: string;
+  /** The container's id, where it is one: `docker exec` takes no host name. */
+  readonly container?: string;
+}
+
+const matched = (value: unknown, shape: RegExp): string | undefined =>
+  typeof value === 'string' ? shape.exec(value)?.[1] : undefined;
+
+/** `readHost` for all three. */
+export const readLockedHost = (value: Partial<Record<keyof LockedHost, unknown>>): LockedHost => {
+  const host = readHost(value.host);
+  const pidns = matched(value.pidns, /^(\d{1,20})$/);
+  const container = matched(value.container, /^([0-9a-f]{12,64})$/);
+  return {
+    ...(host === undefined ? {} : { host }),
+    ...(pidns === undefined ? {} : { pidns }),
+    ...(container === undefined ? {} : { container }),
+  };
 };
+
+const orUndefined = (read: () => string): string | undefined => {
+  try {
+    return read();
+  } catch {
+    // No /proc (macOS, Windows): one numbering a machine there, and its name tells it.
+    return undefined;
+  }
+};
+
+/**
+ * The container a mount table belongs to: the runtime mounts `/etc/hostname` out of a folder named
+ * by the id. No other line is asked: the machine's own table lists the containers it runs.
+ */
+export const containerOf = (mountinfo: string): string | undefined =>
+  matched(mountinfo, /containers\/([0-9a-f]{12})[0-9a-f]{52}\/\S* \/etc\/hostname /);
+
+/** For a lock written here. */
+export const lockedHost = (): LockedHost =>
+  readLockedHost({
+    host: hostname(),
+    pidns: matched(
+      orUndefined(() => readlinkSync('/proc/self/ns/pid')),
+      /^pid:\[(\d+)\]$/,
+    ),
+    container: containerOf(orUndefined(() => readFileSync('/proc/self/mountinfo', 'utf8')) ?? ''),
+  });
+
+/**
+ * Whether a pid in `lock` is numbered as this process's own is. Both the name and the namespace: a
+ * machine and its container may share the first, and two machines share the second. A lock from
+ * before either was written says neither, and is read as written here.
+ */
+export const writtenHere = (lock: LockedHost): boolean => {
+  if (lock.host === undefined && lock.pidns === undefined) return true;
+  const here = lockedHost();
+  return lock.host === here.host && lock.pidns === here.pidns;
+};
+
+/**
+ * `work` with every other claim, judgement and clear of this dev lock waiting, whatever namespace it
+ * runs in: a lock is published an instant before it is held, and a judge in between took it for one
+ * nobody has. `alone` is false when somebody was stopped inside theirs (a paused container) and the
+ * wait ran out; where nothing can be locked it is true, and pids decide as they did.
+ */
+export async function claimsOneAtATime<T>(
+  stateDir: string,
+  work: (alone: boolean) => Promise<T>,
+): Promise<T> {
+  const binding = await flockBinding();
+  let fd: number | undefined;
+  let alone = true;
+  try {
+    if (binding.ok) {
+      try {
+        fd = openSync(join(stateDir, CLAIM_FILE), 'a');
+        alone = binding.tryLock(fd);
+        for (let tries = 1; !alone && tries < CLAIM_TRIES; tries += 1) {
+          await Bun.sleep(CLAIM_RETRY_MS);
+          alone = binding.tryLock(fd);
+        }
+      } catch {
+        // No such directory yet, or a file system that cannot lock.
+        alone = true;
+      }
+    }
+    return await work(alone);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /** What this process holds, by state directory. */
 const held = new Map<string, number>();
@@ -61,14 +156,17 @@ export function dropPresence(stateDir: string): void {
 }
 
 /**
- * Whether `lock` was written on another host and is still held there. Asked once its pid is no
- * running process of this one: a laptop's name changes with its network, and its pids do not.
+ * Whether `lock` was written elsewhere and is still held there. Asked inside `claimsOneAtATime`, and
+ * once its pid is no running process here: a laptop's name changes with its network, its pids do
+ * not. Beside a claim that was stopped half way (`alone` false) the answer is yes: it may be that one.
  */
 export async function heldElsewhere(
   stateDir: string,
-  lock: { readonly host?: string },
+  lock: LockedHost,
+  alone: boolean,
 ): Promise<boolean> {
-  if (lock.host === undefined || lock.host === hostname()) return false;
+  if (writtenHere(lock)) return false;
+  if (!alone) return true;
   const binding = await flockBinding();
   if (!binding.ok) return false;
   let fd: number | undefined;
@@ -87,13 +185,15 @@ export async function heldElsewhere(
 export const whoElsewhere = (lock: { readonly pid: number; readonly host?: string }): string =>
   `pid ${String(lock.pid)} on ${lock.host ?? 'another host'} (a container or a machine this folder is shared with)`;
 
-/** `x stop`, run where the holder is: a container's host name is its id unless it was given one. */
-export function stopThereFix(lock: {
-  readonly host?: string;
-  readonly dir?: { readonly path: string };
-}): string {
+/** `x stop`, run where the holder is: through its container's id, or there by hand. */
+export function stopThereFix(
+  lock: LockedHost & { readonly dir?: { readonly path: string } },
+): string {
   const state = lock.dir?.path;
-  const at =
-    state !== undefined && basename(state) === '.x' ? `-w ${quoteArg(dirname(state))} ` : '';
-  return `docker exec ${at}${quoteArg(lock.host ?? 'app')} bunx x stop --json   # where it runs: for another machine, x stop in this folder there`;
+  const root = state !== undefined && basename(state) === '.x' ? dirname(state) : undefined;
+  if (lock.container === undefined) {
+    return `x stop --json   # on ${lock.host ?? 'the host it runs on'}, ${root === undefined ? 'in this folder there' : `in ${quoteArg(root)}`}: no signal from here reaches it`;
+  }
+  const at = root === undefined ? '' : `-w ${quoteArg(root)} `;
+  return `docker exec ${at}${lock.container} bunx x stop --json   # in the container it runs in`;
 }

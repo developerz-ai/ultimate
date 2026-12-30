@@ -21,7 +21,6 @@ import {
 } from './index-ddl';
 import type { ForeignKeyDescription, IndexDescription, SchemaDescription } from './introspect';
 import { type KeysUnderIndexes, NO_KEYS_UNDER_INDEXES, swapUnderKeys } from './key-swap';
-import { bounded } from './same-tenant';
 
 /**
  * One index the non-transactional step changes: `recorded` is what stood there before it (absent
@@ -300,7 +299,7 @@ function redefinedUnderKeys(
   const after = recorded.unique ? concurrent.underKeys.after(table, recorded.columns) : [];
   const before = index.unique ? concurrent.underKeys.before(table, recorded.columns) : [];
   if (after.length === 0 && before.length === 0) return false;
-  const next = bounded(`${index.name}_next`);
+  const next = concurrent.underKeys.stagingName(index.name);
   const takeName = renameIndex(next, index.name);
   concurrent.up.push(createIndex(table, { ...index, name: next }, true));
   concurrent.contract.push(...swapUnderKeys(after, [...dropRecorded(table, recorded), takeName]));

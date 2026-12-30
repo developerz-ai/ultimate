@@ -256,8 +256,11 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or `undefined` 
 - **A comparison with no value admits no row**, but under `neq` (`As of 2026-12`).
   `value: actor?.orgId` is `undefined` for an actor in no org; `policyScope` hands it down as
   `{ op: 'in', value: [] }`, no row to the database, to a list and to a live screen alike, and drops an
-  `undefined` from an `in` list. A `neq` still admits every row that has a value, on every read, and logs
+  `undefined` from an `in` list. Under any other operator a list is one value, of a JSON column: with an
+  `undefined` in it, at any depth, no row. A `neq` still admits every row that has a value, on every read, and logs
   `policy.scope_no_value` once per policy: the next major admits none. `null` is a value, compared as SQL compares it.
+- **One shape a node**: a condition, an `or`, an `and` or a `via` (`As of 2026-12`). Two in one node compile, and
+  only one was read, so it is `X_POLICY_PREDICATE_NON_ANSWER`: `{ and: [{ column, op, value }, { or: [ … ] }] }`.
 - **Not tenancy.** Tenant isolation is the entity layer's (`where({ orgId })`, the tenancy guard);
   a scope narrows what one actor sees inside it and never replaces it.
 - A scope that disagrees with its rule on the exercise seed is to be a finding

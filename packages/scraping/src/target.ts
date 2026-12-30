@@ -167,7 +167,8 @@ export interface ScrapeTarget {
    */
   readonly pageErrors: PageErrorRing;
   /**
-   * The dialogs the session's tabs opened, each one already answered. OPTIONAL with the two below,
+   * The dialogs the session's tabs opened, each one answered, or left to a listener of the
+   * launcher's own and then listed with no `answer`. OPTIONAL with the two below,
    * so a driver written before 33.5 still compiles: `page.dialogs()` is empty on one without it.
    * The next major requires all three, and every target of this package has them.
    */

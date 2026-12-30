@@ -190,6 +190,88 @@ describe('embedded · a unique index under a foreign key', () => {
     );
   }
 
+  /** What stands on `posts.a` before a migration, or after it. */
+  const B_KEY = unique('posts_b_key', ['b']);
+  const HELD: Readonly<Record<string, readonly EntityDescriptionLike[]>> = {
+    'no key': [tableOf('tags', [textColumn('c')])],
+    'a key': [tags],
+    'a key with another rule': [
+      tableOf('tags', [{ ...textColumn('c'), references: 'posts.a', onDelete: 'cascade' }]),
+    ],
+    'the key repointed': [tableOf('tags', [{ ...textColumn('c'), references: 'posts.b' }])],
+    'two keys': [tags, notes],
+    'a second table without one': [tags, tableOf('notes', [textColumn('d')])],
+    'the second table’s key alone': [tableOf('tags', [textColumn('c')]), notes],
+  };
+  const SHAPES: readonly (readonly [string, IndexDescriptionLike])[] = [
+    ['another name', WIDE],
+    ['another name, not concurrently', { ...WIDE, concurrently: false }],
+    ['its own name', { ...OLD, include: ['z'] }],
+  ];
+
+  test.each(SHAPES)(
+    'a rollback restores every key, whatever the migration did to it: %s',
+    async (_name, shape) => {
+      const wrong: string[] = [];
+      for (const [was, before] of Object.entries(HELD)) {
+        for (const [is, after] of Object.entries(HELD)) {
+          // A table less is a migration that cannot be reversed, and says so.
+          if (after.length < before.length) continue;
+          await client.execute(raw(`drop table if exists tags, notes, posts, ${LEDGER_TABLE}`));
+          shipped = [];
+          try {
+            const old = [posts(OLD, B_KEY), ...before];
+            await apply(gen(old, undefined, 0));
+            const first = await keys();
+            const change = gen([posts(shape, B_KEY), ...after], old, 1);
+            await apply(change);
+            const second = await keys();
+            await rollback({ migrations: shipped, client, steps: stepsOf(change).length });
+            expect([await keys(), await uniques()]).toEqual([
+              first,
+              ['posts_a_key (a)', 'posts_b_key (b)'],
+            ]);
+            await migrate({ migrations: shipped, appVersion: 'test', client });
+            expect(await keys()).toEqual(second);
+          } catch (error) {
+            wrong.push(`${was} -> ${is}: ${sqlState(error) ?? 'the keys differ'}`);
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
+    },
+    PGLITE_BOOT_MS * 2,
+  );
+
+  test(
+    'the name it is built under is nobody’s: not an index’s, not a table’s, not one that leaves',
+    async () => {
+      const next = unique('posts_a_key_next', ['z']);
+      const changed = { ...OLD, include: ['b'] };
+      const table = tableOf('posts_a_key_next', [textColumn('e')]);
+      const cases = [
+        { before: [posts(OLD, next), tags], after: [posts(changed, next), tags] },
+        { before: [posts(OLD, next), tags], after: [posts(changed), tags] },
+        { before: [posts(OLD), tags, table], after: [posts(changed), tags, table] },
+      ];
+      for (const { before, after } of cases) {
+        await client.execute(raw(`drop table if exists tags, posts, ${LEDGER_TABLE}`));
+        shipped = [];
+        await apply(gen(before, undefined, 0));
+        const change = gen(after, before, 1);
+        await apply(change);
+        expect(await keys()).toEqual(['tags on posts_a_key']);
+        expect(await uniques()).toContain('posts_a_key (a) INCLUDE (b)');
+        expect((await checkDrift({ migrations: shipped, client })).differences).toEqual([]);
+        await rollback({ migrations: shipped, client, steps: stepsOf(change).length });
+        expect(await keys()).toEqual(['tags on posts_a_key']);
+        expect(await uniques()).toContain('posts_a_key (a)');
+      }
+      await client.execute(raw('drop table if exists posts_a_key_next'));
+    },
+    PGLITE_BOOT_MS,
+  );
+
   test(
     'a step that stopped after the swap goes on, whichever name the index has',
     async () => {
@@ -252,9 +334,10 @@ describe('which keys move', () => {
     expect(under([keyed(WIDE), tags], [keyed(OLD), tags])).toEqual(none);
   });
 
-  test('a key the entity gave up is put back by the reversal alone, a new one by neither', () => {
+  test('a key the entity gave up, or a new one, is not the reversal’s to put back', () => {
     const bare = tableOf('tags', [textColumn('c')]);
-    expect(under([posts(WIDE), bare])).toEqual({ after: [], before: ['tags.tags_c_fkey'] });
+    // The transactional step dropped it, and that step's own `down` adds it.
+    expect(under([posts(WIDE), bare])).toEqual(none);
     expect(under([posts(WIDE), tags], [posts(OLD), bare])).toEqual({
       after: ['tags.tags_c_fkey'],
       before: [],
@@ -263,6 +346,7 @@ describe('which keys move', () => {
 
   test('a retired column’s key moves too: its column left the entity and not the table', () => {
     const retired = tableOf('tags', [], { retired: ['c'] });
-    expect(under([posts(WIDE), retired]).after).toEqual(['tags.tags_c_fkey']);
+    const both = { after: ['tags.tags_c_fkey'], before: ['tags.tags_c_fkey'] };
+    expect(under([posts(WIDE), retired])).toEqual(both);
   });
 });

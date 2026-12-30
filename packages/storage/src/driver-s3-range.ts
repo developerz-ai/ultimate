@@ -6,7 +6,7 @@
 import { renderThrowable } from '@ultimat3/core';
 import type { StorageRead } from './driver';
 import { type S3Refusal, type S3WireOptions, sendSigned } from './driver-s3-signed';
-import { objectOf } from './driver-s3-stream';
+import { discardBody, objectOf } from './driver-s3-stream';
 import { rangeTooLarge, rangeUnsatisfiable } from './errors-range';
 import type { ByteRange } from './range';
 
@@ -23,15 +23,6 @@ export interface S3RangeDeps {
 }
 
 const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+)$/;
-
-/** An answer refused before its body is read: the body is dropped, never left on the socket. */
-async function discardBody(response: Response): Promise<void> {
-  try {
-    await response.body?.cancel();
-  } catch {
-    // A body that cannot be cancelled is already done: the refusal is the answer either way.
-  }
-}
 
 /**
  * The window asked, CAPPED at `maxGetBytes` before it is sent: the ceiling bounds the range, and the

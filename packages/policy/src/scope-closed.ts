@@ -2,18 +2,65 @@
 // comparison the caller has no value for (`actor?.orgId` of somebody in no org) admits no row, wherever in
 // the tree it stands. All but `neq`, which every reader answers alike and a released app may show.
 
-import type { ScopeNode } from './scope';
+import { PolicyError } from './errors';
+import type { ScopeAnd, ScopeNode, ScopeOr, ScopeVia } from './scope';
 
 /** The operators that compare. An unknown one is not closed over: the read refuses it by name. */
 const COMPARES: ReadonlySet<string> = new Set(['eq', 'neq', 'in', 'gt', 'gte', 'lt', 'lte']);
 
-/** Whether a node compares anything to `undefined`, itself or below. */
+/** Written, that is. A key that says `undefined` says nothing. */
+const has = (node: ScopeNode, key: string): boolean => Reflect.get(node, key) !== undefined;
+const isOr = (node: ScopeNode): node is ScopeOr => has(node, 'or');
+const isAnd = (node: ScopeNode): node is ScopeAnd => has(node, 'and');
+const isVia = (node: ScopeNode): node is ScopeVia => has(node, 'via');
+/** Either hop, `none` past the type: what is below it is in `where`. */
+const isHop = (node: ScopeNode): node is ScopeVia => has(node, 'where');
+
+/**
+ * Typed as any one of them, a literal of two compiles: `{ column, op, value, or: […] }`. One would be handed
+ * down and the other not, so the read would answer the rows it was there to keep out. Entity refuses the same
+ * node by its own code; a list in memory and a live screen have only this.
+ */
+function assertOneShape(node: ScopeNode): void {
+  const shapes = ['or', 'and', 'via', 'none'].filter((key) => has(node, key));
+  const named = shapes.map((key) => `\`${key}\``);
+  if (['column', 'op', 'value'].some((key) => has(node, key))) named.push('a condition');
+  if (has(node, 'where') && !isVia(node) && !has(node, 'none')) named.push('`where`');
+  if (named.length < 2) return;
+  throw new PolicyError({
+    code: 'X_POLICY_PREDICATE_NON_ANSWER',
+    cause: `a scope returned one node of two shapes, ${named.join(' and ')}: only one of them would be read, and the rows the other keeps out would be answered`,
+    fix: 'scoped(rule, (actor) => [{ and: [{ column, op, value }, { or: [ … ] }] }])   // one shape a node, side by side in an `and` where all must hold, in an `or` where any may',
+  });
+}
+
+/**
+ * Whether a value is missing, itself or anywhere inside: `{ org: undefined }` is sent as `{}`, another
+ * question than the one asked. An object that writes its own JSON (a `Date`, a library's) is its own business.
+ * `seen` is the bound: each object is looked into once, so a cycle ends.
+ */
+const missing = (value: unknown): boolean => {
+  const seen = new Set<object>();
+  const waiting: unknown[] = [value];
+  while (waiting.length > 0) {
+    const one = waiting.pop();
+    if (one === undefined) return true;
+    if (typeof one !== 'object' || one === null || seen.has(one)) continue;
+    seen.add(one);
+    if (ArrayBuffer.isView(one) || typeof Reflect.get(one, 'toJSON') === 'function') continue;
+    // One by one: a list spread into a call is as many arguments as it has members.
+    for (const each of Object.values(one)) waiting.push(each);
+  }
+  return false;
+};
+
+/** Whether a node compares anything to a value that is missing, itself or below. */
 const lacksValue = (node: ScopeNode): boolean => {
-  if ('or' in node) return node.or.some(lacksValue);
-  if ('and' in node) return node.and.some(lacksValue);
-  if ('where' in node) return node.where.some(lacksValue);
+  if (isOr(node)) return node.or.some(lacksValue);
+  if (isAnd(node)) return node.and.some(lacksValue);
+  if (isHop(node)) return node.where.some(lacksValue);
   if (!COMPARES.has(node.op)) return false;
-  return node.value === undefined || (Array.isArray(node.value) && node.value.includes(undefined));
+  return missing(node.value);
 };
 
 /**
@@ -36,26 +83,31 @@ const negated = (node: ScopeNode, each: (one: ScopeNode) => ScopeNode): ScopeNod
  * reads that way today, and an empty page is a break. Closing it like the others is the next major's.
  */
 export const closedNode = (node: ScopeNode, sayUnequal: (column: string) => void): ScopeNode => {
+  assertOneShape(node);
   const each = (one: ScopeNode): ScopeNode => closedNode(one, sayUnequal);
-  if ('or' in node) return Object.freeze({ or: Object.freeze(node.or.map(each)) });
-  if ('and' in node) return Object.freeze({ and: Object.freeze(node.and.map(each)) });
-  if ('via' in node) {
+  if (isOr(node)) return Object.freeze({ or: Object.freeze(node.or.map(each)) });
+  if (isAnd(node)) return Object.freeze({ and: Object.freeze(node.and.map(each)) });
+  if (isVia(node)) {
     return Object.freeze({
       via: Object.freeze({ ...node.via }),
       where: Object.freeze(node.where.map(each)),
     });
   }
-  if ('none' in node) return negated(node, each);
-  // The list may be a fact of the actor, which changes while the read is on its way.
-  if (Array.isArray(node.value)) {
-    const value = Object.freeze(node.value.filter((one) => one !== undefined));
-    return Object.freeze({ ...node, value });
-  }
+  if (has(node, 'none')) return negated(node, each);
   if (node.op === 'neq' && node.value === undefined) sayUnequal(node.column);
   // SQL reads `= undefined` as no row and a live screen's matcher as `is null`. Said as the empty list it
-  // is no row to every reader. A written `null` is a value.
-  else if (node.value === undefined && COMPARES.has(node.op)) {
+  // is no row to every reader. A written `null` is a value. `in` alone asks member by member, so it alone
+  // goes on without the missing one: any other operator's list is one value, and a shorter one is another.
+  else if (
+    lacksValue(node) &&
+    node.op !== 'neq' &&
+    !(node.op === 'in' && Array.isArray(node.value))
+  ) {
     return Object.freeze({ column: node.column, op: 'in', value: Object.freeze([]) });
   }
-  return Object.freeze({ ...node });
+  // Copied: the list may be a fact of the actor, which changes while the read is on its way.
+  if (!Array.isArray(node.value)) return Object.freeze({ ...node });
+  const list: readonly unknown[] = node.value;
+  const value = node.op === 'in' ? list.filter((one) => !missing(one)) : [...list];
+  return Object.freeze({ ...node, value: Object.freeze(value) });
 };

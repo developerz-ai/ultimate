@@ -51,9 +51,9 @@ const buildsConcurrently = (
   if (entity.partition !== undefined) return false;
   if (index.concurrently !== false) return true;
   // The replacement of an index foreign keys stand on goes in the step that moves them, whatever it
-  // says: built ahead of it, its `down` would drop it with the keys still on it.
-  const moved = [underKeys.before, underKeys.after];
-  return index.unique && moved.some((keys) => keys(entity.table, index.columns).length > 0);
+  // says: built ahead of it, its `down` would drop it with the keys still on it, one this migration
+  // gave up among them, since `down` adds that one while both indexes stand and it takes the older.
+  return index.unique && underKeys.held(entity.table, index.columns);
 };
 
 /**

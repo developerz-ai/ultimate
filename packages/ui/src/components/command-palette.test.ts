@@ -152,7 +152,8 @@ describe('CommandPalette', () => {
   test('no items renders the empty text instead of a list, and the Esc hint is a <kbd>', () => {
     const nodes = renderNodes(CommandPalette, { ...base, open: true, items: [] });
     expect(byTag(nodes, 'ul')).toHaveLength(0);
-    expect(one(byTag(nodes, 'p'), 'empty').props['children']).toBe('No matches');
+    const said = one(byTag(nodes, 'p'), 'empty').props['children'];
+    expect(typeof said === 'function' ? said() : said).toBe('No matches');
     expect(one(byTag(nodes, 'kbd'), 'esc').props['children']).toBe('Esc');
   });
 

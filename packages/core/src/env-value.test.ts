@@ -71,6 +71,33 @@ describe("a url's own pattern", () => {
     }
   });
 
+  // Resetting the declaration's own `lastIndex` threw a TypeError out of the boot.
+  test('a frozen pattern is read, whatever its flags, and left as it was declared', () => {
+    for (const pattern of [/^https:/, /^https:/g, /https:/y]) {
+      pattern.lastIndex = 3;
+      const frozen = { HOOK: { type: 'url', pattern: Object.freeze(pattern) } } as const;
+      for (const _ of [1, 2]) {
+        expect(checkEnv(frozen, { env: { HOOK: 'https://a.test' } }).warnings).toBeUndefined();
+        expect(checkEnv(frozen, { env: { HOOK: 'http://a.test' } }).warnings).toHaveLength(1);
+      }
+      expect(pattern.lastIndex).toBe(3);
+    }
+  });
+
+  test('the line says what happens to the value: handed over as it is, refused next major', () => {
+    const lines: string[] = [];
+    const release = installLogSink((line) => lines.push(line));
+    try {
+      const HOOK_SAID = { type: 'url', pattern: /^https:/ } as const;
+      const env = defineEnv({ HOOK_SAID }, { env: { HOOK_SAID: 'http://a.test' } });
+      expect(env.HOOK_SAID).toBe('http://a.test');
+    } finally {
+      release();
+    }
+    expect(lines[0]).toContain('the app boots and is handed each value as it is set');
+    expect(lines[0]).not.toContain('the first call that reads one fails');
+  });
+
   test('a url that is not one is still refused', () => {
     expect(issuesOf(schema, { HOOK_URL: 'hooks' })).toEqual([
       'HOOK_URL: an absolute URL matching /^https:/g',

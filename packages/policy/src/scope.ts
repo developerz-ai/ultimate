@@ -32,7 +32,8 @@ export interface ScopeCondition<R = unknown> {
   readonly op: ScopeOperator;
   /**
    * Absent for `is-null` / `is-not-null`; an array for `in`. Always bound, never spliced. `undefined`
-   * (`actor?.orgId` of nobody) admits no row, whichever the operator; `null` is a value.
+   * (`actor?.orgId` of nobody) admits no row, but for `neq`: every row whose column is not empty, until the
+   * next major (`SCOPE_NO_VALUE`). `null` is a value.
    */
   readonly value?: unknown;
 }
@@ -183,7 +184,8 @@ const sayUnequal = (policy: ScopedTree, column: string, reader: string | undefin
     ...(reader === undefined ? {} : { reader }),
     column,
     cause: `the scope of ${policy.label} asks for the rows whose ${column} differs from undefined, a value this caller does not have, so it admits every row whose ${column} is not empty; the next major admits none`,
-    fix: `scoped(rule, (actor) => actor === null ? [{ column: ${named}, op: 'is-not-null' }] : [{ column: ${named}, op: 'neq', value: actor.id }])   # the rows it admits today, asked for by name; { op: 'in', value: [] } admits none`,
+    // Never a guess at what is compared: `actor.id` pasted where `actor.orgId` stood answers other rows.
+    fix: `[value === undefined ? { column: ${named}, op: 'is-not-null' } : { column: ${named}, op: 'neq', value }]   # value: what the scope compares ${column} to now, kept as it is. The rows it admits today, asked for by name; { column: ${named}, op: 'in', value: [] } in the first arm admits none`,
   });
 };
 

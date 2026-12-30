@@ -47,6 +47,10 @@ export interface BarExtent {
 const positive = (value: number | null | undefined): number =>
   Math.max(0, finiteOrNull(value) ?? 0);
 
+/** A stack's running sum, held at the largest number there is: past it is `Infinity`, which has no place. */
+const stackedOn = (sum: number, value: number): number =>
+  Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE, sum + value));
+
 /** Folds `also` (reference values) into a range, keeping it non-empty. */
 function widened(min: number, max: number, also: readonly number[]): BarExtent {
   const lo = Math.min(min, ...also);
@@ -64,7 +68,7 @@ export function barExtent(points: readonly ChartPoint[], also: readonly number[]
   for (const point of points) {
     const value = finiteOrNull(point.value);
     if (value !== null && value < 0) min = Math.min(min, value);
-    max = Math.max(max, positive(value) + positive(point.secondary));
+    max = Math.max(max, stackedOn(positive(value), positive(point.secondary)));
   }
   return widened(min, max, also);
 }
@@ -100,8 +104,8 @@ export function stackedExtent(
     let down = 0;
     for (const one of series) {
       const value = finiteOrNull(one.values[k]) ?? 0;
-      if (value < 0) down += value;
-      else up += value;
+      if (value < 0) down = stackedOn(down, value);
+      else up = stackedOn(up, value);
     }
     min = Math.min(min, down);
     max = Math.max(max, up);
@@ -109,9 +113,13 @@ export function stackedExtent(
   return widened(min, max, also);
 }
 
-/** The y of `value` in the plot. */
+/**
+ * The y of `value` in the plot. In halves, which are exact: the distance between the largest gain
+ * and the largest loss is a number none can hold.
+ */
 export function valueY(value: number, extent: BarExtent): number {
-  return BAR_CHART.top + ((extent.max - value) / (extent.max - extent.min)) * BAR_CHART.plot;
+  const max = extent.max / 2;
+  return BAR_CHART.top + ((max - value / 2) / (max - extent.min / 2)) * BAR_CHART.plot;
 }
 
 /** The y of the zero line — the plot's floor for an all-positive chart. */
@@ -163,7 +171,7 @@ export function secondaryRects(
     const value = positive(point.secondary);
     if (value === 0) return null;
     const base = valueY(positive(point.value), extent);
-    const top = valueY(positive(point.value) + value, extent);
+    const top = valueY(stackedOn(positive(point.value), value), extent);
     return { x: index * (width + gap), y: top, width, height: base - top };
   });
 }
@@ -202,19 +210,21 @@ export function stackedBarRects(
 ): readonly (readonly (BarRect | null)[])[] {
   const { width, gap } = slots(keyCount);
   const stacks = Array.from({ length: keyCount }, () => ({ up: 0, down: 0 }));
-  const allZero = stacks.map((_, k) => series.every((one) => !finiteOrNull(one.values[k])));
+  // Per key, the series that draws the stub: the first known one, where no known value is a size.
+  const stub = stacks.map((_, k) =>
+    series.some((one) => finiteOrNull(one.values[k]))
+      ? -1
+      : series.findIndex((one) => finiteOrNull(one.values[k]) !== null),
+  );
   return series.map((one, s) =>
     stacks.map((stack, k) => {
       const value = finiteOrNull(one.values[k]);
       const x = k * (width + gap);
       if (value === null) return null;
-      if (value === 0) {
-        const first = series.findIndex((other) => finiteOrNull(other.values[k]) !== null);
-        return allZero[k] === true && first === s ? barAt(x, width, 0, extent) : null;
-      }
+      if (value === 0) return stub[k] === s ? barAt(x, width, 0, extent) : null;
       const side = value < 0 ? 'down' : 'up';
       const from = valueY(stack[side], extent);
-      stack[side] += value;
+      stack[side] = stackedOn(stack[side], value);
       const to = valueY(stack[side], extent);
       return { x, y: Math.min(from, to), width, height: Math.abs(from - to) };
     }),

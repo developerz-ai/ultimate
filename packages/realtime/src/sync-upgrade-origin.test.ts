@@ -290,11 +290,13 @@ describe('the origin refusal', () => {
   const refusal = (asked: string | null, admitted: readonly string[] = []) =>
     new SocketOriginRefusedError({ reason: 'x', asked, admitted });
 
-  // A fix is a command an agent can run, never a sentence — and it names the origin that asked.
-  test('its fix is the export that admits the origin that asked', () => {
-    expect(refusal('https://app.example.com').fix).toStartWith(
-      'export APP_URL=https://app.example.com ',
-    );
+  // A fix is a command an agent can run, never a sentence — so it never holds what the caller sent:
+  // `export APP_URL=<whoever asked>` admits any page that cares to ask.
+  test('its fix declares the app`s own origin, and does not hold the one that asked', () => {
+    const { fix } = refusal('https://app.example.com');
+    expect(fix).toStartWith('export APP_URL=https://www.example.com ');
+    expect(fix).toContain('syncNode({ allowedOrigins })');
+    expect(fix).not.toContain('app.example.com');
   });
 
   test('its cause names the origin that asked and every origin the node admits', () => {
@@ -316,9 +318,7 @@ describe('the origin refusal', () => {
       const error = refusal(hostile);
       expect(`${error.cause}${error.fix}`).not.toContain('$(');
       expect(`${error.cause}${error.fix}`).not.toContain('[');
-      if (URL.parse(hostile) === null || hostile.includes('[')) {
-        expect(error.fix).toStartWith('export APP_URL=https://www.example.com ');
-      }
+      expect(error.fix).toBe(refusal(null).fix);
     });
   }
 });

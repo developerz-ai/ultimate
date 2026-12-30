@@ -167,6 +167,18 @@ describe('unit · a route built by the app’s own function', () => {
     expect(routeFor('/billing')).toBeUndefined();
   });
 
+  test('a page that throws before its route leaves no island to the next page', async () => {
+    // `billing` loads first, and dies between its two `island()` calls and its `defineRoute`.
+    const thrown = 'export const config = memberRoute({';
+    await write({
+      [BILLING]: page('Billing').replace(thrown, `JSON.parse('{');\n${thrown}`),
+    });
+    const { findings } = await loadApp(root);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.at).toContain(BILLING);
+    expect(routeFor('/members')?.islands).toHaveLength(2);
+  });
+
   test('a save to the wrapper reaches every page built by it, with no restart', async () => {
     // What `x dev` turns on before its first scan; `resetAppLoad` forgets what it recorded.
     enableReloadTracking(true);

@@ -94,9 +94,19 @@ describe.skipIf(primaryUrl === '' || standbyUrl === '')(
 
     test('a transaction finds out on the connection it held', async () => {
       const [client, address] = onDemoted(2);
-      const inTransaction = () => withTransaction((tx) => tx.execute(write), { client });
-      expect(await stateOf(inTransaction())).toBe('25006');
-      address.to = primaryUrl;
+      const inTransaction = (held?: () => void) =>
+        withTransaction(
+          async (tx) => {
+            // BEGIN was answered, so the connection is the old node's whatever the address says now.
+            held?.();
+            await tx.execute(write);
+          },
+          { client },
+        );
+      const switched = () => {
+        address.to = primaryUrl;
+      };
+      expect(await stateOf(inTransaction(switched))).toBe('25006');
       expect(await writtenWithin(inTransaction)).toBe('written');
     });
 

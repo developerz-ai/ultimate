@@ -5,7 +5,7 @@
  * to in the legacy handshake (`initialize`, `Mcp-Session-Id`, re-initialized once on a 404).
  */
 
-import { finiteCount, isJsonObject, isUltimateError, tryUseContext } from '@ultimat3/core';
+import { finiteCount, isJsonObject, isUltimateError, logger, tryUseContext } from '@ultimat3/core';
 import type { OutboundFetch } from '@ultimat3/core/outbound';
 import { outboundResponse } from '@ultimat3/core/outbound';
 import { contentRefusal, eraRefusal, headersRefused, modernErrorCode } from './remote-era';
@@ -444,7 +444,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
       params: { requestId },
     };
     post(notice, headers, undefined).catch((error: unknown) => {
-      tryUseContext()?.logger.warn('mcp.remote.cancel_unsent', {
+      (tryUseContext()?.logger ?? logger).warn('mcp.remote.cancel_unsent', {
         server: options.name,
         tool,
         code: isUltimateError(error) ? error.code : 'unknown',

@@ -9,12 +9,12 @@ import { stringField } from '@ultimat3/core';
 import { readCommandName } from './dev-command-name';
 import { fileId } from './dev-file-id';
 import { startedOf } from './dev-lock-identity';
-import { dropPresence, readHost } from './dev-lock-presence';
+import { dropPresence, type LockedHost, readLockedHost, writtenHere } from './dev-lock-presence';
 
 /** Where the running dev server records itself, inside the state directory it already owns. */
 export const DEV_LOCK_FILE = 'dev.lock';
 
-export interface DevLock {
+export interface DevLock extends LockedHost {
   readonly pid: number;
   readonly port: number;
   readonly url: string;
@@ -33,8 +33,6 @@ export interface DevLock {
   readonly supervisor?: LockedProcess;
   /** The supervisor has the lock and starts nothing until the next save: nobody has the database. */
   readonly waiting?: true;
-  /** The host it was written on: a pid of a container means nothing outside it (`heldElsewhere`). */
-  readonly host?: string;
   /** The state directory it was written in: `cp -r` takes the lock of a running `x dev` along. */
   readonly dir?: LockedDir;
   /** The command that holds it (`x mcp serve` boots a server too, to take pictures of). */
@@ -65,7 +63,6 @@ export const parseLock = (raw: string): DevLock | null => {
     if (typeof value.pid !== 'number' || typeof value.port !== 'number') return null;
     const { supervisor, dir } = value;
     const command = readCommandName(value.command);
-    const host = readHost(value.host);
     return {
       pid: value.pid,
       port: value.port,
@@ -76,7 +73,7 @@ export const parseLock = (raw: string): DevLock | null => {
         ? { supervisor: { pid: supervisor.pid, ...startTime(supervisor) } }
         : {}),
       ...(value.waiting === true ? { waiting: true } : {}),
-      ...(host === undefined ? {} : { host }),
+      ...readLockedHost(value),
       ...(typeof dir?.path === 'string' && typeof dir.id === 'string'
         ? { dir: { path: dir.path, id: dir.id } }
         : {}),
@@ -150,7 +147,11 @@ export const writtenLock = (stateDir: string): DevLock | undefined => {
  * Whether the lock still names this process. `.x` may be deleted under a running `x dev`, and the
  * next one's lock lies there then: it is not this process's to stamp, hand over or remove.
  */
-export const holdsLock = (stateDir: string): boolean => writtenLock(stateDir)?.pid === process.pid;
+export const holdsLock = (stateDir: string): boolean => {
+  const lock = writtenLock(stateDir);
+  // Two containers of one image number their processes alike.
+  return lock?.pid === process.pid && writtenHere(lock);
+};
 
 /**
  * The lock a LIVE `x dev` holds on this state directory, or `undefined` — for a command that must
@@ -207,11 +208,13 @@ export const handOver = (stateDir: string, held: DevLock): void => {
  * the real one.
  */
 export const clearLock = (stateDir: string): void => {
-  dropPresence(stateDir);
-  if (!holdsLock(stateDir)) return;
   try {
-    unlinkSync(lockPath(stateDir));
+    if (holdsLock(stateDir)) unlinkSync(lockPath(stateDir));
   } catch {
     // Never written, already removed, or removed by a concurrent shutdown. Nothing to report.
+  } finally {
+    // After the lock: one still there and held by nobody is another container's to clear and claim,
+    // and the unlink above would then remove the claim it made.
+    dropPresence(stateDir);
   }
 };

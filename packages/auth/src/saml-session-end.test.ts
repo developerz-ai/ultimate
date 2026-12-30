@@ -8,7 +8,7 @@ import { authenticate, defineAuth } from './auth';
 import { caught } from './auth-fixture';
 import { identityProviderRoutes } from './identity-provider-routes';
 import { memoryAuthAdapter } from './memory-adapter';
-import { totpCode, totpStep } from './mfa';
+import { generateRecoveryCodes, totpCode, totpStep } from './mfa';
 import { completeMfa } from './mfa-challenge';
 import { MFA_CHALLENGE_COOKIE } from './mfa-handoff';
 import { saveTotpSecret } from './mfa-secret';
@@ -132,6 +132,65 @@ describe('samlIdentityProvider({ honourSessionEnd: true })', () => {
     // The challenge itself is over: a wrong code answers the same code, with another cause.
     expect(refused?.cause).toContain('challenge');
     expect(refused?.code).toBe('X_UNAUTHENTICATED');
+    expect(await adapter.listSessions(id)).toEqual([]);
+  });
+
+  // The assertion is judged as it arrives, and an account may be written before the session is.
+  test('one that ends while the sign-in is still under way opens nothing', async () => {
+    const { adapter, clock, signIn } = await setup(true);
+    const link = adapter.linkAccount.bind(adapter);
+    adapter.linkAccount = async (account) => {
+      clock.advance(60_000);
+      return await link(account);
+    };
+    const answer = await signIn(new Date(SAML_NOW.getTime() + 60_000));
+    expect(answer.status).toBe(401);
+    expect(((await answer.json()) as { code: string }).code).toBe('X_UNAUTHENTICATED');
+    expect(answer.headers.getSetCookie().join('\n')).not.toContain('__Host-x_session=');
+    const user = await adapter.findUserByEmail('ada@corp.example');
+    expect(await adapter.listSessions(user?.id ?? '')).toEqual([]);
+  });
+
+  test('one that ends while a code is being checked costs no recovery code, and opens nothing', async () => {
+    const { auth, adapter, clock, signIn, cookieOf } = await setup(true);
+    await signIn(inHours(1));
+    const id = (await adapter.findUserByEmail('ada@corp.example'))?.id ?? '';
+    await saveTotpSecret(auth, id, TOTP_SECRET);
+    const { codes, hashes } = generateRecoveryCodes();
+    await adapter.updateUser(id, { recoveryCodeHashes: hashes });
+    await adapter.deleteSessionsForUser(id);
+    const challengeFor = async (ms: number): Promise<string> => {
+      const line = cookieOf(
+        await signIn(new Date(clock.now().getTime() + ms)),
+        MFA_CHALLENGE_COOKIE,
+      ).split(';')[0];
+      return decodeURIComponent((line ?? '').slice((line ?? '').indexOf('=') + 1));
+    };
+    const held = async () => (await adapter.findUserById(id))?.recoveryCodeHashes.length;
+
+    // Over while the account is read, before a code is looked at.
+    let challenge = await challengeFor(60_000);
+    const read = adapter.findUserById.bind(adapter);
+    adapter.findUserById = async (of) => {
+      clock.advance(60_000);
+      return await read(of);
+    };
+    const refused = await caught(() => completeMfa(auth, challenge, codes[0] ?? ''));
+    adapter.findUserById = read;
+    expect(refused?.code).toBe('X_UNAUTHENTICATED');
+    expect(await held()).toBe(10);
+
+    // Over while the code is spent: the code is gone, and still no session that is already dead.
+    challenge = await challengeFor(60_000);
+    const consume = adapter.consumeRecoveryCode.bind(adapter);
+    adapter.consumeRecoveryCode = async (...code) => {
+      clock.advance(60_000);
+      return await consume(...code);
+    };
+    const late = await caught(() => completeMfa(auth, challenge, codes[1] ?? ''));
+    expect(late?.code).toBe('X_UNAUTHENTICATED');
+    expect(late?.cause).toContain('identity provider');
+    expect(await held()).toBe(9);
     expect(await adapter.listSessions(id)).toEqual([]);
   });
 

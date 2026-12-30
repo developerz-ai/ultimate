@@ -8,7 +8,7 @@
 ### Changed
 
 - `@ultimat3/core`: a refused environment variable names the rule its value broke: `CODE is not a non-empty string matching /^[A-Z]{3}$/`, `WORKERS is not an integer >= 1 and <= 10`. It named the type alone, which the value already was.
-- `@ultimat3/core`: a `url` variable's own `pattern` was declared and read by nothing. A value it does not match now boots with the `env.unusable` warning; the next major refuses it ([Configuration](https://github.com/developerz-ai/ultimate/wiki/Configuration)).
+- `@ultimat3/core`: a `url` variable's own `pattern` was declared and read by nothing. A value set in the environment that it does not match now boots with the `env.unusable` warning, and is handed to the app as it is; the next major refuses it. A `default` is yours, and is not checked ([Configuration](https://github.com/developerz-ai/ultimate/wiki/Configuration)).
 
 ### Fixed
 

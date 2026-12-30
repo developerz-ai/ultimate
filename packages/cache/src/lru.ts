@@ -23,8 +23,9 @@ import { decodeCacheValue, encodeCacheValue } from './value-codec';
 
 export interface LruOptions {
   /**
-   * Byte budget for the whole tier, default 64 MiB: for the keys and values, and as much again for
-   * the bookkeeping of holding them, which is most of what a cache of very small entries costs.
+   * Byte budget for the whole tier, default 64 MiB: for the keys and values, and as much again, 1 MiB
+   * at least, for the bookkeeping of holding them, which is most of what a cache of very small entries
+   * costs.
    */
   readonly maxBytes?: number;
   /** Applied when a `set` omits `ttlMs`. Default 60s — stale-by-default is safer here. */
@@ -192,6 +193,13 @@ export class LruCache {
     if (bytes > this.maxBytes) {
       throw new CacheTooLargeError({ key, bytes, maxBytes: this.maxBytes, tier: 'lru' });
     }
+    // Its tags alone may not fit: let in, it would push out every other entry and then itself.
+    const tags = options.tags ?? [];
+    const overhead = overheadOf(tags);
+    if (overhead > this.maxOverhead()) {
+      const over = { bytes: overhead, maxBytes: this.maxOverhead(), tags: tags.length };
+      throw new CacheTooLargeError({ key, tier: 'lru', ...over });
+    }
 
     // Validate BEFORE evicting the entry being replaced: a rejected write must leave the cache
     // exactly as it found it, or `X_CACHE_TTL_INVALID` also silently drops a live, valid value.
@@ -204,14 +212,14 @@ export class LruCache {
       text,
       bytes,
       expiresAt: nowMs(this.clock) + ttl,
-      tags: options.tags ?? [],
+      tags,
       prev: undefined,
       next: undefined,
     };
 
     this.map.set(key, node);
     this.bytes += bytes;
-    this.overhead += overheadOf(node.tags);
+    this.overhead += overhead;
     this.pushFront(node);
     for (const owned of node.tags) {
       index(this.tagIndex, serializeTag(owned), key);
@@ -284,11 +292,14 @@ export class LruCache {
     };
   }
 
-  /** Text within `maxBytes`, and the bookkeeping within as much again: twice the budget at most. */
+  /** What the bookkeeping may cost: as much as the text, and 1 MiB where `maxBytes` is under it. */
+  private maxOverhead(): number {
+    return Math.max(this.maxBytes, MIN_OVERHEAD_BYTES);
+  }
+
+  /** The text over `maxBytes`, or the bookkeeping over its own allowance. */
   private overBudget(): boolean {
-    return (
-      this.bytes > this.maxBytes || this.overhead > Math.max(this.maxBytes, MIN_OVERHEAD_BYTES)
-    );
+    return this.bytes > this.maxBytes || this.overhead > this.maxOverhead();
   }
 
   private pushFront(node: LruNode): void {

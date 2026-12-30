@@ -276,8 +276,10 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or undefined fo
   must declare `shared:` or `global:`, else `X_TENANCY_UNSCOPED`.
 - **A comparison with no value admits no row**, `As of 2026-12`. `value: actor?.orgId` is `undefined` for a
   signed-out caller and for one in no org. `eq`, `in`, `gt`, `gte`, `lt` and `lte` now answer it with no row
-  on every read, and an `undefined` in an `in` list is left out of it. `eq` and `in` used to show each row
+  on every read, and an `undefined` in an `in` list is left out of it. A list compared by any other operator is one value, of a JSON column: one that holds an `undefined`, at any depth, admits no row: `{ org: undefined }` is stored as `{}`, and asked for that. `eq` and `in` used to show each row
   whose column is empty on some reads. To ask for those rows, write `{ column: 'orgId', op: 'is-null' }`.
+- **One shape a node**, `As of 2026-12`: a condition, an `or`, an `and` or a `via`. A literal of two compiles, and
+  only one of them was read. It is `X_POLICY_PREDICATE_NON_ANSWER` now; write `{ and: [ …, { or: [ … ] }] }`.
 - **All but `neq`**: compared with no value it admits every row that has one, as it always has, so "not
   mine" on a public page keeps its rows. It logs `policy.scope_no_value` once, naming the policy, because the
   next major admits none. Say which you mean: `op: 'is-not-null'` for those rows, `op: 'in', value: []` for none.

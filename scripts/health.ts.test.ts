@@ -99,6 +99,7 @@ describe('unit · health · healthAt over injected readers', () => {
             },
           ],
         },
+        ciRuns: [],
       }),
     });
     expect(result.ok).toBe(false);

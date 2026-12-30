@@ -114,6 +114,13 @@ describe('what a sum keeps', () => {
     });
     expect(readTokens({ ...counts, inputTokens: -1 })).toBeUndefined();
     expect(readTokens({ ...counts, unreported: 'yes' })).toEqual(counts);
+    // A getter that throws, as any read of a revoked proxy does.
+    const gone = Proxy.revocable<string[]>([], {});
+    gone.revoke();
+    const hostile = Object.defineProperty({ ...counts }, 'unreported', {
+      get: () => gone.proxy.length,
+    });
+    expect(readTokens(hostile)).toEqual(counts);
   });
 });
 

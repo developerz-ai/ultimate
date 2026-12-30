@@ -5,7 +5,9 @@
 import { test } from 'bun:test';
 import type { CacheTier } from '@ultimat3/cache';
 import { ctxOf, runWithContext } from '@ultimat3/core';
+import { paced } from '@ultimat3/core/test-pace';
 import { CACHE_TIER_CHECKS } from './cache-tier-conformance-checks';
+import { ELAPSE_TEST_MS } from './conformance-elapse';
 import { holdTo } from './conformance-rule';
 import type { SharedExamples } from './shared-examples';
 import { sharedExamples } from './shared-examples';
@@ -19,9 +21,14 @@ export const cacheTierConformance: SharedExamples<CacheTier | Promise<CacheTier>
   SUITE.examples,
   (subject) => {
     for (const check of CACHE_TIER_CHECKS) {
-      test(check.name, async () => {
-        await runWithContext(ctxOf(), () => holdTo(SUITE, check, subject));
-      });
+      const deadline = check.addedInMinor === true ? paced(ELAPSE_TEST_MS) : undefined;
+      test(
+        check.name,
+        async () => {
+          await runWithContext(ctxOf(), () => holdTo(SUITE, check, subject));
+        },
+        deadline,
+      );
     }
   },
 );

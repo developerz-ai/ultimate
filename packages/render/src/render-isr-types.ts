@@ -26,7 +26,8 @@ export interface IsrRendered {
   /**
    * With `noStore`: the copy the store holds of this page stays, and is answered while later requests
    * try again — what `noStore(data, { keepStored: true })` becomes. Read as a 5xx is, but for the
-   * status: a visitor who had no copy to fall back on is answered this page, a 200.
+   * status: a visitor with no copy to fall back on is answered this page under the status the render
+   * gave it, a 200 unless `withStatus` said another.
    */
   readonly keepStored?: boolean;
 }

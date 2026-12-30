@@ -58,7 +58,7 @@ A rule marked `†` has its full text in [`docs/history/storage-rules.md`](../..
 | `metadata-header.ts` | which metadata s3 can carry: s3 refuses the rest, local and memory warn, as 34.0.0 refuses on all three (`METADATA`, the fixture both majors read) |
 | `driver-s3.ts` | the s3 disk: Bun where it can, the signed wire where it cannot |
 | `driver-s3-client.ts` | `S3*Like` + `buildClient`, lazy (import never opens a socket) |
-| `driver-s3-stream.ts` | one object as the provider answers it: `headS3Object`, `streamS3Body`, `readS3Body`, `objectOf` |
+| `driver-s3-stream.ts` | one object as the provider answers it: `headS3Object`, `streamS3Body`, `readS3Object`, `objectOf` |
 | `driver-s3-signed.ts` | signed requests: Bun's addressing restated, `requireEnv`, `fetch`, refusal as `S3Error` fields |
 | `driver-s3-lock.ts` | the signed PUT's headers; `?retention` / `?legal-hold` |
 | `driver-s3-copy.ts` / `copy-condition.ts` | `copy(…, { ifMatch, ifAbsent })`: a signed CopyObject; what every disk asks of the two keys, `copy(key, key)` included |

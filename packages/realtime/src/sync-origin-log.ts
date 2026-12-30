@@ -4,6 +4,7 @@
 
 import { type Clock, logger, systemClock } from '@ultimat3/core';
 import type { SocketOriginRefusedError } from './errors';
+import type { Rng } from './thundering-herd';
 
 const WINDOW_MS = 60_000;
 /**
@@ -11,37 +12,75 @@ const WINDOW_MS = 60_000;
  * may not write a line per dial; past one, because it may not keep the app's own out of the log either.
  */
 const MAX_SAID = 8;
+/** Origins kept that a full window had no line for. */
+const MAX_UNHEARD = 64;
 
-/** Each origin once a minute, eight of them at most, with how many refusals went unsaid before it. */
+/**
+ * Each origin once a minute, eight of them at most, with how many refusals went unsaid before it.
+ *
+ * The app's own pages dial again and again, a made-up origin once. So of those a full window had no line
+ * for a sample is kept, and one line of every later window is for an origin that comes back: however
+ * long the scan goes on, the app's own gets its turn.
+ */
 export class OriginRefusals {
   readonly #clock: Pick<Clock, 'monotonic'>;
+  readonly #rng: Rng;
   /** By cause, which names the origin as a URL parser read it and nothing else the caller wrote. */
   readonly #said = new Set<string>();
+  /** From the windows before this one. */
+  #unheard = new Set<string>();
+  /** Of this one: each refusal past the last line is as likely to be in it as any other. */
+  #sample: string[] = [];
+  #passed = 0;
   #since: number | undefined;
   #unsaid = 0;
 
-  constructor(clock: Pick<Clock, 'monotonic'> = systemClock) {
+  constructor(clock: Pick<Clock, 'monotonic'> = systemClock, rng: Rng = Math.random) {
     this.#clock = clock;
+    this.#rng = rng;
   }
 
   refused(error: SocketOriginRefusedError): void {
     const now = this.#clock.monotonic();
-    if (this.#since === undefined || now - this.#since >= WINDOW_MS) {
-      this.#since = now;
-      this.#said.clear();
-    }
-    if (this.#said.has(error.cause) || this.#said.size >= MAX_SAID) {
+    if (this.#since === undefined || now - this.#since >= WINDOW_MS) this.#open(now);
+    const { cause } = error;
+    const back = this.#unheard.has(cause);
+    const lines = this.#unheard.size > 0 && !back ? MAX_SAID - 1 : MAX_SAID;
+    if (this.#said.has(cause) || this.#said.size >= lines) {
       this.#unsaid += 1;
+      if (!this.#said.has(cause)) this.#keep(cause);
       return;
     }
-    this.#said.add(error.cause);
+    this.#said.add(cause);
+    this.#unheard.delete(cause);
     logger.warn('sync.origin_refused', {
       code: error.code,
-      cause: error.cause,
+      cause,
       fix: error.fix,
       unsaid: this.#unsaid,
     });
     this.#unsaid = 0;
+  }
+
+  /** A new minute. Those it takes over are as many as before: which ones give way is drawn. */
+  #open(now: number): void {
+    this.#since = now;
+    this.#said.clear();
+    const kept = [...new Set([...this.#unheard, ...this.#sample])];
+    while (kept.length > MAX_UNHEARD) kept.splice(Math.floor(this.#rng() * kept.length), 1);
+    this.#unheard = new Set(kept);
+    this.#sample = [];
+    this.#passed = 0;
+  }
+
+  #keep(cause: string): void {
+    this.#passed += 1;
+    if (this.#sample.length < MAX_UNHEARD) {
+      this.#sample.push(cause);
+      return;
+    }
+    const at = Math.floor(this.#rng() * this.#passed);
+    if (at < MAX_UNHEARD) this.#sample[at] = cause;
   }
 }
 

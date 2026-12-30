@@ -5,7 +5,7 @@
 
 ### Added
 
-- `@ultimat3/entity`: `aggregateBy(columns, measures, { bucket })` on every chain, on Postgres and in memory. A money column is grouped by its currency (`'amount.currency'`), so a sum over several currencies is one answer per currency instead of a refusal. See [Several measures per group](https://github.com/developerz-ai/ultimate/wiki/Entities-And-Migrations#several-measures-per-group-one-statement).
+- `@ultimat3/entity`: `aggregateBy(columns, measures, { bucket })` on every chain, on Postgres and in memory. A sum over several currencies is one answer per currency where `'amount.currency'` is among the columns, and stays refused (`X_AGGREGATE_MIXED_CURRENCY`) in a group that holds two. See [Several measures per group](https://github.com/developerz-ai/ultimate/wiki/Entities-And-Migrations#several-measures-per-group-one-statement).
 - `@ultimat3/entity`: `{ fn: 'countDistinct', column }` counts a column's different values, in `aggregate` and `aggregateBy`.
 - `@ultimat3/entity`: a `none` hop in `andWhereNode`, the opposite of `via`. It is one `not exists` on Postgres, reads the related table under its own tenant and soft delete, and is refused where an `undefined` would make it match everything. See [`or`, a related row, and no related row](https://github.com/developerz-ai/ultimate/wiki/Entities-And-Migrations#or-a-related-row-and-no-related-row).
 

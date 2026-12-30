@@ -11,7 +11,7 @@ const DAY_MS = 86_400_000;
 export interface OwnedStores {
   readonly ledger: DeliveryLedger;
   readonly inbox: InboxStore;
-  /** The sweep: every delivery older than a day at `now`. Absent where the store has none. */
+  /** The sweep: every delivery and message older than a day at `now`. Absent where the stores have none. */
   readonly sweep?: (now: Date) => Promise<unknown>;
 }
 
@@ -122,19 +122,50 @@ export function ownedByOrg(where: string, stores: () => OwnedStores): void {
     expect(await send(claimOf('a'), now)).toBe('delivered');
   });
 
+  const messageOf = (tenant: string, createdAt = AT) => ({
+    ...{ recipient: `ana-${String(minted)}`, notifier: 'weekly', key: 'week:52' },
+    ...{ params: { of: tenant }, createdAt, tenant },
+  });
+
   test(`${where}: the inbox holds one row an org, and a replay adds none`, async () => {
     minted += 1;
     const { inbox } = stores();
-    const recipient = `ana-${String(minted)}`;
-    const add = (tenant: string) =>
-      inbox.add({
-        ...{ recipient, notifier: 'weekly', key: 'week:52', params: { of: tenant } },
-        ...{ createdAt: AT, tenant },
-      });
-    const [a, b] = [await add('a'), await add('b')];
+    const [a, b] = [await inbox.add(messageOf('a')), await inbox.add(messageOf('b'))];
     expect(a.key).toBe('week:52');
     expect(b.id).not.toBe(a.id);
-    expect([(await add('a')).id, (await add('b')).id]).toEqual([a.id, b.id]);
-    expect(await inbox.list({ recipient })).toHaveLength(2);
+    const again = [await inbox.add(messageOf('a')), await inbox.add(messageOf('b'))];
+    expect(again.map((row) => row.id)).toEqual([a.id, b.id]);
+    expect(await inbox.list({ recipient: a.recipient })).toHaveLength(2);
+  });
+
+  test(`${where}: the first org's message swept, a replay of the second's adds none`, async () => {
+    const { inbox, sweep } = stores();
+    if (sweep === undefined) return;
+    minted += 1;
+    const a = await inbox.add(messageOf('a'));
+    const later = new Date(AT.getTime() + DAY_MS / 2);
+    const b = await inbox.add(messageOf('b', later));
+    await sweep(new Date(AT.getTime() + DAY_MS + 1));
+    const ids = async () => (await inbox.list({ recipient: a.recipient })).map((row) => row.id);
+    expect(await ids()).toEqual([b.id]);
+    // The plain key is free now, and is not the second org's to take.
+    expect(await inbox.add(messageOf('b', later))).toEqual(b);
+    expect(await ids()).toEqual([b.id]);
+    // The first org's is: its own message is gone, and a replay past the window writes it anew.
+    const anew = await inbox.add(messageOf('a'));
+    expect((await ids()).toSorted()).toEqual([b.id, anew.id].toSorted());
+  });
+
+  // An app may write to the store itself, under any name and an empty key.
+  test(`${where}: a name that only looks like a place apart is answered as written`, async () => {
+    minted += 1;
+    const { inbox } = stores();
+    const notifier = JSON.stringify(['weekly', 'b', 'week:52']);
+    const { tenant, ...write } = { ...messageOf('a'), notifier, key: '' };
+    for (const message of [write, { ...write, recipient: `${write.recipient}-2`, tenant }]) {
+      expect(await inbox.add(message)).toMatchObject({ notifier, key: '' });
+      const listed = await inbox.list({ recipient: message.recipient });
+      expect(listed.map((row) => [row.notifier, row.key])).toEqual([[notifier, '']]);
+    }
   });
 }

@@ -63,8 +63,11 @@ describe('unit · shipped guard · hardcoded-secret', () => {
       '.env.development',
       '.env.example',
       '.github/workflows/ci.yml',
+      'Dockerfile',
       'app.config.ts',
+      'docker/Dockerfile',
       'docker/docker-compose.prod.yml',
+      'docker/jobs/worker.Dockerfile',
       'packages/db/seeds/dev.ts',
       'scripts/pay.sh',
     ];

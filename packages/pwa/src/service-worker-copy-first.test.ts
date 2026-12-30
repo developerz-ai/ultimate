@@ -110,6 +110,19 @@ describe.each(['/deck', '/board'])('%s', (path) => {
   });
 });
 
+test('a script is answered from its copy, whatever a page sends with it', async () => {
+  const sw = swHarness();
+  const assets = { ...config, runtimeAssets: ['/islands/'] };
+  sw.load(generateServiceWorker(routes, assets, 'build-1').source);
+  sw.answerWith(() => new Response('kept'));
+  await sw.install();
+  const script = () =>
+    new SwRequest('/islands/board.js', { headers: { [CLIENT_NAVIGATION_REFRESH_HEADER]: '1' } });
+  await sw.request(script());
+  sw.answerWith(() => new Response('newer'));
+  expect(await (await sw.request(script())).text()).toBe('kept');
+});
+
 test('the new copy behind a stale one is the preload, not a second request', async () => {
   const sw = await holding();
   const answer = await sw.respondNavigate('/board', Promise.resolve(new Response('preloaded')));

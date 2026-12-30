@@ -101,7 +101,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **`desynced` is a mark with a reader**: the next delivery, the drain, the retry or `repairMarked` (at
   once on a bus reconnect or a resync); `result.refill` is checked BEFORE it.
 - **A change the window already holds is refused** (`change.lsn <= entry.lsn`, `staleChanges`).
-  **A gap is detected** (`producer` + `seq`, `x.change.-tail`; `SeqGapDetector.#chain`, `replicator-{tail,handover}.ts`). †
+  **A gap is detected** (`producer`, `seq`, `carriesOf`; `SeqGapDetector`, `replicator-{tail,handover}.ts`). †
 - **`stop()` reads the walsender's goodbye before `Terminate`** (`pg-replication-goodbye.ts`). †
 - **A bulk write stales only its entity's readers** (`onBulk`); a stale re-read re-snapshots all. †
 - **`startLiveReplicator` SUBSCRIBES to `entity.row`/`entity.bulk`**, never a slot: `stop()`
@@ -137,7 +137,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   as `X_TRANSPORT_UNAVAILABLE`. `#ensure` reuses a mid-reconnect client on purpose;
   `Transport.onReconnect(listener)` (required) announces each recovery.
 - **A NATS subject names its app** (`bus-subject.ts`); a parse error reconnects.
-- **A key lasts its TTL** (`nats-kv-bucket.ts`): `max_age` is raised, never to `0`, then re-read.
+- **A key lasts its TTL** where `max_age` may be raised (`nats-kv-bucket.ts`): one value, never `0`.
 - **A bucket name is checked before interpolation** (`assertBucket`, `X_TRANSPORT_PROTOCOL`); a
   presence key or member id is base64url-encoded (`encodeToken`).
 - **A room shows what the seat IS, asked after each step** (`presence-seat.ts`): held, refused or
@@ -146,7 +146,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   (`sync-origin.ts`); `allowedOrigins` is the WHOLE list. Detail: `docs/history/realtime-agent-notes.md`.
 - **A socket the node evicts ITSELF goes through `evict(socket, code, reason)`** (the full
   `teardown`), never `sockets.remove`. **`drain()` waits for the presence leaves it started** —
-  `evictInChunks` (`drain-evictions.ts`, `DRAIN_EVICT_CHUNK`, `allSettled`).
+  `evictInChunks` (`drain-evictions.ts`, `DRAIN_EVICT_CHUNK`, ≤ 5 s).
 - **The idle sweep is armed by `start()`**, on `Clock.monotonic()`; `SocketRegistry.idle()` is a query.
 - **`drain()` and `stop()` both call one idempotent `release()`**; `drain()` releases after the
   sockets are gone and before `hub.close()`.

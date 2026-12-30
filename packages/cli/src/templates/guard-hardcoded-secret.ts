@@ -132,6 +132,8 @@ const READ = [
   // On its own: inside braces a glob never enters a directory whose name starts with a dot.
   '.github/**/*.{yml,yaml}',
   'docker/**/*.{yml,yaml,json,env}',
+  'docker/**/*Dockerfile*',
+  '*Dockerfile*',
   '*.{ts,js,mjs,json,yml,yaml,toml}',
   '.env.{development,example}',
 ];

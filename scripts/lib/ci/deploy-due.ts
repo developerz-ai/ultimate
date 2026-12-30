@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Does a deploy workflow publish this commit? Only when a path the app ships changed since the
-// last green publish — read from GitHub's compare of the two commits — and on every doubt. A commit
+// last publish (`last-publish.ts`) — read from GitHub's compare of the two commits — and on every doubt. A commit
 // older than that publish never does: it would take the newer one down. The paths an app never ships
 // are listed; anything else, a new top-level directory included, ships.
 //

@@ -124,7 +124,7 @@ A bar chart of one series — clicks per day, signups per week — two stacked (
 | `tone` | `Tone` | — | The primary bars' colour role, in place of `accent` — a failure count in `danger`. |
 | `keys` | `readonly string[]` | — |  |
 | `series` | `readonly ChartSeries[]` | — | `values[i]` belongs to `keys[i]`, exactly one per key — `null` for a gap. |
-| `stacked` | `boolean` | — | One bar per key, each series a segment on the ones before it — runs per hour by outcome; the axis reads the total. Default off: the series stand side by side. |
+| `stacked` | `boolean` | — | One bar per key, each series a segment on the ones before it — runs per hour by outcome. Gains stack up from zero and losses down from it, so 5 and -3 span -3 to 5, never their net 2. Default off: the series stand side by side. |
 
 ### Board
 

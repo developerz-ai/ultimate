@@ -21,11 +21,10 @@ export interface Walk<Params> {
   readonly event: NotifyEvent<Params>;
   readonly audience: readonly Recipient[];
   readonly ctx: Ctx;
-  /**
-   * The org this run's rows are kept for (`tenant-key.ts`), as its `open` step recorded it: absent for
-   * `tenant: 'none'`, and for a run an older release began.
-   */
+  /** The org this run's rows are kept for (`tenant-key.ts`); absent for `tenant: 'none'`. */
   readonly tenant: string | undefined;
+  /** 33.4 or older began this run, so an attempt of it may have named no org (`fanout-upgrade.ts`). */
+  readonly begunBefore: boolean;
   /** The job run's id, which every retry of it keeps — what names this run's digest appends. */
   readonly runId: string;
   readonly step: StepApi;

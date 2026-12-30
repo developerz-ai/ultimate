@@ -22,11 +22,13 @@ export const healthyReaders = (now: string = new Date().toISOString()): HealthRe
     }),
     'stamped-version-tagged': async () => ({
       releaseDue: { ok: true, data: { lastTag: 'v3.0.0', reason: 'settled' } },
+      ciRuns: [{ conclusion: 'success', displayTitle: 'chore: release 3.0.0 (#1)' }],
     }),
     'tag-runs-ended-well': async () => ({
       runs: [{ conclusion: 'success', status: 'completed' }],
     }),
     'npm-serves-tree': async () => ({
+      head: 'a'.repeat(40),
       audit: {
         ok: true,
         data: {

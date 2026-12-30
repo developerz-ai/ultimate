@@ -5,8 +5,13 @@
  */
 
 import { postlyMcp } from '@postly/mcp';
+import { memoryIdempotencyStore } from '@ultimat3/action';
 import { agentActor } from '@ultimat3/core';
-import { expect, test } from '@ultimat3/testing';
+import { memoryJobDriver } from '@ultimat3/jobs';
+import { expect, stub, swapAdapter, test } from '@ultimat3/testing';
+import { cancelRun } from './actions/cancel-run';
+import { connectSite } from './actions/connect-site';
+import { startRun } from './actions/start-run';
 
 const ORG = '00000000-0000-4000-8000-0000000000a1';
 
@@ -16,9 +21,9 @@ const agent = (orgId: string, role = 'author') => ({
   scopes: new Set<string>(),
 });
 
-const toolCall = (name: string, args: Record<string, unknown>) => ({
+const toolCall = (name: string, args: Record<string, unknown>, id = 1) => ({
   jsonrpc: '2.0' as const,
-  id: 1,
+  id,
   method: 'tools/call',
   params: { name, arguments: args },
 });
@@ -46,6 +51,45 @@ test('the two commands that carry a secret are not tools', () => {
     .map((tool) => tool.name);
   expect(names).not.toContain('connectSite');
   expect(names).not.toContain('issueRunKey');
+});
+
+test('cancelRun advertises an optional, bounded retry key', () => {
+  const tool = postlyMcp()
+    .server.list(agent(ORG))
+    .find(({ name }) => name === 'cancelRun');
+  expect(tool?.inputSchema.properties?.['idempotencyKey']).toMatchObject({
+    type: 'string',
+    minLength: 1,
+    maxLength: 255,
+  });
+  expect(tool?.inputSchema.required).toEqual(['orgId', 'runId']);
+});
+
+test('cancelRun replays the original MCP result only for an authorized caller', async () => {
+  await swapAdapter('idempotencyStore', memoryIdempotencyStore());
+  await swapAdapter('jobs', memoryJobDriver());
+  const caller = agent(ORG);
+  const connection = await connectSite.as(caller.actor, {
+    orgId: ORG,
+    label: 'Ledger',
+    credential: 'x',
+  });
+  const { runId } = await startRun.as(caller.actor, { orgId: ORG, connectionId: connection.id });
+  const handler = (await stub(cancelRun)).returns({ runId });
+  const args = { orgId: ORG, runId, idempotencyKey: 'retry-cancel' };
+  const { server } = postlyMcp();
+  const first = (await server.handle(toolCall('cancelRun', args, 1), caller)) as ToolCallResponse;
+  const replay = (await server.handle(toolCall('cancelRun', args, 2), caller)) as ToolCallResponse;
+  expect(first.result?.isError).not.toBe(true);
+  expect(JSON.parse(first.result?.content?.[0]?.text ?? 'null')).toEqual({ runId });
+  expect(replay.result).toEqual(first.result);
+  const foreign = (await server.handle(
+    toolCall('cancelRun', args, 3),
+    agent('00000000-0000-4000-8000-0000000000a9'),
+  )) as ToolCallResponse;
+  expect(foreign.result?.isError).toBe(true);
+  expect(foreign.result?.content?.[0]?.text ?? '').toContain('X_FORBIDDEN');
+  expect(handler.calls).toHaveLength(1);
 });
 
 test('an agent outside the org is denied startRun over MCP, by the action’s own policy', async () => {

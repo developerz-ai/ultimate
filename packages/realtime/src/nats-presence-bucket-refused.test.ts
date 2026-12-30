@@ -100,6 +100,8 @@ describe('a stream nobody can ask about, once the bucket has been seen', () => {
   const TRUST = 5 * MINUTE;
   /** A node in use, and `STREAM.INFO` answered by `info` from here on. */
   const inUse = async (world: BucketRig, options: Partial<NatsTransportOptions> = {}) => {
+    // An operator's limit: enough for what the framework keeps, and not for every key.
+    await world.stream(oldConfig({ max_age: 2 * DAY * NS }));
     const node = world.bus(options);
     await node.shared.put('room', 'ada', 'here', HOUR);
     await world.wait(MINUTE);
@@ -166,7 +168,7 @@ describe('a stream nobody can ask about, once the bucket has been seen', () => {
     refuseInfo(world, busy);
     await node.shared.put('room', 'bob', 'here', 10 * DAY);
     expect(await membersOf(node)).toContain('bob');
-    expect(world.limitMs()).toBeLessThan(2 * DAY);
+    expect(world.limitMs()).toBe(2 * DAY);
 
     world.hook.onAsk = () => undefined;
     await world.wait(MINUTE);
@@ -212,7 +214,7 @@ describe('a server that will not raise it', () => {
     expect(cause).toContain('ends every key after 60 s');
     expect(cause).toContain('may not');
     expect(fix).toStartWith(`nats request '$JS.API.STREAM.UPDATE.${STREAM}' "$(nats stream info`);
-    expect(fix).toContain('.max_age = 86460000000000');
+    expect(fix).toContain('.max_age = 3153600001000000000');
   });
 
   test('is not one that dropped the connection under the question: it is asked again', async () => {
@@ -237,15 +239,29 @@ describe('a server that will not raise it', () => {
     expect(Number(broker.streamConfig(STREAM)?.['max_age'])).toBeGreaterThan(DAY * NS);
   });
 
-  test.each([Number.POSITIVE_INFINITY, Number.NaN, Number.MAX_SAFE_INTEGER])(
-    'a write with no TTL a server takes raises nothing: %d',
+  // As a real server has it: `Infinity` is refused with the write, and 285,000 years are taken.
+  test.each([Number.POSITIVE_INFINITY, Number.NaN])(
+    'a write whose TTL no server takes is refused, and raises nothing: %d',
     async (ttlMs) => {
       const { asked, bus } = rig();
       const node = bus();
       await node.connect();
       asked.length = 0;
-      await node.shared.put('room', 'ada', 'here', ttlMs).catch(() => undefined);
+      await expect(node.shared.put('room', 'ada', 'here', ttlMs)).rejects.toThrow(
+        'invalid per-message TTL',
+      );
+      expect(await membersOf(node)).toEqual([]);
       expect(asked).toEqual([]);
     },
   );
+
+  test('one longer than any limit has room for is written, and raises nothing', async () => {
+    const { asked, bus } = rig();
+    const node = bus();
+    await node.connect();
+    asked.length = 0;
+    await node.shared.put('room', 'ada', 'here', Number.MAX_SAFE_INTEGER);
+    expect(await membersOf(node)).toEqual(['ada']);
+    expect(asked).toEqual([]);
+  });
 });

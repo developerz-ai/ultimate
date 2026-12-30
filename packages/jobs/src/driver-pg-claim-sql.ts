@@ -18,6 +18,7 @@ import type { JobRow, StepRow } from './driver-pg-rows';
 import { toJobRecord, toStepRecord } from './driver-pg-rows';
 import { COUNTER_BUCKET_MS } from './introspection';
 import type { StepRecord } from './steps-store';
+import { within } from './watched-wait';
 
 /** What both arms of the claim return: a `JobRow`, read off the updated row `j`. */
 const CLAIM_ROW_COLUMNS = `j.id, j.name, j.queue, j.input, j.idempotency_key, j.run_id, j.attempt,
@@ -246,18 +247,25 @@ type ClaimRow = Omit<JobRow, 'id'> & {
 
 const taken = (row: ClaimRow): row is ClaimRow & JobRow => row.id !== null;
 
-/** What a claimed row answers of its steps: nothing where the worker is to list them. */
-async function claimedSteps(
-  row: ClaimRow & JobRow,
+/** The most a claim waits for the steps it lists itself: far under a lease, and past a slow answer. */
+const LIST_MAX_MS = 1_000;
+
+/**
+ * The steps of the `relist`ed rows, by row id: side by side, and under one bound. None of the rows of
+ * this claim is in the hands of a worker yet, and none is renewed: a list that hung held them all until
+ * their leases ran out. A row whose list did not answer in time, or failed, is answered without steps,
+ * and its worker lists them under its heartbeat (`worker-takeover.ts`).
+ */
+async function relisted(
+  rows: readonly (ClaimRow & JobRow)[],
   stepsOf: (runId: string) => Promise<readonly StepRecord[]>,
-): Promise<Pick<ClaimedJob, 'steps'>> {
-  if (row.taken_over === true) return {};
-  if (row.relist !== true) return { steps: (row.steps ?? []).map(toStepRecord) };
-  // The row is this worker's already: a read that fails is asked again by it, lease and all.
-  return stepsOf(row.run_id).then(
-    (steps) => ({ steps }),
-    () => ({}),
+): Promise<ReadonlyMap<string, readonly StepRecord[]>> {
+  const lists = await Promise.all(
+    rows
+      .filter((row) => row.relist === true && row.state === 'running')
+      .map(async (row) => ({ id: row.id, steps: await within(stepsOf(row.run_id), LIST_MAX_MS) })),
   );
+  return new Map(lists.flatMap(({ id, steps }) => (steps === undefined ? [] : [[id, steps]])));
 }
 
 export async function pgClaim(
@@ -292,19 +300,22 @@ export async function pgClaim(
   // claim, `dead`/`failed` a row the claim buried — reported, never handed out as work.
   const buried: JobRecord[] = [];
   const claimed: ClaimedJob[] = [];
+  const listed = await relisted(answered, stepsOf);
   for (const row of answered) {
     const record = toJobRecord(row);
     if (record.state !== 'running') {
       buried.push(record);
       continue;
     }
+    const own = row.taken_over === true ? undefined : (row.steps ?? []).map(toStepRecord);
+    const steps = row.relist === true ? listed.get(row.id) : own;
     claimed.push({
       ...record,
       claimedBy: claimOptions.workerId,
       claim: record.claim ?? 0,
       claimedAt: at,
       visibleAt: record.visibleAt ?? at + claimOptions.visibilityTimeoutMs,
-      ...(await claimedSteps(row, stepsOf)),
+      ...(steps === undefined ? {} : { steps }),
     });
   }
   for (const row of followed) {

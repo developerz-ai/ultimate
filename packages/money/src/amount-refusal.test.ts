@@ -71,6 +71,23 @@ describe('amountRefusal', () => {
   });
 });
 
+// Handed on, the sentence printed its own placeholders at the person: "{digits} decimals, …".
+test('a reason without a value its sentence names is no refusal a form can say', () => {
+  const carrying = (reason: string, values: unknown) =>
+    amountRefusal(
+      new UltimateError({
+        code: 'X_MONEY_INPUT_INVALID',
+        cause: 'c',
+        fix: 'f',
+        meta: { reason, values },
+      }),
+    );
+  expect(carrying('tooManyDecimals', {})).toBeUndefined();
+  expect(carrying('tooManyDecimals', { digits: 3, places: 2 })).toBeUndefined();
+  expect(carrying('repeatedDecimalMark', { mark: null })).toBeUndefined();
+  expect(carrying('tooLarge', {})).toEqual({ reason: 'tooLarge', values: {} });
+});
+
 describe('every reason has its sentence', () => {
   // Read as files: money and i18n share a tier, so neither may import the other.
   const placeholders = (sentence: string): string[] =>

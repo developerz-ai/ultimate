@@ -2,7 +2,9 @@
 // how often, and that no answer is no proof. On two real servers: `client-failover.live.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
+import { pgliteClient } from './pglite';
 import { failoverWatch, isReadOnlyRefusal, MOVE_OFF_EVERY_MS } from './pool-failover';
+import { raw } from './sql';
 
 const rig = () => {
   const sent: string[] = [];
@@ -139,12 +141,27 @@ describe('a refused write', () => {
     expect(await watch.meetsPrimary('pool', answering(answer))).toBe(follows);
   });
 
-  test('a pooled refusal also counts the role that makes every transaction read-only', async () => {
-    const { sent, watch, answering } = rig();
-    const primary = answering(async () => [{ standby: false }]);
-    await watch.ask('pool', primary, 'pooled');
-    await watch.ask('pool', primary, 'pinned');
-    expect(sent[0]).toContain('default_transaction_read_only');
-    expect(sent[1]).toBe('select pg_is_in_recovery() as standby');
-  });
+  // A pooled write was refused, and the question may be answered on another connection of the pool.
+  // From a primary that takes writes the refusal was not: a connection to a standby is in there too.
+  test.each([
+    ['takes writes', 'off', 'pinned', []],
+    ['takes writes', 'off', 'pooled', ['pool']],
+    ['makes every transaction read-only', 'on', 'pinned', []],
+    ['makes every transaction read-only', 'on', 'pooled', []],
+  ] as const)(
+    'the statement itself, on a primary that %s (%s), asked %s: moves %p',
+    async (_name, readOnly, held, expected) => {
+      const client = pgliteClient();
+      try {
+        await client.execute(raw(`set default_transaction_read_only = ${readOnly}`));
+        const { moved, watch } = rig();
+        const on = { unsafe: (text: string): Promise<unknown> => client.query(raw(text)) };
+        await watch.ask('pool', on, held);
+        expect(moved).toEqual([...expected]);
+      } finally {
+        await client.close();
+      }
+    },
+    60_000,
+  );
 });

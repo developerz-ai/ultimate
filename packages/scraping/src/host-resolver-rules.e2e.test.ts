@@ -54,25 +54,41 @@ describe.skipIf(chrome === undefined && !required)('a real Chrome, told its host
     async () => {
       if (browser === undefined) expect.unreachable('Chrome never started');
       const { connection } = browser;
+      /** What became of each load ahead, once Chrome is done with it: a late one is waited for too. */
+      const ahead = new Map<string, unknown>();
+      const off = connection.on('Preload.prefetchStatusUpdated', ({ prefetchUrl, status }) => {
+        if (status !== 'Pending' && status !== 'Running') {
+          ahead.set(new URL(String(prefetchUrl)).hostname, status);
+        }
+      });
+      const { targetId } =
+        (await connection.send('Target.createTarget', { url: 'about:blank' })).result ?? {};
+      const attached = await connection.send('Target.attachToTarget', { targetId, flatten: true });
+      const tab = String(attached.result?.['sessionId']);
+      await connection.send('Preload.enable', {}, tab);
       const url = `http://127.0.0.1:${String(server?.port)}/`;
-      const { targetId } = (await connection.send('Target.createTarget', { url })).result ?? {};
+      // Not awaited: Chrome drops this reply when the navigation swaps the render process.
+      connection.send('Page.navigate', { url }, tab).catch(() => undefined);
       const title = async (): Promise<string> => {
         const { result } = await connection.send('Target.getTargetInfo', { targetId });
         return String((result?.['targetInfo'] as { title?: unknown } | undefined)?.title);
       };
       const until = performance.now() + CALL_MS;
-      const done = async (): Promise<boolean> =>
-        reached.includes('127.0.0.1/ahead') && (await title()).split(';').length === 3;
-      while (!(await done())) {
-        if (performance.now() > until) expect.unreachable(`${await title()} ${reached.join()}`);
+      while (ahead.size < 2 || (await title()).split(';').length !== 3) {
+        if (performance.now() > until) {
+          expect.unreachable(`${await title()} ${[...ahead].join()} ${reached.join()}`);
+        }
         // real-clock: the answer is Chrome's own, over its pipe.
         await Bun.sleep(10);
       }
+      off();
+      expect([ahead.get('127.0.0.1'), ahead.get('localhost')]).toEqual(['Ready', 'Failure']);
       expect((await title()).split(';').sort()).toEqual([
         '',
         '127.0.0.1 open',
         'localhost refused',
       ]);
+      expect(reached).toContain('127.0.0.1/ahead');
       expect(reached.filter((address) => address.startsWith('localhost'))).toEqual([]);
     },
     LAUNCH_TEST_MS,

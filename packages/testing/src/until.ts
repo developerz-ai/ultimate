@@ -1,19 +1,28 @@
 // `await until(() => done)`: wait for what a test is about, in place of a guessed number of ticks or
 // a sleep. Turns of the event loop first, so work already queued costs no time, then a look every
-// few milliseconds; the bound is counted in looks because this package freezes `Date.now()`.
+// few milliseconds, all inside one bound.
 
 import { expect } from 'bun:test';
 import { assert, renderCauseValue, stringField } from '@ultimat3/core';
 import { retryUntil } from './retry';
 
 export interface UntilOptions {
-  /** The whole wait, in milliseconds. Under bun's 5 s for one test, so this failure is the one read. */
+  /**
+   * The whole wait, in milliseconds; 0 is one look. The default is under bun's 5 s for one test, so
+   * this failure is the one read.
+   */
   readonly timeout?: number | undefined;
 }
 
 type Falsy = false | 0 | 0n | '' | null | undefined;
 
-type Look<T> = { readonly value: T } | { readonly thrown: unknown } | { readonly pending: true };
+interface Pending {
+  readonly pending: true;
+}
+
+type Look<T> = { readonly value: T } | { readonly thrown: unknown } | Pending;
+
+const PENDING: Pending = { pending: true };
 
 const DEFAULT_TIMEOUT_MS = 2_000;
 const INTERVAL_MS = 10;
@@ -57,30 +66,33 @@ export async function until<T>(
       return { thrown };
     }
   };
-  /** One look, itself bounded: a check that hangs ends the wait, and its timer ends with the look. */
-  const look = async (): Promise<Look<Awaited<T>>> => {
-    const hung = Promise.withResolvers<Look<Awaited<T>>>();
-    const timer = setTimeout(() => hung.resolve({ pending: true }), timeout);
-    try {
-      return await Promise.race([ask(), hung.promise]);
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-  let turns = 0;
-  const outcome = await retryUntil(
-    look,
-    (last) => 'pending' in last || ('value' in last && Boolean(last.value)),
-    { timeout: timeout + TURNS * INTERVAL_MS, interval: INTERVAL_MS },
-    (ms) => {
-      turns += 1;
-      return turns <= TURNS ? nextTurn() : after(ms);
+  // One bound for all of it, on a real timer: `Date` is frozen. A single look has no wait to bound,
+  // so with 0 it is only kept from hanging.
+  const late = Promise.withResolvers<Pending>();
+  let over = false;
+  const timer = setTimeout(
+    () => {
+      over = true;
+      late.resolve(PENDING);
     },
+    timeout === 0 ? DEFAULT_TIMEOUT_MS : timeout,
   );
+  let turns = 0;
+  const outcome = await retryUntil<Look<Awaited<T>>>(
+    // Past the bound there is one look more, a short one: a loop that stood still got there without.
+    () => Promise.race([ask(), over ? after(INTERVAL_MS).then(() => PENDING) : late.promise]),
+    (last) => over || ('value' in last && Boolean(last.value)),
+    { timeout: timeout === 0 ? 0 : timeout + TURNS * INTERVAL_MS, interval: INTERVAL_MS },
+    async (ms) => {
+      turns += 1;
+      await Promise.race([turns <= TURNS ? nextTurn() : after(ms), late.promise]);
+    },
+  ).finally(() => clearTimeout(timer));
   if ('value' in outcome.last && outcome.last.value) {
     return outcome.last.value as Exclude<Awaited<T>, Falsy>;
   }
+  const looks = `${outcome.attempts} look${outcome.attempts === 1 ? '' : 's'}`;
   return expect.unreachable(
-    `until(${short(String(check))}) did not hold within ${timeout}ms (${outcome.attempts} looks): ${seen(outcome.last)}`,
+    `until(${short(String(check))}) did not hold within ${timeout}ms (${looks}): ${seen(outcome.last)}`,
   );
 }

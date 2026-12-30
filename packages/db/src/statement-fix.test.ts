@@ -13,7 +13,8 @@ afterEach(() => {
   else process.env['DATABASE_URL'] = before;
 });
 
-const commandOf = (state: string): string => statementFailedFix(state).split('   #')[0] ?? '';
+const commandOf = (state: string, said?: string): string =>
+  statementFailedFix(state, said).split('   #')[0] ?? '';
 
 describe('the fix of X_DB_STATEMENT_FAILED', () => {
   test('25006 asks the server whether it is a standby', () => {
@@ -38,10 +39,18 @@ describe('the fix of X_DB_STATEMENT_FAILED', () => {
   test('a row no partition holds: the job that makes them, never the row', () => {
     const fix = statementFailedFix('23514', 'no partition of relation "events" found for row');
     expect(fix).toStartWith('await maintainPartitions.enqueue({})   # ');
-    // The same state from a CHECK is the statement's own fault.
-    const check =
-      'new row for relation "events" violates check constraint "no partition of relation"';
-    expect(statementFailedFix('23514', check)).toContain('<the statement in cause>');
+  });
+
+  test.each([
+    'no partition of relation "e" found for row',
+    'updated partition constraint for default partition "e" would be violated by some row',
+    'cannot detach partitions concurrently when a default partition exists',
+    'when a default partition exists',
+  ])('a CHECK named after the sentence (%s) is still the statement’s own fault', (name) => {
+    const said = `new row for relation "events" violates check constraint "${name}"`;
+    expect(commandOf('23514', said)).toBe('psql "$DATABASE_URL" -c "<the statement in cause>"');
+    // Nor is the sentence itself anything under a state it does not come with.
+    expect(commandOf('42601', name)).toBe('psql "$DATABASE_URL" -c "<the statement in cause>"');
   });
 
   test.each([

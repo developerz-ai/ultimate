@@ -3,7 +3,7 @@
 // bodies inflate a stored `Content-Encoding`, the uploader's word, past `maxGetBytes`.
 
 import { pumpBounded } from './byte-pump';
-import { DEFAULT_CONTENT_TYPE, type StorageObject } from './driver';
+import { DEFAULT_CONTENT_TYPE, type StorageObject, type StorageRead } from './driver';
 import { isAbsentObject } from './driver-s3-absent';
 import { dated, type S3ClientLike } from './driver-s3-client';
 import { type S3Refusal, type S3WireOptions, sendSigned } from './driver-s3-signed';
@@ -26,11 +26,13 @@ export function objectOf(key: string, size: number, headers: Headers): StorageOb
   const modified = new Date(headers.get('last-modified') ?? '');
   const cacheControl = headers.get('cache-control');
   // A header name has no case, so a metadata name comes back lower-case whatever `put()` was told.
-  const metadata: Record<string, string> = {};
-  headers.forEach((value, name) => {
-    const lower = name.toLowerCase();
-    if (lower.startsWith(META)) metadata[lower.slice(META.length)] = value;
-  });
+  // `fromEntries`: the name is whoever wrote the object's, and `__proto__` is a setter on an object.
+  const metadata = Object.fromEntries(
+    [...headers]
+      .map(([name, value]) => [name.toLowerCase(), value] as const)
+      .filter(([name]) => name.startsWith(META))
+      .map(([name, value]) => [name.slice(META.length), value]),
+  );
   return {
     key,
     size,
@@ -104,22 +106,56 @@ export interface S3BodyLimit {
   readonly refuse: (total: number) => Error;
 }
 
-/**
- * The whole body in memory, under a ceiling of its own: the size the caller refused on is the
- * HEAD's, and an upload URL still valid can put a larger object there before this GET arrives.
- */
-export async function readS3Body(
-  source: S3ReadSource,
-  key: string,
-  limit: S3BodyLimit,
-  deps: S3ReadDeps,
-): Promise<Uint8Array> {
-  if (source.client !== undefined) {
-    return new Uint8Array(await source.client.file(key).arrayBuffer());
+/** An answer refused before its body is read: the body is dropped, never left on the socket. */
+export async function discardBody(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // A body that cannot be cancelled is already done: the refusal is the answer either way.
   }
+}
+
+const bytesOf = async (
+  body: ReadableStream<Uint8Array>,
+  limit: S3BodyLimit,
+): Promise<Uint8Array> => {
   const chunks: Uint8Array[] = [];
-  await pumpBounded(await streamS3Body(source, key, {}, deps), limit, (chunk) => {
+  await pumpBounded(body, limit, (chunk) => {
     chunks.push(chunk);
   });
   return new Uint8Array(Bun.concatArrayBuffers(chunks));
+};
+
+/**
+ * The whole object in memory: ONE signed GET, so the bytes and what is said of them are one revision's,
+ * and an overwrite has no moment to come between. Too large on the answer's own length, it is refused
+ * before a byte is read; the count holds an answer that names no length, and one that understates it.
+ */
+export async function readS3Object(
+  source: S3ReadSource,
+  key: string,
+  limit: S3BodyLimit,
+  deps: Pick<S3ReadDeps, 'refused'>,
+): Promise<StorageRead | undefined> {
+  if (source.client !== undefined) {
+    const object = await headS3Object(source, key, deps.refused);
+    if (object === undefined) return undefined;
+    if (object.size > limit.maxBytes) throw limit.refuse(object.size);
+    return { object, bytes: await bytesOf(source.client.file(key).stream(), limit) };
+  }
+  const result = await sendSigned(source, { method: 'GET', key });
+  if (!result.ok) return isAbsentObject(result.refusal) ? undefined : deps.refused(result.refusal);
+  const { response } = result;
+  const declared = Number(response.headers.get('content-length') ?? Number.NaN);
+  if (declared > limit.maxBytes) {
+    await discardBody(response);
+    throw limit.refuse(declared);
+  }
+  const bytes = await bytesOf(response.body ?? new Blob([]).stream(), limit);
+  if (Number.isSafeInteger(declared) && declared !== bytes.byteLength) {
+    const message = `the GET promised ${declared}B, the body held ${bytes.byteLength}B`;
+    const { status: statusCode } = response;
+    return deps.refused({ name: 'S3Error', code: 'UnreadableAnswer', message, statusCode });
+  }
+  return { object: objectOf(key, bytes.byteLength, response.headers), bytes };
 }

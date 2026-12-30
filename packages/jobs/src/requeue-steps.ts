@@ -75,28 +75,34 @@ const undone = (step: string): string => `exists (
 
 /**
  * `droppedOnRequeue` as a `delete` over `moved`, a CTE of the requeued rows naming `run_id`.
- * `fromStep` and `cancelled` are SQL: a placeholder, or `null` and a test of the statement's own.
- * Never the edit that waits on the run (`NEXT_RUN_STEP`): it is no step of it.
+ * `fromStep` and `cancelled` are SQL: a placeholder, or `null` and a test of the statement's own or of
+ * the moved row, `r`. Never the edit that waits on the run (`NEXT_RUN_STEP`): it is no step of it.
+ *
+ * What a run is asked, it is asked once: `offset 0` keeps the planner from asking it again for every
+ * step, which over a run of 8,000 steps was 90 seconds.
  */
 export const dropOnRequeue = (
   moved: string,
   { fromStep, cancelled }: { readonly fromStep: string; readonly cancelled: string },
-): string => {
-  const from = (step: string): string =>
-    `(${step}.name = ${fromStep}::text or ${step}.started_at > (
-           select t.started_at from x_job_steps t
-            where t.run_id = ${step}.run_id and t.name = ${fromStep}::text))`;
-  return `delete from x_job_steps s
-   using ${moved} r
+): string => `delete from x_job_steps s
+   using (
+     select p.*, p.turned and (p.over or coalesce(p.turned_at > p.from_at, false)
+                                or coalesce(${fromStep}::text = '${UNWINDING_STEP}', false)) as forward
+       from (
+         select r.run_id, t.started_at as from_at, m.run_id is not null as turned,
+                m.started_at as turned_at,
+                coalesce(${cancelled} and m.output->>'cancelled' = 'true', false) as over,
+                (select min(f.started_at) from x_job_steps f
+                  where f.run_id = r.run_id and ${undone('f')}) as undone_at
+           from ${moved} r
+           left join x_job_steps t on t.run_id = r.run_id and t.name = ${fromStep}::text
+           left join x_job_steps m on m.run_id = r.run_id and m.name = '${UNWINDING_STEP}'
+         offset 0
+       ) p
+     offset 0
+   ) r
    where s.run_id = r.run_id and s.name <> '${NEXT_RUN_STEP}'
-     and (coalesce(${from('s')}, false) or (
-       exists (
-         select 1 from x_job_steps m
-          where m.run_id = s.run_id and m.name = '${UNWINDING_STEP}'
-            and (coalesce(${from('m')}, false)
-              or (${cancelled} and m.output->>'cancelled' = 'true')))
+     and (coalesce(s.name = ${fromStep}::text or s.started_at > r.from_at, false) or (
+       r.forward
        and (s.name = '${UNWINDING_STEP}' or s.name like '${COMPENSATE_PREFIX}%' or ${undone('s')}
-         or s.started_at > (
-           select min(f.started_at) from x_job_steps f
-            where f.run_id = s.run_id and ${undone('f')}))))`;
-};
+         or coalesce(s.started_at > r.undone_at, false))))`;

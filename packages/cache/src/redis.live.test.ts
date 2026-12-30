@@ -16,13 +16,14 @@ import { lruTier } from './lru';
 import type { RedisLike } from './redis';
 import { redisTier } from './redis';
 import { BUST_PAGE_SIZE, rejoinBuckets, TAG_GRACE_MS } from './redis-buckets';
-import { DEFAULT_REDIS_COMMAND_TIMEOUT_MS } from './redis-deadline';
 import { tag } from './tags';
 import type { CacheTier } from './tiers';
 import { cacheStack, nowMs } from './tiers';
 
 /** How many seed writes are in flight at once: the seed, not the bust, is what this bounds. */
 const SEED_BATCH = 100;
+/** No subject here is the command deadline (`redis-deadline.test.ts` is): a busy machine misses 150 ms. */
+const commandTimeoutMs = 10_000;
 const url = Bun.env['TEST_REDIS_URL'];
 const hasRedis = typeof url === 'string' && url.length > 0;
 
@@ -54,7 +55,7 @@ describe.skipIf(!hasRedis)(
     };
 
     const tierOn = (client: RedisLike) =>
-      redisTier({ client, prefix: PREFIX, buildId: null, rng: () => 0 });
+      redisTier({ client, prefix: PREFIX, buildId: null, rng: () => 0, commandTimeoutMs });
 
     afterAll(async () => {
       // `KEYS` is what this package refuses to ship as an invalidation path; over a namespace this
@@ -100,6 +101,7 @@ describe.skipIf(!hasRedis)(
         prefix: PREFIX,
         buildId: null,
         rng: () => 0,
+        commandTimeoutMs,
         clock: frozenClock(nowMs(systemClock) - 3_600_000),
       });
       for (let i = 0; i < 50; i += 1) {
@@ -118,9 +120,7 @@ describe.skipIf(!hasRedis)(
       const client = raw();
       const tier = tierOn(client);
       const total = BUST_PAGE_SIZE * 2 + 3;
-      // Seeded SEED_BATCH at a time: 2,003 concurrent sets queued past the default 150 ms command
-      // deadline on a loaded runner (measured, 3 of 3 under 12 busy cores), and the seed is not
-      // the subject — the bust is, still on the tier's default settings.
+      // Seeded SEED_BATCH at a time, as an app writes: never 2,003 commands queued at once.
       for (let start = 0; start < total; start += SEED_BATCH) {
         await Promise.all(
           Array.from({ length: Math.min(SEED_BATCH, total - start) }, (_, offset) =>
@@ -206,7 +206,7 @@ describe.skipIf(!hasRedis)(
           return await client.send(command, args);
         },
       };
-      const tier = redisTier({ client: racing, prefix: PREFIX, buildId: null, rng: () => 0 });
+      const tier = tierOn(racing);
 
       await tier.set('raced', 'v', { ttlMs: 60_000, tags: [tag('raced')] });
 
@@ -413,12 +413,10 @@ describe.skipIf(!hasRedis)(
           await until(() => !client.connected, 2_000);
 
           const stack = cacheStack([tier]);
-          const started = performance.now();
           expect(await stack.read('outage-feed', () => Promise.resolve('loaded'))).toBe('loaded');
-          // The refusal is the proof that nothing was queued for the reconnect; the limit, that the
-          // tier's own deadline did not have to end it. 50 ms was missed by a loaded machine, at 56.
+          // Refused by the client, so nothing was queued for the reconnect and the tier's own deadline
+          // did not have to end it: that would be its message here. Never a time a loaded machine misses.
           expect(failures[0]?.message).toContain('offline queue is disabled');
-          expect(performance.now() - started).toBeLessThan(DEFAULT_REDIS_COMMAND_TIMEOUT_MS);
 
           await until(
             async () =>

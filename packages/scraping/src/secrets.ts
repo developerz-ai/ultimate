@@ -10,6 +10,7 @@ import type { Secret } from '@ultimat3/core';
 import { escapeHtml, renderFixShellArg, revealSecret, secret, UltimateError } from '@ultimat3/core';
 import type { PageDialog } from './dialogs';
 import type { ConsoleLine, NetworkEntry, PageError } from './rings';
+import { beforeCut } from './rings';
 
 export interface ScrapeSecrets {
   readonly names: readonly string[];
@@ -166,19 +167,53 @@ const spellingPattern = (spelling: string): RegExp =>
  * one does not leave its tail behind.
  */
 export function redactSecrets(text: string, secrets: ScrapeSecrets | undefined): string {
-  if (secrets === undefined) return text;
+  return replaced(text, spellingsIn(secrets));
+}
+
+/** Every spelling of every value in the bag, longest first. */
+function spellingsIn(secrets: ScrapeSecrets | undefined): readonly string[] {
+  if (secrets === undefined) return [];
   const learned = concealed.get(secrets);
-  if (secrets.names.length === 0 && (learned === undefined || learned.size === 0)) return text;
-  const values = [
+  if (secrets.names.length === 0 && (learned === undefined || learned.size === 0)) return [];
+  return [
     ...new Set(
       [...secrets.names.map((name) => revealSecret(secrets.get(name))), ...(learned ?? [])]
         .filter((value) => value.length >= MIN_REDACTABLE_LENGTH)
         .flatMap(spellingsOf),
     ),
   ].sort((a, b) => b.length - a.length);
+}
+
+const replaced = (text: string, spellings: readonly string[]): string => {
   let out = text;
-  for (const value of values) out = out.replace(spellingPattern(value), SECRET_PLACEHOLDER);
+  for (const spelling of spellings)
+    out = out.replace(spellingPattern(spelling), SECRET_PLACEHOLDER);
   return out;
+};
+
+/** How much of the end of `text` is the beginning of `spelling`, in characters. */
+const begunAtEnd = (text: string, spelling: string): number => {
+  // The escape at the cut may be half of one, so its first digit folds as well.
+  const lower = (part: string): string =>
+    part.replace(/%[0-9A-F]{1,2}/gi, (hex) => hex.toLowerCase());
+  const [tail, whole] = [lower(text.slice(-spelling.length)), lower(spelling)];
+  for (let length = Math.min(tail.length, whole.length - 1); length > 0; length -= 1) {
+    if (tail.endsWith(whole.slice(0, length))) return length;
+  }
+  return 0;
+};
+
+/**
+ * A ring entry's text. One held to its cap may have been cut THROUGH a value, and what is left of
+ * it is no whole value to look for: so the beginning of one, at the cut, goes as well.
+ */
+function safeEntry(text: string, secrets: ScrapeSecrets | undefined): string {
+  const spellings = spellingsIn(secrets);
+  const cut = beforeCut(text);
+  if (cut === undefined || spellings.length === 0) return replaced(text, spellings);
+  const clean = replaced(cut, spellings);
+  const begun = Math.max(...spellings.map((spelling) => begunAtEnd(clean, spelling)));
+  return `${begun === 0 ? clean : clean.slice(0, -begun) + SECRET_PLACEHOLDER}…`;
 }
 
 /**
@@ -195,7 +230,7 @@ export const safeConsole = (
   secrets: ScrapeSecrets | undefined,
 ): readonly ConsoleLine[] =>
   lines.map((line) => {
-    const text = redactSecrets(line.text, secrets);
+    const text = safeEntry(line.text, secrets);
     return text === line.text ? line : { ...line, text };
   });
 
@@ -205,7 +240,7 @@ export const safeNetwork = (
   secrets: ScrapeSecrets | undefined,
 ): readonly NetworkEntry[] =>
   entries.map((entry) => {
-    const url = redactSecrets(entry.url, secrets);
+    const url = safeEntry(entry.url, secrets);
     return url === entry.url ? entry : { ...entry, url };
   });
 
@@ -215,8 +250,8 @@ export const safePageErrors = (
   secrets: ScrapeSecrets | undefined,
 ): readonly PageError[] =>
   errors.map((error) => {
-    const message = redactSecrets(error.message, secrets);
-    const stack = error.stack === undefined ? undefined : redactSecrets(error.stack, secrets);
+    const message = safeEntry(error.message, secrets);
+    const stack = error.stack === undefined ? undefined : safeEntry(error.stack, secrets);
     if (message === error.message && stack === error.stack) return error;
     return { ...error, message, ...(stack === undefined ? {} : { stack }) };
   });
@@ -227,7 +262,7 @@ export const safeDialogs = (
   secrets: ScrapeSecrets | undefined,
 ): readonly PageDialog[] =>
   dialogs.map((dialog) => {
-    const message = redactSecrets(dialog.message, secrets);
+    const message = safeEntry(dialog.message, secrets);
     return message === dialog.message ? dialog : { ...dialog, message };
   });
 

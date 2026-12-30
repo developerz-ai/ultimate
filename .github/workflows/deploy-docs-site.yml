@@ -16,7 +16,7 @@ name: deploy-docs-site
 # or a dispatch of its own. Only a qualifying run that concluded `success` starts the build (the
 # job's `if:`); a failed or cancelled one leaves this run a skipped job. It builds for exactly the
 # commit ci judged, and publishes only when a path the site is built from changed since the last
-# green run of this workflow, whose commit its `run-name` carries (`scripts/lib/ci/deploy-due.ts`),
+# run of this workflow that published, whose commit its `run-name` carries (`scripts/lib/ci/deploy-due.ts`),
 # never when this commit is the older of the two; every doubt publishes.
 #
 # BY HAND = dispatch ci on main: `gh workflow run ci.yml --ref main`. A ci run that was itself a
@@ -48,6 +48,8 @@ permissions:
   contents: read
   # Read-only, to read the app gate's verdict on the commit this run publishes.
   checks: read
+  # Read-only: which of this workflow's runs published last (`scripts/lib/ci/last-publish.ts`).
+  actions: read
 
 env:
   # A fetch gone silent is given up on and asked for again; the numbers are explained in `ci.yml`.
@@ -135,8 +137,9 @@ jobs:
           bun-version-file: .bun-version
           no-cache: true
 
-      # Did anything the site is built from change since the last green publish? Fail-open: every
-      # `gh` failure is "no baseline" or "no comparison", and both publish.
+      # Did anything the site is built from change since the last publish: the newest run whose `deploy`
+      # ran, not the newest green one, which may have found nothing to publish. Fail-open: every `gh`
+      # failure is "no baseline" or "no comparison", and both publish.
       - name: does a path the site is built from differ from the last publish
         id: due
         env:
@@ -148,9 +151,8 @@ jobs:
           if [ "$EVENT" = workflow_dispatch ]; then
             echo "a dispatched ci run always publishes"; echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          base="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy-docs-site.yml --branch main \
-            --status success --limit 20 --json displayTitle \
-            --jq '[.[].displayTitle | capture("(?<sha>[0-9a-f]{40})$").sha][0] // empty' || true)"
+          base="$(bun run scripts/lib/ci/last-publish.ts --workflow deploy-docs-site.yml \
+            --published 'deploy' || true)"
           compare="$RUNNER_TEMP/compare.json"
           if [ -n "$base" ]; then
             gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${SHA}" \

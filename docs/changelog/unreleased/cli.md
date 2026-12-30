@@ -1,6 +1,6 @@
 ### Highlights
 
-- **`x stop` always finds the `x dev` you just started**: in its first second it used to answer that none runs, and the server then came up.
+- **`x stop` finds an `x dev` whose server is still loading**: it used to answer that none runs, and the server then came up. Only the instant before `x dev` takes its lock is left.
 
 ### Added
 
@@ -17,10 +17,12 @@
 ### Fixed
 
 - A dependency patched with `bun patch` failed the image build: the Dockerfile `x new` writes dropped the `patches/` files before its install. `x upgrade` adds them to a `docker/Dockerfile` that still has the shipped line.
-- `x deploy` with an image nobody built or pushed: the fix is the `x build` that makes it, not the same command again.
+- `x deploy` with an image that cannot be found: the fix is the `x build` that makes it, or the `docker login` for the registry its name has, not the same command again.
 - A project folder shared with a container: `x stop` and `x dev` on the host took the container's running `x dev` for a dead one. Both now name the container and print the command that stops it there ([x stop](https://github.com/developerz-ai/ultimate/wiki/CLI-Reference-Project)).
 - An `x dev` stopped before its server had loaded exits 0, not 143.
 - `PORT=abc` in an env file: `x dev` answered with a `docker run` line. The fix is now the command that finds the value.
 - `X_APP_IMPORT_UNRESOLVED` says which file a relative import likely meant: a typo away, or the same name one directory up or down.
 - An `isr` page that answers `noStore(data, { keepStored: true })` leaves the stored copy in place.
 - `x i18n check` reads the key of the mail block `blocks.link`.
+- A page that threw under `x dev` before it reached its `defineRoute` handed its islands to the next page loaded, which then reported a missing island file that was never its own.
+- `x shot` with an earlier page still loading took its picture before the new page had finished: images could be missing. It waits for the page it asked for.

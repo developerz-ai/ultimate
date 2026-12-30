@@ -18,6 +18,7 @@ import { solid } from '../theme/solid-adapter';
 import styles from './CommandPalette.module.scss';
 import { type CommandPaletteItem, groupItems } from './command-palette-view';
 import { Kbd } from './Kbd';
+import { thunk } from './thunk';
 
 /** Every string the palette renders, already translated. */
 export interface CommandPaletteLabels {
@@ -191,7 +192,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         </div>
         {/* Always there: a region that arrives with its words in it is one few readers hear. */}
         <p class={status() === '' ? undefined : styles['empty']} role="status">
-          {status()}
+          {thunk(status)}
         </p>
         {listed() ? (
           <div

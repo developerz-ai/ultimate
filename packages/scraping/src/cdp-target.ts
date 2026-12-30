@@ -28,6 +28,7 @@ import {
   parseSnapshots,
   snapshotExpression,
 } from './cdp-snapshot';
+import { type TabBook, tabBook } from './cdp-tab-book';
 import { type ColorScheme, colorSchemeFeatures } from './color-scheme';
 import { documentReplaced, saysDocumentReplaced } from './document-replaced';
 import { browserUnreachable, pageCrashed } from './error-throws';
@@ -109,6 +110,13 @@ const escapedLiteral = (text: string): string =>
   text.replaceAll('<', '\\u003c').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
 
 /**
+ * Whether a page has no `localStorage`: Chrome's own error page, `about:blank`, a `data:` page, a
+ * document its site sandboxed. Merely naming it THROWS there, and a throw out of the page reads
+ * here as a browser that went away. Caught in the page, so a browser that is gone still fails.
+ */
+const NO_STORAGE = '(() => { try { return localStorage === null; } catch { return true; } })()';
+
+/**
  * `ringCapacity` was declared here, exported, read three lines into `cdpTarget` — and passed by
  * NOBODY: `driver-cdp.ts` constructs without it and no `BrowserOptions` or `ScrapeDefinition`
  * field reaches it, so an app could not set it at any distance. Deleted rather than threaded, the
@@ -157,8 +165,7 @@ interface SharedByTabs {
   readonly network: NetworkRing;
   readonly downloads: DownloadCatcher;
   readonly dialogs: DialogAnswerer;
-  /** The tab in front, or nothing when the site may have changed it. */
-  readonly front: { page: CdpPageLike | undefined };
+  readonly tabs: TabBook;
 }
 
 export async function cdpTarget(given: CdpTargetInit): Promise<ScrapeTarget> {
@@ -167,31 +174,23 @@ export async function cdpTarget(given: CdpTargetInit): Promise<ScrapeTarget> {
   const network = boundedRing<NetworkEntry>();
   const dialogs = dialogAnswerer(init.clock);
   dialogs.arm(init.page);
-  const downloads = downloadCatcher({
-    page: init.page,
-    clock: init.clock,
-    maxBytes: init.maxDownloadBytes,
-  });
-  const front: SharedByTabs['front'] = { page: init.page };
-  const target = await tabTarget(init, { network, downloads, dialogs, front });
-  const watch = {
-    answer: dialogs.answer,
-    moved: () => {
-      front.page = undefined;
-    },
-  };
+  const { page, clock } = init;
+  const tabs = tabBook(page);
+  const downloads = downloadCatcher({ page, clock, tabs, maxBytes: init.maxDownloadBytes });
+  const target = await tabTarget(init, { network, downloads, dialogs, tabs });
+  const watch = { answer: dialogs.answer, tabs };
   await downloads.arm(await armBrowser(init, network, downloads.capture, watch));
   return target;
 }
 
 /** One tab: the page the session opened, or one a site opened from it (`popup()`). */
 async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<ScrapeTarget> {
-  const { network, downloads, dialogs, front } = shared;
+  const { network, downloads, dialogs, tabs } = shared;
   const console_ = boundedRing<ConsoleLine>();
   const pageErrors = boundedRing<PageError>();
   const crashed: { value: string | undefined } = { value: undefined };
   await arm(init, { network, console: console_, pageErrors, crashed });
-  const popups = popupQueue(init.page, init.clock);
+  const popups = popupQueue(init.page, init.clock, tabs);
   let pendingStorage: SessionSnapshot | undefined;
 
   const originOf = (url: string): string => {
@@ -210,7 +209,8 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
    * The origin has to MATCH: applying it to whatever page loaded first would write the site's
    * bearer token — `session-state.ts` says this is where most sites keep it — into a different
    * site's storage. A session whose origin is never visited simply keeps its storage, which is
-   * the same answer a browser gives.
+   * the same answer a browser gives. So does one whose origin answered with a sandboxed document:
+   * that page has no storage, and the next one may.
    */
   const applyPendingStorage = async (): Promise<void> => {
     const pending = pendingStorage;
@@ -221,40 +221,27 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
     // prototype and files no key, so a token stored under that legal name was never restored.
     // The pairs are the site's text, escaped before they become source code.
     const pairs = escapedLiteral(JSON.stringify(Object.entries(pending.storage)));
-    await init.page.evaluate(
-      `(() => { for (const [key, value] of ${pairs}) localStorage.setItem(key, value); })()`,
+    const written = await init.page.evaluate(
+      `(() => { if (${NO_STORAGE}) return false; for (const [key, value] of ${pairs}) localStorage.setItem(key, value); return true; })()`,
     );
+    if (written === false) pendingStorage = pending;
   };
 
   const live = (): void => {
     if (crashed.value !== undefined) throw pageCrashed(init.page.url());
   };
 
-  /**
-   * A tab the site opened is in front from then on, and Chrome delivers no click to the one behind
-   * it: the next `click()` on the opener hung until the watchdog ended the run. So a verb brings
-   * its own tab forward first. Best effort: an act that can do without is not failed by it.
-   */
-  const toFront = async (): Promise<void> => {
-    if (front.page === init.page) return;
-    front.page = init.page;
-    try {
-      const session = await init.page.createCDPSession();
-      await session.send('Page.bringToFront');
-      await session.detach();
-    } catch {
-      // A tab that is gone: the verb itself says so, with its own name in the cause.
-    }
-  };
-
   const guard = async <T>(what: string, run: () => Promise<T>, inFrame = false): Promise<T> => {
     live();
     // Before the act, so a download it starts is stamped after this mark (`cdp-download.ts`).
     if (TRIGGER_VERBS.has(what)) {
+      tabs.mark(init.page);
       downloads.mark(init.page);
       popups.mark();
     }
-    await toFront();
+    // A tab the site opened is in front from then on, and Chrome delivers no click to the one
+    // behind it: the next `click()` on the opener hung until the watchdog ended the run.
+    await tabs.toFront(init.page);
     try {
       return await run();
     } catch (thrown) {
@@ -426,7 +413,7 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
     // `async`, so a crashed page REJECTS rather than throwing past a caller's `.catch()`.
     download: async (options): Promise<ScrapeDownloadFile> => {
       live();
-      return await downloads.next(options.timeoutMs, init.page.url(), options.signal);
+      return await downloads.next(init.page, options.timeoutMs, init.page.url(), options.signal);
     },
     // The wait OUTSIDE `guard()`, for `download`'s reason. The tab gets this session's rules, rings
     // and answers, and is checked for every verb like the first one.
@@ -434,7 +421,8 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
       live();
       const opened = await popups.next(options.timeoutMs, init.page.url(), options.signal);
       return await guard('popup', async () => {
-        const { page } = completeSession(CDP_DRIVER, init.browser, opened);
+        const { page } = completeSession(CDP_DRIVER, init.browser, opened.page);
+        tabs.handedOut(opened.id, page, init.page);
         return await tabTarget({ ...init, page }, shared);
       });
     },
@@ -452,16 +440,12 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
       ),
     session: () =>
       guard('session', async () => {
+        // `null` from a page that has no storage. The cookies and the client are the BROWSER's, so
+        // the HTTP leg is served whatever page is open.
         const storage = await init.page.evaluate(
-          '(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage))))()',
+          `${NO_STORAGE} ? null : JSON.stringify(Object.fromEntries(Object.entries(localStorage)))`,
         );
         const agent = await init.page.evaluate('navigator.userAgent');
-        let origin = '';
-        try {
-          origin = new URL(init.page.url()).origin;
-        } catch {
-          origin = '';
-        }
         const jar = parse(cookieSchema, await init.browser.cookies());
         return {
           cookies: jar,
@@ -470,7 +454,8 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
           // `constructor`, and the schema refuses that name outright — see `browser-record.ts`.
           storage: browserRecord(JSON.parse(typeof storage === 'string' ? storage : '{}')),
           userAgent: typeof agent === 'string' ? agent : '',
-          origin,
+          // The origin whose storage this is, so none where there was none to read.
+          origin: storage === null ? '' : originOf(init.page.url()),
         };
       }),
     restore: (session: SessionSnapshot) =>

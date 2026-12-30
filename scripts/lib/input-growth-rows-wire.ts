@@ -40,6 +40,7 @@ import {
   decodeNodeFrame,
 } from '../../packages/realtime/src/device-wire';
 import { subjectMatches } from '../../packages/realtime/src/fanout';
+import { messageTtlSeconds } from '../../packages/realtime/src/nats-fake-message';
 import { decodeToken } from '../../packages/realtime/src/nats-kv';
 import { parseEnvelope } from '../../packages/realtime/src/replicator-envelope';
 import { DEFAULT_MAX_FRAME_BYTES } from '../../packages/realtime/src/sync-node-bounds';
@@ -103,12 +104,14 @@ export const WIRE_ROWS: readonly InputRow[] = [
       'packages/realtime/src/device-upgrade.ts#bearerToken',
       'packages/realtime/src/nats-kv.ts#decodeToken',
       'packages/realtime/src/fanout.ts#subjectMatches',
+      'packages/realtime/src/nats-fake-message.ts#messageTtlSeconds',
     ],
     limit: HEADER_LIMIT,
     run: (text) => {
       bearerToken(text);
       settle(() => decodeToken(text));
       subjectMatches('a.*.>', text);
+      messageTtlSeconds(text);
     },
     starts: ['Bearer', 'Bearer a'],
     pumps: ['a.', '.'],

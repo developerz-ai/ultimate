@@ -124,8 +124,8 @@ type LocaleMembers = Pick<
 
 /**
  * Everything one locale's manifest says beyond name, colours and icons. `id` is the SAME in every
- * locale — the scope unless the app names one — so a browser sees one app installed from either
- * language rather than two; `start_url` is that locale's home, or its spelling of `pwa.startUrl`.
+ * locale, `/` unless the app names one and whatever its `scope` is, so a browser sees one app
+ * installed from either language rather than two; `start_url` is that locale's home, or its spelling of `pwa.startUrl`.
  */
 export function localeMembers(
   pwa: Record<string, unknown>,

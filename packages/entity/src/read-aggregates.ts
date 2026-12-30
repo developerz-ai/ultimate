@@ -131,12 +131,21 @@ export interface ReadAggregates<Row, S extends SealedKeySet = NoSealedKeys> {
   aggregateBy<
     K extends GroupColumn<Row, S>,
     M extends Readonly<Record<string, ChainMeasure<Row, S>>>,
-    B extends AggregateBucket<TimestampKeys<Row, S>> | undefined = undefined,
+    B extends AggregateBucket<TimestampKeys<Row, S>>,
   >(
     columns: readonly K[],
     measures: M,
-    options?: { readonly bucket?: B },
+    options: { readonly bucket: B },
   ): Promise<readonly AggregateByRow<Row, K, M, B>[]>;
+  /** No bucket asked, so none on the row: an option object that may lack one is neither form. */
+  aggregateBy<
+    K extends GroupColumn<Row, S>,
+    M extends Readonly<Record<string, ChainMeasure<Row, S>>>,
+  >(
+    columns: readonly K[],
+    measures: M,
+    options?: { readonly bucket?: undefined },
+  ): Promise<readonly AggregateByRow<Row, K, M, undefined>[]>;
   /**
    * The four SQL aggregates, over exactly the rows `count()` counts — the chain's filters, its
    * tenancy and its soft-delete visibility, never its page. "Total spend this month" is
@@ -211,14 +220,14 @@ const predicatesOf = (
 const measuresFrom = <Row, S extends SealedKeySet>(
   entityName: string,
   measures: Readonly<Record<string, ChainMeasure<Row, S>>>,
-): MeasureMap => {
-  const plain: Record<string, Measure> = {};
-  for (const [name, measure] of Object.entries(measures)) {
-    const { where, ...rest } = measure;
-    plain[name] = where === undefined ? rest : { ...rest, where: predicatesOf(entityName, where) };
-  }
-  return plain;
-};
+): MeasureMap =>
+  // `fromEntries` and never `map[name] = …`: a name is the caller's, and `__proto__` is a setter there.
+  Object.fromEntries(
+    Object.entries(measures).map(([name, { where, ...rest }]): [string, Measure] => [
+      name,
+      where === undefined ? rest : { ...rest, where: predicatesOf(entityName, where) },
+    ]),
+  );
 
 export const readAggregates = <Row, S extends SealedKeySet>(
   entity: { readonly $name: string },

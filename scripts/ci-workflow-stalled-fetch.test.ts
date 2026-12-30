@@ -2,11 +2,16 @@
 // ever by default. Over 220 runs of ci.yml (2026-12-22 to 29) 21 of 7,565 checkouts took 81 to 449 s,
 // where every other one on Linux took 14 s at most: one run in ten had such a job.
 
-import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { chmod } from 'node:fs/promises'; // why: Bun has no chmod.
+import { tempTrees } from '../packages/testing/src/temp-tree';
 import { readWorkflow, type Workflow } from './lib/ci-workflow-read';
-import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot, run } from './lib/run';
 
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
+
+const trees = tempTrees();
+afterAll(() => trees.dispose());
 
 /** Scorecard publishes nothing from a workflow that has an `env:` of its own, so it goes without. */
 const WITHOUT = 'scorecard.yml';
@@ -47,6 +52,42 @@ describe('unit · workflows · a fetch that went silent ends', () => {
 
     expect(workflow?.env).toBeUndefined();
     expect(JSON.stringify(workflow?.jobs)).toContain('"publish_results":true');
+  });
+
+  // Only `actions/checkout` asks again by itself: a clone in a step's own shell was given up on once.
+  test.each([
+    ['silent once', 1, 'too slow', true, 2],
+    ['silent twice', 2, 'too slow', false, 2],
+  ])('the wiki`s own clone, %s, is asked for again', async (_when, failures, says, ok, asked) => {
+    const dir = await trees.make('wiki-clone-');
+    const step = (await readWorkflow('wiki.yml')).jobs?.['sync']?.steps?.find((one) =>
+      one.run?.includes('git clone'),
+    );
+    await Bun.write(
+      `${dir}/bin/git`,
+      `#!/usr/bin/env bash
+[ "$1" = clone ] || exit 0
+echo clone >> "$ASKED"
+[ "$(wc -l < "$ASKED")" -le "$FAILURES" ] && { echo "fatal: ${says}"; exit 128; }
+mkdir .wiki
+`,
+    );
+    await Bun.write(`${dir}/bin/rsync`, '#!/usr/bin/env bash\n');
+    for (const name of ['git', 'rsync']) await chmod(`${dir}/bin/${name}`, 0o755);
+    const done = await run(['bash', '-e', '-c', step?.run ?? 'exit 9'], {
+      cwd: dir,
+      env: {
+        PATH: `${dir}/bin:${process.env['PATH'] ?? ''}`,
+        ASKED: `${dir}/asked`,
+        FAILURES: String(failures),
+        GIT_TOKEN: 't',
+        GITHUB_REPOSITORY: 'o/r',
+        GITHUB_SHA: 'a'.repeat(40),
+      },
+    });
+    expect(done.ok, done.output).toBe(ok);
+    expect((await Bun.file(`${dir}/asked`).text()).trim().split('\n')).toHaveLength(asked);
+    if (!ok) expect(done.output).toContain('Wiki clone failed');
   });
 
   test('git gives up on a server that took the request and says nothing', async () => {

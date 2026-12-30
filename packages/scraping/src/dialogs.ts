@@ -1,7 +1,7 @@
 // JavaScript dialogs, driver-blind: what was asked, what it was answered, and the answers a run may
 // choose. A dialog nobody answers holds the whole page: on Chrome 159 one `alert()` hung the click
 // that raised it and every call after it, until the watchdog ended the run two minutes later. So
-// one is ALWAYS answered, the moment it opens.
+// one is answered the moment it opens, unless the launcher's own code listens: then it is theirs.
 
 import type { Secret } from '@ultimat3/core';
 import { isSecret, revealSecret } from '@ultimat3/core';
@@ -13,7 +13,7 @@ export type DialogType = 'alert' | 'confirm' | 'prompt' | 'beforeunload';
 export interface PageDialog {
   readonly type: DialogType;
   readonly message: string;
-  /** Absent when a listener of the launcher's own answered it, which this package leaves alone. */
+  /** Absent when the launcher's own code listens for dialogs: whether it answered is not known. */
   readonly answer?: 'accept' | 'dismiss' | undefined;
   readonly at: number;
 }

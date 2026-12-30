@@ -70,7 +70,7 @@ describe('an adapter written before them', () => {
       adapter: 'memory',
       missing: ['replacePasswordHash', 'replaceSecondFactor', 'removeFromOrg'],
     });
-    for (const says of ['old password', 'both can be told it worked', 'api keys']) {
+    for (const says of ['old password', 'confirmTotpEnrolment is refused', 'api keys']) {
       expect(String(line?.['msg'])).toContain(says);
     }
     expect(String(line?.['fix'])).toContain('updateUser');

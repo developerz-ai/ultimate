@@ -131,3 +131,31 @@ export function beforeFactorWrite(adapter: AuthAdapter, during: () => Promise<un
     });
   }
 }
+
+/**
+ * `auth` as a process leaves it that dies the moment `method` has answered: what that call wrote is written,
+ * and nothing after it is ever sent. `died` resolves then; the call under test never settles.
+ */
+export function diesAfter(
+  auth: Auth,
+  method: keyof AuthAdapter,
+): { readonly auth: Auth; readonly died: Promise<void> } {
+  const { promise: died, resolve: die } = Promise.withResolvers<void>();
+  let dead = false;
+  const never = new Promise<never>(() => undefined);
+  const adapter = new Proxy(auth.adapter, {
+    get(target, member) {
+      const value: unknown = Reflect.get(target, member, target);
+      if (typeof value !== 'function') return value;
+      return async (...args: readonly unknown[]): Promise<unknown> => {
+        if (dead) return await never;
+        const answer: unknown = await value.apply(target, args);
+        if (member !== method) return answer;
+        dead = true;
+        die();
+        return await never;
+      };
+    },
+  });
+  return { auth: { ...auth, adapter, sessions: { ...auth.sessions, store: adapter } }, died };
+}

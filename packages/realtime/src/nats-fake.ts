@@ -17,7 +17,7 @@ import type {
   NatsRequestOptions,
   NatsSubscription,
 } from './nats-client';
-import { json, lowercased, message, STATUS_OK } from './nats-fake-message';
+import { json, lowercased, message, messageTtlSeconds, STATUS_OK } from './nats-fake-message';
 import {
   ageMs,
   bodyOf,
@@ -390,6 +390,8 @@ export class FakeNatsBroker {
         error: { code: STATUS_NOT_FOUND, err_code: 10_059, description: 'stream not found' },
       });
     }
+    // What the limit had ended by now is gone, and a higher one brings none of it back.
+    this.#current();
     const config = bodyOf(payload);
     this.#declare(name, config);
     return json(subject, { config });
@@ -406,8 +408,14 @@ export class FakeNatsBroker {
       return json(subject, { error: { code: 503, description: 'no responders' } });
     }
     const written = lowercased(headers);
+    const ttl = messageTtlSeconds(written.get('nats-ttl'));
+    // Refused with the write, as the server does.
+    if (ttl === 'invalid') {
+      return json(subject, {
+        error: { code: 400, err_code: 10_165, description: 'invalid per-message TTL' },
+      });
+    }
     const now = this.#clock.now().getTime();
-    const ttlSeconds = Number.parseInt(written.get('nats-ttl') ?? '', 10);
     this.#seq += 1;
     if (stream.history1) this.#messages = this.#messages.filter((m) => m.subject !== subject);
     this.#messages.push({
@@ -416,8 +424,7 @@ export class FakeNatsBroker {
       headers: written,
       seq: this.#seq,
       writtenAt: now,
-      expiresAt:
-        Number.isNaN(ttlSeconds) || ttlSeconds <= 0 ? undefined : now + ttlSeconds * MS_PER_SECOND,
+      expiresAt: ttl === undefined ? undefined : now + ttl * MS_PER_SECOND,
     });
     return json(subject, { stream: stream.name, seq: this.#seq });
   }

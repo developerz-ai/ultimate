@@ -6,8 +6,9 @@ import { isUltimateError, timingSafeEqual } from '@ultimat3/core';
 import type { AuthUser } from './adapter';
 import { checkAfterCommit } from './after-commit';
 import type { Auth } from './auth';
+import { openLoginAttempt } from './login-attempt';
 import { hashPassword, verifyPassword } from './password';
-import { loginFailed } from './rate-limit';
+import { accountKey, loginFailed } from './rate-limit';
 import type { IssuedSession } from './session';
 import { endSession } from './session-events';
 
@@ -37,6 +38,31 @@ export async function stillProven(
   const { ok } = await verifyPassword({ hash, password, params: auth.password.params });
   if (!ok || hash === null) throw loginFailed();
   return hash;
+}
+
+/**
+ * One guess at the password of somebody signed in, asked again before something a lifted cookie must not do.
+ * Metered as `login()` meters it, in the same buckets: a page that asks is no second place to guess at.
+ */
+export async function provePassword(
+  auth: Auth,
+  user: AuthUser,
+  password: string,
+  ip: string | null,
+): Promise<boolean> {
+  const attempt = await openLoginAttempt(auth, accountKey(user.email), ip);
+  let ok: boolean;
+  try {
+    await attempt.reserveOrg(user.orgId);
+    const hash = user.passwordHash;
+    ({ ok } = await verifyPassword({ hash, password, params: auth.password.params }));
+  } catch (thrown) {
+    // No verdict: the gate is full, or a tenant's cap. Not a wrong guess.
+    await attempt.release();
+    throw thrown;
+  }
+  if (ok) await attempt.succeed();
+  return ok;
 }
 
 /**

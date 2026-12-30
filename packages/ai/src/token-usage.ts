@@ -45,12 +45,21 @@ export function readTokens(raw: unknown): TokenUsage | undefined {
   if (input === undefined || output === undefined || read === undefined || write === undefined) {
     return undefined;
   }
-  const named: unknown = record['unreported'];
-  const left: readonly unknown[] = Array.isArray(named) ? named : [];
+  const left = namedIn(record);
   return usageStating(
     { inputTokens: input, outputTokens: output, cacheReadTokens: read, cacheWriteTokens: write },
     new Set(CACHE_COUNTERS.filter((counter) => !left.includes(counter))),
   );
+}
+
+/** `unreported` as it was stored, or nothing: a note about the counts never costs a reader them. */
+function namedIn(record: Record<string, unknown>): readonly unknown[] {
+  try {
+    const named = record['unreported'];
+    return Array.isArray(named) ? named : [];
+  } catch {
+    return [];
+  }
 }
 
 const countOf = (value: unknown): number | undefined =>

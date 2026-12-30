@@ -469,13 +469,14 @@
  * raised 1766 → 1768, measured 1768 with every open part of #2004 merged (2026-12-27, #2044): query ×2, what
  * a read asks its rule with (`read-context.ts`) and whether the actor's facts held still under it
  * (`actor-moved.ts`).
- * raised 1768 → 1804, measured 1804 (2026-12-30, the 33.5.0 sweep, metafile diff against main): the
- * twenty-four on `MIGRATE_CEILING`, and twelve. auth ×5, a sign-in read again after its session and an
+ * raised 1768 → 1809, measured 1809 (2026-12-30, the 33.5.0 sweep, metafile diff against main): the
+ * twenty-eight on `MIGRATE_CEILING`, and thirteen. auth ×6, a sign-in read again after its session and an
  * authenticator that is required, added or replaced (`sign-in-session.ts`, `mfa-enrolment.ts`,
- * `totp-enrolment.ts`, `second-factor.ts`, `second-factor-postgres.ts`). realtime ×3: how long a NATS key lasts
+ * `totp-enrolment.ts`, `second-factor.ts`, `second-factor-postgres.ts`,
+ * `totp-enrolment-refusals.ts`). realtime ×3: how long a NATS key lasts
  * (`nats-kv-bucket.ts`), a socket whose re-auth has no answer (`sync-reauth-limit.ts`), an origin refused aloud
  * (`sync-origin-log.ts`). query ×2: a live text range (`live-range.ts`), which reads `live-collation.ts`, there
  * before and loaded by no role. `render/src/route-worker.ts`: a route's `workerStrategy`.
  * `cli/src/app-load-nearest-file.ts`: the file an import that resolves nowhere meant.
  */
-export const SERVING_ROLE_CEILING = 1804;
+export const SERVING_ROLE_CEILING = 1809;

@@ -117,6 +117,12 @@ export interface ChangeFeed {
    * feed cannot say, and the next run reads as a gap.
    */
   position?(): string | null;
+  /**
+   * The relations it delivers. Any other is passed over in silence, and the source is told it was read
+   * all the same: so a run that carries more than the one before it is no continuation of that one.
+   * Absent: the feed delivers whatever there is, or cannot say.
+   */
+  readonly tables?: readonly string[];
 }
 
 /** 16-hex zero-padded so string comparison equals numeric comparison. */
@@ -290,6 +296,7 @@ export interface PostgresChangeFeedOptions {
  */
 export class PostgresChangeFeed implements ChangeFeed {
   readonly source = 'pg-logical-replication';
+  readonly tables: readonly string[];
   readonly #stream: PgReplicationStream;
 
   constructor(options: PostgresChangeFeedOptions) {
@@ -300,6 +307,7 @@ export class PostgresChangeFeed implements ChangeFeed {
         fix: 'postgresChangeFeed({ entities: [...] })   # the entities the publication covers',
       });
     }
+    this.tables = options.entities;
     this.#stream = new PgReplicationStream(options);
   }
 

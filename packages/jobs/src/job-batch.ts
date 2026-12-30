@@ -32,8 +32,8 @@ const LOOK_MIN_MS = 1_000;
 export const BATCH_LOOK_MAX_MS = 300_000;
 
 /**
- * How long a child with no row counts as still to come. One sent under the key of a run that a cancel
- * is undoing has none until that run has ended (`EnqueueRequest.compensates`).
+ * How long a child with no row counts as still to come on a driver that cannot say (`JobDriver.behind`).
+ * One sent under the key of a run that a cancel is undoing has none until that run has ended.
  */
 const TO_COME_MS = 86_400_000;
 
@@ -277,14 +277,8 @@ async function send<I>(
   return sentOf(ids, missing, seams.now());
 }
 
-const standing = (
-  tally: JobTally,
-  sent: Sent,
-  awaited: ReadonlySet<string>,
-  at: number,
-): JobBatchResult => {
-  const young = at - sent.at < TO_COME_MS;
-  const toCome = young ? tally.missing.filter((id) => awaited.has(id)).length : 0;
+const standing = (tally: JobTally, sent: Sent, behind: ReadonlySet<string>): JobBatchResult => {
+  const toCome = tally.missing.filter((id) => behind.has(id)).length;
   return {
     total: sent.total,
     completed: tally.done,
@@ -340,7 +334,16 @@ export async function jobBatch<I>(
   );
   const ids = unpack(sent.ids);
   const awaited = markedOf(ids, sent.toCome);
-  const lookMaxMs = finiteOption('jobBatch', 'eventPollMs', seams.lookMaxMs ?? BATCH_LOOK_MAX_MS);
+  const stillBehind = async (at: number): Promise<ReadonlySet<string>> => {
+    if (awaited.size === 0) return awaited;
+    if (driver.behind !== undefined) return new Set(await driver.behind(child.name, [...awaited]));
+    return at - sent.at < TO_COME_MS ? awaited : new Set();
+  };
+  // Declared for the waits of the job, it may be longer than a batch goes without a look.
+  const lookMaxMs = Math.min(
+    finiteOption('jobBatch', 'eventPollMs', seams.lookMaxMs ?? BATCH_LOOK_MAX_MS),
+    BATCH_LOOK_MAX_MS,
+  );
 
   const until = (
     wait: string,
@@ -350,7 +353,9 @@ export async function jobBatch<I>(
     seams.poll(
       wait,
       async (at) => {
-        const now = standing(await tally(ids), sent, awaited, at);
+        // Asked first: one that starts in between has a row by the time its row is asked for.
+        const behind = await stillBehind(at);
+        const now = standing(await tally(ids), sent, behind);
         const age = Math.max(0, at - sent.at);
         if (now.unfinished === 0 || age >= timeoutMs || enough(now)) return { answer: now };
         const next = Math.min(Math.max(LOOK_MIN_MS, age / 10), lookMaxMs, timeoutMs - age);

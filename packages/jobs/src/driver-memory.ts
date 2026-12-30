@@ -38,18 +38,17 @@ import {
 } from './driver';
 import { memoryEnqueue } from './driver-memory-enqueue';
 import { memoryOperator } from './driver-memory-operator';
+import { memoryRequeue } from './driver-memory-requeue';
 import { memorySettleDebt } from './driver-memory-settle';
 import { signalEnqueued } from './enqueue-signal';
 import { LeaseLostError } from './errors';
 import { JobNotFoundError, JobNotRequeueableError, requeueKeyTaken } from './errors-requeue';
-import { UNWINDING_STEP } from './errors-saga';
 import type { JobIntrospection } from './introspection';
 import { MAX_ERROR_STACK_LENGTH } from './introspection';
 import { memoryTenantJobs } from './job-status-memory';
 import { memoryTally } from './job-tally';
 import type { LeaseStore } from './leases';
 import { memoryLeaseStore } from './leases';
-import { droppedOnRequeue } from './requeue-steps';
 import { isFinalAttempt } from './retry';
 import type { StepStore } from './steps';
 import { memoryStepStore } from './steps-memory';
@@ -149,31 +148,20 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
     return holder === undefined || holder.id === record.id ? undefined : holder;
   };
 
-  /**
-   * `SQL_JOB_REQUEUE`'s write: due now, attempts over, the old run's debt and expiry forgotten, and
-   * the steps a retry may not replay dropped. `false`, and nothing moved, when the row or its key was
-   * taken while its steps were read: from that read to the last write is one turn.
-   */
-  const requeueRow = async ({ id, runId }: JobRecord, fromStep?: string): Promise<boolean> => {
-    const recorded = await steps.list(runId);
-    const record = jobs.get(id);
-    if (record === undefined || !REQUEUEABLE_STATES.has(record.state)) return false;
-    if (liveHolder(record) !== undefined) return false;
-    const cancelled = record.state === 'cancelled';
-    const dropped = droppedOnRequeue(recorded, { fromStep, cancelled });
-    for (const name of dropped) void steps.del(runId, name);
-    if (dropped.includes(UNWINDING_STEP)) enqueuing.resumed(id);
-    settle(id, { state: 'ready', attempt: 0, runAt: nowMs(clock) });
-    enqueuing.forget(id);
-    settleDebt.forget(id);
-    return true;
-  };
+  const requeuing = memoryRequeue({
+    ...{ jobs, steps, liveHolder, settle, resumed: enqueuing.resumed },
+    now: () => nowMs(clock),
+    forget(id) {
+      enqueuing.forget(id);
+      settleDebt.forget(id);
+    },
+  });
 
   const operator = memoryOperator({
     jobs,
     steps,
     clock,
-    requeue: requeueRow,
+    requeue: requeuing.requeue,
     liveHolder,
   });
 
@@ -215,7 +203,7 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
     async requeue(jobId, requeueOptions) {
       const record = requeueable(jobId);
       // Not moved: taken in between, which the second look says — as the pg driver's does.
-      if (!(await requeueRow(record, requeueOptions?.fromStep))) requeueable(jobId);
+      if (!(await requeuing.requeue(record, requeueOptions?.fromStep))) requeueable(jobId);
       signalEnqueued(record.queue);
       return jobs.get(jobId) ?? record;
     },
@@ -248,6 +236,7 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
     introspect,
     tenantJobs: memoryTenantJobs(introspect),
     tally: (ids) => Promise.resolve(memoryTally((id) => jobs.get(id), ids)),
+    behind: (name, ids) => Promise.resolve(enqueuing.behind(name, ids)),
     wake(queue) {
       signalEnqueued(queue);
       return Promise.resolve();
@@ -282,7 +271,7 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
         .filter((record) => !operator.isQueuePaused(record.queue));
       const claimable = open
         .filter((record) => {
-          if (record.runAt > at) return false;
+          if (record.runAt > at || requeuing.moving(record.id)) return false;
           if (record.state === 'ready' || record.state === 'delayed') return true;
           if (record.state === 'suspended') return true;
           // Lease expiry: a worker that died without ack releases its job here.

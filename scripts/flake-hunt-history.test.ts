@@ -1,5 +1,6 @@
 // `flake-hunt-history.ts` over a `gh` of the test's: only ended hunts of `main` are asked for, one
-// whose documents expired is passed over without a finding, and each refused call is one.
+// whose documents expired is passed over without a finding, each refused call is one, and what could
+// not be read is told apart from what was quiet.
 
 import { describe, expect, test } from 'bun:test';
 import { FLAKE_LEDGER } from './flake-hunt-file';
@@ -25,8 +26,13 @@ const RUNS = [
   { databaseId: 9, createdAt: '2026-09-01T09:00:00Z' },
 ];
 
+const RUN_2_UNREAD: [string, boolean][] = [
+  ['2026-12-21T09:00:00Z', true],
+  ['2026-12-28T09:00:00Z', false],
+];
+
 /** `gh` as GitHub answers it: run 1's documents expired, `refuse` names one call it turns down. */
-const github = (refuse = 'nothing') => {
+const github = (refuse = 'nothing', broken: readonly number[] = []) => {
   const asked: string[] = [];
   const gh = async (args: readonly string[]): Promise<RunResult> => {
     const call = args.join(' ');
@@ -39,7 +45,8 @@ const github = (refuse = 'nothing') => {
     }
     const dir = args[args.indexOf('--dir') + 1];
     await Bun.write(`${dir}/flake-hunt-unit-1/unit-1.json`, doc('unit', Number(args[2])));
-    await Bun.write(`${dir}/flake-hunt-live-1/live-1.json`, 'cut in half');
+    if (broken.includes(Number(args[2])))
+      await Bun.write(`${dir}/flake-hunt-live-1/live-1.json`, 'cut in half');
     return answer('');
   };
   return { asked, gh };
@@ -50,9 +57,9 @@ describe('unit · flake-hunt · the hunts GitHub still holds', () => {
     const { asked, gh } = github();
     const { hunts, findings } = await pastHunts('.', FLAKE_LEDGER, gh, NOW);
 
-    expect(hunts.map(({ at, rounds }) => [at, rounds.map((one) => one.seed)])).toEqual([
-      ['2026-12-21T09:00:00Z', [2]],
-      ['2026-12-28T09:00:00Z', [3]],
+    expect(hunts.map(({ at, unread, orders }) => [at, unread, orders.unit])).toEqual([
+      ['2026-12-21T09:00:00Z', false, [2]],
+      ['2026-12-28T09:00:00Z', false, [3]],
     ]);
     expect(findings).toEqual([]);
     expect(asked[0]).toStartWith(
@@ -62,21 +69,28 @@ describe('unit · flake-hunt · the hunts GitHub still holds', () => {
     expect(asked.some((call) => call.includes('/runs/9/'))).toBe(false);
   });
 
+  // It may hold the failure nobody could file: a hunt dropped here was a quiet one to the verdict.
   test.each([
-    ['run list', 'list the hunts of main', 0],
-    ['/runs/2/', 'list the rounds of run 2', 1],
-    ['download 2 ', 'download the rounds of run 2', 1],
+    ['run list', 'list the hunts of main', [[new Date(NOW).toISOString(), true]]],
+    ['/runs/2/', 'list the rounds of run 2', RUN_2_UNREAD],
+    ['download 2 ', 'download the rounds of run 2', RUN_2_UNREAD],
   ])(
-    'a refused `%s` is a finding, and the other hunts are still read',
+    'a refused `%s` is a finding, and its hunt is unread, not absent',
     async (call, what, left) => {
       const { hunts, findings } = await pastHunts('.', FLAKE_LEDGER, github(call).gh, NOW);
 
       expect(findings.map((one) => [one.code, one.cause])).toEqual([
         ['X_FLAKE_HUNT_FILE_FAILED', `gh could not ${what}: HTTP 502`],
       ]);
-      expect(hunts).toHaveLength(left);
+      expect(hunts.map(({ at, unread }) => [at, unread])).toEqual([...left] as [string, boolean][]);
     },
   );
+
+  test('a hunt with a round nobody can parse is unread, and no finding: it stays so for 90 days', async () => {
+    const { hunts, findings } = await pastHunts('.', FLAKE_LEDGER, github('nothing', [2]).gh, NOW);
+    expect(hunts.map(({ at, unread }) => [at, unread])).toEqual(RUN_2_UNREAD);
+    expect(findings).toEqual([]);
+  });
 
   test('documents are kept longer than the closing bound takes', () => {
     expect(KEPT_DAYS).toBeGreaterThan(28);

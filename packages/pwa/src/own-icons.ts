@@ -35,6 +35,6 @@ export function manifestIcons(
   const sizes = missing.map((size) => `${size}x${size}`);
   throw new PwaIconMissingError(
     `pwa.icons leaves the manifest without a ${sizes.join(' and a ')} icon of purpose "any", so a browser would not offer to install the app`,
-    `pwa: { icons: [${sizes.map((size) => `{ src: '/assets/icon-${size.split('x')[0]}.png', sizes: '${size}', type: 'image/png' }`).join(', ')}] }   // in app.config.ts, beside the others${drawn.has('any') ? '' : ' — or add a 1024x1024 square PNG at apps/web/site/icon.png, which they are generated from'}`,
+    `pwa: { icons: [/* the ones you have, and */ ${sizes.map((size) => `{ src: '/assets/icon-${size.split('x')[0]}.png', sizes: '${size}', type: 'image/png' }`).join(', ')}] }   // in app.config.ts, each src a file you put in apps/web/site/assets/${drawn.has('any') ? '' : ' — or add a 1024x1024 square PNG at apps/web/site/icon.png, which they are generated from'}`,
   );
 }

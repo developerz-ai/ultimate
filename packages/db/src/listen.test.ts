@@ -41,9 +41,12 @@ function installListeningSql(failure?: Error): FakeListener {
     ): Promise<{ unlisten(): Promise<void> }> {
       if (failure !== undefined) throw failure;
       fake.channels.push(channel);
-      onnotify = notify;
-      onlisten = listening;
       listening?.();
+      // The server speaks to the first: what follows it is the client's own channel.
+      if (fake.channels.length === 1) {
+        onnotify = notify;
+        onlisten = listening;
+      }
       return {
         unlisten: async () => {
           fake.unlistens += 1;
@@ -94,14 +97,15 @@ describe('unit · the LISTEN seam', () => {
     fake.notify('default');
     // A re-dialled session announces itself again: the caller's cue that it may have missed one.
     fake.relisten();
-    expect(fake.channels).toEqual(['x_jobs_wake']);
+    // The second is the client's own, by which it knows that a quiet session still hears.
+    expect(fake.channels).toEqual(['x_jobs_wake', expect.stringMatching(/^x_alive_[0-9a-f]{32}$/)]);
     expect(got).toEqual(['default']);
     expect(listening).toBe(2);
 
     const first = subscription.unlisten();
     expect(subscription.unlisten()).toBe(first);
     await first;
-    expect(fake.unlistens).toBe(1);
+    expect(fake.unlistens).toBe(2);
   });
 
   test('a driver failure is typed, and names the statement — never the bare driver error', async () => {

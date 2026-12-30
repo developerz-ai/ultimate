@@ -145,6 +145,20 @@ export const bucketStart = (at: Date, unit: SeriesUnit, timeZone: string): Date 
   });
 };
 
+/** Refuses the bucket past the ceiling: a driver that folds in process asks before it folds any. */
+export const assertBucketCount = <Row>(
+  entity: EntityCore<Row>,
+  plan: SeriesPlan,
+  buckets: number,
+): void => {
+  if (buckets <= MAX_GROUPS) return;
+  throw seriesInvalid(
+    entity.$name,
+    `more than ${MAX_GROUPS} ${plan.unit} buckets matched — that is a report, not a chart`,
+    `db.${entity.$name}.andWhere('${plan.on}', 'gte', <from>).series({ on: '${plan.on}', unit: '${plan.unit}', … })   # bound the range, or a wider unit`,
+  );
+};
+
 /**
  * The points both drivers hand back: ascending by bucket, refused past the ceiling. The statement
  * asks for one bucket more than `MAX_GROUPS`, and that one is a refusal rather than a dropped tail:
@@ -155,12 +169,6 @@ export const seriesFrom = <Row>(
   plan: SeriesPlan,
   points: readonly SeriesPoint[],
 ): readonly SeriesPoint[] => {
-  if (points.length > MAX_GROUPS) {
-    throw seriesInvalid(
-      entity.$name,
-      `more than ${MAX_GROUPS} ${plan.unit} buckets matched — that is a report, not a chart`,
-      `db.${entity.$name}.andWhere('${plan.on}', 'gte', <from>).series({ on: '${plan.on}', unit: '${plan.unit}', … })   # bound the range, or a wider unit`,
-    );
-  }
+  assertBucketCount(entity, plan, points.length);
   return [...points].sort((left, right) => left.bucket.getTime() - right.bucket.getTime());
 };

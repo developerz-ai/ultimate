@@ -80,7 +80,7 @@ Three things turn on at this rung, all by env, none by a code path:
 | Turn on | Set | Effect |
 |---|---|---|
 | cross-node fanout | `NATS_URL` | `selectTransport` builds `NatsTransport` instead of `InProcessTransport` |
-| presence across nodes | `NATS_KV_BUCKET` (default `x_presence`) | presence becomes a JetStream KV bucket; a key lasts the TTL it was put with |
+| presence across nodes | `NATS_KV_BUCKET` (default `x_presence`) | presence becomes a JetStream KV bucket; a key lasts the TTL it was put with. A bucket made before 33.5 ends every key after a minute until its limit is raised, which its NATS user must be allowed to do ([Realtime](Realtime)) |
 | live queries off a real WAL | `REPLICATION_URL` · `REPLICATION_SLOT` · `REPLICATION_PUBLICATION` | `selectChangeFeed` builds `postgresChangeFeed()`, under an advisory lock so exactly one replicator exists |
 
 **Do not enable `replicator` until live queries are in use.** The chart ships it `enabled: false` for that reason.

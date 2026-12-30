@@ -135,15 +135,17 @@ export interface UserStore {
   replaceMfaSecret(userId: string, expected: string, next: string): Promise<boolean>;
   /**
    * Its rule for the whole second factor, and for an account that has none: write the secret AND the recovery
-   * codes only while the row still holds `expected`, `null` for none, in ONE atomic step, waiting for whoever
-   * holds the row. `null` says it did not. What `confirmTotpEnrolment` writes through, so of two enrolments
-   * at once the first counts and the second is told. Optional until the next major: without it the row is
-   * read again and then written, two steps another enrolment can still land between.
+   * codes only while the row still holds `expected`, `null` for none, waiting for whoever holds the row, and
+   * END every session of the user. `goesOn` is the one that carries on: only while `goesOn.from` is stored and
+   * theirs, and with `goesOn.to` stored in its place. All of it in ONE atomic step, or none and `null`: a crash
+   * in between would leave a session of the password alone live beside the factor. Optional until the next
+   * major: without it `confirmTotpEnrolment`, which writes through it, is refused (`X_CONFIG_INVALID`).
    */
   replaceSecondFactor?(
     userId: string,
     expected: string | null,
     next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
+    goesOn?: SessionSwap,
   ): Promise<AuthUser | null>;
   /**
    * Remove one recovery-code hash from one user, and answer whether it was there — in ONE atomic
@@ -180,6 +182,14 @@ export interface AuthSession {
   readonly ip: string | null;
   readonly userAgent: string | null;
   readonly mfaSatisfied: boolean;
+}
+
+/** One session in the place of another: `from`'s id, and the row that replaces it. */
+export interface SessionSwap {
+  readonly from: string;
+  readonly to: AuthSession;
+  /** The hash of the recovery code shown for it: nothing is written unless the row still holds it. */
+  readonly spends?: string | undefined;
 }
 
 export interface SessionPatch {
@@ -324,7 +334,11 @@ export interface ApiKeyPage {
 export interface ApiKeyStore {
   putApiKey(record: AuthApiKeyRecord): Promise<AuthApiKeyRecord>;
   findApiKeyById(id: string): Promise<AuthApiKeyRecord | null>;
-  /** Every key of one owner, a user or an org, hash included. For a screen: `listOrgApiKeys`. */
+  /**
+   * Every key of one owner, hash included, newest first and ties by id descending. A user's own; for an org,
+   * its own AND those issued to its members for it. Revoked and expired ones too: `listOrgApiKeys` cuts its
+   * page from this where `listApiKeysByOrg` is absent, and a key left out here is one its admin never sees.
+   */
   listApiKeys(ownerId: string): Promise<readonly AuthApiKeyRecord[]>;
   /**
    * One page of the keys issued to an org, newest first, ties by id descending (byte order); revoked

@@ -223,7 +223,7 @@ export async function runScrape<I, Row>(
       // store that stays down, one per attempt. Logged, like the burn and the tombstone below.
       if (loggedIn) {
         await recordSessionOutcome('session.save', logger, async () => {
-          seen = await persistSession(plan, session.page);
+          seen = (await persistSession(plan, session.page)) ?? seen;
         });
       }
     }

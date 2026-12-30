@@ -408,6 +408,21 @@ describe('island · declaring one is the whole declaration', () => {
     expect(defineRoute({ render: 'static', offline: 'precache', meta }).islands).toHaveLength(0);
   });
 
+  test('a refused route takes its islands with it: the next page never gets them', () => {
+    // One per kind of refusal: before any field is read, on a field, and on the finished config.
+    for (const refused of [
+      { render: 'ssr', offline: 'runtime', meta, policy: undefined },
+      { render: 'static', offline: 'sometimes', meta },
+      { render: 'static', offline: 'precache', meta, workerStrategy: 'sometimes' },
+    ]) {
+      island({ src: `./theirs${ISLAND_EXTENSION}` });
+      expect(() => defineRoute(refused as never)).toThrow(UltimateError);
+      island({ src: `./mine${ISLAND_EXTENSION}` });
+      const { islands } = defineRoute({ render: 'static', offline: 'precache', meta });
+      expect(islands.map(({ moduleId }) => moduleId)).toEqual(['mine']);
+    }
+  });
+
   test("hydrate: 'never' beside an island is still refused — the author stated it on purpose", async () => {
     const Modal = island({ src: `./contact-modal${ISLAND_EXTENSION}` });
     const config = defineRoute({

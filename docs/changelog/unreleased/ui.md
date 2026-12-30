@@ -9,7 +9,7 @@
   Undeclared, the network still comes first. Refused on a page rendered for one visitor.
   [The service worker's copy before the network](https://github.com/developerz-ai/ultimate/wiki/Routes-And-Render-Modes#workerstrategy--the-service-workers-copy-before-the-network)
 - `@ultimat3/ui`: `<BarChart stacked keys series>` stacks any number of series in one bar per key (runs per hour by
-  outcome). Two was the most it could stack. Losses stack below zero, a gap adds nothing and the hidden table names it.
+  outcome). Two was the most it could stack. Gains stack up from zero and losses down from it, a gap adds nothing and the hidden table names it.
   [UI components](https://github.com/developerz-ai/ultimate/wiki/UI-Components)
 
 ### Fixed
@@ -25,7 +25,8 @@
   space, dropped every variant and loaded the full-size original.
 - `@ultimat3/ui`: a live update no longer takes the focus out of a `Menu`, `Tabs`, a `Tree` or an `Accordion`. Their items
   were drawn anew each time the list came again, so the focus fell to the page, an open accordion section shut, and a
-  lazy tree branch lost its reader the moment its children arrived.
+  lazy tree branch lost its reader the moment its children arrived. A `Menu` entry that turns into another kind of
+  thing, a link that is disabled now, is still another element.
 - `@ultimat3/ui`: `Tabs` and `Accordion` read an inline `items` list once per change. With three tabs, each panel was
   built eight times at mount and six more at every tab change, with whatever its effects do.
 - `@ultimat3/ui`: a `NavList` in an island marks its current link. With icons in an inline `items` list none was marked.
@@ -38,8 +39,10 @@
 - `@ultimat3/ui`: a screen reader hears "No matches" and "Loading" in a `CommandPalette`. The first was in no live
   region, and the second arrived together with its region, which most screen readers do not read.
 - `@ultimat3/render`: a stylesheet or a script that never answers no longer holds a soft navigation open for good, with
-  every later `refresh()` waiting behind it. After 30 s a page missing its stylesheet is loaded by the browser, and a
-  page missing a script goes on without it.
+  every later `refresh()` waiting behind it. After 30 s the browser loads the page itself (a form's answer is reported,
+  never sent again), and nothing that follows the missing script runs without it. An `async` script is passed over.
+- `@ultimat3/ui`: a `BarChart` of values near the largest number there is draws them. The sum was `Infinity`, and every
+  bar had no place.
 
 ### Security
 

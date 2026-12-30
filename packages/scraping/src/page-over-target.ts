@@ -86,7 +86,17 @@ const rereadOf = (ctx: PageContext) => ({
   signal: ctx.signal,
 });
 
-const plainText = (text: string | Secret): string => (isSecret(text) ? revealSecret(text) : text);
+/**
+ * What the site is told, by a field or a prompt. A `Secret` taints the session, and joins what is
+ * redacted: one the run made itself is in no `secrets:` row, and a site shows back what it was told.
+ */
+const told = (text: string | Secret, ctx: PageContext, state: PageState): string => {
+  if (!isSecret(text)) return text;
+  const value = revealSecret(text);
+  state.tainted = true;
+  ctx.secrets?.conceal(value);
+  return value;
+};
 
 const toValue = (snapshot: ElementSnapshot): ElementValue => ({
   tag: snapshot.tag,
@@ -158,15 +168,14 @@ function frameOver(
     },
     async type(selector, text, options): Promise<void> {
       await wait(selector, options, 'actionable');
-      if (isSecret(text)) state.tainted = true;
-      await (await resolve()).type(selector, plainText(text));
+      const plain = told(text, ctx, state);
+      await (await resolve()).type(selector, plain);
     },
     async fill(selector, text, options): Promise<void> {
       await wait(selector, options, 'actionable');
       const target = await resolve();
       await target.clear(selector);
-      if (isSecret(text)) state.tainted = true;
-      await target.type(selector, plainText(text));
+      await target.type(selector, told(text, ctx, state));
     },
     async select(selector, values, options): Promise<void> {
       await wait(selector, options, 'actionable');
@@ -342,9 +351,8 @@ function pageOver(target: ScrapeTarget, ctx: PageContext, state: PageState): Scr
       if (target.answerDialogs === undefined) {
         throw targetIncomplete(target.driver, 'answerDialogs');
       }
-      // A site shows what it was told as readily as what was typed into it (`type()`).
       const { prompt } = answers;
-      if (typeof prompt === 'object' && isSecret(prompt.accept)) state.tainted = true;
+      if (typeof prompt === 'object') told(prompt.accept, ctx, state);
       target.answerDialogs(resolveDialogAnswers(answers));
     },
     dialogs: () => safeDialogs(target.dialogs?.entries() ?? [], ctx.secrets),

@@ -38,6 +38,17 @@ const thrownIn = (answer: Readonly<Record<string, unknown>> | undefined): string
 
 const selectorArg = (selector: string): string => JSON.stringify(selector);
 
+/** What the page's own timer is given to answer in, past the wait it was asked to make. */
+const REPLY_GRACE_MS = 5_000;
+
+/** The document's `readyState`, once it is `complete` or `ms` have passed. */
+const completeWithin = (ms: number): string => `new Promise((done) => {
+  const answer = () => done(document.readyState);
+  if (document.readyState === 'complete') { answer(); return; }
+  addEventListener('load', answer, { once: true });
+  setTimeout(answer, ${String(Math.ceil(ms))});
+})`;
+
 export interface CdpShotPageInput {
   readonly connection: CdpConnection;
   readonly sessionId: string;
@@ -54,12 +65,10 @@ export function cdpShotPage(input: CdpShotPageInput): ShotPage {
     (await connection.send(method, params, sessionId)).result;
   let current = 'about:blank';
 
-  const evaluate = async (expression: string): Promise<unknown> => {
-    const answer = await send('Runtime.evaluate', {
-      expression,
-      returnByValue: true,
-      awaitPromise: true,
-    });
+  const evaluate = async (expression: string, deadlineMs?: number): Promise<unknown> => {
+    const params = { expression, returnByValue: true, awaitPromise: true };
+    const answer = (await connection.send('Runtime.evaluate', params, sessionId, deadlineMs))
+      .result;
     const threw = thrownIn(answer);
     if (threw !== undefined) {
       throw new CdpCallFailedError({ method: 'Runtime.evaluate', detail: threw });
@@ -104,6 +113,7 @@ export function cdpShotPage(input: CdpShotPageInput): ShotPage {
       // The waiter goes up BEFORE the send, and the reply is raced rather than awaited: Chrome
       // drops `Page.navigate`'s reply when the navigation swaps the render process
       // (`@ultimat3/testing`'s `cdp-e2e-page.ts` measured it), and the load event still fires.
+      const sent = init.clock.monotonic();
       const loaded = connection.once('Page.loadEventFired', sessionId, timeoutMs);
       const answered = send('Page.navigate', { url }).then(
         (answer) => {
@@ -119,9 +129,11 @@ export function cdpShotPage(input: CdpShotPageInput): ShotPage {
       if (first.failed !== undefined) {
         throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: first.failed });
       }
-      const fired = first.fired ?? (await loaded);
-      // A same-document load may have fired before the waiter existed; the document is asked.
-      if (!fired && (await evaluate('document.readyState')) !== 'complete') {
+      if (first.fired === undefined) await loaded;
+      // The event names no document. One an earlier page was still owed ends the wait early, and a
+      // same-document load may have fired before the waiter existed: the document itself is asked.
+      const left = Math.max(0, timeoutMs - (init.clock.monotonic() - sent));
+      if ((await evaluate(completeWithin(left), left + REPLY_GRACE_MS)) !== 'complete') {
         throw new CdpTimeoutError({ method: `Page.navigate to ${url}`, timeoutMs });
       }
       const settled = await evaluate('location.href');

@@ -1,13 +1,35 @@
 // What a failed `x deploy` step tells its reader: the exact command to rerun, or, where Docker found
-// no such image, the build that makes one. The rerun would only print the same refusal.
+// no image to run, the build that makes one or the login that reaches it. The rerun would only print
+// the same refusal.
 
 import { errorDocsUrl } from '@ultimat3/core';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 
 /** Docker's and a registry's ways of saying the image is nowhere: never a network or a disk fault. */
-const NO_IMAGE =
-  /pull access denied|manifest unknown|manifest for \S+ not found|repository does not exist|no such image/i;
+const NO_IMAGE = /manifest unknown|manifest for \S+ not found|no such image/i;
+/** One text for two faults: nobody made that image, or this machine may not see it. */
+const DENIED = /pull access denied|repository does not exist/i;
+
+/** The registry `image` names, `''` for Docker Hub's, `undefined` for a name of this machine alone. */
+function registryOf(image: string): string | undefined {
+  const slash = image.indexOf('/');
+  if (slash === -1) return undefined;
+  const first = image.slice(0, slash);
+  return /[.:]/.test(first) || first === 'localhost' ? first : '';
+}
+
+function fixOf({ output, image, line }: FailedStep): string {
+  const build = `x build --target docker --tag ${quoteArg(image)}`;
+  const registry = registryOf(image);
+  if (DENIED.test(output) && registry !== undefined) {
+    const login = registry === '' ? 'docker login' : `docker login ${quoteArg(registry)}`;
+    return `${login}   # then deploy again; an image nobody pushed there yet: ${build}`;
+  }
+  return NO_IMAGE.test(output) || DENIED.test(output)
+    ? `${build}   # then deploy again; an image a registry holds: x deploy --image <its reference>`
+    : `${line}   # run it directly to see the full output`;
+}
 
 export interface FailedStep {
   readonly role: string;
@@ -35,13 +57,11 @@ export const cleanupNote = (outcome: {
     : `; its cleanup \`${outcome.cleanup.command.map(quoteArg).join(' ')}\` exited ${outcome.cleanup.code}, so the containers it names are still running — stop and remove them before rerunning`;
 
 export function stepFailed(step: FailedStep): Finding {
-  const { role, code, output, note, image, line } = step;
+  const { role, code, output, note } = step;
   return {
     code: 'X_DEPLOY_FAILED',
     cause: `role "${role}" step exited ${code}${output === '' ? '' : `: ${output}`}${note}`,
-    fix: NO_IMAGE.test(output)
-      ? `x build --target docker --tag ${quoteArg(image)}   # then deploy again; an image a registry holds: x deploy --image <its reference>, after docker login`
-      : `${line}   # run it directly to see the full output`,
+    fix: fixOf(step),
     docs: errorDocsUrl('X_DEPLOY_FAILED'),
   };
 }

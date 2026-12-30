@@ -208,6 +208,16 @@ function shortNameFrom(name: string): string {
   return Array.from(name).slice(0, SHORT_NAME_MAX_CODE_POINTS).join('');
 }
 
+const PROBE_ORIGIN = 'http://x.invalid';
+
+/** As a browser compares them: both resolved, and of the scope the pathname alone. */
+function withinScope(startUrl: string, scope: string): boolean {
+  const opens = URL.parse(startUrl, PROBE_ORIGIN);
+  const within = URL.parse(scope, PROBE_ORIGIN);
+  if (opens === null || within === null || opens.origin !== within.origin) return false;
+  return opens.pathname.startsWith(within.pathname);
+}
+
 function assertValid(config: WebManifestInput): void {
   if (config.name.trim() === '') {
     throw new PwaManifestInvalidError(
@@ -217,7 +227,7 @@ function assertValid(config: WebManifestInput): void {
   }
   const scope = config.scope ?? '/';
   const startUrl = config.startUrl ?? scope;
-  if (!startUrl.startsWith(scope)) {
+  if (!withinScope(startUrl, scope)) {
     throw new PwaManifestInvalidError(
       `pwa.startUrl ${JSON.stringify(startUrl)} is outside pwa.scope ${JSON.stringify(scope)}, ` +
         'so the installed app would open out of scope',

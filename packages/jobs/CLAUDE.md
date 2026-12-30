@@ -221,7 +221,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `driver-pg.ts` | default driver, and `postgresLeader` |
 | `driver-pg-ddl.ts` | `SQL_JOBS_TABLE` (the ONE install), `JOBS_TABLE_STORAGE` (fillfactor 80), the hot tables' autovacuum as `tableStorage()` in `JOBS_STORAGE` |
 | `driver-pg-rows.ts` | a Postgres row → a wire record: `JobRow`/`StepRow`/`BackfillRow` and their mappings |
-| `driver-memory.ts` / `claim-exhausted.ts` | `x dev` / tests; a buried row's log line and `onSettled` (`burialTeller`) |
+| `driver-memory.ts` / `-requeue.ts` / `claim-exhausted.ts` | `x dev` / tests; a buried row's log line and `onSettled` (`burialTeller`) |
 | `retry.ts` / `retry-default.ts` | the dead-letter decision; the app's default, resolved when `handle.retry` is READ |
 | `retry-classification.ts` | what the thrown error says, and the stop reason |
 | `retry-jitter.ts` | `retry.jitter` refused at `job()` unless a `JitterMode` |
@@ -263,7 +263,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `driver-pg-claim-sql.ts` | `SQL_CLAIM` and why it seeks, `SQL_CLAIM_IDLE`, `pgClaim` (its answer rows); a takeover's steps: `worker-takeover.ts` |
 | `error-codes.ts` / `errors.ts` | codes, titles, their registration (`new-error-code` writes here) / the classes |
 | `job-enqueue-many.ts` / `enqueue-record.ts` / `driver-pg-enqueue-many.ts` | `enqueueMany`, `MAX_ENQUEUE_BATCH`, `ENQUEUE_CHUNK`; one enqueue's row, every path; `SQL_ENQUEUE_MANY` + resolve |
-| `job-batch.ts` / `job-tally*.ts` / `steps-draft.ts` / `-poll.ts` / `errors-batch.ts` | `jobBatch()`: its list on record before a send; `JobDriver.tally`; its parked wait |
+| `job-batch.ts` / `job-tally*.ts` / `job-behind.ts` / `steps-draft.ts` / `-poll.ts` / `errors-batch.ts` | `jobBatch()`: its list on record before a send; `JobDriver.tally`; its parked wait |
 | `import.ts` / `import-pass.ts` | `importRows()`: the declaration; one pass, its byte-offset checkpoints, the error report |
 | `import-format.ts` / `-source.ts` / `-errors.ts` | record boundaries on bytes; the `ImportSource` seam; the `X_IMPORT_*` classes |
 | `driver-redis-refusal.ts` | `typedRefusals`: a send refused for want of a connection → `X_DRIVER_UNAVAILABLE` |

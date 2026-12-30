@@ -7,7 +7,7 @@ import { clearRegistry, entity, enumerated, integer, text, uuid } from '@ultimat
 import { allow, can, type ScopeNode, scoped } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { toLiveQuery } from './live';
-import { LIVE_RANGE_COLLATION, resetLiveRangeWarnings } from './live-range';
+import { LIVE_RANGE_COLLATION, resetLiveRangeWarnings, warnLiveTextRange } from './live-range';
 import { query } from './query';
 import { registerQuery, resetQueries } from './registry';
 import { assertLiveScope, readRelation } from './scope-compose';
@@ -15,6 +15,8 @@ import type { FilterOp } from './shape';
 import { from } from './source';
 
 const TABLE = 'query_live_range';
+/** Its `name` is ordered alike by both readers. */
+const PLAIN = 'query_live_range_plain';
 
 interface Member {
   readonly id: string;
@@ -25,6 +27,9 @@ interface Member {
 }
 
 beforeAll(() => {
+  entity(PLAIN, {
+    columns: { id: uuid().primaryKey(), name: text({ max: 40 }).collate('C') },
+  });
   entity(TABLE, {
     columns: {
       id: uuid().primaryKey(),
@@ -92,6 +97,14 @@ describe('a live text range', () => {
     scopedTo({ column: 'name', op: 'gte', value: 'B' });
     scopedTo({ column: 'name', op: 'gte', value: 'C' });
     expect(warned).toHaveLength(1);
+  });
+
+  test('a column of the same name on another relation is judged by itself', () => {
+    const column = 'name';
+    warnLiveTextRange('members', PLAIN, [{ column, op: '>', value: 'B' }]);
+    expect(warned).toEqual([]);
+    warnLiveTextRange('members', TABLE, [{ column, op: '>', value: 'B' }]);
+    expect(warned).toMatchObject([{ entity: TABLE, column }]);
   });
 
   test('a column with no collate() is told to name the values, never a call it lacks', () => {

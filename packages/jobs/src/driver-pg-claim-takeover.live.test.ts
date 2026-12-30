@@ -214,6 +214,43 @@ describe.skipIf(!hasPostgres)('live · postgres · a run taken over from a lapse
     expect(await next.steps.list(held.runId)).toEqual([]);
   });
 
+  /** Two runs a claim lists the steps of itself, over a store that answers a list as `list` does. */
+  const claimTwo = async (list: (asked: number) => Promise<void>) => {
+    for (const key of ['k1', 'k2']) {
+      await old.enqueue({
+        ...{ name: 'checkout', queue: 'default', input: {}, idempotencyKey: key, maxAttempts: 3 },
+      });
+    }
+    await run('update x_jobs set claims = 1, debounced_id = gen_random_uuid()');
+    let asked = 0;
+    const driver = postgresJobDriver({
+      executor: {
+        query: async (text, values) => {
+          if (text === SQL_STEP_LIST) {
+            asked += 1;
+            await list(asked);
+          }
+          return plain.query({ text, values });
+        },
+      },
+    });
+    const how = { queues: ['default'], limit: 2, visibilityTimeoutMs: 60_000, workerId: 'next' };
+    return (await driver.claim(how)).map((job) => job.steps);
+  };
+
+  test('a claim is not held up by a step list that hangs: its worker lists the steps', async () => {
+    expect(await claimTwo(() => new Promise(() => undefined))).toEqual([undefined, undefined]);
+  });
+
+  test('the lists of one claim are asked side by side', async () => {
+    const both = Promise.withResolvers<void>();
+    const steps = await claimTwo((asked) => {
+      if (asked === 2) both.resolve();
+      return both.promise;
+    });
+    expect(steps).toEqual([[], []]);
+  });
+
   // The claim's snapshot is older than the cancel, and the row it locks is newer.
   test('a cancel that commits inside the claim of a waiting run is seen by that attempt: it is undone', async () => {
     const effects: string[] = [];

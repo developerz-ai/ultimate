@@ -54,8 +54,8 @@ Five runs on a GitHub `ubuntu-latest` runner (4-core AMD EPYC 9V74, 16 GB, Bun 1
 ubuntu26`), by `.github/workflows/bench.yml`, which re-measures weekly and opens a pull request;
 every figure is the median of the five. **A new figure is not a measured speed-up, nor a slow-down**:
 GitHub hands out whichever processor is free. `/` read 956 req/s on an EPYC 7763, 1,323 on a 9V45 and
-1,633 on a 9V74, with releases days apart: that is the box, not the framework. Read each as one
-machine's order of magnitude, never as a ceiling. `bun run scripts/bench-claims.ts --write` puts a new
+1,633 on a 9V74, but the release changed with the processor each time, so those runs cannot say how
+much of it either one made. Read each as one machine's order of magnitude, never as a ceiling. `bun run scripts/bench-claims.ts --write` puts a new
 run's figures, and the processor they came from, on every page that states them. One box, one
 32.2.1 scaffold, `As of 2026-12-21`: Bun 1.5.0 served `/` at 1,700-2,024 req/s, p99 21-25 ms, and
 Bun 1.4.4 at 1,636-1,674 req/s, p99 29-31 ms.

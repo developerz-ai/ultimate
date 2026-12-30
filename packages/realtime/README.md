@@ -493,7 +493,9 @@ refusal is the exception: it IS a revocation, and closes the socket with `1008` 
 
 **How soon a new rule reaches a socket that is open.** An HTTP request asks your authenticator every
 time. A socket asks at its next re-decision: once its grant is over (five minutes under
-`configureAuthenticator`, or your `credentialTtlMs`), at the pass after that (30 s). `mfa.requiredFor` of
+`configureAuthenticator`, or your `credentialTtlMs`), at the first pass after that. A pass starts every
+30 s, unless the one before still runs: it asks socket by socket, so over many of them, or with a slow
+authenticator, it takes longer than that. `mfa.requiredFor` of
 `@ultimat3/auth` is such a rule: somebody it starts to name keeps what their open sockets may read until
 then. And a rule that **throws** fails every HTTP request but closes no socket: the socket goes on as the
 actor it was, asked again at each pass, **for as long as the rule throws**. The node reports each failure as
@@ -675,7 +677,7 @@ beside an `.env` naming `:3000` still connects, and passes `admitReachedOrigin: 
 the origin the node was reached on beside the list (a Codespace, a tunnel: `x dev` binds loopback,
 so a `Host` reaches it only through a forward its own user set up); a container adds nothing, and a wrong `APP_URL`
 there refuses. The refusal's cause names the origin that asked and every origin the node admits;
-its fix is the `export APP_URL=…` that admits the asker.
+its fix is an `export APP_URL=…` for your own origin, never with the one that asked: any page can ask.
 
 **The node's `/healthz` and `/readyz` tell the detail to a listed peer only**
 (`syncNode({ healthDetailPeers })`, default the box itself). A request carrying `Forwarded`,
@@ -828,7 +830,11 @@ made it — a key already queued collapses as always, and nothing queued is ever
   read up to `from` (changes, or a handover) takes the new run as a continuation: a stop + start,
   or a new replicator process after a clean stop, re-snapshots nobody. A crash (no handover) whose
   slot was confirmed past what the node read, a lost tail, a new slot, a resync, a feed that does
-  not implement `position`/`onResume`, and every older replicator or node still gap — either roll
+  not implement `position`/`onResume`, and every older replicator or node still gap. So does a
+  deploy that adds or drops a table (`carriesOf`, 33.5): the old replicator passed over what was
+  written to a table it did not know and confirmed the slot past it, so a run says which tables it
+  carries and chains only on one that carried the same. A `ChangeFeed` of your own says it with
+  `tables`; one that does not is taken to carry them all — either roll
   order is safe; sync nodes first is what lets the replicator's own roll chain. Durable replay (JetStream) is a separate decision — retention,
   storage and replay window — and is deliberately not this mechanism.
 - **A bulk write re-reads only the windows over its entity.** `updateAll`/`deleteAll` name a
@@ -1144,8 +1150,10 @@ made it — a key already queued collapses as always, and nothing queued is ever
   `{ transport, mode, detail, bucket, presenceTtlMs, connect }`.
   `presenceTtlMs` comes back with it because the registry must be given the same number — a
   `PresenceRegistry` with a different one would report members leaving that never left. The bucket
-  itself keeps a key for the TTL it was put with, whatever that is: its whole-stream age limit starts
-  at a day and is raised when a put asks for more (`nats-kv-bucket.ts`, `As of 2026-12`).
+  itself keeps a key for the TTL it was put with, whatever that is, once its whole-stream age limit has
+  room for it: it is created with one of a century, and one an earlier release made is raised to that
+  (`nats-kv-bucket.ts`, `As of 2026-12`). Where the NATS user may not raise it, a key still ends after
+  the old limit, and the node says so once.
   Selection is pure; `connect()` is the dial. **What the process does with the bus decides whether
   that dial is waited for** — `selectTransport(env, { use })`, `BusUse`:
   `'sockets'` (a `sync` node; the default) awaits it and the presence bucket, retried on backoff for

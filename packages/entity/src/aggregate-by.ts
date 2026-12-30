@@ -165,6 +165,18 @@ const tooMany = <Row>(entity: EntityCore<Row>, plan: AggregateByPlan): EntityErr
 };
 
 /**
+ * Refuses the group past the ceiling, BEFORE a measure is folded or decoded: a driver asks as soon as
+ * it holds one group too many, so what else is wrong with a group is not what the caller hears.
+ */
+export const assertGroupCount = <Row>(
+  entity: EntityCore<Row>,
+  plan: AggregateByPlan,
+  groups: number,
+): void => {
+  if (groups > MAX_GROUPS) throw tooMany(entity, plan);
+};
+
+/**
  * The rows both drivers hand back: by bucket, then by each group column in the order given, `null`
  * last. Ordered here for `countsFrom`'s reason — a hash aggregate and a `Map` have no common order.
  */
@@ -173,7 +185,7 @@ export const groupsFrom = <Row>(
   plan: AggregateByPlan,
   groups: readonly FoundGroup[],
 ): readonly Readonly<Record<string, unknown>>[] => {
-  if (groups.length > MAX_GROUPS) throw tooMany(entity, plan);
+  assertGroupCount(entity, plan, groups.length);
   const order = (left: FoundGroup, right: FoundGroup): number => {
     const byTime = (left.bucket?.getTime() ?? 0) - (right.bucket?.getTime() ?? 0);
     if (byTime !== 0) return byTime;

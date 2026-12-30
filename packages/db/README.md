@@ -774,7 +774,7 @@ pool keeps its own until its work is done, `drainTimeoutMs` at most, so a worker
 | | |
 |---|---|
 | framed reads (`keepForFramedReads()`) | they only read, so nothing refuses them. The settings statement each one sends asks `pg_is_in_recovery()` too (no message more, no cost to measure), and where the POOL meets a primary they move to it (`db.prepared_reads_moved`, at warn), asked at most every 5 s. An app that reads a standby on purpose has no primary to meet and dials nothing again |
-| a `LISTEN` | the driver re-dials a lost session once, then repeats `LISTEN` on that connection for good, and a standby refuses it (`cannot execute LISTEN during recovery`). A session with no sign of life 10 s after a connection was lost is dialled again by the client, each attempt a new connection, 1 s doubling to 30 s apart |
+| a `LISTEN` | the driver re-dials a lost session once, then repeats `LISTEN` on that connection for good, and a standby refuses it (`cannot execute LISTEN during recovery`). The client holds one more channel of its own on that connection and, after a connection was lost, sends itself a notification through the pool: a quiet session that hears it stays, one that does not within 10 s is dialled again, each attempt a new connection, 1 s doubling to 30 s apart |
 
 A process whose POOL only ever reads is still not told, and reads old rows until it writes once.
 

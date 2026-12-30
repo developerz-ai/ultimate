@@ -6,8 +6,16 @@ import { byTag, one, renderNodes, withAttr } from '@ultimat3/core/render-nodes';
 import { FRAMEWORK_CATALOG } from '@ultimat3/i18n';
 import { UI_KEYS } from '../i18n-keys';
 import { BarChart } from './BarChart';
-import type { BarRect } from './bar-chart-view';
-import { BAR_CHART, stackedBarRects, stackedExtent, zeroY } from './bar-chart-view';
+import {
+  BAR_CHART,
+  type BarRect,
+  barRects,
+  groupedBarRects,
+  secondaryRects,
+  stackedBarRects,
+  stackedExtent,
+  zeroY,
+} from './bar-chart-view';
 import type { ChartSeries } from './chart-frame-view';
 import '../theme/ambient';
 
@@ -120,4 +128,47 @@ describe('unit · BarChart stacked, rendered', () => {
     expect(new Set(bars.map((bar) => bar.props['x'])).size).toBe(8);
     expect(bars.some((bar) => bar.props['data-stacked'] !== undefined)).toBe(false);
   });
+});
+
+describe('unit · values at the end of what a number holds', () => {
+  const MAX = Number.MAX_VALUE;
+  const one = (label: string, value: number) => ({ label, values: [value] });
+  const finite = (rects: readonly (BarRect | null)[]): void => {
+    for (const rect of rects) {
+      expect(rect).not.toBeNull();
+      for (const side of Object.values(rect ?? {})) expect(Number.isFinite(side)).toBe(true);
+    }
+  };
+
+  // A sum past the largest number is `Infinity`, and a share of that is `NaN`: an svg draws none of it.
+  test('a stack, a pair and a group past it are drawn, and nothing leaves the plot', () => {
+    for (const series of [
+      [one('a', MAX), one('b', MAX)],
+      [one('a', -MAX), one('b', -MAX)],
+      [one('a', MAX), one('b', -MAX)],
+    ]) {
+      finite(stackedBarRects(1, series).flat());
+      finite(groupedBarRects(1, series).flat());
+    }
+    const pair = [{ key: 'k', value: MAX, secondary: MAX }];
+    finite(barRects(pair));
+    finite(secondaryRects(pair));
+    expect(stackedExtent([one('a', MAX), one('b', MAX)])).toEqual({ min: 0, max: MAX });
+  });
+});
+
+test('unit · a key of gaps and zeros reads each value a few times, not once per series', () => {
+  let reads = 0;
+  const count = 400;
+  const series = Array.from({ length: count }, (_, index) => ({
+    label: String(index),
+    get values() {
+      reads += 1;
+      return [index < count / 2 ? null : 0];
+    },
+  }));
+  const rects = stackedBarRects(1, series, { min: 0, max: 1 });
+  expect(rects.flat().findIndex((rect) => rect !== null)).toBe(count / 2);
+  expect(rects.flat().filter((rect) => rect !== null)).toHaveLength(1);
+  expect(reads).toBeLessThanOrEqual(count * 4);
 });

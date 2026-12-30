@@ -210,7 +210,7 @@ for await (const chunk of ai.stream({ messages, maxTokens: 64_000 })) {
 
 | Rule | Why |
 |---|---|
-| A `tool-call` chunk arrives whole | `input_json_delta` fragments are not arguments until the block closes |
+| A `tool-call` chunk arrives whole, and once the turn's end is known | `input_json_delta` fragments are not arguments until the block closes; and the stop reason after them may say the turn is to be discarded (`schema_enforcement_failed`), whose calls are never handed over. Both wires, `As of 2026-12` |
 | A refusal may follow a `tool-call` chunk | a classifier stops a stream wherever it stands, and `done` then says `stopReason: 'refusal'` with its `stopDetails`; a call cut in the middle is dropped. Hold a tool that changes anything until `done` |
 | A turn cut at a ceiling runs none of its calls | `isTruncated(stopReason)` is `max_tokens` and `model_context_window_exceeded`: a call before the cut arrives whole, and what the model meant to ask beside it does not. `agent()` refuses such a turn (`X_LLM_TRUNCATED`) before a tool runs |
 | `thinking` chunks never join `text` | concatenating every chunk must not ship the reasoning to the user |

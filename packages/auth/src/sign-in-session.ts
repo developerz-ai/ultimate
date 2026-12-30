@@ -10,7 +10,7 @@ import { actorOf, owesFactor } from './mfa-enrolment';
 import { keepOnlyIf } from './password-proof';
 import type { PolicyActor } from './policy-bridge';
 import { sameFactor } from './second-factor';
-import { createSession, type IssuedSession } from './session';
+import { createSession, type IssuedSession, refuseEnded } from './session';
 
 export interface OpenSignInInput {
   readonly ip?: string | null | undefined;
@@ -36,6 +36,7 @@ export async function openSignIn(
   const again = input.again ?? (() => auth.adapter.findUserById(user.id));
   // Before the session: a rule that throws leaves no row behind.
   const owes = await owesFactor(auth.mfa, user);
+  refuseEnded(auth.sessions, sessionEndsAt);
   const issued = await createSession(auth.sessions, {
     userId: user.id,
     ip: ip ?? null,

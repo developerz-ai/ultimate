@@ -304,7 +304,7 @@ function warnUnusable(schema: EnvSchema, warnings: readonly EnvIssue[], source: 
   const named = fresh.map((issue) => `${issue.key} (expected ${issue.expected})`).join(', ');
   logger.warn('env.unusable', {
     code: EnvMissingError.code,
-    cause: `set, but to nothing the app can use: ${named} — the app boots, and the first call that reads one fails; the next major refuses the boot`,
+    cause: `set, but to nothing the app can use: ${named} — the app boots and is handed each value as it is set; the next major refuses the boot`,
     fix: fixFor(schema, fresh, source),
     keys: fresh.map((issue) => issue.key),
   });

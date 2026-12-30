@@ -11,8 +11,6 @@ const ANNOTATION = 'x-mcp-header';
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 /** Deeper than any real schema; the schema is a remote's, so the walk is bounded. */
 const MAX_DEPTH = 64;
-/** Keywords whose value is DATA: a key of theirs spelled like the annotation is not one. */
-const DATA: ReadonlySet<string> = new Set(['default', 'const', 'enum', 'examples', 'example']);
 
 export interface ParamHeader {
   /** As annotated: the header is `Mcp-Param-{name}`. */
@@ -26,6 +24,8 @@ export function paramHeadersOf(
   schema: unknown,
 ): { readonly headers: readonly ParamHeader[] } | { readonly invalid: string } {
   const headers: ParamHeader[] = [];
+  /** Lowercase, as headers compare: a set, for a remote may annotate thousands of parameters. */
+  const taken = new Set<string>();
   let invalid: string | undefined;
   /** `path` is `undefined` once the walk left the chain of `properties` a value can be read by. */
   const walk = (node: unknown, path: readonly string[] | undefined, depth: number): void => {
@@ -40,32 +40,60 @@ export function paramHeadersOf(
     }
     if (!isJsonObject(node)) return;
     if (Object.hasOwn(node, ANNOTATION)) {
-      invalid = defectOf(node, path, headers);
+      invalid = defectOf(node, path, taken);
       if (invalid !== undefined || path === undefined) return;
-      headers.push({ name: String(node[ANNOTATION]), path });
+      const name = String(node[ANNOTATION]);
+      taken.add(name.toLowerCase());
+      headers.push({ name, path });
     }
     for (const [keyword, value] of Object.entries(node)) {
-      if (DATA.has(keyword) || keyword === ANNOTATION) continue;
       if (NAMED_SCHEMAS.has(keyword) && isJsonObject(value)) {
         for (const [key, inner] of Object.entries(value)) {
           const reached =
             keyword === 'properties' && path !== undefined ? [...path, key] : undefined;
           walk(inner, reached, depth + 1);
         }
-      } else walk(value, undefined, depth + 1);
+      } else if (SCHEMAS.has(keyword)) walk(value, undefined, depth + 1);
     }
   };
   walk(schema, [], 0);
   return invalid === undefined ? { headers } : { invalid };
 }
 
-/** Keywords holding schemas by NAME: their keys are the author's, never keywords. */
+/**
+ * Keywords holding schemas by NAME: their keys are the author's, never keywords. `dependencies` is
+ * the older spelling of two, and the half of it that lists names is no schema: `walk` passes it by.
+ */
 const NAMED_SCHEMAS: ReadonlySet<string> = new Set([
   'properties',
   'patternProperties',
   'dependentSchemas',
+  'dependencies',
   '$defs',
   'definitions',
+]);
+
+/**
+ * Keywords holding a schema or a list of them. The rest hold DATA (`default`, `enum`,
+ * `dependentRequired`, a vendor's own), where a key spelled like the annotation is not one.
+ */
+const SCHEMAS: ReadonlySet<string> = new Set([
+  'items',
+  'prefixItems',
+  'additionalItems',
+  'unevaluatedItems',
+  'contains',
+  'additionalProperties',
+  'unevaluatedProperties',
+  'propertyNames',
+  'contentSchema',
+  'allOf',
+  'anyOf',
+  'oneOf',
+  'not',
+  'if',
+  'then',
+  'else',
 ]);
 
 const MIRRORED: ReadonlySet<unknown> = new Set(['string', 'integer', 'boolean', 'null']);
@@ -73,7 +101,7 @@ const MIRRORED: ReadonlySet<unknown> = new Set(['string', 'integer', 'boolean', 
 function defectOf(
   node: Record<string, unknown>,
   path: readonly string[] | undefined,
-  taken: readonly ParamHeader[],
+  taken: ReadonlySet<string>,
 ): string | undefined {
   const name = node[ANNOTATION];
   if (typeof name !== 'string' || !TOKEN.test(name)) return 'an x-mcp-header is not a header name';
@@ -84,7 +112,7 @@ function defectOf(
   if (types.some((type) => type !== undefined && !MIRRORED.has(type))) {
     return `x-mcp-header "${name}" is on a parameter that is not a string, an integer or a boolean`;
   }
-  return taken.some((one) => one.name.toLowerCase() === name.toLowerCase())
+  return taken.has(name.toLowerCase())
     ? `x-mcp-header "${name}" names one header twice`
     : undefined;
 }

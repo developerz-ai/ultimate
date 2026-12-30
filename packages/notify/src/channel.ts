@@ -37,6 +37,11 @@ export interface DeliveryArgs<Params = unknown> extends DeliveryCommon<Params> {
    * hold events of two of their orgs; absent, every event is of the run's own, `ctx.actor.orgId`.
    */
   tenantOf?(event: NotifyEvent<Params>): string | undefined;
+  /**
+   * A release that put no org in a provider's idempotency key (33.4 and older) may have sent this very
+   * delivery. A channel that does put it there leaves it out here, or the retry is a second message.
+   */
+  readonly orglessKey?: true | undefined;
 }
 
 export interface BulkDeliveryArgs<Params = unknown> extends DeliveryCommon<Params> {

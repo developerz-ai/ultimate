@@ -6,10 +6,13 @@
  */
 
 import { expect, test } from 'bun:test';
-import { agentActor } from '@ultimat3/core';
+import { agentActor, frozenClock } from '@ultimat3/core';
+import { memoryRateLimitStore } from '@ultimat3/http';
 import type { AnyMcpTool, McpCaller } from './registry';
 import { resultText } from './remote-wire';
 import { mcpServer } from './server';
+import { mcpHttpRoute } from './transport-http';
+import { serveStdio } from './transport-stdio';
 
 const caller: McpCaller = { actor: agentActor({ id: 'agent-1' }), scopes: new Set<string>() };
 
@@ -48,4 +51,69 @@ test('a `resource` block goes out as the `resource_link` it is; the text beside 
   expect(resultText(result as Record<string, unknown>)).toBe(
     'Done.\n[resource_link https://app.test/r/1.pdf (application/pdf)]\n[resource_link ultimate://manifest]',
   );
+});
+
+// `resource_link` came with 2025-06-18. A 2025-03-26 client that checks a result refused the answer,
+// so it is told the address as text; a request with no version header is one of those, by the spec.
+const call = {
+  jsonrpc: '2.0',
+  id: 2,
+  method: 'tools/call',
+  params: { name: 'report', arguments: {} },
+};
+const typesIn = (frame: unknown): readonly unknown[] =>
+  (frame as { result: { content: { type: string; text?: string }[] } }).result.content.map(
+    (block) => (block.type === 'text' ? block.text : block.type),
+  );
+const LINKED = ['Done.', 'resource_link', 'resource_link'];
+const TEXT = ['Done.', 'https://app.test/r/1.pdf', 'ultimate://manifest'];
+
+test.each([
+  [undefined, TEXT],
+  ['2025-03-26', TEXT],
+  ['2025-06-18', LINKED],
+  ['2025-11-25', LINKED],
+])('over HTTP, a client whose version header is %p', async (version, wanted) => {
+  const route = mcpHttpRoute({
+    server: mcpServer({ tools: [report] }),
+    clock: frozenClock(1_700_000_000_000),
+    rateLimitStore: memoryRateLimitStore(),
+    resolveToken: () => ({ actor: agentActor({ id: 'agent-1' }), scopes: new Set<string>() }),
+  });
+  const answer = await route.handle(
+    new Request('http://app.test/mcp', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer t',
+        'content-type': 'application/json',
+        ...(version === undefined ? {} : { 'mcp-protocol-version': version }),
+      },
+      body: JSON.stringify(call),
+    }),
+  );
+  expect(typesIn(await answer.json())).toEqual(wanted);
+});
+
+test.each([
+  ['2025-03-26', TEXT],
+  ['2025-06-18', LINKED],
+])('over stdio, after `initialize` settled on %s', async (protocolVersion, wanted) => {
+  const init = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion } };
+  const out: string[] = [];
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const line = (frame: object) => new TextEncoder().encode(`${JSON.stringify(frame)}\n`);
+  const served = serveStdio({
+    server: mcpServer({ tools: [report] }),
+    caller,
+    input: readable,
+    write: (chunk) => {
+      out.push(chunk);
+      // The client waits for the handshake before it calls, as it has to.
+      if (out.length === 1) void writer.write(line(call)).then(() => writer.close());
+    },
+  });
+  await writer.write(line(init));
+  await served;
+  expect(typesIn(JSON.parse(out[1] ?? expect.unreachable('one answer')))).toEqual(wanted);
 });

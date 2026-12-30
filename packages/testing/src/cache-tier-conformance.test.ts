@@ -44,6 +44,18 @@ describe(testName('unit', 'a tier that breaks the contract fails conformance'), 
     const expiry = check('an entry is a hit until its ttl');
     await inRequest(async () => {
       await expect(expiry.run(forever)).rejects.toThrow();
+      const inner = lruTier({ rng: () => 0 });
+      const keepsLong: CacheTier = {
+        ...inner,
+        get: (key) => inner.get(key),
+        invalidateTags: (tags) => inner.invalidateTags(tags),
+        set: (key, value, options) =>
+          inner.set(key, value, {
+            ...options,
+            ...((options?.ttlMs ?? 0) > 1_000 ? { ttlMs: 1e12 } : {}),
+          }),
+      };
+      await expect(expiry.run(keepsLong)).rejects.toThrow();
       await expiry.run(lruTier({ rng: () => 0 }));
       await expiry.run(memoTier());
     });

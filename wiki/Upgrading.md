@@ -125,9 +125,10 @@ Every package (1).
 
 | What | You see | Do |
 |---|---|---|
-| a notifier that answers the same `key` in two orgs (**33.5.0**) | each org has its own delivery, inbox row and SMS key. The second org's audience was never told. It holds once every pod runs this release; until then an old pod answers as it did | nothing. A text message in flight during the deploy can go out twice, because its key changes. While pods of both releases run, one org can be told the same notification twice: the first org's attempt on a new pod failed or died, a new pod then told the second org, and that delivery is repeated on an old pod, after a crash before its step was recorded or because the event was enqueued twice. A second org's `InboxRow.key` reads `["<org>","<key>"]` |
-| a `scoped()` condition whose `value` is `undefined`, such as `actor?.orgId` for somebody in no org (**33.5.0**) | with `eq`, `in`, `gt`, `gte`, `lt` or `lte`: no row, on every read. `eq` showed the rows whose column is empty on live screens and in memory, and `in: [undefined]` showed them everywhere. `neq` still shows every row that has a value, and logs `policy.scope_no_value` once | you meant the empty rows: write `op: 'is-null'`. For `neq`, write `op: 'is-not-null'` to keep its rows, because the next major shows none |
-| `transport.shared.put(…, ttlMs)` over a minute, on NATS (**33.5.0**) | the key lasts `ttlMs`. It was gone after a minute | delete what your app did to renew it |
+| a notifier that answers the same `key` in two orgs (**33.5.0**) | each org has its own delivery, inbox row and SMS key. The second org's audience was never told. It holds once every pod runs this release; until then an old pod answers as it did | nothing. A text message in flight during the deploy can go out twice, because its key changes. While pods of both releases run, one org can be told the same notification twice: the first org's attempt on a new pod failed or died, a new pod then told the second org, and that delivery is repeated on an old pod, after a crash before its step was recorded or because the event was enqueued twice. `InboxRow.key` and `InboxRow.notifier` read as your app said them, for every org. SQL of your own on `x_notify_inbox` finds the second org's row under an empty `key`, with `["<notifier>","<org>","<key>"]` in `notifier`: read it through the inbox store, or look for both |
+| a `scoped()` condition whose `value` is `undefined`, such as `actor?.orgId` for somebody in no org, or holds one, `{ org: undefined }` (**33.5.0**) | with `eq`, `in`, `gt`, `gte`, `lt` or `lte`: no row, on every read. `eq` showed the rows whose column is empty on live screens and in memory, and `in: [undefined]` showed them everywhere. `neq` still shows every row that has a value, and logs `policy.scope_no_value` once | you meant the empty rows: write `op: 'is-null'`. For `neq`, write `op: 'is-not-null'` to keep its rows, because the next major shows none |
+| one node of a scope or of `andWhereNode()` that holds two things: a condition and an `or`, an `and` beside an `or`, a `via` beside either (**33.5.0**) | the read is refused, `X_POLICY_PREDICATE_NON_ANSWER` from a `scoped()` policy and `X_ENTITY_PREDICATE_NODE_INVALID` from `andWhereNode()`. Only one of the two was read, silently, so rows the other keeps out were answered, another org's included. TypeScript accepts the literal, so nothing said so | one thing a node. Where both must hold: `{ and: [{ column: 'orgId', op: 'eq', value: orgId }, { or: [ … ] }] }`; where either may: `or: [ … ]`. At the top of a scope, two entries of the list say the same as the `and` |
+| `transport.shared.put(…, ttlMs)` over a minute, on NATS (**33.5.0**) | the key lasts `ttlMs` once the bucket's age limit is raised, which the first process of this release does if its NATS user may (2 above). It was gone after a minute | keep what your app does to renew it until `nats stream info KV_x_presence --json \| jq .config.max_age` says `0`, or more than your `ttlMs` in nanoseconds; `60000000000` is the old minute. `x_presence` is the bucket unless `NATS_KV_BUCKET` names another. A user that may not raise it keeps the old limit, and the log line `nats bucket ends keys early` has the command that does |
 | `lruTier()` full of small answers (**33.5.0**) | fewer entries for the same `maxBytes`, which now counts what holding them costs: 60,000 to 115,000 tiny ones in the default 64 MiB, where a gigabyte of memory went | a hit rate that falls: raise `maxBytes` |
 | an alert on `scrape.step.failed`, or on `scrape.failed` at `error` (**33.5.0**) | a failed run is one line, `scrape.failed`, with the step in it; `scrape.step.failed` is `debug`. A run somebody stopped is `info` | alert on `scrape.failed`; `scrape({ failureLevels })` sets the level of a code |
 | a dashboard on `jobs_total` or `jobs_retried_total`, and a job cancelled while it runs (**33.5.0**) | a cancelled attempt is counted in neither and is no dead letter in the error tracker; `jobs.settle.cancelled` is its line | nothing |
@@ -155,6 +156,23 @@ create index concurrently if not exists x_notify_inbox_created_brin on x_notify_
 create index concurrently if not exists x_verifications_expires_at_idx on x_verifications (expires_at)
   where consumed_at is not null or (token_hash not like 'joined:%' and purpose not like '%:joined');
 ```
+
+A build that is cut off (a timeout, a closed connection, a deadlock) leaves its index behind, marked invalid: no query
+uses it, and the same line run again skips it, because the name is there. So look before you deploy. No row is what you want;
+a build still under way is listed too:
+
+```sql
+select indexrelid::regclass as index, indrelid::regclass as "table" from pg_index where not indisvalid;
+```
+
+For each of the five it names, drop it, run its line from above again, and look again:
+
+```sql
+drop index concurrently if exists x_admin_audit_org_idx;
+```
+
+One you leave invalid is not lost: the migrate step drops it and builds it, and logs `ultimate framework index rebuilt`. But
+writes to that table wait for that build, which is what building ahead was for.
 
 ### 33.4.0: not breaking, but you will see it
 
@@ -1943,7 +1961,7 @@ Tier 4 — `@ultimat3/render` (196). Tier 5 — `@ultimat3/cli` (197). Tier 0 �
 | 85 | a custom `EventBus` / `EventLookup` | you ship one: `purgeExpired()` returns `Promise<number>` and rejects on failure; the lookup adds `now(): Promise<number>` (TS2741 / TS2322) |
 | 86 | list cursors, `backfills.list({ runId })`, `retry.attempts` | a cursor's id is not a uuid (`X_JOB_PAGE_INVALID`), a ledger `runId` is not one (`X_ID_INVALID`), or `retry.attempts` is `Infinity` or a fraction. Take the cursor from the previous page; declare a whole number of attempts |
 | 87 | a hand-built `RetentionStores`, a reader of `PurgeReport.swept` | you build the stores yourself: add `events` (TS2741). `swept` has a sixth entry, `x_job_events` — read it by name, not by position |
-| 88 | **operator action** — the sync websocket's origin rule | always, where `APP_URL` is set on the `sync` role or `allowedOrigins` is passed: a declared origin is the whole allow-list, so it must be the origin the pages are served on. Otherwise every socket is `403 X_SOCKET_ORIGIN_REFUSED`; its `fix:` is the `export APP_URL=…` that admits the origin that asked. Compose requires `APP_URL` on `sync`; the Helm chart sets it from `ingress.host`; `x dev` adds its own web origin to the list. Undeclared, the node admits the origin it was reached on. A hand-built `SocketOriginRefusedError` passes `{ reason, asked, admitted }` |
+| 88 | **operator action** — the sync websocket's origin rule | always, where `APP_URL` is set on the `sync` role or `allowedOrigins` is passed: a declared origin is the whole allow-list, so it must be the origin the pages are served on. Otherwise every socket is `403 X_SOCKET_ORIGIN_REFUSED`; its `fix:` is an `export APP_URL=…`. Up to 33.4 it holds the origin that asked, which may be anybody's: put your own pages' origin there, as the `fix:` says from 33.5 on. Compose requires `APP_URL` on `sync`; the Helm chart sets it from `ingress.host`; `x dev` adds its own web origin to the list. Undeclared, the node admits the origin it was reached on. A hand-built `SocketOriginRefusedError` passes `{ reason, asked, admitted }` |
 | 89 | **operator action** — channels declared with params | the app declares one: `x db gen "replica identity full"`, then `x db migrate`. Until then deletes on those channels are not announced, and the replicator logs `replication.channel_identity_partial` |
 | 90 | **operator action** — the replication connection | the server asks the replication role for a cleartext or md5 password and the URL's `sslmode` is `prefer` (the default) or `allow`: `X_REPLICATION_FAILED`. Append `?sslmode=verify-full` (or `verify-ca`), move the role to scram-sha-256, or state `?sslmode=disable`. `require` also connects, but verifies no certificate — it protects the password from a passive listener only |
 | 91 | `parseEnvelope`, `parseChange`, the bus wire | you read change rows off the bus: `timestamp()` columns are `Date`, `bytes()` columns `Uint8Array` (base64 on the wire). A fleet with `replicator` and `sync` on different majors does not interoperate — deploy both together |

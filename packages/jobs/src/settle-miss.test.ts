@@ -13,6 +13,7 @@ import { jobsRetried } from './execute-report';
 import type { JobExecution } from './execute-result';
 import { job, resetJobs } from './job';
 import { reportSettleMiss } from './settle-miss';
+import { jobWorker } from './worker';
 
 const any: StandardSchemaV1<unknown, object> = {
   '~standard': {
@@ -97,6 +98,32 @@ describe('a settle that matched no row', () => {
       ]);
     }
     expect(said(warn, 'jobs.settle.unowned')).toEqual([]);
+  });
+
+  test('a body that cancels its own job and returns completed nothing: no success is counted', async () => {
+    for (const compensates of [false, true]) {
+      resetJobs();
+      const driver = memoryJobDriver();
+      const handle = job({
+        ...{ name: 'scrape', tenant: 'none', input: any, idempotencyKey: () => 'scrape' },
+        ...{ compensates, retry: { attempts: 1 } },
+        run: async ({ jobId, step }) => {
+          await step.run('fetch', () => 1, compensates ? { compensate: () => undefined } : {});
+          await cancel(driver, jobId);
+        },
+      });
+      await driver.enqueue({
+        ...{ name: handle.name, queue: 'default', input: {}, idempotencyKey: 'scrape' },
+        maxAttempts: 3,
+      });
+      const worker = jobWorker({
+        ...{ driver, drainOnShutdown: false },
+        context: () => ctxOf({ role: 'worker', buildId: 'test' }),
+      });
+      const [execution] = await worker.tick();
+      expect(execution).toMatchObject({ outcome: 'completed', cancelled: true });
+      expect((await worker.stats()).processed).toBe(0);
+    }
   });
 
   test('a body that ends on its cancel failed nothing: no failure said, counted or reported', async () => {

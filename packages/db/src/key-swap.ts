@@ -9,6 +9,7 @@ import {
   validateConstraint,
 } from './foreign-key';
 import type { ForeignKeyDescription } from './introspect';
+import { bounded } from './same-tenant';
 
 /** A foreign key and the table it is on. */
 export interface OwnedKey {
@@ -24,11 +25,28 @@ export interface OwnedKey {
 export interface KeysUnderIndexes {
   /** Once the migration is through: what `up` puts back. */
   after(table: string, columns: readonly string[]): readonly OwnedKey[];
-  /** Before it: what `down` puts back. */
+  /** On the way back, when the index goes: what stands on it then, so what `down` puts back. */
   before(table: string, columns: readonly string[]): readonly OwnedKey[];
+  /** Whether any key is on it on either side, one the transactional step drops included. */
+  held(table: string, columns: readonly string[]): boolean;
+  /** The name `index` is built under beside the one it replaces: no relation's, before or after. */
+  stagingName(index: string): string;
 }
 
-export const NO_KEYS_UNDER_INDEXES: KeysUnderIndexes = { after: () => [], before: () => [] };
+export const NO_KEYS_UNDER_INDEXES: KeysUnderIndexes = {
+  after: () => [],
+  before: () => [],
+  held: () => false,
+  stagingName: (index) => stagingNameFor(index, new Set()),
+};
+
+/** `taken` is every relation's name: `create index … if not exists` reads any of them as built. */
+export function stagingNameFor(index: string, taken: ReadonlySet<string>): string {
+  for (let nth = 1; ; nth += 1) {
+    const name = bounded(`${index}_next${nth === 1 ? '' : nth}`);
+    if (!taken.has(name)) return name;
+  }
+}
 
 /** A tag no name inside `body` closes: an identifier may hold a `$`. */
 function dollarQuoted(body: string): string {

@@ -2,13 +2,19 @@
 // Somebody told "enrolled" whose phone was written over a moment later is locked out by their own success.
 
 import { describe, expect, test } from 'bun:test';
-import { type Auth, authenticate } from './auth';
+import { installLogSink } from '@ultimat3/core';
+import { dbUnavailable, driverError, pgliteClient, withTransaction } from '@ultimat3/db';
+import type { AuthAdapter } from './adapter';
+import { type Auth, authenticate, type LoginResult } from './auth';
 import { adapterWith, caught } from './auth-fixture';
+import { authWriteFailed } from './errors';
+import { refusal } from './live-database-fixture';
 import { recoveryCodeHash, totpStep } from './mfa';
 import { completeMfa } from './mfa-challenge';
 import { openTotpSecret } from './mfa-secret';
 import { revokeUserSessions } from './revocation';
-import { AWAY, beforeFactorWrite, factorWorld, HOME } from './second-factor-fixture';
+import { AWAY, beforeFactorWrite, diesAfter, factorWorld, HOME } from './second-factor-fixture';
+import { onSessionEvent, type SessionEvent } from './session-events';
 import { type ConfirmedTotpEnrolment, confirmTotpEnrolment } from './totp-enrolment';
 
 const unwrap = <T>(value: T | null): T => value ?? expect.unreachable('the code was the right one');
@@ -51,48 +57,22 @@ describe('two enrolments of one account at once', () => {
     expect((await authenticate(auth, first.token)).roles).toEqual(['owner']);
   });
 
-  test('an adapter with no such write still looks at the row before it writes', async () => {
-    const { auth, adapter, clock, enter, phone, confirm, factorNow } = await claimWorld();
+  test('an adapter with no such write is refused, and no code of the owner’s is spent on it', async () => {
+    const { auth, adapter, clock, id, enter, phone, factorNow } = await claimWorld();
     const older: Auth = {
       ...auth,
       adapter: adapterWith(adapter, { replaceSecondFactor: undefined }),
     };
-    const owner = await enter(HOME);
-    const [mine, theirs] = [phone(), phone()];
-    const { totpReplay } = auth;
-    const racing: Auth = {
-      ...older,
-      // The account is read by now, and nothing written.
-      totpReplay: {
-        claim: async (...asked) => {
-          const answer = await totpReplay.claim(...asked);
-          const { actor } = await enter(AWAY);
-          unwrap(await confirm(actor, { ...theirs, code: () => theirs.code(1) }));
-          return answer;
-        },
-      },
-    };
-    const input = { actor: owner.actor, secret: mine.secret, code: mine.code() };
-    expect((await caught(() => confirmTotpEnrolment(racing, input)))?.code).toBe('X_MFA_REQUIRED');
-    expect((await factorNow()).secret).toBe(theirs.secret);
-
-    // And replaces one through the compare-and-set every adapter has: the codes go with the secret.
-    clock.advance(90_000);
-    const next = phone();
-    const back = await caught(() => enter(HOME));
-    const signedIn = await completeMfa(older, String(back?.meta?.['challenge']), theirs.code());
-    const done = unwrap(
-      await confirmTotpEnrolment(older, {
-        actor: signedIn.actor,
-        secret: next.secret,
-        code: next.code(1),
-        currentCode: theirs.code(1),
-      }),
+    const { actor, token } = await enter(HOME);
+    const mine = phone();
+    const refused = await caught(() =>
+      confirmTotpEnrolment(older, { actor, secret: mine.secret, code: mine.code() }),
     );
-    expect(await factorNow()).toEqual({
-      secret: next.secret,
-      codes: done.recoveryCodes.map(recoveryCodeHash),
-    });
+    expect(refused?.code).toBe('X_CONFIG_INVALID');
+    expect(refused?.fix).toContain('replaceSecondFactor');
+    expect(await auth.totpReplay.claim(id, totpStep(clock.now()), clock.now())).toBe(true);
+    expect(await factorNow()).toEqual({ secret: null, codes: [] });
+    expect((await authenticate(auth, token)).id).toBe(id);
   });
 
   test('a session ended while it enrols leaves the account as it was', async () => {
@@ -108,11 +88,214 @@ describe('two enrolments of one account at once', () => {
     const mine = phone();
     const first = unwrap(await confirm((await enter(HOME)).actor, mine));
     clock.advance(60_000);
-    const [spent = '', ...left] = first.recoveryCodes;
-    beforeFactorWrite(adapter, signOut);
+    const [spent = '', elsewhere = '', ...left] = first.recoveryCodes;
+    // And one that somebody signs in with meanwhile: what this call read is no copy to put back.
+    beforeFactorWrite(adapter, async () => {
+      const challenge = String((await caught(() => enter(AWAY)))?.meta?.['challenge']);
+      await completeMfa(auth, challenge, elsewhere);
+      await signOut();
+    });
     const refused = await caught(() => confirm(first.actor, phone(), spent));
     expect(refused?.code).toBe('X_UNAUTHENTICATED');
+    // The one shown to replace the phone goes with the write that replaces it, and there was none.
+    expect(await factorNow()).toEqual({
+      secret: mine.secret,
+      codes: [spent, ...left].map(recoveryCodeHash),
+    });
+  });
+
+  test('the last recovery code is not lost to a write that fails: it still replaces the phone', async () => {
+    const { auth, adapter, clock, id, enter, phone, confirm, factorNow } = await claimWorld();
+    const lost = phone();
+    const first = unwrap(await confirm((await enter(HOME)).actor, lost));
+    const [last = ''] = first.recoveryCodes;
+    await adapter.updateUser(id, { recoveryCodeHashes: [recoveryCodeHash(last)] });
+    clock.advance(60_000);
+    const down: Auth = {
+      ...auth,
+      adapter: adapterWith(adapter, {
+        replaceSecondFactor: async () => {
+          throw authWriteFailed('replaceSecondFactor', 'x_users');
+        },
+      }),
+    };
+    const next = phone();
+    const input = { actor: first.actor, secret: next.secret, currentCode: last };
+    const failed = await caught(() => confirmTotpEnrolment(down, { ...input, code: next.code() }));
+    expect(failed?.code).toBe('X_AUTH_WRITE_FAILED');
+    expect(await factorNow()).toEqual({ secret: lost.secret, codes: [recoveryCodeHash(last)] });
+    clock.advance(30_000);
+    unwrap(await confirmTotpEnrolment(auth, { ...input, code: next.code() }));
+    expect((await factorNow()).secret).toBe(next.secret);
+  });
+
+  test('one that somebody signs in with meanwhile replaces nothing: a code is good once', async () => {
+    const { auth, adapter, clock, enter, phone, confirm, factorNow } = await claimWorld();
+    const mine = phone();
+    const first = unwrap(await confirm((await enter(HOME)).actor, mine));
+    clock.advance(60_000);
+    const [code = '', ...left] = first.recoveryCodes;
+    beforeFactorWrite(adapter, async () => {
+      const challenge = String((await caught(() => enter(AWAY)))?.meta?.['challenge']);
+      await completeMfa(auth, challenge, code);
+    });
+    const refused = await caught(() => confirm(first.actor, phone(), code));
+    expect(refused?.code).toBe('X_MFA_REQUIRED');
+    expect(refused?.cause).toContain('already used');
     expect(await factorNow()).toEqual({ secret: mine.secret, codes: left.map(recoveryCodeHash) });
+  });
+
+  test('listeners hear what the write did, once it did it: of two at once, the loser says nothing', async () => {
+    const { adapter, id, enter, phone, confirm } = await claimWorld();
+    const owner = await enter(HOME);
+    const heard: SessionEvent[] = [];
+    let other: ConfirmedTotpEnrolment | null = null;
+    const theirs = phone();
+    const release = onSessionEvent((event) => void heard.push(event));
+    try {
+      let from = '';
+      beforeFactorWrite(adapter, async () => {
+        const { actor, session } = await enter(AWAY);
+        from = session.id;
+        expect(heard).toEqual([]);
+        other = await confirm(actor, { ...theirs, code: () => theirs.code(1) });
+      });
+      expect((await caught(() => confirm(owner.actor, phone())))?.code).toBe('X_MFA_REQUIRED');
+      const to = (other as ConfirmedTotpEnrolment | null)?.session.id ?? 'nobody won';
+      // The session that goes on moves first, and then every other one is over.
+      expect(heard).toEqual([
+        { kind: 'rotated', userId: id, from, to },
+        { kind: 'ended-for-user', userId: id, keepSessionId: to },
+      ]);
+    } finally {
+      release();
+    }
+  });
+
+  test('a listener that fails is told again, and fails no enrolment that is written', async () => {
+    const { auth, enter, phone, confirm } = await claimWorld();
+    const [here, there] = [await enter(HOME), await enter(AWAY)];
+    let told = 0;
+    const release = onSessionEvent(({ kind }) => {
+      if (kind !== 'ended-for-user') return;
+      told += 1;
+      if (told === 1) throw authWriteFailed('the push store', 'x_push_subscriptions');
+    });
+    try {
+      const done = unwrap(await confirm(here.actor, phone()));
+      expect(told).toBe(2);
+      expect((await authenticate(auth, done.token)).roles).toEqual(['owner']);
+      expect((await caught(() => authenticate(auth, there.token)))?.code).toBe('X_UNAUTHENTICATED');
+    } finally {
+      release();
+    }
+  });
+
+  test('a write broken off to end a deadlock is asked again; no other failure is, nor one in a transaction', async () => {
+    const { auth, adapter, clock, id, enter, phone } = await claimWorld();
+    const { actor } = await enter(HOME);
+    const broken = driverError('the swap', { code: '40P01', message: 'deadlock detected' });
+    const failing = (times: number, error: unknown) => {
+      let asked = 0;
+      const replaceSecondFactor: AuthAdapter['replaceSecondFactor'] = async (...change) => {
+        asked += 1;
+        if (asked <= times) throw error;
+        return await adapter.replaceSecondFactor(...change);
+      };
+      const own: Auth = { ...auth, adapter: adapterWith(adapter, { replaceSecondFactor }) };
+      const mine = phone();
+      clock.advance(30_000);
+      const enrol = () =>
+        confirmTotpEnrolment(own, { actor, secret: mine.secret, code: mine.code() });
+      return { enrol, asked: () => asked };
+    };
+    const lost = failing(1, dbUnavailable('the answer was lost'));
+    expect(await refusal(lost.enrol())).toBe('X_DB_UNAVAILABLE');
+    expect(lost.asked()).toBe(1);
+
+    const client = pgliteClient();
+    try {
+      const inside = failing(1, broken);
+      const run = withTransaction(inside.enrol, { client });
+      expect(await refusal(run)).toBe('X_DB_SERIALIZATION_FAILURE');
+      expect(inside.asked()).toBe(1);
+    } finally {
+      await client.close();
+    }
+    const always = failing(9, broken);
+    expect(await refusal(always.enrol())).toBe('X_DB_SERIALIZATION_FAILURE');
+    expect(always.asked()).toBe(3);
+    expect((await adapter.findUserById(id))?.mfaSecret).toBeNull();
+
+    const twice = failing(2, broken);
+    unwrap(await twice.enrol());
+    expect(twice.asked()).toBe(3);
+  }, 30_000);
+
+  test('a store that is away after the write fails no enrolment: the codes are still to be shown', async () => {
+    const { auth, adapter, enter, phone } = await claimWorld();
+    const { actor } = await enter(HOME);
+    const { secret, code } = phone();
+    const away: Auth = {
+      ...auth,
+      adapter: adapterWith(adapter, {
+        deleteOtherSessions: async () => {
+          throw authWriteFailed('deleteOtherSessions', 'x_sessions');
+        },
+      }),
+    };
+    const lines: string[] = [];
+    const release = installLogSink((line) => void lines.push(line));
+    try {
+      const done = unwrap(await confirmTotpEnrolment(away, { actor, secret, code: code() }));
+      expect(done.recoveryCodes).toHaveLength(10);
+      expect((await authenticate(auth, done.token)).roles).toEqual(['owner']);
+      expect(lines.join('')).toContain('auth.session.check_after_commit_failed');
+    } finally {
+      release();
+    }
+  }, 10_000);
+});
+
+describe('a process that dies the moment the authenticator is written', () => {
+  // The rule switched on after somebody signed in: held back until the account had an authenticator, a
+  // session with the password alone was good again, roles and all, once it did.
+  test.each([
+    ['the rule came after the session', true],
+    ['no rule names them', false],
+  ])('%s: no session is left that never showed a code', async (_, ruled) => {
+    let on = false;
+    const { auth, adapter, id, enter, phone } = await factorWorld(() => on);
+    const lifted = await enter(AWAY);
+    on = ruled;
+    const { actor } = await enter(HOME);
+    const { secret, code } = phone();
+    const dying = diesAfter(auth, 'replaceSecondFactor');
+    void confirmTotpEnrolment(dying.auth, { actor, secret, code: code() });
+    await dying.died;
+    expect((await adapter.findUserById(id))?.mfaSecret).not.toBeNull();
+    expect((await caught(() => authenticate(auth, lifted.token)))?.code).toBe('X_UNAUTHENTICATED');
+    for (const { mfaSatisfied } of await adapter.listSessions(id)) expect(mfaSatisfied).toBe(true);
+  });
+
+  test('a sign-in under way under the rule is worth nothing by itself: it says it showed none', async () => {
+    const { auth, adapter, enter, phone } = await factorWorld(() => true);
+    const { actor } = await enter(HOME);
+    const { secret, code } = phone();
+    const late: LoginResult[] = [];
+    // Past its own look at the account, and unseen by the write: as a session of the same moment is.
+    const write = adapter.replaceSecondFactor.bind(adapter);
+    adapter.replaceSecondFactor = async (...change) => {
+      const session = await enter(AWAY);
+      const answer = await write(...change);
+      await adapter.createSession(session.session);
+      late.push(session);
+      return answer;
+    };
+    const dying = diesAfter(auth, 'replaceSecondFactor');
+    void confirmTotpEnrolment(dying.auth, { actor, secret, code: code() });
+    await dying.died;
+    expect((await authenticate(auth, late[0]?.token ?? '')).roles).toEqual([]);
   });
 });
 

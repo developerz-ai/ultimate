@@ -38,7 +38,12 @@ import type {
   StampedTaggedRead,
   TagRunsRead,
 } from './lib/health-readers';
-import { DEPENDABOT_LIMIT, defaultReaders, TAG_RUN_FIELDS } from './lib/health-readers';
+import {
+  CI_PUSH_ARGS,
+  DEPENDABOT_LIMIT,
+  defaultReaders,
+  TAG_RUN_FIELDS,
+} from './lib/health-readers';
 import { judgeReleaseExists, RELEASE_EXISTS_COMMAND } from './lib/health-release';
 import type { RowId, RowVerdict, Verdict } from './lib/health-rule';
 import {
@@ -94,9 +99,9 @@ export const ROW_COMMANDS: Readonly<Record<RowId, string>> = Object.assign(Objec
     'bun run x -- ci --workflow ci.yml --event push --branch main --json; git ls-remote origin refs/heads/main',
   'last-tag-published':
     "git describe --tags --abbrev=0 --match 'v[0-9]*' origin/main; git rev-parse <tag>^{commit}; gh run list --workflow release.yml --limit 1 --json conclusion,headBranch,event,headSha,url",
-  'stamped-version-tagged': 'bun run scripts/release-due.ts --json',
+  'stamped-version-tagged': `bun run scripts/release-due.ts --json; gh ${CI_PUSH_ARGS.join(' ')}`,
   'tag-runs-ended-well': `gh run list --workflow release-tag.yml --limit 5 --json ${TAG_RUN_FIELDS}`,
-  'npm-serves-tree': 'bun run scripts/registry-audit.ts --json',
+  'npm-serves-tree': 'bun run scripts/registry-audit.ts --json; git rev-parse HEAD',
   'automation-alarms':
     'gh issue list --state open --label registry-drift --json number,title,state,createdAt,updatedAt,url',
   'dependabot-not-stuck':
@@ -182,6 +187,13 @@ const judgeStampedTagged = (read: StampedTaggedRead, evidence: ReleaseEvidence):
       'release-due answered with no readable data',
     );
   }
+  if (!Array.isArray(read.ciRuns)) {
+    return unreadable(
+      'stamped-version-tagged',
+      ROW_COMMANDS['stamped-version-tagged'],
+      'gh printed no list of ci.yml runs, so whether the release is still being judged is unknown',
+    );
+  }
   return stampedTaggedVerdict({ ...data, inFlight: tagInFlight(evidence) });
 };
 
@@ -225,7 +237,11 @@ const judgeTagRuns = (read: TagRunsRead): Judgement => {
   return { ...verdict, ...pending };
 };
 
-const judgeNpmTree = (read: NpmTreeRead, evidence: ReleaseEvidence): Judgement => {
+const judgeNpmTree = (
+  read: NpmTreeRead,
+  evidence: ReleaseEvidence,
+  tip: string | undefined,
+): Judgement => {
   const audit = narrowAudit(read.audit);
   if (audit === undefined) {
     return unreadable(
@@ -234,7 +250,8 @@ const judgeNpmTree = (read: NpmTreeRead, evidence: ReleaseEvidence): Judgement =
       'registry-audit printed no JSON document',
     );
   }
-  return npmTreeVerdict({ audit, inFlight: npmInFlight(audit, evidence) });
+  const offTip = read.head !== undefined && tip !== undefined && read.head !== tip;
+  return npmTreeVerdict({ audit, inFlight: npmInFlight(audit, evidence), offTip });
 };
 
 /**
@@ -322,16 +339,17 @@ export const healthAt = async (
   await judge('last-tag-published', readers['last-tag-published'], judgeLastTag);
   // Before the two rows a release still on its way would turn red.
   await judge('tag-runs-ended-well', readers['tag-runs-ended-well'], judgeTagRuns);
-  const evidence: ReleaseEvidence = {
-    mainGreen: judged.get('main-green'),
+  let evidence: ReleaseEvidence = {
+    ciRuns: [],
     tagRuns: judged.get('tag-runs-ended-well'),
     lastTag: judged.get('last-tag-published'),
   };
-  await judge('stamped-version-tagged', readers['stamped-version-tagged'], (read) =>
-    judgeStampedTagged(read, evidence),
-  );
+  await judge('stamped-version-tagged', readers['stamped-version-tagged'], (read) => {
+    evidence = { ...evidence, ciRuns: narrowRuns(read.ciRuns) };
+    return judgeStampedTagged(read, evidence);
+  });
   await judge('npm-serves-tree', readers['npm-serves-tree'], (read) =>
-    judgeNpmTree(read, evidence),
+    judgeNpmTree(read, evidence, judged.get('main-green')?.expectedSha),
   );
   await judge('automation-alarms', readers['automation-alarms'], (read) =>
     judgeAlarms(read, nowMs),

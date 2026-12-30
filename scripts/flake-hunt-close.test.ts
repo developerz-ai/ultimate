@@ -76,7 +76,8 @@ const judge = async (
     const report = args.find((one) => one.startsWith('--reporter-outfile='))?.split('=')[1] ?? '';
     const cases = names.map((name) => `<testcase name="${name.replaceAll('>', '&gt;')}" />`);
     if (!('names' in over) || over.names !== undefined) {
-      await Bun.write(report, `<testsuites name="bun test" failures="0">${cases.join('')}`);
+      const head = `<testsuites name="bun test" tests="${cases.length}" failures="0">`;
+      await Bun.write(report, `${head}${cases.join('')}</testsuites>\n`);
     }
     return answer('', false);
   };
@@ -120,6 +121,21 @@ describe('unit · flake-hunt · close', () => {
   });
 });
 
+describe('unit · flake-hunt · close · what is said while it judges', () => {
+  test('a person who writes while the file is loaded keeps the issue', async () => {
+    const title = `flake: ${FILE} > a > adds`;
+    const quietly = github([title]);
+    const person = github([title], 'nothing', { login: 'someone', __typename: 'User' });
+    let reads = 0;
+    const done = await judge((args) => {
+      if (args[1] === 'graphql') reads += 1;
+      return (reads > 1 ? person : quietly).gh(args);
+    }, {});
+    expect(done.kept).toEqual([`#1 someone wrote in it: ${title}`]);
+    expect([...quietly.wrote, ...person.wrote]).toEqual([]);
+  });
+});
+
 describe('unit · flake-hunt · close · a test that left the tree', () => {
   const one = quiet.slice(0, 1);
   const last = async (title: string): Promise<string> => {
@@ -128,24 +144,15 @@ describe('unit · flake-hunt · close · a test that left the tree', () => {
     return wrote[0] ?? done.kept[0] ?? '';
   };
 
-  test('renamed, or its file deleted: closed without the wait, and the comment says which', async () => {
-    expect(await last(`flake: ${FILE} > a > subtracts`)).toContain(
-      `issue close 1 --comment \`${FILE}\` holds no test of this name any more: it was renamed or deleted.`,
-    );
+  test('its file deleted: closed without the wait, and the comment says so', async () => {
     expect(await last('flake: packages/gone.test.ts > a > adds')).toContain(
-      'The repository holds no `packages/gone.test.ts` any more',
+      'issue close 1 --comment The repository holds no `packages/gone.test.ts` any more',
     );
   });
 
   test.each([
+    ['its file does not list it', `flake: ${FILE} > a > subtracts`, ['a > adds']],
     ['its file did not load', `flake: ${FILE} > a > subtracts`, undefined],
-    ['the file registers it only beside a service', `flake: ${FILE} > a > asks`, ['a > adds']],
-    [
-      'a value only the round knew was cut from the name',
-      `flake: ${FILE} > a > sends [redacted] on`,
-      ['a > sends it on'],
-    ],
-    ['a failure outside of any test has no name', `flake: ${FILE} > (unnamed)`, ['a > adds']],
     ['a nested run printed the file', 'flake: apps/web/x.test.ts > a > adds', ['a > adds']],
     ['its path leaves the tree', 'flake: ../x.test.ts > a > adds', ['a > adds']],
     ['it names no file', 'flake: unit run red with no failing test named', ['a > adds']],
@@ -157,13 +164,37 @@ describe('unit · flake-hunt · close · a test that left the tree', () => {
     expect(wrote).toEqual([]);
   });
 
-  test('a title cut at GitHub’s length is found again by the cut name', async () => {
-    const long = 'x'.repeat(400);
-    const cut = `flake: ${FILE} > ${long}`.slice(0, 239);
-    const { wrote, gh } = github([`${cut}…`]);
-    await judge(gh, { rounds: one, names: [long] });
-    expect(wrote).toEqual([]);
-  });
+  const MAY = `\`${FILE}\` lists no test of this name: it may have been renamed or deleted.`;
+  test.each([
+    ['its file does not list it', `flake: ${FILE} > a > subtracts`, ['a > adds'], true],
+    ['its file lists it', `flake: ${FILE} > a > adds`, ['a > adds'], false],
+    ['its file did not load', `flake: ${FILE} > a > subtracts`, undefined, false],
+    ['a failure outside of any test', `flake: ${FILE} > (unnamed)`, ['a > adds'], false],
+    // The test of `asks` is registered only where a service is up, and none is where the names are asked.
+    ['its name is in the source all the same', `flake: ${FILE} > a > asks`, ['a > adds'], false],
+    [
+      'a value only the round knew was cut from the name',
+      `flake: ${FILE} > a > sends [redacted] on`,
+      ['a > sends it on'],
+      false,
+    ],
+    [
+      'a title cut at GitHub’s length',
+      `${`flake: ${FILE} > ${'x'.repeat(400)}`.slice(0, 239)}…`,
+      ['x'.repeat(400)],
+      false,
+    ],
+  ])(
+    'quiet, and %s: closed, and the comment supposes only what it may',
+    async (_why, title, names, may) => {
+      const { wrote, gh } = github([title]);
+      await judge(gh, { names });
+
+      expect(wrote).toHaveLength(1);
+      expect(wrote[0]).toContain('16 rounds of `unit`');
+      expect(wrote[0]?.includes(MAY)).toBe(may);
+    },
+  );
 });
 
 describe('unit · flake-hunt · close · a call GitHub refused', () => {
@@ -171,7 +202,8 @@ describe('unit · flake-hunt · close · a call GitHub refused', () => {
 
   test.each([
     ['issue list', 'list the open flake-hunt issues', []],
-    ['run list', 'list the hunts of main', ['issue close 1', 'issue close 2']],
+    // Nothing is quiet while the hunts before this one are unknown: the deleted file's alone closes.
+    ['run list', 'list the hunts of main', ['issue close 1']],
     [
       '/commits',
       'ask for the commits of packages/gone.test.ts',

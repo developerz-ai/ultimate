@@ -318,7 +318,7 @@ From `app.config.ts` plus **one** source icon (SVG or >=1024px PNG). **Emitted a
 | Generated | Detail |
 |---|---|
 | `manifest.webmanifest` | the DEFAULT locale's: `lang` is `defaultLocale` (was a hardcoded `en` until 22.3.3), `start_url` `pwa.startUrl` or `/`, `scope` `pwa.scope` or `/`, `id` `pwa.id` or `/`, theme + background from `pwa.colors` |
-| `/<locale>/manifest.webmanifest` | one per other routed locale, `As of 22.3.3`: its own `lang`, `start_url: '/en/'`, the SAME `id` (one installed app), its text and its shortcut URLs in that locale. Each document links its own locale's manifest |
+| `/<locale>/manifest.webmanifest` | one per other routed locale, `As of 22.3.3`: its own `lang`, its own `start_url` and `scope`: yours in that locale, `/en/panel` for a `startUrl` of `/panel` and `/en/` with none set. The SAME `id` (one installed app), its text and its shortcut URLs in that locale. Each document links its own locale's manifest |
 | Icons | 48 to 512 px, maskable and monochrome variants + `apple-touch-icon`; those of a purpose in `pwa.icons` are yours instead |
 | Favicons | `.ico` + SVG |
 | `description`, `categories`, `shortcuts`, `screenshots` | from `pwa.*`, `As of 22.3.3` — below |
@@ -355,7 +355,7 @@ pwa: {
 not: a launcher that cuts a circle wants the ground up to the edge and the mark well inside, one that cuts
 nothing wants the corners drawn. `pwa.icons` replaces the generated icons **of the purposes it names**, whole,
 and leaves the rest. The `any` icons must include 192x192 and 512x512, which browsers ask for before they offer
-to install: a set without them is `X_PWA_ICON_MISSING`. `apps/web/site/icon.png` is still what the
+to install: a `pwa.icons` that leaves the manifest without them is `X_PWA_ICON_MISSING`. `apps/web/site/icon.png` is still what the
 `apple-touch-icon` links are made from. `id` keeps an installed app the same app when `startUrl` changes.
 
 An icon, screenshot or shortcut-icon `src` under `/assets/` is a file in `apps/web/site/assets/`, and the

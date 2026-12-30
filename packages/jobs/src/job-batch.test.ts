@@ -9,8 +9,9 @@ import { memoryJobDriver } from './driver-memory';
 import { executeJob } from './execute';
 import type { JobRunArgs } from './job';
 import { getJob, job, resetJobs } from './job';
-import { jobBatch } from './job-batch';
+import { BATCH_LOOK_MAX_MS, jobBatch } from './job-batch';
 import { batches } from './job-batch-fixture';
+import { JOB_TALLY_ERROR_CHARS } from './job-tally';
 
 const clock = frozenClock('2026-12-29T00:00:00.000Z');
 
@@ -114,10 +115,11 @@ describe('a batch of jobs', () => {
     // Every key is held by a run a cancel is undoing: no job of the batch has a row yet.
     const tally: JobDriver['tally'] = (ids) =>
       Promise.resolve({ done: 0, failed: 0, cancelled: 0, live: 0, missing: ids, endings: [] });
+    const behind: JobDriver['behind'] = (_name, ids) => Promise.resolve(ids);
     const sized = (stepOutputMax: number) => {
       resetJobs();
       const sends = child();
-      return attempt(() => jobBatch('all', sends, inputs), { tally }, { stepOutputMax });
+      return attempt(() => jobBatch('all', sends, inputs), { tally, behind }, { stepOutputMax });
     };
     const asked = Number(/answered (\d+) bytes/.exec((await sized(20)).execution.error ?? '')?.[1]);
     expect(asked).toBeGreaterThan(40 * 16);
@@ -127,6 +129,28 @@ describe('a batch of jobs', () => {
     const exact = await sized(asked);
     expect(exact.execution.outcome).toBe('suspended');
     expect(exact.waiting).toBe(40);
+  });
+
+  // `stepOutputMax` is about what a body's own step answers: the wait's record is the framework's, and
+  // bounded by itself (`JOB_TALLY_ENDINGS`, `JOB_TALLY_ERROR_CHARS`).
+  test('a failure is answered in full, however small the declared stepOutputMax', async () => {
+    const sends = child();
+    const error = 'x'.repeat(JOB_TALLY_ERROR_CHARS);
+    const tally: JobDriver['tally'] = ([id = '']) =>
+      Promise.resolve({
+        ...{ done: 0, failed: 1, cancelled: 0, live: 0, missing: [] },
+        endings: [{ id, key: 'a', state: 'dead', error }],
+      });
+    let answered: unknown;
+    const { execution } = await attempt(
+      async () => {
+        answered = await jobBatch('all', sends, [{ part: 'a' }]);
+      },
+      { tally },
+      { stepOutputMax: 256 },
+    );
+    expect(execution.outcome).toBe('completed');
+    expect(answered).toMatchObject({ failed: 1, failures: [{ error }] });
   });
 
   test('inputs too large to keep on record are refused before a job is sent', async () => {
@@ -148,6 +172,37 @@ describe('a batch of jobs', () => {
     const bare = await attempt(() => jobBatch('all', sends, inputs), { tally: undefined } as never);
     expect(bare.execution).toMatchObject({ code: 'X_JOB_INTROSPECTION_UNSUPPORTED' });
     expect(bare.waiting).toBe(0);
+  });
+
+  test('eventPoll makes the looks more frequent, and never rarer than five minutes', async () => {
+    for (const { eventPoll, most } of [
+      { eventPoll: '10m', most: BATCH_LOOK_MAX_MS },
+      { eventPoll: '1m', most: 60_000 },
+    ] as const) {
+      resetJobs();
+      const driver = memoryJobDriver({ clock });
+      installJobDriver(driver);
+      const sends = child();
+      const handle = job({
+        ...{ name: 'parent', queue: 'parent', tenant: 'none', input: t.object({}), eventPoll },
+        idempotencyKey: () => 'k',
+        retry: { attempts: 1 },
+        run: async () => void (await jobBatch('all', sends, [{ part: 'a' }])),
+      });
+      await handle.enqueue({});
+      let next: number | undefined;
+      for (let looks = 0; looks < 2; looks += 1) {
+        const [claimed] = await driver.claim({
+          ...{ queues: ['parent'], limit: 1, visibilityTimeoutMs: 30_000, workerId: 'w' },
+        });
+        if (claimed === undefined) return expect.unreachable('the row was claimable');
+        const ctx = ctxOf({ role: 'worker', buildId: 'test' });
+        ({ resumeAt: next } = await executeJob({ driver, claimed, handle, ctx, clock }));
+        // A tenth of a day is past every maximum.
+        if (looks === 0) clock.advance(86_400_000);
+      }
+      expect((next ?? 0) - clock.now().getTime()).toBe(most);
+    }
   });
 
   test('a row deleted under the batch has ended: it is counted gone, and holds nothing up', async () => {

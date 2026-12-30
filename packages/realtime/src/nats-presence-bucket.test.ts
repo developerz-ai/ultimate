@@ -141,8 +141,10 @@ describe('what it costs', () => {
     expect(asked).toEqual(['INFO', 'CREATE']);
   });
 
-  test('a burst of longer keys raises it once, and one that creeps up once per doubling', async () => {
-    const { asked, bus } = rig();
+  test('a burst of longer keys raises it once, and no longer key after it asks again', async () => {
+    const { asked, bus, stream } = rig();
+    // Room for what the framework keeps, set by an operator: left alone until a key needs more.
+    await stream(oldConfig({ max_age: 2 * DAY * NS }));
     const node = bus();
     await node.connect();
     asked.length = 0;
@@ -150,19 +152,20 @@ describe('what it costs', () => {
     await Promise.all(
       Array.from({ length: 200 }, (_, n) => node.shared.put('room', `m${n}`, 'x', 30 * DAY)),
     );
-    expect(asked).toEqual(['INFO', 'UPDATE', 'INFO']);
+    expect(asked).toEqual(['INFO', 'UPDATE']);
 
     asked.length = 0;
     for (let day = 31; day < 131; day += 1) await node.shared.put('room', 'ada', 'x', day * DAY);
-    expect(asked.filter((call) => call === 'UPDATE').length).toBeLessThanOrEqual(3);
+    expect(asked).toEqual([]);
   });
 });
 
-// `STREAM.UPDATE` has no compare: whoever read the limit before a raise and writes after it puts a
-// lower one back.
+// `STREAM.UPDATE` has no compare, so the write that lands last is what stands. Every raise writes the
+// same limit: there is no lower one to land last.
 describe('pods that raise it at once', () => {
-  /** A 10-day key put while a pod that wants 36 hours stands between its read and its write. */
-  const overtaken = async ({ hook, bus }: BucketRig) => {
+  test('leave room for the longest key, whoever lands last and though its pod is gone', async () => {
+    const { clock, hook, bus, stream, limitMs } = rig();
+    await stream(oldConfig({ max_age: DAY * NS + MINUTE * NS }));
     const [slow, fast] = [bus(), bus()];
     await slow.connect();
     await fast.connect();
@@ -175,50 +178,18 @@ describe('pods that raise it at once', () => {
       await gate.promise;
       return undefined;
     };
+    // Between its read and its write stands a pod that wants 36 hours; the other one wants ten days,
+    // writes its key and leaves.
     const slowPut = slow.shared.put('room', 'ada', 'here', 1.5 * DAY);
     await reached.promise;
     await fast.shared.put('room', 'bob', 'here', 10 * DAY);
+    await fast.close();
     gate.resolve();
     await slowPut;
-    return fast;
-  };
 
-  test('leave the higher limit there, though the lower one landed last', async () => {
-    const world = rig();
-    const fast = await overtaken(world);
-    // The premise: the write of the slow one did land last.
-    expect(world.limitMs()).toBeLessThan(3 * DAY);
-
-    await world.wait(MINUTE);
-    expect(world.limitMs()).toBeGreaterThan(10 * DAY);
-    await world.wait(10 * DAY - 2 * MINUTE);
-    expect(await membersOf(fast)).toEqual(['bob']);
-  });
-
-  test('and the look that puts it back is one, not one a minute for ever', async () => {
-    const world = rig();
-    await overtaken(world);
-    for (let minute = 0; minute < 10; minute += 1) await world.wait(MINUTE);
-    world.asked.length = 0;
-    for (let minute = 0; minute < 10; minute += 1) await world.wait(MINUTE);
-    expect(world.asked).toEqual([]);
-    expect(world.armed.size).toBe(0);
-  });
-
-  test('a limit lowered as it was being raised is raised again before the key is put', async () => {
-    const { hook, bus, stream, limitMs } = rig();
-    const node = bus();
-    await node.connect();
-    let lowered = false;
-    hook.onAsk = async (call) => {
-      if (call !== 'INFO' || lowered || limitMs() < 2 * DAY) return undefined;
-      lowered = true;
-      await stream(oldConfig({ max_age: 2 * DAY * NS }), 'UPDATE');
-      return undefined;
-    };
-    await node.shared.put('room', 'ada', 'here', 10 * DAY);
-    expect(lowered).toBe(true);
     expect(limitMs()).toBeGreaterThan(10 * DAY);
+    clock.advance(10 * DAY - 1);
+    expect(await membersOf(slow)).toEqual(['bob']);
   });
 
   test('a limit somebody lowers later is noticed by a node that goes on writing', async () => {

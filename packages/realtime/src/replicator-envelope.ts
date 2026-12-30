@@ -39,6 +39,8 @@ export interface ChangeEnvelope {
    * every older replicator, sends none, and the node falls back to "a new run is a gap".
    */
   readonly from?: string;
+  /** Beside `from`: which tables this run publishes (`carriesOf`), any other is passed over. */
+  readonly carries?: string | undefined;
 }
 
 /** The envelope version `from` is trusted under. A later one that changes its meaning bumps it. */
@@ -58,6 +60,7 @@ export function encodeEnvelope(
   producer: string,
   source?: EnvelopeSource,
   from?: string,
+  carries?: string,
 ): string {
   const row = { ...change, before: busRow(change.before), after: busRow(change.after) };
   return JSON.stringify({
@@ -68,6 +71,7 @@ export function encodeEnvelope(
     producer,
     ...(source === 'publisher' ? { source } : {}),
     ...(from === undefined ? {} : { from, v: CHAIN_VERSION }),
+    ...(carries === undefined ? {} : { carries }),
   });
 }
 
@@ -96,6 +100,7 @@ export function parseEnvelope(payload: string): ChangeEnvelope | null {
       entity?: unknown;
       from?: unknown;
       v?: unknown;
+      carries?: unknown;
     };
     // `entity` is the field a 24.x replicator wrote the table under. Read, never written: across a
     // rolling deploy to 25.0.0 the replicator and the sync nodes run different builds for minutes,
@@ -130,6 +135,7 @@ export function parseEnvelope(payload: string): ChangeEnvelope | null {
       producer: typeof shape.producer === 'string' ? shape.producer : null,
       ...(shape.source === 'publisher' ? { source: 'publisher' as const } : {}),
       ...(shape.v === CHAIN_VERSION && typeof shape.from === 'string' ? { from: shape.from } : {}),
+      ...(typeof shape.carries === 'string' ? { carries: shape.carries } : {}),
     };
   } catch {
     return null;
@@ -139,6 +145,9 @@ export function parseEnvelope(payload: string): ChangeEnvelope | null {
 /** A non-empty list of property names — the only shape `ChangeEvent.omitted` crosses the bus in. */
 const isNames = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.length > 0 && value.every((name) => typeof name === 'string');
+
+/** What a run's word says of its place behind the one before it. */
+type RunWord = Pick<ChangeEnvelope, 'from' | 'carries'>;
 
 /**
  * The consume-side twin of the publisher's counter, and the only thing on a `sync` node that can
@@ -159,6 +168,10 @@ const isNames = (value: unknown): value is readonly string[] =>
  * (`handOver`) raises the chain to how far its slot was confirmed: what a successor in ANOTHER
  * process resumes at, so a deploy chains too, while a crash — no goodbye — still gaps.
  *
+ * And unless it carries other TABLES than the run before it (`carriesOf`). That one confirmed the slot
+ * past every write to a table it did not know, so "everything up to here was published" is not true of
+ * such a table: a page opened on one while a deploy added it was never told of the writes meanwhile.
+ *
  * Only a REPLICATOR run succeeds another. Record publishers (`source: 'publisher'`) run side by
  * side, one per app process, so a new one says nothing about the others; and a replicator run
  * after a publisher is no successor either. A hole inside any one producer's sequence is a gap.
@@ -169,6 +182,8 @@ export class SeqGapDetector {
   readonly #runs = new Set<string>();
   /** The highest replicator lsn this node has read: every change at or below it has been seen. */
   #chain: string | null = null;
+  /** The tables of the run read last, as it said them; `undefined` from one that does not say. */
+  #carries: string | undefined;
 
   /** `true` when at least one message between the last one and this one was never delivered. */
   observe(envelope: ChangeEnvelope): boolean {
@@ -177,11 +192,9 @@ export class SeqGapDetector {
     const expected = this.#next.get(producer);
     const replicator = envelope.source !== 'publisher';
     const succeeds =
-      replicator &&
-      expected === undefined &&
-      this.#runs.size > 0 &&
-      !this.#chains(envelope.from, seq);
+      replicator && expected === undefined && this.#runs.size > 0 && !this.#chains(envelope, seq);
     if (replicator) {
+      this.#carry(envelope, expected === undefined);
       this.#runs.add(producer);
       this.#settle(succeeds, envelope.change.lsn);
     }
@@ -200,9 +213,8 @@ export class SeqGapDetector {
     const { producer, seq } = handover;
     const expected = this.#next.get(producer);
     const gap =
-      expected === undefined
-        ? this.#runs.size > 0 && !this.#chains(handover.from, seq)
-        : seq > expected;
+      expected === undefined ? this.#runs.size > 0 && !this.#chains(handover, seq) : seq > expected;
+    this.#carry(handover, expected === undefined);
     this.#runs.add(producer);
     this.#next.set(producer, Math.max(expected ?? 0, seq + 1));
     this.#settle(gap, handover.through);
@@ -222,8 +234,9 @@ export class SeqGapDetector {
     if (source === 'publisher') return sent >= (expected ?? 1);
     const placed =
       expected === undefined
-        ? this.#chains(tail.from, sent + 1) || (tail.beat === true && this.#runs.size === 0)
+        ? this.#chains(tail, sent + 1) || (tail.beat === true && this.#runs.size === 0)
         : sent < expected;
+    this.#carry(tail, expected === undefined);
     this.#runs.add(producer);
     this.#settle(!placed, tail.through ?? null);
     return !placed;
@@ -236,9 +249,15 @@ export class SeqGapDetector {
     this.#next.set(producer, 1);
   }
 
-  /** A run's first word resuming at or below what this node has already seen. */
-  #chains(from: string | undefined, seq: number): boolean {
-    return from !== undefined && seq === 1 && this.#chain !== null && from <= this.#chain;
+  /** A run's first word resuming at or below what this node has already seen, of the same tables. */
+  #chains({ from, carries }: RunWord, seq: number): boolean {
+    if (from === undefined || seq !== 1 || this.#chain === null) return false;
+    return from <= this.#chain && carries === this.#carries;
+  }
+
+  /** Not every word of a run says its tables; one that does not leaves what the run said before. */
+  #carry({ carries }: RunWord, first: boolean): void {
+    if (first || carries !== undefined) this.#carries = carries;
   }
 
   /**
@@ -255,5 +274,6 @@ export class SeqGapDetector {
     this.#next.clear();
     this.#runs.clear();
     this.#chain = null;
+    this.#carries = undefined;
   }
 }

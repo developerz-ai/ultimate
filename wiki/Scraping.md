@@ -184,14 +184,15 @@ export const exportStatement = async (page: ScrapePage) => {
 
 | | |
 |---|---|
-| Which tab | the first one opened since the last click, key or navigation. Two from one click are two calls, in order |
+| Which tab | the first one opened since the last click, key or navigation. Two from one click are two calls, in order. One that loads slowly and arrives after the next click is still the click's before it, and answers nothing |
 | What it is | a whole page: every verb on this list, and `close()`. Leaving the `await using` block closes it |
 | What it shares | cookies, `allowHosts`, `rate`, robots, secrets, `network()`, `dialogs()`. A secret typed in one tab refuses a picture of any |
 | What is its own | the document, `url()`, `console()`, `pageErrors()`, `prepare()`, `offline()`, `colorScheme()` |
 | The page it came from | stays where it was. A verb on either tab brings that tab to the front first, because Chrome delivers no click to a tab behind another |
 | None opened | `X_SCRAPE_TIMEOUT`. A site that loads in the same tab opens none: read `page` |
 
-Downloads are one at a time across the tabs: `download()` answers the last click made in any of them.
+`download()` is the tab's own: the file its last click made. A file from a tab the run did not take is
+the opener's, so a `target="_blank"` link straight to a file is `page.click()`, then `page.download()`.
 The HTML kept when a run fails is the first page's.
 
 ### Dialogs
@@ -212,7 +213,7 @@ export const closeOtherSession = async (page: ScrapePage): Promise<readonly stri
 
 `answerDialogs()` holds for every tab until the next call, and a row left out is the default again. A
 launcher that listens for dialogs itself keeps answering them until the run calls it; those are
-listed with no `answer`.
+listed with no `answer`, and one that only listens leaves the dialog open: call `answerDialogs({})`.
 
 ## Two transports, one session
 
@@ -357,6 +358,9 @@ credential-shaped (a key whose words — split on `_`, `-`, `.` and camelCase �
 letters-and-digits run; or the id after `/devtools/browser/` or `/devtools/page/`). `stealth=true&proxy=residential` does not blank every
 `true` and `residential` in the artifact.
 
+A `Secret` the run makes itself, `secret(code)`, is redacted from the moment it is typed or accepted
+into a prompt, whether or not `secrets:` names it.
+
 **Two stated limits.** A secret shorter than 4 characters is not redacted: a 3-character token would
 match too much ordinary page text to be safe to blank; declare a longer one. And a value typed in
 pieces, a code over six inputs, is not recognised in a page that shows the pieces.
@@ -373,6 +377,10 @@ Reuse is both the fast path and the safe path — logging in on every run is slo
 | `ensureAuthenticated(plan)` | log in when there is nothing to restore |
 | `burnSession(plan, seen)` | delete it — a flagged profile stays flagged, so a retry that reloads it re-trips the block. `seen` is the `version` of the record this run found — restorable or not — or saved (`recordVersion(restored)`; a record from before versions shipped reads its `savedAt`). A record another run on the same key saved since is left in place; the refusal tombstone a failed login writes follows the same rule. The compare narrows the race and does not close it: neither the store nor `StorageDriver` has a conditional write |
 | `memorySessionStore()` / `storageSessionStore(() => disk('sessions'))` | where it lives. The disk is a THUNK, read per call: a scrape is declared when its module loads, and the app's disks exist only after boot ran `defineStorage()` |
+
+**A login whose last page never loaded is not kept.** The site's `localStorage` cannot be read from
+Chrome's error page, so the record would be half a login. The log says `scrape.session.unsaved`, and
+the next run logs in again.
 
 **A stored session is sealed.** `storageSessionStore` writes `{ "sealed": "x1.…" }` — core's
 `seal()` under the app's master key (`x secrets init`), purpose `scrape-session`. No cookie value,

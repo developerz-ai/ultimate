@@ -45,13 +45,24 @@ echo "[{\\"status\\":\\"$status\\",\\"url\\":\\"https://run/$workflow\\"}]"
   };
   const result = await run(['bash', join(dir, 'step.sh')], { cwd: dir, env });
   const slept = Bun.file(join(dir, 'slept'));
-  const waits = (await slept.exists()) ? (await slept.text()).trim().split('\n').length : 0;
-  return { ok: result.ok, output: result.output, waits };
+  const waits = (await slept.exists()) ? (await slept.text()).trim().split('\n').map(Number) : [];
+  const seconds = waits.reduce((sum, one) => sum + one, 0);
+  return { ok: result.ok, output: result.output, waits: waits.length, seconds };
 }
 
 describe('unit · registry-audit.yml · the audit waits for a release on its way', () => {
-  test('nothing is running: no wait at all', async () => {
-    expect(await wait([[]])).toEqual({ ok: true, output: '', waits: 0 });
+  test('nothing is running, twice in a row: half a minute, and the audit', async () => {
+    expect(await wait([[]])).toEqual({ ok: true, output: '', waits: 1, seconds: 30 });
+  });
+
+  // release-tag.yml is created 1 to 3 s after ci.yml ends (16 releases, 2026-12-16 to 30). A first
+  // look between the two saw nothing running and filed the alarm.
+  test('a first look that falls between two runs of a release is not the last', async () => {
+    const answer = await wait([[], ['release-tag.yml'], ['release.yml'], []]);
+
+    expect(answer.output).toContain('https://run/release-tag.yml');
+    expect(answer.output).toContain('https://run/release.yml');
+    expect(answer.waits).toBe(4);
   });
 
   test('from the merge to the publish, across the gap between two runs', async () => {
@@ -67,7 +78,7 @@ describe('unit · registry-audit.yml · the audit waits for a release on its way
     const answer = await wait([['release.yml']]);
 
     expect(answer.ok).toBe(true);
-    expect(answer.waits).toBe(60);
+    expect(answer.seconds).toBe(1_800);
     expect(answer.output).toContain('::warning::');
   });
 

@@ -5,8 +5,9 @@
 
 import { expect, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
+import { paced } from '@ultimat3/core/test-pace';
 import type { Transport } from '@ultimat3/realtime/adapter';
-import { withPassingTime } from './conformance-elapse';
+import { ELAPSE_TEST_MS, withPassingTime } from './conformance-elapse';
 import { holdTo } from './conformance-rule';
 import type { SharedExamples } from './shared-examples';
 import { sharedExamples } from './shared-examples';
@@ -158,12 +159,20 @@ export const TRANSPORT_CHECKS: readonly TransportCheck[] = [
         await bus.shared.put(key, 'long', 'v', 120_000);
         await bus.shared.put(key, 'short', 'v', 1_000);
         await bus.shared.put(key, 'renewed', 'v', 1_000);
+        await bus.shared.put(key, 'touched', 'v', 1_000);
         expect(await bus.shared.touch(key, 'renewed', 120_000)).toBe(true);
-        await pass(1_000, async () => !(await members()).includes('short'));
+        // A touch gives a ttl, and not a life without one: on a server's clock too.
+        expect(await bus.shared.touch(key, 'touched', 1_000)).toBe(true);
+        const ended = async () => !(await members()).some((one) => /short|touched/.test(one));
+        const onThisClock = await pass(1_000, ended);
         expect(await members()).toEqual(['long', 'renewed']);
         expect(await bus.shared.touch(key, 'short', 1_000)).toBe(false);
         skip(100_000);
         expect(await members()).toEqual(['long', 'renewed']);
+        // Nobody waits two minutes for a server's: there the two above speak for these.
+        if (!onThisClock) return;
+        skip(20_000);
+        expect(await members()).toEqual([]);
       });
     },
   },
@@ -198,14 +207,19 @@ export const transportConformance: SharedExamples<Transport | Promise<Transport>
   SUITE.examples,
   (subject) => {
     for (const check of TRANSPORT_CHECKS) {
-      test(check.name, async () => {
-        const bus = await subject();
-        try {
-          await holdTo(SUITE, check, () => bus);
-        } finally {
-          await bus.close();
-        }
-      });
+      const deadline = check.addedInMinor === true ? paced(ELAPSE_TEST_MS) : undefined;
+      test(
+        check.name,
+        async () => {
+          const bus = await subject();
+          try {
+            await holdTo(SUITE, check, () => bus);
+          } finally {
+            await bus.close();
+          }
+        },
+        deadline,
+      );
     }
   },
 );

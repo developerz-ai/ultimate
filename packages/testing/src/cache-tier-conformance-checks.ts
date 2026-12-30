@@ -129,14 +129,18 @@ export const CACHE_TIER_CHECKS: readonly CacheTierCheck[] = [
       const [short, long] = [scopeOf().key('short'), scopeOf().key('long')];
       const held = (key: string): Promise<boolean> =>
         runWithContext(ctxOf(), async () => (await tier.get(key)) !== undefined);
-      await tier.set(short, 'v', { ttlMs: 500 });
-      await tier.set(long, 'v', { ttlMs: 600_000 });
-      expect((await tier.get(short))?.value).toBe('v');
-      const keeps = await held(long);
-      await withPassingTime(async ({ pass }) => {
-        await pass(500, async () => !(await held(short)));
+      await withPassingTime(async ({ skip, pass }) => {
+        await tier.set(short, 'v', { ttlMs: 500 });
+        await tier.set(long, 'v', { ttlMs: 600_000 });
+        expect((await tier.get(short))?.value).toBe('v');
+        const keeps = await held(long);
+        const onThisClock = await pass(500, async () => !(await held(short)));
         expect(await held(short)).toBe(false);
         expect(await held(long)).toBe(keeps);
+        // Nobody waits ten minutes for a server's: there the short one speaks for it.
+        if (!onThisClock) return;
+        skip(600_000);
+        expect(await held(long)).toBe(false);
       });
     },
   },

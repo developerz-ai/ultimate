@@ -78,8 +78,9 @@ export interface BarChartSeriesProps extends BarChartBase {
   /** `values[i]` belongs to `keys[i]`, exactly one per key — `null` for a gap. */
   series: readonly ChartSeries[];
   /**
-   * One bar per key, each series a segment on the ones before it — runs per hour by outcome; the axis
-   * reads the total. Default off: the series stand side by side.
+   * One bar per key, each series a segment on the ones before it — runs per hour by outcome. Gains
+   * stack up from zero and losses down from it, so 5 and -3 span -3 to 5, never their net 2. Default
+   * off: the series stand side by side.
    */
   stacked?: boolean | undefined;
   points?: undefined;

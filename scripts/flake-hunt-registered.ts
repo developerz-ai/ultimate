@@ -42,10 +42,16 @@ const unescaped = (text: string): string =>
     return ENTITIES.get(name) ?? whole;
   });
 
-/** The names in a `--reporter-junit-suites=flat` report; undefined for one that says a load failed. */
+/**
+ * The names in a `--reporter-junit-suites=flat` report. Undefined for one that says a load failed, and
+ * for one cut short: it opens with `failures="0"`, and each name after the cut would read as deleted.
+ */
 export function namesIn(report: string): readonly string[] | undefined {
-  if (!/<testsuites [^>]*\bfailures="0"/.test(report)) return undefined;
-  return [...report.matchAll(/<testcase name="([^"]*)"/g)].map(([, name = '']) => unescaped(name));
+  const head = /<testsuites [^>]*>/.exec(report)?.[0] ?? '';
+  const held = /\btests="(\d+)"/.exec(head)?.[1];
+  if (!/\bfailures="0"/.test(head) || !/<\/testsuites>\s*$/.test(report)) return undefined;
+  const names = [...report.matchAll(/<testcase name="([^"]*)"/g)].map(([, name = '']) => name);
+  return held === String(names.length) ? names.map(unescaped) : undefined;
 }
 
 /** `names` as the hunt files them: read back out of the lines Bun would fail them with, and redacted. */

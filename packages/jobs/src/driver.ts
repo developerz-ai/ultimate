@@ -196,7 +196,7 @@ export interface ClaimedJob extends JobRecord {
    * The run's step records as the claim read them, oldest first — so the attempt replays its
    * steps without one more round trip to list them (`stepRunner`'s `steps`). Absent where the claim
    * cannot vouch for them: on Postgres, a run taken over from a lapsed lease, whose old worker may
-   * have recorded a step as it was claimed. The worker lists the store then, before the body
+   * have recorded a step as it was claimed, and one whose steps the claim listed itself and got no answer. The worker lists the store then, before the body
    * (`worker-takeover.ts`), and the runner does for a claim executed by hand.
    */
   readonly steps?: readonly StepRecord[];
@@ -332,7 +332,8 @@ export interface JobDriver {
    */
   readonly tenantJobs?: TenantJobs;
   /**
-   * What became of these jobs, in one read: what `jobBatch` asks until the last of them has ended.
+   * What became of these jobs, in one call: what `jobBatch` asks until the last of them has ended. Redis
+   * splits it, a script for every 1,000 ids.
    * Optional for a hand-rolled driver, whose batches are then refused
    * (`X_JOB_INTROSPECTION_UNSUPPORTED`); memory, pg and redis each answer (`job-tally*.ts`).
    */
@@ -356,6 +357,11 @@ export interface JobDriver {
    * Optional: absent, a batch learns it from the send's answer, and a crash in between forgets it.
    */
   holderIds?(requests: readonly EnqueueRequest[]): Promise<readonly (string | undefined)[]>;
+  /**
+   * Those of `ids`, jobs named `name`, that wait behind a run a cancel is undoing and have no row until
+   * it has ended. `jobBatch` waits for them; optional: absent, it does for a day.
+   */
+  behind?(name: string, ids: readonly string[]): Promise<readonly string[]>;
   /**
    * Tell every worker of the fleet that rows on `queue` (any, when none is named) may be claimable
    * before its rest ends. Present ONLY on a driver whose enqueues announce themselves (Postgres's

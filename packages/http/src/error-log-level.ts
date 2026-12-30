@@ -54,7 +54,7 @@ export const isRefusedForNow = (error: unknown): boolean => {
  * nothing else, is a fault it hears of (`recordFault`).
  */
 export const errorLogLevel = (status: number, error?: unknown): 'error' | 'warn' | 'info' => {
-  if (status >= 500) return status === 503 && namesItsEnd(error) ? 'warn' : 'error';
+  if (status >= 500) return status === 503 && isRefusedForNow(error) ? 'warn' : 'error';
   if (isRoutine(error)) return 'info';
   return status === 401 || status === 403 || status === 429 ? 'warn' : 'info';
 };

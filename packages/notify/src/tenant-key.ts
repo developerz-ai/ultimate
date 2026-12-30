@@ -26,14 +26,19 @@ export const placeApart = (tenant: string, { key, name }: Place): Place => ({
   name: JSON.stringify([name, tenant, key]),
 });
 
-/** The place as the app said it, of a row kept apart or not. */
-export function placeSaid(place: Place): Place {
-  if (place.key !== '') return place;
+/**
+ * The place as the app said it, of a row of `tenant`. A row kept apart is under the empty key AND
+ * spells its own org there: a name that only looks like one is the caller's, and is left as written.
+ */
+export function placeSaid(place: Place, { tenant }: Owned): Place {
+  if (place.key !== '' || tenant === undefined) return place;
   try {
     const parts: unknown = JSON.parse(place.name);
     if (!Array.isArray(parts) || parts.length !== 3) return place;
-    const [name, , key]: readonly unknown[] = parts;
-    return typeof name === 'string' && typeof key === 'string' ? { key, name } : place;
+    const [name, org, key]: readonly unknown[] = parts;
+    return typeof name === 'string' && org === tenant && typeof key === 'string'
+      ? { key, name }
+      : place;
   } catch {
     // Not kept apart: a store written by hand, under an empty key.
     return place;

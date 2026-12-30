@@ -121,7 +121,7 @@ describe('a stalled collector', () => {
 
     wake?.();
     await exporter.shutdown();
-    // The retried batch went again first and whole, so a parent still precedes its child.
+    // The retried batch went again first and whole: the order spans ended in is kept.
     expect(bodies[1]).toBe(bodies[0] as string);
     const sent = bodies.slice(1).reduce((total, body) => total + spansIn(body), 0);
     expect(sent).toBeLessThanOrEqual(2048 + 512);

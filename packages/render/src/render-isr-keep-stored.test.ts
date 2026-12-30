@@ -202,6 +202,20 @@ describe('unit · a degraded render with nothing stored', () => {
   });
 });
 
+describe('unit · a degraded render that says a status of its own', () => {
+  test('is answered under it where nothing is stored, and never stored', async () => {
+    const controller = isrController({ routes: describePages });
+    const gone = (): IsrRendered =>
+      rendered('<p>gone?</p>', noStore(withStatus(404, { posts: [] }), { keepStored: true }));
+    const served = await controller.serve(KEY, gone);
+    expect([served.result.status, served.result.headers['cache-control']]).toEqual([
+      404,
+      'private, no-store',
+    ]);
+    expect(await controller.store().paths()).toEqual([]);
+  });
+});
+
 describe('unit · one store, two processes', () => {
   const stores = {
     memory: () => memoryIsrStore(),

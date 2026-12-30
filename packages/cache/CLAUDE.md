@@ -232,7 +232,7 @@ Tier 1. Tagged caching + THE invalidation graph.
 | `memo-per-request.ts` | `memoPerRequest(fn, key)`: the same store for a plain function; straight through outside a ctx; `.forget(...args)` drops one entry and its bytes |
 | `approx-bytes.ts` | `approxBytes`: a held value's cost from a bounded sample (8 elements, 32 members, depth 6, 512 nodes) — the memo charges every query read, so never a serialisation |
 | `byte-length.ts` | `utf8ByteLength`: UTF-8 length counted off code units, no `TextEncoder` copy |
-| `lru.ts` | byte-budgeted LRU (linked list + map + tag index); the bookkeeping per entry and tag has the budget again (`overheadOf`), or a million `null`s were 64 MiB on paper and 1 GiB of process |
+| `lru.ts` | byte-budgeted LRU (linked list + map + tag index); the bookkeeping per entry and tag has the budget again, 1 MiB at least (`overheadOf`), or a million `null`s were 64 MiB on paper and 1 GiB of process |
 | `value-codec.ts` | the one value encoding every tier stores and decodes |
 | `redis.ts` | the shared tier over core's `redisClient()` (`@ultimat3/core/redis`, never `Bun.redis`), the build in each value's key, the value budget, the write/bust order |
 | `redis-pubsub.ts` | `redisPubSub`/`redisPubSubAt`: invalidations between replicas over Redis pub/sub, resubscribe on every connect, each command bounded, a refused resubscribe retried on a backoff |

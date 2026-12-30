@@ -270,9 +270,17 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
         // promoted out of here is a `Date` there too. Plain JSON written before the codec reads as-is.
         const parsed = decodeCacheValue(raw) as StoredEntry;
         if (overtaken(parsed.g, current)) return undefined;
+        const entryTags = parsed.t.map(parseTag);
+        // A tag the entry carries and the reader did not name: its bust overtakes the entry all the
+        // same. Asked for only then, so a read that names its tags stays one round trip.
+        const named = new Set(tags.map(serializeTag));
+        const unnamed = entryTags.filter((owned) => !named.has(serializeTag(owned)));
+        if (unnamed.length > 0 && overtaken(parsed.g, await readGenerations(conn(), ns, unnamed))) {
+          return undefined;
+        }
         return {
           value: parsed.v as T,
-          tags: parsed.t.map(parseTag),
+          tags: entryTags,
           ...('ms' in lease ? { expiresAt: nowMs(clock) + lease.ms } : {}),
         };
       } catch {

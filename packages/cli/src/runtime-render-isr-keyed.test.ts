@@ -38,7 +38,9 @@ function registerBlog(query?: readonly string[]): void {
       load: ({ url }) => {
         loads += 1;
         seenUrls.push(url);
-        const data = { page: new URL(url).searchParams.get('pagina') ?? '1' };
+        const page = new URL(url).searchParams.get('pagina') ?? '1';
+        // A page made of a read that failed says so: kept in place of the whole one, it is seen.
+        const data = { page: read === 'degraded' ? 'without its prices' : page };
         if (read === 'down') return withStatus(503, data);
         if (read === 'degraded') return noStore(data, { keepStored: true });
         return read === 'preview' ? noStore(data) : data;
@@ -279,7 +281,15 @@ describe('unit · an isr page whose read failed is not the stored page', () => {
     await get('/blog');
     await untilTurn(() => loads === 2, 'the page past its ttl is made again, behind the answer');
     await turns(50);
-    expect(await isr.store().paths()).toHaveLength(kept);
+    const paths = await isr.store().paths();
+    expect(paths).toHaveLength(kept);
+    for (const path of paths) {
+      const stored = JSON.stringify(await isr.store().get(path));
+      expect(stored).toContain('page 1 query');
+      expect(stored).not.toContain('without its prices');
+      // What the next visitor is answered with, too.
+      expect(await (await get('/blog')).text()).toContain('page 1 query');
+    }
     release();
   });
 });

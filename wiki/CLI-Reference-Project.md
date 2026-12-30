@@ -266,7 +266,7 @@ Ends **this checkout's** `x dev` and returns only once the next `x dev` there ca
 
 | Case | What happens | `--json` `data` |
 |---|---|---|
-| a live `x dev` holds `.x/dev.lock` | SIGTERM to its supervisor (the process that restarts it on a save), then wait until both are gone and the lock is clear. It holds the lock from its first moment, before its server has loaded (`As of 2026-12`) | `{ stopped: true, pid, port, waitedMs, drained: true }` |
+| a live `x dev` holds `.x/dev.lock` | SIGTERM to its supervisor (the process that restarts it on a save), then wait until both are gone and the lock is clear. The supervisor takes the lock before it starts the server, so one still loading is stopped too (`As of 2026-12`). Asked before that, while the command itself still loads, `x stop` finds no lock and answers that none runs | `{ stopped: true, pid, port, waitedMs, drained: true }` |
 | the `x dev` runs in a container over this folder (`As of 2026-12`) | nothing is signalled: a pid means nothing outside its own host | `X_DEV_STOP_DENIED`, exit 1, its fix `docker exec … bunx x stop` in that container |
 | an `x dev` that restarts itself, still boots, or waits for the save that repairs a broken one | the same: the supervisor holds the lock meanwhile (`As of 2026-12`) | the same |
 | a copy of the project (`cp -r`) whose lock was copied along | nothing is signalled: the lock says where it was written | `{ stopped: false }` |

@@ -19,6 +19,7 @@ const FILES = [
   'app/invoice/actions/archive.ts',
   'app/invoice/actions/void.ts',
   'app/invoice/rates/index.ts',
+  'app/invoice/rates/daily.ts',
   'app/invoice/notes/plan.md',
   'shared/roles.ts',
 ];
@@ -34,6 +35,9 @@ describe('unit · what an import that resolves to no file likely meant', () => {
     ['a depth too few', './entity', '../entity'],
     ['a depth too many', '../void', './void'],
     ['two levels off', '../roles', undefined],
+    ['a folder of its own, a depth too few', './rates/daily', '../rates/daily'],
+    ['a name that is only in another folder', './billing/policy', undefined],
+    ['the same, from above', '../../billing/policy', undefined],
     ['a directory with an index', '../rate', '../rates'],
     ['a stylesheet', '../ui.modul.scss', '../ui.module.scss'],
     ['an extension', '../entitty.ts', '../entity'],

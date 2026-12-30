@@ -51,10 +51,10 @@ describe('unit · s3 driver · stat() is one HEAD that tells everything', () => 
     expect(methods()).toEqual(['HEAD']);
   });
 
-  test('get() is that HEAD and one GET, and copy() answers the same facts', async () => {
+  test('get() is ONE GET that answers the same facts, and so does copy()', async () => {
     const { object } = await disk.get(KEY);
     expect(await disk.stat(KEY)).toEqual(object);
-    expect(methods()).toEqual(['HEAD', 'GET', 'HEAD']);
+    expect(methods()).toEqual(['GET', 'HEAD']);
     expect((await disk.copy(KEY, 'org/o1/b.txt')).metadata).toEqual(ATTRIBUTES.metadata);
   });
 
@@ -66,16 +66,5 @@ describe('unit · s3 driver · stat() is one HEAD that tells everything', () => 
   test('a HEAD with no Content-Length is refused, never an object of 0 bytes', async () => {
     const sizeless = over(async () => new Response(null, { headers: { etag: '"e"' } }));
     expect(codeOf(await catchError(() => sizeless.stat(KEY)))).toBe('X_STORAGE_READ_FAILED');
-  });
-
-  test('get() refuses an object that outgrew its HEAD past maxGetBytes', async () => {
-    const grown = s3Driver({
-      bucket: 'b',
-      env: FAKE_ENV,
-      maxGetBytes: 8,
-      fetch: async (url, init) =>
-        init.method === 'HEAD' ? fake.fetch(url, init) : new Response(new Uint8Array(9)),
-    });
-    expect(codeOf(await catchError(() => grown.get(KEY)))).toBe('X_STORAGE_TOO_LARGE');
   });
 });

@@ -1,6 +1,6 @@
 // Every statement of this package, EXPLAIN ANALYZEd against a seeded inbox and ledger inside a
-// transaction that is rolled back. A scan that reads past `READ_FLOOR`, or a purge that deletes more
-// than its batch, fails it: both tables grow with all that was ever sent, and these statements run on
+// transaction that is rolled back. A scan that reads past `READ_FLOOR`, or a purge that does not delete
+// just its batch, fails it: both tables grow with all that was ever sent, and these statements run on
 // every page load and every hour. The case table is held equal to the `SQL_*` the source declares.
 // Skips unless `TEST_DATABASE_URL`.
 
@@ -98,7 +98,7 @@ describe.skipIf(!hasPostgres)(
     });
 
     for (const [name, { cases }] of Object.entries(planned(0))) {
-      for (const [index, { label, most }] of cases.entries()) {
+      for (const [index, { label, deletes }] of cases.entries()) {
         test(`${name} · ${label}`, async () => {
           const statement = planned(now)[name] ?? expect.unreachable(name);
           const params = statement.cases[index]?.params ?? [];
@@ -112,7 +112,7 @@ describe.skipIf(!hasPostgres)(
             const scans = { seen: [], offending: [] };
             scansOf(plan, scans);
             expect(scans).toEqual({ ...scans, offending: [] });
-            if (most !== undefined) expect(numberAt(plan, 'Actual Rows')).toBeLessThanOrEqual(most);
+            if (deletes !== undefined) expect(numberAt(plan, 'Actual Rows')).toBe(deletes);
           } finally {
             await sql.unsafe('rollback');
           }

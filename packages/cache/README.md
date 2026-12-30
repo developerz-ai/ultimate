@@ -200,7 +200,7 @@ passes the tags its reader declares; a tier of your own may ignore them.
 
 Cost, `As of 33.5`: one pipelined round trip before each `load()` and one after the `SET` (one
 `GET` for a collection tag, two for a row tag), two `SET`s per busted tag; a hit asks the same `GET`s
-beside its value, in the round trip it already makes. Plain commands, no script. Tag busts only — a `stack.drop(key)` or `stack.write(key)` fences other fills in this process
+beside its value, in the round trip it already makes, and one more where the entry carries a tag the read did not name. Plain commands, no script. Tag busts only — a `stack.drop(key)` or `stack.write(key)` fences other fills in this process
 alone.
 
 **A `stack.write()` is fenced the same way** (`As of 2026-12`). A tag bust, a `drop` or a later write
@@ -337,7 +337,7 @@ nothing can reach by tag. A collection bust leaves its members in the ROW bucket
 the prune and the lease bound them, and a later bust's `UNLINK` of a dead key is a no-op.
 
 **The LRU's budget covers the bookkeeping too** (`As of 33.5`). `lruTier({ maxBytes })`, default 64 MiB,
-bounds the keys and values, and as much again for what holding them costs: about 480 bytes an entry,
+bounds the keys and values, and as much again (1 MiB at least) for what holding them costs: about 480 bytes an entry,
 100 more for a collection tag and 600 for a row tag. Counted by their text alone, a million cached
 "no such row" answers were 64 MiB on paper and over a gigabyte of process.
 

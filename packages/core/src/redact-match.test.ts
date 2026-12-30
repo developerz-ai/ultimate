@@ -146,6 +146,11 @@ describe('when · the replacement means what it means without one', () => {
     ['$<letters>'],
     ['$<none>'],
     ['$<open'],
+    // With no named group `$<` is two characters, and what follows it is still expanded.
+    ['$<$&>'],
+    ['$<a$1b>'],
+    ['$<$$>'],
+    ['$<$<letters>$&'],
     ['$'],
     ['$x'],
   ])('%s', (replace) => {

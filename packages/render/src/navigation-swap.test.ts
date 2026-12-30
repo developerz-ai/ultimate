@@ -1,7 +1,8 @@
 // The swap, step by step, over the fake DOM: what the head keeps and loses, stylesheets before the
 // swap and retired after it, islands disposed unless carried, a persisted element's attributes and
 // active item re-synced, scripts re-created so they run — once. Chrome proves the same end to end.
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import { NAVIGATION_TIMEOUT_MS } from './navigation-deadline';
 import { FakeDocument, type FakeElement, h, routerHead } from './navigation-dom-fixture';
 import {
   documentHead,
@@ -195,18 +196,69 @@ describe('runScripts', () => {
 });
 
 describe('runScripts, over a script that never answers', () => {
-  test('the ones after it run once the wait is over, and it stays to run late', async () => {
+  // The clock is the test's: what must not run before the deadline is asked for before it passes.
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const STALLED = 'https://app.test/stalled.js';
+  /** `scripts` put in the page and set running, over one tab's `ran`. */
+  const running = (scripts: FakeElement[], ran = new Set<string>()) => {
     const doc = new FakeDocument();
-    const body = h('body', {}, [h('script', { src: '/stalled.js' }), h('script', {}, 'after()')]);
+    const body = h('body', {}, scripts);
     doc.documentElement.replaceChild(doc.adoptNode(body), doc.body);
-    await runScripts(
+    const done = runScripts(
       body.querySelectorAll('script') as unknown as HTMLScriptElement[],
-      new Set(),
-      (fresh, inert) => inert.replaceWith(fresh),
-      5,
+      ran,
+    ).then(
+      () => 'done',
+      (error: unknown) => (error as DOMException).name,
     );
+    return { doc, ran, done };
+  };
+  const microtasks = async (): Promise<void> => {
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  };
+
+  test('nothing after it runs, before the deadline or past it, and the next page asks for it again', async () => {
+    const { doc, ran, done } = running([
+      h('script', { src: '/stalled.js', defer: '' }),
+      h('script', {}, 'needsBoot()'),
+    ]);
+    await microtasks();
+    expect(doc.ran).toEqual(['/stalled.js']);
+    jest.advanceTimersByTime(NAVIGATION_TIMEOUT_MS);
+    expect(await done).toBe('TimeoutError');
+    expect(doc.ran).toEqual(['/stalled.js']);
+    expect([...ran]).toEqual([]);
+  });
+
+  test('an `async` one promises no order: the rest waits until the deadline, then runs', async () => {
+    const { doc, done } = running([
+      h('script', { src: '/stalled.js', async: '' }),
+      h('script', {}, 'after()'),
+    ]);
+    await microtasks();
+    expect(doc.ran).toEqual(['/stalled.js']);
+    jest.advanceTimersByTime(NAVIGATION_TIMEOUT_MS);
+    expect(await done).toBe('done');
     expect(doc.ran).toEqual(['/stalled.js', 'after()']);
-    expect(body.querySelectorAll('script[src]')).toHaveLength(1);
+  });
+
+  test('the next page waits for one it names too, still on its way from the page before', async () => {
+    const first = running([h('script', { src: '/stalled.js' })]);
+    await microtasks();
+    expect([...first.ran]).toEqual([STALLED]);
+    const next = running(
+      [h('script', { src: '/stalled.js' }), h('script', {}, 'needsBoot()')],
+      first.ran,
+    );
+    await microtasks();
+    expect(next.doc.ran).toEqual([]);
+    const boot = first.doc.body.querySelector('script') as FakeElement;
+    boot.onload?.();
+    expect(await next.done).toBe('done');
+    // Asked for once, and its dependent only after it.
+    expect(next.doc.ran).toEqual(['needsBoot()']);
   });
 });
 

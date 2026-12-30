@@ -16,6 +16,7 @@ import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { agent } from './agent';
 import { billedOf } from './billed';
+import { exactCostOf } from './cost';
 import { providerGateway } from './gateway';
 import { inProcessTool } from './in-process-tool';
 import { llm } from './llm';
@@ -24,13 +25,16 @@ import { definePrompt } from './prompt';
 import { anthropicProvider } from './provider';
 import { sseResponse } from './provider-fixture';
 import { meteredRun } from './run-meter';
-import { installAiGateway, resetAiRuntime } from './runtime';
+import { installAiGateway, installedGateway, resetAiRuntime } from './runtime';
+import { ZERO_USAGE } from './wire';
 
 useFixtureModels();
 
 const MISS = 'schema_enforcement_failed';
 const usage = { input_tokens: 100, output_tokens: 40 };
 interface Reply {
+  /** The tool the turn calls. `respond` unless said. */
+  readonly tool?: string;
   /** The `respond` call's arguments; absent, the turn made no call. */
   readonly args?: string;
   /** `false` leaves the block open, as a strict call that never matched is. */
@@ -38,7 +42,7 @@ interface Reply {
   readonly stop: string;
 }
 
-const streamedReply = ({ args, closed = true, stop }: Reply): Response =>
+const streamedReply = ({ tool = 'respond', args, closed = true, stop }: Reply): Response =>
   sseResponse([
     { type: 'message_start', message: { usage: { input_tokens: usage.input_tokens } } },
     ...(args === undefined
@@ -47,7 +51,7 @@ const streamedReply = ({ args, closed = true, stop }: Reply): Response =>
           {
             type: 'content_block_start',
             index: 0,
-            content_block: { type: 'tool_use', id: 't1', name: 'respond', input: {} },
+            content_block: { type: 'tool_use', id: 't1', name: tool, input: {} },
           },
           {
             type: 'content_block_delta',
@@ -64,14 +68,14 @@ const streamedReply = ({ args, closed = true, stop }: Reply): Response =>
     { type: 'message_stop' },
   ]);
 
-const plainReply = ({ args, closed = true, stop }: Reply): Response =>
+const plainReply = ({ tool = 'respond', args, closed = true, stop }: Reply): Response =>
   Response.json({
     type: 'message',
     role: 'assistant',
     content:
       args === undefined || !closed
         ? []
-        : [{ type: 'tool_use', id: 't1', name: 'respond', input: JSON.parse(args) }],
+        : [{ type: 'tool_use', id: 't1', name: tool, input: JSON.parse(args) }],
     stop_reason: stop,
     usage,
   });
@@ -197,10 +201,30 @@ describe('schema_enforcement_failed', () => {
     },
   );
 
+  test('a stream hands over no call of a turn it then discards, and the calls of one it keeps', async () => {
+    const drain = async (stop: string) => {
+      install({ tool: 'send', args: '{}', stop });
+      const seen: string[] = [];
+      const run = async () => {
+        for await (const chunk of installedGateway()?.stream({
+          model: FIXTURE_MODEL,
+          messages: [{ role: 'user', content: 'x' }],
+          maxTokens: 100,
+        }) ?? expect.unreachable('no gateway')) {
+          seen.push(chunk.type);
+        }
+      };
+      const error = await run().catch((thrown: unknown) => thrown);
+      return { seen, code: isUltimateError(error) ? error.code : undefined };
+    };
+    expect(await drain(MISS)).toEqual({ seen: [], code: 'X_AI_PROVIDER_UNEXPECTED' });
+    expect(await drain('tool_use')).toEqual({ seen: ['tool-call', 'done'], code: undefined });
+  });
+
   test('an agent runs none of the discarded turn’s tools, and spends no turn on it', async () => {
     let sent = 0;
     const api = install(
-      { args: '{"title":"half"}', stop: MISS },
+      { tool: 'send', args: '{}', stop: MISS },
       { args: '{"title":"Tides"}', stop: 'tool_use' },
     );
     const writer = agent({
@@ -225,6 +249,10 @@ describe('schema_enforcement_failed', () => {
     expect(run.output).toEqual({ title: 'Tides' });
     expect(run.turns).toBe(1);
     expect(run.usage.usage.outputTokens).toBe(80);
+    // Exactly the two calls: the discarded one's bill was rounded up to a whole cent.
+    expect(run.usage.costExact).toEqual(
+      exactCostOf(FIXTURE_MODEL, { ...ZERO_USAGE, inputTokens: 200, outputTokens: 80 }),
+    );
     expect([api.calls(), sent]).toEqual([2, 0]);
   });
 });

@@ -26,7 +26,7 @@ export function redirectWarning(request: Request, answer: Response): TestWarning
   const real = request.redirect === 'error' ? 'refuses it' : 'follows it';
   return {
     cause: `${request.method} ${request.url} was answered ${answer.status} by a mock, and the call's redirect mode is '${request.redirect}': the real fetch ${real}, so the code under test read an answer production never hands it`,
-    fix: `fetch(url, { redirect: 'manual' }) where the code reads the redirect itself, or mockFetch('${location}', …) as the answer where it does not`,
+    fix: `mockFetch('${request.url}', () => new Response('<what ${location} answers>'))   # a mock is not followed: answer with the page at the end; or fetch(url, { redirect: 'manual' }) where the code reads the redirect itself`,
   };
 }
 
@@ -40,13 +40,15 @@ export async function answerMock(
   signal: AbortSignal | undefined,
 ): Promise<Response> {
   if (signal?.aborted === true) throw signal.reason;
-  const answered = (async () => handler(request))();
-  if (signal === undefined) return judged(request, await answered);
+  const ask = async (): Promise<Response> => handler(request);
+  if (signal === undefined) return judged(request, await ask());
   const aborted = Promise.withResolvers<never>();
   const abort = (): void => aborted.reject(signal.reason);
+  // Before the handler is asked, which may abort the call itself; and first in the race, where an
+  // answer it gave all the same would win over the abort.
   signal.addEventListener('abort', abort, { once: true });
   try {
-    return judged(request, await Promise.race([answered, aborted.promise]));
+    return judged(request, await Promise.race([aborted.promise, ask()]));
   } finally {
     signal.removeEventListener('abort', abort);
   }

@@ -242,7 +242,7 @@ for a disk that really does write large objects server-side, and remember S3 cap
 
 **`get()` buffers too, so it has the same ceiling**: `maxGetBytes`, on all three drivers,
 defaulting to that disk's `maxPutBytes`. An object past it is `X_STORAGE_TOO_LARGE` — decided on
-the disk's own size (a HEAD on s3) before a byte is read — and is read with `stream()`. It exists
+the disk's own size (the GET's `Content-Length` on s3) before a byte is read — and is read with `stream()`. It exists
 because an object's size is not the server's to choose: a URL signed with no `contentLength` lands
 in a bucket unmeasured, so a later `get()` of it was heap growth the uploader picked.
 

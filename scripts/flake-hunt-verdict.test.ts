@@ -4,9 +4,10 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { Hunt } from './flake-hunt-history';
+import { huntOf, unreadHunt } from './flake-hunt-history';
 import type { HuntSuite, RoundDoc } from './flake-hunt-round';
 import type { IssueNow } from './flake-hunt-verdict';
-import { QUIET_ROUNDS, quietRounds, verdictOn } from './flake-hunt-verdict';
+import { QUIET_ROUNDS, verdictOn } from './flake-hunt-verdict';
 
 const FILE = 'packages/core/src/a.test.ts';
 const TITLE = `flake: ${FILE} > a > adds`;
@@ -28,10 +29,11 @@ const round = (over: Partial<RoundDoc> = {}): RoundDoc => ({
 });
 const failing = round({ ok: false, failures: [{ file: FILE, test: 'a > adds', excerpt: '' }] });
 /** `count` quiet rounds of `suite`, in one hunt `n` days after the failure. */
-const hunt = (n: number, count: number, over: Partial<RoundDoc> = {}): Hunt => ({
-  at: day(n),
-  rounds: Array.from({ length: count }, () => round({ ...over, seed: ++seed })),
-});
+const hunt = (n: number, count: number, over: Partial<RoundDoc> = {}): Hunt =>
+  huntOf(
+    day(n),
+    Array.from({ length: count }, () => round({ ...over, seed: ++seed })),
+  );
 const month = (over: Partial<RoundDoc> = {}): Hunt[] =>
   [7, 14, 21, 28].map((n) => hunt(n, 4, over));
 
@@ -53,8 +55,12 @@ const issue = (over: Partial<IssueNow> = {}, comments: readonly ReturnType<typeo
     comments: { totalCount: comments.length, nodes: comments },
     ...over,
   }) as IssueNow;
-const kept = (now: IssueNow, hunts: readonly Hunt[] = month(), gone?: string): string => {
-  const verdict = verdictOn(now, TITLE, hunts, gone);
+const kept = (
+  now: IssueNow,
+  hunts: readonly Hunt[] = month(),
+  test: Parameters<typeof verdictOn>[3] = {},
+): string => {
+  const verdict = verdictOn(now, TITLE, hunts, test);
   return 'keep' in verdict ? verdict.keep : `CLOSED: ${verdict.close}`;
 };
 
@@ -84,7 +90,7 @@ describe('unit · flake-hunt · a test quiet for long enough', () => {
 
   test('one seed replayed sixteen times is one order', () => {
     const again = Array.from({ length: 16 }, () => round({ seed: 5 }));
-    expect(quietRounds([{ at: day(7), rounds: again }], TITLE, 'unit', FAILED)).toBe(1);
+    expect(kept(issue(), [huntOf(day(7), again)])).toBe('1 of 16 quiet rounds of unit');
   });
 
   test('the count starts at the newest filing, a comment of the hunt’s included', () => {
@@ -92,10 +98,30 @@ describe('unit · flake-hunt · a test quiet for long enough', () => {
     expect(kept(again)).toBe('8 of 16 quiet rounds of unit');
   });
 
-  test('a failure a hunt holds and nobody could file starts the count again', () => {
+  test('a failure a hunt holds and nobody could file starts the count again, and dates the comment', () => {
+    const unfiled = huntOf(day(8), [failing]);
     const [first, ...rest] = month();
-    const hunts = [first as Hunt, { at: day(8), rounds: [failing] }, ...rest];
-    expect(kept(issue(), hunts)).toBe('12 of 16 quiet rounds of unit');
+    expect(kept(issue(), [first as Hunt, unfiled, ...rest])).toBe('12 of 16 quiet rounds of unit');
+
+    const later = [7, 14, 21, 28].map((n) => hunt(n + 8, 4));
+    expect(kept(issue(), [unfiled, ...later])).toStartWith(
+      'CLOSED: This last failed on 2027-01-05.',
+    );
+  });
+
+  // Its artifact may name the failure nobody could file: 16 quiet rounds before it prove nothing.
+  test('a hunt nobody could read starts the count again too, and says so', () => {
+    expect(kept(issue(), [...month(), unreadHunt(day(29))])).toBe(
+      '0 of 16 quiet rounds of unit since the hunt of 2027-01-26, which could not be read',
+    );
+    const after = [30, 37, 44, 51].map((n) => hunt(n, 4));
+    expect(kept(issue(), [unreadHunt(day(29)), ...after])).toStartWith('CLOSED');
+  });
+
+  test('a failure in the other suite that nobody filed is waited out in that suite too', () => {
+    const live = huntOf(day(1), [round({ ...failing, suite: 'live' })]);
+    expect(kept(issue(), [live, ...month()])).toBe('0 of 16 quiet rounds of live');
+    expect(kept(issue(), [live, ...month(), ...month({ suite: 'live' })])).toStartWith('CLOSED');
   });
 
   test('one that failed in both suites waits for both', () => {
@@ -106,7 +132,7 @@ describe('unit · flake-hunt · a test quiet for long enough', () => {
 
   test('a red run with no test named is judged by its own title', () => {
     const title = 'flake: unit run red with no failing test named';
-    const unnamed = { at: day(29), rounds: [round({ ok: false, complete: false })] };
+    const unnamed = huntOf(day(29), [round({ ok: false, complete: false })]);
     expect(verdictOn(issue(), title, month())).toHaveProperty('close');
     expect(verdictOn(issue(), title, [...month(), unnamed])).toEqual({
       keep: 'it failed in the newest hunt',
@@ -115,16 +141,22 @@ describe('unit · flake-hunt · a test quiet for long enough', () => {
 });
 
 describe('unit · flake-hunt · a test that is gone', () => {
-  const gone = 'Its test was renamed.';
+  const gone = 'The repository holds no `a.test.ts` any more.';
 
-  test('closes at once, saying so', () => {
-    expect(kept(issue(), [hunt(7, 1)], gone)).toStartWith('CLOSED: Its test was renamed. If it');
+  test('its file left the tree: closed at once, saying so', () => {
+    expect(kept(issue(), [hunt(7, 1)], { gone })).toStartWith(`CLOSED: ${gone} If it`);
   });
 
   test('not while the newest hunt still saw it fail', () => {
-    expect(kept(issue(), [{ at: day(7), rounds: [failing] }], gone)).toBe(
+    expect(kept(issue(), [huntOf(day(7), [failing])], { gone })).toBe(
       'it failed in the newest hunt',
     );
+  });
+
+  test('a name its file does not list changes the comment, never the wait', () => {
+    const unlisted = 'It may have been renamed.';
+    expect(kept(issue(), [hunt(7, 15)], { unlisted })).toBe('15 of 16 quiet rounds of unit');
+    expect(kept(issue(), month(), { unlisted })).toContain(`in none of them. ${unlisted} If it`);
   });
 });
 
@@ -166,6 +198,6 @@ describe('unit · flake-hunt · an issue that is not the hunt’s alone', () => 
     ['nothing in it names a suite', issue({ body: 'edited away' }), 'it names no suite'],
   ])('%s: left open, quiet or gone', (_why, now, why) => {
     expect(kept(now)).toBe(why);
-    if (why !== 'it names no suite') expect(kept(now, month(), 'Gone.')).toBe(why);
+    if (why !== 'it names no suite') expect(kept(now, month(), { gone: 'Gone.' })).toBe(why);
   });
 });

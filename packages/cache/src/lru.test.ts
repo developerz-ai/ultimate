@@ -71,6 +71,21 @@ describe('LruCache byte budget', () => {
     expect(cache.get('k0')).toBeUndefined();
   });
 
+  test('an entry whose tags alone are over the allowance is refused, and nothing is evicted for it', () => {
+    const cache = new LruCache({ maxBytes: 1024 * 1024, defaultTtlMs: 3_600_000 });
+    cache.set('older', 1);
+    cache.set('list', 'before');
+    const rows = Array.from({ length: 2_000 }, (_, id) => tag('post', String(id)));
+    const refused = () => cache.set('list', 'after', { tags: rows });
+    expect(refused).toThrow('carries 2000 tags');
+    expect(cache.keys()).toEqual(['list', 'older']);
+    expect(cache.get('list')?.value).toBe('before');
+    // The allowance is the budget's, so a larger one takes it.
+    const larger = new LruCache({ maxBytes: 4 * 1024 * 1024, defaultTtlMs: 3_600_000 });
+    larger.set('list', 'after', { tags: rows });
+    expect(larger.get('list')?.value).toBe('after');
+  });
+
   test('a deleted or replaced entry gives its bookkeeping back', () => {
     const cache = new LruCache({ maxBytes: 1024 * 1024, defaultTtlMs: 3_600_000 });
     for (let i = 0; i < 20_000; i += 1) {

@@ -125,6 +125,47 @@ describe('aggregateBy on the chain', () => {
     expect([bucket, currency]).toEqual([new Date(Date.UTC(2026, 0, 1)), 'EUR']);
   });
 
+  test('a bucket that may be absent is in neither form: the row could not promise it', () => {
+    type Bucket = { readonly on: 'at'; readonly unit: 'day'; readonly timeZone: string };
+    const maybe: { readonly bucket?: Bucket } = {};
+    const n = { n: { fn: 'count' as const } };
+    const written = (): unknown =>
+      chain().aggregateBy<'status', typeof n, Bucket>(
+        ['status'],
+        n,
+        // @ts-expect-error the caller decides first: with a bucket, or without one
+        maybe,
+      );
+    expect(written).toBeFunction();
+  });
+
+  test('a measure takes any name, one an object sets its prototype by as well', async () => {
+    const measures = JSON.parse('{ "__proto__": { "fn": "count" }, "n": { "fn": "count" } }');
+    const [group] = await chain().aggregateBy(['status'], measures);
+    expect(Object.keys(group ?? {}).sort()).toEqual(['__proto__', 'n', 'status']);
+    const all = await chain().aggregate(measures);
+    expect(Object.entries(all).sort()).toEqual([
+      ['__proto__', 3],
+      ['n', 3],
+    ]);
+  });
+
+  test('one group too many is what is refused, whatever a measure over the first would say', async () => {
+    const rows = Array.from({ length: MAX_GROUPS + 1 }, (_, n) => sale(n, ORG, `m${n}`, 'paid'));
+    // The first group holds two currencies: folding it is a refusal of its own.
+    const [first, ...rest] = rows;
+    const mixed = [{ ...first, id: id(9_000), total: { minor: 1, currency: 'USD' } }] as Sale[];
+    const repo = memoryRepo(sales, [...(first === undefined ? [] : [first]), ...mixed, ...rest]);
+    const spec = { by: ['method'], measures: { gross: { fn: 'sum' as const, column: 'total' } } };
+    const args = { where: [{ column: 'orgId', op: 'eq' as const, value: ORG }] };
+    expect((await caught(() => repo.aggregateBy?.(spec, args))).code).toBe('X_INVARIANT_VIOLATED');
+    client.on('group by', {
+      rows: rows.map(({ method }) => ({ g0: method, m0: '3', u0: 'EUR/,USD/' })),
+    });
+    const postgres = await caught(() => postgresRepo(sales).aggregateBy?.(spec, args));
+    expect(postgres.code).toBe('X_INVARIANT_VIOLATED');
+  });
+
   test('one group past MAX_GROUPS is refused, and the fix opens with the call to paste', async () => {
     const rows = Array.from({ length: MAX_GROUPS + 1 }, (_, n) => sale(n, ORG, `m${n}`, 'paid'));
     const wide = tableFor(sales, memoryRepo(sales, rows)).where({ orgId: ORG });
@@ -286,6 +327,9 @@ describe('every seam between the chain and the driver', () => {
         'X_ENTITY_SEALED_PREDICATE',
       );
     }
+    // From untyped code: no bucket, as the planner behind it reads one.
+    const untyped = { by: ['label'], measures: n, bucket: null } as unknown as AggregateBySpec;
+    expect(await sealing.aggregateBy?.(untyped)).toEqual([]);
   });
 
   test('a custom store answers a distinct count from its groups, and refuses the grouped form', async () => {

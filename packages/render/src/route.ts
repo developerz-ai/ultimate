@@ -360,6 +360,9 @@ export function routeTagKeys(tags: readonly CacheTag[] | undefined): readonly st
 export function defineRoute<TData = RouteData>(
   definition: RouteDefinition<TData> & LoadRequirement<TData>,
 ): RouteConfig<TData> {
+  // A rejected route must not leave its islands for the next route. A valid route records them
+  // even when it states its own hydration strategy.
+  const islands = drainDeclaredIslands();
   const def = definition as Partial<RouteDefinition<TData>>;
   assertRouteAccess(def);
 
@@ -408,9 +411,6 @@ export function defineRoute<TData = RouteData>(
 
   const declaredMeta = def.meta;
   const declaredLoad = def.load;
-  // Drained unconditionally, even when `hydrate` is stated: the list must not survive into the
-  // next route defined in this process, and `RouteEntry.islands` wants it either way.
-  const islands = drainDeclaredIslands();
   const config: RouteConfig<TData> = {
     kind: 'route',
     render: def.render as RenderMode,

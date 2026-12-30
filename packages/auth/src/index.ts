@@ -21,6 +21,7 @@ export type {
   PasskeyStore,
   SessionPatch,
   SessionStore,
+  SessionSwap,
   SessionWithUser,
   StoredMfaSecret,
   UserInOrg,

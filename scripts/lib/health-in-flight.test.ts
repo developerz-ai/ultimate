@@ -12,6 +12,7 @@ import type { RowId, RowVerdict } from './health-rule';
 const SHA = 'a'.repeat(40);
 const GOING = { conclusion: '', status: 'in_progress', headSha: SHA, databaseId: 9 };
 const behind = (tagged: boolean, kind = 'behind') => ({
+  head: SHA,
   audit: {
     ok: false,
     findings: ['core', 'schema'].map(() => ({ code: 'X_REGISTRY_VERSION_BEHIND' })),
@@ -34,11 +35,16 @@ const world = async (
   const { rows } = result.data as { readonly rows: readonly RowVerdict[] };
   return (row) => rows.find((one) => one.row === row);
 };
-const ciGoing = async () => ({ ci: { ok: true, data: { runs: [GOING] } }, expectedSha: SHA });
+const RELEASE = { ...GOING, displayTitle: 'chore: release 3.1.0 (#2)' };
+const PUSH = { ...GOING, displayTitle: 'docs: say when a release is cut (#3)' };
+const ended = (run: object, conclusion: string) => ({ ...run, conclusion, status: 'completed' });
 const publishing = async () => ({ tagCommit: SHA, runs: [GOING] });
-const awaitingTag = async () => ({
-  releaseDue: { ok: true, data: { lastTag: 'v3.0.0', reason: 'awaiting_tag' } },
-});
+const awaitingTag =
+  (...ciRuns: readonly object[]) =>
+  async () => ({
+    releaseDue: { ok: true, data: { lastTag: 'v3.0.0', reason: 'awaiting_tag' } },
+    ciRuns,
+  });
 
 describe('unit · health · a run gh has no conclusion for has not ended', () => {
   test('`gh run list` prints an empty one, and it is read as none', () => {
@@ -62,15 +68,38 @@ describe('unit · health · a run gh has no conclusion for has not ended', () =>
 
 describe('unit · health · a release on its way to npm', () => {
   test('merged, its ci.yml still running: neither the tag nor npm is asked for yet', async () => {
-    const row = await world({
-      'main-green': ciGoing,
-      'stamped-version-tagged': awaitingTag,
-      'npm-serves-tree': async () => behind(false),
-    });
+    // A push merged after it is judged beside it, and is the newer run of the two.
+    for (const runs of [[RELEASE], [PUSH, RELEASE], [ended(PUSH, 'success'), RELEASE]]) {
+      const row = await world({
+        'stamped-version-tagged': awaitingTag(...runs),
+        'npm-serves-tree': async () => behind(false),
+      });
 
-    expect(row('stamped-version-tagged')?.verdict).toBe('unverdicted');
-    expect(row('npm-serves-tree')?.verdict).toBe('unverdicted');
-    expect(row('npm-serves-tree')?.reason).toContain('ci.yml is still judging');
+      expect(row('stamped-version-tagged')?.verdict).toBe('unverdicted');
+      expect(row('npm-serves-tree')?.verdict).toBe('unverdicted');
+      expect(row('npm-serves-tree')?.reason).toContain('ci.yml is still judging the release');
+    }
+  });
+
+  // Only the release commit is ever tagged: the run of a later push brings no tag.
+  test('its ci.yml is over, and only a later push is judged: untagged is unhealthy', async () => {
+    for (const conclusion of ['success', 'failure']) {
+      const row = await world({
+        'main-green': async () => ({ ci: { ok: true, data: { runs: [PUSH] } }, expectedSha: SHA }),
+        'stamped-version-tagged': awaitingTag(PUSH, ended(RELEASE, conclusion)),
+        'npm-serves-tree': async () => behind(false),
+      });
+
+      expect(row('stamped-version-tagged')?.verdict).toBe('unhealthy');
+      expect(row('npm-serves-tree')?.verdict).toBe('unhealthy');
+    }
+  });
+
+  test('a list of ci.yml runs GitHub did not give is no answer, never "nothing runs"', async () => {
+    const read = async () => ({ ...(await awaitingTag()()), ciRuns: undefined });
+    const result = await healthAt('.', { ...healthyReaders(), 'stamped-version-tagged': read });
+    expect(result.ok).toBe(false);
+    expect(result.findings?.[0]?.code).toBe('X_HEALTH_ROW_UNREADABLE');
   });
 
   test('tagged, release.yml still running: no verdict, and it says who publishes', async () => {
@@ -92,7 +121,7 @@ describe('unit · health · a release on its way to npm', () => {
 
   test('main is green and the release has no tag: unhealthy, whatever else is said', async () => {
     const row = await world({
-      'stamped-version-tagged': awaitingTag,
+      'stamped-version-tagged': awaitingTag(ended(RELEASE, 'success')),
       'npm-serves-tree': async () => behind(false),
     });
 
@@ -109,28 +138,49 @@ describe('unit · health · a release on its way to npm', () => {
     expect(row('npm-serves-tree')?.verdict).toBe('unhealthy');
   });
 
+  const drifted = (...latest: readonly string[]) => ({
+    ok: false,
+    findings: [{ code: 'X_REGISTRY_LATEST_DRIFT' }],
+    data: {
+      states: latest.map((one, at) => ({
+        name: `@ultimat3/${String(at)}`,
+        version: '3.0.0',
+        latest: one,
+        kind: 'ok',
+        tagged: true,
+      })),
+    },
+  });
+  const OLD = 'b'.repeat(40);
+
   test('a checkout older than npm is told to pull, and is no verdict on npm', async () => {
-    const audit = {
-      ok: false,
-      findings: [{ code: 'X_REGISTRY_LATEST_DRIFT' }],
-      data: {
-        states: [
-          { name: '@ultimat3/core', version: '3.0.0', latest: '3.1.0', kind: 'ok', tagged: true },
-        ],
-      },
-    };
-    const row = await world({ 'npm-serves-tree': async () => ({ audit }) });
+    const audit = drifted('3.1.0', '3.1.0');
+    const row = await world({ 'npm-serves-tree': async () => ({ audit, head: OLD }) });
 
     expect(row('npm-serves-tree')?.verdict).toBe('unverdicted');
     expect(row('npm-serves-tree')?.fix).toStartWith('git switch main && git pull --ff-only');
   });
 
+  test.each([
+    ['npm serves two versions of one set', ['3.1.0', '3.0.0'], OLD],
+    ['the checkout is main`s tip, so there is nothing to pull', ['3.1.0', '3.1.0'], SHA],
+    ['git did not say what is checked out', ['3.1.0', '3.1.0'], undefined],
+  ])('%s: that is drift, and unhealthy', async (_why, latest, head) => {
+    const audit = drifted(...latest);
+    const row = await world({ 'npm-serves-tree': async () => ({ audit, head }) });
+
+    expect(row('npm-serves-tree')?.verdict).toBe('unhealthy');
+    expect(row('npm-serves-tree')?.reason).toContain('X_REGISTRY_LATEST_DRIFT');
+  });
+
   test('a prerelease and a package with no latest are not older than npm', () => {
-    const states = [
-      { name: 'a', version: '4.0.0-next.1', latest: '4.0.0', kind: 'ok', tagged: true },
-      { name: 'b', version: '3.0.0', latest: 'none', kind: 'ok', tagged: true },
-    ];
-    expect(newerOnNpm({ ok: false, findings: [], states })).toBeUndefined();
+    const state = (version: string, latest: string) => ({
+      ...{ ok: false, findings: [] },
+      states: [{ name: 'a', version, latest, kind: 'ok', tagged: true }],
+    });
+    expect(newerOnNpm(state('4.0.0-next.1', '4.0.0'))).toBeUndefined();
+    expect(newerOnNpm(state('3.0.0', 'none'))).toBeUndefined();
+    expect(newerOnNpm(state('3.0.0', '3.0.1'))).toBe('3.0.1');
   });
 });
 

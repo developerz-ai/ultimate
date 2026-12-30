@@ -43,7 +43,11 @@ describe(`unit · ${FILE} · inert until the owner turns it on`, () => {
   });
 
   test('the only write permission is the Pages deploy`s, on the deploy job alone', () => {
-    expect(record(raw)['permissions']).toEqual({ contents: 'read', checks: 'read' });
+    expect(record(raw)['permissions']).toEqual({
+      contents: 'read',
+      checks: 'read',
+      actions: 'read',
+    });
     const writers = jobs.filter(([, job]) =>
       JSON.stringify(job.permissions ?? {}).includes('write'),
     );

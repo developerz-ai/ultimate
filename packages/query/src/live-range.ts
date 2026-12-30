@@ -1,4 +1,4 @@
-// Single responsibility: say, once per query and column, that a LIVE read compares a text column with
+// Single responsibility: say, once per query, relation and column, that a LIVE read compares a text column with
 // `gt`/`gte`/`lt`/`lte`. Postgres answers by the column's collation, the matcher and a subscriber's
 // scope by code point: what `live-collation.ts` refuses of an order key. Said, not refused: a refusal
 // of a read that answered until now waits for a major.
@@ -14,8 +14,8 @@ export const LIVE_RANGE_COLLATION = 'query.live.range_collation';
 const RANGES: ReadonlySet<FilterOp> = new Set<FilterOp>(['>', '>=', '<', '<=']);
 
 /**
- * Judged already, per query and column, whatever the verdict: a subscriber is asked again on every
- * change. Both names are the app's own declarations, so no row decides how long this gets.
+ * Judged already, per query, relation and column, whatever the verdict: a subscriber is asked again on
+ * every change. The names are the app's own declarations, so no row decides how long this gets.
  */
 const judged = new Set<string>();
 
@@ -36,7 +36,7 @@ export function warnLiveTextRange(
   for (const { column, op, value } of filters) {
     // `col > NULL` is no row in either reader.
     if (!RANGES.has(op) || isNull(value)) continue;
-    const key = `${query} ${column}`;
+    const key = `${query} ${relation}.${column}`;
     if (judged.has(key)) continue;
     judged.add(key);
     const text = collatedText(relation, column);

@@ -2,17 +2,21 @@
 // (`sync-auth.test.ts` pins that); with `reauthFailureLimitMs` the node lets it go, as a drain does:
 // told to dial again after a delay of its own, and never told that it is signed out.
 
-import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { frozenClock, logger, userActor } from '@ultimat3/core';
+import { allow } from '@ultimat3/policy';
 import { RingChangeBuffer } from './change-buffer';
 import { ChannelHub } from './channel';
+import { channel } from './channel-decl';
+import { clearChannels } from './channel-registry';
 import { feed, harness } from './client-harness-fixture';
 import { InProcessTransport } from './fanout';
 import { LiveQueryRegistry } from './live-query';
+import { PresenceRegistry } from './presence';
 import { CLOSE, SocketRegistry } from './socket';
 import { GrantBook, type SyncGrant, sweepGrants } from './sync-auth';
 import { type SyncNode, type SyncWs, syncNode, type WsData } from './sync-node';
-import { decode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
+import { decode, encode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -49,26 +53,34 @@ const microtasks = async (): Promise<void> => {
   for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
 };
 
-const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
-const error = spyOn(logger, 'error').mockImplementation(() => undefined);
-const info = spyOn(logger, 'info').mockImplementation(() => undefined);
+const quiet = () => ({
+  warn: spyOn(logger, 'warn').mockImplementation(() => undefined),
+  error: spyOn(logger, 'error').mockImplementation(() => undefined),
+  info: spyOn(logger, 'info').mockImplementation(() => undefined),
+});
+let log: ReturnType<typeof quiet>;
 /** The fields of each line that says how many sockets the limit closed. */
 const closings = () =>
-  warn.mock.calls.flatMap(([line, fields]) =>
+  log.warn.mock.calls.flatMap(([line, fields]) =>
     line === 'sync.reauthenticate gave up' ? [fields ?? {}] : [],
   );
 
 const started: SyncNode[] = [];
 beforeEach(() => {
   jest.useFakeTimers();
-  for (const spy of [warn, error, info]) spy.mockClear();
+  log = quiet();
 });
 afterEach(async () => {
   for (const node of started.splice(0)) await node.stop();
   jest.useRealTimers();
+  for (const spy of Object.values(log)) spy.mockRestore();
 });
 
-async function rig(reauthFailureLimitMs?: number) {
+channel('limit-room', { params: ['orgId'], events: true, policy: allow('public') });
+afterAll(() => clearChannels());
+
+/** `roster`: the node keeps one of who is in a room. */
+async function rig(reauthFailureLimitMs?: number, roster = false) {
   const clock = frozenClock(1_700_000_000_000);
   const transport = new InProcessTransport({ clock });
   // Nobody here beats, and none of this is about the idle sweep.
@@ -87,8 +99,10 @@ async function rig(reauthFailureLimitMs?: number) {
       return answer === 'no' ? null : grantOf(id);
     },
   });
+  const hub = new ChannelHub({ transport, sockets });
   const node = syncNode({
-    hub: new ChannelHub({ transport, sockets }),
+    hub,
+    ...(roster ? { presence: new PresenceRegistry({ transport, hub, clock }) } : {}),
     registry: new LiveQueryRegistry({ source: new RingChangeBuffer(), clock }),
     transport,
     sockets,
@@ -116,6 +130,13 @@ async function rig(reauthFailureLimitMs?: number) {
     node.websocket.open(ws as unknown as SyncWs);
     return ws;
   };
+  /** A seat in the room that has a roster. */
+  const enter = async (ws: RecordingWs): Promise<void> => {
+    const target = { kind: 'channel', channel: 'limit-room', params: { orgId: 'o1' } } as const;
+    const frame = encode({ type: 'subscribe', v: PROTOCOL_VERSION, op: 'add', sid: 's1', target });
+    node.websocket.message(ws as unknown as SyncWs, frame);
+    await microtasks();
+  };
   /** Time as the node lives it: the clock and its timers together, a second at a time. */
   const pass = async (ms: number): Promise<void> => {
     for (let gone = 0; gone < ms; gone += SECOND) {
@@ -126,6 +147,8 @@ async function rig(reauthFailureLimitMs?: number) {
   };
   return {
     node,
+    transport,
+    enter,
     dial,
     pass,
     asked,
@@ -245,6 +268,32 @@ test('a grant that is only handed back to the pass is no answer', async () => {
   expect(overdue).toEqual([15]);
 });
 
+// A limit under the credential's life, which only a host that builds its own node can give: the last
+// answer to anybody is already older than it when the first question goes out.
+test('a few that hang at the head of a pass are no reason to let go of the ones behind them', async () => {
+  const { dial, pass, answer } = await rig(MINUTE);
+  for (let n = 0; n < 4; n += 1) {
+    answer('hangs', `stuck-${n}`);
+    await dial(`stuck-${n}`);
+  }
+  const fine = await dial('fine');
+  await pass(TTL + 3 * MINUTE);
+  expect(fine.closes).toEqual([]);
+});
+
+test('what became of a socket that had left is no word about the authenticator', () => {
+  const clock = frozenClock(0);
+  const grants = new GrantBook(clock);
+  const left = { actor: userActor({ id: 'ada' }), expiresAt: 1 };
+  grants.set('stays', { actor: userActor({ id: 'bob' }), expiresAt: 1 });
+  grants.set('left', left);
+  grants.delete('left');
+  grants.failed('left', left);
+  expect(grants.waiting).toBe(false);
+  clock.advance(LIMIT + 2 * MINUTE);
+  expect(grants.overdue(LIMIT, clock.now().getTime())).toEqual([]);
+});
+
 describe('the closings', () => {
   test('come back spread over the drain`s window, no two in one instant', async () => {
     const { dial, pass, answer } = await rig(LIMIT);
@@ -254,6 +303,7 @@ describe('the closings', () => {
     await pass(LIMIT + TICK);
 
     const delays = sockets.map((ws) => ws.afterMs ?? Number.NaN).toSorted((a, b) => a - b);
+    expect(new Set(delays).size).toBe(300);
     expect(delays[0]).toBeLessThan(SECOND);
     expect(delays.at(-1)).toBeGreaterThan(29 * SECOND);
     const inOneSecond = delays.map((from) => delays.filter((d) => d >= from && d < from + SECOND));
@@ -299,6 +349,27 @@ test.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5])(
     await expect(rig(limit)).rejects.toThrow('reauthFailureLimitMs');
   },
 );
+
+// The bus that keeps the rosters may be as dead as the authenticator, and a leave is a write to it.
+test('a presence leave that never settles keeps nobody else from being decided', async () => {
+  const world = await rig(LIMIT, true);
+  const { dial, pass, answer, transport, node } = world;
+  const gone = await dial('ada');
+  await world.enter(gone);
+  transport.shared.drop = () => new Promise<never>(() => undefined);
+  answer('throws', 'ada');
+  await pass(LIMIT + TICK);
+  expect(gone.closes).toHaveLength(1);
+
+  const [signedOut, overLimit] = [await dial('bob'), await dial('cyd')];
+  answer('no', 'bob');
+  answer('throws', 'cyd');
+  await pass(TTL + TICK);
+  expect(signedOut.closes).toEqual([{ code: CLOSE.policy, reason: 'grant expired' }]);
+  await pass(LIMIT);
+  expect(overLimit.closes).toHaveLength(1);
+  expect(node.sockets.count).toBe(0);
+});
 
 describe('what the page makes of it', () => {
   test('it dials again after its own delay, and is not told its session is over', async () => {

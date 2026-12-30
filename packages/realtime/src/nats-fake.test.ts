@@ -198,6 +198,29 @@ describe('streams', () => {
     expect(bodyOf(missing)['error']).toMatchObject({ code: 404 });
   });
 
+  test('raising the ceiling brings nothing back that it had ended', async () => {
+    const clock = frozenClock(1_700_000_000_000);
+    const broker = new FakeNatsBroker({ clock });
+    const client = broker.client();
+    await bucket(client, { max_age: 5_000 * 1_000_000 });
+    await put(client, 'a.b', 'value');
+    clock.advance(5_001);
+    const raised = { ...broker.streamConfig(STREAM), max_age: 60_000 * 1_000_000 };
+    await client.request(`$JS.API.STREAM.UPDATE.${STREAM}`, bytes(JSON.stringify(raised)));
+    expect((await get(client, 'a.b')).status).toBe(404);
+  });
+
+  test('a TTL that is no whole number of seconds is refused, and the key not written', async () => {
+    const broker = new FakeNatsBroker();
+    const client = broker.client();
+    await bucket(client);
+    for (const ttl of ['Infinity', 'NaN', '-4', '0']) {
+      const answer = await put(client, 'a.b', 'value', new Map([['Nats-TTL', ttl]]));
+      expect(bodyOf(answer)['error']).toMatchObject({ code: 400, err_code: 10_165 });
+    }
+    expect((await get(client, 'a.b')).status).toBe(404);
+  });
+
   test('streamConfig hands back the create body verbatim, and nothing for a stream nobody made', async () => {
     const broker = new FakeNatsBroker();
     const client = broker.client();

@@ -45,11 +45,13 @@ import { type PortOwner, portOwner } from './dev-lock-holder-dir';
 import { reusedPid, startedOf } from './dev-lock-identity';
 import type { PortHolder } from './dev-lock-port-holder';
 import {
+  claimsOneAtATime,
   heldElsewhere,
   holdPresence,
   lockedHost,
   stopThereFix,
   whoElsewhere,
+  writtenHere,
 } from './dev-lock-presence';
 import { stealStale } from './dev-lock-steal';
 import { freeDevPortPair } from './port-pair-free';
@@ -302,9 +304,10 @@ export type ClaimInput = Omit<PreflightInput, 'picked' | 'portBound' | 'holder'>
  * reads the holder and refuses a live one, or clears a stale one under `dev.lock.steal`
  * (`stealStale`) and goes round again — so a lock that changed hands mid-round is judged afresh,
  * never deleted by path. A rival's fresh claim then reads as live and is refused; an unlink after
- * an unguarded read deleted it, and two boots shared one `.x/pgdata`.
+ * an unguarded read deleted it, and two boots shared one `.x/pgdata`. Runs in `claimsOneAtATime`,
+ * whose `alone` this is.
  */
-async function claimOrClearStale(input: ClaimInput, mine: DevLock): Promise<Claim> {
+async function claimOrClearStale(input: ClaimInput, mine: DevLock, alone: boolean): Promise<Claim> {
   const path = lockPath(input.stateDir);
   const alive = input.alive ?? isProcessAlive;
   let clearedStale = false;
@@ -316,14 +319,14 @@ async function claimOrClearStale(input: ClaimInput, mine: DevLock): Promise<Clai
     // `held` keeps the last identity read: a half-written file parses as `null` for microseconds.
     held = now ?? held;
     // Nobody else takes a lock whose holder lives, so one rename is the whole hand-over.
-    if (now !== null && now.pid === input.supervisor) {
+    if (now !== null && now.pid === input.supervisor && writtenHere(now)) {
       putLock(input.stateDir, mine);
       return { clearedStale, from: now };
     }
     const copied = now !== null && isCopiedLock(now, input.stateDir);
     const here = now !== null && !copied && alive(now.pid) && !(await reusedPid(now));
     const elsewhere =
-      now !== null && !copied && !here && (await heldElsewhere(input.stateDir, now));
+      now !== null && !copied && !here && (await heldElsewhere(input.stateDir, now, alone));
     if (now !== null && (here || elsewhere)) {
       throw new DevAlreadyRunningError({
         lock: now,
@@ -385,9 +388,11 @@ export async function claimDevLock(input: ClaimInput): Promise<Claim & { readonl
       ? {}
       : { supervisor: { pid: input.supervisor, ...(await startedOf(input.supervisor)) } }),
   };
-  const claim = await claimOrClearStale(input, mine);
-  await holdPresence(input.stateDir);
-  return { ...claim, lock: mine };
+  return claimsOneAtATime(input.stateDir, async (alone) => {
+    const claim = await claimOrClearStale(input, mine, alone);
+    await holdPresence(input.stateDir);
+    return { ...claim, lock: mine };
+  });
 }
 
 /** The refusal of a taken web port, whoever met it: this preflight, or the bind seconds later. */

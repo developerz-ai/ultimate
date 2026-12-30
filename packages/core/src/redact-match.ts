@@ -35,6 +35,8 @@ function pathOf(key: string | undefined, parent: FieldFrame | undefined): readon
 }
 
 const SUBSTITUTION = /\$(?:([$&`'])|(\d\d?)|<([^>]*)>)/g;
+/** Where the pattern names no group, `$<` is plain text: what follows it is still expanded. */
+const UNNAMED = /\$(?:([$&`'])|(\d\d?))/g;
 
 /** What the callback form of `String.prototype.replace` hands over, after the match. */
 interface MatchParts {
@@ -64,12 +66,13 @@ function partsOf(args: readonly unknown[]): MatchParts {
 function expanded(replace: string, match: string, args: readonly unknown[]): string {
   if (!replace.includes('$')) return replace;
   const { captures, offset, text, named } = partsOf(args);
-  return replace.replace(SUBSTITUTION, (token, sign?: string, digits?: string, name?: string) => {
+  const spelled = named === undefined ? UNNAMED : SUBSTITUTION;
+  return replace.replace(spelled, (token, sign?: string, digits?: string, ...rest: unknown[]) => {
     if (sign === '$') return '$';
     if (sign === '&') return match;
     if (sign === '`') return text.slice(0, offset);
     if (sign === "'") return text.slice(offset + match.length);
-    if (name !== undefined) return named === undefined ? token : (named[name] ?? '');
+    if (named !== undefined && typeof rest[0] === 'string') return named[rest[0]] ?? '';
     if (digits === undefined) return token;
     // `$12` is group 12 where there are twelve, else group 1 and a `2`; `$0` and `$9` of two stay.
     const both = Number(digits);

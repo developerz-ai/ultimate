@@ -5,6 +5,7 @@
 
 import { expect } from 'bun:test';
 import type { ClaimOptions, JobDriver, JobRecord, QueueStats } from '@ultimat3/jobs';
+import { BATCH_CHECKS } from './job-driver-checks-batch';
 import { CANCELLED_CHECKS } from './job-driver-checks-cancelled';
 import { CLAIM_ANSWER_CHECKS } from './job-driver-checks-claim';
 import { COMPENSATED_CHECKS } from './job-driver-checks-compensated';
@@ -17,7 +18,8 @@ export interface JobDriverCheck {
   readonly name: string;
   /**
    * A rule a minor added: a driver an app wrote and proved before it is told, not failed, until the
-   * next major (`test-proof.ts`). `job-driver-new-rules.test.ts` refuses a new check without it.
+   * next major (`test-proof.ts`). `job-driver-new-rules.test.ts` refuses a new check without it, but
+   * for one on a member no driver had: nobody's proof can break by that, so it is red at once.
    */
   readonly addedInMinor?: true;
   run(driver: JobDriver): Promise<void>;
@@ -196,4 +198,6 @@ export const JOB_DRIVER_CHECKS: readonly JobDriverCheck[] = [
   ...SETTLE_DEBT_CHECKS,
   // 33.2.0.
   ...[...STARTED_CHECKS, ...COMPENSATED_CHECKS, ...CANCELLED_CHECKS].map(added),
+  // 33.5.0, on members it added.
+  ...BATCH_CHECKS,
 ];

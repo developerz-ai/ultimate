@@ -266,6 +266,17 @@ describe('the handle is signed, bound and screened before anything is spent', ()
     );
   });
 
+  // Signed, so only a build that sealed it wrong can write one: refused, never read as a price.
+  test.each([
+    ['a negative one', { minor: -1, currency: 'USD', scale: 8 }],
+    ['one with no currency', { minor: 5 }],
+    ['a fraction', { minor: 0.5, currency: 'USD' }],
+    ['none', null],
+  ])('a signed cost that is no amount is refused: %s', async (_label, cost) => {
+    const cause = await refused((h) => resealed(h, { cost } as never));
+    expect(cause).toContain('its cost is not an amount of money');
+  });
+
   test("another org's actor cannot continue it", async () => {
     const cause = await refused((handle) => handle, {
       as: ctxOf({ actor: userActor({ id: 'u-2', orgId: 'org-b' }) }),

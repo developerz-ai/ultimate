@@ -283,6 +283,42 @@ export function batches(driverName: string, harness: BatchHarness): void {
     expect(after).toEqual([{ ...counted, total: 2, completed: 2 }]);
   });
 
+  // A key is held while its job lives and no longer, so whoever sends second, with the first one over,
+  // sends a job of his own. A crash after the send is no different from a send that came that late, and
+  // the wiki says so of both ("What can still run twice").
+  for (const how of [
+    'the send comes late',
+    'the worker dies before it reads the answer',
+  ] as const) {
+    test(`${driverName}: another caller's job, queued after the look and over before the send counts, is not the batch's: ${how}`, async () => {
+      const { world, sent, after, send, work, drain } = await shop(['held']);
+      const died = Promise.withResolvers<void>();
+      const crash = how !== 'the send comes late';
+      world.onChunk = async () => {
+        delete world.onChunk;
+        await send.enqueue({ part: 'held' });
+        if (!crash) await drain('send');
+      };
+      if (crash) {
+        world.onCommitted = () => {
+          delete world.onCommitted;
+          died.resolve();
+          return new Promise(() => undefined);
+        };
+      }
+      const first = work('month');
+      await (crash ? died.promise : first);
+      expect(await drain('send')).toEqual(['completed']);
+      await harness.elapse(LEASE_MS + 1);
+      await drain('month');
+      await drain('send');
+      await harness.elapse(LEASE_MS);
+      await drain('month');
+      expect(sent).toEqual(['held', 'held']);
+      expect(after).toEqual([{ ...counted, total: 1, completed: 1 }]);
+    });
+  }
+
   test(`${driverName}: a failure between the two looks is told by the last`, async () => {
     const told: JobBatchResult[] = [];
     const { world, after, fails, work, drain } = await shop(['bad'], {
@@ -416,6 +452,32 @@ export function batches(driverName: string, harness: BatchHarness): void {
     await harness.elapse(3_600_000);
     expect(await drain('month')).toEqual(['completed']);
     expect(after).toEqual([{ ...counted, total: 1, completed: 1 }]);
+  });
+
+  test(`${driverName}: it is waited for as long as that takes, and no longer once it was dropped`, async () => {
+    for (const dropped of [false, true]) {
+      const { driver, sent, after, send, work, drain } = await shop(['long']);
+      // Only an operator deletes a row, and Redis has none.
+      if (dropped && driver.introspect === undefined) return;
+      const held = await send.enqueue({ part: 'long' });
+      await drain('send');
+      await cancelJobFor(driver, { jobId: held.id, tenantId: ORG });
+      expect(await work('month')).toBe('suspended');
+      // Nobody works that queue for two days.
+      await harness.elapse(2 * DAY_MS);
+      expect(await work('month')).toBe('suspended');
+      if (dropped) await driver.introspect?.remove(held.id);
+      await drain('send');
+      expect(sent).toEqual(dropped ? ['long'] : ['long', 'undo long', 'long']);
+      await harness.elapse(2 * 3_600_000);
+      await drain('send');
+      await harness.elapse(3_600_000);
+      expect(await drain('month')).toEqual(['completed']);
+      const end = dropped ? { completed: 0, gone: 1 } : { completed: 1 };
+      expect(after).toEqual([{ ...counted, total: 1, ...end }]);
+      resetJobs();
+      resetJobDriver();
+    }
   });
 
   test(`${driverName}: past its timeout the batch answers with the rest unfinished`, async () => {

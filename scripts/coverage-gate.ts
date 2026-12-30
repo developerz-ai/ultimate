@@ -31,7 +31,8 @@ import { quoteArg } from '../packages/cli/src/shell-quote';
 import { redactedText } from '../packages/cli/src/verify-stalled-redact';
 import { failedTests } from './flake-hunt-parse';
 import { flagBool, flagString, parseScriptArgs, rerunWith } from './lib/args';
-import { testCommand } from './lib/coverage-command';
+import { coverageJUnitPath, testCommand } from './lib/coverage-command';
+import { suiteFailure } from './lib/coverage-failure';
 import { readingLines } from './lib/coverage-lines';
 import type { PartDocument, UnitPart } from './lib/coverage-parts';
 import {
@@ -171,45 +172,7 @@ export function judge(reading: CoverageReading, pin: CoveragePin | undefined): C
   return { reading, required: pin, findings };
 }
 
-/**
- * The verdict on a suite's exit code, which is the half of a coverage run that is not coverage and
- * was never read: a package whose suite FAILED alone still wrote an lcov report, cleared its bar,
- * and passed — so the isolation this gate runs per unit to prove was proved by nothing.
- * Measured: a probe asserting `1 === 2` in `packages/money` left `--package money` green.
- */
-/** How much of a failed run's end the cause carries when no line names the failure. */
-const UNNAMED_TAIL_LINES = 20;
-
-export function suiteFailure(
-  name: string,
-  exitCode: number,
-  stderr: string,
-  red: readonly string[] = failedTests(stderr).map(({ file }) => file),
-): { code: string; cause: string; fix: string } | undefined {
-  if (exitCode === 0) return undefined;
-  const unit = unitOf(name);
-  const lines = stderr.split('\n').map((line) => line.trim());
-  const names = /^\(fail\)|^error:|^::error\b|^(?!\(pass\)).*\btimed out\b/;
-  // Once each: Bun says every failure again at the end of a run.
-  const failed = [...new Set(lines.filter((line) => names.test(line)))].slice(0, 12);
-  // A test's name does not say its file, and a hook that ran out of time has only `(unnamed)`: with
-  // hundreds of files in one run, nobody finds that one again.
-  const files = [...new Set(red)].slice(0, 5);
-  // The assertion's own diff — what the test RECEIVED — is the half that names the cause; a CI
-  // flake reported as `error: expect(received).toEqual(expected)` alone cannot be root-caused.
-  const diff = lines.filter((line) => /^(?:[-+]\s|Expected:|Received:)/.test(line)).slice(0, 24);
-  // Nothing named: an unhandled error between tests, a crash, a non-zero exit with every test
-  // green. The run's own last lines are then the only evidence, and CI keeps no other copy.
-  const tail =
-    failed.length === 0 && diff.length === 0
-      ? lines.filter((line) => line !== '').slice(-UNNAMED_TAIL_LINES)
-      : [];
-  return {
-    code: 'X_TEST_FAILED',
-    cause: `bun test ${unit.test} failed when run alone${files.length > 0 ? ` in ${files.join(', ')}` : ''}${failed.length > 0 ? `: ${failed.join('; ')}` : ''}${diff.length > 0 ? ` — the assertion's diff: ${diff.join(' | ')}` : ''}${tail.length > 0 ? ` — exit ${String(exitCode)}, and the run ended: ${tail.join(' | ')}` : ''}`,
-    fix: `bun test ${quoteArg(unit.test)}   # fix what it reports — a suite green only beside other packages depends on something another package registered first`,
-  };
-}
+export { suiteFailure };
 
 /** A finished run's verdict: the deadline's own coded line, a failing suite, or `undefined`. */
 export function unitFailure(
@@ -217,6 +180,7 @@ export function unitFailure(
   ran: Pick<RunResult, 'code' | 'output' | 'timedOut'>,
   timeoutMs: number = UNIT_TIMEOUT_MS,
   files: readonly string[] = [],
+  junit?: string,
 ): { code: string; cause: string; fix: string } | undefined {
   if (!ran.timedOut && ran.code === 0) return undefined;
   if (ran.timedOut) return timedOutFinding(name, unitOf(name).test, ran.output, timeoutMs, files);
@@ -225,7 +189,7 @@ export function unitFailure(
   const said = failedTests(ran.output).map(({ file }) => file);
   const ours = files.filter((own) => said.some((file) => `/${own}`.endsWith(`/${file}`)));
   const red = ours.length > 0 ? ours.map((file) => redactedText(file)) : undefined;
-  return suiteFailure(name, ran.code ?? 1, redactedText(ran.output), red);
+  return suiteFailure(name, ran.code ?? 1, redactedText(ran.output), red, junit);
 }
 
 /** A green run that left no lcov: nothing was measured. */
@@ -262,7 +226,7 @@ interface MeasureOptions {
 }
 
 /** Runs one suite with coverage — a whole unit, or a part's files — and answers its lcov. */
-async function measure(
+export async function measure(
   root: string,
   item: Scheduled,
   { workers, timeoutMs, timings }: MeasureOptions,
@@ -276,7 +240,7 @@ async function measure(
   // annotation on stdout, so stderr alone named three failures as "3 tests failed:" and nothing
   // else. `run()` owns the deadline: a suite that hangs is killed and reported, never waited on.
   // One reservation per unit suite, its whole width, and the deadline starts once it is admitted.
-  const ran = await withHeavy(
+  const runUnit = withHeavy(
     {
       label: `coverage ${item.name}`,
       cwd: root,
@@ -293,8 +257,25 @@ async function measure(
         timeoutMs,
       }),
   );
+  const { ran, junit } = await runUnit
+    .then(async (ran) => ({
+      ran,
+      junit:
+        !ran.timedOut && ran.code !== 0
+          ? await Bun.file(coverageJUnitPath(dir))
+              .text()
+              .catch(() => undefined)
+          : undefined,
+    }))
+    .finally(() => {
+      try {
+        rmSync(coverageJUnitPath(dir), { force: true, recursive: true });
+      } catch {
+        // A sidecar that cannot be removed must not replace the test verdict.
+      }
+    });
   const files = item.part?.files ?? testFilesOf(root, unit);
-  const failure = unitFailure(item.unit, ran, timeoutMs, files);
+  const failure = unitFailure(item.unit, ran, timeoutMs, files, junit);
   if (failure !== undefined) {
     const kept = ran.timedOut
       ? await keptWords({ root, name: item.name, command, output: ran.output, timeoutMs })

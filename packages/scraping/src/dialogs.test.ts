@@ -10,6 +10,7 @@ import type { ScrapeSession, SessionInit } from './driver';
 import { localBrowser } from './driver-cdp';
 import { fakeBrowser } from './driver-fake';
 import { parseRecording } from './recording';
+import { MAX_PAGE_ERROR_CHARS } from './rings';
 import { secretBag } from './secrets';
 
 const HOME = 'https://shop.test/';
@@ -112,6 +113,30 @@ describe('unit · the browser driver answers every dialog', () => {
     browser.emitPage('dialog', null);
     await Bun.sleep(0);
     expect(session.page.dialogs()).toHaveLength(1);
+  });
+
+  test('a secret told to a prompt is redacted where the site shows it, declared or not', async () => {
+    const secrets = secretBag([]);
+    const { session, raise } = await live({ secrets });
+    raise('alert', 'hello made-up-by-the-run');
+    session.page.answerDialogs({ prompt: { accept: secret('made-up-by-the-run') } });
+    raise('alert', 'welcome made-up-by-the-run');
+    await session.page.type('#p', secret('typed-by-the-run'));
+    raise('alert', 'wrong: typed-by-the-run');
+    expect(session.page.dialogs().map(({ message }) => message)).toEqual([
+      'hello [redacted]',
+      'welcome [redacted]',
+      'wrong: [redacted]',
+    ]);
+  });
+
+  test('a message cut through a secret does not keep the half in front of the cut', async () => {
+    const secrets = secretBag(['PASSWORD'], () => 'hunter2-hunter2');
+    const { session, raise } = await live({ secrets });
+    raise('alert', `${'x'.repeat(MAX_PAGE_ERROR_CHARS - 10)}hunter2-hunter2 and more`);
+    const [cut] = session.page.dialogs();
+    expect(cut?.message.endsWith('x[redacted]…')).toBe(true);
+    expect(cut?.message).not.toContain('hunter');
   });
 
   test('the list is bounded and says what it dropped; a message is cut and redacted', async () => {

@@ -24,6 +24,18 @@ const printed = (error: unknown): string => {
   return [error.message, error.stack, error.cause, fix, JSON.stringify(meta), ...inner].join('\n');
 };
 
+/** Every text reachable from `value`, hidden fields, map keys, headers and bytes included. */
+const everything = (value: unknown, seen = new Set<unknown>()): string => {
+  if (typeof value !== 'object' || value === null) return String(value);
+  if (seen.has(value)) return '';
+  seen.add(value);
+  if (ArrayBuffer.isView(value)) return new TextDecoder().decode(value);
+  const fields = Reflect.ownKeys(value).map((key) => Reflect.get(value, key));
+  const response = value instanceof Response ? [value.headers] : [];
+  const items = Symbol.iterator in value ? [...(value as Iterable<unknown>)] : [];
+  return [...fields, ...response, ...items].map((each) => everything(each, seen)).join('\n');
+};
+
 describe('unit · the error a run ends with carries no secret', () => {
   afterEach(() => {
     delete process.env[NAME];
@@ -171,16 +183,59 @@ describe('unit · the error a run ends with carries no secret', () => {
         return error;
       },
     ],
+    [
+      'a frozen error that is its own cause',
+      (secret) => {
+        const error = new TypeError(`refused ${secret}`);
+        error.cause = { again: error };
+        return Object.freeze(error);
+      },
+    ],
+    [
+      'a Map, a Set and their keys',
+      (secret) =>
+        Object.assign(new TypeError('refused'), {
+          meta: {
+            sent: new Map([['key', secret]]),
+            by: new Map([[secret, 1]]),
+            all: new Set([secret]),
+          },
+        }),
+    ],
+    [
+      'an instance of a class, and a hidden field',
+      (secret) => {
+        class Answer {
+          readonly body = `no ${secret}`;
+        }
+        const meta = Object.defineProperty({ answer: new Answer() }, 'raw', { value: secret });
+        return Object.assign(new TypeError('refused'), { meta });
+      },
+    ],
+    [
+      'headers, a query and bytes',
+      (secret) =>
+        Object.assign(new TypeError('refused'), {
+          headers: new Headers({ authorization: `Bearer ${encodeURIComponent(secret)}` }),
+          query: new URLSearchParams({ key: secret }),
+          bytes: new TextEncoder().encode(secret),
+          response: new Response('', { headers: { 'x-echo': encodeURIComponent(secret) } }),
+        }),
+    ],
+    [
+      'a field whose setter throws',
+      (secret) =>
+        Object.defineProperty(new TypeError('refused'), 'detail', {
+          configurable: true,
+          get: () => `refused ${secret}`,
+          set: () => expect.unreachable('the setter of the error was run'),
+        }),
+    ],
   ])('%s', (_what, thrownOf) => {
     process.env[NAME] = VALUE;
     const raw = thrownOf(VALUE);
     const safe = safeFailure(raw, secretBag([NAME]));
-    // Every own field, hidden ones too: a job row and an error reporter read those by name.
-    const fields = Reflect.ownKeys(Object(safe)).map((key) => [
-      String(key),
-      Reflect.get(Object(safe), key),
-    ]);
-    const shown = Bun.inspect(fields, { depth: 9 });
+    const shown = everything(safe);
     expect(shown).toContain('[redacted]');
     expect(shown).not.toContain('hunter2');
     if (!(raw instanceof Error)) return;

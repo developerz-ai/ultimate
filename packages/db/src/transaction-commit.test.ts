@@ -4,6 +4,8 @@
 // `withTransaction` waits for.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+// why: the context a forgotten promise keeps, entered again at a moment the test chooses.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { installLogSink } from '@ultimat3/core';
 import { setDbClient } from './client';
 import { dbUnavailable } from './errors';
@@ -111,6 +113,49 @@ describe('onCommit', () => {
     late?.(() => fired.push('after-rollback'));
     expect(fired).toEqual(['after-commit']);
   });
+
+  test('a straggler of a savepoint answers for the savepoint: undone, it never runs', async () => {
+    const fired: string[] = [];
+    const late: Record<string, (name: string) => void> = {};
+    /** One savepoint that ends as told, with one that was released inside it. */
+    const scope = (name: string, fails: boolean) =>
+      withTransaction(async (outer) => {
+        late[name] = (when) => outer.onCommit(() => fired.push(`${name}, ${when}`));
+        await withTransaction(async (inner) => {
+          late[`in ${name}`] = (when) => inner.onCommit(() => fired.push(`in ${name}, ${when}`));
+        });
+        if (fails) throw dbUnavailable('savepoint rolled back');
+      }).catch(() => undefined);
+    await withTransaction(async () => {
+      await scope('kept', false);
+      await scope('undone', true);
+      for (const register of Object.values(late)) register('before COMMIT');
+      expect(fired).toEqual([]);
+    });
+    for (const register of Object.values(late)) register('after COMMIT');
+    expect(fired).toEqual([
+      'kept, before COMMIT',
+      'in kept, before COMMIT',
+      'kept, after COMMIT',
+      'in kept, after COMMIT',
+    ]);
+  });
+
+  test('an undo registered on a savepoint that ended is run by the scope around it', async () => {
+    for (const fails of [false, true]) {
+      const undone: string[] = [];
+      let late: (() => void) | undefined;
+      await withTransaction(async () => {
+        await withTransaction(async (inner) => {
+          late = () => inner.onRollback(() => undone.push('late'));
+          if (fails) throw dbUnavailable('savepoint rolled back');
+        }).catch(() => undefined);
+        late?.();
+        throw dbUnavailable('the root rolled back');
+      }).catch(() => undefined);
+      expect(undone).toEqual(['late']);
+    }
+  });
 });
 
 describe('beforeAnswer', () => {
@@ -175,6 +220,35 @@ describe('beforeAnswer', () => {
     });
     expect(ran).toEqual(['still']);
     expect(said).toEqual([expect.stringMatching(/^commit: .*the read failed/)]);
+  });
+
+  test('asked for while another is still running, it holds the answer too', async () => {
+    const said: string[] = [];
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    let ask: (() => void) | undefined;
+    const answered = withTransaction(async () => {
+      const inside = AsyncLocalStorage.snapshot();
+      ask = () =>
+        inside(() =>
+          beforeAnswer(async () => {
+            said.push('second started');
+            await second.promise;
+            said.push('second ended');
+          }),
+        );
+      beforeAnswer(() => first.promise);
+    }).then(() => said.push('answered'));
+    await turns();
+    ask?.();
+    // At once, not when the first has ended.
+    expect(said).toEqual(['second started']);
+    first.resolve();
+    await turns();
+    expect(said).toEqual(['second started']);
+    second.resolve();
+    await answered;
+    expect(said).toEqual(['second started', 'second ended', 'answered']);
   });
 
   test('asked for by a promise the body forgot to await, it still runs', async () => {

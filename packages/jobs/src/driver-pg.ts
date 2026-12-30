@@ -69,6 +69,7 @@ import { DriverUnavailableError, JobDuplicateError, LeaseLostError } from './err
 import { JobNotFoundError, JobNotRequeueableError, requeueKeyTaken } from './errors-requeue';
 import type { JobIntrospection } from './introspection';
 import { COUNTER_BUCKET_MS } from './introspection';
+import { pgBehind } from './job-behind';
 import { pgTenantJobs } from './job-status-pg';
 import { pgTally } from './job-tally-pg';
 import type { HeldLease, LeaseStore } from './leases';
@@ -261,7 +262,6 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
       const rows = await exec().query<JobRow>(SQL_JOB_REQUEUE, [
         jobId,
         requeueOptions?.fromStep ?? null,
-        current.state === 'cancelled',
       ]);
       const row = rows[0];
       if (row === undefined) {
@@ -297,6 +297,7 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
     introspect,
     tenantJobs: pgTenantJobs(exec),
     tally: (ids) => pgTally(exec(), ids),
+    behind: (name, ids) => pgBehind(exec(), name, ids),
     async wake(queue) {
       await exec().query(SQL_WAKE, [JOBS_WAKE_CHANNEL, queue ?? '']);
     },

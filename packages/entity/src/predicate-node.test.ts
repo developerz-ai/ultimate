@@ -60,6 +60,45 @@ describe('andWhereNode — refused before any driver', () => {
     );
   });
 
+  // Typed as a node of any one shape, a literal of two compiles. One of them was read and the other was not.
+  test('a node of two shapes is refused: read as either one alone it answers rows the other keeps out', async () => {
+    const via = { via: { column: 'authorId', entity: people.$name, target: 'id' }, where: [leaf] };
+    const none = { none: via.via, where: [leaf] };
+    for (const both of [
+      { ...leaf, or: [leaf] },
+      { ...leaf, and: [leaf] },
+      { and: [leaf], or: [leaf] },
+      { or: [], and: [leaf] },
+      { ...via, or: [leaf] },
+      { ...via, none: via.via },
+      { ...none, ...leaf },
+      // The half of a hop, and the halves of a leaf: each was dropped as quietly.
+      { ...leaf, where: [leaf] },
+      { or: [leaf], where: [leaf] },
+      { or: [leaf], column: 'kind' },
+      { and: [leaf], value: 'a' },
+    ]) {
+      expect({ both, code: await codeOf(() => nodePredicate('n', both)) }).toEqual({
+        both,
+        code: INVALID,
+      });
+      // Wherever in the tree it stands.
+      expect(await codeOf(() => nodePredicate('n', { or: [leaf, both] }))).toBe(INVALID);
+      expect(await codeOf(() => nodePredicate('n', { ...via, where: [both] }))).toBe(INVALID);
+    }
+    const read = async () => await db.notes.andWhereNode({ ...leaf, or: [leaf] }).all();
+    const said = await read().catch((error: unknown) => error);
+    expect(isUltimateError(said) ? said.cause : '').toContain('`or` and a condition');
+    expect(isUltimateError(said) ? said.fix : '').toContain('andWhereNode({ and: [');
+    // One shape beside a key that says nothing is one shape.
+    for (const one of [
+      { ...leaf, or: undefined },
+      { and: [leaf], or: undefined, where: undefined },
+    ]) {
+      expect(await codeOf(() => nodePredicate('n', one))).toBe('resolved');
+    }
+  });
+
   test('a leaf on an undeclared column is refused by memory as Postgres refuses it', async () => {
     expect(await codeOf(() => db.notes.andWhere('nope' as 'kind', 'eq', 'a').all())).toBe(
       'X_INVARIANT_VIOLATED',

@@ -12,7 +12,11 @@ import { ANSWER, ctx, INPUT, model, READ, resetRan } from './agent-continue-fixt
 import { waitingOn } from './agent-deferred';
 import { ASK, declare, park, stored } from './agent-deferred-fixture';
 import { deferredResult } from './deferred-tool';
+import { providerGateway } from './gateway';
 import { FIXTURE_MODEL, useFixtureModels } from './model-fixture';
+import type { Provider } from './provider';
+import { installAiGateway, resetAiRuntime } from './runtime';
+import { scriptedProvider } from './scripted-provider';
 import type { LlmToolResult } from './tools';
 import { ZERO_USAGE } from './wire';
 
@@ -56,6 +60,7 @@ describe('the answers have to be the ones it waits for', () => {
       'not { toolUseId, content }',
     ],
     ['no list at all', 'yes', 'toolResults is not a list'],
+    ['a list with a hole in it', new Array(2), 'not { toolUseId, content }'],
   ])('%s', async (_, toolResults, said) => {
     expect(await refused((transcript) => ({ transcript, toolResults }))).toContain(said);
   });
@@ -143,6 +148,29 @@ describe('the wait is under the signature', () => {
 
 describe('waitingOn', () => {
   const call = (id: string) => ({ id, name: 'askOwner', input: {} });
+
+  // Parked, its stored `respond` rejection already answered that id, so the handle was one the next
+  // `.continue()` refuses: a wait nobody could ever end.
+  test('nor a question that shares its id with an answer of the same turn', async () => {
+    resetAiRuntime();
+    const host = scriptedProvider({ turns: [{ calls: [ASK, ANSWER] }, ANSWER] });
+    const sharing: Provider = {
+      name: 'one-id',
+      models: [FIXTURE_MODEL],
+      generate: async (request) => {
+        const result = await host.generate(request);
+        return {
+          ...result,
+          toolCalls: result.toolCalls.map((call) => ({ ...call, id: 'call-x' })),
+        };
+      },
+      stream: (request) => host.stream(request),
+    };
+    installAiGateway(providerGateway({ defaultModel: FIXTURE_MODEL, providers: [sharing] }));
+    const run = await declare().run(INPUT, { ctx: ctx() });
+    expect(run.output).toEqual({ title: 'Tides' });
+    expect(run.turns).toBe(2);
+  });
 
   test('two calls an endpoint gave one id wait for nobody: an answer could not say which', () => {
     const calls = [call(''), call('')];

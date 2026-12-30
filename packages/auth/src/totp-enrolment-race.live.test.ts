@@ -5,12 +5,13 @@
 // Skips unless `TEST_DATABASE_URL` is set. It works in a database of its own, dropped at the end.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { type PostgresClient, withTransaction } from '@ultimat3/db';
+import { type DbTx, type PostgresClient, withTransaction } from '@ultimat3/db';
 import type { AuthAdapter } from './adapter';
 import { type Auth, authenticate, defineAuth, type LoginResult, login } from './auth';
-import { FAST_PARAMS, PASSWORD } from './auth-fixture';
+import { adapterWith, FAST_PARAMS, PASSWORD } from './auth-fixture';
 import { postgresAuthAdapter } from './builtin-adapter';
 import {
+  gate,
   heldBefore,
   LIVE_SETUP_MS,
   LIVE_URL,
@@ -121,12 +122,16 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
           if (got !== null) lifted.push(got);
         }
       });
-      expect(await until(async () => lifted.length > 0)).toBe(true);
-      const { secret } = enrolTotp(owned, { account: email });
-      const code = totpCode(secret, totpStep(owned.clock.now()));
-      const done = await confirmTotpEnrolment(owned, { actor, secret, code });
-      on = false;
-      await Promise.all(loops);
+      let done: ConfirmedTotpEnrolment | null;
+      try {
+        expect(await until(async () => lifted.length > 0)).toBe(true);
+        const { secret } = enrolTotp(owned, { account: email });
+        const code = totpCode(secret, totpStep(owned.clock.now()));
+        done = await confirmTotpEnrolment(owned, { actor, secret, code });
+      } finally {
+        on = false;
+        await Promise.all(loops);
+      }
       expect(await live()).toEqual([done?.session.id ?? 'the code was the right one']);
       const last = lifted.at(-1) ?? expect.unreachable('a sign-in came before the enrolment');
       expect(await refusal(authenticate(plain, last.token))).toBe('X_UNAUTHENTICATED');
@@ -246,6 +251,106 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
         expect((await authenticate(plain(adapter), kept.token)).roles).toEqual(['owner']);
       },
     );
+  });
+
+  describe('one write, whatever happens to it', () => {
+    const plain = (on: AuthAdapter) =>
+      defineAuth({ adapter: on, password: { params: FAST_PARAMS } });
+    const enrol = (on: Auth, actor: LoginResult['actor']) =>
+      confirmTotpEnrolment(on, {
+        actor,
+        secret: SECRET,
+        code: totpCode(SECRET, totpStep(on.clock.now())),
+      });
+    /** `statement` in a transaction that holds its row until it is ended. */
+    const holding = (statement: string, one: string) =>
+      openTransaction(signing, (tx) => tx.query({ text: statement, values: [one] }));
+
+    test('its connection killed half way: no authenticator, and every session as it was', async () => {
+      const [mine, other] = [await signIn(plain(adapter)), await signIn(plain(adapter))];
+      const own = plain(postgresAuthAdapter(enrolling));
+      const held = await holding(
+        'select id from x_sessions where id = $1 for update',
+        other.session.id,
+      );
+      const attempt = refusal(enrol(own, mine.actor));
+      // The account's row and this session's are taken; the other session's is the one it waits for.
+      expect(await untilBlocked(signing, 'enrol')).toBe(true);
+      await signing.query({
+        text: `select pg_terminate_backend(pid) from pg_stat_activity
+                where application_name = 'enrol' and wait_event_type = 'Lock'`,
+        values: [],
+      });
+      expect(await attempt).toStartWith('X_DB_');
+      await held.end();
+      expect(await adapter.findUserById(id)).toMatchObject({
+        mfaSecret: null,
+        recoveryCodeHashes: [],
+      });
+      expect((await live()).sort()).toEqual([mine.session.id, other.session.id].sort());
+    });
+
+    test('an account changed while it waits keeps the change, and has the authenticator', async () => {
+      const { actor } = await signIn(plain(adapter));
+      const held = await holding(`update x_users set roles = '{admin}' where id = $1`, id);
+      const attempt = enrol(plain(postgresAuthAdapter(enrolling)), actor);
+      expect(await untilBlocked(signing, 'enrol')).toBe(true);
+      await held.end();
+      const done = (await attempt) ?? expect.unreachable('the code was the right one');
+      expect(done.actor.roles).toEqual(['admin']);
+      expect((await authenticate(plain(adapter), done.token)).roles).toEqual(['admin']);
+      expect(await live()).toEqual([done.session.id]);
+    });
+
+    test('a session ended while it waits is no session to go on: nothing is written', async () => {
+      const { actor } = await signIn(plain(adapter));
+      const held = await openTransaction(signing, async (tx) => {
+        await tx.query({ text: 'select id from x_users where id = $1 for update', values: [id] });
+        await postgresAuthAdapter(tx).deleteSessionsForUser(id);
+      });
+      const attempt = refusal(enrol(plain(postgresAuthAdapter(enrolling)), actor));
+      expect(await untilBlocked(signing, 'enrol')).toBe(true);
+      await held.end();
+      expect(await attempt).toBe('X_UNAUTHENTICATED');
+      expect((await adapter.findUserById(id))?.mfaSecret).toBeNull();
+      expect(await live()).toEqual([]);
+    });
+  });
+
+  test('a sign-out everywhere in the same moment: one waits for the other, and neither is broken off', async () => {
+    const plain = (on: AuthAdapter) =>
+      defineAuth({ adapter: on, password: { params: FAST_PARAMS } });
+    const [other, mine] = [await signIn(plain(adapter)), await signIn(plain(adapter))];
+    const ends = (tx: DbTx, one: string) =>
+      tx.query({ text: 'delete from x_sessions where id = $1', values: [one] });
+    // Row by row, as one DELETE over the person's sessions takes them: the older first.
+    const [taken, go] = [gate(), gate()];
+    const sweep = withTransaction(
+      async (tx) => {
+        await ends(tx, other.session.id);
+        taken.open();
+        await go.opened;
+        await ends(tx, mine.session.id);
+      },
+      { client: signing },
+    );
+    await taken.opened;
+    const real = postgresAuthAdapter(enrolling);
+    let asked = 0;
+    const replaceSecondFactor: AuthAdapter['replaceSecondFactor'] = async (...change) => {
+      asked += 1;
+      return await real.replaceSecondFactor(...change);
+    };
+    const own = plain(adapterWith(real, { replaceSecondFactor }));
+    const code = totpCode(SECRET, totpStep(own.clock.now()));
+    const attempt = refusal(confirmTotpEnrolment(own, { actor: mine.actor, secret: SECRET, code }));
+    expect(await untilBlocked(enrolling, 'enrol')).toBe(true);
+    go.open();
+    await sweep;
+    // Its own session is among those that ended. And it was asked once: a deadlock would be asked again.
+    expect(await attempt).toBe('X_UNAUTHENTICATED');
+    expect(asked).toBe(1);
+    expect((await adapter.findUserById(id))?.mfaSecret).toBeNull();
   });
 
   test('an enrolment that rolls back enrolled nobody and ends nobody', async () => {

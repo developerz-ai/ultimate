@@ -34,7 +34,7 @@ export class ReauthLimit {
     this.#init = init;
   }
 
-  /** Lets go of every socket that is over the limit now. One round at a time: a slow bus holds one up. */
+  /** Lets go of every socket that is over the limit now, one round at a time. */
   enforce(): Promise<void> {
     const { limitMs } = this.#init;
     if (limitMs === undefined) return Promise.resolve();

@@ -13,6 +13,7 @@ import {
 } from '@ultimat3/db';
 import {
   type AggregateByPlan,
+  assertGroupCount,
   type GroupedReads,
   groupKeyValue,
   groupsFrom,
@@ -71,6 +72,7 @@ export const postgresAggregateBy = <Row>(
         aggregateByStatement(entity, plan, shape, grouped, MAX_GROUPS + 1),
       ),
     );
+    assertGroupCount(entity, grouped, rows.length);
     return groupsFrom(
       entity,
       grouped,

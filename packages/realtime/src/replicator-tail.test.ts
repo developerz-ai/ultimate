@@ -77,7 +77,8 @@ afterEach(() => error.mockRestore());
 
 describe('the tail on the wire', () => {
   test('round-trips, and every other reader of the subject drops it', () => {
-    const tail: Tail = { producer: 'r1', sent: 2, through: 'b', from: 'a', beat: true };
+    const said = { through: 'b', from: 'a', carries: 'c', beat: true };
+    const tail: Tail = { producer: 'r1', sent: 2, ...said };
     expect(parseTail(encodeTail(tail))).toEqual(tail);
     const publisher: Tail = { producer: 'w1', sent: 0, source: 'publisher' };
     expect(parseTail(encodeTail(publisher))).toEqual(publisher);

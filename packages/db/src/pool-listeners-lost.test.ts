@@ -4,6 +4,8 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { Scheduler } from '@ultimat3/core';
+import { dbUnavailable } from './errors';
+import { PROOF_MS } from './listen-proof';
 import { DRIVER_REDIAL_MS, isIdleClose, poolListeners } from './pool-listeners';
 
 interface Session {
@@ -14,7 +16,8 @@ interface Session {
   readonly cue: () => void;
 }
 
-function rig() {
+/** `send` makes the client able to prove a session: what it answers is the pool's. */
+function rig(send?: () => Promise<unknown>) {
   const events: string[] = [];
   const sessions: Session[] = [];
   const armed = new Map<() => void, number>();
@@ -36,6 +39,7 @@ function rig() {
       },
     }),
     schedule,
+    send,
   );
   /** The one timer that is armed, run; `undefined` when none is. */
   const fire = async (): Promise<number | undefined> => {
@@ -82,6 +86,73 @@ describe('a lost connection', () => {
     await fire();
     expect(heard).toEqual(['hello']);
     expect(events).toEqual(['listen a']);
+  });
+
+  test('a quiet session that hears the client’s own notification is left as it is', async () => {
+    let sent = 0;
+    const { listeners, events, sessions, armed, fire } = rig(async () => {
+      sent += 1;
+      sessions[1]?.notify('');
+    });
+    await listeners.listen('a', () => expect.unreachable('nobody spoke on a channel of the app'));
+    expect(events).toEqual(['listen a', `listen ${sessions[1]?.channel}`]);
+    listeners.lost();
+    expect(await fire()).toBe(DRIVER_REDIAL_MS - PROOF_MS);
+    expect([sent, events.length, armed.size]).toEqual([1, 2, 0]);
+  });
+
+  test('sent and not heard is dead, within the same bound: every session is dialled again', async () => {
+    const { listeners, events, sessions, fire } = rig(async () => undefined);
+    await listeners.listen('a', () => undefined);
+    const own = sessions[1]?.channel ?? '';
+    events.length = 0;
+    listeners.lost();
+    const waited = [await fire(), await fire()];
+    expect(waited).toEqual([DRIVER_REDIAL_MS - PROOF_MS, PROOF_MS]);
+    expect(events).toEqual(['unlisten a', `unlisten ${own}`, 'listen a', `listen ${own}`]);
+    expect(await fire()).toBeUndefined();
+  });
+
+  test('not sent is no verdict: it is asked again, and nothing is ended meanwhile', async () => {
+    let down = true;
+    const { listeners, events, sessions, fire } = rig(async () => {
+      if (down) throw dbUnavailable('the pool has no connection');
+      sessions[1]?.notify('');
+    });
+    await listeners.listen('a', () => undefined);
+    listeners.lost();
+    expect([await fire(), await fire()]).toEqual([DRIVER_REDIAL_MS - PROOF_MS, PROOF_MS]);
+    down = false;
+    expect(await fire()).toBe(DRIVER_REDIAL_MS - PROOF_MS);
+    expect(await fire()).toBeUndefined();
+    expect(events).toHaveLength(2);
+  });
+
+  test('a loss while it is asked is a new question, not the answer to it', async () => {
+    let lose = true;
+    const { listeners, events, sessions, fire } = rig(async () => {
+      if (lose) listeners.lost();
+      lose = false;
+      sessions[1]?.notify('');
+    });
+    await listeners.listen('a', () => undefined);
+    listeners.lost();
+    await fire();
+    expect(await fire()).toBe(DRIVER_REDIAL_MS - PROOF_MS);
+    expect(await fire()).toBeUndefined();
+    expect(events).toHaveLength(2);
+  });
+
+  test('the last subscription takes the client’s own channel with it, and no other does', async () => {
+    const { listeners, events, sessions } = rig(async () => undefined);
+    const a = await listeners.listen('a', () => undefined);
+    const b = await listeners.listen('b', () => undefined);
+    const own = sessions[1]?.channel ?? '';
+    events.length = 0;
+    await a.unlisten();
+    expect(events).toEqual(['unlisten a']);
+    await b.unlisten();
+    expect(events).toEqual(['unlisten a', 'unlisten b', `unlisten ${own}`]);
   });
 
   test('many lost at once are one wait', async () => {

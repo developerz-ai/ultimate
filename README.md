@@ -47,6 +47,7 @@ export const cancelRun = action({
   output: t.object({ runId: t.uuid }),
   policy: canRunAct,
   row: ({ input, ctx }) => ctx.runs.runOwner(input.runId),
+  idempotent: true,
   mcp: { expose: true, description: 'Cancel a run that is queued or in flight' },
   async handle({ input, ctx }) {
     await ctx.runs.cancel(input.runId);
@@ -55,7 +56,11 @@ export const cancelRun = action({
 });
 ```
 
-`POST /api/runs/cancel`, its OpenAPI operation, `browserClient.cancelRun(...)` in the browser, the `cancelRun` MCP tool and the job handle `cancelRun.job()` all come from those lines, and the same `canRunAct` decides every one. A typo in a caller is a compile error.
+`POST /api/runs/cancel`, its OpenAPI operation, `browserClient.cancelRun(...)` in the browser, the `cancelRun` MCP tool and the raw action-job projection `cancelRun.job()` all come from those lines, and the same `canRunAct` decides every one. A typo in a caller is a compile error.
+
+`cancelRun.job()` is not queueable: `registerJobs` rejects it as a job export with `X_ACTION_JOB_UNBRIDGED`. The generic bridge is `agentJob(action, { name, tenant, retry })` from `@ultimat3/ai`. But `agentJob(cancelRun, { name, tenant, retry })` alone runs as the anonymous worker, not the requester, so `canRunAct` refuses it.
+
+The `cancelRun` input above carries `orgId` and `runId`, not a requester ID. For a user-backed cancellation, wrap an action whose input also includes a requester member ID and whose handler delegates to `cancelRun`. Set that ID on the server from the authenticated requester, never from a client field. Pass an `actor` resolver to `agentJob()` that reloads the member within the job's tenant on every attempt, so `cancelRun` checks their current permissions. Register the wrapper action as `cancelRunForRequester` alongside the returned job in the app's `defineApi({ actions: { cancelRun, cancelRunForRequester }, jobs: { cancelRunLater } })`: the bridge needs the wrapper's registered name for its `.job()` projection. Or declare a `job()` from `@ultimat3/jobs`, register it in `jobs`, and do the same lookup in `run`. Then call `await cancelRunLater.enqueue(input)` on the server with the requester ID included. See [queueing an action](wiki/Actions.md#six-generated-artifacts).
 
 **In the box.** Rails' philosophy on Bun, Postgres and SolidJS: jobs, realtime, auth, mail, storage, admin and MCP, one `policy` guarding every way in, and one command, `x verify`, that says whether the app can ship.
 
@@ -109,7 +114,7 @@ A number written into a file goes stale on the next commit; the command does not
 | packages, versioned and published in lockstep | 32 | `bun run scripts/list-workspaces.ts --json` |
 | steps in the gate, `x verify` | 21 | `bun run verify --json` |
 | coverage, per package and `create-ultimate` | ≥ 95% lines and functions; `cli/` pinned at 95% / 94.3%; `scripts/` pinned at 86% / 91% | `bun run coverage` |
-| test files beside their source | 5,900+ | `git ls-files '*.test.ts' '*.test.tsx' \| grep -cE '^(packages\|scripts)/'` |
+| test files beside their source | 6,000+ | `git ls-files '*.test.ts' '*.test.tsx' \| grep -cE '^(packages\|scripts)/'` |
 | `X_*` codes, each with a cause and a `fix:` | 1,400+ | `jq '.errorCodes \| length' framework.manifest.json` |
 <!-- end generated -->
 

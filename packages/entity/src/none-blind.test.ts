@@ -84,6 +84,35 @@ describe('the refusal', () => {
     expect(fix).toContain('leave the none hop out');
   });
 
+  test('three hops down, the fix still pastes as the write its author meant', async () => {
+    const sameLike = { column: 'id', entity: likes.$name, target: 'id' } as const;
+    const { cause, fix } = await refused({
+      none,
+      where: [
+        {
+          none: sameLike,
+          where: [{ none: sameLike, where: [{ column: 'userId', op: 'eq', value: 'me' }] }],
+        },
+      ],
+    });
+    expect(cause).toContain(`${likes.$name}.userId`);
+    // Read outwards: likes that are not ME's, then the rest, then the one post with none of those.
+    expect(await paste(fix, { ...ON, value: LIKES[0]?.userId }).deleteAll()).toBe(1);
+  });
+
+  test('a hop with no filter that finds itself is refused, and says so', async () => {
+    const sameLike = { column: 'id', entity: likes.$name, target: 'id' } as const;
+    const { cause } = await refused({ none, where: [{ none: sameLike, where: [] }] });
+    expect(cause).toContain(`every row of ${likes.$name} finds itself`);
+  });
+
+  test('beside a real leaf too: a hop that spares nobody is refused whatever else bounds it', async () => {
+    const sameLike = { column: 'id', entity: likes.$name, target: 'id' } as const;
+    const nobody = { none: sameLike, where: [{ column: 'userId', op: 'in', value: [] }] };
+    const real = { column: 'kind', op: 'eq', value: 'spam' };
+    await refused({ none, where: [{ none: sameLike, where: [nobody, real] }] });
+  });
+
   test('a value of the caller is in neither line', async () => {
     const { cause, fix } = await refused({
       none,

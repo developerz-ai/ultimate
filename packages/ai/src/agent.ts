@@ -50,7 +50,7 @@ import type { ToolRun } from './agent-tools';
 import { DEFAULT_TOOL_CONCURRENCY, toolTurn } from './agent-tools';
 import { assistantTurn, repairTurn } from './agent-transcript';
 import { assertAnswerable, observeTurn } from './agent-turn';
-import { pricedOn, runTotal } from './agent-usage';
+import { pricedOn, runTotal, spentIn } from './agent-usage';
 import { budgetKeysFor, currentBudget, withBudget } from './budget';
 import { AgentMaxTurnsError, AgentToolUnexposedError, LlmOutputInvalidError } from './errors';
 import { answerAttributes } from './llm-answer';
@@ -269,7 +269,7 @@ async function run<
     // serving the model would mark it. Before every turn, and before a compaction's summary call.
     const assertCost = (next: GenerateRequest): void => {
       if (costPerRun === undefined) return;
-      const spent = runTotal(model, prior?.usage, meter.total(), meter.below()).costExact;
+      const spent = runTotal(model, prior, meter.total(), meter.below()).costExact;
       const marked = gateway.marksPromptCache?.(next.model ?? model) === true;
       assertRunCost(costPerRun, spent, estimateCost(next, marked));
     };
@@ -326,7 +326,7 @@ async function run<
         added,
         pending,
         // As `onTurn`'s total is: a turn a fallback answered must not re-price the rest at its rate.
-        run: runTotal(pricedOn(answered), prior?.usage, meter.total(), meter.below()),
+        run: runTotal(pricedOn(answered), prior, meter.total(), meter.below()),
         compacted: compacting?.count() ?? prior?.compacted ?? 0,
       });
     // Where a failure would resume from: the request in flight, and the turns answered so far.
@@ -403,7 +403,7 @@ async function run<
           cost: result.cost,
           ...(result.costExact === undefined ? {} : { costExact: result.costExact }),
           ...(rejected === undefined ? {} : { repairOf: rejected }),
-          run: runTotal(pricedOn(result), prior?.usage, meter.total(), meter.below()),
+          run: runTotal(pricedOn(result), prior, meter.total(), meter.below()),
         });
         if (result.text !== '') emit({ type: 'text', turn, text: result.text });
         // Before a tool runs and before the answer is read (`X_LLM_REFUSED`, `X_LLM_TRUNCATED`).
@@ -431,12 +431,12 @@ async function run<
         if (parsed.issues === undefined) {
           // Kept only for `.run()` / `.continue()`: a plain call leaves nothing behind.
           if (session !== undefined) {
-            const usage = runTotal(pricedOn(result), prior?.usage, meter.total(), meter.below());
+            const usage = runTotal(pricedOn(result), prior, meter.total(), meter.below());
             session.finished = {
               transcript: sealTranscript(binding, {
                 messages: [...messages, assistantTurn(result)],
                 turns: turn,
-                usage: usage.usage,
+                ...spentIn(model, usage),
                 ...compacted(),
               }),
               turns: turn,
@@ -479,8 +479,9 @@ async function run<
           // billed. Without it a retry resumes from the OLD handle, which never heard of that spend
           // — six truncated continuations billed six times against a ceiling that saw none of them.
           if (session !== undefined && at.messages.length > 0) {
-            const { usage } = runTotal(model, prior?.usage, meter.billed());
-            withTranscript(failed, sealTranscript(binding, { ...at, usage, ...compacted() }));
+            const spent = runTotal(model, prior, meter.total(), meter.below());
+            const state = { ...at, ...spentIn(model, spent), ...compacted() };
+            withTranscript(failed, sealTranscript(binding, state));
           }
           throw failed;
         })

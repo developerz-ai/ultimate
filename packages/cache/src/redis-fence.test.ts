@@ -13,6 +13,7 @@ import { fakeRedis, roundTrips, tierFor } from './redis-fake-fixture';
 import type { CacheTag } from './tags';
 import { tag } from './tags';
 import { cacheStack } from './tiers';
+import { decodeCacheValue } from './value-codec';
 
 function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
   let resolve!: (value: T) => void;
@@ -246,8 +247,11 @@ const holding = (client: FakeRedis, held: (command: string, key: string) => bool
 };
 
 const FEED = { ttlMs: 60_000, tags: [tag('post')] };
-const stored = async (client: FakeRedis, key: string): Promise<unknown> =>
-  (await tierFor(client).get(key))?.value;
+/** What the server holds under `key`, whoever would be answered with it. */
+const stored = async (client: FakeRedis, key: string): Promise<unknown> => {
+  const raw = await client.get(`x:c:${key}`);
+  return raw === null ? undefined : (decodeCacheValue(raw) as { readonly v: unknown }).v;
+};
 
 describe('an entry a bust has overtaken is no answer, though it is still there to be read', () => {
   // A bust moves the generation first and deletes the values last. What is read between the two went
@@ -296,6 +300,28 @@ describe('an entry a bust has overtaken is no answer, though it is still there t
     expect(await stack.read('feed', async () => 'new rows', FEED)).toBe('new rows');
     release();
     await late;
+    expect(lru.cache.get('feed')?.value).toBe('new rows');
+  });
+
+  // The entry says what it was read from; a reader that names less has not made it less.
+  test.each([
+    ['one of its tags', [tag('post')]],
+    ['none of them', []],
+  ])('nor for a reader that names %s, by a bust of the other', async (_name, tags) => {
+    const client = fakeRedis();
+    const both = { ttlMs: 60_000, tags: [tag('post'), tag('user')] };
+    await cacheStack([tierFor(client)]).read('feed', async () => 'old rows', both);
+    const { lru, stack } = replicaA(client);
+    const { slow, reached, release } = holding(client, (command) => command === 'UNLINK');
+    const bust = tierFor(slow).invalidateTags([tag('user')]);
+    await reached;
+
+    expect(await stored(client, 'feed')).toBe('old rows');
+    expect(await stack.read('feed', async () => 'new rows', { ttlMs: 60_000, tags })).toBe(
+      'new rows',
+    );
+    release();
+    await bust;
     expect(lru.cache.get('feed')?.value).toBe('new rows');
   });
 

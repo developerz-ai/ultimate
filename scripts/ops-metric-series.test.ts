@@ -12,9 +12,14 @@ const PAGE = 'docs/ops/03-observability.md';
 /** Declared in no process: the example metric `fix-command.ts`'s comment reads a citation from. */
 const EXAMPLES: ReadonlySet<string> = new Set(['orders_total']);
 
-/** The declared series a page never writes, each as a whole name: `queue_dead` is not `queue_dead_jobs`. */
+/**
+ * The declared series with no row, each as a whole name: `queue_dead` is not `queue_dead_jobs`. Read
+ * off the first column of the series table alone: the prose under it names `queue_demand` too.
+ */
 const unlisted = (page: string, declared: ReadonlySet<string>): readonly string[] => {
-  const written = new Set(page.match(/[a-z][a-z0-9_:]+/g));
+  const table = page.split('\n| Series |')[1]?.split('\n\n')[0] ?? '';
+  const names = table.split('\n').map((row) => row.split('|')[1] ?? '');
+  const written = new Set(names.join('\n').match(/[a-z][a-z0-9_:]+/g));
   return [...declared].filter((name) => !EXAMPLES.has(name) && !written.has(name)).sort();
 };
 
@@ -28,9 +33,16 @@ describe('unit · docs · the observability page lists every series', () => {
     expect(unlisted(page, declared)).toEqual([]);
   });
 
-  test('a series the page only holds the start of is unlisted', () => {
-    expect(unlisted('| `queue_dead_jobs` |', new Set(['queue_dead', 'queue_dead_jobs']))).toEqual([
-      'queue_dead',
-    ]);
+  const table = (row: string, after = ''): string =>
+    `Text.\n\n| Series | Type |\n|---|---|\n| ${row} |\n\n${after}`;
+
+  test('a series the table only holds the start of is unlisted', () => {
+    const declared = new Set(['queue_dead', 'queue_dead_jobs']);
+    expect(unlisted(table('`queue_dead_jobs` | gauge'), declared)).toEqual(['queue_dead']);
+  });
+
+  test('a series named in the prose, or in another`s row, has no row of its own', () => {
+    const page = table('`queue_depth` | gauge, beside `queue_demand`', 'Scale on `queue_demand`.');
+    expect(unlisted(page, new Set(['queue_depth', 'queue_demand']))).toEqual(['queue_demand']);
   });
 });

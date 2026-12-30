@@ -141,7 +141,7 @@ export async function toolTurn(
         }),
       ),
     );
-    const pending = waitingOn(requested, results, turn >= run.maxTurns);
+    const pending = waitingOn(requested, results, turn >= run.maxTurns, answers);
     results.forEach((done, index) => {
       const call = requested[index];
       // A call the run waits on has no outcome to report yet.

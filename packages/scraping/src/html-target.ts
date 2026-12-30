@@ -94,7 +94,7 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
   let page: PageRecording = init.start ?? EMPTY;
   let armed: string | undefined;
   // The tab the last trigger opened, until `popup()` takes it.
-  let opened: (() => Promise<ScrapeTarget>) | undefined;
+  let opened: (() => ScrapeTarget) | undefined;
   // `null` and not `'no-preference'`: nothing set one, which is the launcher's own default and not
   // a value this driver invents — and it is what keeps an unframed picture's bytes unchanged.
   let colorScheme: ColorScheme | null = null;
@@ -175,22 +175,20 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
     htmlTarget({ ...init, start, session, opener: { network: networkRing, dialogs } });
 
   /** What a click does beside navigating. Every click re-arms, a plain one to nothing. */
-  const clicked = (selector: string, element: ElementSnapshot): void => {
+  const clicked = async (selector: string, element: ElementSnapshot): Promise<void> => {
     const id = element.attrs['id'];
     const names = id === undefined ? [selector] : [selector, id, `#${id}`];
     // The file and the tab are the LAST click's, as on the browser driver.
     armed = names.map((name) => recorded(page.downloads, name)).find((file) => file !== undefined);
     const popup = names.map((name) => recorded(page.popups, name)).find((url) => url !== undefined);
-    const url = popup === undefined ? undefined : new URL(popup, page.url).toString();
-    opened =
-      url === undefined
-        ? undefined
-        : async () => {
-            const target = tab();
-            await target.goto(url, { timeoutMs: 0 });
-            return target;
-          };
+    opened = undefined;
     dialogs.raise(page, names);
+    if (popup === undefined) return;
+    // Loaded by the click, as a browser loads it: what it says and asks for is listed from then on,
+    // whether or not the run takes it.
+    const target = tab();
+    await target.goto(new URL(popup, page.url).toString(), { timeoutMs: 0 });
+    opened = () => target;
   };
 
   /**
@@ -202,7 +200,7 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
     const left = { page, typed: [...overlay], frames: [...frameOverlays] };
     await navigate(href, markupBase(page.html, page.url));
     const landed = page;
-    opened = async () => {
+    opened = () => {
       page = left.page;
       overlay.clear();
       for (const [key, value] of left.typed) overlay.set(key, value);
@@ -261,7 +259,7 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
       async click(selector: string): Promise<void> {
         const element = (await queryDocument(document, selector))[0];
         if (element === undefined) throw fixtureMissing(`${url} ${selector}`, init.source);
-        clicked(selector, element);
+        await clicked(selector, element);
       },
       type: (selector, text) => typeInto(document, selector, text),
       clear: (selector) => setValue(document, selector, ''),
@@ -301,7 +299,7 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
     async click(selector: string): Promise<void> {
       const element = await at(selector);
       if (element === undefined) throw fixtureMissing(`${page.url} ${selector}`, init.source);
-      clicked(selector, element);
+      await clicked(selector, element);
       // A recorded popup stands for whatever the click would run: this page stays where it is.
       if (opened !== undefined) return;
       const link = element.tag === 'a' ? element.attrs['href'] : undefined;
@@ -430,7 +428,7 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
       const open = opened;
       if (open === undefined) throw popupTimeout(options.timeoutMs, page.url);
       opened = undefined;
-      return await open();
+      return open();
     },
     async frames(): Promise<readonly FrameRef[]> {
       const refs: FrameRef[] = [];

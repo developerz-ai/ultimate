@@ -195,13 +195,13 @@ describe('unit · ci · how often each changed test file runs', () => {
   });
 
   test('a new file, never measured, counts as the mean of the others', () => {
-    const paths = many(12);
-    const measured = costing(paths, () => 1_000);
-    const { estimateMs } = rerunPlan(paths, measured);
-    // Enough of them that it is their sum and not the dearest that is told: 12 s of files.
-    expect(estimateMs).toBeGreaterThan(5 * 4_000);
-    const known = Object.fromEntries(Object.entries(measured).slice(0, 2));
-    expect(rerunPlan(paths, known).estimateMs).toBe(estimateMs);
+    const paths = many(30);
+    // Three known, two quick and one slow: their mean is 2 s, their median half a second.
+    const known = costing(paths.slice(0, 3), (at) => (at === 2 ? 5_000 : 500));
+    const estimateWith = (others: number): number =>
+      rerunPlan(paths, { ...costing(paths, () => others), ...known }).estimateMs;
+    expect(rerunPlan(paths, known).estimateMs).toBe(estimateWith(2_000));
+    expect(estimateWith(2_000)).toBeGreaterThan(estimateWith(500));
   });
 });
 

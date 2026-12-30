@@ -23,6 +23,11 @@ import {
   renderBench,
 } from './bench-claims';
 import { restated } from './lib/bench-claims-restate';
+import {
+  RESULTS_FIRST_HOUR,
+  RESULTS_HTTP_HOME,
+  RESULTS_HTTP_QUERY,
+} from './lib/bench-claims-table';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
 const RESULTS = 'scripts/bench/results/fixture.json';
@@ -45,19 +50,96 @@ const findings = (prose: string, received: unknown, claims: readonly BenchClaim[
 const PROSE = 'all 10,000 reconnected: **1,666,882 patches received, 0 gaps**';
 
 describe('unit · a figure the results no longer support', () => {
-  test('is refused, and the fix carries the exact string to write', () => {
+  test('is refused, and the fix is the command that writes what was measured', () => {
     const found = findings(PROSE, 1_666_883);
 
     expect(found).toHaveLength(1);
     expect(found[0]?.code).toBe('X_BENCH_CLAIM_STALE');
     expect(found[0]?.cause).toContain('1,666,882');
     expect(found[0]?.cause).toContain('1,666,883');
-    expect(found[0]?.fix).toContain('write 1,666,883');
+    expect(found[0]?.fix).toStartWith('bun run scripts/bench-claims.ts --write');
     expect(found[0]?.at).toBe(CLAIMS_FILE);
   });
 
   test('passes when prose and result agree', () => {
     expect(findings(PROSE, 1_666_882)).toEqual([]);
+  });
+});
+
+describe('unit · what a result says stays out of the command to paste', () => {
+  // A version or a processor with a line break in it ended the comment, and its second line ran.
+  test('a value of two lines leaves the fix of every kind of finding on one', () => {
+    const box: BenchClaim = { ...claim, format: 'text', pattern: /on ([^,]+),/ };
+    const found = [
+      ...findings('on 1.0.0, today', '1.0.1\ntouch /tmp/ran', [box]),
+      ...findings('on nothing', '1.0.1\ntouch /tmp/ran', [box]),
+    ];
+    expect(found).toHaveLength(2);
+    for (const { fix } of found) {
+      expect(fix).not.toContain('\n');
+      expect(fix).not.toContain('touch');
+    }
+  });
+});
+
+describe('unit · a figure said of all five runs', () => {
+  const verify: BenchClaim = {
+    label: 'the first verify',
+    file: RESULTS,
+    path: 'spread.verify.median',
+    format: 'seconds',
+    pattern: /green in all five runs, median ([\d.]+)s/,
+  };
+  const version: BenchClaim = {
+    label: 'the release measured',
+    file: RESULTS,
+    path: 'version',
+    format: 'text',
+    pattern: /`([\d.]+)` in all five runs/,
+  };
+  const kinds = (resolved: readonly string[], n: number) =>
+    checkBenchClaims({
+      claims: [verify, version],
+      // Last week's figures: were the runs whole, both would be there to rewrite.
+      prose: '`33.4.0` in all five runs. It is green in all five runs, median 27.6s',
+      results: {
+        [RESULTS]: {
+          version: '33.5.0',
+          runs: resolved.map((one) => ({ resolved: one })),
+          spread: { verify: { min: 1, median: 20_000, n } },
+        },
+      },
+    });
+  const five = Array.from({ length: 5 }, () => '33.5.0');
+
+  test('five green runs of one version: only the figures are stale', () => {
+    expect(kinds(five, 5).map((gap) => gap.kind)).toEqual(['mismatch', 'mismatch']);
+  });
+
+  // A failed run is left out of the spread: the median of four was written under "all five".
+  test('one run was red: the median of four is nothing to write there', () => {
+    const [found] = kinds(five, 4);
+    expect(found?.kind).toBe('partial');
+    const { code, cause } = benchGapFindingFor(found as BenchGap);
+    expect(code).toBe('X_BENCH_CLAIM_STALE');
+    expect(cause).toContain('all five runs');
+  });
+
+  test('another version in one run, a run fewer, or none listed', () => {
+    for (const resolved of [[...five.slice(1), '33.4.0'], five.slice(1), []])
+      expect(kinds(resolved, 5).map((gap) => gap.kind)).toContain('partial');
+  });
+
+  // No flag to forget on a new claim: each published median of the real results is counted.
+  test('a result with one run fewer leaves none of its medians standing', async () => {
+    for (const file of [RESULTS_FIRST_HOUR, RESULTS_HTTP_HOME, RESULTS_HTTP_QUERY]) {
+      const text = await Bun.file(join(repoRoot(), file)).text();
+      const claims = CLAIMS.filter((one) => one.file === file && one.path.endsWith('.median'));
+      const four = JSON.parse(text.replaceAll('"n": 5', '"n": 4')) as unknown;
+      const gaps = checkBenchClaims({ claims, prose: '', results: { [file]: four } });
+      expect(claims.length).toBeGreaterThan(2);
+      expect(gaps.map((gap) => gap.kind)).toEqual(claims.map(() => 'partial'));
+    }
   });
 });
 
@@ -67,8 +149,8 @@ describe('unit · the rule cannot stop checking silently', () => {
 
     expect(found).toHaveLength(1);
     expect(found[0]?.cause).toContain(`no sentence in ${CLAIMS_FILE} states`);
-    // The measured value rides in the fix, so restoring the sentence needs no second lookup.
-    expect(found[0]?.fix).toContain('1,666,882');
+    // The measured value rides in the cause, so restoring the sentence needs no second lookup.
+    expect(found[0]?.cause).toContain('measured 1,666,882');
   });
 
   test('a results key that moved is a finding, not agreement with undefined', () => {
@@ -157,8 +239,7 @@ describe('unit · a file that is not there', () => {
       expect(gaps.length).toBeGreaterThan(0);
       const patches = gaps.find((gap) => gap.claim.path === 'seq.received');
       expect(patches?.kind).toBe('unstated');
-      // The measured value rides in the fix, so restoring the sentence needs no second lookup.
-      expect(benchGapFindingFor(patches as BenchGap).fix).toContain('1,666,882');
+      expect(benchGapFindingFor(patches as BenchGap).cause).toContain('measured 1,666,882');
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -217,7 +298,7 @@ describe('unit · a figure stated on another page (README.md, wiki/Compared.md)'
   test('off by one is refused, and the finding names that page', () => {
     const found = check(PROSE, 1_666_883);
     expect(found.map((finding) => finding.at)).toEqual(['README.md']);
-    expect(found[0]?.fix).toContain('README.md   # write 1,666,883');
+    expect(found[0]?.fix).toContain('# in README.md, ');
   });
 
   test('agrees when that page states the measured figure — the claims page is not read for it', () => {

@@ -8,7 +8,7 @@ import { ctxOf, frozenClock, structuredLogger } from '@ultimat3/core';
 import type { JobRunArgs, StepApi } from '@ultimat3/jobs';
 import { t } from '@ultimat3/schema';
 import { fakeCdpLauncher } from './cdp-fake-fixture';
-import type { CdpLauncherLike } from './cdp-port';
+import type { CdpBrowserSessionLike, CdpLauncherLike } from './cdp-port';
 import type { ScrapeDriver, SessionInit } from './driver';
 import { localBrowser, remoteBrowser } from './driver-cdp';
 import { fakeBrowser } from './driver-fake';
@@ -267,6 +267,56 @@ describe('unit · the launched browser dials the run exit, not the driver consta
       { response: 'Default' },
       { response: 'Default' },
     ]);
+    await session.close();
+  });
+
+  test('the exit is answered through a launcher of the app`s own that wraps the session', async () => {
+    const { launcher, browser } = recordingLauncher();
+    const passed: string[] = [];
+    // What such a wrapper passes through is `on` and `send`, and nothing else is there to use.
+    const through = (session: CdpBrowserSessionLike): CdpBrowserSessionLike =>
+      new Proxy(session, {
+        get(target, key) {
+          if (key === 'then') return undefined;
+          if (key !== 'on' && key !== 'send') return expect.unreachable(`asked for ${String(key)}`);
+          return (name: string, given: never) => {
+            passed.push(name);
+            return target[key](name, given);
+          };
+        },
+      });
+    const wrapped: CdpLauncherLike = {
+      launch: async (given) => {
+        await launcher.launch?.(given);
+        const target = () => ({
+          createCDPSession: async () => through(await browser.target().createCDPSession()),
+        });
+        return { ...browser, target };
+      },
+    };
+    const session = await localBrowser({ launcher: wrapped }).open(
+      sessionInit({ proxy: SECRET_EXIT }),
+    );
+    browser.emitBrowser('Fetch.authRequired', challenge('r1', 'Proxy'));
+    browser.emitBrowser('Fetch.authRequired', challenge('r2', 'Server'));
+    expect(browser.browserFetch.authAnswers).toEqual([
+      { response: 'ProvideCredentials', ...CREDENTIALS },
+      { response: 'Default' },
+    ]);
+    expect(passed).toContain('Fetch.authRequired');
+    await session.close();
+  });
+
+  test('a request refused once is not answered again, however many came between', async () => {
+    const { launcher, browser } = recordingLauncher();
+    const session = await localBrowser({ launcher }).open(sessionInit({ proxy: SECRET_EXIT }));
+    const ask = (id: string): void =>
+      browser.emitBrowser('Fetch.authRequired', challenge(id, 'Proxy'));
+    for (let i = 0; i < 990; i += 1) ask(`old-${String(i)}`);
+    ask('waiting');
+    for (let i = 0; i < 40; i += 1) ask(`new-${String(i)}`);
+    ask('waiting');
+    expect(browser.browserFetch.authAnswers.at(-1)).toEqual({ response: 'CancelAuth' });
     await session.close();
   });
 

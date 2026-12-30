@@ -150,7 +150,7 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
   let framed: PreparedReads | undefined;
   /** The pools `grow` replaced, until each is closed: `true` when its work finished first. */
   const replaced = new Set<Promise<boolean>>();
-  const listeners = poolListeners(() => connect().pool, options.schedule);
+  const listeners = poolListeners(() => connect().pool, options.schedule, run);
   // Every statement past it is rejected and its pool retired: pooled, or on a pin against the bound
   // in force on that connection (`pool-pins.ts`). `0` (`migrate`, `replicator`): none.
   // Behind a pooler the server's bound starts only once a backend is assigned.

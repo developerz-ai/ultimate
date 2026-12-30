@@ -117,26 +117,33 @@ select ${JOB_ROW_COLUMNS}
  * or raced to live in between. `woke` announces the row in the statement that made it claimable
  * (`driver-pg-wake-sql.ts`): `x jobs retry` is a job starting now, not at an idle worker's poll.
  *
- * $2 is `fromStep`, or null, and $3 whether the row had ended `cancelled`. The steps are dropped HERE,
- * off the row this statement moved (`requeue-steps.ts` says which). They were a statement of their own,
+ * $2 is `fromStep`, or null. Whether the row had ended `cancelled` is read off the row this statement
+ * locks: read before it, a dead row that another retry and a cancel moved on meanwhile was requeued as
+ * a dead one, with the undone steps still standing. The steps are dropped HERE, off the row this
+ * statement moved (`requeue-steps.ts` says which). They were a statement of their own,
  * sent first: a requeue that then matched nothing (the row raced to live) had already deleted a running
  * job's steps, and a crash between the two left a dead letter with its steps gone and no retry queued.
  */
 export const SQL_JOB_REQUEUE = `
-with requeued as (
+with finished as (
+  select f.id as row_id, f.state = 'cancelled' as was_cancelled from x_jobs f
+   where f.id = $1 and f.state in ('dead', 'cancelled', 'done', 'failed')
+     for update
+), requeued as (
   update x_jobs
      set state = 'ready', attempt = 0, run_at = now(), updated_at = now(),
          claimed_by = null, visible_at = null, settle_owed = false, settle_result = null, expires_at = null
-   where id = $1 and state in ('dead', 'cancelled', 'done', 'failed')
+    from finished
+   where x_jobs.id = finished.row_id
      and not exists (
        select 1 from x_jobs l
         where l.name = x_jobs.name and coalesce(l.tenant_id, '') = coalesce(x_jobs.tenant_id, '')
           and l.idempotency_key = x_jobs.idempotency_key
           and l.state in ('ready', 'delayed', 'running', 'suspended'))
-  returning ${JOB_ROW_COLUMNS},
+  returning ${JOB_ROW_COLUMNS}, was_cancelled,
             pg_notify('${JOBS_WAKE_CHANNEL}', queue)::text as woke
 ), dropped as (
-  ${dropOnRequeue('requeued', { fromStep: '$2', cancelled: '$3::boolean' })}
+  ${dropOnRequeue('requeued', { fromStep: '$2', cancelled: 'r.was_cancelled' })}
 )
 select ${JOB_ROW_NAMES}, woke from requeued
 `.trim();

@@ -70,6 +70,69 @@ describe('a condition with no value to compare admits no row', () => {
     ]);
   });
 
+  test('a list that IS the value, of a JSON column, is never compared as a shorter one', () => {
+    for (const op of ['eq', 'gt', 'gte', 'lt', 'lte'] as const) {
+      expect(asked({ column: 'tags', op, value: [undefined, 1] })).toEqual([
+        { ...nobody, column: 'tags' },
+      ]);
+      expect(asked({ column: 'tags', op, value: [1, null] })).toEqual([
+        { column: 'tags', op, value: [1, null] },
+      ]);
+    }
+    const unequal: ScopeCondition = { column: 'tags', op: 'neq', value: [undefined, 1] };
+    expect(asked(unequal)).toStrictEqual([unequal]);
+  });
+
+  test('missing inside the value counts as missing, at any depth: `{ org: undefined }` is stored as `{}`', () => {
+    const column = 'meta';
+    const loop: Record<string, unknown> = { org: 'a' };
+    loop['self'] = loop;
+    for (const value of [
+      { org: undefined },
+      { a: { b: [{ c: undefined }] } },
+      [{ org: undefined }],
+      [[undefined]],
+      { ...loop, more: undefined },
+    ]) {
+      for (const op of ['eq', 'gt', 'lte'] as const) {
+        expect(asked({ column, op, value })).toEqual([{ ...nobody, column }]);
+      }
+    }
+    // A member of an `in` list is left out as a bare one is, and the others stand.
+    expect(
+      asked({ column, op: 'in', value: [{ org: undefined }, { org: 'a' }, undefined, null] }),
+    ).toEqual([{ column, op: 'in', value: [{ org: 'a' }, null] }]);
+    // What holds every value stands: a null, a cycle, and an object that writes its own JSON.
+    const own = { missing: undefined, toJSON: () => '2026' };
+    for (const value of [{ org: null }, loop, own, new Date(0), new Uint8Array(3)]) {
+      expect(asked({ column, op: 'eq', value })).toStrictEqual([{ column, op: 'eq', value }]);
+    }
+    const unequal: ScopeCondition = { column, op: 'neq', value: { org: undefined } };
+    expect(asked(unequal)).toStrictEqual([unequal]);
+  });
+
+  test('a node of two shapes is refused: one of them was handed down and the other was not', () => {
+    const org: ScopeCondition = { column: 'orgId', op: 'eq', value: 'org-1' };
+    const via = { column: 'authorId', entity: 'friendships', target: 'friendId' };
+    const both: readonly unknown[] = [
+      { ...org, or: [org] },
+      { ...org, and: [org] },
+      { or: [org], and: [org] },
+      { via, where: [org], or: [org] },
+      { none: via, where: [org], ...org },
+      { ...org, where: [org] },
+      { or: [org], column: 'orgId' },
+    ];
+    for (const node of both) {
+      for (const tree of [node, { or: [org, node] }, { via, where: [node] }]) {
+        const refused = (): unknown => asked(tree as ScopeNode);
+        expect(refused).toThrow(/X_POLICY_PREDICATE_NON_ANSWER/);
+        expect(refused).toThrow(/two shapes/);
+      }
+    }
+    expect(asked({ ...org, or: undefined } as unknown as ScopeNode)).toHaveLength(1);
+  });
+
   test('at every depth: in an or, an and, and behind a hop', () => {
     const missing: ScopeNode = { column: 'orgId', op: 'gt', value: undefined };
     const via = { column: 'authorId', entity: 'friendships', target: 'friendId' };
@@ -137,15 +200,17 @@ describe('a condition with no value to compare admits no row', () => {
     for (let time = 0; time < 3; time += 1) policyScope(others, null, 'feed');
     expect(said).toMatchObject([{ rule: others.label, reader: 'feed', column: 'ownerId' }]);
     expect(String(said[0]?.['cause'])).toContain('every row whose ownerId is not empty');
-    expect(String(said[0]?.['fix'])).toContain(
-      "actor === null ? [{ column: 'ownerId', op: 'is-not-null' }] :",
+    // The rule's own operand is kept: which fact of the actor it is, this cannot know.
+    expect(String(said[0]?.['fix'])).toStartWith(
+      "[value === undefined ? { column: 'ownerId', op: 'is-not-null' } : { column: 'ownerId', op: 'neq', value }]",
     );
+    expect(String(said[0]?.['fix'])).not.toContain('actor.');
     // Pasted into the app's code, so a name that would not be one string there is not written at all.
     const odd = scoped(can('post:read'), (actor) => [
       { column: "a' + b", op: 'neq', value: actor?.id },
     ]);
     policyScope(odd, null, 'feed');
-    expect(String(said[1]?.['fix'])).toContain("[{ column: '<column>', op: 'is-not-null' }] :");
+    expect(String(said[1]?.['fix'])).toContain("? { column: '<column>', op: 'is-not-null' } :");
     resetInstrumentation();
   });
 

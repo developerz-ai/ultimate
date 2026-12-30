@@ -15,6 +15,7 @@ import type {
   CreateUserInput,
   PasskeyStore,
   SessionPatch,
+  SessionSwap,
   SessionWithUser,
   StoredMfaSecret,
   UserInOrg,
@@ -25,7 +26,7 @@ import { pageOrgApiKeys } from './api-key-listing';
 import { apiKeyName } from './display-name';
 import { authUniqueViolation } from './errors';
 import { memoryPasskeyStore } from './passkey-memory';
-import { sameFactor } from './second-factor';
+import { holdsCode, sameFactor } from './second-factor';
 import { distinctUserIds } from './users-by-ids';
 
 const withoutUnproven = ({ unprovenEmail: _moved, ...account }: AuthAccount): AuthAccount =>
@@ -220,20 +221,28 @@ export class MemoryAuthAdapter implements AuthAdapter {
     userId: string,
     expected: string | null,
     next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
+    goesOn?: SessionSwap,
   ): Promise<AuthUser | null> {
     const user = this.#users.get(userId);
     if (user === undefined || !sameFactor(user.mfaSecret, expected)) return null;
-    return await this.updateUser(userId, next);
+    if (goesOn !== undefined && this.#sessions.get(goesOn.from)?.userId !== userId) return null;
+    if (goesOn?.spends !== undefined && !holdsCode(user, goesOn.spends)) return null;
+    for (const [id, session] of this.#sessions) {
+      if (session.userId === userId) this.#sessions.delete(id);
+    }
+    if (goesOn !== undefined) this.#sessions.set(goesOn.to.id, goesOn.to);
+    const written: AuthUser = { ...user, ...next };
+    this.#users.set(userId, written);
+    return written;
   }
 
   // No `await` between the check and the write: the two are one step, as the UPDATE is.
   async consumeRecoveryCode(userId: string, codeHash: string): Promise<boolean> {
     const user = this.#users.get(userId);
-    const held = (stored: string): boolean => timingSafeEqual(stored, codeHash);
-    if (user === undefined || !user.recoveryCodeHashes.some(held)) return false;
+    if (user === undefined || !holdsCode(user, codeHash)) return false;
     this.#users.set(userId, {
       ...user,
-      recoveryCodeHashes: user.recoveryCodeHashes.filter((stored) => !held(stored)),
+      recoveryCodeHashes: user.recoveryCodeHashes.filter((one) => !timingSafeEqual(one, codeHash)),
     });
     return true;
   }

@@ -74,6 +74,39 @@ describe('unit · a profile whose owner is gone', () => {
     expect([existsSync(elsewhere), existsSync(foreign)]).toEqual([true, true]);
   });
 
+  test.skipIf(process.platform === 'win32')(
+    'a pipe or a link where the owner is named holds no launch, and is left',
+    async () => {
+      const root = tempRoot();
+      const pipe = join(profile(root, 'pipe01'), 'ultimate-owner');
+      expect(Bun.spawnSync(['mkfifo', pipe], { timeout: 10_000 }).exitCode).toBe(0);
+      const owner = join(tempRoot(), 'owner');
+      writeFileSync(owner, `${hostname()}\n${String(await deadPid())}\n`);
+      const linked = profile(root, 'link02');
+      symlinkSync(owner, join(linked, 'ultimate-owner'));
+      // In a process of its own: a read that waits on the pipe would hold this one for ever.
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          '-e',
+          `import { sweepProfiles } from ${JSON.stringify(join(import.meta.dir, 'profile-owner.ts'))}; sweepProfiles(${JSON.stringify(root)}); console.log('swept');`,
+        ],
+        { stdout: 'pipe', stderr: 'pipe', timeout: 20_000 },
+      );
+      expect(await new Response(child.stdout).text()).toBe('swept\n');
+      expect([existsSync(pipe), existsSync(linked)]).toEqual([true, true]);
+    },
+    30_000,
+  );
+
+  test('a profile that cannot be named an owner is not left behind either', () => {
+    const path = profile(tempRoot(), 'full01');
+    // A directory where the name goes: writing it fails, as on a disk that is full.
+    mkdirSync(join(path, 'ultimate-owner'));
+    expect(() => claimProfile(path)).toThrow('EISDIR');
+    expect(existsSync(path)).toBe(false);
+  });
+
   test('a temp root that is not there is no reason to refuse a launch', () => {
     expect(() => sweepProfiles(join(tempRoot(), 'gone'))).not.toThrow();
   });

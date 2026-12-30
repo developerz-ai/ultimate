@@ -18,7 +18,7 @@ import { encodeResync, RESYNC_SUBJECT } from './replication-resync';
 import type { Replicator, ReplicatorOptions, ReplicatorStats } from './replicator-contract';
 import { type DeadlineOutcome, withinStopDeadline } from './replicator-deadline';
 import { bareEnvelope, fitEnvelope } from './replicator-fit';
-import { handOver } from './replicator-handover';
+import { carriesOf, handOver } from './replicator-handover';
 import { heldBy } from './replicator-heartbeat';
 import { busAway, fencedOut, PUBLISH_RETRY_DELAYS_MS } from './replicator-publish';
 import { connectionLost, RedialCurve } from './replicator-reconnect';
@@ -70,6 +70,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
   let seq = 0;
   /** The start in flight, if any — see `start()` on why `pumping` cannot answer that question. */
   let starting: Promise<boolean> | undefined;
+  const carries = carriesOf(options.feed);
   const schedule = options.schedule ?? unrefScheduler;
   let restarts = 0;
   let failure: string | null = null;
@@ -169,6 +170,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
       sent: run.sent,
       ...(through === undefined ? {} : { through }),
       ...(run.sent > 0 || run.from === undefined ? {} : { from: run.from }),
+      carries,
       beat,
     });
   };
@@ -180,7 +182,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
    * the change is passed over. A bus that takes neither has told nobody: it is asked again.
    */
   const carried = async (run: Run, change: ChangeEvent): Promise<boolean> => {
-    const stamp = { seq, producer, from: seq === 1 ? run.from : undefined };
+    const stamp = { seq, producer, ...(seq === 1 ? { from: run.from, carries } : {}) };
     try {
       if (refusal.stuck(change)) {
         await publishThroughBlip(run, changeSubject(change), bareEnvelope(change, stamp));

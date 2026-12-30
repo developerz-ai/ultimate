@@ -14,6 +14,9 @@ import { type Scheduler, timeoutScheduler } from './thundering-herd';
  */
 export const DEFAULT_GRANT_REFRESH_DEADLINE_MS = 10_000;
 
+/** An authenticator that answers nobody for this long is away for everybody, asked or not. */
+const SILENCE_MS = 60_000;
+
 /** Sockets re-decided at once after one of them hung; until then it is one at a time. */
 const LANES_AFTER_A_HANG = 16;
 
@@ -70,8 +73,8 @@ export class GrantBook {
   readonly #clock: Pick<Clock, 'monotonic'>;
   /** When the authenticator last answered for anybody here. */
   #answeredAt: number;
-  /** It was asked since, and did not answer. */
-  #silent = false;
+  /** When it was first asked since then and did not answer; `undefined` while it answers. */
+  #silentSince: number | undefined;
 
   constructor(clock: Pick<Clock, 'monotonic'> = systemClock) {
     this.#clock = clock;
@@ -105,14 +108,16 @@ export class GrantBook {
   /** The authenticator answered somebody, a "no" included. */
   answered(): void {
     this.#answeredAt = this.#clock.monotonic();
-    this.#silent = false;
+    this.#silentSince = undefined;
   }
 
   /** It was asked about this grant, and raised or did not answer in time. */
   failed(socketId: string, grant: SyncGrant): void {
-    this.#silent = true;
     const held = this.#held.get(socketId);
-    if (held?.grant === grant) this.#held.set(socketId, { ...held, failed: true });
+    // Gone, or answered anew, while it was asked about: that one's trouble is nobody else's.
+    if (held?.grant !== grant) return;
+    this.#silentSince ??= this.#clock.monotonic();
+    this.#held.set(socketId, { ...held, failed: true });
   }
 
   /**
@@ -141,12 +146,14 @@ export class GrantBook {
 
   /**
    * Sockets whose grant is over and had no answer for `limitMs`. One that is still waiting for its
-   * turn is among them only when nobody else had an answer in that time either: a pass held up by a
-   * few is no reason to let go of those behind them.
+   * turn is among them only when nobody else had an answer in that time either, and whoever was asked
+   * got none for `SILENCE_MS` on end: a pass held up by a few is no reason to let go of those behind
+   * them, and waiting for each one's own failure would take ten seconds a socket.
    */
   overdue(limitMs: number, now: number): readonly string[] {
     const at = this.#clock.monotonic();
-    const nobody = this.#silent && at - this.#answeredAt >= limitMs;
+    const silentFor = this.#silentSince === undefined ? 0 : at - this.#silentSince;
+    const nobody = silentFor >= Math.min(limitMs, SILENCE_MS) && at - this.#answeredAt >= limitMs;
     const out: string[] = [];
     for (const [socketId, { grant, standing, answeredAt, failed }] of this.#held) {
       const { expiresAt = Number.POSITIVE_INFINITY } = standing ?? grant;
@@ -159,7 +166,7 @@ export class GrantBook {
   /** Somebody here waits for an answer, or will at a coming pass while nobody gets one. */
   get waiting(): boolean {
     for (const { grant, failed } of this.#held.values()) {
-      if (failed || (this.#silent && grant.expiresAt !== undefined)) return true;
+      if (failed || (this.#silentSince !== undefined && grant.expiresAt !== undefined)) return true;
     }
     return false;
   }

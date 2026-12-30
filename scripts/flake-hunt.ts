@@ -98,12 +98,17 @@ async function closeCommand(
   deps: { readonly gh?: Gh; readonly bun?: BunTest },
 ): Promise<ScriptResult> {
   const { rounds, unreadable } = await readRounds(paths);
+  // Which test failed in a round nobody can read is unknown: it may be the one about to be closed.
+  if (unreadable.length > 0) {
+    const summary = `${unreadable.length} round(s) could not be read: no issue is judged without them`;
+    return { ok: false, script: SCRIPT, summary, findings: unreadable };
+  }
   const { closed, kept, findings } = await closeQuiet({ root, rounds, dryRun, ...deps });
   return {
-    ok: unreadable.length === 0 && findings.length === 0,
+    ok: findings.length === 0,
     script: SCRIPT,
     summary: `${closed.length} issue(s) ${dryRun ? 'to close' : 'closed'}, ${kept.length} left open (closed after ${QUIET_ROUNDS} quiet rounds)`,
-    findings: [...unreadable, ...findings],
+    findings,
     lines: [...closed, ...kept.map((line) => `left ${line}`)].map((line) => `  ${line}`),
     data: { closed, kept },
   };

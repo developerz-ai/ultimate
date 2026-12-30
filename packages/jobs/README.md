@@ -220,13 +220,19 @@ ended, and answers how. `As of 2026-12`.
 import { job, jobBatch, t } from '@ultimat3/jobs';
 
 declare function tellOps(text: string): Promise<void>;
+/** The app's own `UltimateError`, its code registered. */
+declare const HostDown: new (at: { host: string; status: number }) => Error;
 
 export const pollHost = job({
   input: t.object({ host: t.string }),
   tenant: 'none',
   idempotencyKey: ({ host }) => `poll:${host}`,
   retry: { attempts: 3 },
-  run: async ({ input }) => void (await fetch(`https://${input.host}/healthz`)),
+  run: async ({ input }) => {
+    const { ok, status } = await fetch(`https://${input.host}/healthz`);
+    // `fetch` rejects on no answer, never on a bad one: returned, a 503 is a host that is well.
+    if (!ok) throw new HostDown({ host: input.host, status });
+  },
 });
 
 export const pollFleet = job({
@@ -247,7 +253,7 @@ export const pollFleet = job({
 | Piece | What it is |
 |---|---|
 | `<name>:enqueue` | the step that sends. The whole list, each child with its id, is on its record before the first goes out (`steps-draft.ts`), and a replay sends that list: `inputs` is asked once, nothing is sent twice, a finished child included, and none is forgotten. A child another caller has queued stands in it by that job's id, looked up before the send (`JobDriver.holderIds`) and written again where the answer differs. What cannot be waited for is refused before one is sent: a list past 32 MiB, ids past `stepOutputMax`, a batch with the parent itself in it. `--from-step <name>:enqueue` drops the list, so it is made and sent anew |
-| `<name>` | the wait: one step record however often it looks. Each look is one read (`JobDriver.tally`), after 1 s and then after a tenth of the batch's age, `BATCH_LOOK_MAX_MS` (5 min) or the parent's `eventPoll` at most |
+| `<name>` | the wait: one step record however often it looks. Each look is one `JobDriver.tally` (a read, on Redis one for every 1,000 ids), after 1 s and then after a tenth of the batch's age, `BATCH_LOOK_MAX_MS` (5 min) at most, or the parent's `eventPoll` where that is shorter. A child that waits behind a cancelled run of its key has no row yet, and is asked for by `JobDriver.behind` |
 | `<name>:first-failure`, `<name>:on-failure` | only with `onFailure`: the same wait, over at the first child that failed or was cancelled, and the call, made after the last look when only that one finds a failure |
 | `JobBatchResult` | `total`, `completed`, `failed`, `cancelled`, `unfinished`, `gone`, `failures` (`JobEnding`: `id`, `key`, `state`, `error`), the first `JOB_TALLY_ENDINGS` (50) |
 

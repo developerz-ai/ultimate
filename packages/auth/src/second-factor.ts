@@ -1,6 +1,5 @@
-// Single responsibility: an account's second factor as a claim. One guess at it, for a sign-in that owes it
-// and for the call that replaces it: metered with the password's guesses, checked, and spent. And the write
-// of a new one, over the one that was read and no other.
+// Single responsibility: one guess at an account's second factor, for a sign-in that owes it and for the call
+// that replaces it: metered with the password's guesses, checked, and spent.
 
 import { type SealKeySource, timingSafeEqual } from '@ultimat3/core';
 import type { AuthUser } from './adapter';
@@ -17,7 +16,23 @@ export interface GuessOptions extends SealKeySource {
   readonly ip?: string | null | undefined;
   /** The step of a code shown WITH this one, a new phone's: spent by this call as well. */
   readonly newStep?: number | undefined;
+  /** A recovery code is checked and left: the write this guess is for takes it (`SessionSwap.spends`). */
+  readonly leavesRecoveryCode?: boolean | undefined;
 }
+
+/** As it is looked at: the spaces a person types are gone. */
+const presentedAs = (code: string): string =>
+  typeof code === 'string' ? code.replaceAll(' ', '') : '';
+
+/** The hash of a recovery code, `null` for what an authenticator shows. */
+export const recoveryHashOf = (code: string): string | null => {
+  const presented = presentedAs(code);
+  return TOTP_SHAPE.test(presented) ? null : recoveryCodeHash(presented);
+};
+
+/** Whether the account still has the recovery code of this hash. */
+export const holdsCode = (user: Pick<AuthUser, 'recoveryCodeHashes'>, hash: string): boolean =>
+  user.recoveryCodeHashes.some((held) => timingSafeEqual(held, hash));
 
 /** `rejected` is a wrong code or a spent one, and it stays counted; `spent` is `newStep`, already used. */
 export type Guess = 'proven' | 'rejected' | 'spent';
@@ -58,10 +73,10 @@ export async function proveSecondFactor(
     return !(await spend(() => auth.totpReplay.claim(user.id, newStep, now)));
   };
 
-  const presented = typeof code === 'string' ? code.replaceAll(' ', '') : '';
+  const hash = recoveryHashOf(code);
   let spent: boolean;
-  if (TOTP_SHAPE.test(presented)) {
-    const verdict = verifyTotp({ secret, code: presented, at: now });
+  if (hash === null) {
+    const verdict = verifyTotp({ secret, code: presentedAs(code), at: now });
     // Only a code that verified claims its step, so a wrong guess never writes.
     if (!verdict.ok || verdict.step === null) return 'rejected';
     const { step: shown } = verdict;
@@ -69,14 +84,14 @@ export async function proveSecondFactor(
     // A step is spent once per person, whichever phone showed it: two codes of one window are one claim.
     spent = shown !== newStep && (await newSpent());
   } else {
-    const hash = recoveryCodeHash(presented);
     // A guess that is none of the account's codes spends no step: `newStep` is claimed for whoever has one.
-    if (!user.recoveryCodeHashes.some((held) => timingSafeEqual(held, hash))) return 'rejected';
+    if (!holdsCode(user, hash)) return 'rejected';
     // Before the recovery code, which a person has ten of: a new code already used must not cost one.
     spent = await newSpent();
-    if (!spent && !(await spend(() => auth.adapter.consumeRecoveryCode(user.id, hash)))) {
-      return 'rejected';
-    }
+    const taken = async (): Promise<boolean> =>
+      options.leavesRecoveryCode === true ||
+      (await spend(() => auth.adapter.consumeRecoveryCode(user.id, hash)));
+    if (!spent && !(await taken())) return 'rejected';
   }
   if (spent) {
     await attempt.release();
@@ -86,34 +101,9 @@ export async function proveSecondFactor(
   return 'proven';
 }
 
-type SecondFactor = Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>;
-
 /** Whether two reads of an account found the same authenticator stored, `null` being none. */
 export const sameFactor = (one: string | null, other: string | null): boolean =>
   one === null || other === null ? one === other : timingSafeEqual(one, other);
-
-/**
- * The account's second factor written only while it is still `expected`, `null` for none: the row as it is
- * after, or `null` where somebody else's enrolment came first. An adapter with no such write is asked by what
- * each has: its compare-and-set on the secret, and for a first one the row once more before it is written.
- */
-export async function writeSecondFactor(
-  { adapter }: Pick<Auth, 'adapter'>,
-  userId: string,
-  expected: string | null,
-  next: SecondFactor,
-): Promise<AuthUser | null> {
-  if (adapter.replaceSecondFactor !== undefined) {
-    return await adapter.replaceSecondFactor(userId, expected, next);
-  }
-  if (expected !== null && next.mfaSecret !== null) {
-    if (!(await adapter.replaceMfaSecret(userId, expected, next.mfaSecret))) return null;
-    return await adapter.updateUser(userId, { recoveryCodeHashes: next.recoveryCodeHashes });
-  }
-  const now = await adapter.findUserById(userId);
-  if (now === null || !sameFactor(now.mfaSecret, expected)) return null;
-  return await adapter.updateUser(userId, next);
-}
 
 /** Whether the account has an authenticator, said to the type as well. */
 export const hasAuthenticator = (

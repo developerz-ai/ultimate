@@ -37,8 +37,8 @@ export function otlpBatcher<T>(options: OtlpBatcherOptions<T>): OtlpBatcher<T> {
   /**
    * At most ONE batch in flight, and at most `maxBatchSize` items in it. Items WAIT IN the queue
    * while a POST is unsettled, where drop-oldest applies, so what is held is `maxQueueSize` plus
-   * one batch — a stalled collector cannot grow memory. One at a time also keeps batches in
-   * order, so a parent span never arrives after its child.
+   * one batch — a stalled collector cannot grow memory. One at a time also keeps batches in the
+   * order spans ended: a child is sent before its parent.
    */
   const pump = (): Promise<void> => {
     if (sending !== undefined) return sending;

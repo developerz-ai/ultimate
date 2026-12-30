@@ -117,7 +117,7 @@ export async function fillHoles(
         .flatMap((el) =>
           el.tagName === 'SCRIPT' ? [el as HTMLScriptElement] : [...el.querySelectorAll('script')],
         );
-      await runScripts(scripts, ran, (fresh, inert) => inert.replaceWith(fresh));
+      await runScripts(scripts, ran);
       // A stop or a newer page while the scripts ran: this page is no longer the visitor's.
       if (signal.aborted) return;
       if (waiting?.() === true) waiting = undefined;

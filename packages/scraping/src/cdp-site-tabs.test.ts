@@ -46,18 +46,19 @@ const browser = (refuse: readonly string[] = []) => {
 
 const watch = () => {
   const heard: string[] = [];
-  let moves = 0;
+  const moves: string[] = [];
   return {
     heard,
-    moves: () => moves,
+    moves,
     answer: (type: string, message: string) => {
       heard.push(`${type} ${message}`);
       return type === 'prompt'
         ? ({ answer: 'accept', promptText: 'Ada' } as const)
         : ({ answer: type === 'alert' ? 'accept' : 'dismiss' } as const);
     },
-    moved: () => {
-      moves += 1;
+    tabs: {
+      opened: (id: string, opener: string) => void moves.push(`${id} from ${opener}`),
+      closed: (id: string) => void moves.push(`${id} closed`),
     },
   };
 };
@@ -109,7 +110,7 @@ describe('unit · the tabs a site opens', () => {
     expect(said.heard).toEqual([]);
   });
 
-  test('says which tab is in front may have changed, for a tab a page opened or closed', async () => {
+  test('tells the book of a tab a page opened, and of its end, and of no other', async () => {
     const chrome = browser();
     const said = watch();
     await watchSiteTabs(chrome.session, said);
@@ -117,10 +118,10 @@ describe('unit · the tabs a site opens', () => {
     chrome.opened({ targetId: 'W', type: 'worker' });
     chrome.opened({ targetId: 'N', openerId: undefined });
     chrome.emit('Target.targetDestroyed', { targetId: 'N' });
-    expect(said.moves()).toBe(0);
+    expect(said.moves).toEqual([]);
     chrome.opened();
     chrome.emit('Target.targetDestroyed', { targetId: 'T2' });
-    expect(said.moves()).toBe(2);
+    expect(said.moves).toEqual(['T2 from T1', 'T2 closed']);
   });
 
   test('a browser that refuses the domain loses those answers and nothing else', async () => {

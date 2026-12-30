@@ -4,15 +4,16 @@
 // shares its renderer, hung with it. So it is asked for its dialogs before its document is let go.
 
 import type { CdpBrowserSessionLike } from './cdp-port';
+import type { TabBook } from './cdp-tab-book';
 import type { DialogAnswer } from './dialogs';
 
-/** Decides one dialog and lists it. `undefined` leaves it to whoever else is listening. */
+/** Decides one dialog and lists it. Nobody else can answer one of these tabs: always an answer. */
 export type AnswerDialog = (type: string, message: string) => DialogAnswer;
 
 export interface TabWatch {
   readonly answer: AnswerDialog;
-  /** The set of tabs changed, so which one is in front did as well. */
-  readonly moved: () => void;
+  /** The site opened a tab from another, or one of those closed: `cdp-tab-book.ts`. */
+  readonly tabs: Pick<TabBook, 'opened' | 'closed'>;
 }
 
 export interface SiteTabs {
@@ -57,20 +58,26 @@ export async function watchSiteTabs(
     );
     if (typeof sessionId !== 'string') return;
     ours.add(sessionId);
+    // The answer to the ENVELOPE is enough, and the tab's own reply must not be waited for. On
+    // Chrome 159 that reply came 6 to 480 ms later, and all 492 alerts were heard without it, the
+    // document answered from inside the browser and the machine loaded included. Waited for, it
+    // never came for one of the first ten tabs in each of 5 runs, and that tab never loaded.
     await tell(sessionId, 1, 'Page.enable');
   };
   session.on('Target.targetCreated', (payload) => {
     const { targetId, type, openerId } = record(record(payload)['targetInfo']);
     // Those already open are told first, and a tab the RUN made has no opener.
-    if (!discovered || type !== 'page' || typeof targetId !== 'string' || !openerId) return;
-    watch.moved();
+    if (!discovered || type !== 'page' || typeof targetId !== 'string') return;
+    if (typeof openerId !== 'string' || openerId === '') return;
+    watch.tabs.opened(targetId, openerId);
     arming.set(
       targetId,
       arm(targetId).catch(() => undefined),
     );
   });
   session.on('Target.targetDestroyed', (payload) => {
-    if (arming.delete(text(record(payload)['targetId']))) watch.moved();
+    const targetId = text(record(payload)['targetId']);
+    if (arming.delete(targetId)) watch.tabs.closed(targetId);
   });
   session.on('Target.detachedFromTarget', (payload) => {
     ours.delete(text(record(payload)['sessionId']));

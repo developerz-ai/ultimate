@@ -56,7 +56,7 @@ Keep `policy` dev-only: tests and `*-fixture.ts` harnesses import `allow`. The
 | `tools-gate.ts` | a tool's way to `run`: actor half, the name's gate, the tool |
 | `tool-idempotency.ts` | an idempotent action's reserved `idempotencyKey` argument — MCP's, restated, held equal by the parity test |
 | `tool-arguments.ts` / `answer-errors.ts` | one argument-string reader for both wires and what an unreadable one means (`assertToolArguments`); `X_LLM_TRUNCATED` + `X_LLM_TOOL_ARGUMENTS_INVALID` |
-| `token-usage.ts` / `schema-miss.ts` | `TokenUsage`'s one sum and reader; `schema_enforcement_failed`, billed and sent once more |
+| `token-usage.ts` / `schema-miss.ts` | `TokenUsage`'s one sum and reader; `schema_enforcement_failed`, sent once more |
 | `billed.ts` / `run-meter.ts` | `meta.billed` + `billedOf`; the meter of every `llm()`/`agent()` provider call, and `meteredRun`, its one public total |
 | `failure-disclosure.ts` | `discloseFailure` — the ONE rule for what of a throw a remote reader sees (tool result, hive member) |
 | `llm.ts` / `llm-answer.ts` | `llm()`, declared as an `action`; one answered turn's span, `onCall`, fit; what a streamed answer must satisfy |
@@ -82,7 +82,7 @@ Keep `policy` dev-only: tests and `*-fixture.ts` harnesses import `allow`. The
 | `hive-errors.ts` | `X_HIVE_*` |
 | `redaction.ts` | the `Secret` gate between `vars()` and the provider |
 | `eval-errors.ts` | the six `X_EVAL_*` classes |
-| `error-codes.ts` | every code this package owns, its title (never beside its class) and the one `registerErrorCodes` call (`new-error-code --package ai` writes here); `errors.ts` holds the core classes |
+| `error-codes.ts` | every code this package owns, its title and the one `registerErrorCodes` call (`new-error-code --package ai` writes here); `errors.ts` holds the core classes |
 | `llm-cache.ts` | the semantic cache half of `llm()`: its scopes, and the store it reaches |
 | `llm-fixture.ts` / `bounds-fixture.ts` | the `llm()` harness; the one `refusal`/`asyncRefusal` of every bound suite. Not shipped (`!src/**/*-fixture.ts`) |
 | `runtime.ts` | the ambient gateway / embedder / semantic caches, and the private agent-eval scope (`withEvalScope`), read first |
@@ -161,7 +161,8 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
 - **An unknown stop reason FAILS CLOSED as `max_tokens` on the Anthropic wire; on chat-completions
   it is UNKNOWN** (`readFinishReason`): a whole turn is a stop, else `X_AI_PROVIDER_UNEXPECTED`.
 - **A STRICT call's block stays open when its turn is cut** (`isComplete`): the stop reason speaks,
-  never "the stream was cut". `schema_enforcement_failed` is no `StopReason`: no caller may read it.
+  never "the stream was cut". `schema_enforcement_failed` is no `StopReason`: no caller reads
+  it, and calls are held until the reason (`release`).
 - **A cache counter a provider left out is named in `usage.unreported`**, sums included.
 - **One failure-body reader** (`error-body.ts`: `detailOf`, and `inBandErrorOf`, whose stated `code`
   outranks the `type`) and one `withoutKey` scrub — the embedder included.
@@ -249,8 +250,8 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
   agent may claim, once (a nested agent starts fresh). The handle is SIGNED (`sealTranscript`)
   and bound to agent, model, tool names and `orgId`. Full rule: `docs/history/ai.md`.
 - **A deferred tool ENDS the run** (`X_AGENT_PARKED`, `As of 2026-12`): the signed `pending` ids are
-  the only calls a handle may leave open; `toolResults` answers all of them or is refused. Never on
-  the last turn, never two calls of one id.
+  the only calls a handle may leave open; `toolResults` answers all or is refused. Never on the last
+  turn, never two calls of one id.
 - **`compact` (default `'auto'`) acts BEFORE a turn on the MEASURED estimate; an overflow gets one
   forced compaction and a re-send**;
   never truncated (`X_AGENT_CONTEXT_EXHAUSTED`). Full rule: `docs/history/ai.md`.

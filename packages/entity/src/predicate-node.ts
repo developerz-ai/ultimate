@@ -113,6 +113,22 @@ export const predicateNodeInvalid = (entityName: string, detail: string): Entity
     fix: `andWhereNode({ or: [{ column, op, value }, …] })   # or { via: { column, entity, target }, where: [ … ] }, { none: … } for the rows with no such row: entity is a registered entity name, column and target its declared properties, at most ${MAX_PREDICATE_DEPTH} levels deep`,
   });
 
+const nodeOfTwoShapes = (entityName: string, shapes: readonly string[]): EntityError =>
+  new EntityError({
+    code: 'X_ENTITY_PREDICATE_NODE_INVALID',
+    cause: `${entityName}: andWhereNode() was handed one node with ${shapes.join(' and ')}, and only one of them would be read: the rows the other keeps out would be answered`,
+    fix: 'andWhereNode({ and: [{ column, op, value }, { or: [ … ] }] })   # one shape a node, side by side in an `and` where all must hold, in an `or` where any may',
+  });
+
+/** What a node is written as. `where` is the second half of a hop, and nothing beside anything else. */
+const shapesOf = (node: Readonly<Record<string, unknown>>): readonly string[] => {
+  const written = (key: string): boolean => node[key] !== undefined;
+  const shapes = ['or', 'and', 'via', 'none'].filter(written).map((key) => `\`${key}\``);
+  if (['column', 'op', 'value'].some(written)) shapes.push('a condition');
+  if (written('where') && !written('via') && !written('none')) shapes.push('`where`');
+  return shapes;
+};
+
 /**
  * The tree as plan predicates, its shape checked on the line the author wrote. Columns are judged
  * later, by `screenPredicates`, against the entity each level is about — a `via`'s inner level is
@@ -120,6 +136,9 @@ export const predicateNodeInvalid = (entityName: string, detail: string): Entity
  */
 export const nodePredicate = (entityName: string, node: unknown, depth = 1): Predicate => {
   if (!isJsonObject(node)) throw predicateNodeInvalid(entityName, 'a node is not an object');
+  const shapes = shapesOf(node);
+  // One would be read and the other not, and what is not read keeps out no row.
+  if (shapes.length > 1) throw nodeOfTwoShapes(entityName, shapes);
   const group = node['or'] !== undefined ? 'or' : node['and'] !== undefined ? 'and' : undefined;
   const hop = node['via'] !== undefined ? 'via' : node['none'] !== undefined ? 'none' : undefined;
   if ((group !== undefined || hop !== undefined) && depth > MAX_PREDICATE_DEPTH) {

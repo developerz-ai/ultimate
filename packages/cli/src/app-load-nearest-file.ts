@@ -51,10 +51,13 @@ export function nearestModule(specifier: string, referrer: string): string | und
   const self = basename(referrer).replace(SCRIPT, '');
   const others = (dir: string): readonly string[] =>
     modulesIn(dir).filter((one) => dir !== from || one !== self);
-  // The very name at another depth, nearest first: `./entity` for `../entity`.
+  // The very path at another depth, nearest first: `../entity` for `./entity`. Its folders with it:
+  // `./billing/policy` is no other slice's `policy`.
+  const folders = dirname(specifier.replace(/^(?:\.\.?\/)+/, ''));
   let dir = from;
   for (let level = 0; level < LEVELS && dirname(dir) !== dir; level += 1, dir = dirname(dir)) {
-    if (others(dir).includes(name)) return asWritten(from, join(dir, name));
+    const at = join(dir, folders);
+    if (others(at).includes(name)) return asWritten(from, join(at, name));
   }
   const beside = nearestName(name, others(dirname(wanted)), editsFor(name));
   return beside === undefined ? undefined : asWritten(from, join(dirname(wanted), beside));

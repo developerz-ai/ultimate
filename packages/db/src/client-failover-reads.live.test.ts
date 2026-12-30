@@ -8,6 +8,7 @@ import { type PostgresClient, postgresClient } from './client';
 import { type MovingAddress, movingAddress } from './moving-address-fixture';
 import { replicatedClient } from './replica-client';
 import { sql } from './sql';
+import { sqlState } from './sqlstate';
 
 const primaryUrl = Bun.env['TEST_DATABASE_URL'] ?? '';
 const standbyUrl = Bun.env['TEST_STANDBY_URL'] ?? '';
@@ -73,10 +74,11 @@ describe.skipIf(primaryUrl === '' || standbyUrl === '')(
 
     test('framed reads left on the old node follow the pool that reached the new primary', async () => {
       const [client, address] = behind(standbyUrl);
+      // The first connection is the framed reads'. The pool dials after it, behind the first read's
+      // back as well, so it reaches the primary, and no write of it is ever refused.
+      address.afterNext = primaryUrl;
       expect(client.keepForFramedReads()).toBe(true);
       expect(await until(true, 3_000, () => framed(client))).toBe(true);
-      address.to = primaryUrl;
-      // The pool dials only now, so it reaches the primary, and no write of it is ever refused.
       expect(await client.one(sql`select pg_is_in_recovery() as standby`)).toEqual({
         standby: false,
       });
@@ -126,9 +128,12 @@ describe.skipIf(primaryUrl === '' || standbyUrl === '')(
       await Bun.sleep(1_500);
       address.to = primaryUrl;
       const notified = async (): Promise<boolean> => {
-        await client.query(
-          sql`select pg_notify(${CHANNEL}, 'one'), pg_notify(${`${CHANNEL}_b`}, 'two')`,
-        );
+        // A pooled connection can be on the old node as well, which refuses a write once (25006).
+        await client
+          .query(sql`select pg_notify(${CHANNEL}, 'one'), pg_notify(${`${CHANNEL}_b`}, 'two')`)
+          .catch((error: unknown) => {
+            if (sqlState(error) !== '25006') throw error;
+          });
         // real-clock: a notification crosses a real server, and one that is lost has no event
         await Bun.sleep(50);
         return heard.includes('one') && heard.includes('two');
@@ -137,19 +142,46 @@ describe.skipIf(primaryUrl === '' || standbyUrl === '')(
       expect(cues).toBeGreaterThan(1);
     }, 15_000);
 
-    test('a pooled connection that dies alone does not cost a listening session its place twice', async () => {
-      const [client, address] = behind(primaryUrl, 10);
+    test('a pooled connection that dies alone costs a quiet session nothing', async () => {
+      const [client] = behind(primaryUrl, 10);
       const heard: string[] = [];
-      await client.listen(CHANNEL, (payload) => heard.push(payload));
+      let cues = 0;
+      await client.listen(
+        CHANNEL,
+        (payload) => heard.push(payload),
+        () => (cues += 1),
+      );
       await client.query(sql`select pg_terminate_backend(pg_backend_pid())`).catch(() => undefined);
-      // real-clock: the driver dials a dead session again on its own time
-      await Bun.sleep(3_000);
-      const settled = address.dials;
+      // Past the bound, ten times as fast: a session that was dialled again would have said so.
       // real-clock: no event says that nothing was dialled
-      await Bun.sleep(1_500);
-      expect(address.dials).toBe(settled);
+      await Bun.sleep(3_000);
+      expect(cues).toBe(1);
       await client.query(sql`select pg_notify(${CHANNEL}, 'still here')`);
       expect(await until(true, 2_000, async () => heard.includes('still here'))).toBe(true);
+    }, 15_000);
+
+    test('a session whose connection is half open is dialled again: the question is not put on it', async () => {
+      const [client, address] = behind(primaryUrl, 10);
+      const heard: string[] = [];
+      let cues = 0;
+      await client.listen(
+        CHANNEL,
+        (payload) => heard.push(payload),
+        () => (cues += 1),
+      );
+      // real-clock: the client's own channel is one more round trip, and says nothing when it is there
+      await Bun.sleep(300);
+      address.freeze();
+      // Another connection is lost, and the client learns nothing of the one that went silent.
+      await client.query(sql`select pg_terminate_backend(pg_backend_pid())`).catch(() => undefined);
+      const notified = async (): Promise<boolean> => {
+        await client.query(sql`select pg_notify(${CHANNEL}, 'again')`);
+        // real-clock: a notification crosses a real server, and one that is lost has no event
+        await Bun.sleep(50);
+        return heard.includes('again');
+      };
+      expect(await until(true, 8_000, notified)).toBe(true);
+      expect(cues).toBeGreaterThan(1);
     }, 15_000);
   },
 );

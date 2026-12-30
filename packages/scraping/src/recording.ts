@@ -29,7 +29,8 @@ export interface PageRecording {
   readonly downloads?: Readonly<Record<string, string>> | undefined;
   /**
    * Click-target selector -> the page that click opens in a tab of its own (`page.popup()`), which
-   * is recorded like any other. An `<a target="_blank">` needs no entry.
+   * is recorded like any other: the click loads it, and fails when it is not there. An
+   * `<a target="_blank">` needs no entry.
    */
   readonly popups?: Readonly<Record<string, string>> | undefined;
   /** The dialogs this page opens, for `page.dialogs()` to list. */

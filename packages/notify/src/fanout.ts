@@ -16,6 +16,7 @@ import { NotifyFanoutTooWideError } from './errors';
 import { openDigest } from './fanout-digest';
 import { allowedBy, eventGate } from './fanout-gate';
 import { settledPool } from './fanout-pool';
+import { keyedBefore } from './fanout-upgrade';
 import type { StepCounts, Tally, Turn, Walk } from './fanout-walk';
 import { chunksOf, countStep, NOBODY, NOTIFY_DELIVERY_WIDTH, sendCounts } from './fanout-walk';
 import type { NotifyEvent, Recipient } from './notification';
@@ -54,8 +55,21 @@ export async function runFanout<Params>(
     at: new Date(open.at),
   };
   const tally: Tally = { delivered: 0, suppressed: 0, skipped: 0, replayed: 0, digested: 0 };
-  const { tenant } = open;
-  const walk: Walk<Params> = { plan, event, audience, tenant, ctx, runId, step, tally };
+  // An `open` that 33.4 recorded names no org. Asked for now: with none, this run took a delivery
+  // another org had made since under the same key for its own, and told nobody.
+  const tenant = open.tenant ?? plan.tenantFor(input.params);
+  const begunBefore = open.tenant === undefined && tenant !== undefined;
+  const walk: Walk<Params> = {
+    plan,
+    event,
+    audience,
+    tenant,
+    begunBefore,
+    ctx,
+    runId,
+    step,
+    tally,
+  };
 
   const agenda: Turn[] = plan.deliveries.map((delivery) => ({
     at: open.at + delivery.waitMs,
@@ -225,23 +239,27 @@ async function deliverChunk<Params>(
     NOTIFY_DELIVERY_WIDTH,
     signal,
     async (recipient, abort): Promise<{ readonly failed: unknown } | boolean> => {
+      const claim = {
+        notifier: walk.plan.name,
+        key: event.key,
+        recipient: recipient.id,
+        channel: channel.name,
+        tenant: walk.tenant,
+      };
       try {
         return await attemptDelivery(
           {
             ledger: notifyStores().ledger,
-            claim: {
-              notifier: walk.plan.name,
-              key: event.key,
-              recipient: recipient.id,
-              channel: channel.name,
-              tenant: walk.tenant,
-            },
+            claim,
             notifier: walk.plan.name,
             channel: channel.name,
             recipients: 1,
             ctx,
-            send: (stop) =>
-              channel.deliver({ ctx, recipient, event, batch: [event], signal: stop }),
+            send: async (stop) =>
+              channel.deliver({
+                ...{ ctx, recipient, event, batch: [event], signal: stop },
+                ...(await keyedBefore(walk, claim)),
+              }),
           },
           abort,
         );

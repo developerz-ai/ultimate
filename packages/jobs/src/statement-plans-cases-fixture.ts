@@ -19,7 +19,6 @@ import {
   SQL_JOB_LIST,
   SQL_JOB_LIST_BEFORE,
   SQL_JOB_LIVE_HOLDER,
-  SQL_JOB_REQUEUE,
 } from './driver-pg-jobs-sql';
 import { SQL_BURY_NEXT } from './driver-pg-next-run-sql';
 import {
@@ -281,7 +280,6 @@ export const planned = (NOW: number): Readonly<Record<string, PlannedStatement>>
     cases: one(listParams({ 7: NOW - DAY, 8: SEEDED.dead })),
   },
   SQL_JOB_DEAD_LETTERS: { sql: SQL_JOB_DEAD_LETTERS, cases: one([50]) },
-  SQL_JOB_REQUEUE: { sql: SQL_JOB_REQUEUE, cases: one([SEEDED.dead, 'charge', true]) },
   SQL_JOB_LIVE_HOLDER: {
     sql: SQL_JOB_LIVE_HOLDER,
     cases: one(['mail.send', 'org-3', 'named:dead', SEEDED.dead]),

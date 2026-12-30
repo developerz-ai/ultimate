@@ -1,4 +1,5 @@
-// The finding of a failed deploy step: a missing image is a build to run, anything else a rerun.
+// The finding of a failed deploy step: a missing image is a build to run, one a registry will not
+// show a login, anything else a rerun.
 
 import { describe, expect, test } from 'bun:test';
 import { stepFailed } from './deploy-step-failed';
@@ -16,6 +17,20 @@ describe('unit · a failed deploy step', () => {
     const finding = failed(output);
     expect(finding.fix).toStartWith('x build --target docker --tag ultimate-app:dev   #');
     expect(finding.cause).toBe(`role "migrate" step exited 1: ${output}`);
+  });
+
+  // Docker's words are the same as above; the reference says there is a registry to ask.
+  test.each([
+    ['ghcr.io/acme/app:1', 'docker login ghcr.io'],
+    ['localhost:5000/app:1', 'docker login localhost:5000'],
+    ['acme/app:1', 'docker login'],
+  ])('a pull a registry denies: %s', (image, login) => {
+    const { fix } = failed(
+      `Error response from daemon: pull access denied for ${image}, repository does not exist or may require 'docker login'`,
+      image,
+    );
+    expect(fix).toStartWith(`${login}   #`);
+    expect(fix).toEndWith(`x build --target docker --tag ${image}`);
   });
 
   test.each([

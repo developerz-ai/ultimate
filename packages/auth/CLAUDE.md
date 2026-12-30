@@ -139,10 +139,9 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - **`listUsersByOrg` orders by byte**: `collate "C"` in Postgres, a code-point compare in memory —
   never `localeCompare`, never UTF-16 `<` (`list-users-order.live.test.ts`, on an `en_US` db).
 - Every `AuthAdapter` member is REQUIRED (a missing one is a compile error at `defineAuth`), except
-  `getSessionWithUser`, `findUsersByIds`, `findVerification`, `listApiKeysByOrg`, `replacePasswordHash`,
-  `replaceSecondFactor` and `removeFromOrg`, with fallbacks (`adapter-gaps.ts` names the last three);
-  `listSessionsCreatedBefore` (without it no `ended` is announced); `renamePasskey`, whose one caller
-  refuses.
+  `getSessionWithUser`, `findUsersByIds`, `findVerification`, `listApiKeysByOrg`, `replacePasswordHash`
+  and `removeFromOrg`, with fallbacks; `listSessionsCreatedBefore` (without it no `ended` is announced);
+  `replaceSecondFactor` and `renamePasskey`, whose one caller refuses (`adapter-gaps.ts`).
 - **An org's keys are listed by `listOrgApiKeys`**: a page, ended keys marked, the hash never
   selected. A key's `name` is no part of token, hash or actor (`display-name.ts`).
 - **An api key is its owner's credential**: `verifyApiKey` re-reads the owner after the secret
@@ -150,7 +149,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   `true` is yes); `disableUser` and `removeFromOrg` revoke their keys. `grantsOf` gets the key's org. †
 - **A sign-in writes its session, then reads the account; a password change or a disable writes the
   account, then sweeps.** Each AFTER its COMMIT (`after-commit.ts`: again on the outermost): one
-  sees the other. It lists before `withTransaction` answers. No lock: it pins a connection.
+  sees the other. An enrolment ends them IN its write. It lists before `withTransaction` answers. No lock: it pins a connection.
   A challenge seals the hash digest.
 - **Every credential read is the primary's** (`primary-client.ts`); `findUsersByIds` alone is routed.
 - **A session sweep runs twice** (`sweptTwice`): one DELETE misses what an open transaction rotated.
@@ -246,7 +245,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `saml-*.ts` | SAML adapter: strict XML reader, exc-c14n, XML-DSig, response checks, metadata, AuthnRequest |
 | `saml-test-idp.ts` / `saml-test-signer.ts` (`./saml-test-idp`) | the in-process test IdP and signer, SHIPPED: every SAML test signs with it. Never on `.` |
 | `mfa-enrolment.ts` / `totp-enrolment.ts` | `requiredFor` and whom it holds back; `confirmTotpEnrolment` |
-| `second-factor.ts` | a metered guess; a claimed write |
+| `second-factor.ts` | a metered guess |
 
 ```bash
 bun test ./packages/auth/

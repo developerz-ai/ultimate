@@ -3,6 +3,7 @@
 // an optional member until the next major; an adapter without one is not asked.
 
 import { expect } from 'bun:test';
+import type { AuthSession } from '@ultimat3/auth';
 import { issueApiKey } from '@ultimat3/auth';
 import type { AuthAdapterCheck } from './auth-adapter-conformance-support';
 import { seedUser, userId } from './auth-adapter-conformance-support';
@@ -55,6 +56,49 @@ export const AUTH_ADAPTER_RACE_CHECKS: readonly AuthAdapterCheck[] = [
       }
       // An account that has one is not one that has none.
       expect(await adapter.replaceSecondFactor(ada, null, factor('no'))).toBeNull();
+    },
+  },
+  {
+    name: 'replaceSecondFactor ends every session of the user in the same step, but for the one that goes on',
+    async run({ adapter }) {
+      if (adapter.replaceSecondFactor === undefined) return;
+      const [ada, grace] = [await seedUser(adapter), await seedUser(adapter)];
+      const session = (userId: string, mfaSatisfied = false): AuthSession => ({
+        id: crypto.randomUUID(),
+        userId,
+        tokenHash: crypto.randomUUID(),
+        createdAt: new Date('2026-08-01T00:00:00.000Z'),
+        absoluteExpiresAt: new Date('2099-01-01T00:00:00.000Z'),
+        lastSeenAt: new Date('2026-08-01T00:00:00.000Z'),
+        ip: null,
+        userAgent: null,
+        mfaSatisfied,
+      });
+      const [mine, other, hers] = [session(ada), session(ada), session(grace)];
+      for (const one of [mine, other, hers]) await adapter.createSession(one);
+      const live = async (of: string) =>
+        (await adapter.listSessions(of)).map(({ id }) => id).sort();
+      const factor = { mfaSecret: 'sealed', recoveryCodeHashes: ['code'] };
+      const to = session(ada, true);
+      // Not a session of theirs: no factor is written, and nobody is signed out.
+      expect(
+        await adapter.replaceSecondFactor(ada, null, factor, { from: hers.id, to }),
+      ).toBeNull();
+      expect((await adapter.findUserById(ada))?.mfaSecret).toBeNull();
+      expect(await live(ada)).toEqual([mine.id, other.id].sort());
+      const wrote = await adapter.replaceSecondFactor(ada, null, factor, { from: mine.id, to });
+      expect(wrote).toMatchObject(factor);
+      expect(await adapter.getSession(to.id)).toMatchObject({ userId: ada, mfaSatisfied: true });
+      expect([await live(ada), await live(grace)]).toEqual([[to.id], [hers.id]]);
+      // A recovery code shown for it: one the row does not hold writes nothing and signs nobody out.
+      const [next, then] = [session(ada, true), { mfaSecret: 'next', recoveryCodeHashes: ['new'] }];
+      const over = (spends: string) =>
+        adapter.replaceSecondFactor?.(ada, 'sealed', then, { from: to.id, to: next, spends });
+      expect(await over('not-a-code')).toBeNull();
+      expect(await adapter.findUserById(ada)).toMatchObject(factor);
+      expect(await live(ada)).toEqual([to.id]);
+      expect(await over('code')).toMatchObject(then);
+      expect(await live(ada)).toEqual([next.id]);
     },
   },
   {

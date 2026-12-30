@@ -10,7 +10,8 @@
 
 - `@ultimat3/testing`: `await failureOf(call)` is the error a call was refused with, and fails the test when the call answered; `await until(() => done)` waits for a condition, bounded, in place of a guessed number of ticks ([how](https://github.com/developerz-ai/ultimate/wiki/Testing#what-a-call-was-refused-with-and-waiting-for-a-condition)).
 - `@ultimat3/testing`: `entityDriverConformance` asks a driver for the `none` hop, `aggregateBy` and `countDistinct`, and `authAdapterConformance` for an org's keys and, where the adapter has `replaceSecondFactor`, that of ten enrolments at once one is written. A driver of your own that breaks one is told in a `test warning` and stays green until the next major.
-- `@ultimat3/testing`: `transportConformance` asks how long a member lasts, and `cacheTierConformance` whether an entry expires. The same warning.
+- `@ultimat3/testing`: `jobDriverConformance` asks a driver that has `holderIds` or `behind`, both new in this release, what each answers for a job that waits, runs, has ended or is not there. A driver without them is not asked.
+- `@ultimat3/testing`: `transportConformance` asks how long a member lasts, and `cacheTierConformance` whether an entry expires. Told in a `test warning` too.
 - `@ultimat3/testing`: a test says so when a mock answered a redirect that the real `fetch` would have followed ([the lines](https://github.com/developerz-ai/ultimate/wiki/Testing#a-warning-on-a-green-test)).
 - `@ultimat3/testing`: a user of `fakeSamlIdentityProvider` takes `sessionNotOnOrAfter`, when the IdP's session for them ends.
 

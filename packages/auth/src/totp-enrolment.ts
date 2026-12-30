@@ -2,22 +2,32 @@
 // The first code proves the new phone, a code of the one in use that its owner is asking, and only the
 // session that showed them goes on: every other one was opened with less than this account now asks for.
 
-import { type Actor, type SealKeySource, timingSafeEqual } from '@ultimat3/core';
-import type { AuthSession, AuthUser } from './adapter';
-import { sweepAfterCommit } from './after-commit';
+import { type Actor, backoffDelay, type SealKeySource } from '@ultimat3/core';
+import { currentTx, isRetryableState } from '@ultimat3/db';
+import type { AuthAdapter, AuthSession, AuthUser } from './adapter';
+import { noteOpened, sweepAgain, writesInTransaction } from './after-commit';
 import type { Auth, LoginResult } from './auth';
-import { AuthError, sessionUnknown } from './errors';
-import { generateRecoveryCodes, recoveryCodeHash, verifyTotp } from './mfa';
+import { type AuthError, sessionUnknown } from './errors';
+import { generateRecoveryCodes, verifyTotp } from './mfa';
 import { sealedTotpSecret } from './mfa-secret';
+import { provePassword } from './password-proof';
 import { resolveActor } from './policy-bridge';
-import { hasAuthenticator, proveSecondFactor, writeSecondFactor } from './second-factor';
 import {
-  type IssuedSession,
-  remainingMaxAgeSeconds,
-  rotateSession,
-  sessionCookie,
-} from './session';
-import { endUserSessions } from './session-events';
+  hasAuthenticator,
+  holdsCode,
+  proveSecondFactor,
+  recoveryHashOf,
+  sameFactor,
+} from './second-factor';
+import { newSession, remainingMaxAgeSeconds, replacing, sessionCookie } from './session';
+import { announceSessionEvent } from './session-events';
+import { currentCodeOwed, freshSignInOwed, oneStepMissing } from './totp-enrolment-refusals';
+
+/**
+ * How long a sign-in is recent enough to add the first authenticator on. Long enough to fetch an app and scan
+ * the code; a cookie lifted later than that is worth no phone.
+ */
+export const RECENT_SIGN_IN_MS = 15 * 60_000;
 
 export interface ConfirmTotpEnrolmentInput {
   /** Who is asking, off the request: `ctx.actor`. Never an id a form posted. */
@@ -31,7 +41,12 @@ export interface ConfirmTotpEnrolmentInput {
    * where the phone is lost. Not read where there is none.
    */
   readonly currentCode?: string | undefined;
-  /** The caller's address: a wrong `currentCode` counts against it, as a wrong code at a sign-in does. */
+  /**
+   * Where the account has none and this sign-in is older than `RECENT_SIGN_IN_MS`: the password. Not read
+   * otherwise. Somebody with no password signs in again.
+   */
+  readonly currentPassword?: string | undefined;
+  /** The caller's address: a wrong `currentCode` or password counts against it, as one at a sign-in does. */
   readonly ip?: string | null | undefined;
 }
 
@@ -39,28 +54,41 @@ export interface ConfirmTotpEnrolmentInput {
 export interface ConfirmedTotpEnrolment extends LoginResult {
   /** Shown ONCE. Any code made before this is gone with the authenticator it was for. */
   readonly recoveryCodes: readonly string[];
+  /** The others signed in just before the write, and any stored in that same moment. */
   readonly sessionsRevoked: number;
 }
 
 /**
  * The secret stored, new recovery codes with it, this session rotated to one that has shown its second
- * factor, and every other session of the account ended. `null` when the code does not match the secret,
- * or was spent: nothing changed, no recovery code is gone, ask for the next one. Of two calls at once the
- * first to write counts, and the other is refused like one with no `currentCode`.
+ * factor, and every other session of the account ended, in one step of the adapter's. `null` when the code
+ * does not match the secret, or was spent: nothing changed, no recovery code is gone, ask for the next one. Of
+ * two calls at once the first to write counts, and the other is refused like one with no `currentCode`.
  *
  * Refused `X_UNAUTHENTICATED` for a caller with no sign-in session of their own (an api key, somebody
  * impersonating), and `X_MFA_REQUIRED` where the account has an authenticator and `currentCode` is not its
  * code: a session may be older than the authenticator and opened with the password alone, and `mfaSatisfied`
- * says that nothing was owed then, not that this one was shown. Guesses lock the account (`X_ACCOUNT_LOCKED`).
+ * says that nothing was owed then, not that this one was shown. The same code where it has none, and the
+ * sign-in is not recent and `currentPassword` is not the password: `meta.field` says which of the two to ask
+ * for, `null` for a sign-in. Guesses lock the account (`X_ACCOUNT_LOCKED`).
  */
 export async function confirmTotpEnrolment(
   auth: Auth,
-  { actor, secret, code, currentCode, ip }: ConfirmTotpEnrolmentInput,
+  { actor, secret, code, currentCode, currentPassword, ip }: ConfirmTotpEnrolmentInput,
   keys: SealKeySource = {},
 ): Promise<ConfirmedTotpEnrolment | null> {
+  const { adapter } = auth;
+  // Before a code is spent.
+  if (!canReplace(adapter)) throw oneStepMissing(adapter.name);
   const { user, session } = await ownSession(auth, actor);
-  const shown = typeof currentCode === 'string' && currentCode.trim() !== '' ? currentCode : null;
-  if (hasAuthenticator(user) && shown === null) throw currentCodeOwed('missing');
+  const shown = given(currentCode);
+  const password = given(currentPassword);
+  // By the sign-in: a rotation gives a session a new id and the birth it had.
+  const recent = auth.clock.now().getTime() - session.createdAt.getTime() < RECENT_SIGN_IN_MS;
+  if (hasAuthenticator(user)) {
+    if (shown === null) throw currentCodeOwed('missing');
+  } else if (!recent && (password === null || user.passwordHash === null)) {
+    throw freshSignInOwed(user, 'missing');
+  }
   // Sealed before anything ends: no master key, or no secret, is refused with the sessions intact.
   const mfaSecret = await sealedTotpSecret(secret, keys, 'confirmTotpEnrolment');
   const now = auth.clock.now();
@@ -68,41 +96,43 @@ export async function confirmTotpEnrolment(
   if (!verdict.ok || verdict.step === null) return null;
   const { step } = verdict;
   if (hasAuthenticator(user) && shown !== null) {
-    // After the new code is checked, so a typo there spends neither the current one nor a recovery code.
-    const guess = await proveSecondFactor(auth, user, shown, { ...keys, ip, newStep: step });
+    // After the new code is checked, so a typo there spends neither the current one nor a recovery code. That
+    // one goes with the write, which may still be refused or fail, and the last of them opens nothing twice.
+    const options = { ...keys, ip, newStep: step, leavesRecoveryCode: true };
+    const guess = await proveSecondFactor(auth, user, shown, options);
     if (guess === 'rejected') throw currentCodeOwed('rejected');
     if (guess === 'spent') return null;
-  } else if ((await auth.totpReplay.claim(user.id, step, now)) !== true) return null;
-
-  const { adapter } = auth;
-  const recovery = generateRecoveryCodes();
-  // The write is the claim, over the authenticator this call read and no other: of two at once the first
-  // wins, and the second is told, with nothing of the first one's touched. The account before the sessions,
-  // as a password change takes them, so two transactions wait for each other here and never in a ring.
-  const next = { mfaSecret, recoveryCodeHashes: recovery.hashes };
-  const stored = await writeSecondFactor(auth, user.id, user.mfaSecret, next);
-  if (stored === null) throw currentCodeOwed('overtaken');
-  let issued: IssuedSession;
-  let sessionsRevoked: number;
-  try {
-    // Refuses a session ended since it was read: a sign-out everywhere, or a password reset.
-    issued = await rotateSession(auth.sessions, session, { mfaSatisfied: true });
-    // A sign-in this does not find was written after the secret, and finds that (`openSignIn`).
-    sessionsRevoked = await endUserSessions(adapter, user.id, issued.session.id);
-  } catch (thrown) {
-    // Whoever this session was ended for must not find its phone on the account. A recovery code stays spent.
-    const used = recoveryCodeHash(shown ?? '');
-    const recoveryCodeHashes = user.recoveryCodeHashes.filter(
-      (hash) => !timingSafeEqual(hash, used),
-    );
-    const before = { mfaSecret: user.mfaSecret, recoveryCodeHashes };
-    // What was thrown is what the caller has to hear. A store that is down, or a transaction already lost,
-    // takes nothing back here; the transaction does that itself.
-    await writeSecondFactor(auth, user.id, mfaSecret, before).catch(() => undefined);
-    throw thrown;
+  } else {
+    if (!recent && !(await provePassword(auth, user, password ?? '', ip ?? null))) {
+      throw freshSignInOwed(user, 'rejected');
+    }
+    if ((await auth.totpReplay.claim(user.id, step, now)) !== true) return null;
   }
-  // And whoever signed in while a transaction held all this back, on the account as it was.
-  sweepAfterCommit(adapter, user.id, issued.session.id);
+
+  const recovery = generateRecoveryCodes();
+  const next = { mfaSecret, recoveryCodeHashes: recovery.hashes };
+  // Stored by the write below and by nothing else.
+  const issued = newSession(auth.sessions, replacing(session, { mfaSatisfied: true }));
+  const theirs = await adapter.listSessions(user.id);
+  const spends = (hasAuthenticator(user) && shown !== null && recoveryHashOf(shown)) || undefined;
+  // One step for all of it: the phone and its codes, this session under its new id, the end of every other.
+  // Over the authenticator this call read and no other, so of two at once the first wins and the second is told.
+  const goesOn = { from: session.id, to: issued.session, spends };
+  const stored = await unlessBrokenOff(adapter, () =>
+    adapter.replaceSecondFactor(user.id, user.mfaSecret, next, goesOn),
+  );
+  if (stored === null) throw await notStored(auth, user, spends);
+  noteOpened(issued.session);
+  // Said now that it is so, and of nobody whose write was refused: first what hung off this session moves to
+  // its new id, then the sweep says that every other one is over.
+  await announceSessionEvent({
+    kind: 'rotated',
+    userId: user.id,
+    from: session.id,
+    to: issued.session.id,
+  });
+  // A sign-in stored in the moment of the write was past its own look at the account, and unseen by it.
+  const late = await sweepAgain(adapter, user.id, issued.session.id);
   return {
     actor: resolveActor({ kind: 'user', user: stored, session: issued.session }),
     session: issued.session,
@@ -111,29 +141,49 @@ export async function confirmTotpEnrolment(
       maxAgeSeconds: remainingMaxAgeSeconds(issued.session, now),
     }),
     recoveryCodes: recovery.codes,
-    sessionsRevoked,
+    sessionsRevoked: theirs.filter(({ id }) => id !== session.id).length + late,
   };
 }
 
-/** One code for all, so a page asks for the field either way; which it was is in the cause. */
-const OWED = {
-  missing:
-    'this account already has an authenticator, and replacing it takes a code of that one: a session may be older than the authenticator, and never have shown one',
-  rejected:
-    'this account already has an authenticator, and currentCode is not a code of it, or one already used',
-  overtaken:
-    'another authenticator was set on this account while this call was under way, and replacing that one takes a code of it: nothing this call was given was stored',
-} as const;
+/** What a page posted, `null` for an empty field. */
+const given = (posted: string | undefined): string | null =>
+  typeof posted === 'string' && posted.trim() !== '' ? posted : null;
 
-const currentCodeOwed = (why: keyof typeof OWED): AuthError =>
-  new AuthError({
-    code: 'X_MFA_REQUIRED',
-    cause: OWED[why],
-    fix: 'await confirmTotpEnrolment(auth, { actor, secret, code, currentCode })   // currentCode: what the authenticator in use shows now, or one recovery code where the phone is lost',
-    callerFix:
-      'enter the code your current authenticator app shows now, or one of your recovery codes if you no longer have it',
-    meta: { field: 'currentCode' },
-  });
+/**
+ * `write`, asked again where Postgres broke it off to end a deadlock: it is undone whole then, so it is the
+ * same claim once more. Never inside a transaction, which is lost with it and its owner's to run again, and
+ * for no other failure: after a lost answer it may be written, and asked again it would find itself in its way.
+ */
+async function unlessBrokenOff<T>(adapter: AuthAdapter, write: () => Promise<T>): Promise<T> {
+  const again = currentTx() === undefined && !writesInTransaction(adapter) ? 2 : 0;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await write();
+    } catch (thrown) {
+      if (attempt === again || !isRetryableState(thrown)) throw thrown;
+      await Bun.sleep(backoffDelay({ attempt: attempt + 1, base: 10, max: 100, jitter: 'full' }));
+    }
+  }
+}
+
+/** Why the write found nothing to write over: another authenticator, a code used since, a session ended since. */
+async function notStored(
+  { adapter }: Auth,
+  read: AuthUser,
+  spends: string | undefined,
+): Promise<AuthError> {
+  const now = await adapter.findUserById(read.id);
+  if (now === null) return sessionUnknown();
+  if (!sameFactor(now.mfaSecret, read.mfaSecret)) return currentCodeOwed('overtaken');
+  return spends !== undefined && !holdsCode(now, spends)
+    ? currentCodeOwed('rejected')
+    : sessionUnknown();
+}
+
+const canReplace = (
+  adapter: AuthAdapter,
+): adapter is AuthAdapter & Required<Pick<AuthAdapter, 'replaceSecondFactor'>> =>
+  adapter.replaceSecondFactor !== undefined;
 
 /** The live session this actor signed in with, and its account. One refusal for every way there is none. */
 async function ownSession(

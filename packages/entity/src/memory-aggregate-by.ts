@@ -2,7 +2,13 @@
 // group column (`value-key.ts`: a set that answers what `=` answers) and by their bucket of time,
 // then every measure folded over each group exactly as `aggregate({ … })` folds the whole chain.
 
-import { type GroupedReads, groupKeyValue, groupsFrom, planAggregateBy } from './aggregate-by';
+import {
+  assertGroupCount,
+  type GroupedReads,
+  groupKeyValue,
+  groupsFrom,
+  planAggregateBy,
+} from './aggregate-by';
 import { valueAt } from './cursor';
 import type { EntityCore } from './entity';
 import { measuresOf } from './memory-measures';
@@ -43,8 +49,12 @@ export const memoryAggregateBy = <Row>(
         ),
       ]);
       const group = groups.get(filed);
-      if (group === undefined) groups.set(filed, { values, bucket, rows: [row] });
-      else group.rows.push(row);
+      if (group !== undefined) {
+        group.rows.push(row);
+        continue;
+      }
+      groups.set(filed, { values, bucket, rows: [row] });
+      assertGroupCount(entity, plan, groups.size);
     }
     return groupsFrom(
       entity,

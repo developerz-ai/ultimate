@@ -26,6 +26,12 @@ describe('unit · codemod docker-patches', () => {
       'one that copies the folder itself',
       'COPY package.json bun.lock ./\nCOPY patches ./patches\n',
     ],
+    [
+      'one that only quotes the line',
+      `# was: ${TODAY.split('\n')
+        .find((line) => line.startsWith('RUN find'))
+        ?.replace(KEPT, '')}\nCOPY package.json ./\n`,
+    ],
     ['one whose find keeps other names', "RUN find . ! -type d ! -name '*.json' -delete\n"],
   ])('%s is left as it is', async (_name, held) => {
     const app = memoryCodemodApp({ [PATH]: held });

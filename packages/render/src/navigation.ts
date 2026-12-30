@@ -357,9 +357,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
           doc.head.append(fresh);
           owned.add(fresh);
         });
-        await runScripts([...done.body.querySelectorAll('script')], ran, (fresh, inert) =>
-          inert.replaceWith(fresh),
-        );
+        await runScripts([...done.body.querySelectorAll('script')], ran);
         landFocus(doc, live, hold);
         // The address, not `landed`: a refusal shown in place stands at its form's page.
         arrived(win.location.href);
@@ -371,6 +369,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
           unread = null;
         }
       } catch {
+        // Not the visitor's page any more, 30 s after a script of it stalled: the newer one stands.
+        if (mine.signal.aborted) return;
         // A swap that failed part-way leaves a page nobody rendered: a GET is loaded for real; a
         // POST's answer cannot be asked for again, so the visitor is told and shown this page.
         if (method === 'GET') {

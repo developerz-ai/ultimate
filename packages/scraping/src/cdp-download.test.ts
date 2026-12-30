@@ -12,6 +12,7 @@ import {
 } from './cdp-download';
 import { type FakeCdpPageInit, fakeCdpBrowser } from './cdp-fake-fixture';
 import type { CdpPageLike } from './cdp-port';
+import { tabBook } from './cdp-tab-book';
 import { cdpTarget } from './cdp-target';
 
 const URL_A = 'https://shop.test/orders';
@@ -264,7 +265,8 @@ describe('unit · a file is stamped when it BEGAN, not when its bytes arrived', 
           answer = resolve;
         }),
     } as unknown as CdpPageLike;
-    const catcher = downloadCatcher({ page, clock: frozenClock() });
+    const tabs = tabBook(page);
+    const catcher = downloadCatcher({ page, clock: frozenClock(), tabs });
     let willBegin: (payload: unknown) => void = () => undefined;
     await catcher.arm({
       send: () => Promise.resolve({}),
@@ -274,10 +276,11 @@ describe('unit · a file is stamped when it BEGAN, not when its bytes arrived', 
       },
     });
     willBegin({ url: 'blob:https://shop.test/1', suggestedFilename: 'old.txt' });
+    tabs.mark(page);
     catcher.mark(page);
     answer(btoa('old'));
     await Promise.resolve();
-    expect(await codeOf(catcher.next(100, URL_A))).toBe('X_SCRAPE_DOWNLOAD_TIMEOUT');
+    expect(await codeOf(catcher.next(page, 100, URL_A))).toBe('X_SCRAPE_DOWNLOAD_TIMEOUT');
   });
 });
 

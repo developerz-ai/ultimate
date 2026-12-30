@@ -2,7 +2,7 @@
 // up to `through`, its last sequence was N" — its subject, its bytes, its decode, and the publish.
 // A sync node reads it so the next run, in another process, chains on instead of re-snapshotting.
 
-import { logger, renderThrowable } from '@ultimat3/core';
+import { fingerprint, logger, renderThrowable } from '@ultimat3/core';
 import type { ChangeFeed } from './changefeed';
 import type { Transport } from './fanout';
 import type { DeadlineOutcome } from './replicator-deadline';
@@ -25,11 +25,21 @@ export interface Handover {
   readonly through: string;
   /** Where the run resumed — read only when it published nothing (`seq` 1). */
   readonly from?: string;
+  /** Which tables the run published (`carriesOf`). */
+  readonly carries?: string | undefined;
 }
 
+/**
+ * The tables a feed delivers, short enough to say with every confirm and the same whatever their order;
+ * `undefined` for a feed that does not name them.
+ */
+export const carriesOf = ({ tables }: Pick<ChangeFeed, 'tables'>): string | undefined =>
+  tables === undefined ? undefined : fingerprint([...tables].sort());
+
 export function encodeHandover(handover: Handover): string {
-  const { producer, seq, through, from } = handover;
-  return `${PREFIX}${JSON.stringify({ producer, seq, through, ...(from === undefined ? {} : { from }) }).slice(1)}`;
+  const { producer, seq, through, from, carries } = handover;
+  // `JSON.stringify` leaves out a member that is `undefined`.
+  return `${PREFIX}${JSON.stringify({ producer, seq, through, from, carries }).slice(1)}`;
 }
 
 /** The handover, or `null` for every other payload — a change envelope and a resync included. */
@@ -43,11 +53,18 @@ export function parseHandover(payload: string): Handover | null {
       seq?: unknown;
       through?: unknown;
       from?: unknown;
+      carries?: unknown;
     };
-    const { producer, seq, through, from } = shape;
+    const { producer, seq, through, from, carries } = shape;
     if (typeof producer !== 'string' || typeof through !== 'string') return null;
     if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 1) return null;
-    return { producer, seq, through, ...(typeof from === 'string' ? { from } : {}) };
+    return {
+      producer,
+      seq,
+      through,
+      ...(typeof from === 'string' ? { from } : {}),
+      ...(typeof carries === 'string' ? { carries } : {}),
+    };
   } catch {
     return null;
   }
@@ -75,6 +92,7 @@ export async function handOver(args: HandOverArgs): Promise<void> {
     producer: args.producer,
     seq: args.published + 1,
     through,
+    carries: carriesOf(args.feed),
     ...(args.published === 0 && args.from !== undefined ? { from: args.from } : {}),
   });
   const outcome = await args.bounded(args.transport.publish(HANDOVER_SUBJECT, payload));

@@ -129,6 +129,33 @@ describe('unit · restored localStorage lands on the session ORIGIN, never on ab
     expect(storageWrites(rec.calls)).toHaveLength(1);
   });
 
+  test('a sandboxed document on the origin has no storage: the next page gets it', async () => {
+    const { rec, target } = open();
+    const page = await target;
+    await page.restore(SESSION);
+    const written: string[] = [];
+    let sandboxed = true;
+    // The expression is run, with the storage a real Chrome gives each of the two documents.
+    const storage = { setItem: (key: string, value: string) => written.push(`${key}=${value}`) };
+    const scope = {
+      get localStorage(): typeof storage {
+        if (sandboxed) throw new DOMException('The document is sandboxed.', 'SecurityError');
+        return storage;
+      },
+    };
+    rec.page.evaluate = (expression) =>
+      Promise.resolve(new Function('scope', `with (scope) { return ${expression}; }`)(scope));
+    await page.goto('https://shop.test/embed', { timeoutMs: 1_000 });
+    expect(written).toEqual([]);
+    sandboxed = false;
+    for (const path of ['a', 'b']) {
+      await page.goto(`https://shop.test/${path}`, { timeoutMs: 1_000 });
+    }
+    expect(written).toEqual(
+      Object.entries(SESSION.storage).map(([key, value]) => `${key}=${value}`),
+    );
+  });
+
   test('it is written once, not on every navigation', async () => {
     const { rec, target } = open();
     const page = await target;

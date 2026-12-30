@@ -33,6 +33,8 @@ export interface Tail {
   readonly through?: string;
   /** Where the run resumed — read only while it has published nothing. */
   readonly from?: string;
+  /** Which tables the run publishes (`carriesOf`): a node that joined meanwhile hears it here. */
+  readonly carries?: string | undefined;
   /**
    * Said on the confirm timer, with nothing known to have gone wrong. A node that has never read a
    * replicator run takes the count from it; from any OTHER tail it re-reads, because a run that
@@ -44,12 +46,13 @@ export interface Tail {
 }
 
 export function encodeTail(tail: Tail): string {
-  const { producer, sent, through, from, beat, source } = tail;
+  const { producer, sent, through, from, carries, beat, source } = tail;
   return `${PREFIX}${JSON.stringify({
     producer,
     sent,
     ...(through === undefined ? {} : { through }),
     ...(from === undefined ? {} : { from }),
+    ...(carries === undefined ? {} : { carries }),
     ...(beat === true ? { beat } : {}),
     ...(source === undefined ? {} : { source }),
   }).slice(1)}`;
@@ -61,7 +64,7 @@ export function parseTail(payload: string): Tail | null {
   try {
     const parsed: unknown = JSON.parse(payload);
     if (typeof parsed !== 'object' || parsed === null) return null;
-    const { producer, sent, through, from, beat, source } = parsed as {
+    const { producer, sent, through, from, carries, beat, source } = parsed as {
       [K in keyof Tail]?: unknown;
     };
     if (typeof producer !== 'string') return null;
@@ -71,6 +74,7 @@ export function parseTail(payload: string): Tail | null {
       sent,
       ...(typeof through === 'string' ? { through } : {}),
       ...(typeof from === 'string' ? { from } : {}),
+      ...(typeof carries === 'string' ? { carries } : {}),
       ...(beat === true ? { beat } : {}),
       ...(source === 'publisher' ? { source } : {}),
     };

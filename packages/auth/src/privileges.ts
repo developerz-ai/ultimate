@@ -3,7 +3,7 @@
 // ends every other session the user holds.
 
 import type { AuthUser, UserInOrg, UserPatch } from './adapter';
-import { sweepAfterCommit } from './after-commit';
+import { sweepAfterCommit, writesInTransaction } from './after-commit';
 import type { Auth } from './auth';
 import { authWriteFailed } from './errors';
 import { assertNotHeld } from './oauth-link-rules';
@@ -94,6 +94,16 @@ export async function changePrivileges(
     const holder = await auth.adapter.findUserById(userId);
     if (holder !== null) await assertNotHeld(auth, holder);
   }
+  let sessionsRevoked = 0;
+  // With no transaction to hold them together the write and the sweep below are two commits, and a process
+  // that died between them would leave every session of the old password good beside the new one. Ended before
+  // it as well, what a crash leaves is people signed out. An adapter that cannot say it writes in a
+  // transaction (a wrapper of the app's own) is swept here inside one too. That costs two deletes and one more
+  // announcement, and it takes the sessions before the account: a password change and an enrolment of one
+  // person in two such transactions can deadlock, where Postgres breaks one off (`X_DB_SERIALIZATION_FAILURE`).
+  if (credentialChanged && !writesInTransaction(auth.adapter)) {
+    sessionsRevoked += await endUserSessions(auth.adapter, userId, own?.id ?? null);
+  }
   const user = await auth.adapter.updateUser(userId, patch, from);
   if (user === null) return null;
   if (changed.length === 0) return { user, changed, sessionsRevoked: 0 };
@@ -103,9 +113,8 @@ export async function changePrivileges(
   // Every OTHER session ends BEFORE the rotation, keyed on the caller's current id (which the
   // rotation deletes anyway). Rotation refuses a session that is already gone, and a password
   // change must not leave the lifted cookies it was made to kill alive because of that refusal.
-  let sessionsRevoked = 0;
   if (credentialChanged) {
-    sessionsRevoked = await endUserSessions(auth.adapter, userId, own?.id ?? null);
+    sessionsRevoked += await endUserSessions(auth.adapter, userId, own?.id ?? null);
   }
   const issued =
     own !== undefined && auth.sessions.policy.rotateOnPrivilegeChange

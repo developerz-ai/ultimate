@@ -472,11 +472,11 @@ export const invoiceMonth = job({
 
 | Question | Answer |
 |---|---|
-| A crash while they are sent | the next attempt goes on with the list on record. None is sent twice, not even one that has finished by then, and none is forgotten, though `inputs` would no longer name it |
+| A crash while they are sent | the next attempt goes on with the list on record. None is forgotten, though `inputs` would no longer name it, and none is sent twice, not even one that has finished by then, but for the two cases under "What can still run twice" |
 | How it knows they have ended | the parent is parked, holding no worker, and reads its children's rows: after 1 s, then after a tenth of the time that has passed, 5 minutes at most. A batch of 10 minutes is noticed within one. Declare `eventPoll` on the parent for a shorter maximum |
 | A child another caller has queued already | the batch joins that job. Which one it is goes on the record before anything is sent, so a crash, or a send that fails half way, does not queue the input again once that job has finished |
 | What can still run twice | an input that another caller queues in the instant between that look and the send, when the worker also dies before it reads the answer and that job has ended by the retry: once for each of the two that sent it. And a parent that died while sending, retried by hand after `jobs.doneRetentionMs`: a child whose row has been deleted by then is sent again. Make the child safe to repeat, as every job |
-| A child that is retried, sleeps, or undoes its steps | has not ended |
+| A child that is retried, sleeps, or undoes its steps | has not ended. Nor has one that waits behind a cancelled run of its key: it starts when that run is undone, however long that takes |
 | The parent is cancelled, or fails | its children go on |
 | What a child returned | is not kept by the queue. A child writes its result to a table, and the parent reads it there |
 | Some failed: retry those alone | `x jobs retry <child>` for each, then `x jobs retry <parent> --from-step <name>`: it waits for the same jobs again and sends none. With `onFailure`, `--from-step <name>:first-failure`, and it may be called again. A child's retry alone changes nothing of a batch that has ended: the answer is on the record |
@@ -561,7 +561,7 @@ export const syncOrders = consumer<VendorOrder, string>({
 
 `run({ finalAttempt })` is `true` when a failure of this attempt will not be retried for want of attempts — the same comparison the runner dead-letters on, so a body releases what a retry would have reused without re-deriving it from `retry.attempts`.
 
-**To do something once a job has failed for good — a refund, a status, a message — declare [`onSettled`](#operating-a-queue), never a `catch` in the body.** A `catch` does not see a worker that died, and has to guess what the queue decides next: whether the code is `terminal`, whether this was a deploy, a sleep or a cancel. `onSettled` is told after the decision, in every one of those cases, with the error and its code.
+**To do something once a job has failed for good — a refund, a status, a message — declare [`onSettled`](#operating-a-queue), never a `catch` in the body.** A `catch` does not see a worker that died, and has to guess what the queue decides next: whether the code is `terminal`, whether this was a deploy, a sleep or a cancel. `onSettled` is told after the decision, for every ending a worker settles, a dead worker's included, with the error and its code. A job somebody CANCELS is not one of those: the hook is not called, and whoever cancelled does what is left to do, or the job declares `compensates` and undoes its steps.
 
 | `finalAttempt` is not | Because |
 |---|---|
@@ -635,7 +635,7 @@ export const syncAccount = job({
 | `refused` | `whenBusy: 'fail'` over a busy key. The body never ran; `code` is `X_JOB_KEY_BUSY` |
 | never called for | a retry, a suspension, a drain, a row cancelled or removed by a caller, a settle that did not land |
 | delivery | **at least once** per ending a worker settles: a worker killed between the settle and the hook leaves a debt (`x_jobs.settle_owed`) the scheduler leader re-drives past `onSettledTimeout` × 3, with `redriven: true, reason: 'lost'` — write the hook to be repeated. An operator's `x jobs retry` before that re-drive drops the lost hook with the old run: only the ending after it is told. A row the claim settles itself — a final-attempt lease lapse buried `dead`, an expired row — owes it too, recorded by the claim. A completion with a returned value is re-driven too (since 32.0.0): only a valid explicit projection is stored with the debt (`x_jobs.settle_result`, JSON) and cleared when the debt is paid. Every hook, a value-returning completion's included, is idempotent: key its write on `jobId` / `runId`. What needs the body's live values is written by the body, inside a `step.run` |
-| failure | three tries back to back, all inside one `onSettledTimeout` (30 s by default), which aborts `ctx.signal` with `X_JOB_TIMEOUT` and gives the worker its slot back; then `X_JOB_ON_SETTLED_FAILED`, a `warning`, and, when it THREW on all three, the scheduler leader tells the hook once more after `onSettledTimeout` × 3, with `redriven: true` (`As of 2026-12`; before, a database gone for a second lost the hook for good). If that fails too it is an `error` and the last. A hook cut off by `onSettledTimeout` is not told again: one that ignores `ctx.signal` is still at work. The job's outcome never changes |
+| failure | three tries back to back, all inside one `onSettledTimeout` (30 s by default), which aborts `ctx.signal` with `X_JOB_TIMEOUT` and gives the worker its slot back; then `X_JOB_ON_SETTLED_FAILED`. When it THREW on all three, that is a `warning`, and the scheduler leader tells the hook once more after `onSettledTimeout` × 3, with `redriven: true` (`As of 2026-12`; before, a database gone for a second lost the hook for good). If that fails too it is an `error` and the last. A hook cut off by `onSettledTimeout` is an `error` at once and is not told again: one that ignores `ctx.signal` is still at work. The job's outcome never changes |
 
 | Fact | Detail |
 |---|---|
@@ -1155,15 +1155,17 @@ export interface JobDriver {
   /** Fleet-wide slot counting — the only thing that can enforce `concurrency` across replicas. */
   readonly leases?: LeaseStore;
   readonly introspect?: JobIntrospection;
-  /** What became of these jobs, in one read: what `jobBatch` waits on. */
+  /** What became of these jobs, in one call: what `jobBatch` waits on. Redis asks 1,000 ids at a time. */
   tally?(ids: readonly string[]): Promise<JobTally>;
   /** The row an enqueue of each would answer instead of adding one: what `jobBatch` asks before it sends. */
   holderIds?(requests: readonly EnqueueRequest[]): Promise<readonly (string | undefined)[]>;
+  /** Which of these wait behind a run a cancel is undoing, with no row yet: `jobBatch` waits for them. */
+  behind?(name: string, ids: readonly string[]): Promise<readonly string[]>;
   close?(): Promise<void>;
 }
 ```
 
-Four of the six optional members degrade rather than refuse, and `jobBatch` refuses a driver with no `tally` before it sends anything: no `introspect` is `x jobs list` with nothing to list, no `backfills` is a `backfill()` pass that runs with no bookkeeping, no `holderIds` is a batch that learns only from the send which jobs were queued already, and no `close` is a driver holding nothing to hand back.
+Five of the seven optional members degrade rather than refuse, and `jobBatch` refuses a driver with no `tally` before it sends anything: no `introspect` is `x jobs list` with nothing to list, no `backfills` is a `backfill()` pass that runs with no bookkeeping, no `holderIds` is a batch that learns only from the send which jobs were queued already, no `behind` is one that waits a day at most for a job behind a cancelled run, and no `close` is a driver holding nothing to hand back.
 
 **`leases` refuses at the worker's boot.** The in-process limiter is a fast path over one heap and is multiplied by the replica count, so a driver with no `LeaseStore` can only hold `concurrency.limit` per process. `jobWorker().start()` therefore **throws `X_JOB_CONCURRENCY_UNENFORCEABLE`**, naming every registered job that declared `concurrency`, rather than logging a cap it cannot keep. `postgres` ships one; a driver you write yourself needs one before any job in the tree may declare `concurrency`.
 

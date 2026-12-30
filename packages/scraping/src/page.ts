@@ -141,15 +141,19 @@ export interface ScrapePage extends ScrapeFrame {
    */
   pdf(options?: PdfRequest): Promise<Uint8Array>;
   /**
-   * The file the last click, key or navigation produced — the newest since it, older ones cleared —
-   * or `X_SCRAPE_DOWNLOAD_TIMEOUT`. Never a file an earlier trigger made.
+   * The file the last click, key or navigation on THIS tab produced — the newest since it, older
+   * ones cleared — or `X_SCRAPE_DOWNLOAD_TIMEOUT`. Never a file an earlier trigger made, nor one of
+   * a tab `popup()` handed out; a file from a tab the run did not take is its opener's.
    */
   download(options?: DownloadRequest): Promise<ScrapeDownloadFile>;
   /**
    * The tab the last click, key or navigation opened — a `target="_blank"` link, `window.open` —
    * as a page of its own: every verb, the same host rules, pacing, secrets and cookies. Waits for
    * one, and `X_SCRAPE_TIMEOUT` says none came. Two tabs from one click are two calls, in the order
-   * they opened. The page it was opened from stays where it was, and stays usable.
+   * they opened. The page it was opened from stays where it was, and stays usable. One exception,
+   * for run bodies written before this verb: OFFLINE, a click on a plain `<a target="_blank">`
+   * shows its page in place of the opener until this is called, which puts the opener back. So
+   * take the tab before reading the page it came from.
    */
   popup(options?: PopupRequest): Promise<ScrapeTab>;
   /**
@@ -159,8 +163,10 @@ export interface ScrapePage extends ScrapeFrame {
    */
   answerDialogs(answers: DialogAnswers): void;
   /**
-   * The dialogs this session's tabs opened, oldest first, the bounded tail. Each was answered the
-   * moment it opened, so none is ever on screen: this is where an alert's text is read.
+   * The dialogs this session's tabs opened, oldest first, the bounded tail: this is where an
+   * alert's text is read. Each was answered the moment it opened, except on a launcher whose own
+   * code listens for `dialog`: until `answerDialogs()` is called that code answers them, one it
+   * leaves open holds the page, and they are listed with no `answer`.
    */
   dialogs(): readonly PageDialog[];
   /** How many the bound threw away, for `networkDropped()`'s reason. */

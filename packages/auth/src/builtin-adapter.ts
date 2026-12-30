@@ -18,13 +18,14 @@ import type {
   CreateUserInput,
   PasskeyStore,
   SessionPatch,
+  SessionSwap,
   SessionWithUser,
   StoredMfaSecret,
   UserInOrg,
   UserPatch,
   UserQuery,
 } from './adapter';
-import { clientNow } from './after-commit';
+import { clientNow, writesOn } from './after-commit';
 import { postgresApiKeyStore } from './api-key-postgres';
 import {
   type Row,
@@ -93,6 +94,7 @@ export class PostgresAuthAdapter implements AuthAdapter {
   constructor(client?: DbClient, clock: Clock = systemClock) {
     this.#client = client;
     this.#clock = clock;
+    writesOn(this, () => this.#routed);
   }
 
   get #routed(): DbClient {
@@ -220,8 +222,9 @@ export class PostgresAuthAdapter implements AuthAdapter {
     userId: string,
     expected: string | null,
     next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
+    goesOn?: SessionSwap,
   ): Promise<AuthUser | null> {
-    return await swapSecondFactor(this.#db, userId, expected, next);
+    return await swapSecondFactor(this.#db, userId, expected, next, goesOn);
   }
 
   async consumeRecoveryCode(userId: string, codeHash: string): Promise<boolean> {

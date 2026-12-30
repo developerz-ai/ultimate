@@ -3,27 +3,22 @@
 // `'first-use'` (a process that only publishes) asserts it once per client, the first time `shared`
 // is read — so a server without JetStream, or without the bucket, never costs a publisher the bus.
 //
-// What it was told is never good for ever. A pod that read the age limit before a raise can write a
-// lower one after it (`nats-kv-bucket.ts`), so a raise is looked at again; a raise that did not go
-// through is asked again, also with nobody writing; and a limit that held is asked about now and then.
+// What it was told is never good for ever: a raise that did not go through is asked again, also with
+// nobody writing, and a limit that held is asked about now and then, since an operator may lower it.
 //
 // None of that is needed to read or write a key. Once the bucket has been seen, a question that fails
 // refuses nobody: it is asked again later.
 
 import type { Clock } from '@ultimat3/core';
 import { POSITION_RETENTION_MS } from './channel-position';
-import { DEFAULT_REQUEST_TIMEOUT_MS, type NatsClient } from './nats-client';
-import { holdKvBucket, type KvBucketHold, sayShort } from './nats-kv-bucket';
+import type { NatsClient } from './nats-client';
+import { holdKvBucket, type KvBucketHold, LONGEST_TTL_MS, sayShort } from './nats-kv-bucket';
 import { policyDelay, type ReconnectBackoff, type Rng, type Scheduler } from './thundering-herd';
 
-/** After a raise: past the moment a write another pod had under way when it was made still lands. */
-const SETTLE_MS = 2 * DEFAULT_REQUEST_TIMEOUT_MS;
 /** How long a limit that covered everything is taken for granted by a process that goes on writing. */
 const TRUST_MS = 5 * 60_000;
 /** A raise that did not go through. Spread, so a fleet does not ask a server coming back all at once. */
 const ASK_AGAIN: ReconnectBackoff = { base: 5_000, max: TRUST_MS, factor: 2, jitter: 'equal' };
-/** A century. A limit in nanoseconds has no room for much more, and asked for, it is refused for good. */
-const LONGEST_TTL_MS = 100 * 365 * 24 * 60 * 60_000;
 
 export interface NatsPresenceBucketOptions {
   readonly bucket: string;
@@ -171,13 +166,12 @@ export class NatsPresenceBucket {
   }
 
   /** What the answer leaves to do. A put is never held for it: its key outlives the wait. */
-  #settle(client: NatsClient, { raised, short }: KvBucketHold): void {
+  #settle(client: NatsClient, { short }: KvBucketHold): void {
     this.#owed?.();
     this.#owed = undefined;
     if (short === undefined) {
       this.#failures = 0;
       this.#said = false;
-      if (raised) this.#owe(client, SETTLE_MS);
       return;
     }
     if (!this.#said || short.forbidden) sayShort(this.#options.bucket, short);

@@ -3,7 +3,8 @@
 // provider may take the second for the first.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { userActor } from '@ultimat3/core';
+import type { Ctx } from '@ultimat3/core';
+import { runWithContext, tryUseContext, userActor } from '@ultimat3/core';
 import { memoryStepStore, resetJobs } from '@ultimat3/jobs';
 import { t } from '@ultimat3/schema';
 import { installNotifyStores, resetNotifyStores } from './adapter';
@@ -15,6 +16,7 @@ import { memoryInboxStore } from './inbox';
 import { memoryDeliveryLedger } from './ledger';
 import { notifier } from './notifier';
 import { driver } from './notify-fixture';
+import type { ChannelDelivery } from './plan';
 import { smsChannel, smsIdempotencyKey } from './sms-channel';
 import { memorySmsTransport } from './sms-transport';
 
@@ -201,6 +203,93 @@ describe('unit · two orgs under one notifier key', () => {
       expect(both.owner).toMatchObject({ delivered: 0, suppressed: 1 });
     });
   }
+
+  // The run that opened the window sends it, and an adapter or a gate that reads its own tables does so
+  // by the org of `ctx`, or of the ambient one: the first org's rows used to answer for the second's.
+  describe('a gate that goes by the caller', () => {
+    const digested = (told: string[], gates: Pick<ChannelDelivery<Week>, 'if' | 'unless'> = {}) => {
+      const handle = notifier<Week>({
+        name: 'weekly',
+        input: t.object({ orgId: t.string, week: t.string }),
+        tenant: ({ orgId }) => orgId,
+        key: ({ week }) => `week:${week}`,
+        deliver: [
+          {
+            channel: deliveryChannel<Week>('email', ({ batch }) => {
+              told.push(...batch.map(({ params }) => params.orgId));
+            }),
+            digest: { window: '15m' },
+            ...gates,
+          },
+        ],
+      } as Parameters<typeof notifier<Week>>[0]);
+      const runs = ORGS.map((orgId) => {
+        const run = driver<Week>({ runId: orgId, actor: userActor({ id: 'worker', orgId }) });
+        // The run's own context is the ambient one, as in the worker.
+        return (step: 'once' | 'finish') =>
+          runWithContext(run.ctx, () => run[step](handle, payloadOf(orgId)));
+      });
+      return async (step: 'once' | 'finish') => {
+        for (const run of runs) await run(step);
+      };
+    };
+
+    test('is asked under the org of the event, whichever run sends', async () => {
+      const asked: string[] = [];
+      const note = (what: string, event: string, ctx: Ctx) => {
+        const ambient = tryUseContext()?.actor.orgId;
+        asked.push(`${what}: ${event} under ${String(ctx.actor.orgId)}/${String(ambient)}`);
+      };
+      installNotifyStores({
+        ledger: memoryDeliveryLedger(),
+        digest: memoryDigestStore(),
+        preferences: {
+          *allowsMany({ recipients, event, ctx }) {
+            note('preferences', (event.params as Week).orgId, ctx);
+            yield* recipients.map(({ id }) => id);
+          },
+        },
+      });
+      const told: string[] = [];
+      const run = digested(told, {
+        if: ({ event, ctx }) => {
+          note('if', event.params.orgId, ctx);
+          return true;
+        },
+        unless: ({ event, ctx }) => {
+          note('unless', event.params.orgId, ctx);
+          return false;
+        },
+      });
+      await run('once');
+      asked.length = 0;
+      await run('finish');
+      expect(told).toEqual([...ORGS]);
+      expect(asked.toSorted()).toEqual(
+        ['if', 'preferences', 'unless'].flatMap((what) =>
+          ORGS.map((org) => `${what}: ${org} under ${org}/${org}`),
+        ),
+      );
+    });
+
+    test("finds the second org's opt-out, though the first org's run sends", async () => {
+      const muted = new Set<string | undefined>();
+      installNotifyStores({
+        ledger: memoryDeliveryLedger(),
+        digest: memoryDigestStore(),
+        preferences: {
+          allowsMany: ({ recipients, ctx }) =>
+            muted.has(ctx.actor.orgId) ? [] : recipients.map(({ id }) => id),
+        },
+      });
+      const told: string[] = [];
+      const run = digested(told);
+      await run('once');
+      muted.add('org-b');
+      await run('finish');
+      expect(told).toEqual(['org-a']);
+    });
+  });
 
   test('no event key spells the SMS key of another org', () => {
     const keys = ['k', '["k","sms","ana","b"]', 'k","sms","ana","b', '["b","k"]'].flatMap((key) => [

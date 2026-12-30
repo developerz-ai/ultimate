@@ -29,8 +29,11 @@
 - `@ultimat3/ai`: `X_LLM_TRUNCATED` says when the context window was full. Raising `maxTokens` does not help there.
 - `@ultimat3/ai`: an agent's running total counts a call that was billed and then failed when the run went on past it.
   `onTurn`, the stored handle and `costPerRun` were short by it.
-- `@ultimat3/ai`: `onCheckpoint`'s running cost prices each turn at the model that answered it. After a fallback it
-  priced the whole run at the fallback's rate.
+- `@ultimat3/ai`: a run's cost stays what its models charged after a fallback answered a turn. `onCheckpoint` priced the
+  whole run at the fallback's rate, and a continued run priced it all at its own model's, so `costPerRun` could admit a
+  turn the run had no money for. Handles you stored before this release go on as they were.
+- `@ultimat3/ai`: a stream from the Anthropic API hands over its `tool-call` chunks once the turn's end is known, as
+  chat-completions does. A turn the API then takes back hands over none.
 - `@ultimat3/mcp`: `mcpTools()` and `mcpClient()` reach a server that speaks only the 2026-07-28 revision. They left out a
   field the revision requires, and such a server refused every call.
 - `@ultimat3/mcp`: a remote tool that marks parameters with `x-mcp-header` can be called. Its values were not sent as
@@ -38,5 +41,7 @@
   [Consuming another server](https://github.com/developerz-ai/ultimate/wiki/MCP-And-AI#consuming-another-server-mcptools)
 - `@ultimat3/mcp`: a remote tool that answers with a file or a link hands the model the text or the address. It read
   `[resource content]`.
-- `@ultimat3/mcp`: a tool's `resource` block is sent as the `resource_link` the protocol has. Clients that check a result
-  refused the whole answer.
+- `@ultimat3/mcp`: a lost listener, a cancellation a remote server never got and a dropped recipe link are logged outside
+  a request too, at boot or from a script. There the warning was lost.
+- `@ultimat3/mcp`: a tool's `resource` block is sent as the `resource_link` the protocol has, and as plain text to a
+  client of the 2025-03-26 revision, which has none. Clients that check a result refused the whole answer.

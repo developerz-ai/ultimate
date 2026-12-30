@@ -10,7 +10,7 @@ type Settle = () => Promise<unknown>;
 
 export interface AnswerQueue {
   add(settle: Settle): void;
-  /** Starts them all, in the order asked for, and resolves when each has ended. Never rejects. */
+  /** Starts them all, in the order asked for, and resolves once none is running. Never rejects. */
   drain(): Promise<void>;
 }
 
@@ -31,16 +31,23 @@ const ended = async (settle: Settle): Promise<void> => {
 
 export function createAnswerQueue(): AnswerQueue {
   let waiting: Settle[] | undefined = [];
+  const running = new Set<Promise<void>>();
+  const start = (settle: Settle): void => {
+    const one = ended(settle).finally(() => running.delete(one));
+    running.add(one);
+  };
   return {
     add(settle) {
-      // Asked for once the caller is answered, by a promise the body forgot to await: it still runs.
-      if (waiting === undefined) void ended(settle);
+      // Asked for by a promise the body forgot to await: while another runs, the caller waits for this
+      // one as well, and once it is answered it still runs.
+      if (waiting === undefined) start(settle);
       else waiting.push(settle);
     },
     async drain() {
       const all = waiting ?? [];
       waiting = undefined;
-      await Promise.all(all.map(ended));
+      for (const settle of all) start(settle);
+      while (running.size > 0) await Promise.all(running);
     },
   };
 }

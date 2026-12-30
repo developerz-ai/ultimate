@@ -7,6 +7,7 @@ import { expect } from 'bun:test';
 import type { Database } from '@ultimat3/entity';
 import { entity, history, text, timestamp, uuid } from '@ultimat3/entity';
 import type { DriverCapability } from '@ultimat3/entity/adapter';
+import { withPassingTime } from './conformance-elapse';
 import { remember } from './entity-conformance-entities';
 import { checkOver, codeOf, idAt, inOrg } from './entity-conformance-support';
 import {
@@ -91,12 +92,6 @@ const OTHER_ORG = idAt('eb');
 const WHEN = new Date('2020-01-02T03:04:05.000Z');
 const PAST_CEILING = 40_000;
 
-/** A default stamped by this process's clock during the write: exact where the test froze it. */
-const expectStampedWithin = (stamp: Date | undefined, before: number, after: number): void => {
-  expect(stamp?.getTime()).toBeGreaterThanOrEqual(before);
-  expect(stamp?.getTime()).toBeLessThanOrEqual(after);
-};
-
 /** One check per writer: the same claim, named for the writer it was asked of. */
 const each = <E extends Parameters<typeof checkOver>[0]>(
   entities: E,
@@ -114,26 +109,23 @@ const each = <E extends Parameters<typeof checkOver>[0]>(
   );
 
 const stores: readonly EntityDriverCheck[] = [
-  ...each(
-    { filled },
-    'answers the count and stores every row, defaults filled',
-    async (db, _r, w) => {
-      const before = Date.now();
+  ...each({ filled }, 'answers the count and stores every row, defaults filled', (db, _r, w) =>
+    withPassingTime(async ({ skip }) => {
+      const at = new Date();
       const written = await w.write(db.filled, [
         { id: ONE, code: 'a', title: 't' },
         { id: TWO, code: 'b', title: 'u', label: 'set', note: 'n' },
       ]);
-      const after = Date.now();
+      skip(60_000);
       const rows = await db.filled.orderBy('code').all();
-      expect([written, rows.map((row) => [row.id, row.label, row.note])]).toEqual([
+      expect([written, rows.map((row) => [row.id, row.label, row.note, row.createdAt])]).toEqual([
         2,
         [
-          [ONE, 'dflt', null],
-          [TWO, 'set', 'n'],
+          [ONE, 'dflt', null, at],
+          [TWO, 'set', 'n', at],
         ],
       ]);
-      for (const { createdAt } of rows) expectStampedWithin(createdAt, before, after);
-    },
+    }),
   ),
   ...each({ filled }, 'writes nothing for an empty batch and answers 0', async (db, _r, w) => {
     expect(await w.write(db.filled, [])).toBe(0);
@@ -286,36 +278,36 @@ const upserts: readonly EntityDriverCheck[] = [
   checkOver(
     { filled },
     'upsertAll({ returning: false }) counts the rows it wrote, overwriting only what was named',
-    async (db) => {
-      await db.filled.insert(STORED);
-      const incoming = [
-        { code: 'a', title: 'new' },
-        { code: 'c', title: 'fresh' },
-      ];
-      const before = Date.now();
-      const skipped: number = await db.filled.upsertAll(incoming, {
-        onConflict: ['code'],
-        onMatch: 'nothing',
-        returning: false,
-      });
-      const after = Date.now();
-      expect(skipped).toBe(1);
-      expect((await db.filled.where({ code: 'a' }).one())?.title).toBe('old');
-      const merged: number = await db.filled.upsertAll(incoming, {
-        onConflict: ['code'],
-        returning: false,
-      });
-      expect(merged).toBe(2);
-      const rows = await db.filled.orderBy('code').all();
-      expect(rows.map((row) => [row.code, row.title, row.label, row.note])).toEqual([
-        ['a', 'new', 'kept', 'kept note'],
-        ['c', 'fresh', 'dflt', null],
-      ]);
-      const [kept, fresh] = rows.map((row) => row.createdAt);
-      expect(kept).toEqual(WHEN);
-      // Stamped by the call that inserted it; the second named no `createdAt`, so it kept that one.
-      expectStampedWithin(fresh, before, after);
-    },
+    (db) =>
+      withPassingTime(async ({ skip }) => {
+        await db.filled.insert(STORED);
+        const incoming = [
+          { code: 'a', title: 'new' },
+          { code: 'c', title: 'fresh' },
+        ];
+        const at = new Date();
+        const skipped: number = await db.filled.upsertAll(incoming, {
+          onConflict: ['code'],
+          onMatch: 'nothing',
+          returning: false,
+        });
+        expect(skipped).toBe(1);
+        expect((await db.filled.where({ code: 'a' }).one())?.title).toBe('old');
+        // A minute on, the merge names no `createdAt`: a row keeps the one it was inserted with.
+        skip(60_000);
+        const merged: number = await db.filled.upsertAll(incoming, {
+          onConflict: ['code'],
+          returning: false,
+        });
+        expect(merged).toBe(2);
+        const rows = await db.filled.orderBy('code').all();
+        expect(
+          rows.map((row) => [row.code, row.title, row.label, row.note, row.createdAt]),
+        ).toEqual([
+          ['a', 'new', 'kept', 'kept note', WHEN],
+          ['c', 'fresh', 'dflt', null, at],
+        ]);
+      }),
     ['upsert'],
   ),
   checkOver(

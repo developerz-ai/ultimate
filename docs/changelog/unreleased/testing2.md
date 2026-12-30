@@ -8,6 +8,10 @@
 - `@ultimat3/scraping`: a worker that was killed no longer leaves the browser's profile, with the cookies of the session in it, on the disk for good. The next browser started on that machine removes it ([what a browser leaves behind](https://github.com/developerz-ai/ultimate/wiki/Scraping)).
 - `@ultimat3/scraping`: a run stopped while its browser is still starting ends at once. A Chrome that hung as it started held the worker for three minutes, and a stopped run then went on to do its work.
 
+- `@ultimat3/scraping`: `download()` answers the file of the tab it is called on. After a click in a tab the site had opened, the page it came from took that tab's file.
+- `@ultimat3/scraping`: a tab that loads slowly is no longer handed to a later click's `page.popup()`.
+- `@ultimat3/scraping`: `http.request()` and `page.session()` work when the page never loaded, or has no `localStorage` for another reason. They failed with `X_SCRAPE_BROWSER_UNREACHABLE`, and the run was retried on a new browser with a new login.
+
 ### Security
 
 - `@ultimat3/scraping`: a scraped site that asked for a password was sent the user and password of the `egress` proxy. Only the proxy is, now. **If you scrape through a proxy with a password and a site you do not trust, change that password.**
@@ -15,4 +19,5 @@
 - `@ultimat3/scraping`: in a browser started by `localBrowser()` or `pdf()`, a page's WebSocket and what it has loaded ahead of a click (`speculationrules`) reach no host off `allowHosts`. With `'*'`, `remoteBrowser()` or an exit they still do ([which session holds what](https://github.com/developerz-ai/ultimate/wiki/Scraping#robots-hosts-rate)).
 - `@ultimat3/scraping`: a declared secret in an address no longer reaches the error a run ends with, and from there the log, the dead letter and a `recover` hook.
 - `@ultimat3/scraping`: `page.answerDialogs()` with a `Secret` refuses a later screenshot, as typing one into a field does.
+- `@ultimat3/scraping`: a `Secret` the run made itself is redacted once a site was told it, and a console line, address, page error or dialog cut at 4,000 characters no longer keeps the first half of a secret.
 - `@ultimat3/core`: a host rule admits web addresses only, `'*'` included. `chrome://version` was opened by a scrape under `'*'`, and `javascript:` with a line break or a space hidden in it passed as a listed host. `x shot` and `x design research` hold the page's WebSockets to their hosts too.

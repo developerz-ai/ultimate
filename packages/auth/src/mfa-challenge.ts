@@ -16,7 +16,7 @@ import { type AuthError, mfaChallengeInvalid, mfaCodeRejected, mfaRequired } fro
 import { keepOnlyIf, passwordHashOf } from './password-proof';
 import { resolveActor } from './policy-bridge';
 import { hasAuthenticator, proveSecondFactor, sameFactor } from './second-factor';
-import { createSession, signInCookie } from './session';
+import { createSession, refuseEnded, signInCookie } from './session';
 import { sha256Hex } from './tokens';
 
 /** Bound into the seal's tag: a value sealed for anything else does not open as a challenge. */
@@ -152,10 +152,13 @@ export async function completeMfa(
     throw mfaChallengeInvalid();
   }
 
-  if ((await proveSecondFactor(auth, user, code, options)) !== 'proven') throw mfaCodeRejected();
-
   const { sessionEndsAtMs } = challenge;
   const endsAt = sessionEndsAtMs === undefined ? undefined : new Date(sessionEndsAtMs);
+  // Before a code is spent on a sign-in that is over, and again after it: neither opens a dead session.
+  refuseEnded(auth.sessions, endsAt);
+  if ((await proveSecondFactor(auth, user, code, options)) !== 'proven') throw mfaCodeRejected();
+  refuseEnded(auth.sessions, endsAt);
+
   const issued = await createSession(auth.sessions, {
     userId: user.id,
     ip: options.ip ?? null,

@@ -90,6 +90,9 @@ describe(testName('unit', 'a transport that breaks the contract fails conformanc
     const lifetimes = check('shared: a member lasts');
     await expect(lifetimes.run(capped((asked) => Math.min(asked, 60_000)))).rejects.toThrow();
     await expect(lifetimes.run(capped(() => 60_000))).rejects.toThrow();
+    // Lets a short one go and keeps every other for good: green until both deadlines were asked for.
+    const forever = capped((asked) => (asked > 1_000 ? Number.MAX_SAFE_INTEGER : asked));
+    await expect(lifetimes.run(forever)).rejects.toThrow();
     await lifetimes.run(capped((asked) => asked));
   }, 20_000);
 

@@ -179,14 +179,23 @@ describe('x deploy verify · the build and its window', () => {
     const url = 'http://127.0.0.1:1';
     allowHost(new URL(url).host);
     const warned = spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const deps = frozen();
+    const saidByWait: number[] = [];
     const result = await runDeployVerify(
       contextFor(['--url', url, '--build', BUILD, ...FAST], appRoot()),
-      frozen(),
+      {
+        ...deps,
+        sleep: (ms) => {
+          saidByWait.push(warned.mock.calls.length);
+          return deps.sleep(ms);
+        },
+      },
     );
     const said = warned.mock.calls.map(([line, fields]) => [line, fields?.['origin']]);
     warned.mockRestore();
-    // Said at the first of the seven, not only when `--timeout` has passed.
+    // Once, and before the first wait: not when `--timeout` has passed.
     expect(said).toEqual([['x deploy verify got no answer and goes on asking', url]]);
+    expect(saidByWait).toEqual([1, 1, 1, 1, 1, 1]);
     expect(codes(result)).toEqual(['X_DEPLOY_BUILD_MISMATCH']);
     expect(result.data).toMatchObject({ samples: { byStatus: { unreachable: 7 } } });
     expect(typeof result.findings?.[0]?.meta?.['lastFailure']).toBe('string');

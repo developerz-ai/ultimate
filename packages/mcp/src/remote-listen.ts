@@ -3,7 +3,13 @@
 // One per session, through `outbound()` like every call, detached from the request that opened it
 // (`runToCompletion`) and ended by `close()`. A `405` means the server offers none: never retried.
 
-import { isJsonObject, isUltimateError, runToCompletion, tryUseContext } from '@ultimat3/core';
+import {
+  isJsonObject,
+  isUltimateError,
+  logger,
+  runToCompletion,
+  tryUseContext,
+} from '@ultimat3/core';
 import type { OutboundFetch } from '@ultimat3/core/outbound';
 import { outbound } from '@ultimat3/core/outbound';
 
@@ -62,7 +68,7 @@ async function listen(target: ListenTarget, signal: AbortSignal): Promise<Listen
     // The listener is a bonus over the response streams, which still carry a change: a lost one
     // is said in the log and re-opened by the next call, never thrown into a caller's answer.
     if (!signal.aborted) {
-      tryUseContext()?.logger.warn('mcp.remote.listen_ended', {
+      (tryUseContext()?.logger ?? logger).warn('mcp.remote.listen_ended', {
         server: target.name,
         code: isUltimateError(error) ? error.code : 'unknown',
       });

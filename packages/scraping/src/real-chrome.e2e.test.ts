@@ -31,12 +31,16 @@ const HOME = `<!doctype html><a id="in" href="/private/list">in</a>
 <object data="/private/object" type="text/html"></object>
 <script>fetch('/private/api')</script>`;
 
+/** What the tab that alerts asks for once its alert is answered. */
+const wentOn: string[] = [];
+
 const answer = (request: Request): Response => {
   const { pathname } = new URL(request.url);
+  if (pathname === '/went-on') wentOn.push(pathname);
   if (pathname === '/hop') return Response.redirect('/hop/2', 302);
   if (pathname === '/hop/2') return Response.redirect('/private/landed', 302);
   if (pathname === '/shout') {
-    return new Response('<script>alert("from the tab")</script>', {
+    return new Response('<script>alert("from the tab"); fetch("/went-on")</script>', {
       headers: { 'content-type': 'text/html' },
     });
   }
@@ -91,7 +95,7 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
           dialogs.push(`${type}: ${message}`);
           return { answer: 'accept' };
         },
-        moved: () => undefined,
+        tabs: { opened: () => undefined, closed: () => undefined },
       },
     );
     const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
@@ -104,11 +108,31 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
     server?.stop(true);
   }, LAUNCH_TEST_MS);
 
+  /**
+   * Done at the load of the page asked for. A load event names no page, and the one the last test
+   * left behind may still be loading: its own is the first after the frame took that address.
+   */
   const goto = async (path: string): Promise<void> => {
-    const loaded = browser?.connection.once('Page.loadEventFired', tab, CALL_MS);
+    const url = `${origin}${path}`;
+    const loaded = Promise.withResolvers<boolean>();
+    let at = '';
+    const stops = [
+      browser?.connection.on('Page.frameNavigated', ({ frame }, from) => {
+        const { parentId, url: taken } = frame as { parentId?: string; url: string };
+        if (from === tab && parentId === undefined) at = taken;
+      }),
+      browser?.connection.on('Page.loadEventFired', (_event, from) => {
+        if (from === tab && at === url) loaded.resolve(true);
+      }),
+    ];
+    // real-clock: the load is Chrome's own, over its pipe.
+    const late = setTimeout(() => loaded.resolve(false), CALL_MS);
     // Not awaited: Chrome drops this reply when the navigation swaps the render process.
-    call('Page.navigate', { url: `${origin}${path}` }, tab).catch(() => undefined);
-    if (!(await loaded)) expect.unreachable(`Chrome did not load ${path}`);
+    call('Page.navigate', { url }, tab).catch(() => undefined);
+    const arrived = await loaded.promise;
+    clearTimeout(late);
+    for (const stop of stops) stop?.();
+    if (!arrived) expect.unreachable(`Chrome did not load ${path}`);
   };
 
   const evaluate = async (expression: string): Promise<unknown> => {
@@ -173,9 +197,12 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
   test(
     'a tab that alerts as it loads is answered, and the page that opened it goes on',
     async () => {
+      wentOn.length = 0;
       await goto('/');
       await evaluate("void window.open('/shout')");
       await told(dialogs, 'alert: from the tab');
+      // Its own script goes on behind the alert, and so does the page it shares a renderer with.
+      await told(wentOn, '/went-on');
       expect(await evaluate('1 + 1')).toBe(2);
     },
     TEST_MS,

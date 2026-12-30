@@ -71,8 +71,12 @@ describe('unit · registry-audit · a tree on an older major', () => {
       '30.1.0',
       serve({ latest: '30.2.0' }, { '30.1.0': attested, '30.2.0': attested }),
     );
-    expect(finding?.fix).toStartWith('git switch main && git pull --ff-only');
-    expect(finding?.fix).toEndWith('npm dist-tag add @ultimat3/core@30.1.0 latest');
+    // What runs is the pull and the audit again; moving the tag is in the comment alone.
+    const [command, comment] = (finding?.fix ?? '').split('   # ');
+    expect(command).toBe(
+      'git switch main && git pull --ff-only && bun run scripts/registry-audit.ts --json',
+    );
+    expect(comment).toEndWith('npm dist-tag add @ultimat3/core@30.1.0 latest');
   });
 });
 

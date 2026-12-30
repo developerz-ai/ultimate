@@ -52,24 +52,27 @@ export function missingStylesheets(doc: Document, next: Document): readonly stri
     .filter((href) => !loaded.has(href));
 }
 
+/** What became of a sheet or a script by the deadline: `stalled` is no answer at all. */
+type Arrival = 'loaded' | 'failed' | 'stalled';
+
 /**
- * Whether `el` loaded, once `place` put it in the document. The browser bounds neither: a sheet or
+ * What became of `el`, once `place` put it in the document. The browser bounds neither: a sheet or
  * a script whose connection stalled settles never, the navigation stayed in flight behind it, and
  * every later `refresh()` yielded to that.
  */
-function loads(
+function arrivalOf(
   el: HTMLLinkElement | HTMLScriptElement,
   place: () => void,
   waitMs: number,
-): Promise<boolean> {
+): Promise<Arrival> {
   return new Promise((done) => {
-    const settle = (loaded: boolean) => (): void => {
+    const settle = (arrival: Arrival) => (): void => {
       clearTimeout(timer);
-      done(loaded);
+      done(arrival);
     };
-    const timer = setTimeout(settle(false), waitMs);
-    el.onload = settle(true);
-    el.onerror = settle(false);
+    const timer = setTimeout(settle('stalled'), waitMs);
+    el.onload = settle('loaded');
+    el.onerror = settle('failed');
     place();
   });
 }
@@ -95,7 +98,7 @@ export async function loadStylesheets(
         doc.head.append(link);
         owned.add(link);
       };
-      const arrived = await loads(link, place, waitMs);
+      const arrived = (await arrivalOf(link, place, waitMs)) === 'loaded';
       if (!arrived) link.remove();
       return arrived;
     }),
@@ -119,41 +122,62 @@ export function persistedPairs(
   return pairs;
 }
 
+/** `inert` again, as an element that runs: one parsed by `DOMParser` never does, wherever it is put. */
+function runnable(inert: HTMLScriptElement): HTMLScriptElement {
+  const fresh = inert.ownerDocument.createElement('script');
+  for (const attr of inert.attributes) fresh.setAttribute(attr.name, attr.value);
+  // `nonce` is hidden from the attribute once parsed; the property still carries it.
+  if (inert.nonce) fresh.nonce = inert.nonce;
+  fresh.textContent = inert.textContent;
+  return fresh;
+}
+
+/** Scripts placed and not settled, by URL: a page counts one as run from the moment it is placed. */
+const onTheWay = new Map<string, Promise<Arrival>>();
+
 /**
- * Re-creates executable scripts so they run: a script parsed by `DOMParser` is inert wherever it
- * is inserted. A `src` this tab already ran is left alone (the page boot runs once per tab, as it
- * does once per load); an inline one runs again — the hydration runtime, which skips every island
- * it already visited. In document order, each `src` awaited, so a deferred boot still runs before
- * the island modules that follow it. `place` puts the fresh copy where it belongs: in place of the
- * inert one in a body, appended to the head. A `src` is recorded only once it is IN the document.
+ * Re-creates executable scripts so they run. A `src` this tab already ran is left alone (the page
+ * boot runs once per tab, as it does once per load); an inline one runs again — the hydration
+ * runtime, which skips every island it already visited. In document order, each `src` awaited, so a
+ * deferred boot still runs before the island modules that follow it. `place` puts the fresh copy
+ * where it belongs: in place of the inert one in a body, appended to the head. A `src` is recorded
+ * only once it is IN the document.
+ *
+ * Rejects when one has not answered by `waitMs`: what follows reads what it sets up, so nothing does,
+ * and the caller recovers the page. One that FAILED is passed over, as a browser does, and so is an
+ * `async` one, which was never promised an order (an analytics tag behind a firewall reloads nobody).
  */
 export async function runScripts(
   scripts: readonly HTMLScriptElement[],
   ran: Set<string>,
-  place: (fresh: HTMLScriptElement, inert: HTMLScriptElement) => void,
+  place: (fresh: HTMLScriptElement, inert: HTMLScriptElement) => void = (fresh, inert) =>
+    inert.replaceWith(fresh),
   waitMs = NAVIGATION_TIMEOUT_MS,
 ): Promise<void> {
   for (const inert of scripts) {
     if (!executes(inert)) continue;
-    const doc = inert.ownerDocument;
     const src = inert.getAttribute('src');
-    const url = src === null ? null : new URL(src, doc.baseURI).href;
-    if (url !== null && ran.has(url)) continue;
-    const fresh = doc.createElement('script');
-    for (const attr of inert.attributes) fresh.setAttribute(attr.name, attr.value);
-    // `nonce` is hidden from the attribute once parsed; the property still carries it.
-    if (inert.nonce) fresh.nonce = inert.nonce;
-    fresh.textContent = inert.textContent;
-    if (url === null) {
-      place(fresh, inert);
+    if (src === null) {
+      place(runnable(inert), inert);
       continue;
     }
-    fresh.async = false;
-    const put = (): void => {
-      place(fresh, inert);
-      ran.add(url);
-    };
-    await loads(fresh, put, waitMs);
+    const url = new URL(src, inert.ownerDocument.baseURI).href;
+    const ordered = !inert.hasAttribute('async');
+    if (!ran.has(url)) {
+      const fresh = runnable(inert);
+      fresh.async = false;
+      const put = (): void => {
+        place(fresh, inert);
+        ran.add(url);
+      };
+      const arrival = arrivalOf(fresh, put, waitMs).finally(() => onTheWay.delete(url));
+      onTheWay.set(url, arrival);
+      if (!ordered) await arrival;
+    }
+    if (ordered && (await onTheWay.get(url)) === 'stalled') {
+      ran.delete(url); // the next page that names it asks again
+      throw new DOMException(`${url} did not answer`, 'TimeoutError');
+    }
   }
 }
 

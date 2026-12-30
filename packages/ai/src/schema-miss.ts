@@ -17,6 +17,7 @@ export function assertSchemaKept(turn: {
   readonly model: ModelId;
   readonly schemaMiss: boolean;
   readonly usage: TokenUsage;
+  /** Exact, never rounded up: the run goes on past this bill, and its total is rounded once. */
   readonly cost: Money;
 }): void {
   if (!turn.schemaMiss) return;

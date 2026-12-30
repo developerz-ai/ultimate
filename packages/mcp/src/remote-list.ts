@@ -2,7 +2,7 @@
 // refused, the tools that cannot be called left out, and what each of the others owes in headers.
 // Every string in it is the remote's, so nothing here is kept beyond the list it came in.
 
-import { isJsonObject, tryUseContext } from '@ultimat3/core';
+import { isJsonObject, logger, tryUseContext } from '@ultimat3/core';
 import type { RemoteTool } from './remote-client';
 import type { McpRemoteFailure, McpRemoteRefusedError } from './remote-errors';
 import type { ParamHeader } from './remote-headers';
@@ -59,7 +59,8 @@ function usable(server: string, tool: RemoteTool, owed: RemoteToolList['owed']):
     owed.set(tool.name, read.headers);
     return true;
   }
-  tryUseContext()?.logger.warn('mcp.remote.tool_excluded', {
+  // Listed at boot or from a script there is no request, and a tool missing in silence is a puzzle.
+  (tryUseContext()?.logger ?? logger).warn('mcp.remote.tool_excluded', {
     server,
     tool: tool.name,
     reason: read.invalid,

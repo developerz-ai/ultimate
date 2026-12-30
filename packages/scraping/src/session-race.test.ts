@@ -10,6 +10,8 @@ import type { JobRunArgs, StepApi } from '@ultimat3/jobs';
 import { t } from '@ultimat3/schema';
 import type { AuthPlanInput } from './auth';
 import { burnSession, ensureAuthenticated, markRefused } from './auth';
+import { fakeCdpBrowser } from './cdp-fake-fixture';
+import { localBrowser } from './driver-cdp';
 import { fakeBrowser, fakePage } from './driver-fake';
 import { authFailed, blocked } from './error-throws';
 import type { ScrapeDefinition } from './scrape';
@@ -272,5 +274,44 @@ describe('unit · a login that succeeded survives a store that cannot keep it', 
     expect(report.rows).toEqual([{ id: '1' }]);
     const failed = lines.find((line) => line['msg'] === 'scrape.session.write_failed');
     expect(failed?.['step']).toBe('session.save');
+  });
+});
+
+describe('unit · a login that ends on a page that never loaded', () => {
+  test('is not kept, says so, and the record the run found is still its own to burn', async () => {
+    const { lines, logger } = linesOf();
+    const inner = memorySessionStore();
+    const saved: SessionState[] = [];
+    const burned: string[] = [];
+    const store: ScrapeSessionStore = {
+      load: async (key) => (await inner.load(key)) ?? state(T0, { key }),
+      save: (record) => {
+        saved.push(record);
+        return inner.save(record);
+      },
+      burn: (key) => {
+        burned.push(key);
+        return inner.burn(key);
+      },
+    };
+    const browser = fakeCdpBrowser({
+      url: URL_A,
+      html: '<a id="in">Log in</a>',
+      routes: { '#in': { url: 'chrome-error://chromewebdata/', html: '' } },
+    });
+    const code = await runScrape(
+      define({
+        driver: localBrowser({ launcher: { launch: () => Promise.resolve(browser) } }),
+        auth: { store, reuse: false, login: ({ page }) => page.click('#in') },
+        run: () => Promise.reject(blocked('orders', URL_A, 'captcha wall')),
+      }),
+      runArgs(logger),
+    ).catch((thrown: unknown) => (thrown as { code?: string }).code);
+    expect(code).toBe('X_SCRAPE_BLOCKED');
+    expect(saved).toEqual([]);
+    expect(burned).toHaveLength(1);
+    const told = lines.map((line) => line['msg']);
+    expect(told).toContain('scrape.session.unsaved');
+    expect(told).not.toContain('scrape.session.write_failed');
   });
 });

@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Driver, EntityCore, Repo } from '@ultimat3/entity';
 import { memoryDriver, memoryTransactor } from '@ultimat3/entity';
 import { DRIVER_CAPABILITIES, defineDriver, memoryLockWaiters } from '@ultimat3/entity/adapter';
+import { captureDeterminism, restoreCapturedDeterminism, restoreDeterminism } from './determinism';
 import { ENTITY_DRIVER_CHECKS } from './entity-conformance-checks';
 import { toyStore } from './entity-conformance-toy-fixture';
 import type { EntityDriverSubject } from './entity-driver-conformance';
@@ -90,6 +91,42 @@ describe(testName('unit', 'a driver that writes undefined as NULL fails conforma
       'countBy groups the visible rows of one tenant, in value order, absent never zero',
     );
     await expect(runEntityDriverCheck(countBy, claims)).rejects.toThrow();
+  });
+});
+
+describe(testName('unit', 'the suite on a clock nobody froze'), () => {
+  test('one set back in the middle of a write fails no check of a stamp', async () => {
+    const outer = captureDeterminism();
+    restoreDeterminism();
+    const Real = globalThis.Date;
+    let at = Real.now();
+    // Each reading is a second before the last: a correction from a time server, all day long.
+    const back = (): number => {
+      at -= 1_000;
+      return at;
+    };
+    class SetBack extends Real {
+      constructor(value?: number | string | Date) {
+        super(value ?? back());
+      }
+      static override now(): number {
+        return back();
+      }
+    }
+    globalThis.Date = SetBack as unknown as DateConstructor;
+    try {
+      const stamped = ENTITY_DRIVER_CHECKS.filter(({ name }) =>
+        /defaults filled|counts the rows it wrote/.test(name),
+      );
+      expect(stamped).toHaveLength(4);
+      const subject = { capabilities: DRIVER_CAPABILITIES, foreignKeys: false };
+      for (const check of stamped) {
+        await runEntityDriverCheck(check, { ...subject, open: () => memoryDriver() });
+      }
+    } finally {
+      globalThis.Date = Real;
+      restoreCapturedDeterminism(outer);
+    }
   });
 });
 

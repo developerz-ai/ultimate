@@ -95,6 +95,14 @@ describe('planParts — how a unit is cut', () => {
     expect(plan.map((part) => part.total)).toEqual([2, 2]);
   });
 
+  test.each([1e308, 1e12])('a damaged weight of %p cuts no more parts than files', (weight) => {
+    const heavy = Object.fromEntries(files.map((file) => [file, weight]));
+    const plan = planParts('cli', files, heavy);
+    expect(plan.length).toBeLessThanOrEqual(files.length);
+    expect(plan.flatMap((part) => part.files).sort()).toEqual(files);
+    expect(planParts('cli', ['a.test.ts'], heavy)).toHaveLength(1);
+  });
+
   test('one tree cuts one way: the order the files arrive in does not move a file', () => {
     expect(planParts('cli', [...files].reverse(), weights, 600)).toEqual(
       planParts('cli', files, weights, 600),

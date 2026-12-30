@@ -451,8 +451,9 @@ variable whose value may be whitespace says so: `required: false, default: ','` 
 `string`. `checkEnv(schema).warnings` is the same list as data, absent when there are none, and
 `ok` stays `true` beside it. Every other type, and a `pattern` a blank does not match, already
 refuses one. A refusal names the rule the value broke (`a non-empty string matching /^[A-Z]{3}$/`,
-`an integer >= 1 and <= 10`), never its type alone. A `url`'s own `pattern` is on the same warning
-list for now, optional keys included; the next major refuses that value too.
+`an integer >= 1 and <= 10`), never its type alone. A value set for a `url` that does
+not match its own `pattern` is on the same warning list for now, optional keys included; the next
+major refuses that value too. A `default` is never held against the `pattern`, of any type.
 
 `.env.example` is a **projection** of that schema, never a second list:
 `renderEnvExample(schema)` writes it and `checkEnvExample(schema, text)` reports `missing` /

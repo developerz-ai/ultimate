@@ -1,6 +1,7 @@
 // The rounds of the hunts GitHub still holds, read back out of their artifacts: what says how many
 // orders of a suite have run since a test last failed. Only hunts of `main` that ended, and only what
-// a round wrote: a run whose documents expired says nothing.
+// a round wrote: a run whose documents expired says nothing. One that could not be read is kept as
+// that, for it may hold a failure nobody could file.
 
 import { mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp, and no rm of a directory.
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
@@ -8,18 +9,39 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { Glob } from 'bun';
-import type { RoundDoc } from './flake-hunt-round';
-import { roundFrom } from './flake-hunt-round';
+import { titlesOf } from './flake-hunt-file';
+import type { HuntSuite, RoundDoc } from './flake-hunt-round';
+import { HUNT_SUITES, roundFrom } from './flake-hunt-round';
 import { jsonDocument } from './lib/health-narrow';
 import type { Gh, Ledger } from './lib/issue-ledger';
 import { refusedCall } from './lib/issue-ledger';
 import type { Finding } from './lib/log';
 
-/** One hunt: when it started, and the rounds it left. */
+/** One hunt, read once and asked of every issue. */
 export interface Hunt {
+  /** When it started. */
   readonly at: string;
-  readonly rounds: readonly RoundDoc[];
+  /** Its rounds could not be read, or not all of them: it proves nothing, and may hide a failure. */
+  readonly unread: boolean;
+  /** Each title a round of it failed under, and the suites that did. */
+  readonly failed: ReadonlyMap<string, ReadonlySet<HuntSuite>>;
+  /** The seeds of the rounds that ran to their end. A seed replayed by hand is one order. */
+  readonly orders: Readonly<Record<HuntSuite, readonly number[]>>;
 }
+
+export function huntOf(at: string, rounds: readonly RoundDoc[], unread = false): Hunt {
+  const failed = new Map<string, Set<HuntSuite>>();
+  for (const round of rounds) {
+    for (const title of titlesOf(round))
+      failed.set(title, (failed.get(title) ?? new Set()).add(round.suite));
+  }
+  const [unit, live] = HUNT_SUITES.map((suite) =>
+    rounds.filter((round) => round.suite === suite && round.complete).map((round) => round.seed),
+  );
+  return { at, unread, failed, orders: { unit: unit ?? [], live: live ?? [] } };
+}
+
+export const unreadHunt = (at: string): Hunt => huntOf(at, [], true);
 
 export interface History {
   readonly hunts: readonly Hunt[];
@@ -44,13 +66,13 @@ const rows = (output: string): readonly Record<string, unknown>[] | undefined =>
     : undefined;
 };
 
-/** The round documents of one run, downloaded; a finding when `gh` refused either question. */
-async function roundsOf(
-  id: number,
+/** One run's hunt, out of its downloaded documents: undefined when it left none, or they expired. */
+async function huntIn(
+  { id, at }: { readonly id: number; readonly at: string },
   root: string,
   ledger: Ledger,
   gh: Gh,
-): Promise<readonly RoundDoc[] | Finding> {
+): Promise<Hunt | Finding | undefined> {
   const listed = await gh(
     ['api', `repos/{owner}/{repo}/actions/runs/${id}/artifacts?per_page=100`, '--jq', '.artifacts'],
     root,
@@ -60,7 +82,7 @@ async function roundsOf(
   const held = artifacts.some(
     (one) => String(one['name']).startsWith(PREFIX) && one['expired'] === false,
   );
-  if (!held) return [];
+  if (!held) return undefined;
   const dir = await mkdtemp(join(tmpdir(), 'flake-hunt-rounds-'));
   try {
     const args = ['run', 'download', String(id), '--pattern', `${PREFIX}*`, '--dir', dir];
@@ -69,13 +91,14 @@ async function roundsOf(
     const texts = await Promise.all(
       [...new Glob('**/*.json').scanSync(dir)].map((path) => Bun.file(join(dir, path)).text()),
     );
-    return texts.flatMap((text) => roundFrom(text) ?? []);
+    const rounds = texts.flatMap((text) => roundFrom(text) ?? []);
+    return huntOf(at, rounds, rounds.length < texts.length);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
 
-/** Every hunt of `main` whose rounds GitHub still holds, oldest first. */
+/** Every hunt of `main` whose rounds GitHub still holds, oldest first, the unreadable ones as such. */
 export async function pastHunts(
   root: string,
   ledger: Ledger,
@@ -85,16 +108,22 @@ export async function pastHunts(
   const listed = await gh(RUNS, root);
   const runs = listed.ok ? rows(listed.output) : undefined;
   if (runs === undefined) {
-    return { hunts: [], findings: [refusedCall(ledger, 'list the hunts of main', listed)] };
+    // Which hunts there were is what is not known: as if the newest of them could not be read.
+    const hunts = [unreadHunt(new Date(now).toISOString())];
+    return { hunts, findings: [refusedCall(ledger, 'list the hunts of main', listed)] };
   }
   const hunts: Hunt[] = [];
   const findings: Finding[] = [];
   for (const { databaseId, createdAt } of runs) {
     if (typeof databaseId !== 'number' || typeof createdAt !== 'string') continue;
     if (now - Date.parse(createdAt) > KEPT_DAYS * 86_400_000) continue;
-    const rounds = await roundsOf(databaseId, root, ledger, gh);
-    if ('code' in rounds) findings.push(rounds);
-    else if (rounds.length > 0) hunts.push({ at: createdAt, rounds });
+    const hunt = await huntIn({ id: databaseId, at: createdAt }, root, ledger, gh);
+    if (hunt === undefined) continue;
+    if ('at' in hunt && 'orders' in hunt) hunts.push(hunt);
+    else {
+      findings.push(hunt);
+      hunts.push(unreadHunt(createdAt));
+    }
   }
   return { hunts: hunts.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)), findings };
 }

@@ -3,7 +3,7 @@
 // that asks is `concurrent-plan.ts`.
 
 import type { EntityDescriptionLike, IndexDescriptionLike } from './entity-shape';
-import { foreignKeysOf } from './foreign-key-plan';
+import { foreignKeysOf, keysPastTransaction } from './foreign-key-plan';
 import { indexShape } from './index-ddl';
 import { indexMethodOf } from './index-method';
 import {
@@ -13,7 +13,12 @@ import {
   type SchemaDescription,
 } from './introspect';
 import { declaredIndexes } from './invariant-ddl';
-import { type KeysUnderIndexes, NO_KEYS_UNDER_INDEXES, type OwnedKey } from './key-swap';
+import {
+  type KeysUnderIndexes,
+  NO_KEYS_UNDER_INDEXES,
+  type OwnedKey,
+  stagingNameFor,
+} from './key-swap';
 
 /** A column SET: Postgres matches a key to a unique index whichever way round either spells them. */
 const setOf = (columns: readonly string[]): string => JSON.stringify([...new Set(columns)].sort());
@@ -67,14 +72,30 @@ const retiredKeys = (
   );
 };
 
+/** One namespace in Postgres for tables and indexes, whichever side of the migration has them. */
+const relationNames = (
+  entities: readonly EntityDescriptionLike[],
+  current: SchemaDescription,
+): ReadonlySet<string> =>
+  new Set([
+    ...entities.flatMap((entity) => [
+      entity.table,
+      `${entity.table}_pkey`,
+      ...declaredIndexes(entity).map((index) => index.name),
+    ]),
+    ...current.tables.flatMap((table) => [table.name, ...table.indexes.map(({ name }) => name)]),
+  ]);
+
 export function keysUnderIndexes(
   entities: readonly EntityDescriptionLike[],
   current: SchemaDescription,
 ): KeysUnderIndexes {
   const places = replacedPlaces(entities, current);
   if (places.size === 0) return NO_KEYS_UNDER_INDEXES;
+  const taken = relationNames(entities, current);
   const after = new Map<string, OwnedKey[]>();
   const before = new Map<string, OwnedKey[]>();
+  const recorded = new Set<string>();
   const file = (into: Map<string, OwnedKey[]>, table: string, key: ForeignKeyDescription): void => {
     const at = place(key.referencedTable, key.referencedColumns);
     if (places.has(at)) into.set(at, [...(into.get(at) ?? []), { table, key }]);
@@ -84,12 +105,19 @@ export function keysUnderIndexes(
       file(after, entity.table, key);
     }
     // The table a dropped key was on is one an entity still declares, or `down` has none to put it on.
-    for (const key of findTable(current, entity.table)?.foreignKeys ?? []) {
-      file(before, entity.table, key);
+    const live = findTable(current, entity.table);
+    for (const key of keysPastTransaction(entity, live)) file(before, entity.table, key);
+    for (const key of live?.foreignKeys ?? []) {
+      recorded.add(place(key.referencedTable, key.referencedColumns));
     }
   }
   return {
     after: (table, columns) => after.get(place(table, columns)) ?? [],
     before: (table, columns) => before.get(place(table, columns)) ?? [],
+    held: (table, columns) => {
+      const at = place(table, columns);
+      return places.has(at) && (recorded.has(at) || after.has(at));
+    },
+    stagingName: (index) => stagingNameFor(index, taken),
   };
 }

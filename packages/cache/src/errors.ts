@@ -80,7 +80,14 @@ const RUNG_FILE = 'apps/web/runtime.ts';
 
 /** A single entry cannot fit the tier's byte budget, so caching it would evict everything. */
 export class CacheTooLargeError extends UltimateError {
-  constructor(input: { key: string; bytes: number; maxBytes: number; tier: string }) {
+  /** `tags`: how many the entry carries, where the bookkeeping of those is what does not fit. */
+  constructor(input: {
+    key: string;
+    bytes: number;
+    maxBytes: number;
+    tier: string;
+    tags?: number | undefined;
+  }) {
     const bytes = String(input.bytes);
     const raise =
       input.tier === 'redis'
@@ -88,8 +95,11 @@ export class CacheTooLargeError extends UltimateError {
         : `lruTier({ maxBytes: ${bytes} })`;
     super({
       code: 'X_CACHE_TOO_LARGE',
-      cause: `entry "${input.key}" is ${input.bytes}B, over the ${input.tier} budget of ${input.maxBytes}B`,
-      fix: `cacheTiers: [${raise}]   // in ${RUNG_FILE}, replacing the rung the boot builds — or cache a projection instead of the row`,
+      cause:
+        input.tags === undefined
+          ? `entry "${input.key}" is ${input.bytes}B, over the ${input.tier} budget of ${input.maxBytes}B`
+          : `entry "${input.key}" carries ${input.tags} tags, ${input.bytes}B of bookkeeping, over the ${input.tier} allowance of ${input.maxBytes}B for that`,
+      fix: `cacheTiers: [${raise}]   // in ${RUNG_FILE}, replacing the rung the boot builds — or ${input.tags === undefined ? 'cache a projection instead of the row' : 'tag the collection instead of each of its rows'}`,
     });
   }
 }

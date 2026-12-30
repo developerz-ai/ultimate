@@ -8,6 +8,7 @@ import { pgliteClient, raw } from '@ultimat3/db';
 import { issueApiKey, verifyApiKey } from './api-keys';
 import { type Auth, authenticate, defineAuth, login } from './auth';
 import { FAST_PARAMS, PASSWORD } from './auth-fixture';
+import type { AuthorizationServer } from './authorization-server';
 import {
   authorizeUrl,
   pkce,
@@ -64,8 +65,9 @@ interface Recipe {
     mail: VerificationRuntime['mail'],
     id: string,
     link: (token: string) => string,
+    oauth?: AuthorizationServer,
   ): Promise<void>;
-  reopen(auth: Auth, id: string): Promise<void>;
+  reopen(auth: Auth, id: string, oauth?: AuthorizationServer): Promise<void>;
 }
 
 /** The page's functions, their one import answered by this package's own entry. */
@@ -214,7 +216,8 @@ test(
       return typeof sealed === 'string' ? sealed : expect.unreachable(`no challenge: ${error}`);
     };
     // Asked for while the password still worked, and finished later: one per attempt below.
-    const pending = [await challenge(), await challenge(), await challenge(), await challenge()];
+    const pending: string[] = [];
+    for (let one = 0; one < 6; one += 1) pending.push(await challenge());
     const finish = async (code: string): Promise<string> =>
       (await completeMfa(auth, pending.shift() ?? '', code)).actor.id;
 
@@ -252,13 +255,46 @@ test(
     };
     expect(await open()).toEqual(Object.keys(doors));
 
+    // Under way as the account is closed: past every check while it was open, and stored after it.
+    const [reached, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const put = adapter.putPasskey.bind(adapter);
+    Reflect.set(adapter, 'putPasskey', async (...row: Parameters<typeof put>) => {
+      reached.resolve();
+      await go.promise;
+      return await put(...row);
+    });
+    const second = await softAuthenticator({ origin: ORIGIN });
+    const offered = await passkeys.registerOptions({ userId: id });
+    const late = passkeys.register({ userId: id, response: await second.create(offered) });
+    await reached.promise;
+    const third = await softAuthenticator({ origin: ORIGIN });
+    const spare = await third.create(await passkeys.registerOptions({ userId: id }));
+    /** The passkey in use the moment a passkey is looked for, which is after the closing and before its end. */
+    let usedMeanwhile: unknown = 'the recipe looked for no passkey';
+    const list = adapter.listPasskeys.bind(adapter);
+    Reflect.set(adapter, 'listPasskeys', async (of: string) => {
+      Reflect.set(adapter, 'listPasskeys', list);
+      usedMeanwhile = await doors['passkey']?.().catch(() => 'refused');
+      return await list(of);
+    });
+
     const { closeAndProve, reopen } = recipe();
-    await closeAndProve(auth, mail, id, (token) => token);
-    await statements(fenced('sql', 'delete from x_accounts').replaceAll('<id>', id));
-    await oauth.server.revoke({ subject: id });
-    await emailVerification.consume(runtime, { identifier: EMAIL, token: inbox.at(-1) ?? '' });
-    await reopen(auth, id);
+    await closeAndProve(auth, mail, id, (token) => token, oauth.server);
+    expect(usedMeanwhile).toBe('refused');
     expect(await open()).toEqual([]);
+    // Added while it is closed: refused. Added by the request that was under way: there, for now.
+    const refused = await passkeys.register({ userId: id, response: spare }).catch(() => 'refused');
+    expect(refused).toBe('refused');
+    go.resolve();
+    await late;
+    expect(await adapter.listPasskeys(id)).toHaveLength(1);
+    await statements(fenced('sql', 'delete from x_accounts').replaceAll('<id>', id));
+    await emailVerification.consume(runtime, { identifier: EMAIL, token: inbox.at(-1) ?? '' });
+    await reopen(auth, id, oauth.server);
+    expect(await open()).toEqual([]);
+    const response = await second.get(await passkeys.loginOptions());
+    expect(await passkeys.login({ response }).catch(() => 'refused')).toBe('refused');
+    expect(await adapter.listSessions(id)).toEqual([]);
 
     // The person at the address: by their own provider, by a mailed link, and by a password reset.
     expect(await as({ provider: 'google', providerAccountId: 'person', email: EMAIL })).toBe(id);

@@ -5,9 +5,10 @@
 #
 # NOT a step of `x verify`, and it must never become one: it resolves npm and measures wall time,
 # and green may not depend on either. It changes no file on `main`: it opens a pull request with the
-# new JSON and the pages that state its figures, rewritten to them (`scripts/bench-claims.ts --write`),
-# so the pull request is green as opened and a green `verify` is all it needs. One branch, so one open
-# pull request: a new measurement replaces the last one that nobody merged.
+# new JSON and the pages that state its figures, rewritten to them (`scripts/bench-claims.ts --write`).
+# It is green as opened when every page could be rewritten, and a green `verify` is all it needs; when
+# one could not (a run was red, a sentence is gone) it is red, and says so. One branch, so one open pull
+# request: a new measurement replaces the last one that nobody merged.
 
 name: bench
 
@@ -84,7 +85,10 @@ jobs:
       - name: first hour, five clean runs of the published create-ultimate
         env:
           VERSION: ${{ steps.registry.outputs.version }}
-        run: bun run scripts/bench/first-hour.ts --version "$VERSION" --runs 5 --out scripts/bench/results/first-hour.json
+        # The committed results go first: whatever is there after the last bench, this job measured.
+        run: |
+          grep '\.json$' <<< "$PUBLISHED" | xargs rm --
+          bun run scripts/bench/first-hour.ts --version "$VERSION" --runs 5 --out scripts/bench/results/first-hour.json
 
       # The last run's scaffold, already set up: `x dev` on embedded Postgres. `always()` here and
       # below: a red first hour is itself the figure to publish, so the JSON still reaches a pull
@@ -116,20 +120,33 @@ jobs:
             --seconds 30 --runs 5 --start 'bunx x dev' --cwd "$APP" \
             --out scripts/bench/results/http-hello-query.json
 
+      # A bench whose server never answered wrote no file. The pages state the three beside each other,
+      # as one machine's, so two of them are not published with last week's third, or without it.
+      - name: every result was measured by this job
+        id: measured
+        if: ${{ always() && steps.registry.outcome == 'success' }}
+        run: |
+          grep '\.json$' <<< "$PUBLISHED" | while read -r file; do
+            if [ ! -s "$file" ]; then
+              echo "::error title=A benchmark wrote no result::$file was not measured, so no figure of this run is published. fix: gh workflow run bench.yml --ref main   # once the red step above is understood"
+              exit 1
+            fi
+          done
+
       # Here, under the read-only token, for it runs this repository's code after npm's. Red when a
       # page no longer states a figure it is held to: the others are written, and all are published.
       - name: put the figures on the pages that state them
         id: pages
-        if: ${{ always() && steps.registry.outcome == 'success' }}
+        if: ${{ always() && steps.measured.outcome == 'success' }}
         run: |
           if ! bun run scripts/bench-claims.ts --write; then
             echo "::error title=A page was not updated::the figures are published all the same, and their pull request is red until the pages named above state them. fix: bun run scripts/bench-claims.ts --json"
             exit 1
           fi
 
-      # A red registry wait uploads nothing: no figure on this disk is one this job measured.
+      # A red registry wait or a missing result uploads nothing, and `publish` then opens nothing.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ always() && steps.registry.outcome == 'success' }}
+        if: ${{ always() && steps.measured.outcome == 'success' }}
         with:
           name: bench-results
           path: ${{ env.PUBLISHED }}

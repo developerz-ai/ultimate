@@ -2,8 +2,9 @@
 // continuations.
 
 import type { Money } from '@ultimat3/money';
+import type { AgentTranscript } from './agent-continue';
 import type { Billed } from './billed';
-import { addMoney, costOf, exactCostOf, roundUpCost } from './cost';
+import { addMoney, compareMoney, costOf, exactCostOf, roundUpCost } from './cost';
 import type { ModelId } from './models';
 import type { GenerateResult, TokenUsage } from './provider';
 import { addTokens } from './token-usage';
@@ -36,21 +37,49 @@ export function addUsage(total: AgentRunUsage | undefined, result: GenerateResul
   return priced(result.model, addTokens(total?.usage ?? ZERO, result.usage));
 }
 
+/** What a handle says a run has spent: its tokens, and their price where they do not say it. */
+export type SpentBefore = Pick<AgentTranscript, 'usage' | 'cost'>;
+
+/**
+ * `run` as its handle carries it. The exact cost goes in only when `usage` at the run's own rate is
+ * NOT what it cost — a fallback's answer, a tool that called another model — so every other handle
+ * is the one it always was, and one with no cost in it (33.4's) is priced from its tokens as before.
+ */
+export function spentIn(model: ModelId, { usage, costExact }: AgentRunUsage): SpentBefore {
+  return compareMoney(exactCostOf(model, usage), costExact) === 0
+    ? { usage }
+    : { usage, cost: costExact };
+}
+
+/** What earlier calls spent plus this one's own: a price already known is added, never re-made. */
+function continuedAt(model: ModelId, prior: SpentBefore, own: TokenUsage): AgentRunUsage {
+  const usage = addTokens(prior.usage, own);
+  const spent = exactCostOf(model, own);
+  if (prior.cost === undefined || prior.cost.currency !== spent.currency) {
+    return priced(model, usage);
+  }
+  const costExact = addMoney(prior.cost, spent);
+  return { usage, cost: roundUpCost(costExact), costExact };
+}
+
 /**
  * A run's total across its continuations: what the handle already held plus what this call used,
  * priced once from the sum.
  */
 export function runTotal(
   model: ModelId,
-  prior: TokenUsage | undefined,
+  prior: SpentBefore | undefined,
   own: { readonly usage: TokenUsage } | undefined,
   /** What runs underneath were billed (`RunMeter.below`): another model's price, so ADDED, never re-priced. */
   below?: Billed,
 ): AgentRunUsage {
-  const base = priced(model, addTokens(prior ?? ZERO, own?.usage ?? ZERO));
-  if (below === undefined || below.cost.currency !== base.cost.currency) return base;
+  const base = continuedAt(model, prior ?? { usage: ZERO }, own?.usage ?? ZERO);
+  if (below === undefined) return base;
+  const usage = addTokens(base.usage, below.usage);
+  // As `addBilled`: a cost in another currency is left out of the sum, its tokens never are.
+  if (below.cost.currency !== base.cost.currency) return { ...base, usage };
   return {
-    usage: addTokens(base.usage, below.usage),
+    usage,
     cost: addMoney(base.cost, roundUpCost(below.cost)),
     costExact: addMoney(base.costExact, below.cost),
   };

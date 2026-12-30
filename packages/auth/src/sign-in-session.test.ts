@@ -54,10 +54,14 @@ describe('a sign-in under way while the owner enrols, and no rule names them', (
           first.resolve();
         }
       });
-      await first.promise;
-      const { session } = unwrap(await confirm(owner.actor, phone()));
-      on = false;
-      await Promise.all(loops);
+      let session: LoginResult['session'];
+      try {
+        await first.promise;
+        ({ session } = unwrap(await confirm(owner.actor, phone())));
+      } finally {
+        on = false;
+        await Promise.all(loops);
+      }
       expect((await adapter.listSessions(id)).map((one) => one.id)).toEqual([session.id]);
       for (const { actor, token } of lifted) {
         expect((await caught(() => authenticate(auth, token)))?.code).toBe('X_UNAUTHENTICATED');

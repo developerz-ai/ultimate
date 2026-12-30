@@ -193,12 +193,11 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
     // tick then refreshed the same grants again and re-snapshotted the same subscriptions.
     // The limit is looked at beside it: a silent authenticator holds a pass up for hours.
     if (reauthPass !== null) return reauthLimit.enforce();
-    reauthPass = reauthPassOnce()
-      .then(() => reauthLimit.enforce())
-      .finally(() => {
-        reauthPass = null;
-      });
-    return reauthPass;
+    reauthPass = reauthPassOnce().finally(() => {
+      reauthPass = null;
+    });
+    // After the pass and no part of it: what closing waits for must not hold up the next one.
+    return reauthPass.then(() => reauthLimit.enforce());
   };
 
   const onActor = actorChangeHandler({

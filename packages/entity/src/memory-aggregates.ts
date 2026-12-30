@@ -13,7 +13,13 @@ import { memoryAggregateBy } from './memory-aggregate-by';
 import { memoryCountBy, memoryMeasures } from './memory-measures';
 import type { FindManyArgs, Repo } from './repo';
 import type { QueryPlan } from './tenancy';
-import { bucketStart, type SeriesPoint, seriesFrom, seriesPlanOf } from './time-bucket';
+import {
+  assertBucketCount,
+  bucketStart,
+  type SeriesPoint,
+  seriesFrom,
+  seriesPlanOf,
+} from './time-bucket';
 
 /** `memoryRepo`'s own read: the plan built and guarded, the visible rows it matches. */
 export type MemorySelect<Row> = (
@@ -86,8 +92,12 @@ export const memoryAggregates = <Row>(
       if (!(at instanceof Date)) continue;
       const start = bucketStart(at, plan.unit, plan.timeZone).getTime();
       const bucket = buckets.get(start);
-      if (bucket === undefined) buckets.set(start, [row]);
-      else bucket.push(row);
+      if (bucket !== undefined) {
+        bucket.push(row);
+        continue;
+      }
+      buckets.set(start, [row]);
+      assertBucketCount(entity, plan, buckets.size);
     }
     const points: SeriesPoint[] = [...buckets].map(([start, rows]) => ({
       bucket: new Date(start),

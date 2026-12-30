@@ -11,6 +11,8 @@ import type { JobDriver } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { postgresJobDriver } from './driver-pg';
 import { SQL_JOB_REQUEUE } from './driver-pg-jobs-sql';
+import type { StepStore } from './steps';
+import { memoryStepStore } from './steps-memory';
 
 /** One attempt; `nack(…, { deadLetter: true })` puts it where `x jobs retry` exists for. */
 const enqueue = (driver: JobDriver, key: string) =>
@@ -25,11 +27,65 @@ const enqueue = (driver: JobDriver, key: string) =>
 const claimOne = (driver: JobDriver) =>
   driver.claim({ queues: ['default'], limit: 1, visibilityTimeoutMs: 30_000, workerId: 'w1' });
 
+/** What a step store of the app's own answers: input to the driver, never a test's verdict. */
+class StoreAway extends Error {
+  override readonly name = 'StoreAway';
+  override readonly message = 'the store is away';
+}
+
 const codeOf = async (work: Promise<unknown>): Promise<string | undefined> =>
   work.then(
     () => undefined,
     (error: unknown) => (error as { code?: string }).code,
   );
+
+describe('memory: requeue over a step store that takes its time', () => {
+  const charged = async (del: StepStore['del']) => {
+    const steps = memoryStepStore();
+    const driver = memoryJobDriver({ steps: { ...steps, del } });
+    const { id, runId } = await enqueue(driver, 'sync:1');
+    await claimOne(driver);
+    const record = { runId, status: 'completed', startedAt: 1, attempts: 1 } as const;
+    await steps.put({ ...record, name: 'charge', output: 'old' });
+    await driver.nack(id, { workerId: 'w1', claim: 1, delayMs: 0, deadLetter: true });
+    const names = async () => (await steps.list(runId)).map((step) => step.name);
+    return { driver, steps, id, runId, names };
+  };
+
+  test('no claim takes the row before its records are gone, and one retry of two moves it', async () => {
+    const deleting = Promise.withResolvers<void>();
+    const run = await charged(async (runId, name) => {
+      await deleting.promise;
+      await run.steps.del(runId, name);
+    });
+    const { driver, id } = run;
+    const retry = () => driver.introspect?.requeue(id, { fromStep: 'charge' }) ?? Promise.resolve();
+    const [first, second] = [retry(), codeOf(retry())];
+    expect(await second).toBe('X_JOB_NOT_REQUEUEABLE');
+    expect(await claimOne(driver)).toEqual([]);
+    // Its key is taken all the same: an enqueue in between meets it.
+    expect(await enqueue(driver, 'sync:1')).toMatchObject({ id, deduped: true });
+    deleting.resolve();
+    await first;
+    expect(await run.names()).toEqual([]);
+    expect((await claimOne(driver)).map((job) => job.id)).toEqual([id]);
+  });
+
+  test('a record that will not go leaves the job as it was, to be retried', async () => {
+    let down = true;
+    const run = await charged(async (runId, name) => {
+      if (down) await Promise.reject(new StoreAway());
+      await run.steps.del(runId, name);
+    });
+    const { driver, id } = run;
+    const retry = async () => driver.introspect?.requeue(id, { fromStep: 'charge' });
+    await expect(retry()).rejects.toThrow('the store is away');
+    expect((await driver.introspect?.job(id))?.state).toBe('dead');
+    down = false;
+    expect((await retry())?.state).toBe('ready');
+    expect(await run.names()).toEqual([]);
+  });
+});
 
 describe('memory: requeue takes a finished job and nothing else', () => {
   test('a RUNNING job is refused, and keeps its claim', async () => {
@@ -186,7 +242,7 @@ describe('pg: the same two refusals, before the statement', () => {
   test('the steps are dropped by the statement that moves the row, off the row it moved', () => {
     // One statement: a delete sent first had already run when the update matched nothing.
     expect(SQL_JOB_REQUEUE).toContain('delete from x_job_steps s');
-    expect(SQL_JOB_REQUEUE).toContain('using requeued r');
+    expect(SQL_JOB_REQUEUE).toContain('from requeued r');
     expect(SQL_JOB_REQUEUE).toContain('s.run_id = r.run_id');
     expect(SQL_JOB_REQUEUE).toContain('t.name = $2::text');
   });

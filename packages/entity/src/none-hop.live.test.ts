@@ -3,7 +3,8 @@
 // target's own tenant and soft delete, a hop into the row's own table, and the plan Postgres picks.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { ctxOf, isUltimateError, runWithContext, userActor } from '@ultimat3/core';
+import type { DbStatementEvent } from '@ultimat3/core';
+import { ctxOf, isUltimateError, runWithContext, subscribe, userActor } from '@ultimat3/core';
 import {
   generateMigration,
   type PostgresClient,
@@ -185,19 +186,40 @@ describe.skipIf(!hasPostgres)('live · postgres · a none hop', () => {
     }
   });
 
-  test('Postgres plans it as an anti-join over the target’s index, not a subquery per row', async () => {
-    const seen: string[] = [];
-    await inOrg(ORG, async () => {
-      await client.execute(raw('set enable_seqscan = on'));
-      const plan = await client.query<{ 'QUERY PLAN': string }>(
+  test('Postgres plans what the repository sends as an anti-join over the target’s index', async () => {
+    const sent: DbStatementEvent[] = [];
+    const off = subscribe('db.statement', (event) => void sent.push(event.payload));
+    try {
+      await inOrg(ORG, () =>
+        postgres.invoices.andWhereNode({ none: unpaid, where: [] }).limit(50).all(),
+      );
+    } finally {
+      off();
+    }
+    const [read] = sent.filter(({ text: each }) => each.includes('not exists'));
+    if (read === undefined) expect.unreachable('the read sent no `not exists`');
+    using pin = await client.reserve();
+    await pin.execute(raw('begin'));
+    try {
+      // Enough payments that reading them all is the dearer plan, and gone with the transaction.
+      await pin.execute(
         raw(
-          `explain select * from "none_hop_invoices" where "org_id" = '${ORG}' and not exists (select 1 from (select "invoice_id" as "$hop" from "none_hop_payments" where "org_id" = '${ORG}' and "deleted_at" is null) as "hop" where "$hop" = "id")`,
+          `insert into "none_hop_payments" (id, org_id, invoice_id, status) select gen_random_uuid(), '${ORG}', gen_random_uuid(), 'ok' from generate_series(1, 20000)`,
         ),
       );
-      seen.push(...plan.map((row) => row['QUERY PLAN']));
-    });
-    expect(seen.join('\n')).toContain('Anti Join');
-    expect(seen.join('\n')).not.toContain('SubPlan');
+      await pin.execute(raw('analyze "none_hop_payments"'));
+      const rows = await pin.query<{ 'QUERY PLAN': string }>({
+        text: `explain ${read.text}`,
+        values: read.values,
+      });
+      const plan = rows.map((row) => row['QUERY PLAN']).join('\n');
+      expect(plan).toContain('Anti Join');
+      expect(plan).toMatch(/Index (?:Only )?Scan using \S*invoice_id\S* on none_hop_payments/);
+      expect(plan).not.toContain('SubPlan');
+      expect(plan).not.toContain('Seq Scan on none_hop_payments');
+    } finally {
+      await pin.execute(raw('rollback'));
+    }
   });
 });
 

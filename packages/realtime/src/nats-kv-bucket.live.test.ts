@@ -6,14 +6,23 @@
 //   set -a; . docker/test-services.env; set +a
 
 import { afterEach, describe, expect, test } from 'bun:test';
+import { systemClock } from '@ultimat3/core';
+import { busNamespace } from './bus-subject';
 import type { NatsClient, NatsConnect } from './nats-client';
 import { jsRequest, kvStream } from './nats-jetstream';
+import { NatsKvSet } from './nats-kv';
 import { openNatsClient } from './nats-lib-client';
 import { NatsTransport } from './nats-transport';
 
 const url = Bun.env['TEST_NATS_URL'];
 const OLD_CEILING_MS = 3_000;
 const HOUR = 60 * 60 * 1_000;
+
+/** `CREATE` for a name that is there with another config. */
+const NAME_TAKEN = 10_058;
+const clock = systemClock;
+/** What `transport` below scopes its keys by. */
+const namespace = (): string => busNamespace('live');
 
 const release: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -32,6 +41,32 @@ const transport = (bucket: string, presenceBucket: 'dial' | 'first-use'): NatsTr
   return bus;
 };
 
+/** A pod whose first `call` waits, on its way to the server, until the test lets it go. */
+const heldAt = (call: string, bucket: string) => {
+  const reached = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const connect: NatsConnect = async (options) => {
+    const opened = await openNatsClient(options);
+    const request: NatsClient['request'] = async (subject, ...rest) => {
+      if (subject.includes(call)) {
+        reached.resolve();
+        await gate.promise;
+      }
+      return await opened.request(subject, ...rest);
+    };
+    return new Proxy(opened, {
+      get: (target, key) => {
+        if (key === 'request') return request;
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  };
+  const bus = new NatsTransport({ url: url ?? '', bucket, app: 'live', connect });
+  release.push(() => bus.close());
+  return { bus, reached: reached.promise, open: () => gate.resolve() };
+};
+
 /** What a pod of an earlier release asks for: its own config, and it leaves any other alone. */
 const oldPodCreates = (client: NatsClient, bucket: string) =>
   jsRequest(client, `$JS.API.STREAM.CREATE.${kvStream(bucket)}`, {
@@ -48,6 +83,11 @@ const oldPodCreates = (client: NatsClient, bucket: string) =>
     num_replicas: 1,
   });
 
+const limitMs = async (client: NatsClient, bucket: string): Promise<number> => {
+  const info = await jsRequest(client, `$JS.API.STREAM.INFO.${kvStream(bucket)}`, {});
+  return Number((info.data['config'] as Record<string, unknown>)['max_age']) / 1_000_000;
+};
+
 const oldBucket = async (): Promise<string> => {
   const bucket = `ceiling_${crypto.randomUUID().slice(0, 8)}`;
   const client = await direct();
@@ -63,8 +103,11 @@ describe.skipIf(url === undefined)(
       'its keys are kept, and one put for six hours outlives the old ceiling (%s)',
       async (presenceBucket) => {
         const bucket = await oldBucket();
-        const old = transport(bucket, presenceBucket);
-        await old.shared.put('room', 'held', 'x', HOUR);
+        // There before anything raised the limit, as a pod of that release leaves it.
+        const client = await direct();
+        const old = new NatsKvSet({ client: async () => client, bucket, namespace, clock });
+        await old.put('room', 'held', 'x', HOUR);
+        expect(await limitMs(client, bucket)).toBe(OLD_CEILING_MS);
         const bus = transport(bucket, presenceBucket);
         await bus.shared.put('room', 'long', 'x', 6 * HOUR);
 
@@ -95,81 +138,49 @@ describe.skipIf(url === undefined)(
     }, 20_000);
 
     // The server compares nothing on `STREAM.UPDATE`, so the write that lands last is what stands.
-    test('a lower limit written over a higher one by a pod that read before it is put back', async () => {
+    test('two pods that raise it at once leave room for the longer key, though its pod is gone', async () => {
       const bucket = await oldBucket();
       const client = await direct();
-      const limitMs = async (): Promise<number> => {
-        const info = await jsRequest(client, `$JS.API.STREAM.INFO.${kvStream(bucket)}`, {});
-        return Number((info.data['config'] as Record<string, unknown>)['max_age']) / 1_000_000;
-      };
-      const looks: (() => void)[] = [];
-      const pod = (connect?: NatsConnect): NatsTransport => {
-        const scheduler = (fire: () => void) => {
-          looks.push(fire);
-          return () => void looks.splice(looks.indexOf(fire) >>> 0, 1);
-        };
-        const extra = connect === undefined ? {} : { connect };
-        const bus = new NatsTransport({
-          url: url ?? '',
-          bucket,
-          app: 'live',
-          scheduler,
-          ...extra,
-        });
-        release.push(() => bus.close());
-        return bus;
-      };
-      const reached = Promise.withResolvers<void>();
-      const gate = Promise.withResolvers<void>();
-      let armed = false;
-      const slow = pod(async (options) => {
-        const opened = await openNatsClient(options);
-        const request: NatsClient['request'] = async (subject, ...rest) => {
-          if (armed && subject.includes('STREAM.UPDATE')) {
-            armed = false;
-            reached.resolve();
-            await gate.promise;
-          }
-          return await opened.request(subject, ...rest);
-        };
-        return new Proxy(opened, {
-          get: (target, key) => {
-            if (key === 'request') return request;
-            const value: unknown = Reflect.get(target, key, target);
-            return typeof value === 'function' ? value.bind(target) : value;
-          },
-        });
-      });
-      await slow.connect();
-      const fast = pod();
-      await fast.connect();
-      armed = true;
+      const { bus: slow, reached, open } = heldAt('STREAM.UPDATE', bucket);
       const slowPut = slow.shared.put('room', 'ada', 'x', 36 * HOUR);
-      await reached.promise;
+      await reached;
+      const fast = transport(bucket, 'dial');
       await fast.shared.put('room', 'bob', 'x', 240 * HOUR);
-      gate.resolve();
+      await fast.close();
+      open();
       await slowPut;
-      expect(await limitMs()).toBeLessThan(72 * HOUR);
-
-      for (const look of looks.splice(0)) look();
-      for (let poll = 0; poll < 100 && (await limitMs()) < 240 * HOUR; poll += 1) {
-        // real-clock: a real server answers on its own time
-        await Bun.sleep(20);
-      }
-      expect(await limitMs()).toBeGreaterThan(240 * HOUR);
+      expect(await limitMs(client, bucket)).toBeGreaterThan(240 * HOUR);
     }, 20_000);
 
-    test('a pod of each release making the bucket at once leaves it raised, and both work', async () => {
-      const bucket = `race_${crypto.randomUUID().slice(0, 8)}`;
-      const client = await direct();
-      release.push(() => jsRequest(client, `$JS.API.STREAM.DELETE.${kvStream(bucket)}`, {}));
-      const pods = [transport(bucket, 'dial'), transport(bucket, 'dial')];
+    // Both found no bucket, so both ask for one: the server makes the first and refuses the second.
+    test.each(['earlier', 'new'] as const)(
+      'a pod of each release making it at once, the %s one first: raised, and both work',
+      async (first) => {
+        const bucket = `race_${crypto.randomUUID().slice(0, 8)}`;
+        const client = await direct();
+        release.push(() => jsRequest(client, `$JS.API.STREAM.DELETE.${kvStream(bucket)}`, {}));
+        const { bus: pod, reached, open } = heldAt('STREAM.CREATE', bucket);
+        const dialed = pod.connect();
+        await reached;
+        if (first === 'new') {
+          open();
+          await dialed;
+        }
+        const { error } = await oldPodCreates(client, bucket);
+        open();
+        await dialed;
 
-      await Promise.all([...pods.map((pod) => pod.connect()), oldPodCreates(client, bucket)]);
-
-      const info = await jsRequest(client, `$JS.API.STREAM.INFO.${kvStream(bucket)}`, {});
-      const config = info.data['config'] as Record<string, unknown>;
-      expect(Number(config['max_age'])).toBeGreaterThan(24 * HOUR * 1_000_000);
-    });
+        // Refused, that pod's dial fails; the next one finds the bucket there and leaves it alone.
+        expect(error?.errCode).toBe(first === 'new' ? NAME_TAKEN : undefined);
+        const old = new NatsKvSet({ client: async () => client, bucket, namespace, clock });
+        await old.put('room', 'old', 'x', HOUR);
+        await pod.shared.put('room', 'new', 'x', HOUR);
+        for (const seen of [old, pod.shared]) {
+          const names = (await seen.entries('room')).map((entry) => entry.member).sort();
+          expect(names).toEqual(['new', 'old']);
+        }
+        expect(await limitMs(client, bucket)).toBeGreaterThan(24 * HOUR);
+      },
+    );
   },
 );

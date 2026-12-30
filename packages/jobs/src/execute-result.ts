@@ -26,8 +26,8 @@ export interface JobExecution {
   readonly outcome: JobOutcome;
   /**
    * The run was cancelled: this attempt undid the last of its completed steps and ended the row
-   * (`cancel-end.ts`), or its body threw once it was, and `outcome` is what that throw would have
-   * come to. Present, and `true`, only there: nothing failed.
+   * (`cancel-end.ts`), or its body threw or returned once it was, and `outcome` is what that would
+   * have come to. Present, and `true`, only there: nothing failed, and nothing is counted.
    *
    * @deprecated Gone in the next major, which answers `outcome: 'cancelled'` for this run.
    * Read both until then:

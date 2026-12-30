@@ -13,6 +13,7 @@ import {
 } from '@ultimat3/db';
 import { database, memoryDriver } from './database';
 import { CASES, type NoneBlindDb, noneBlindEntities, seed } from './none-blind-fixture';
+import { SLIPS, seedWorld, TREES, WORLD_POSTS } from './none-blind-tree-fixture';
 import { postgresDriver } from './pg-driver';
 import { clearRegistry } from './registry';
 
@@ -78,6 +79,28 @@ describe.skipIf(!hasPostgres)('live · postgres · a none hop that can find no r
     // A write that is taken reaches the very rows the read counted.
     expect(onPostgres.written).toBe(one.write ?? onPostgres.read);
   });
+
+  test('every tree of hops is read alike, at every depth a plan takes', async () => {
+    await seedWorld(memory);
+    await seedWorld(postgres);
+    const apart: string[] = [];
+    for (const tree of TREES) {
+      for (const { name, slip, meant } of SLIPS.slice(0, 2)) {
+        for (const leaf of [slip, meant]) {
+          const read = async (db: NoneBlindDb): Promise<string> => {
+            const rows = await db.posts
+              .andWhereNode(tree.at(leaf[tree.on]) as never)
+              .orderBy('id')
+              .limit(WORLD_POSTS)
+              .all();
+            return rows.map((row) => row.id).join();
+          };
+          if ((await read(postgres)) !== (await read(memory))) apart.push(`${name}: ${tree.name}`);
+        }
+      }
+    }
+    expect(apart).toEqual([]);
+  }, 60_000);
 });
 
 afterAll(() => {

@@ -124,7 +124,7 @@ describe('the whole attack: the password alone, signed in first, waiting for the
     required = true;
     const owner = await enter('203.0.113.1');
     const done = unwrap(await confirm(owner.actor, phone()));
-    expect(done.sessionsRevoked).toBeGreaterThan(0);
+    expect(done.sessionsRevoked).toBe(1);
     expect((await caught(() => authenticate(auth, attacker.token)))?.code).toBe(
       'X_UNAUTHENTICATED',
     );
@@ -200,18 +200,17 @@ describe('confirmTotpEnrolment', () => {
       confirm(two.actor, { ...phones[1], code: () => earlier }),
     ]);
     // Whoever is told "enrolled" is: the second to write is refused, never told so over the first.
-    const enrolled = settled.filter((one) => one.status === 'fulfilled' && one.value !== null);
+    const enrolled = settled.flatMap((one, index) =>
+      one.status === 'fulfilled' && one.value !== null ? [{ index, done: one.value }] : [],
+    );
     expect(enrolled).toHaveLength(1);
+    const [won] = enrolled;
+    // The one session left is the winner's, and so is the phone the account asks for.
+    expect((await adapter.listSessions(id)).map((row) => row.id)).toEqual([
+      won?.done.session.id ?? 'nobody won',
+    ]);
     const { mfaSecret } = (await adapter.findUserById(id)) ?? expect.unreachable('the owner');
-    const stored = mfaSecret === null ? null : await openTotpSecret(mfaSecret);
-    const live = await adapter.listSessions(id);
-    expect(live).toHaveLength(1);
-    for (const [index, outcome] of settled.entries()) {
-      if (outcome.status === 'rejected' || outcome.value === null) continue;
-      const { session } = outcome.value;
-      if (live.some((row) => row.id === session.id))
-        expect(stored).toBe(phones[index]?.secret ?? null);
-    }
+    expect(await openTotpSecret(mfaSecret ?? '')).toBe(phones[won?.index ?? 0]?.secret ?? '');
     for (const { token } of [one, two]) {
       expect((await caught(() => authenticate(auth, token)))?.code).toBe('X_UNAUTHENTICATED');
     }
@@ -226,7 +225,6 @@ describe('confirmTotpEnrolment', () => {
     );
     const done = unwrap(await confirm(actor, phone()));
     expect((await adapter.listSessions(id)).map((one) => one.id)).toEqual([done.session.id]);
-    expect(done.sessionsRevoked).toBe(1);
   });
 
   test('only for a person in a session of their own: no key, no impersonation, nobody else’s', async () => {

@@ -6,13 +6,14 @@ import { UltimateError } from '@ultimat3/core';
 import {
   click,
   currentRouter,
+  fire,
   type Handler,
   page,
   stopRouter,
   tab,
 } from './navigation-controller-fixture';
 import { NAVIGATION_TIMEOUT_MS, withinDeadline } from './navigation-deadline';
-import { htmlAnswer, settle } from './navigation-dom-fixture';
+import { h, htmlAnswer, settle } from './navigation-dom-fixture';
 import { NAVIGATION_ERROR_EVENT } from './navigation-rules';
 
 afterEach(stopRouter);
@@ -119,6 +120,83 @@ describe('the navigation deadline', () => {
     expect(doc.title).toBe('B');
     expect(deadline.pending()).toBe(1);
     expect(cleared).toContain(-1);
+  });
+});
+
+describe('a page script that never answers', () => {
+  const real = globalThis.setTimeout;
+  afterEach(() => {
+    globalThis.setTimeout = real;
+  });
+  const stalled = (title: string) =>
+    page(title, {}, [h('script', { src: '/stalled.js' }), h('script', {}, 'needsBoot()')]);
+
+  test('a GET is loaded by the browser, and nothing ran without it', async () => {
+    const { win, doc } = tab({ '/b': () => htmlAnswer('page:B', stalled('B')) });
+    const deadline = heldDeadlines(globalThis);
+    click(win, 'to-b');
+    await settle();
+    expect(doc.title).toBe('B');
+    expect(win.assigned).toEqual([]);
+    deadline.expire();
+    await settle();
+    expect(win.assigned).toEqual(['https://app.test/b']);
+    expect(doc.ran).not.toContain('needsBoot()');
+  });
+
+  test('a POST is reported, never sent again', async () => {
+    const { win, doc, calls } = tab({ '/b': () => htmlAnswer('page:Sent', stalled('Sent')) });
+    const deadline = heldDeadlines(globalThis);
+    const reasons: unknown[] = [];
+    doc.addEventListener(NAVIGATION_ERROR_EVENT, (event) => {
+      reasons.push((event as CustomEvent<{ reason: string }>).detail.reason);
+      event.preventDefault();
+    });
+    void currentRouter()?.navigate('https://app.test/b', { method: 'POST', body: new FormData() });
+    await settle();
+    deadline.expire();
+    await settle();
+    expect(reasons).toEqual(['the answer could not be shown']);
+    expect(calls).toEqual(['POST /b soft']);
+    expect(win.assigned).toEqual([]);
+  });
+
+  test('a modal the visitor closed meanwhile stays closed; one still open is loaded as its page', async () => {
+    for (const closes of [true, false]) {
+      const modal = stalled('M');
+      modal.head.append(h('meta', { name: 'ultimate-presentation', content: 'modal' }));
+      const routes = { '/slow': () => htmlAnswer('modal:M', modal) };
+      const { win, doc } = tab(routes, page('A'));
+      const deadline = heldDeadlines(globalThis);
+      click(win, 'to-slow');
+      await settle();
+      const dialog = doc.querySelector('dialog');
+      expect(dialog).not.toBeNull();
+      if (closes) fire(dialog as unknown as EventTarget, 'cancel', dialog);
+      await settle();
+      expect(doc.querySelector('dialog') === null).toBe(closes);
+      deadline.expire();
+      await settle();
+      expect(win.assigned).toEqual(closes ? [] : ['https://app.test/slow']);
+      globalThis.setTimeout = real;
+      stopRouter();
+    }
+  });
+
+  test('a visitor who went on to another page is left there', async () => {
+    const { win, doc } = tab({
+      '/b': () => htmlAnswer('page:B', stalled('B')),
+      '/c': () => htmlAnswer('page:C', page('C')),
+    });
+    const deadline = heldDeadlines(globalThis);
+    click(win, 'to-b');
+    await settle();
+    click(win, 'to-c');
+    await settle();
+    deadline.expire();
+    await settle();
+    expect(doc.title).toBe('C');
+    expect(win.assigned).toEqual([]);
   });
 });
 

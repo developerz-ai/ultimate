@@ -443,8 +443,11 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
       settlement: { outcome: 'completed', result },
     });
   }
+  // Stopped under a body that returned all the same: the row is no `done`, and this no success.
+  const stopped = acked ? undefined : await missed;
   return settle({
     outcome: 'completed',
+    ...(stopped === undefined ? {} : { cancelled: true as const }),
     jobId: claimed.id,
     job: handle.name,
     attempt: claimed.attempt,

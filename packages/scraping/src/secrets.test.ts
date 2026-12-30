@@ -1,12 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { secret } from '@ultimat3/core';
 import { fakePage } from './driver-fake';
+import { clamped, MAX_PAGE_ERROR_CHARS } from './rings';
 import {
   blankPasswordFields,
   MIN_REDACTABLE_LENGTH,
   redactSecrets,
   SECRET_PLACEHOLDER,
+  safeConsole,
   safeHtml,
+  safeNetwork,
   secretBag,
 } from './secrets';
 
@@ -73,6 +76,28 @@ describe('unit · redaction is BY VALUE, not by key name', () => {
   test('the longest secret goes first, so one containing another leaves no tail', () => {
     const secrets = bag({ SHORT: 'abcd', LONG: 'abcd-efgh' });
     expect(redactSecrets('abcd-efgh', secrets)).toBe('[redacted]');
+  });
+
+  test('a ring entry cut through a secret keeps no part of it, in any spelling of it', () => {
+    const value = 'p/ß w0rd-long-enough';
+    const secrets = secretBag(['PASSWORD'], () => value);
+    const encoded = encodeURIComponent(value);
+    for (const spelling of [value, encoded, encoded.toLowerCase()]) {
+      for (let kept = 1; kept < spelling.length; kept += 1) {
+        const url = clamped(`${'x'.repeat(MAX_PAGE_ERROR_CHARS - 1 - kept)}${spelling} and on`);
+        const [entry] = safeNetwork(
+          [{ method: 'GET', url, resourceType: 'document', at: 1 }],
+          secrets,
+        );
+        const whole = `${'x'.repeat(MAX_PAGE_ERROR_CHARS - 1 - kept)}[redacted]…`;
+        expect(entry?.url === whole, `${spelling} cut after ${String(kept)}`).toBe(true);
+      }
+    }
+    // A text that is not cut, and one cut elsewhere, end as they did.
+    const line = (text: string) => safeConsole([{ level: 'log', text, at: 1 }], secrets)[0]?.text;
+    expect(line('ends in p')).toBe('ends in p');
+    const elsewhere = clamped('y'.repeat(MAX_PAGE_ERROR_CHARS + 1));
+    expect(line(elsewhere)).toBe(elsewhere);
   });
 
   test('a password field is blanked structurally, whatever the value was', () => {

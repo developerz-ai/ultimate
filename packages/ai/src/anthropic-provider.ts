@@ -185,7 +185,9 @@ export class AnthropicProvider implements Provider {
     }
     const { malformed, schemaMiss = false, ...state } = message.state();
     const cost = costOf(model, state.usage);
-    assertSchemaKept({ provider: this.name, model, schemaMiss, usage: state.usage, cost });
+    const costExact = exactCostOf(model, state.usage);
+    const bill = { usage: state.usage, cost: costExact };
+    assertSchemaKept({ provider: this.name, model, schemaMiss, ...bill });
     // After usage is known, so a finished turn with unreadable arguments fails WITH its bill.
     assertToolArguments({ provider: this.name, model, ...state, malformed, cost });
     const content = message.content();
@@ -197,7 +199,7 @@ export class AnthropicProvider implements Provider {
         ...state,
         ...(turn === undefined ? {} : { turn }),
         cost,
-        costExact: exactCostOf(model, state.usage),
+        costExact,
       },
     };
   }
@@ -346,7 +348,8 @@ export function parseMessage(
   const usage = parseUsage(raw['usage']);
   const cost = costOf(model, usage);
   const schemaMiss = raw['stop_reason'] === SCHEMA_MISS;
-  assertSchemaKept({ provider: 'anthropic', model, schemaMiss, usage, cost });
+  const costExact = exactCostOf(model, usage);
+  assertSchemaKept({ provider: 'anthropic', model, schemaMiss, usage, cost: costExact });
   const stopDetails = parseStopDetails(raw['stop_details']);
   const turn = scope === undefined ? undefined : thinkingTurn(content, scope);
   return {
@@ -362,6 +365,6 @@ export function parseMessage(
     stopDetails,
     usage,
     cost,
-    costExact: exactCostOf(model, usage),
+    costExact,
   };
 }

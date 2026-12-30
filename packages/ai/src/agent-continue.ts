@@ -25,6 +25,8 @@ import {
   timingSafeEqual,
   usesDevCursorSecret,
 } from '@ultimat3/core';
+import type { Money } from '@ultimat3/money';
+import { isMoney } from '@ultimat3/money';
 import type { InferInput, InferOutput, StandardSchemaV1 } from '@ultimat3/schema';
 import { AgentTranscriptInvalidError } from './agent-errors';
 import type { AgentRunUsage } from './agent-usage';
@@ -69,6 +71,12 @@ export interface AgentTranscript {
   /** Usage across the run and every continuation — what `budget.tokensPerRun` counts. */
   readonly usage: TokenUsage;
   /**
+   * What `usage` cost, exactly — present only when the run's own model does not say it: a dearer
+   * `fallbackModels` answer, a tool that called another model. Without it those tokens were priced
+   * again at the run's rate, and `budget.costPerRun` counted from the wrong figure.
+   */
+  readonly cost?: Money;
+  /**
    * Compactions applied so far, continuations included — present only once there was one, so a
    * run that never compacted writes exactly the handle it always did. Its first message then holds
    * the prompt and a `[compacted: …]` summary block (`./agent-compact`).
@@ -96,8 +104,9 @@ export interface TranscriptBinding {
 /**
  * `onCheckpoint`'s event: the run so far as a handle, after turn `turn`'s tool results or its
  * correction landed and before turn `turn + 1` is bought. The same signed, bound shape a finished
- * run returns, so `.continue(input, { transcript, user })` resumes from it and the screen refuses
- * an edited or cross-tenant copy as it refuses any other.
+ * run returns, so `.continue(input, { transcript, user })` resumes from it — with `toolResults` in
+ * place of `user` when `pending` is set — and the screen refuses an edited or cross-tenant copy as
+ * it refuses any other.
  */
 export interface AgentCheckpoint {
   readonly turn: number;
@@ -221,7 +230,7 @@ function signatureOf(fields: Omit<AgentTranscript, 'sig'>): string {
 /** A handle for `state`, bound and signed. The one place a transcript is written. */
 export function sealTranscript(
   binding: TranscriptBinding,
-  state: Pick<AgentTranscript, 'messages' | 'turns' | 'usage' | 'compacted' | 'pending'>,
+  state: Pick<AgentTranscript, 'messages' | 'turns' | 'usage' | 'cost' | 'compacted' | 'pending'>,
 ): AgentTranscript {
   const fields: Omit<AgentTranscript, 'sig'> = {
     v: TRANSCRIPT_VERSION,
@@ -232,6 +241,7 @@ export function sealTranscript(
     messages: state.messages,
     turns: state.turns,
     usage: state.usage,
+    ...(state.cost === undefined ? {} : { cost: state.cost }),
     ...(state.compacted === undefined || state.compacted < 1 ? {} : { compacted: state.compacted }),
     ...(state.pending === undefined || state.pending.length === 0
       ? {}
@@ -330,6 +340,10 @@ export function screenTranscript(binding: TranscriptBinding, raw: unknown): Agen
     refuse('its turn count is not a whole number');
   }
   const usage = readTokens(handle['usage']) ?? refuse('its usage is not four token counts');
+  const cost = handle['cost'];
+  if (cost !== undefined && !(isMoney(cost) && cost.minor >= 0)) {
+    refuse('its cost is not an amount of money');
+  }
   const compacted = handle['compacted'];
   if (
     compacted !== undefined &&
@@ -393,6 +407,7 @@ export function screenTranscript(binding: TranscriptBinding, raw: unknown): Agen
     messages: withStoredThinking(messages, screened),
     turns: turns as number,
     usage,
+    ...(cost === undefined ? {} : { cost: cost as Money }),
     ...(compacted === undefined ? {} : { compacted: compacted as number }),
     ...(pending.length === 0 ? {} : { pending }),
     sig: sig as string,

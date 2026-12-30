@@ -38,8 +38,10 @@ export interface PolicyBearing {
   /**
    * How those permissions are joined: `{ "or": ["org:read", "connector:manage"] }`, with `true` for
    * an `allow()` and `false` for a `deny()`. What the contract diff judges a moved policy on.
-   * Absent when `policy` and `permissions` say it already (one permission, `allow()`, `deny()`), and in a file
-   * older than the field; `null` for a policy the app built without the framework's combinators.
+   * Absent in a file older than the field, and when the other two are read back as the rule: one
+   * permission, `allow()`, `deny()`. Only nearly always, since a label is text for people: an
+   * `allow('deny(x)')` reads back as the `deny` it is worded like, and a `deny()` whose reason holds
+   * a stray bracket as nothing. `null` for a policy the app built without the framework's combinators.
    */
   readonly policyTree?: PolicyTree | null;
 }

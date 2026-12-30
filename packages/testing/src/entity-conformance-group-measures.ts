@@ -49,8 +49,14 @@ const SEED: readonly Sale[] = [
   sale(3, { status: 'open', total: usd(7) }),
   sale(4, { method: null, total: eur(3) }),
   sale(5, { method: null, total: usd(5), at: new Date('2026-07-02T10:00:00.000Z') }),
-  sale(6, { total: eur(1000), deletedAt: new Date('2026-07-03T00:00:00.000Z') }),
-  sale(7, { method: 'cash', total: eur(1000), orgId: OTHER_ORG }),
+  // A method and a status nobody else has: counted once is seen, in a group and in a distinct count.
+  sale(6, {
+    method: 'wire',
+    status: 'void',
+    total: eur(1000),
+    deletedAt: new Date('2026-07-03T00:00:00.000Z'),
+  }),
+  sale(7, { method: 'cash', status: 'held', total: eur(1000), orgId: OTHER_ORG }),
 ];
 
 /** Parts the one group that holds two currencies, whose sum over both is no amount. */

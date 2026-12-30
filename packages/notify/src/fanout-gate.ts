@@ -3,6 +3,8 @@
 // later `wait`, and an answer no step holds is taken again then, so a channel skipped at noon fired
 // at one. A settled entry keeps its answer; a FAILED one is asked again, so an opt-out is obeyed.
 
+import type { Ctx } from '@ultimat3/core';
+import { runWithContext, useContext, withChildContext } from '@ultimat3/core';
 import type { Walk } from './fanout-walk';
 import type { NotifyEvent, Recipient } from './notification';
 import type { ResolvedDelivery } from './plan';
@@ -14,6 +16,22 @@ import { notifyStores } from './stores';
  */
 const orgOf = <Params>(walk: Walk<Params>, event: NotifyEvent<Params>): string | undefined =>
   walk.plan.tenantFor(event.params);
+
+/**
+ * `ask` under the org `event` is of: the run's own context for its own org's, and for another's one
+ * derived from it that differs in the org alone, which is the one that event's own run would have asked
+ * under. A gate that reads `ctx`, or a table through it, read the first org's opt-outs for both.
+ */
+const underOrgOf = <Params, T>(
+  walk: Walk<Params>,
+  event: NotifyEvent<Params>,
+  ask: (ctx: Ctx) => Promise<T>,
+): Promise<T> => {
+  const org = orgOf(walk, event);
+  if (org === orgOf(walk, walk.event)) return ask(walk.ctx);
+  const actor = Object.freeze({ ...walk.ctx.actor, orgId: org });
+  return runWithContext(walk.ctx, () => withChildContext({ actor }, () => ask(useContext())));
+};
 
 /** Whether this entry still wants to send `event`. */
 export type EventGate<Params> = (event: NotifyEvent<Params>) => Promise<boolean>;
@@ -29,11 +47,12 @@ export function eventGate<Params>(
   delivery: ResolvedDelivery<Params>,
 ): EventGate<Params> {
   const answers = new Map<string, Promise<boolean>>();
-  const ask = async (event: NotifyEvent<Params>): Promise<boolean> => {
-    const gate = { event, ctx: walk.ctx };
-    if (delivery.when !== undefined && !(await delivery.when(gate))) return false;
-    return delivery.unless === undefined || !(await delivery.unless(gate));
-  };
+  const ask = (event: NotifyEvent<Params>): Promise<boolean> =>
+    underOrgOf(walk, event, async (ctx) => {
+      const gate = { event, ctx };
+      if (delivery.when !== undefined && !(await delivery.when(gate))) return false;
+      return delivery.unless === undefined || !(await delivery.unless(gate));
+    });
   return (event) => {
     const id = JSON.stringify([orgOf(walk, event) ?? null, event.key]);
     const answered = answers.get(id) ?? ask(event);
@@ -52,14 +71,19 @@ export async function allowedBy<Params>(
   chunk: readonly Recipient[],
   event: NotifyEvent<Params> = walk.event,
 ): Promise<readonly Recipient[]> {
-  const ids = new Set(
-    await notifyStores().preferences.allowsMany({
-      recipients: chunk,
-      notifier: walk.plan.name,
-      channel,
-      event,
-      ctx: walk.ctx,
-    }),
+  const ids = await underOrgOf(
+    walk,
+    event,
+    async (ctx) =>
+      new Set(
+        await notifyStores().preferences.allowsMany({
+          recipients: chunk,
+          notifier: walk.plan.name,
+          channel,
+          event,
+          ctx,
+        }),
+      ),
   );
   return chunk.filter((recipient) => ids.has(recipient.id));
 }

@@ -19,6 +19,7 @@ import {
 } from './inbox-pg';
 import {
   SQL_NOTIFY_CLAIM,
+  SQL_NOTIFY_CLAIM_APART,
   SQL_NOTIFY_DELIVERIES_PURGE,
   SQL_NOTIFY_FIND,
   SQL_NOTIFY_SETTLE,
@@ -72,8 +73,8 @@ export interface PlannedStatement {
   readonly cases: readonly {
     readonly label: string;
     readonly params: readonly unknown[];
-    /** The most rows it may write: a sweep's batch. */
-    readonly most?: number;
+    /** How many rows a sweep deletes: its batch, where more are due. */
+    readonly deletes?: number;
   }[];
 }
 
@@ -84,6 +85,7 @@ export function planned(now: number): Readonly<Record<string, PlannedStatement>>
   const id = '00000000-0000-4000-8000-000000000001';
   const one = (...params: readonly unknown[]) => [{ label: 'as called', params }];
   const delivery = ['post.liked', 'k7', 'p7', 'email'] as const;
+  const apart = '["email","org-a","k7"]';
   const slot = ['p7', 'post.liked', 'email', 'g'] as const;
   const page = (label: string, recipient: string, unreadOnly: boolean) => ({
     label,
@@ -92,7 +94,7 @@ export function planned(now: number): Readonly<Record<string, PlannedStatement>>
   return {
     SQL_NOTIFY_INBOX_ADD: {
       sql: SQL_NOTIFY_INBOX_ADD,
-      cases: one(id, HEAVY, 'post.liked', 'new', '{}', at, 'org-a'),
+      cases: one(id, HEAVY, 'post.liked', 'new', '{}', at, 'org-a', '["post.liked","org-a","new"]'),
     },
     SQL_NOTIFY_INBOX_FIND: { sql: SQL_NOTIFY_INBOX_FIND, cases: one(HEAVY, 'post.liked', 'k7') },
     SQL_NOTIFY_INBOX_PAGE: {
@@ -112,13 +114,20 @@ export function planned(now: number): Readonly<Record<string, PlannedStatement>>
     SQL_NOTIFY_INBOX_PURGE: {
       sql: SQL_NOTIFY_INBOX_PURGE,
       cases: [
-        { label: 'nothing due', params: [ago(100), ago(100), 5_000] },
-        { label: 'read ones due, more than a batch', params: [ago(30), null, 5_000], most: 5_000 },
+        { label: 'nothing due', params: [ago(100), ago(100), 5_000], deletes: 0 },
+        {
+          ...{ label: 'read ones due, more than a batch', params: [ago(30), null, 5_000] },
+          deletes: 5_000,
+        },
       ],
     },
     SQL_NOTIFY_CLAIM: {
       sql: SQL_NOTIFY_CLAIM,
-      cases: one(...delivery, at, id, ago(1), 'org-a', '["email","org-a","k7"]'),
+      cases: one(...delivery, at, id, ago(1), 'org-a', apart),
+    },
+    SQL_NOTIFY_CLAIM_APART: {
+      sql: SQL_NOTIFY_CLAIM_APART,
+      cases: one('post.liked', '', 'p7', apart, at, id, ago(1), 'org-a', 'k7', 'email'),
     },
     SQL_NOTIFY_SETTLE: {
       sql: SQL_NOTIFY_SETTLE,
@@ -128,8 +137,8 @@ export function planned(now: number): Readonly<Record<string, PlannedStatement>>
     SQL_NOTIFY_DELIVERIES_PURGE: {
       sql: SQL_NOTIFY_DELIVERIES_PURGE,
       cases: [
-        { label: 'nothing due', params: [ago(3), 5_000] },
-        { label: 'half the ledger due', params: [ago(1), 5_000], most: 5_000 },
+        { label: 'nothing due', params: [ago(3), 5_000], deletes: 0 },
+        { label: 'half the ledger due', params: [ago(1), 5_000], deletes: 5_000 },
       ],
     },
     SQL_NOTIFY_DIGEST_APPEND: {
@@ -138,7 +147,10 @@ export function planned(now: number): Readonly<Record<string, PlannedStatement>>
     },
     SQL_NOTIFY_DIGEST_SEAL: { sql: SQL_NOTIFY_DIGEST_SEAL, cases: one(...slot, at) },
     SQL_NOTIFY_DIGEST_DRAIN: { sql: SQL_NOTIFY_DIGEST_DRAIN, cases: one(...slot, at) },
-    SQL_NOTIFY_DIGESTS_PURGE: { sql: SQL_NOTIFY_DIGESTS_PURGE, cases: one(ago(7), 1_000) },
+    SQL_NOTIFY_DIGESTS_PURGE: {
+      sql: SQL_NOTIFY_DIGESTS_PURGE,
+      cases: [{ label: 'half the windows due', params: [ago(7), 1_000], deletes: 1_000 }],
+    },
     SQL_PUSH_DEVICE_SAVE: {
       sql: SQL_PUSH_DEVICE_SAVE,
       cases: one('ios', 't7', 'p8', 'en', 'UTC', at),

@@ -191,7 +191,7 @@ keys' move into the same step, `As of 2026-12`:
 
 | Statement | Stops |
 |---|---|
-| `create unique index concurrently if not exists …`: the new shape, beside the old one. Under the old name it is built as `<name>_next` | nothing |
+| `create unique index concurrently if not exists …`: the new shape, beside the old one. Under the old name it is built as `<name>_next`, or `<name>_next2` where that name is taken | nothing |
 | one `do` block: the keys off, the old index dropped (and `<name>_next` renamed), the keys back `not valid` | reads and writes of those tables for a moment, under `lock_timeout`. It scans no row |
 | `alter table … validate constraint …`, one per key | no read and no write |
 

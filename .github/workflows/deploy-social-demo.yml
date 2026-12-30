@@ -15,7 +15,7 @@ name: deploy-social-demo
 # `workflow_run` of ci.yml starts after the verdict exists, for exactly the commit it judged.
 #
 # No `paths:` filter — `workflow_run` has none, so every green ci.yml run on main starts this. It
-# PUBLISHES only when a path the image ships changed since the last green run of this workflow
+# PUBLISHES only when a path the image ships changed since this workflow last published
 # (`scripts/lib/ci/deploy-due.ts`: everything ships but what the image's .dockerignore drops, prose
 # and tooling — so a new directory ships, and the framework is never stale). The baseline is the
 # commit named in that run's title (`run-name`, below); none, a compare that fails, a capped file
@@ -45,6 +45,8 @@ permissions:
   # Read-only, and only so this workflow can read the app gate's verdict on the commit it is about
   # to publish. See the `build` job's first real step.
   checks: read
+  # Read-only: which of this workflow's runs published last (`scripts/lib/ci/last-publish.ts`).
+  actions: read
 
 env:
   # A fetch gone silent is given up on and asked for again; the numbers are explained in `ci.yml`.
@@ -190,7 +192,8 @@ jobs:
           bun-version: '1.5.0'
           no-cache: true
 
-      # Did anything the image ships change since the last green publish? Fail-open: every `gh`
+      # Did anything the image ships change since the last publish: the newest run that pushed an
+      # image, not the newest green one, which may have found nothing to push. Fail-open: every `gh`
       # failure is "no baseline" or "no comparison", and both publish.
       - name: does a shipped path differ from the last publish
         id: due
@@ -203,9 +206,8 @@ jobs:
           if [ "$EVENT" = workflow_dispatch ]; then
             echo "a dispatch always publishes"; echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          base="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy-social-demo.yml --branch main \
-            --status success --limit 20 --json displayTitle \
-            --jq '[.[].displayTitle | capture("(?<sha>[0-9a-f]{40})$").sha][0] // empty' || true)"
+          base="$(bun run scripts/lib/ci/last-publish.ts --workflow deploy-social-demo.yml \
+            --published 'prove the pushed tags resolve' || true)"
           compare="$RUNNER_TEMP/compare.json"
           if [ -n "$base" ]; then
             gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${SHA}" \

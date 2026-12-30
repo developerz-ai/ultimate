@@ -49,14 +49,17 @@ export function parkedOf(error: unknown): AgentParked | undefined {
  * The calls of one turn a run parks on, or none. None on the run's LAST turn: no turn is left to
  * read an answer, so asking a person for one would be asking for nothing — the call keeps its
  * "not answered" result and the run ends at its ceiling. None either when an endpoint gave two
- * calls of the turn one id: an answer could not say which it is for.
+ * calls of the turn one id, `answers` (its `respond` calls) included: an answer could not say which
+ * it is for, and the rejection a `respond` is stored with would already have answered it.
  */
 export function waitingOn(
   requested: readonly LlmToolCall[],
   results: readonly LlmToolResult[],
   lastTurn: boolean,
+  answers: readonly LlmToolCall[] = [],
 ): readonly LlmToolCall[] {
-  if (lastTurn || new Set(requested.map((call) => call.id)).size !== requested.length) return [];
+  const calls = [...requested, ...answers];
+  if (lastTurn || new Set(calls.map((call) => call.id)).size !== calls.length) return [];
   return requested.filter((_, index) => {
     const result = results[index];
     return result !== undefined && isDeferredResult(result);
@@ -105,8 +108,10 @@ export function screenResume(
       'agent.continue(input, { transcript, user })   # a finished run goes on with a user turn',
     );
   }
-  const answers = (Array.isArray(given) ? given : refuse('toolResults is not a list', fix)).map(
-    (one: Partial<LlmToolResult> | null): LlmToolResult => {
+  // `Array.from`, not `.map()`: that skips a hole, which then read as an id nobody gave.
+  const answers = Array.from(
+    Array.isArray(given) ? given : refuse('toolResults is not a list', fix),
+    (one: Partial<LlmToolResult> | null | undefined): LlmToolResult => {
       const { toolUseId, content, isError } = one ?? {};
       if (typeof toolUseId !== 'string' || typeof content !== 'string') {
         return refuse('a tool result is not { toolUseId, content } with text in both', fix);

@@ -5,10 +5,12 @@
 import type { AuditDoc, RunRow } from './health-narrow';
 import type { RowVerdict } from './health-rule';
 import { compareReleaseVersions } from './release-preflight';
+import { RELEASE_SUBJECT } from './release-subject';
 
-/** The rows that say whether something is still running that would finish the release. */
+/** What says whether something is still running that would finish the release. */
 export interface ReleaseEvidence {
-  readonly mainGreen: RowVerdict | undefined;
+  /** ci.yml's newest push runs on `main`, titled by the subject of the commit each one judges. */
+  readonly ciRuns: readonly RunRow[];
   readonly tagRuns: RowVerdict | undefined;
   readonly lastTag: RowVerdict | undefined;
 }
@@ -19,11 +21,13 @@ const going = (row: RowVerdict | undefined): boolean =>
 
 /**
  * Why a version that is stamped has no tag yet, or undefined when nothing runs that would make one.
- * A release commit is tagged when its own ci.yml run is green, minutes after the merge.
+ * Only the release commit's own ci.yml run brings the tag: after a cut that failed, the run of a later
+ * push brings none, and read as one it kept the untagged release unsaid. A release-tag.yml run of any
+ * other commit is skipped within seconds, so one still going is a release's.
  */
-export const tagInFlight = ({ mainGreen, tagRuns }: ReleaseEvidence): string | undefined => {
-  if (going(mainGreen))
-    return "ci.yml is still judging main's tip, and a release is tagged after it";
+export const tagInFlight = ({ ciRuns, tagRuns }: ReleaseEvidence): string | undefined => {
+  if (ciRuns.some((run) => run.conclusion === null && RELEASE_SUBJECT.test(run.title ?? '')))
+    return 'ci.yml is still judging the release commit, and it is tagged after that';
   if (going(tagRuns)) return 'release-tag.yml is still cutting it';
   return undefined;
 };
@@ -55,16 +59,25 @@ export function npmInFlight(audit: AuditDoc, evidence: ReleaseEvidence): string 
   return tagInFlight(evidence);
 }
 
-/** npm's `latest` when it is a newer release than this checkout stamps: `git pull` answers that. */
-export const newerOnNpm = (audit: AuditDoc): string | undefined =>
-  audit.states.find(
-    ({ latest, version }) =>
-      latest !== undefined &&
-      latest !== 'none' &&
-      version !== undefined &&
-      !version.includes('-') &&
-      compareReleaseVersions(latest, version) > 0,
-  )?.latest;
+/**
+ * npm's `latest` when it is a newer release than this checkout stamps, for every package alike: `git
+ * pull` answers that. Two versions of one set is a split no pull mends.
+ */
+export const newerOnNpm = ({ states }: AuditDoc): string | undefined => {
+  const [first] = states;
+  const latest = first?.latest;
+  return latest !== undefined &&
+    latest !== 'none' &&
+    states.every(
+      ({ latest: served, version }) =>
+        served === latest &&
+        version !== undefined &&
+        !version.includes('-') &&
+        compareReleaseVersions(latest, version) > 0,
+    )
+    ? latest
+    : undefined;
+};
 
 /**
  * The demo deploy to judge. Every completed ci.yml run on main starts one, and the weekly scheduled

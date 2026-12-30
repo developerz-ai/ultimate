@@ -99,11 +99,12 @@ and only you know whether the second enqueue was one. The check to make: a diges
 everything its `key` names holds one event at most.
 
 **Two orgs may answer one `key`** (`week:52`), when `tenant` names the org: each org's delivery and
-inbox row is its own. A digest window is the person's, across their orgs: name the org in `group` for
-one each. A channel is told whose an event of a digest is: `tenantOf(event)`, beside `batch`. An
-app-written `DeliveryLedger` gets the org as `claim.tenant` and an `InboxStore` as `write.tenant`; one
-that ignores it takes the second org's for a replay. Under `tenant: 'none'` there is no org to tell
-apart: put it in the `key`.
+inbox row is its own. A digest window is the person's, across their orgs: name the org in `group`
+for one each. A channel is told whose an event of a digest is: `tenantOf(event)`, beside `batch`.
+One that puts the org in a provider's idempotency key leaves it out while `orglessKey` is true: a
+release that named none may have sent that delivery. An app-written `DeliveryLedger` gets the org as
+`claim.tenant` and an `InboxStore` as `write.tenant`; one that ignores it takes the second org's for
+a replay. Under `tenant: 'none'` there is no org to tell apart: put it in the `key`.
 
 The payload nests `params` rather than spreading it, so an app whose notification is *about*
 recipients cannot collide with the framework's own key.
@@ -366,7 +367,7 @@ export const runtime = { smsTransport: twilioSms({ from: '+15550100000' }) };
 | default | `memorySmsTransport()` in development/test; anywhere else the first send is `X_NOTIFY_SMS_TRANSPORT_MISSING` (terminal) — a heap that swallows a login code is not a default |
 | the text is a catalog key | `message` answers `{ key, params }`, rendered in `recipient.locale` (else the app's fallback) by `translatorFor` — never text |
 | E.164 or refused | `assertSmsNumber` before render or send: a local spelling is `X_NOTIFY_SMS_NUMBER_INVALID` (terminal), the number never in the cause. Every transport calls it too (the suite checks). No number is skipped and logged `notify.address_missing`, as mail |
-| one key per delivery | `smsIdempotencyKey(notifier, key, channel, recipient, tenant?)` — the same on every attempt, no number in it; `tenant` is the run's org |
+| one key per delivery | `smsIdempotencyKey(notifier, key, channel, recipient, tenant?)` — the same on every attempt, no number in it; `tenant` is the org of the event the text is rendered from: the run's own, and in a digest the newest event's, whichever org's run sends it. A run that 33.4 began keeps the key it had, with no org |
 
 
 ## The inbox
@@ -400,7 +401,9 @@ FAILED asks again on its retry, and somebody who opted out in between gets nothi
 
 A digest asks twice: preferences and gates when the event joins the window, checkpointed
 (`digest-allowed:<channel>:chunk-<n>`), and both again when the window closes, the gates once per
-event held in it and the preferences once per org with an event in it. The window of somebody who opted out meanwhile is emptied and never sent.
+event held in it and the preferences once per org with an event in it, each with the `ctx` of the
+event's own org, whichever run sends. The window of somebody who opted out meanwhile is emptied and
+never sent.
 
 The run that opened a window is the only one that closes it, and other runs' events are in it. So a
 channel that fails for good (its last attempt, or a terminal refusal) while a window is still open

@@ -11,7 +11,7 @@ type Closing = 'replacePasswordHash' | 'replaceSecondFactor' | 'removeFromOrg';
 const LEAVES_OPEN: Readonly<Record<Closing, string>> = {
   replacePasswordHash: 'a sign-in running during a password reset can store the old password again',
   replaceSecondFactor:
-    'of two people adding an authenticator to one account at once, both can be told it worked',
+    'confirmTotpEnrolment is refused, so nobody can add an authenticator through it',
   removeFromOrg:
     'a removal that stops half way leaves the person out of the org with their api keys for it live',
 };

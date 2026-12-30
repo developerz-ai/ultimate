@@ -44,7 +44,7 @@ import { readS3Range } from './driver-s3-range';
 import { regionMismatch } from './driver-s3-region';
 import { bunTypeOf, settleLostPut } from './driver-s3-settle';
 import type { S3FetchLike, S3Refusal } from './driver-s3-signed';
-import { headS3Object, readS3Body, streamS3Body } from './driver-s3-stream';
+import { headS3Object, readS3Object, streamS3Body } from './driver-s3-stream';
 import {
   checksumMismatch,
   deleteFailed,
@@ -312,15 +312,13 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
           },
         });
       }
-      // The HEAD comes FIRST, and it is the whole point: a client PUT straight into the bucket is
-      // bounded by nothing on this disk, so `arrayBuffer()` on whatever is there was heap growth
-      // the uploader chose. Refused on the provider's own size before a byte is read.
-      const object = await statObject(safe);
-      if (object.size > maxGetBytes) throw getTooLarge(DRIVER_NAME, safe, object.size, maxGetBytes);
+      // The ceiling is the whole point: a client PUT straight into the bucket is bounded by nothing
+      // on this disk, so buffering whatever is there was heap growth the uploader chose.
       const refuse = (total: number) => getTooLarge(DRIVER_NAME, safe, total, maxGetBytes);
       const limit = { driver: DRIVER_NAME, maxBytes: maxGetBytes, refuse };
-      const bytes = await readS3Body(options, safe, limit, answers(safe)).catch(refusedRead(safe));
-      return { object, bytes };
+      const read = await readS3Object(options, safe, limit, answers(safe)).catch(refusedRead(safe));
+      if (read === undefined) throw objectNotFound(diskName, safe);
+      return read;
     },
 
     async stream(key: string, streamOptions?: StreamOptions): Promise<ReadableStream<Uint8Array>> {

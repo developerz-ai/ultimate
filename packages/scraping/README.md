@@ -74,7 +74,8 @@ Drive the **browser** through login, 2FA and navigation; then reverse-engineer t
 endpoints and pull the bulk over **HTTP**. `http` is session-bound, never a bare `fetch`: the
 browser's cookies, headers and proxy, the same `allowHosts`, the same robots gate, the same rate
 limit, the same cancellation. `page.session()` exposes the handoff so an author can see what
-carried over.
+carried over. A page with no `localStorage` (Chrome's error page, `about:blank`, a sandboxed document)
+answers an empty `storage` and an empty `origin`, and the HTTP leg works from it.
 
 The jar is scoped per request, RFC 6265: a cookie stored for `bank.test` is sent to `bank.test`
 and to nothing else — not `evilbank.test`, not `sub.bank.test` — and only a domain-scoped
@@ -312,15 +313,17 @@ timeout; `evaluate()` and the acts are sent once, and say `meta.documentReplaced
 
 **A tab the site opened is a page.** `page.popup()` waits for the first tab since the last trigger
 (`cdp-popups.ts`) and wraps it in the same vocabulary, host rules, network ring, dialogs and taint.
-Chrome delivers no input to a tab behind another, so a verb brings its own tab to the front first
-(`cdp-target.ts`). Offline it is an `<a target="_blank">` or a recorded `popups` entry
-(`popup.test.ts`).
+Chrome delivers no input to a tab behind another, so a verb brings its own tab to the front first.
+A file is the tab's it began in, and a tab is the trigger's that opened it, however late it loads
+(`cdp-tab-book.ts`). Offline it is an `<a target="_blank">`, which stands in for its opener until
+`popup()` takes it, or a recorded `popups` entry, loaded by the click (`popup.test.ts`).
 
-**Every dialog is answered.** An unanswered `alert()` holds the page until the watchdog fires, so one
+**Every dialog is answered**, by this package or by a launcher that listens for them itself. An unanswered `alert()` holds the page until the watchdog fires, so one
 is accepted as it opens, a question gets no, and `page.answerDialogs()` says otherwise. A tab the site
 opened is answered through the browser's own session (`cdp-site-tabs.ts`): the library has no page for
-it until its document ran. `page.dialogs()` lists them, a recording's `dialogs` offline
-(`dialogs.test.ts`).
+it until its document ran. `page.dialogs()` lists them, a recording's `dialogs` offline.
+A launcher's own `dialog` listener keeps them until `answerDialogs()`: one it leaves open holds the
+page, and it is listed with no `answer` (`dialogs.test.ts`).
 
 **A frame verb reaches the FRAME.** `fill`, `type`, `select`, `clear`, `click` and `query` through
 a `ScrapeFrame` handle all address that frame's own document — never the parent's, even when the

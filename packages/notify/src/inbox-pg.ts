@@ -56,31 +56,38 @@ drop index if exists x_notify_inbox_unread_idx;
 alter table x_notify_inbox add column if not exists tenant_id text;
 `;
 
-const COLUMNS = 'id, recipient, notifier, key, params, created_at, seen_at, read_at';
-/** `add`'s: it has to see whose row it met. No reader's: an inbox is the person's, across their orgs. */
-const OWNED_COLUMNS = `${COLUMNS}, tenant_id`;
+/** `tenant_id` for `add`, which has to see whose row it met, and for reading back one kept apart. */
+const COLUMNS = 'id, recipient, notifier, key, params, created_at, seen_at, read_at, tenant_id';
 
 /**
  * Convergent: a second write of the same notification returns the FIRST row rather than moving
  * its timestamps, so replaying the job leaves a message the user already read still read.
+ *
+ * `$8` is where the org's own row is when it was kept apart (`tenant-key.ts`), and null on the second
+ * write and where no org is: one kept apart stays there, though retention has since deleted the row
+ * that sent it there and the plain key is free.
  */
 export const SQL_NOTIFY_INBOX_ADD = `
 with inserted as (
   insert into x_notify_inbox (id, recipient, notifier, key, params, created_at, tenant_id)
-  values ($1, $2, $3, $4, $5, $6, $7)
+  select $1::uuid, $2::text, $3::text, $4::text, $5::jsonb, $6::timestamptz, $7::text
+  where $8::text is null or not exists (
+    select 1 from x_notify_inbox apart
+    where apart.recipient = $2::text and apart.notifier = $8::text and apart.key = ''
+  )
   on conflict (recipient, notifier, key) do nothing
-  returning ${OWNED_COLUMNS}
+  returning ${COLUMNS}
 )
-select ${OWNED_COLUMNS} from inserted
+select ${COLUMNS} from inserted
 union all
-select ${OWNED_COLUMNS} from x_notify_inbox
+select ${COLUMNS} from x_notify_inbox
 where recipient = $2 and notifier = $3 and key = $4
   and not exists (select 1 from inserted)
 `;
 
 /** `add`'s second look, in its own statement — see `postgresInboxStore().add`. */
 export const SQL_NOTIFY_INBOX_FIND = `
-select ${OWNED_COLUMNS} from x_notify_inbox
+select ${COLUMNS} from x_notify_inbox
 where recipient = $1 and notifier = $2 and key = $3
 `;
 
@@ -115,6 +122,9 @@ where recipient = $1 and id = any($2::uuid[]) and read_at is null
 returning id
 `;
 
+const DUE = `(($1::timestamptz is not null and created_at < $1 and read_at < $1)
+     or ($2::timestamptz is not null and created_at < $2 and read_at is null))`;
+
 /**
  * Both windows in ONE statement, and each half is inert when its window is absent: a `null`
  * cutoff makes its `is not null` guard false, so the other half runs alone. One round trip, and
@@ -127,14 +137,16 @@ returning id
  * index is asked, and says nothing new: a row is read after it was written.
  *
  * At most `$3` rows, and no order among them: the sweep comes back until a batch is not full.
+ *
+ * `DUE` is asked of the row deleted as well as of the one picked: somebody may open the message in
+ * between, and the delete, which waits for their `markRead`, checks again only what it asks itself.
  */
 export const SQL_NOTIFY_INBOX_PURGE = `
 delete from x_notify_inbox where id = any(array(
   select id from x_notify_inbox
-  where ($1::timestamptz is not null and created_at < $1 and read_at < $1)
-     or ($2::timestamptz is not null and created_at < $2 and read_at is null)
+  where ${DUE}
   limit $3
-))
+)) and ${DUE}
 returning id
 `;
 
@@ -156,20 +168,23 @@ interface InboxDbRow {
 
 const asDate = (value: Date | string): Date => (value instanceof Date ? value : new Date(value));
 
-const toRow = (row: InboxDbRow): InboxRow =>
-  inboxRowSaid({
-    id: row.id,
-    recipient: row.recipient,
-    notifier: row.notifier,
-    key: row.key,
-    params: row.params,
-    createdAt: asDate(row.created_at),
-    seenAt: row.seen_at === null ? null : asDate(row.seen_at),
-    readAt: row.read_at === null ? null : asDate(row.read_at),
-  });
-
 const ownerOf = ({ tenant_id: tenant }: InboxDbRow): Owned =>
   typeof tenant === 'string' ? { tenant } : {};
+
+const toRow = (row: InboxDbRow): InboxRow =>
+  inboxRowSaid(
+    {
+      id: row.id,
+      recipient: row.recipient,
+      notifier: row.notifier,
+      key: row.key,
+      params: row.params,
+      createdAt: asDate(row.created_at),
+      seenAt: row.seen_at === null ? null : asDate(row.seen_at),
+      readAt: row.read_at === null ? null : asDate(row.read_at),
+    },
+    ownerOf(row),
+  );
 
 export interface PostgresInboxStoreOptions {
   readonly executor: PgExecutor;
@@ -204,8 +219,11 @@ export interface PostgresInboxStore extends InboxStore {
 export function postgresInboxStore(options: PostgresInboxStoreOptions): PostgresInboxStore {
   const { executor } = options;
   const newId = options.newId ?? uuidV7;
-  /** One write under `write.key`: the row now there, or nothing when a purge took it meanwhile. */
-  const addAt = async (write: InboxWrite): Promise<InboxDbRow | undefined> => {
+  /**
+   * One write under `write.key`: the row now there, or nothing when a purge took it meanwhile or the
+   * org's own row is at `apart`.
+   */
+  const addAt = async (write: InboxWrite, apart?: InboxWrite): Promise<InboxDbRow | undefined> => {
     const rows = await executor.query<InboxDbRow>(SQL_NOTIFY_INBOX_ADD, [
       newId(),
       write.recipient,
@@ -214,6 +232,7 @@ export function postgresInboxStore(options: PostgresInboxStoreOptions): Postgres
       JSON.stringify(write.params),
       write.createdAt,
       write.tenant ?? null,
+      apart?.notifier ?? null,
     ]);
     if (rows[0] !== undefined) return rows[0];
     // Nothing back is NOT a deleted row. Under READ COMMITTED a concurrent writer of the same
@@ -231,9 +250,11 @@ export function postgresInboxStore(options: PostgresInboxStoreOptions): Postgres
 
   return {
     async add({ tenant, ...write }: InboxWrite) {
-      let found = await addAt({ ...write, tenant });
-      if (found !== undefined && tenant !== undefined && isForeign(ownerOf(found), { tenant })) {
-        found = await addAt(inboxApart(tenant, { ...write, tenant }));
+      const apart = tenant === undefined ? undefined : inboxApart(tenant, { ...write, tenant });
+      let found = await addAt({ ...write, tenant }, apart);
+      // Another org's row, or none and nothing written: this one's own is kept apart, or will be.
+      if (apart !== undefined && (found === undefined || isForeign(ownerOf(found), { tenant }))) {
+        found = await addAt(apart);
       }
       // Still nothing: the conflicting row was deleted in between (a purge), which no caller can
       // repair — the write reads as having happened, as the notification itself did.

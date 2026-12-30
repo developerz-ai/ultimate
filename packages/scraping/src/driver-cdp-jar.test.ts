@@ -34,7 +34,15 @@ async function openOn(
     sent.push(`${pathname} ${new Headers(init?.headers).get('cookie') ?? ''}`.trim());
     return Promise.resolve(routes[pathname]?.() ?? new Response('{}'));
   }) as typeof globalThis.fetch;
-  const browser = fakeCdpBrowser({ url: SHOP, html: '', cookies, refuseCookie });
+  const browser = fakeCdpBrowser({
+    url: SHOP,
+    html: '<a id="dead">down</a>',
+    cookies,
+    refuseCookie,
+    // What a link to a host that does not answer leaves a tab on: Chrome's own error page.
+    routes: { '#dead': { url: 'chrome-error://chromewebdata/', html: '' } },
+    storage: { token: 'on the site' },
+  });
   const { setCookie } = browser;
   /** The cookies of each `setCookie` call: one round trip to the browser. */
   const trips: number[] = [];
@@ -55,7 +63,7 @@ async function openOn(
     globalThis.fetch = real;
     await session.close();
   };
-  return { http: session.http, page: session.page, sent, trips };
+  return { http: session.http, page: session.page, sent, trips, tab: await browser.newPage() };
 }
 
 const setting = (...lines: readonly string[]) => {
@@ -120,4 +128,34 @@ test('unit · one nameless cookie on the site does not end the session', async (
   expect((await page.session()).cookies).toEqual(jar);
   await http.request(`${SHOP}/api`);
   expect(sent).toEqual(['/api viaheader; sid=abc']);
+});
+
+describe('unit · the HTTP leg on a page that never loaded', () => {
+  test('a request is sent with the cookies, and the session holds no storage and no origin', async () => {
+    const { http, page, sent } = await openOn({}, [held('sid', 'abc')]);
+    await page.click('#dead');
+    expect(page.url()).toBe('chrome-error://chromewebdata/');
+    expect((await http.request(`${SHOP}/api`)).status).toBe(200);
+    expect(sent).toEqual(['/api sid=abc']);
+    expect(await page.session()).toEqual({
+      cookies: [held('sid', 'abc')],
+      headers: {},
+      storage: {},
+      userAgent: 'fake-agent',
+      origin: '',
+    });
+  });
+
+  test('a browser that is gone is still X_SCRAPE_BROWSER_UNREACHABLE, on that page and on a site', async () => {
+    for (const dead of [true, false]) {
+      const { http, page, sent, tab } = await openOn({}, [held('sid', 'abc')]);
+      if (dead) await page.click('#dead');
+      tab.evaluate = () => Promise.reject(new Error('Protocol error: Session closed.'));
+      for (const ask of [() => http.request(`${SHOP}/api`), () => page.session()]) {
+        await expect(ask()).rejects.toMatchObject({ code: 'X_SCRAPE_BROWSER_UNREACHABLE' });
+      }
+      expect(sent).toEqual([]);
+      await undo();
+    }
+  });
 });

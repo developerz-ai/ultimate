@@ -104,3 +104,25 @@ describe('unit · flake-hunt · file', () => {
     }
   });
 });
+
+describe('unit · flake-hunt · close', () => {
+  // The round it could not read may name the very test an issue is about to be closed for.
+  test('a round document it cannot read stops it before GitHub is asked anything', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ultimate-flake-hunt-'));
+    try {
+      const junk = join(dir, 'live-1.json');
+      await Bun.write(junk, 'cut in half');
+      let asked = 0;
+      const gh = async (): Promise<RunResult> => {
+        asked += 1;
+        return result('[]', 0);
+      };
+      const answer = await flakeHunt(['close', junk], '.', { gh });
+      expect(answer.ok).toBe(false);
+      expect(answer.findings?.map((one) => one.code)).toEqual(['X_FLAKE_HUNT_UNREADABLE']);
+      expect(asked).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

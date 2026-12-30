@@ -12,6 +12,7 @@ import { localBrowser } from './driver-cdp';
 import { fakeBrowser } from './driver-fake';
 import { errorCode } from './failures';
 import { pageOverTarget } from './page-over-target';
+import { parseRecording } from './recording';
 import type { ScrapeTarget } from './target';
 
 const HOME = 'https://shop.test/';
@@ -121,7 +122,7 @@ for (const [name, site] of Object.entries(sites)) {
       expect(await codeOf(tab.screenshot())).toBe('X_SCRAPE_SECRET_EXPOSED');
     });
 
-    test('close() ends the tab alone, once, and never fails', async () => {
+    test('close() ends the tab alone, and twice is no failure', async () => {
       const { session, opensOrder } = await site();
       const { page } = session;
       await page.goto(HOME);
@@ -193,11 +194,21 @@ describe('unit · popup() on the browser driver alone', () => {
     expect(page.network()).toEqual(session.page.network());
   });
 
-  test('close() closes the tab and not the browser; the run`s own close ends both', async () => {
-    const { browser, session, tabs, open } = await live();
-    await open(ORDER);
-    await (await session.page.popup()).close();
-    expect([tabs[0]?.pageClosed, browser.closed]).toEqual([true, false]);
+  test('close() closes the tab once and not the browser; the run`s own close ends both', async () => {
+    const { browser, session } = await live();
+    const opened = await fakeCdpBrowser({ url: ORDER, html: ORDER_HTML }).newPage();
+    let closes = 0;
+    browser.emitPage('popup', {
+      ...opened,
+      close: () => {
+        closes += 1;
+        return Promise.reject(new Error('Target closed'));
+      },
+    });
+    const tab = await session.page.popup();
+    await Promise.all([tab.close(), tab.close()]);
+    await tab[Symbol.asyncDispose]();
+    expect([closes, browser.closed]).toEqual([1, false]);
     await session.close();
     expect(browser.closed).toBe(true);
   });
@@ -219,6 +230,24 @@ describe('unit · a recorded popup, offline', () => {
     await site.session.page.click('#print');
     const tab = await site.session.page.popup();
     expect([tab.url(), site.session.page.url()]).toEqual([ORDER, HOME]);
+  });
+
+  test('the tab is loaded by the click: what it says is listed whether or not it is taken', async () => {
+    const said = parseRecording({
+      url: ORDER,
+      html: ORDER_HTML,
+      dialogs: [{ type: 'alert', message: 'your session ends soon' }],
+    });
+    const { page } = await fakeBrowser([
+      { url: HOME, html: HOME_HTML, popups: { '#print': '/order/1' } },
+      said,
+    ]).open(init);
+    await page.goto(HOME);
+    await page.click('#print');
+    expect(page.dialogs().map(({ message }) => message)).toEqual(['your session ends soon']);
+    expect(page.network().map(({ url }) => url)).toEqual([HOME, ORDER]);
+    const tab = await page.popup();
+    expect([tab.url(), page.url(), page.dialogs().length]).toEqual([ORDER, HOME, 1]);
   });
 
   test('a run that never asks for the tab reads its page in place, as it always could', async () => {

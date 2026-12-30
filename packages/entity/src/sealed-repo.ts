@@ -325,7 +325,9 @@ export const sealedRepo = <Row, R extends Repo<Row>>(entity: SealedSource, repo:
   const aggregateBy = repo.aggregateBy?.bind(repo);
   if (aggregateBy !== undefined) {
     sealing.aggregateBy = async (spec, args) => {
-      const on = spec.bucket === undefined ? [] : [spec.bucket.on];
+      // The planner's own test (`planAggregateBy`): a `null` from untyped code is no bucket there.
+      const { bucket } = spec;
+      const on = bucket === undefined || bucket === null ? [] : [bucket.on];
       const named = [...spec.by, ...on, ...measured(spec.measures)];
       refuseNamed(entity, fields, named, 'an aggregate');
       return aggregateBy(spec, await readArgs(entity, fields, args, sealKeysOnce()));

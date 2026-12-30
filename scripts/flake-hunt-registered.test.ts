@@ -90,8 +90,14 @@ test('sends ${known} on', () => { throw new TypeError('x'); });`;
     }
   });
 
-  test('a report that never closed is no report', () => {
-    expect(namesIn('')).toBeUndefined();
-    expect(namesIn('<testsuites name="bun test" tests="0" failures="0">')).toEqual([]);
+  // `failures="0"` is written first: a report cut after it read as a file that holds no test.
+  test('a report that never closed is no report, wherever it was cut', () => {
+    const whole =
+      '<testsuites name="bun test" tests="2" failures="0">\n  <testcase name="a" />\n  <testcase name="b" />\n</testsuites>\n';
+    expect(namesIn(whole)).toEqual(['a', 'b']);
+    for (const mark of ['">', '"a" />', '"b" />', '</testsuites'])
+      expect(namesIn(whole.slice(0, whole.indexOf(mark) + mark.length))).toBeUndefined();
+    // Closed, and short of what it says it holds.
+    expect(namesIn(whole.replace('  <testcase name="b" />\n', ''))).toBeUndefined();
   });
 });

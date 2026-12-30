@@ -7,6 +7,7 @@ import type { Span } from '@ultimat3/core';
 import type { AgentCheckpoint, TranscriptBinding } from './agent-continue';
 import { sealTranscript } from './agent-continue';
 import type { AgentRunUsage } from './agent-usage';
+import { spentIn } from './agent-usage';
 import type { AiMessage } from './provider';
 import type { LlmToolCall } from './tools';
 
@@ -40,7 +41,7 @@ export function checkpointer<A>(
     const transcript = sealTranscript(binding, {
       messages,
       turns: turn,
-      usage: run.usage,
+      ...spentIn(binding.model, run),
       ...(compacted > 0 ? { compacted } : {}),
       pending: pending.map((call) => call.id),
     });

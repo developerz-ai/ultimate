@@ -62,7 +62,9 @@ describe('manifestIcons', () => {
     const one = refusal([icon('192x192')], generated);
     expect(one).toContain('X_PWA_ICON_MISSING');
     expect(one).toContain('without a 512x512 icon');
-    expect(one).toContain("src: '/assets/icon-512.png'");
+    // Added to the ones there are: alone, it would trade this refusal for the other size's.
+    expect(one).toContain("icons: [/* the ones you have, and */ { src: '/assets/icon-512.png'");
+    expect(one).toContain('apps/web/site/assets/');
     expect(one).not.toContain('apps/web/site/icon.png');
 
     const none = refusal([icon('512x512', 'maskable')], []);

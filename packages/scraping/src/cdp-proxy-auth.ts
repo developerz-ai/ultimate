@@ -9,7 +9,10 @@ export interface ProxyCredentials {
   readonly password: string;
 }
 
-/** Requests remembered as answered once. Chrome keeps what a proxy took, so few are ever asked. */
+/**
+ * Requests remembered as answered once. Far past those that can wait on an answer together: Chrome
+ * holds 32 connections to one proxy, and a request is asked on the connection it has.
+ */
 const MAX_ANSWERED = 1_000;
 
 const record = (value: unknown): Readonly<Record<string, unknown>> =>
@@ -27,8 +30,12 @@ export function answerProxyChallenges(
   const responseTo = (requestId: string, source: unknown): Record<string, unknown> => {
     if (source !== 'Proxy') return { response: 'Default' };
     // Asked again is refused: the same password a second time is the same answer, for ever.
-    if (answered.has(requestId)) return { response: 'CancelAuth' };
-    if (answered.size >= MAX_ANSWERED) answered.clear();
+    if (answered.delete(requestId)) return { response: 'CancelAuth' };
+    // The OLDEST gives way, never all of them: one of the others may still be asked again.
+    for (const oldest of answered) {
+      if (answered.size < MAX_ANSWERED) break;
+      answered.delete(oldest);
+    }
     answered.add(requestId);
     return { response: 'ProvideCredentials', ...credentials };
   };

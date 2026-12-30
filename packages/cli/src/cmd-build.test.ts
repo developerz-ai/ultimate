@@ -286,6 +286,25 @@ test('no docker on the box is said before the gate runs, by the fix that names i
   }
 }, 60_000);
 
+// WSL without its integration has a `docker` that prints how to install one, and exits 1.
+test('a docker that will not even say its version ends the build before the gate', async () => {
+  const dir = await buildRoot();
+  try {
+    const { runner, ran } = scriptedRunner('--version');
+    const result = await buildCommand.run(buildContext(['build'], dir, runner));
+    expect(ran).toEqual([['docker', '--version']]);
+    expect(result.ok).toBe(false);
+    expect(result.findings?.[0]).toMatchObject({
+      code: 'X_BUILD_FAILED',
+      cause: 'docker --version exited 2',
+      fix: 'x doctor --json && docker info',
+    });
+    expect(result.data).toMatchObject({ output: '--version refused' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test('--out overrides where a binary lands, and the default is .x/app', async () => {
   const dir = await buildRoot();
   try {

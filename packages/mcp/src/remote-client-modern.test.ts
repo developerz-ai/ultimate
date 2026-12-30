@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, test } from 'bun:test';
-import { ctxOf, runWithContext, userActor } from '@ultimat3/core';
+import { ctxOf, installLogSink, runWithContext, userActor } from '@ultimat3/core';
 import { mcpClient } from './remote-client';
 import { writeToolsLock } from './remote-lock';
 import { mcpTools } from './remote-tools';
@@ -47,6 +47,7 @@ function modernOnly(
   mirrored: (
     args: Record<string, unknown>,
   ) => Readonly<Record<string, string | undefined>> = () => ({}),
+  onToolsChanged?: () => void,
 ) {
   const asked: string[] = [];
   const calls: Headers[] = [];
@@ -71,7 +72,14 @@ function modernOnly(
     }
     return answer({ content: [{ type: 'text', text: 'ran' }] });
   };
-  const client = mcpClient({ name: 'peer', url: 'http://remote.test/mcp', dial: 'named', fetch });
+  const url = 'http://remote.test/mcp';
+  const client = mcpClient({
+    name: 'peer',
+    url,
+    dial: 'named',
+    fetch,
+    ...(onToolsChanged === undefined ? {} : { onToolsChanged }),
+  });
   return { client, asked, calls, fetch };
 }
 
@@ -123,7 +131,14 @@ describe('x-mcp-header', () => {
   test('a list that went stale is not trusted for this call: refused, and announced as changed', async () => {
     let asks = region;
     const seen: string[] = [];
-    const server = modernOnly([REGION_TOOL], (args) => asks(args));
+    let changed = 0;
+    const server = modernOnly(
+      [REGION_TOOL],
+      (args) => asks(args),
+      () => {
+        changed += 1;
+      },
+    );
     await server.client.listTools();
     asks = () =>
       ({ region: undefined, 'max-rows': undefined, dry: undefined, tenant: 'x' }) as never;
@@ -131,6 +146,8 @@ describe('x-mcp-header', () => {
     expect(refused.meta).toMatchObject({ failure: 'rpc', rpcCode: -32020 });
     seen.push(...server.asked);
     expect(seen).toEqual(['tools/list', 'tools/call']);
+    // What `mcpTools()` drops its verdict on: the next call is held to the lock again.
+    expect(changed).toBe(1);
   });
 
   // Kept per name and never dropped, a remote that renames its tools on every list grew it for good.
@@ -154,11 +171,16 @@ describe('x-mcp-header', () => {
       release = resolve;
     });
     const lists = [[REGION_TOOL], [{ ...REGION_TOOL, name: 'renamed' }]];
+    let listed = (): void => {};
+    const listing = new Promise<void>((resolve) => {
+      listed = resolve;
+    });
     const fetch = async (_url: string, init: RequestInit): Promise<Response> => {
       const { id, method } = JSON.parse(String(init.body)) as Body;
       asked.push(method);
       const ok = (result: object) => Response.json({ jsonrpc: '2.0', id, result });
       if (method === 'tools/list') {
+        listed();
         const tools = lists.shift() ?? [];
         if (lists.length === 0) release();
         await both;
@@ -170,7 +192,8 @@ describe('x-mcp-header', () => {
     };
     const client = mcpClient({ name: 'peer', url: 'http://remote.test/mcp', dial: 'named', fetch });
     const call = client.callTool('execute_sql', { region: 'us' });
-    while (!asked.includes('tools/list')) await Bun.sleep(0);
+    // Whichever is first: a call that no longer lists for itself fails here, instead of hanging.
+    await Promise.race([listing, call]);
     const [answer, tools] = await Promise.all([call, client.listTools()]);
     expect(answer).toMatchObject({ isError: false });
     expect(tools.map((tool) => tool.name)).toEqual(['renamed']);
@@ -231,17 +254,34 @@ describe('x-mcp-header', () => {
     },
   );
 
-  test('a PARAMETER called x-mcp-header, and one in a default, annotate nothing', async () => {
-    const { client } = modernOnly([
-      {
-        name: 'odd',
-        inputSchema: {
-          type: 'object',
-          properties: { 'x-mcp-header': { type: 'string' } },
-          default: { 'x-mcp-header': 7 },
-        },
-      },
-    ]);
+  test.each([
+    ['a parameter', { properties: { 'x-mcp-header': { type: 'string' } } }],
+    ['a member of a default', { default: { 'x-mcp-header': 7 } }],
+    ['a member another needs', { dependentRequired: { 'x-mcp-header': ['region'] } }],
+    ['one spelled the older way', { dependencies: { 'x-mcp-header': ['region'] } }],
+    ['a keyword nobody knows', { 'x-vendor': { 'x-mcp-header': 7 } }],
+  ])('%s called x-mcp-header annotates nothing', async (_, extra) => {
+    const { client } = modernOnly([{ name: 'odd', inputSchema: { type: 'object', ...extra } }]);
     expect((await client.listTools()).map((tool) => tool.name)).toEqual(['odd']);
+  });
+
+  test('a tool left out is said so with no request around the call too, by name and reason', async () => {
+    const bad = { name: 'bad', inputSchema: property({ type: 'number', 'x-mcp-header': 'A' }) };
+    const lines: string[] = [];
+    const release = installLogSink((line) => lines.push(line));
+    try {
+      await modernOnly([bad, REGION_TOOL]).client.listTools();
+    } finally {
+      release();
+    }
+    const said = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(said.filter((line) => line['msg'] === 'mcp.remote.tool_excluded')).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        server: 'peer',
+        tool: 'bad',
+        reason: expect.stringContaining('not a string'),
+      }),
+    ]);
   });
 });

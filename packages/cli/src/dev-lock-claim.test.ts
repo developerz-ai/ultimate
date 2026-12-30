@@ -65,9 +65,8 @@ describe('claim · the lock is never visible half-written', () => {
         expect(view === '<absent>' || parseLock(view) !== null).toBe(true);
       }
       expect(parseLock(fs.readFileSync(watched, 'utf8'))?.pid).toBe(process.pid);
-      // Nothing but the lock is left in the state directory: the staging file is gone.
-      // The lock and its presence, and no staging file.
-      expect(fs.readdirSync(dir).sort()).toEqual(['dev.lock', 'dev.lock.held']);
+      // The lock, its presence and the guard of claims (`dev-lock-presence.ts`): no staging file.
+      expect(fs.readdirSync(dir).sort()).toEqual(['dev.lock', 'dev.lock.claim', 'dev.lock.held']);
       claim.release();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -97,8 +96,8 @@ describe('claim · a link the filesystem refuses is X_DEV_STATE_UNWRITABLE', () 
       expect(coded.cause).toContain(dir);
       expect(coded.cause).toContain('EPERM');
       expect(coded.fix).toContain(`ls -ld ${dir}`);
-      // The staging file is removed even on this path.
-      expect(fs.readdirSync(dir)).toEqual([]);
+      // The staging file is removed even on this path; the guard of claims says nothing.
+      expect(fs.readdirSync(dir)).toEqual(['dev.lock.claim']);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

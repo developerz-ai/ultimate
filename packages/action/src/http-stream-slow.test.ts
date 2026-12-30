@@ -62,6 +62,8 @@ const open = async (server: ReturnType<typeof endless>['server']) => {
       body: JSON.stringify({ n: 1 }),
     }),
   );
+  expect(response.status).toBe(200);
+  expect(response.headers.get('content-type')).toStartWith('text/event-stream');
   const reader = response.body?.getReader();
   if (reader === undefined) return expect.unreachable('a streamed answer has a body');
   return reader;
@@ -173,24 +175,34 @@ describe('the stream around a handler that is held', () => {
 });
 
 describe('over a real socket', () => {
-  const stops: (() => Promise<void> | void)[] = [];
+  let stopServer: (() => Promise<void>) | undefined;
+  let closeClient: (() => void) | undefined;
   afterEach(async () => {
-    for (const stop of stops.splice(0)) await stop();
-    // A server's `stop()` drains the process: every request after it was a 503, whoever sent it.
-    resetLifecycle();
+    try {
+      closeClient?.();
+    } finally {
+      try {
+        await stopServer?.();
+      } finally {
+        closeClient = undefined;
+        stopServer = undefined;
+        // Stopping a listener drains the process, not just this handle.
+        resetLifecycle();
+      }
+    }
   });
 
   test('a paused client holds the handler to what the two sockets take; reading frees it', async () => {
     const { seen, server } = endless(100_000);
     const started = server.start();
-    stops.push(() => started.stop());
+    stopServer = () => started.stop();
     const { port, host } = new URL(started.url());
     const socket = await Bun.connect({
       hostname: '127.0.0.1',
       port: Number(port),
       socket: { open: (opened) => void opened.pause(), data: () => undefined },
     });
-    stops.push(() => void socket.terminate());
+    closeClient = () => void socket.terminate();
     const body = JSON.stringify({ n: 1 });
     socket.write(
       `POST /api/words/say HTTP/1.1\r\nhost: ${host}\r\norigin: http://${host}\r\n` +
@@ -210,6 +222,7 @@ describe('over a real socket', () => {
     socket.resume();
     await until(() => seen.made >= before + 1_000);
     socket.terminate();
+    closeClient = undefined;
     await until(() => seen.ended);
     expect(seen.aborted).toBe(true);
   });

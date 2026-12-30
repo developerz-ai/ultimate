@@ -13,10 +13,15 @@ afterEach(resetNetwork);
 
 /** `/slow` answers when it is let go, everything else at once. */
 const held = Promise.withResolvers<void>();
+/** Told each time a `/slow` call has reached whoever answers it, the server or the mock. */
+let reached = (): void => undefined;
 const server = Bun.serve({
   port: 0,
   fetch: async (request) => {
-    if (new URL(request.url).pathname === '/slow') await held.promise;
+    if (new URL(request.url).pathname === '/slow') {
+      reached();
+      await held.promise;
+    }
     return new Response('answered');
   },
 });
@@ -38,6 +43,7 @@ const DIALS: readonly (readonly [string, () => string])[] = [
     'a mock',
     () => {
       mockFetch('https://vendor.test/slow', async () => {
+        reached();
         await held.promise;
         return new Response('answered');
       });
@@ -61,8 +67,12 @@ for (const [dial, open] of DIALS) {
 
     test('aborted while it waits: refused then, whether or not an answer ever comes', async () => {
       const stop = new AbortController();
+      const entered = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
       const call = failureOf(fetch(`${open()}/slow`, { signal: stop.signal }));
-      setTimeout(() => stop.abort(), 0);
+      await entered;
+      stop.abort();
       expect((await call).name).toBe('AbortError');
     });
 
@@ -93,6 +103,23 @@ describe(testName('unit', 'an aborted call to a mock'), () => {
     await failureOf(fetch('https://vendor.test/a', { signal: AbortSignal.abort() }));
     expect(await (await fetch('https://vendor.test/a')).text()).toBe('first');
     expect(requestLog()).toHaveLength(2);
+  });
+
+  test('its handler aborts it, at once: refused, with an answer in hand or with none', async () => {
+    const answers: readonly (() => Promise<Response>)[] = [
+      () => new Promise<Response>(() => {}),
+      async () => new Response('too late'),
+    ];
+    for (const answer of answers) {
+      const stop = new AbortController();
+      const reason = new Error('the visitor left');
+      mockFetch('https://vendor.test/a', () => {
+        stop.abort(reason);
+        return answer();
+      });
+      expect(await failureOf(fetch('https://vendor.test/a', { signal: stop.signal }))).toBe(reason);
+      resetNetwork();
+    }
   });
 
   test('leaves no listener on a signal that outlives it', async () => {
@@ -126,7 +153,9 @@ describe(testName('unit', 'a mocked redirect'), () => {
       expect(warning?.cause).toContain(`GET https://vendor.test/a was answered ${status}`);
       expect(warning?.cause).toContain('follows it');
       expect(warning?.fix).toContain("redirect: 'manual'");
-      expect(warning?.fix).toContain("mockFetch('https://vendor.test/next'");
+      // The mock does not follow: the page at the end is the answer of the route that was called.
+      expect(warning?.fix).toContain("mockFetch('https://vendor.test/a'");
+      expect(warning?.fix).toContain('https://vendor.test/next');
     }
     expect(redirectWarning(call('error'), moved(302))?.cause).toContain('refuses it');
   });

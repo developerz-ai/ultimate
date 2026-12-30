@@ -6,12 +6,14 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { recordingClient, setDbClient } from '@ultimat3/db';
 import type { Driver, EntityCore, FindManyArgs, Repo } from '@ultimat3/entity';
-import { memoryDriver } from '@ultimat3/entity';
+import { database, memoryDriver, postgresDriver } from '@ultimat3/entity';
 import { DRIVER_CAPABILITIES } from '@ultimat3/entity/adapter';
 import { AUTH_ADAPTER_CHECKS } from './auth-adapter-conformance';
 import { CACHE_TIER_CHECKS } from './cache-tier-conformance';
 import { ENTITY_DRIVER_CHECKS } from './entity-conformance-checks';
+import { idAt, inOrg } from './entity-conformance-support';
 import { runEntityDriverCheck } from './entity-driver-conformance';
 import { tempTree } from './temp-tree';
 import { TEST_PROOF_ENV } from './test-proof';
@@ -25,24 +27,20 @@ const NONE_NULL =
 const GROUPS =
   'aggregateBy answers one row per combination, each measure under its own filter, null last';
 const BUCKETS = 'aggregateBy groups an amount by its currency and a time by the bucket’s own zone';
+const GROUPS_SCOPE =
+  'aggregateBy with no actor on a tenant table is refused, and over no rows answers none';
+const NONE_SCOPE =
+  'a none hop out of a request must name its target’s tenant, as a read of it must';
 const DISTINCT =
   'countDistinct counts the different values, a NULL and a hidden row not among them';
 
 /** Of the entity suite: every rule since 33.4, and how many it held a driver to by then. */
-const ADDED = [
-  GROUPS,
-  BUCKETS,
-  'aggregateBy with no actor on a tenant table is refused, and over no rows answers none',
-  DISTINCT,
-  NONE_ROWS,
-  NONE_NULL,
-  'a none hop out of a request must name its target’s tenant, as a read of it must',
-];
+const ADDED = [GROUPS, BUCKETS, GROUPS_SCOPE, DISTINCT, NONE_ROWS, NONE_NULL, NONE_SCOPE];
 const HELD_ENTITY = 264;
-/** Of the auth suite, and the one rule on a member no adapter had by then: nobody's proof can break by it. */
+/** Of the auth suite, and the rules on a member no adapter had by then: nobody's proof can break by them. */
 const HELD_AUTH = 41;
-const ON_A_NEW_MEMBER = AUTH_ADAPTER_CHECKS.filter(({ name }) =>
-  name.includes('enrolments of one'),
+const ON_A_NEW_MEMBER = AUTH_ADAPTER_CHECKS.filter(
+  ({ name }) => name.includes('enrolments of one') || name.startsWith('replaceSecondFactor '),
 );
 const HELD_TRANSPORT = 9;
 const HELD_CACHE = 8;
@@ -59,7 +57,7 @@ test('every check added since 33.4 is marked as one', () => {
   expect(added(ENTITY_DRIVER_CHECKS)).toEqual(ADDED);
   expect(ENTITY_DRIVER_CHECKS.length - ADDED.length).toBe(HELD_ENTITY);
   expect(added(AUTH_ADAPTER_CHECKS)).toEqual([ORG_KEYS]);
-  expect(ON_A_NEW_MEMBER).toHaveLength(1);
+  expect(ON_A_NEW_MEMBER).toHaveLength(2);
   expect(AUTH_ADAPTER_CHECKS.length - 1 - ON_A_NEW_MEMBER.length).toBe(HELD_AUTH);
   expect(added(TRANSPORT_CHECKS)).toEqual([LIFETIMES]);
   expect(TRANSPORT_CHECKS.length - 1).toBe(HELD_TRANSPORT);
@@ -91,9 +89,41 @@ const ignoresHops = () =>
     count: (args) => repo.count(withoutHops(args)),
   }));
 
+/** Answers nothing where a read names no tenant, which is a page with no rows and not a refusal. */
+const emptyWhereUnscoped = () =>
+  memoryBut((repo) => ({
+    findMany: async (args) => {
+      try {
+        return await repo.findMany(args);
+      } catch {
+        return { rows: [], nextCursor: null, hasMore: false };
+      }
+    },
+    aggregateBy: async (spec, args) => {
+      try {
+        return (await repo.aggregateBy?.(spec, args)) ?? [];
+      } catch {
+        return [];
+      }
+    },
+  }));
+
 const BREAKS: readonly (readonly [string, string, () => Driver])[] = [
   ['ignores a hop it does not know', NONE_ROWS, ignoresHops],
   ['ignores a hop it does not know', NONE_NULL, ignoresHops],
+  ['answers nothing where no tenant is named', NONE_SCOPE, emptyWhereUnscoped],
+  ['answers nothing where no tenant is named', GROUPS_SCOPE, emptyWhereUnscoped],
+  [
+    'answers a group for no rows',
+    GROUPS_SCOPE,
+    () =>
+      memoryBut((repo) => ({
+        aggregateBy: async (spec, args) => {
+          const groups = (await repo.aggregateBy?.(spec, args)) ?? [];
+          return groups.length > 0 ? groups : [{ status: null, n: 0 }];
+        },
+      })),
+  ],
   [
     'forgets a measure’s filter',
     GROUPS,
@@ -126,6 +156,15 @@ const BREAKS: readonly (readonly [string, string, () => Driver])[] = [
       })),
   ],
   [
+    'counts a deleted row’s value too',
+    DISTINCT,
+    () =>
+      memoryBut((repo) => ({
+        aggregates: async (measures, args) =>
+          (await repo.aggregates?.(measures, { ...args, includeDeleted: true })) ?? {},
+      })),
+  ],
+  [
     'counts every value as a different one',
     DISTINCT,
     () =>
@@ -141,6 +180,10 @@ const BREAKS: readonly (readonly [string, string, () => Driver])[] = [
 ];
 
 describe('each new entity rule finds the driver that breaks it', () => {
+  test('there is one for every rule', () => {
+    expect([...new Set(BREAKS.map(([, name]) => name))].sort()).toEqual([...ADDED].sort());
+  });
+
   for (const [breaks, name, open] of BREAKS) {
     test(`a driver that ${breaks}: ${name}`, async () => {
       const check = ENTITY_DRIVER_CHECKS.find((each) => each.name === name);
@@ -152,12 +195,42 @@ describe('each new entity rule finds the driver that breaks it', () => {
   }
 });
 
+/**
+ * Two rules take a refusal by name: a store of an app's may have neither call. This framework's own
+ * have both, and one that lost its member would pass every check on the refusal alone.
+ */
+describe('the built-in drivers refuse neither call the suite lets a store refuse', () => {
+  const tables = (name: string) =>
+    ENTITY_DRIVER_CHECKS.find((each) => each.name === name)?.entities ??
+    expect.unreachable(`no check named ${name}`);
+
+  test.each([
+    ['memory', memoryDriver],
+    ['postgres', postgresDriver],
+  ])('%s', async (_name, open) => {
+    const [sales] = tables(GROUPS);
+    const [invoices] = tables(NONE_ROWS);
+    if (sales === undefined || invoices === undefined) return expect.unreachable('no tables');
+    expect(typeof open().repo(sales).aggregateBy).toBe('function');
+    const client = recordingClient();
+    setDbClient(client);
+    try {
+      const table = database({ invoices }, { driver: open() }).invoices;
+      const hop = { column: 'id', entity: 'ec_none_payments', target: 'invoiceId' } as const;
+      const unpaid = table.andWhereNode({ none: hop as never, where: [] });
+      expect(await inOrg(idAt('a1'), () => unpaid.all())).toEqual([]);
+    } finally {
+      setDbClient(undefined);
+    }
+  });
+});
+
 describe('a driver written before the rule', () => {
   const tree = tempTree('conformance-rules-', { inPackage: join(import.meta.dir, '..') });
   afterAll(() => tree.dispose());
 
   /** Both suites, each over a memory driver that breaks one new rule, in a process of their own. */
-  const prove = async (proof: 'warn' | 'strict') => {
+  const prove = async (proof: 'warn' | 'strict', more = '') => {
     const file = join(tree.path, `${proof}.test.ts`);
     await Bun.write(
       file,
@@ -193,7 +266,7 @@ behavesLike(authAdapterConformance, () => {
   adapter.listApiKeys = async (owner) => (await all(owner)).filter((key) => key.userId === owner);
   return { adapter, clock };
 });
-`,
+${more}`,
     );
     const child = tree.spawn([process.execPath, 'test', file], {
       cwd: tree.path,
@@ -209,14 +282,22 @@ behavesLike(authAdapterConformance, () => {
   };
 
   test('is told by each check it breaks, and its suites stay green', async () => {
-    const { code, stderr, said } = await prove('warn');
+    // A tier whose clock stands still: its check waits past bun's 5 s, and is a warning all the same.
+    const stuck = `import { lruTier } from '@ultimat3/cache';
+import { cacheTierConformance } from '${import.meta.dir}/cache-tier-conformance';
+behavesLike(cacheTierConformance, () => lruTier({ rng: () => 0, clock: frozenClock(0) }));
+`;
+    const { code, stderr, said } = await prove('warn', stuck);
     expect([code, stderr]).toEqual([0, expect.stringContaining(' 0 fail')]);
-    expect(said).toHaveLength(2);
+    expect(said).toHaveLength(3);
     expect(said[0]).toStartWith(
       `entityDriverConformance in warn.test.ts: this entity driver breaks "${DISTINCT}"`,
     );
     expect(said[1]).toStartWith(
       `authAdapterConformance in warn.test.ts: this auth adapter breaks "${ORG_KEYS}"`,
+    );
+    expect(said[2]).toStartWith(
+      `cacheTierConformance in warn.test.ts: this cache tier breaks "${EXPIRY}"`,
     );
   }, 90_000);
 

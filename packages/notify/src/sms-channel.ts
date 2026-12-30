@@ -36,8 +36,9 @@ export interface SmsChannelOptions<Params> {
 
 /**
  * The key a provider dedupes on: the same for every attempt of one (notification, channel,
- * recipient) — the delivery ledger's own key — and holding no number. `tenant` is the org the run acts
- * under: two orgs may answer one event key, and one key at the provider is one message.
+ * recipient) — the delivery ledger's own key — and holding no number. `tenant` is the org of the event
+ * rendered, in a digest the newest one's: two orgs may answer one event key, and one key at the
+ * provider is one message.
  */
 export const smsIdempotencyKey = (
   notifier: string,
@@ -73,7 +74,7 @@ export function smsChannel<Params = unknown>(
       body,
       idempotencyKey: smsIdempotencyKey(
         ...([event.notifier, event.key, name, recipient.id] as const),
-        eventTenant(args, event),
+        args.orglessKey === true ? undefined : eventTenant(args, event),
       ),
       signal,
     });

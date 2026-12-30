@@ -83,7 +83,9 @@ export function amountRefusal(error: unknown): AmountRefusal | undefined {
   const values: Record<string, string | number> = {};
   for (const name of AMOUNT_REFUSALS[reason]) {
     const value = given[name];
-    if (typeof value === 'string' || typeof value === 'number') values[name] = value;
+    // Without one of them the sentence would print its own placeholder at the person.
+    if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+    values[name] = value;
   }
   return { reason, values };
 }

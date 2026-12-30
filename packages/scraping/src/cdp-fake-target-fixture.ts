@@ -9,6 +9,8 @@ import type { CdpBrowserSessionLike, CdpBrowserTargetLike } from './cdp-port';
 
 /** One file a click would make Chrome download, as the wire carries it. */
 export interface FakeDownload {
+  /** The frame it begins in: a tab's own is the tab's target id. */
+  readonly frameId?: string | undefined;
   readonly url: string;
   readonly filename: string;
   readonly body: string;
@@ -166,6 +168,7 @@ export function fakeBrowserTarget(
       const begin = (): void => {
         if (downloadBehavior?.['eventsEnabled'] !== true) return;
         emit('Browser.downloadWillBegin', {
+          ...(download.frameId === undefined ? {} : { frameId: download.frameId }),
           guid: `guid-${download.filename}`,
           url: download.url,
           suggestedFilename: download.filename,

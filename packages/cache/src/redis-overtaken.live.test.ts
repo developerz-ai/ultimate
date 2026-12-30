@@ -10,6 +10,7 @@ import type { RedisLike } from './redis';
 import { redisTier } from './redis';
 import { tag } from './tags';
 import { cacheStack } from './tiers';
+import { decodeCacheValue } from './value-codec';
 
 const url = Bun.env['TEST_REDIS_URL'];
 const hasRedis = typeof url === 'string' && url.length > 0;
@@ -45,6 +46,12 @@ describe.skipIf(!hasRedis)('live · redis · an entry a bust has overtaken', () 
     return { held, reached: reached.promise, release: () => gate.resolve() };
   };
 
+  /** What the server holds under `key`, whoever would be answered with it. */
+  const stored = async (key: string): Promise<unknown> => {
+    const raw = await connect().get(`${PREFIX}:c:${key}`);
+    return raw === null ? undefined : (decodeCacheValue(raw) as { readonly v: unknown }).v;
+  };
+
   afterAll(async () => {
     const client = opened[0] ?? connect();
     const found = (await client.send('KEYS', [`${PREFIX}:*`])) as unknown;
@@ -59,8 +66,9 @@ describe.skipIf(!hasRedis)('live · redis · an entry a bust has overtaken', () 
     const { held, reached, release } = heldAt('UNLINK');
     const bust = tierOn(held).invalidateTags(FEED.tags);
     await reached;
-    // Still there, to a reader that names no tag.
-    expect((await tierOn(reader).get('inner'))?.value).toBe('old rows');
+    // Still there, and no answer to anybody, whatever tags they name.
+    expect(await stored('inner')).toBe('old rows');
+    expect(await tierOn(reader).get('inner')).toBeUndefined();
 
     const lru = lruTier({ rng: () => 0 });
     const card = await cacheStack([lru, tierOn(reader)]).read(
@@ -101,7 +109,7 @@ describe.skipIf(!hasRedis)('live · redis · an entry a bust has overtaken', () 
     // Written, and the fill is about to withdraw it.
     await reached;
     const reader = connect();
-    expect((await tierOn(reader).get('unsampled'))?.value).toBe('old rows');
+    expect(await stored('unsampled')).toBe('old rows');
 
     const lru = lruTier({ rng: () => 0 });
     const read = await cacheStack([lru, tierOn(reader)]).read('unsampled', async () => row, FEED);

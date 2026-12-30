@@ -322,7 +322,8 @@ export async function ensureAuthenticated<I>(args: EnsureAuthInput<I>): Promise<
 
 /**
  * After a login: keep what it produced. A 2FA code somebody typed is worth exactly this. Answers
- * the `version` it wrote — the record this run now owns, for a later burn to compare against.
+ * the `version` it wrote — the record this run now owns, for a later burn to compare against — or
+ * `undefined` when it kept nothing.
  */
 export async function persistSession<I>(
   plan: AuthPlanInput<I>,
@@ -331,6 +332,16 @@ export async function persistSession<I>(
   const store = plan.auth?.store;
   if (store === undefined) return undefined;
   const snapshot = await page.session();
+  // Chrome's own error page: what the login led to never loaded, and the site's `localStorage`,
+  // where the token often is, cannot be read from there. Kept without it, the next run would
+  // restore half a login. Not kept, it logs in again. Asked after the read, which waits for the
+  // tab: right after a failed load the address is still the one before it.
+  if (page.url().startsWith('chrome-error:')) {
+    plan.logger.warn('scrape.session.unsaved', {
+      reason: 'the last page of the login never loaded',
+    });
+    return undefined;
+  }
   const version = crypto.randomUUID();
   await store.save({
     ...snapshot,

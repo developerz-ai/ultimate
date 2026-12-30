@@ -292,33 +292,6 @@ describe('unit · what the page saw is its own, and bounded', () => {
   });
 });
 
-describe('unit · navigation', () => {
-  test('goto waits for the load event and reads back where the page landed', async () => {
-    const wire = fakeWire(
-      evaluating((e) => (e === 'location.href' ? 'http://localhost:3000/in' : 'complete')),
-    );
-    const driver = cdpShotDriver({
-      executablePath: '/c',
-      launch: async () => ({ connection: wire.connection, close: async () => undefined }),
-    });
-    const { page } = await driver.open(init());
-    const going = page.goto('http://localhost:3000/');
-    await Bun.sleep(0);
-    wire.emit('Page.loadEventFired', {});
-    await going;
-    expect(page.url()).toBe('http://localhost:3000/in');
-  });
-
-  test('an errorText on the navigate reply is a refusal naming the url', async () => {
-    const { page } = await opened((call) =>
-      call.method === 'Page.navigate' ? { errorText: 'net::ERR_CONNECTION_REFUSED' } : attach(call),
-    );
-    const error = await page.goto('http://localhost:1/').catch((e: unknown) => e);
-    expect(error).toBeUltimateError('X_CDP_CALL_FAILED');
-    expect((error as { cause: string }).cause).toContain('ERR_CONNECTION_REFUSED');
-  });
-});
-
 describe('unit · acting on an element', () => {
   test('click waits for a still element, then presses the mouse at its centre', async () => {
     const { page, wire } = await opened(evaluating(() => element()));

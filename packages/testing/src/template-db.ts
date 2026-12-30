@@ -16,7 +16,7 @@ import { connectSql, urlFor } from './template-db-connect';
 import type { TemplateLock } from './template-db-lock';
 import { TemplateLockedError, templateLock } from './template-db-lock';
 import { identifier } from './template-db-mark';
-import { claimClone, freeName } from './template-db-owner';
+import { claimClone, freeName, WorkerNamesTakenError } from './template-db-owner';
 import { prepareRowSecurity, rowSecurityUrls } from './template-db-roles';
 import { sweepFamily } from './template-db-sweep';
 
@@ -169,7 +169,7 @@ export async function acquireWorkerDatabase(
       // INSIDE the lock: `CREATE DATABASE … TEMPLATE` waits 5 s for every session on the template
       // to leave, then refuses — and the next worker's migration opens one the moment the lock is
       // free. Measured: a clone outside it failed whenever that migration ran past 5 s.
-      database = await freeName(admin, nameAt(template, worker));
+      database = await freeName(admin, adminUrl, nameAt(template, worker));
       await dropClone(admin, adminUrl, database);
       await admin.exec(unopenedCloneSql(template, database));
       await claimClone(admin, database);
@@ -179,7 +179,11 @@ export async function acquireWorkerDatabase(
     }
     if (first) await sweepFamily(admin, lock, template);
   } catch (error) {
-    if (error instanceof TemplateLockedError || error instanceof WorkerDatabaseNotOursError) {
+    if (
+      error instanceof TemplateLockedError ||
+      error instanceof WorkerDatabaseNotOursError ||
+      error instanceof WorkerNamesTakenError
+    ) {
       throw error;
     }
     throw new TestDatabaseUnavailableError({

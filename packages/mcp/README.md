@@ -802,7 +802,8 @@ not awaited and cannot change an answer: one that throws or rejects is logged on
 A `failed` line is `error`, and a 5xx or an uncoded throw is one event in the error monitor. Except a
 503 the app refuses with on purpose, marked with `@ultimat3/http`'s `routineRefusal` and carrying
 `meta.retryAfterSeconds`: `warn` and no event, for a tool, a resource and a prompt, as over HTTP
-(`As of 2026-12`). The outcome is still `failed`.
+(`As of 2026-12`). And a call its own caller hung up on: `info`, code `X_ABORTED`, no event. The
+outcome of both is still `failed`, so a filter on `error` lines leaves these two out.
 
 ### OAuth discovery (RFC 9728)
 

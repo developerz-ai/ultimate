@@ -81,6 +81,20 @@ export interface FakeCdpPageInit {
   readonly blobs?: Readonly<Record<string, string>>;
 }
 
+/** The addresses whose document has no storage in a real Chrome. */
+const STORAGELESS_URL = /^(?:about|data|chrome-error):/;
+
+/**
+ * Runs a page expression where merely naming `localStorage` throws, as Chrome does on such a
+ * document. The expression is RUN, not matched: whether it survives that throw is the question.
+ */
+const withoutStorage = (expression: string): unknown =>
+  new Function('scope', `with (scope) { return ${expression}; }`)({
+    get localStorage(): never {
+      throw new DOMException('Access is denied for this document.', 'SecurityError');
+    },
+  });
+
 type Handlers = Map<string, ((payload: unknown) => void)[]>;
 
 export interface FakeCdpBrowser
@@ -270,6 +284,7 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
     content: () => Promise.resolve(html),
     async evaluate(expression: string): Promise<unknown> {
       if (expression.includes('localStorage')) {
+        if (STORAGELESS_URL.test(url)) return withoutStorage(expression);
         if (expression.includes('setItem')) return undefined;
         return JSON.stringify(storage);
       }

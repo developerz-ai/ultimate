@@ -356,7 +356,7 @@ function fetchBlock(personalPages: PersonalPages, copyFirst: boolean): string {
     ? `
 // A refresh() asks for the page as it is now, after a write or a release: never for the kept copy.
 const COPY_FIRST=new Set(${JSON.stringify(COPY_FIRST.map((name) => STRATEGY_FN_NAMES[name]))});
-const strategyOf=(rule,req)=>COPY_FIRST.has(rule.s)&&req.headers.has(OFFLINE_REFRESH_HEADER)?networkFirst:STRATEGIES[rule.s];`
+const strategyOf=(rule,req)=>!rule.a&&COPY_FIRST.has(rule.s)&&req.headers.has(OFFLINE_REFRESH_HEADER)?networkFirst:STRATEGIES[rule.s];`
     : '';
   const pick = copyFirst ? 'strategyOf(rule,req)' : 'STRATEGIES[rule.s]';
   // A copy answers before the preload does, and then nothing else listens to it: offline it rejects

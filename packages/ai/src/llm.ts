@@ -54,7 +54,11 @@ import type { Sampling } from './sampling';
 import { ignoredSamplingAttribute, screenSampling } from './sampling';
 import { resendOnSchemaMiss } from './schema-miss';
 
-/** Two attempts total: the answer, then one repair turn. See `LlmOutputInvalidError`. */
+/**
+ * Two answers checked against `output`: the first, then one repair turn. See `LlmOutputInvalidError`.
+ * Not two provider requests: each of them is sent once more after a schema miss
+ * (`resendOnSchemaMiss`), so a call makes four at most, and every one is billed.
+ */
 const ATTEMPTS = 2;
 
 /**

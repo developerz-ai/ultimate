@@ -6,6 +6,7 @@
 // drift the first time a write half-lands.
 
 import { finiteCount } from '@ultimat3/core';
+import type { Owned } from './tenant-key';
 import { isForeign, placeApart, placeSaid } from './tenant-key';
 
 export interface InboxRow {
@@ -87,8 +88,8 @@ const compareTail = (a: InboxRow, b: InboxRow): number =>
   compareText(a.notifier, b.notifier) || compareText(a.key, b.key);
 
 /** A row as its reader sees it: kept apart from another org's or not, under what the app said. */
-export const inboxRowSaid = (row: InboxRow): InboxRow => {
-  const { key, name: notifier } = placeSaid({ key: row.key, name: row.notifier });
+export const inboxRowSaid = (row: InboxRow, owner: Owned): InboxRow => {
+  const { key, name: notifier } = placeSaid({ key: row.key, name: row.notifier }, owner);
   return { ...row, key, notifier };
 };
 
@@ -107,10 +108,11 @@ const idOf = (write: { recipient: string; notifier: string; key: string }): stri
  * forgets one just loses a message nobody was going to read after the restart anyway.
  */
 export function memoryInboxStore(): MemoryInboxStore {
-  /** As kept, and so as ordered; answered through `inboxRowSaid`, as the pg store's are. */
+  /** As kept, and so as ordered; answered through `said`, as the pg store's are. */
   const rows = new Map<string, InboxRow>();
   /** `x_notify_inbox.tenant_id`: whose row each is. */
   const tenants = new Map<string, string>();
+  const said = (row: InboxRow): InboxRow => inboxRowSaid(row, { tenant: tenants.get(row.id) });
 
   // `(createdAt desc, notifier, key)` — the same TOTAL order `SQL_NOTIFY_INBOX_PAGE` takes, and
   // for the same reason: `createdAt` alone is partial, so two notifications written in one
@@ -131,7 +133,7 @@ export function memoryInboxStore(): MemoryInboxStore {
       const write = foreign && tenant !== undefined ? inboxApart(tenant, asked) : asked;
       const id = idOf(write);
       const existing = rows.get(id);
-      if (existing !== undefined) return Promise.resolve(inboxRowSaid(existing));
+      if (existing !== undefined) return Promise.resolve(said(existing));
       const row: InboxRow = {
         id,
         recipient: write.recipient,
@@ -144,7 +146,7 @@ export function memoryInboxStore(): MemoryInboxStore {
       };
       rows.set(id, row);
       if (tenant !== undefined) tenants.set(id, tenant);
-      return Promise.resolve(inboxRowSaid(row));
+      return Promise.resolve(said(row));
     },
     // `async` and not `Promise.resolve`, so a refused `limit` REJECTS here exactly as it does in
     // `postgresInboxStore`: two drivers behind one interface must not answer one question two ways,
@@ -157,7 +159,7 @@ export function memoryInboxStore(): MemoryInboxStore {
       return own(query.recipient)
         .filter((row) => query.unreadOnly !== true || row.readAt === null)
         .slice(0, limit)
-        .map(inboxRowSaid);
+        .map(said);
     },
     unreadCount(recipient) {
       return Promise.resolve(own(recipient).filter((row) => row.readAt === null).length);
