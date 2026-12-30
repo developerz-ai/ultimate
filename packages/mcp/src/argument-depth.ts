@@ -1,4 +1,5 @@
-// Bound nesting before routing or validating a tools/call, without copying its arguments.
+// The first thing `validateArgs` asks: how deep the arguments nest, without copying or recursing past
+// the bound. Nothing after it meets a deeper value.
 
 import { isJsonObject } from '@ultimat3/core';
 import { JSON_MAX_DEPTH } from '@ultimat3/schema';

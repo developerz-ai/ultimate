@@ -1,4 +1,5 @@
-// Drive the shared intake before the flat registry has a chance to address a tool.
+// The depth bound is an argument check: it answers in the gate's own order, and its audit event
+// names the tenant and the tool like that of any other invalid argument.
 
 import { expect, mock, test } from 'bun:test';
 import { agentActor } from '@ultimat3/core';
@@ -13,18 +14,19 @@ const caller: McpCaller = { actor: agentActor({ id: 'agent', orgId: 'home' }), s
 function fixture() {
   const audits: McpAuditEvent[] = [];
   const handle = mock(async () => textResult('ran'));
-  const resolve = mock(() => agentActor({ id: 'agent', orgId: 'project' }));
+  const resolve = mock(({ value }: { readonly value: string }) =>
+    value === 'project' ? agentActor({ id: 'agent', orgId: 'project' }) : null,
+  );
   const catalog = mock(async () => ({ tools: [] }));
-  const admit = mock(() => {});
   const tool: AnyMcpTool = {
     name: 'open.tool',
     description: 'Accept an arbitrary payload.',
     inputSchema: { type: 'object', additionalProperties: true },
-    admit,
     handle,
   };
+  const scoped: AnyMcpTool = { ...tool, name: 'scoped.tool', scope: 'admin' };
   const server = mcpServer({
-    tools: [tool],
+    tools: [tool, scoped],
     tenant: { arg: 'tenant', resolve, list: () => [{ value: 'project' }] },
     catalog,
     onAudit: (event) => {
@@ -45,7 +47,7 @@ function fixture() {
       },
       caller,
     );
-  return { audits, admit, call, catalog, handle, resolve };
+  return { audits, call, catalog, handle, resolve };
 }
 
 function nested(containers: number, leaf: unknown): unknown {
@@ -54,14 +56,17 @@ function nested(containers: number, leaf: unknown): unknown {
   return value;
 }
 
-test('over-depth calls are refused before tenant routing or tool lookup, even with shared input', async () => {
-  const { audits, admit, call, catalog, handle, resolve } = fixture();
+test('an over-depth call is an invalid argument of the tool, audited in its tenant', async () => {
+  const { audits, call, handle } = fixture();
   const shared = { privateKey: 'private value' };
   // The root + 255 arrays + the shared object is 257, even if that object was seen already.
-  const args = { tenant: 'project', shallow: shared, deep: nested(255, shared) };
-  const existing = await call('open.tool', args);
-  expect(existing?.error).toBeUndefined();
-  expect(existing?.result).toMatchObject({
+  const answer = await call('open.tool', {
+    tenant: 'project',
+    shallow: shared,
+    deep: nested(255, shared),
+  });
+  expect(answer?.error).toBeUndefined();
+  expect(answer?.result).toMatchObject({
     isError: true,
     resultType: 'complete',
     content: [
@@ -71,19 +76,38 @@ test('over-depth calls are refused before tenant routing or tool lookup, even wi
       },
     ],
   });
-  expect(JSON.stringify(existing)).not.toMatch(/privateKey|private value|open\.tool/);
-  const invalidArgs = expect.objectContaining({
-    kind: 'tool-call',
-    outcome: 'invalid-args',
-    code: 'X_INPUT_INVALID',
-  });
-  expect(audits).toEqual([invalidArgs]);
-  audits.length = 0;
-  expect(await call('absent.tool', args)).toEqual(existing);
-  expect(audits).toEqual([invalidArgs]);
-  expect(resolve).not.toHaveBeenCalled();
-  expect(catalog).not.toHaveBeenCalled();
-  expect(admit).not.toHaveBeenCalled();
+  expect(JSON.stringify(answer)).not.toMatch(/privateKey|private value/);
+  expect(audits).toEqual([
+    expect.objectContaining({
+      kind: 'tool-call',
+      tool: 'open.tool',
+      outcome: 'invalid-args',
+      code: 'X_INPUT_INVALID',
+      caller: expect.objectContaining({
+        tenant: 'project',
+        actor: expect.objectContaining({ orgId: 'project' }),
+      }),
+    }),
+  ]);
+  expect(handle).not.toHaveBeenCalled();
+});
+
+test('depth is told to nobody an earlier gate refuses: each reads the answer of a shallow call', async () => {
+  const { audits, call, handle } = fixture();
+  // As deep as a 1 MB body can nest: what runs before the check must not walk it.
+  const deep = JSON.parse('['.repeat(500_000) + ']'.repeat(500_000)) as unknown;
+  for (const [name, tenant, outcome] of [
+    ['absent.tool', 'project', 'hidden'],
+    ['open.tool', 'of somebody else', 'hidden'],
+    ['scoped.tool', 'project', 'scope-denied'],
+  ] as const) {
+    const shallow = await call(name, { tenant });
+    expect(await call(name, { tenant, deep })).toEqual(shallow);
+    const audited = expect.objectContaining({ kind: 'tool-call', outcome });
+    expect(audits.splice(0)).toEqual([audited, audited]);
+  }
+  const refused = await call('open.tool', { tenant: 'project', deep });
+  expect(JSON.stringify(refused)).toContain('X_INPUT_INVALID');
   expect(handle).not.toHaveBeenCalled();
 });
 
