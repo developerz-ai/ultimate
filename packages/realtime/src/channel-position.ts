@@ -5,19 +5,21 @@ import type { ReplayGapFrame } from './channel-wire';
 import type { Transport } from './fanout';
 import type { SyncSocket } from './socket';
 import { PROTOCOL_VERSION } from './sync-protocol';
+import { POSITION_RETENTION_MS, retainedSet } from './transport-retention';
 
-export const POSITION_RETENTION_MS = 24 * 60 * 60 * 1_000;
+export { POSITION_RETENTION_MS } from './transport-retention';
+
 const MEMBER = 'position';
 const keyOf = (name: Topic): string => `channel-position:${name}`;
 
 async function readPosition(transport: Transport, name: Topic): Promise<string | undefined> {
-  const entries = await transport.shared.entries(keyOf(name));
+  const entries = await retainedSet(transport).entries(keyOf(name));
   return entries.find((entry) => entry.member === MEMBER)?.value;
 }
 
 export async function advancePosition(transport: Transport, name: Topic): Promise<string> {
   const position = crypto.randomUUID();
-  await transport.shared.put(keyOf(name), MEMBER, position, POSITION_RETENTION_MS);
+  await retainedSet(transport).put(keyOf(name), MEMBER, position, POSITION_RETENTION_MS);
   return position;
 }
 

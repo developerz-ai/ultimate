@@ -5,6 +5,7 @@
 import { renderFixShellArg } from '@ultimat3/core';
 import { TransportProtocolError, TransportUnavailableError } from './errors';
 import type { NatsClient, NatsHeaders, NatsMessage } from './nats-client';
+import { presenceMaxAgeMs } from './transport-retention';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -17,6 +18,7 @@ const BUCKET = /^[a-zA-Z0-9_-]+$/;
 
 const STATUS_NOT_FOUND = 404;
 const STATUS_EOB = 204;
+const NS_PER_MS = 1_000_000;
 
 export interface JsError {
   readonly code: number;
@@ -117,6 +119,29 @@ export async function jsCall(
 export const kvStream = (bucket: string): string => `KV_${bucket}`;
 export const kvSubject = (bucket: string, key: string): string => `$KV.${bucket}.${key}`;
 
+function maxAgeMs(data: Record<string, unknown>, stream: string): number {
+  const config = data['config'];
+  const age =
+    typeof config === 'object' && config !== null && 'max_age' in config
+      ? config.max_age
+      : undefined;
+  if (typeof age !== 'number' || !Number.isInteger(age) || age < 0) {
+    throw new TransportProtocolError({
+      transport: 'nats',
+      stage: 'jetstream',
+      detail: `stream ${stream} did not report a valid config.max_age`,
+    });
+  }
+  return age === 0 ? Number.POSITIVE_INFINITY : age / NS_PER_MS;
+}
+
+/** A manually constructed KV set reads the live ceiling without asserting or creating anything. */
+export async function readKvMaxAgeMs(client: NatsClient, bucket: string): Promise<number> {
+  assertBucket(bucket);
+  const stream = kvStream(bucket);
+  return maxAgeMs(await jsCall(client, `$JS.API.STREAM.INFO.${stream}`, {}), stream);
+}
+
 /**
  * Create the bucket's stream when it is missing, and leave an existing one alone. Doing it here
  * rather than in an ops runbook is what lets `x dev` and a fresh cluster boot the same way.
@@ -126,18 +151,26 @@ export async function ensureKvBucket(
   bucket: string,
   ttlMs: number,
 ): Promise<void> {
+  await ensureKvMaxAgeMs(client, bucket, ttlMs);
+}
+
+export async function ensureKvMaxAgeMs(
+  client: NatsClient,
+  bucket: string,
+  ttlMs: number,
+): Promise<number> {
   assertBucket(bucket);
   assertServerVersion(client.version);
   const stream = kvStream(bucket);
   const info = await jsRequest(client, `$JS.API.STREAM.INFO.${stream}`, {});
-  if (info.error === undefined) return;
+  if (info.error === undefined) return maxAgeMs(info.data, stream);
   if (info.error.code !== STATUS_NOT_FOUND) {
     throw new TransportUnavailableError({
       transport: 'nats',
       reason: `could not read stream ${stream}: ${info.error.description}`,
     });
   }
-  await jsCall(client, `$JS.API.STREAM.CREATE.${stream}`, {
+  const created = await jsCall(client, `$JS.API.STREAM.CREATE.${stream}`, {
     name: stream,
     subjects: [`$KV.${bucket}.>`],
     // History of one: presence is a current value, never a log. `discard: new` keeps a full
@@ -150,10 +183,11 @@ export async function ensureKvBucket(
     allow_msg_ttl: true,
     // A whole-stream ceiling as well as the per-message TTL: a node that dies mid-put must not be
     // able to leave a member behind forever, whatever happens to its heartbeats.
-    max_age: Math.max(ttlMs, 60_000) * 1_000_000,
+    max_age: presenceMaxAgeMs(ttlMs) * NS_PER_MS,
     storage: 'file',
     num_replicas: 1,
   });
+  return maxAgeMs(created, stream);
 }
 
 const recordOf = (message: NatsMessage, bucket: string): KvRecord | undefined => {

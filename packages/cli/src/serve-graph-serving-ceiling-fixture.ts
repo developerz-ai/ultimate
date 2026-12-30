@@ -469,5 +469,7 @@
  * raised 1766 → 1768, measured 1768 with every open part of #2004 merged (2026-12-27, #2044): query ×2, what
  * a read asks its rule with (`read-context.ts`) and whether the actor's facts held still under it
  * (`actor-moved.ts`).
+ * Raised 1768 to 1769, measured 1769 (#2194): `realtime/src/transport-retention.ts` shares the
+ * TTL ceiling checks and retained-store selection between embedded and NATS transport paths.
  */
-export const SERVING_ROLE_CEILING = 1768;
+export const SERVING_ROLE_CEILING = 1769;

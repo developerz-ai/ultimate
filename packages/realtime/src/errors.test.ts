@@ -82,6 +82,8 @@ const ADDED_SINCE = [
   'X_OFFLINE_QUEUE_FULL',
   // Plan 101 (2026-11-27): a device hello at a wire version this agent does not speak.
   'X_DEVICE_WIRE_VERSION',
+  // A presence write must fit the backing store's retention ceiling.
+  'X_PRESENCE_TTL_EXCEEDED',
 ];
 
 /** Widened once: these lists are compared against plain strings, not against the literal union. */

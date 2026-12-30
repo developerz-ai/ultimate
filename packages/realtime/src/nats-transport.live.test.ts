@@ -9,8 +9,10 @@
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { subscribed } from './bus-subscribed-fixture';
+import { topic } from './channel-decl';
+import { capturePosition, comparePosition } from './channel-position';
 import { parseNatsUrl } from './nats-client';
-import { kvGet } from './nats-jetstream';
+import { ensureKvBucket, jsCall, kvGet, kvStream } from './nats-jetstream';
 import { encodeToken } from './nats-kv';
 import { openNatsClient } from './nats-lib-client';
 import { relayTo, throughRelay } from './nats-relay-fixture';
@@ -39,6 +41,38 @@ afterAll(async () => {
 });
 
 describe.skipIf(url === undefined)('NatsTransport against a real nats-server', () => {
+  test('real stream metadata guards presence while positions cross connections', async () => {
+    const bucket = `xlive_${Bun.randomUUIDv7()}`;
+    const writer = new NatsTransport({ url: url ?? '', bucket, app: APP });
+    const reader = new NatsTransport({ url: url ?? '', bucket, app: APP });
+    const client = await openNatsClient({ url: url ?? '' });
+    const name = topic('retained-live');
+    try {
+      await ensureKvBucket(client, bucket, 91_500);
+      await writer.shared.put('room', 'ada', 'kept', 91_500);
+      await expect(writer.shared.put('room', 'ada', 'refused', 91_501)).rejects.toMatchObject({
+        code: 'X_PRESENCE_TTL_EXCEEDED',
+      });
+      expect(await reader.shared.entries('room')).toMatchObject([{ value: 'kept' }]);
+      const position = await capturePosition(writer, name);
+      expect(await comparePosition(reader, name, position)).toEqual({
+        verdict: 'unchanged',
+        position,
+      });
+      const key = `${APP}.${encodeToken(`channel-position:${name}`)}.${encodeToken('position')}`;
+      expect(await kvGet(client, `${bucket}_retained`, key)).toBeDefined();
+    } finally {
+      await Promise.all([writer.close(), reader.close()]);
+      try {
+        for (const name of [`${bucket}_retained`, bucket]) {
+          await jsCall(client, `$JS.API.STREAM.DELETE.${kvStream(name)}`, {});
+        }
+      } finally {
+        await client.close();
+      }
+    }
+  });
+
   test('connects, and creates the KV bucket when the cluster has none', async () => {
     const bus = transport();
     await bus.connect();

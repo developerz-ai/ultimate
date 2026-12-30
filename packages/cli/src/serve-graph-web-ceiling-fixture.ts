@@ -389,5 +389,7 @@
  * Raised 1976 to 1978, measured 1978 (#2160): `mcp/src/argument-depth.ts` bounds nesting
  * for `validateArgs`, and `mcp/src/result-json.ts` separates preview serialization failures
  * from execution failures. Both are web-only.
+ * Raised 1978 to 1979, measured 1979 (#2194): the retention module on `SERVING_ROLE_CEILING`.
+ * No web-only module added.
  */
-export const WEB_ROLE_CEILING = 1978;
+export const WEB_ROLE_CEILING = 1979;

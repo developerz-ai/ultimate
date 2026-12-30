@@ -100,7 +100,7 @@ test.each([false, true])(
         reason: 'comparison unavailable',
       });
       if (fails) {
-        const spy = spyOn(transport.shared, 'entries').mockRejectedValueOnce(failure);
+        const spy = spyOn(transport.retained, 'entries').mockRejectedValueOnce(failure);
         try {
           await expect(route(socket, sent.shift() ?? expect.unreachable('first add'))).rejects.toBe(
             failure,

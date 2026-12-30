@@ -297,6 +297,16 @@ export class TransportProtocolError extends RealtimeError {
   }
 }
 
+export class PresenceTtlExceededError extends RealtimeError {
+  constructor(ttlMs: number, maxAgeMs: number) {
+    super({
+      code: 'X_PRESENCE_TTL_EXCEEDED',
+      cause: `requested TTL of ${ttlMs} ms exceeds the backing store limit of ${maxAgeMs} ms`,
+      fix: `TransportSet.put(key, member, value, ${maxAgeMs}) // or TransportSet.touch(key, member, ${maxAgeMs})`,
+    });
+  }
+}
+
 /**
  * A subscribable read projected a row with no usable `id`. Patches, cursors and the local store all
  * address a row by a text `id`, so such a row cannot be delivered — and delivering it anyway

@@ -1,13 +1,11 @@
-// Tests for the production transport: cross-node fanout, the bucket it asserts on every connect,
-// and what it does with a client that drops. The wire and the reconnect belong to the library now,
-// so what is proven here is the integration — the bucket, the error contract, the one dial, and the
-// jitter we still hand down — never a control line or a re-bind.
+// Transport integration: fanout, bucket assertions and reconnect recovery.
 
 import { describe, expect, spyOn, test } from 'bun:test';
 import { frozenClock, isUltimateError, logger, subscriberCount } from '@ultimat3/core';
 import { TransportUnavailableError } from './errors';
 import type { NatsClientOptions, NatsConnect } from './nats-client';
 import { FakeNatsBroker, fakeNatsConnect } from './nats-fake';
+import { jsCall } from './nats-jetstream';
 import { NatsTransport, type NatsTransportOptions } from './nats-transport';
 import { defaultBackoff, policyDelay } from './thundering-herd';
 import { turns } from './turns-fixture';
@@ -71,6 +69,34 @@ function bus(options: { version?: string } = {}): Bus {
 }
 
 describe('NatsTransport', () => {
+  test('a reconnect replaces the actual presence ceiling without rewriting the stream', async () => {
+    const { broker, transport: node, dials } = bus();
+    const transport = node();
+    const admin = broker.client();
+    try {
+      await jsCall(admin, '$JS.API.STREAM.CREATE.KV_x-test', {
+        name: 'KV_x-test',
+        subjects: ['$KV.x-test.>'],
+        max_msgs_per_subject: 1,
+        max_age: 75_500_000_000,
+      });
+      await transport.shared.put('room', 'ada', 'old', 75_500);
+      await expect(transport.shared.put('room', 'ada', 'new', 75_501)).rejects.toMatchObject({
+        code: 'X_PRESENCE_TTL_EXCEEDED',
+      });
+      expect(broker.streamConfig('KV_x-test')?.['max_age']).toBe(75_500_000_000);
+      broker.drop();
+      broker.forget();
+      broker.restore();
+      await expect(transport.shared.put('room', 'ada', 'new', 75_500)).rejects.toMatchObject({
+        code: 'X_PRESENCE_TTL_EXCEEDED',
+      });
+      expect(dials()).toBe(1);
+    } finally {
+      await transport.close();
+      await admin.close();
+    }
+  });
   test('connect() dials once and creates the bucket up front', async () => {
     const harness = bus();
     const transport = harness.transport();
@@ -464,13 +490,8 @@ describe('NatsTransport', () => {
   });
 
   test('a url that is not nats:// or tls:// is refused at construction', () => {
-    let error: unknown;
-    try {
-      new NatsTransport({ url: 'redis://bus.test:6379', bucket: 'x-test' });
-    } catch (thrown) {
-      error = thrown;
-    }
-
-    expect(codeOf(error)).toBe('X_TRANSPORT_UNAVAILABLE');
+    expect(() => new NatsTransport({ url: 'redis://bus.test:6379', bucket: 'x-test' })).toThrow(
+      expect.objectContaining({ code: 'X_TRANSPORT_UNAVAILABLE' }),
+    );
   });
 });

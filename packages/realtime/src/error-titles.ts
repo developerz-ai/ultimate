@@ -32,6 +32,7 @@ export const REALTIME_PAGE_OWNED_ERROR_CODES = [
   'X_REBASE_CONFLICT',
   'X_TRANSPORT_UNAVAILABLE',
   'X_TRANSPORT_PROTOCOL',
+  'X_PRESENCE_TTL_EXCEEDED',
   // Retired in 21.0.0 and never thrown since — kept registered, because a shipped code is
   // forever: a log line from an older build still resolves through `x errors explain`.
   'X_LIVE_CLIENT_MISSING',
@@ -69,6 +70,7 @@ export const REALTIME_PAGE_ERROR_TITLES: Readonly<Record<RealtimePageErrorCode, 
   X_REBASE_CONFLICT: 'a local mutation could not be rebased',
   X_TRANSPORT_UNAVAILABLE: 'the fanout bus is unreachable',
   X_TRANSPORT_PROTOCOL: 'the bus does not speak the protocol this build speaks',
+  X_PRESENCE_TTL_EXCEEDED: 'the requested TTL exceeds the backing store limit',
   X_LIVE_CLIENT_MISSING:
     'retired in 21.0.0 (no LiveClient to register; see X_REALTIME_UNINSTALLED): a realtime hook ran in a browser with no LiveClient registered',
   X_QUERY_NOT_SUBSCRIBABLE:

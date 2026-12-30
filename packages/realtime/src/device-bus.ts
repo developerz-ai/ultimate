@@ -1,4 +1,4 @@
-// Addressing ONE connected device from any process: where it is (a TTL'd entry in the bus's shared
+// Addressing ONE connected device from any process: where it is (a TTL'd entry in the bus's retained
 // set, written by the node holding its socket) and how a frame reaches it and an answer comes back
 // (a subject per node, correlated by id). The transport is the realtime bus every role already
 // holds, so a job on a worker reaches a device on a web pod with no second channel.
@@ -18,6 +18,7 @@ import type { JsonValue } from './json';
 import { encodeToken } from './nats-kv';
 import { subjectToken } from './nats-wire';
 import type { Scheduler } from './thundering-herd';
+import { retainedSet } from './transport-retention';
 
 /** What the node holding sockets does with what the bus brings it. */
 export interface DeviceBusHandlers {
@@ -121,7 +122,7 @@ export class DeviceBus {
 
   async register(tenant: string, deviceId: string, socketId: string, ttlMs: number): Promise<void> {
     const location: Location = { socketId, since: this.#clock.now().getTime() };
-    await this.#options.transport.shared.put(
+    await retainedSet(this.#options.transport).put(
       locationKey(this.#options.path, tenant, deviceId),
       this.#options.nodeId,
       JSON.stringify(location),
@@ -140,19 +141,15 @@ export class DeviceBus {
   /** The heartbeat's write: kept alive, or written again when the bus had already let it go. */
   async refresh(tenant: string, deviceId: string, socketId: string, ttlMs: number): Promise<void> {
     const key = locationKey(this.#options.path, tenant, deviceId);
-    const alive = await this.#options.transport.shared.touch(key, this.#options.nodeId, ttlMs);
+    const set = retainedSet(this.#options.transport);
+    const alive = await set.touch(key, this.#options.nodeId, ttlMs);
     if (alive) return;
     const location: Location = { socketId, since: this.#clock.now().getTime() };
-    await this.#options.transport.shared.put(
-      key,
-      this.#options.nodeId,
-      JSON.stringify(location),
-      ttlMs,
-    );
+    await set.put(key, this.#options.nodeId, JSON.stringify(location), ttlMs);
   }
 
   async unregister(tenant: string, deviceId: string): Promise<void> {
-    await this.#options.transport.shared.drop(
+    await retainedSet(this.#options.transport).drop(
       locationKey(this.#options.path, tenant, deviceId),
       this.#options.nodeId,
     );
@@ -263,7 +260,7 @@ export class DeviceBus {
   }
 
   async #locate(tenant: string, deviceId: string): Promise<string | null> {
-    const entries = await this.#options.transport.shared.entries(
+    const entries = await retainedSet(this.#options.transport).entries(
       locationKey(this.#options.path, tenant, deviceId),
     );
     let newest: { node: string; since: number } | null = null;

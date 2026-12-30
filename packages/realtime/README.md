@@ -1127,9 +1127,9 @@ made it — a key already queued collapses as always, and nothing queued is ever
   that dial is waited for** — `selectTransport(env, { use })`, `BusUse`:
   `'sockets'` (a `sync` node; the default) awaits it and the presence bucket, retried on backoff for
   `connectWithinMs` (default `BUS_CONNECT_WAIT_MS`, 15 s) and then `X_TRANSPORT_UNAVAILABLE`;
-  `'feed'` (the replicator) awaits it and asks JetStream for nothing; `'publish'` (`web`, `worker`,
-  `scheduler`) starts it in the background and resolves at once. `selection.state()` answers
-  `'up' | 'connecting'`.
+  `'feed'` (the replicator) awaits the dial without asserting a bucket; `'publish'` (`web`, `worker`,
+  `scheduler`) starts it in the background and resolves at once. The retained bucket is asserted
+  by its first caller in any role, not at dial. `selection.state()` answers `'up' | 'connecting'`.
 - **Every subject and presence key on NATS names its app** (`bus-subject.ts`): `NatsTransport`
   publishes `x.app.<app>.<subject>` and hands a handler back `<subject>`; a presence key is
   `<app>.<room>.<member>`. `<app>` is `NatsTransportOptions.app` / `selectTransport(env, { app })`,
@@ -1148,10 +1148,10 @@ made it — a key already queued collapses as always, and nothing queued is ever
 - **Isolation: the namespace prevents accidental crosstalk only — it is not an authorization
   boundary.** Any client holding the account's credentials may publish or subscribe to
   `x.app.<other-app>.>` and read or write another app's presence keys. Against such a client, give
-  each app its own NATS account, or per-app subject permissions over a bucket per app
-  (`NATS_KV_BUCKET`; the shared default holds every app's keys): `publish` and `subscribe` allowed
-  on `x.app.<app>.>` only, plus that bucket's own subjects and JetStream calls (wiki). And while the
-  legacy bridge is on, the bare subjects cross apps sharing an account by design.
+  each app its own NATS account, or scope per-app permissions to its presence and retained buckets
+  (`NATS_KV_BUCKET` and its companion; the shared default holds every app's keys) and
+  `x.app.<app>.>`. While the legacy bridge is on, bare subjects cross apps sharing an account by
+  design.
 - **A reader that dies on a byte it cannot frame reconnects at once** (`nats-reader-watch.ts`):
   nats@2.29.3 ends its reader loop on a parser throw and leaves the socket open until the ping
   gives up on it; the watch wraps the parser per dial and calls `reconnect()`.
@@ -1176,10 +1176,14 @@ made it — a key already queued collapses as always, and nothing queued is ever
   this transport seam and nowhere else
   ([`docs/idea/18-build-vs-wrap.md`](../../docs/idea/18-build-vs-wrap.md)). The package reaches it
   through one port, `NatsClient`, and exactly one file imports the library to implement it, so a
-  test injects a client rather than a socket. Fanout is core NATS. `shared` is a JetStream KV bucket the transport creates on
-  first connect, one key per presence member, expired by the **server's** per-message TTL so a node
-  that dies needs nobody to notice — that bucket and its direct reads stay the framework's, because
-  the library's own KV abstraction expresses neither a per-message TTL nor a batch direct get.
+  test injects a client rather than a socket. Fanout is core NATS. `shared` is a JetStream KV bucket,
+  one key per presence member, expired by the server's per-message TTL. `put` and `touch` reject a
+  TTL above the server's reported `max_age` with `X_PRESENCE_TTL_EXCEEDED` before mutating the entry.
+  Equality is valid, and zero server `max_age` means unlimited. Memory enforces the same rule with
+  `max(presenceTtlMs, 60_000)` milliseconds, also the default ceiling when creating a NATS bucket.
+  `retained` holds 24-hour channel positions and device state with their own per-entry TTLs. NATS
+  asserts `<bucket>_retained` on first use; a core-only dial needs no companion. A custom `Transport`
+  can omit `retained` if its `shared` set honors these longer TTLs. See the [Realtime wiki](../../wiki/Realtime.md#two-apps-on-one-nats-account) for ACLs and cutover.
   Reconnect and re-subscription are the library's: a lost connection is re-established underneath
   the caller, which is what makes `sync` stateless, and the jitter that spreads a restart herd is
   handed to it as its reconnect delay rather than re-implemented above it. The one loss the

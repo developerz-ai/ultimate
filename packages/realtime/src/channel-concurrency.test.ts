@@ -53,6 +53,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 class SlowTransport implements Transport {
   readonly name = 'slow';
   readonly shared: Transport['shared'];
+  readonly retained: Transport['shared'];
   created = 0;
   live = 0;
   readonly gate = deferred();
@@ -60,6 +61,7 @@ class SlowTransport implements Transport {
 
   constructor() {
     this.shared = this.#inner.shared;
+    this.retained = this.#inner.retained;
   }
 
   async publish(subject: string, payload: string): Promise<void> {

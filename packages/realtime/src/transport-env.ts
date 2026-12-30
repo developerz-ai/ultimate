@@ -166,9 +166,10 @@ export function selectTransport(
   const legacyFromEnv = legacySubjectsFromEnv(env);
 
   if (url === undefined) {
-    const transport = new InProcessTransport(
-      options.clock === undefined ? {} : { clock: options.clock },
-    );
+    const transport = new InProcessTransport({
+      presenceTtlMs,
+      ...(options.clock === undefined ? {} : { clock: options.clock }),
+    });
     return {
       transport,
       mode: 'embedded',

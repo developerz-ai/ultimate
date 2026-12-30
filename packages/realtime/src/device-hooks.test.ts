@@ -232,7 +232,7 @@ describe('unit · device socket open and close hooks', () => {
     a.host?.open(fakeWs(data('s1')));
     a.host?.sweep();
     await flush();
-    expect(await transport.shared.entries(RECORDS)).toEqual([]);
+    expect(await transport.retained.entries(RECORDS)).toEqual([]);
   });
 });
 
@@ -291,10 +291,12 @@ describe('unit · a node that dies holding sockets', () => {
     const b = await nodeOf('b');
     a.host?.open(fakeWs(data('s1')));
     await flush();
-    await transport.shared.drop(RECORDS, 's1');
+    await transport.retained.drop(RECORDS, 's1');
     for (let index = 0; index < 4; index += 1) await beat(a.host, b.host);
     expect(seen.map((entry) => entry.event)).toEqual(['open', 'open']);
-    expect((await transport.shared.entries(RECORDS)).map((entry) => entry.member)).toEqual(['s1']);
+    expect((await transport.retained.entries(RECORDS)).map((entry) => entry.member)).toEqual([
+      's1',
+    ]);
   });
 
   test('a disconnect to a holder that died is X_DEVICE_REQUEST_TIMEOUT at its deadline', async () => {

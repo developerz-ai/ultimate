@@ -130,7 +130,7 @@ for (const mode of ['stale', 'current', 'dropped', 'refused'] as const) {
           transport: transport.name,
           reason: 'comparison unavailable',
         });
-        const refusal = spyOn(transport.shared, 'entries').mockRejectedValueOnce(failure);
+        const refusal = spyOn(transport.retained, 'entries').mockRejectedValueOnce(failure);
         try {
           await expect(
             route(socket, sent.at(-1) ?? expect.unreachable('no comparison')),
@@ -222,7 +222,7 @@ test('page captures detect subscriber-free changes, last-member drops, and bridg
     await join(initial);
     expect(gaps()).toEqual([]);
     hub.unsubscribe(socket, feed.topic(params));
-    await transport.shared.drop(`channel-position:${feed.topic(params)}`, 'position');
+    await transport.retained.drop(`channel-position:${feed.topic(params)}`, 'position');
     await join(initial);
     expect(gaps()).toHaveLength(1);
     hub.unsubscribe(socket, feed.topic(params));
@@ -269,7 +269,7 @@ test('failed shared comparisons reject and release the bridge', async () => {
   });
   const transport = new InProcessTransport();
   const failure = new TypeError('shared unavailable');
-  const spy = spyOn(transport.shared, 'entries').mockRejectedValue(failure);
+  const spy = spyOn(transport.retained, 'entries').mockRejectedValue(failure);
   const sockets = new SocketRegistry();
   const hub = new ChannelHub({ transport, sockets, channels: [feed] });
   const socket = new SyncSocket({
@@ -298,7 +298,7 @@ test('failed shared comparisons reject and release the bridge', async () => {
     expect(hub.topicCount).toBe(0);
     spy.mockRestore();
     await hub.subscribeChannel(socket, { kind: 'channel', channel: feed.name, params: {} });
-    const again = spyOn(transport.shared, 'entries').mockRejectedValue(failure);
+    const again = spyOn(transport.retained, 'entries').mockRejectedValue(failure);
     try {
       await expect(
         hub.subscribeChannel(socket, {
@@ -329,7 +329,7 @@ test('denied joins never read or leak the shared position', async () => {
     },
   });
   const transport = new InProcessTransport();
-  const spy = spyOn(transport.shared, 'entries');
+  const spy = spyOn(transport.retained, 'entries');
   const sockets = new SocketRegistry();
   const hub = new ChannelHub({ transport, sockets, channels: [denied] });
   const frames: string[] = [];

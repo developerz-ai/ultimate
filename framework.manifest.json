@@ -4706,6 +4706,11 @@
       "at": "packages/render/src/errors.ts"
     },
     {
+      "code": "X_PRESENCE_TTL_EXCEEDED",
+      "owner": "realtime",
+      "at": "packages/realtime/src/error-titles.ts"
+    },
+    {
       "code": "X_PRIVATE_NAME",
       "owner": "scripts",
       "at": "scripts/private-names.ts"

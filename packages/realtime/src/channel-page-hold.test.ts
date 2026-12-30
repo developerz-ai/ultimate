@@ -253,7 +253,7 @@ describe('a notice that finds the socket full', () => {
 
   test('is one of so many: a page there is no room for reads again by its own answer', async () => {
     await using node = await world();
-    using compared = spyOn(node.transport.shared, 'entries');
+    using compared = spyOn(node.transport.retained, 'entries');
     const pages: ReturnType<typeof node.book.hold>[] = [];
     for (const more of [MAX_SEAT_PAGES, MAX_SEAT_PAGES, 3]) {
       for (const last = pages.length + more; pages.length < last; ) {
@@ -350,7 +350,7 @@ describe('a page whose seat nobody has decided', () => {
     await node.hub.onActorChange(node.socket, member('bob'));
     const page = await node.hold();
     await node.publish();
-    using compared = spyOn(node.transport.shared, 'entries');
+    using compared = spyOn(node.transport.retained, 'entries');
     node.heard.length = 0;
     await node.flush();
     expect(compared).not.toHaveBeenCalled();
@@ -366,9 +366,9 @@ describe('a page whose seat nobody has decided', () => {
   test('is still told where the seat was held while the positions were compared', async () => {
     await using node = await world();
     const page = await node.hold();
-    const read = node.transport.shared.entries.bind(node.transport.shared);
+    const read = node.transport.retained.entries.bind(node.transport.retained);
     const compared = Promise.withResolvers<void>();
-    using slow = spyOn(node.transport.shared, 'entries').mockImplementationOnce(async (key) => {
+    using slow = spyOn(node.transport.retained, 'entries').mockImplementationOnce(async (key) => {
       const entries = await read(key);
       await compared.promise;
       return entries;
@@ -409,8 +409,8 @@ describe('a page whose seat nobody has decided', () => {
     await using node = await world();
     await node.hold();
     await node.publish();
-    const read = node.transport.shared.entries.bind(node.transport.shared);
-    using _held = spyOn(node.transport.shared, 'entries').mockImplementationOnce(async (key) => {
+    const read = node.transport.retained.entries.bind(node.transport.retained);
+    using _held = spyOn(node.transport.retained, 'entries').mockImplementationOnce(async (key) => {
       const entries = await read(key);
       says = 'failed';
       await node.hub.onActorChange(node.socket, member('bob'));
@@ -426,7 +426,7 @@ describe('a page whose seat nobody has decided', () => {
 
 test('a page released its position long ago: a seat remembers the newest ones only', async () => {
   await using node = await world();
-  const shared = spyOn(node.transport.shared, 'entries');
+  const shared = spyOn(node.transport.retained, 'entries');
   for (let page = 0; page < MAX_SEAT_PAGES + 4; page += 1) {
     const eventPosition = `page-${page}`;
     const target = { kind: 'channel', channel: feed.name, params: {}, eventPosition } as const;

@@ -29,7 +29,7 @@ import { codedRefusal, translating } from './nats-coded';
 import { natsConnectionName } from './nats-connection-name';
 import { landWithin, type NatsConnectWait } from './nats-dial-wait';
 import { NatsKvSet } from './nats-kv';
-import { NatsPresenceBucket } from './nats-presence-bucket';
+import { NatsBucket } from './nats-presence-bucket';
 import { NatsRedial } from './nats-redial';
 import { NatsReports } from './nats-reports';
 import { NatsReconnectAnnouncer, NatsSubscriptions, untilServerHolds } from './nats-subscriptions';
@@ -41,6 +41,7 @@ import {
 } from './nats-transport-options';
 import { withinStopDeadline } from './replicator-deadline';
 import { policyDelay } from './thundering-herd';
+import { POSITION_RETENTION_MS } from './transport-retention';
 
 export type { NatsTransportOptions } from './nats-transport-options';
 
@@ -51,6 +52,7 @@ const decoder = new TextDecoder();
 export class NatsTransport implements Transport {
   readonly name = 'nats';
   readonly shared: TransportSet;
+  readonly retained: TransportSet;
   readonly #options: NatsTransportOptions;
   readonly #settings: NatsDialSettings;
   #client: NatsClient | undefined;
@@ -64,7 +66,8 @@ export class NatsTransport implements Transport {
   #closed = false;
   /** False until the first dial lands: what a refusal says while a background dial is in flight. */
   #everUp = false;
-  readonly #bucket: NatsPresenceBucket;
+  readonly #bucket: NatsBucket;
+  readonly #retainedBucket: NatsBucket;
   /** The first dial of a background connect, and the replacement of a client given up on. */
   readonly #redial: NatsRedial;
   /** Where background failures go: a fault every time, an outage thinned (`nats-reports.ts`). */
@@ -88,14 +91,21 @@ export class NatsTransport implements Transport {
     this.#clock = options.clock ?? systemClock;
     this.legacySubjects = options.legacySubjects ?? true;
     this.#settings = natsDialSettings(options);
-    this.#bucket = new NatsPresenceBucket({
+    this.#bucket = new NatsBucket({
       bucket: options.bucket,
-      presenceTtlMs: finiteOption(
+      ttlMs: finiteOption(
         'createNatsTransport',
         'presenceTtlMs',
         options.presenceTtlMs ?? DEFAULT_PRESENCE_TTL_MS,
       ),
       when: options.presenceBucket ?? 'dial',
+    });
+    const retainedName = `${options.bucket}_retained`;
+    this.#retainedBucket = new NatsBucket({
+      bucket: retainedName,
+      ttlMs: POSITION_RETENTION_MS,
+      minimumAgeMs: POSITION_RETENTION_MS,
+      when: 'first-use',
     });
     // Every option checked before `NatsReports` opens its lag window: a constructor that throws
     // past it leaves a subscription no `close()` can reach.
@@ -118,12 +128,8 @@ export class NatsTransport implements Transport {
       delay: (attempt) => policyDelay(this.#settings.backoff, attempt, this.#settings.rng),
       schedule: this.#settings.schedule,
     });
-    this.shared = new NatsKvSet({
-      client: () => this.#presenceClient(),
-      bucket: options.bucket,
-      clock: options.clock ?? systemClock,
-      namespace: () => this.#namespace(),
-    });
+    this.shared = this.#set(options.bucket, this.#bucket);
+    this.retained = this.#set(retainedName, this.#retainedBucket);
   }
 
   /**
@@ -419,11 +425,18 @@ export class NatsTransport implements Transport {
     return new TransportUnavailableError({ transport: this.name, reason: 'transport is closed' });
   }
 
-  /** `shared`'s client: under `'first-use'` this is where the bucket is asserted, once per client. */
-  async #presenceClient(): Promise<NatsClient> {
-    const client = await this.#ensure();
-    await this.#bucket.onUse(client);
-    return client;
+  #set(name: string, bucket: NatsBucket): TransportSet {
+    return new NatsKvSet({
+      client: async () => {
+        const client = await this.#ensure();
+        await bucket.onUse(client);
+        return client;
+      },
+      maxAgeMs: (client) => bucket.onUse(client),
+      bucket: name,
+      clock: this.#options.clock ?? systemClock,
+      namespace: () => this.#namespace(),
+    });
   }
 
   /**
@@ -476,8 +489,9 @@ export class NatsTransport implements Transport {
     this.#upSince = this.#clock.monotonic();
     const client = this.#client;
     if (client === undefined) return;
-    this.#reports.recovered();
+    this.#retainedBucket.onReconnect(client, (error) => this.#reports.outage(error));
     this.#bucket.onReconnect(client, (error) => this.#reports.outage(error));
+    this.#reports.recovered();
     void this.#announcer.announce(client);
   }
 }

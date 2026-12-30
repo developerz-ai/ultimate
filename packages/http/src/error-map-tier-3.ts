@@ -129,6 +129,7 @@ export const TIER_3_ERROR_STATUS = {
   X_METER_INVALID: 500,
   // @ultimat3/realtime — a channel's catch-up read decides with another policy
   X_CHANNEL_CATCHUP_POLICY_MISMATCH: 500,
+  X_PRESENCE_TTL_EXCEEDED: 500,
   // @ultimat3/jobs — withLock could not take the lock within its wait bound
   X_LOCK_NOT_ACQUIRED: 409,
   // @ultimat3/jobs — a lock withLock held expired before its work finished

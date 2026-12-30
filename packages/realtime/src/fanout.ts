@@ -3,9 +3,10 @@
 // never in a node's heap. Subjects are NATS-shaped (`x.change.posts.org-1`) so the in-process
 // default and the real bus route identically.
 
-import { type Clock, systemClock } from '@ultimat3/core';
+import { type Clock, finiteOption, systemClock } from '@ultimat3/core';
 import { TransportUnavailableError } from './errors';
 import { PortableBus } from './fanout-portable';
+import { assertSetTtl, POSITION_RETENTION_MS, presenceMaxAgeMs } from './transport-retention';
 
 export type TransportHandler = (payload: string, subject: string) => void;
 
@@ -37,6 +38,8 @@ export interface Transport {
   publish(subject: string, payload: string): Promise<void>;
   subscribe(subject: string, handler: TransportHandler): Promise<TransportSubscription>;
   readonly shared: TransportSet;
+  /** Channel positions and device state. If omitted, shared must honor their TTLs. */
+  readonly retained?: TransportSet | undefined;
   /**
    * The most bytes one payload may be, as the server in hand advertises it; `undefined` while none
    * is, or for a bus with no limit. A change over it goes out without its largest values.
@@ -68,6 +71,7 @@ export function subjectMatches(pattern: string, subject: string): boolean {
 
 export interface InProcessTransportOptions {
   readonly clock?: Clock;
+  readonly presenceTtlMs?: number;
   /** A failing subscriber must not break fanout for the others. */
   readonly onError?: (error: unknown, subject: string) => void;
 }
@@ -75,13 +79,16 @@ export interface InProcessTransportOptions {
 class InProcessSet implements TransportSet {
   readonly #keys = new Map<string, Map<string, TransportSetEntry>>();
   readonly #clock: Clock;
+  readonly #maxAgeMs: number;
   #prunedAt = 0;
 
-  constructor(clock: Clock) {
+  constructor(clock: Clock, maxAgeMs: number) {
     this.#clock = clock;
+    this.#maxAgeMs = maxAgeMs;
   }
 
   async put(key: string, member: string, value: string, ttlMs: number): Promise<void> {
+    assertSetTtl(ttlMs, this.#maxAgeMs);
     const now = this.#clock.now().getTime();
     if (now >= this.#prunedAt + ttlMs) this.#prune(now);
     const bucket = this.#keys.get(key) ?? new Map<string, TransportSetEntry>();
@@ -104,6 +111,7 @@ class InProcessSet implements TransportSet {
   }
 
   async touch(key: string, member: string, ttlMs: number): Promise<boolean> {
+    assertSetTtl(ttlMs, this.#maxAgeMs);
     const entry = this.#keys.get(key)?.get(member);
     if (!entry || entry.expiresAt <= this.#clock.now().getTime()) return false;
     await this.put(key, member, entry.value, ttlMs);
@@ -137,7 +145,7 @@ class InProcessSet implements TransportSet {
 export class InProcessTransport implements Transport {
   readonly name = 'in-process';
   readonly shared: TransportSet;
-  readonly #set: InProcessSet;
+  readonly retained: TransportSet;
   /** One entry per `subscribe()`, never per handler: two may share a function and end apart. */
   readonly #subscriptions = new Map<string, Set<{ readonly handler: TransportHandler }>>();
   readonly #portable = new PortableBus();
@@ -145,8 +153,10 @@ export class InProcessTransport implements Transport {
   #closed = false;
 
   constructor(options: InProcessTransportOptions = {}) {
-    this.#set = new InProcessSet(options.clock ?? systemClock);
-    this.shared = this.#set;
+    const clock = options.clock ?? systemClock;
+    const ttl = finiteOption('InProcessTransport', 'presenceTtlMs', options.presenceTtlMs ?? 0);
+    this.shared = new InProcessSet(clock, presenceMaxAgeMs(ttl));
+    this.retained = new InProcessSet(clock, POSITION_RETENTION_MS);
     this.#onError = options.onError ?? (() => undefined);
   }
 

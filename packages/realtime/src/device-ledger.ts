@@ -1,4 +1,4 @@
-// The open device sockets of one declaration, fleet-wide, in the bus's shared set: what turns a node
+// The open device sockets of one declaration, fleet-wide, in the bus's retained set: what turns a node
 // that died holding sockets into close events. A holder writes one record per socket and keeps it on
 // its beat; one serving node per pass (the lowest live id, presence's election) reads every record
 // and takes the ones whose node stopped beating — each dropped before it is handed back.
@@ -15,6 +15,7 @@ import {
 } from '@ultimat3/core';
 import { parseJson } from './device-wire';
 import type { Transport } from './fanout';
+import { retainedSet } from './transport-retention';
 
 /** A node is live while its roster entry is: three beats, the device registration's own window. */
 const ROSTER_BEATS = 3;
@@ -95,7 +96,7 @@ export class DeviceLedger {
 
   /** On the roster before the first socket: a record whose node is absent from it is reaped. */
   async join(): Promise<void> {
-    await this.#options.transport.shared.put(
+    await retainedSet(this.#options.transport).put(
       this.#rosterKey,
       this.#options.nodeId,
       '',
@@ -105,7 +106,7 @@ export class DeviceLedger {
 
   async opened(record: Omit<DeviceRecord, 'node'>): Promise<void> {
     const { socketId, tenant, deviceId, actor } = record;
-    await this.#options.transport.shared.put(
+    await retainedSet(this.#options.transport).put(
       this.#recordsKey,
       socketId,
       JSON.stringify({ node: this.#options.nodeId, tenant, deviceId, actor }),
@@ -115,7 +116,7 @@ export class DeviceLedger {
 
   /** `false` when the record was gone — reaped, or lost with the bus: the caller writes it again. */
   async keep(socketId: string): Promise<boolean> {
-    return await this.#options.transport.shared.touch(
+    return await retainedSet(this.#options.transport).touch(
       this.#recordsKey,
       socketId,
       this.#recordTtl(),
@@ -123,7 +124,7 @@ export class DeviceLedger {
   }
 
   async closed(socketId: string): Promise<void> {
-    await this.#options.transport.shared.drop(this.#recordsKey, socketId);
+    await retainedSet(this.#options.transport).drop(this.#recordsKey, socketId);
   }
 
   /**
@@ -133,15 +134,16 @@ export class DeviceLedger {
    */
   async reap(): Promise<readonly DeviceRecord[]> {
     await this.join();
-    const roster = await this.#options.transport.shared.entries(this.#rosterKey);
+    const set = retainedSet(this.#options.transport);
+    const roster = await set.entries(this.#rosterKey);
     const live = new Set(roster.map((entry) => entry.member));
     const leader = [...live, this.#options.nodeId].sort()[0];
     if (leader !== this.#options.nodeId) return [];
     const orphans: DeviceRecord[] = [];
-    for (const entry of await this.#options.transport.shared.entries(this.#recordsKey)) {
+    for (const entry of await set.entries(this.#recordsKey)) {
       const record = parseRecord(entry.member, entry.value);
       if (record === undefined || live.has(record.node)) continue;
-      await this.#options.transport.shared.drop(this.#recordsKey, entry.member);
+      await set.drop(this.#recordsKey, entry.member);
       orphans.push(record);
     }
     return orphans;

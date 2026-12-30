@@ -1,58 +1,61 @@
-// Single responsibility: WHEN a `NatsTransport` asserts its presence KV bucket. `'dial'` (a node
-// that serves presence) asserts it on every dial and every reconnect; `'first-use'` (a process that
-// only publishes) asserts it once per client, the first time `shared` is read — so a server
-// without JetStream, or without the bucket, never costs a publisher the bus.
-
+// Assert each KV bucket once per connection generation, without making core-only roles need KV.
+import { TransportProtocolError } from './errors';
 import type { NatsClient } from './nats-client';
-import { ensureKvBucket } from './nats-jetstream';
+import { ensureKvMaxAgeMs } from './nats-jetstream';
 
-export interface NatsPresenceBucketOptions {
+interface NatsBucketOptions {
   readonly bucket: string;
-  /**
-   * Presence TTL, only as the floor for the bucket's whole-stream age limit. Screened finite where
-   * its default is taken (`nats-transport.ts`), the one caller.
-   */
-  readonly presenceTtlMs: number;
+  readonly ttlMs: number;
   readonly when: 'dial' | 'first-use';
+  readonly minimumAgeMs?: number;
 }
 
-export class NatsPresenceBucket {
-  readonly #bucket: string;
-  readonly #ttlMs: number;
-  readonly #lazy: boolean;
-  /** Under `'first-use'`: the clients whose bucket has been asserted since they last connected. */
-  readonly #asserted = new WeakSet<NatsClient>();
+export class NatsBucket {
+  readonly #options: NatsBucketOptions;
+  readonly #assertions = new WeakMap<NatsClient, Promise<number>>();
 
-  constructor(options: NatsPresenceBucketOptions) {
-    this.#bucket = options.bucket;
-    this.#ttlMs = options.presenceTtlMs;
-    this.#lazy = options.when === 'first-use';
+  constructor(options: NatsBucketOptions) {
+    this.#options = options;
   }
 
-  /** A dial is about to publish its client: asserted here unless the bucket waits for first use. */
   async onDial(client: NatsClient): Promise<void> {
-    if (!this.#lazy) await this.#assert(client);
+    if (this.#options.when === 'dial') await this.onUse(client);
   }
 
-  /** `shared` is about to read through `client`: under `'first-use'`, asserted once per client. */
-  async onUse(client: NatsClient): Promise<void> {
-    if (!this.#lazy || this.#asserted.has(client)) return;
-    await this.#assert(client);
-    this.#asserted.add(client);
+  async onUse(client: NatsClient): Promise<number> {
+    for (;;) {
+      const assertion = this.#assertions.get(client) ?? this.#start(client);
+      const age = await assertion;
+      // A reconnect during INFO may have invalidated this result on the same client object.
+      if (this.#assertions.get(client) === assertion) return age;
+    }
   }
 
-  /**
-   * A reconnect may have landed on a different cluster — a restarted single node, or a failover to
-   * one that never held this bucket — and the bucket is the one thing the library knows nothing
-   * about. Re-asserted (idempotent), never awaited: the library calls this from its status loop. A
-   * lazy bucket is forgotten instead, and asserted again by whoever next reads `shared`.
-   */
   onReconnect(client: NatsClient, failed: (error: unknown) => void): void {
-    if (this.#lazy) this.#asserted.delete(client);
-    else void this.#assert(client).catch(failed);
+    this.#assertions.delete(client);
+    if (this.#options.when === 'dial') void this.onUse(client).catch(failed);
   }
 
-  #assert(client: NatsClient): Promise<void> {
-    return ensureKvBucket(client, this.#bucket, this.#ttlMs);
+  #start(client: NatsClient): Promise<number> {
+    const assertion = this.#assert(client).catch((error: unknown) => {
+      if (this.#assertions.get(client) === assertion) this.#assertions.delete(client);
+      throw error;
+    });
+    this.#assertions.set(client, assertion);
+    return assertion;
+  }
+
+  async #assert(client: NatsClient): Promise<number> {
+    const { bucket, ttlMs, minimumAgeMs } = this.#options;
+    const age = await ensureKvMaxAgeMs(client, bucket, ttlMs);
+    if (minimumAgeMs !== undefined && age < minimumAgeMs) {
+      throw new TransportProtocolError({
+        transport: 'nats',
+        stage: 'jetstream',
+        detail: `retained bucket ${bucket} has a maximum age of ${age} ms, below ${minimumAgeMs} ms`,
+        fix: `nats stream edit KV_${bucket} --max-age ${minimumAgeMs}ms`,
+      });
+    }
+    return age;
   }
 }

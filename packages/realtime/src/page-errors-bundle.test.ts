@@ -122,7 +122,9 @@ describe('what reaching the barrel costs an island that only follows a channel',
     // code (`errorDocsUrl`, framework-owned codes only), in every graph that constructs one.
     // 8,713 → 8,743 (2026-11-29, measured: 8,742 B). why: +30 B, errorDocsUrl validates the code before building the path (PR #1406): a `..` code
     // escaped `/errors/`.
-    expect(bytes).toBeLessThan(8_743);
+    // measured: 8,810 B (Bun 1.5.0). why: +68 B for the X_PRESENCE_TTL_EXCEEDED title, which a
+    // browser can receive when its channel subscribe or heartbeat cannot renew presence.
+    expect(bytes).toBeLessThan(8_811);
   }, 60_000);
 });
 

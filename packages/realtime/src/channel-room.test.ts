@@ -131,6 +131,7 @@ async function lobby() {
     hub,
     presence,
     shared: transport.shared,
+    retained: transport.retained,
     changed: actorChangeHandler(change),
     /** The page's subscribe, or its beat. */
     enter: (roomId = 'r1', eventPosition?: string) => route(socket, add(roomId, eventPosition)),
@@ -400,9 +401,7 @@ test('a member that was written and not announced is not on this node’s roster
 test('one let in while a first position is compared goes with the seat when that fails', async () => {
   const at = await lobby();
   const compared = Promise.withResolvers<never>();
-  const entries = at.shared.entries.bind(at.shared);
-  at.shared.entries = (key) =>
-    key.startsWith('channel-position') ? compared.promise : entries(key);
+  using _read = spyOn(at.retained, 'entries').mockReturnValue(compared.promise);
   const entering = at.enter('r1', 'read-at');
   await turns(1);
   await at.changed('s-1', member('bob'));

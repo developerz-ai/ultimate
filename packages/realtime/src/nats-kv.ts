@@ -7,7 +7,8 @@ import { serviceResource } from '@ultimat3/core';
 import { busNamespace } from './bus-subject';
 import type { TransportSet, TransportSetEntry } from './fanout';
 import type { NatsClient } from './nats-client';
-import { kvGet, kvLast, kvWrite } from './nats-jetstream';
+import { kvGet, kvLast, kvWrite, readKvMaxAgeMs } from './nats-jetstream';
+import { assertSetTtl } from './transport-retention';
 
 /** Per-message TTL is expressed in whole seconds, and must never expire before the logical one. */
 const TTL_GRACE_SECONDS = 1;
@@ -55,6 +56,8 @@ const ttlHeader = (ttlMs: number): ReadonlyMap<string, string> =>
 export interface NatsKvSetOptions {
   /** The live client. Awaited per call: the transport dials lazily and re-dials after a loss. */
   readonly client: () => Promise<NatsClient>;
+  /** Connection-scoped assertion metadata; standalone sets read INFO before writing. */
+  readonly maxAgeMs?: (client: NatsClient) => Promise<number>;
   readonly bucket: string;
   /**
    * The app's bus namespace (`bus-subject.ts`), the first token of every key: a bucket shared by
@@ -87,29 +90,36 @@ export class NatsKvSet implements TransportSet {
   }
 
   async put(key: string, member: string, value: string, ttlMs: number): Promise<void> {
-    const stored: StoredValue = { v: value, t: ttlMs };
-    await kvWrite(
-      await this.#options.client(),
-      this.#options.bucket,
-      this.#key(key, member),
-      JSON.stringify(stored),
-      ttlHeader(ttlMs),
-    );
+    const client = await this.#options.client();
+    await this.#checkTtl(client, ttlMs);
+    await this.#write(client, this.#key(key, member), value, ttlMs);
   }
 
   /** `false` when the member had already expired: the caller must re-`put`, which is a re-join. */
   async touch(key: string, member: string, ttlMs: number): Promise<boolean> {
-    const record = await kvGet(
-      await this.#options.client(),
-      this.#options.bucket,
-      this.#key(key, member),
-    );
+    const client = await this.#options.client();
+    await this.#checkTtl(client, ttlMs);
+    const subjectKey = this.#key(key, member);
+    const record = await kvGet(client, this.#options.bucket, subjectKey);
     if (record === undefined || record.operation !== undefined) return false;
     const stored = parseStored(record.value);
     if (stored === undefined) return false;
     if (this.#expiresAt(record.writtenAt, stored.t) <= this.#now()) return false;
-    await this.put(key, member, stored.v, ttlMs);
+    // A reconnect may have invalidated the ceiling while the value was being read.
+    await this.#checkTtl(client, ttlMs);
+    await this.#write(client, subjectKey, stored.v, ttlMs);
     return true;
+  }
+
+  async #checkTtl(client: NatsClient, ttlMs: number): Promise<void> {
+    const maxAgeMs = await (this.#options.maxAgeMs?.(client) ??
+      readKvMaxAgeMs(client, this.#options.bucket));
+    assertSetTtl(ttlMs, maxAgeMs);
+  }
+
+  #write(client: NatsClient, key: string, value: string, ttlMs: number): Promise<void> {
+    const stored: StoredValue = { v: value, t: ttlMs };
+    return kvWrite(client, this.#options.bucket, key, JSON.stringify(stored), ttlHeader(ttlMs));
   }
 
   /**

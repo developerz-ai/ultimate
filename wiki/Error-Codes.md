@@ -58,7 +58,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | `@ultimat3/policy` | [Error-Codes-policy](Error-Codes-policy) | 7 |
 | `@ultimat3/pwa` | [Error-Codes-pwa](Error-Codes-pwa) | 17 |
 | `@ultimat3/query` | [Error-Codes-query](Error-Codes-query) | 28 |
-| `@ultimat3/realtime` | [Error-Codes-realtime](Error-Codes-realtime) | 40 |
+| `@ultimat3/realtime` | [Error-Codes-realtime](Error-Codes-realtime) | 41 |
 | `@ultimat3/render` | [Error-Codes-render](Error-Codes-render) | 20 |
 | `@ultimat3/schema` | [Error-Codes-schema](Error-Codes-schema) | 8 |
 | `@ultimat3/scraping` | [Error-Codes-scraping](Error-Codes-scraping) | 45 |
@@ -956,6 +956,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_PREFLIGHT_TOOLCHAIN_MISSING | [scripts](Error-Codes-scripts) |
 | X_PRELOAD_UNKNOWN_RELATION | [entity](Error-Codes-entity) |
 | X_PRERENDER_FAILED | [render](Error-Codes-render) |
+| X_PRESENCE_TTL_EXCEEDED | [realtime](Error-Codes-realtime) |
 | X_PRIVATE_NAME | [scripts](Error-Codes-scripts) |
 | X_PRIVATE_NAMES_UNSET | [scripts](Error-Codes-scripts) |
 | X_PROBE_DATABASE_FIXED | [scripts](Error-Codes-scripts) |

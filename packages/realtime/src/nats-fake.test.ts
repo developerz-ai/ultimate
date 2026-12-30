@@ -160,7 +160,13 @@ describe('streams', () => {
     const after = await client.request(`$JS.API.STREAM.INFO.${STREAM}`, new Uint8Array(0));
 
     expect(bodyOf(before)['error']).toMatchObject({ code: 404, err_code: 10_059 });
-    expect(bodyOf(after)['config']).toEqual({ name: STREAM });
+    expect(bodyOf(after)['config']).toEqual({
+      name: STREAM,
+      subjects: SUBJECTS,
+      max_msgs_per_subject: 1,
+      allow_msg_ttl: true,
+      max_age: 0,
+    });
     expect(broker.streams).toEqual([STREAM]);
     expect(broker.streamConfig(STREAM)?.['max_msgs_per_subject']).toBe(1);
   });

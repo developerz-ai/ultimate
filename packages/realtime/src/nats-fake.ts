@@ -375,13 +375,13 @@ export class FakeNatsBroker {
       subject,
       stream === undefined
         ? { error: { code: STATUS_NOT_FOUND, err_code: 10_059, description: 'stream not found' } }
-        : { config: { name } },
+        : { config: stream.config },
     );
   }
 
   #streamCreate(subject: string, payload: Uint8Array): NatsMessage {
     const name = subject.slice(STREAM_CREATE.length);
-    const config = bodyOf(payload);
+    const config: Record<string, unknown> = { max_age: 0, ...bodyOf(payload) };
     const subjects = stringList(config['subjects']);
     const existing = this.#streams.get(name);
     // Same name, different subjects is the one create a server refuses outright.
@@ -398,7 +398,7 @@ export class FakeNatsBroker {
       history1: config['max_msgs_per_subject'] === 1,
       maxAgeMs: maxAge > 0 ? maxAge / NS_PER_MS : undefined,
     });
-    return json(subject, { config: { name } });
+    return json(subject, { config });
   }
 
   /** A KV write: a publish that waits for JetStream's ack, so an unstored put never reads as one. */
