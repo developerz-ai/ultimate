@@ -132,6 +132,9 @@ describe("a widened unit reads what one process reads — Bun's merge is by func
       '--coverage',
       '--coverage-reporter=lcov',
       '--coverage-dir=/out',
+      '--reporter=junit',
+      `--reporter-outfile=${join('/out', 'junit.xml')}`,
+      '--reporter-junit-suites=flat',
       ...E2E_PATH_GLOBS.map((glob) => `--path-ignore-patterns=${glob}`),
       './packages/money',
     ]);
