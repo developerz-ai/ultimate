@@ -65,6 +65,7 @@ describe('live process · the second run answers what a first run would', () => 
   });
 
   test('a deleted module and a new test file are both seen', async () => {
+    expect(await files()).toEqual([]);
     await Bun.file(`${root}/packages/a/src/width.ts`).delete();
     expect(await files()).toEqual(['packages/a/src/a.test.ts:1']);
     await write('packages/a/src/width.ts', 'export const width = 1;\n');
