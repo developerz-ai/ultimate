@@ -1,7 +1,7 @@
 // A cached read inside a real Postgres transaction that rolls back: the price it saw was never
 // stored, so no visitor may be served it. Skips unless `TEST_DATABASE_URL` is set.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import {
   declareTags,
   invalidateTags,
@@ -41,7 +41,6 @@ describe.skipIf(!hasPostgres)('live · postgres · a cached read inside a transa
   let client: PostgresClient;
 
   beforeAll(async () => {
-    registerTier(lruTier());
     declareTags(['plan']);
     client = postgresClient({ url: url ?? '', role: 'web', profile: { max: 3 } });
     setDbClient(client);
@@ -68,6 +67,12 @@ describe.skipIf(!hasPostgres)('live · postgres · a cached read inside a transa
   };
   const setPrice = (price: number): Promise<number> =>
     db().execute(sql`update ${raw(TABLE)} set price = ${price} where id = 'pro'`);
+
+  beforeEach(async () => {
+    // The savepoint case commits and caches 20. Neither can seed the next case.
+    await setPrice(10);
+    registerTier(lruTier());
+  });
 
   test('rolled back, its price reaches nobody, warm cache or cold', async () => {
     for (const warm of [false, true]) {
