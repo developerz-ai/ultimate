@@ -112,22 +112,36 @@ describe('action pre-effect refusals', () => {
     expect(await target({ amount: 10 }, options)).toEqual({ chargeId: 'ch_1', amount: 10 });
   });
 
-  test.each([false, true])(
-    'normalization preserves prototype methods with errors: %s',
-    async (closed) => {
+  test.each(['errors', 'hook', 'both'] as const)(
+    'normalization preserves private receivers with %s',
+    async (metadata) => {
       class Charge {
-        input = Input;
+        #schema = Input;
+        get input() {
+          return this.#schema;
+        }
         output = Output;
         policy = can('card:charge');
         idempotent = true;
-        idempotencyRelease = { release: [Blocked.code], beforeEffects() {} };
-        amount = 10;
+        #amount = 10;
+        row() {
+          return { amount: this.#amount };
+        }
         handle({ input }: ActionHandlerArgs<typeof Input>) {
-          return { chargeId: 'ch_1', amount: input.amount + this.amount };
+          return { chargeId: 'ch_1', amount: input.amount + this.#amount };
         }
       }
       const definition = new Charge();
-      if (closed) Object.defineProperty(definition, 'errors', { value: [Blocked.code] });
+      Object.defineProperty(definition, 'input', {
+        ...Object.getOwnPropertyDescriptor(Charge.prototype, 'input'),
+        enumerable: true,
+      });
+      if (metadata !== 'hook')
+        Object.defineProperty(definition, 'errors', { value: [Blocked.code] });
+      if (metadata !== 'errors')
+        Object.defineProperty(definition, 'idempotencyRelease', {
+          value: { release: [Blocked.code], beforeEffects() {} },
+        });
       const target = action(definition).named('prototypeCharge');
       expect(
         await target(

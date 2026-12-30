@@ -43,12 +43,32 @@ export function normalizeActionRefusals<
   return normalizedCopy(def, { ...(errors === undefined ? {} : { errors }), idempotencyRelease });
 }
 
-// Spreading a definition drops inherited methods and non-enumerable declaration fields.
+// Private fields belong to the original receiver, not a descriptor-preserving clone.
 function normalizedCopy<D extends object>(def: D, fields: object): D {
-  return Object.create(Object.getPrototypeOf(def), {
-    ...Object.getOwnPropertyDescriptors(def),
-    ...Object.getOwnPropertyDescriptors(fields),
-  });
+  const descriptors = Object.getOwnPropertyDescriptors(fields);
+  for (
+    let owner = def;
+    owner !== null && owner !== Object.prototype;
+    owner = Object.getPrototypeOf(owner)
+  ) {
+    for (const key of Reflect.ownKeys(owner)) {
+      if (Object.hasOwn(descriptors, key)) continue;
+      const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+      if (descriptor === undefined) continue;
+      if (typeof descriptor.value === 'function') {
+        const method = descriptor.value;
+        descriptor.value = method.bind(def);
+        // The closed-errors contract scans declaration source, not the native bound wrapper.
+        Object.defineProperty(descriptor.value, 'toString', {
+          value: method.toString.bind(method),
+        });
+      }
+      if (descriptor.get !== undefined) descriptor.get = descriptor.get.bind(def);
+      if (descriptor.set !== undefined) descriptor.set = descriptor.set.bind(def);
+      Object.defineProperty(descriptors, key, { value: descriptor, enumerable: true });
+    }
+  }
+  return Object.create(Object.getPrototypeOf(def), descriptors);
 }
 
 export function actionPreflight(def: AnyActionDef, name: string) {
