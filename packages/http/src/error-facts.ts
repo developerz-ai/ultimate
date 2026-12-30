@@ -22,6 +22,8 @@ import { declaredStatusFor, statusFor } from './error-status';
 import { HTTP_ERROR_TITLES } from './errors';
 import { type ProblemMeta, problemMetaKeysFor, wireMeta } from './problem-meta';
 
+export { retryAfterOf } from './error-log-level';
+
 /** Everything a renderer (problem+json, overlay, terminal) needs from a throwable. */
 export interface ErrorFacts {
   readonly code: string;
@@ -123,34 +125,6 @@ export const factsOf = (error: unknown): ErrorFacts => {
 };
 
 /**
- * `Retry-After`, in whole seconds, for a refusal that computed one — or `undefined`.
- *
- * The contract it reads is already written down by the packages BELOW this one: `@ultimat3/auth`'s
- * `kdfOverloaded` says "`retryAfterSeconds` rides in `meta` because this package cannot reach an
- * HTTP header; the host reads it onto `Retry-After`", and `rateLimited` in this package carries the
- * same field. Nothing was the host. So a 503 shed by the KDF gate and a 429 from an account lockout
- * both told the caller to come back and never said when — which is the shed-with-no-delay pattern
- * the `admit` stage exists to avoid, one layer in.
- *
- * Total, for `str`'s reason one function up: `meta` is a property read on a value this package did
- * not build, and it is read in the frame that decides what the caller sees.
- */
-export function retryAfterOf(error: unknown): number | undefined {
-  if (typeof error !== 'object' || error === null) return undefined;
-  try {
-    const meta: unknown = (error as Record<string, unknown>)['meta'];
-    if (typeof meta !== 'object' || meta === null) return undefined;
-    const seconds: unknown = (meta as Record<string, unknown>)['retryAfterSeconds'];
-    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return undefined;
-    // At least one second, exactly as `RateLimitDecision.retryAfterSeconds` is clamped: `0` reads
-    // as "retry now", which is the stampede a Retry-After exists to spread.
-    return Math.max(1, Math.ceil(seconds));
-  } catch {
-    return undefined;
-  }
-}
-
-/**
  * A list this long is not a form's worth of rejections; it is a body meant to be expensive. Schema's
  * own `MAX_ISSUES` — where validation stops collecting — imported, never restated (tier 0).
  */
@@ -164,8 +138,8 @@ const MAX_PROBLEM_ISSUES = MAX_ISSUES;
  * recovered per-field errors by splitting `cause` on `'; '`, which is guesswork the moment a
  * message contains the separator.
  *
- * Total, for `retryAfterOf`'s reason directly above: `meta` is a property read on a value this
- * package did not build, in the frame that decides what the caller sees.
+ * Total, like `retryAfterOf`: `meta` is a property read on a value this package did not build,
+ * in the frame that decides what the caller sees.
  *
  * ALL-OR-NOTHING, and that is the load-bearing rule. A client that finds `issues` uses it INSTEAD
  * of `cause`, so a partly-read list is a rejection the user never sees and a form that reports
@@ -178,8 +152,7 @@ const MAX_PROBLEM_ISSUES = MAX_ISSUES;
  * and routinely carries the rejected VALUE; `packages/schema/src/describe-value.ts` exists because
  * a password-strength rule once wrote mistyped passwords into the log index.
  *
- * Module-private, unlike `retryAfterOf`: that one has a second caller (`stages.ts` writes it onto
- * the header) and this one has exactly one, `toProblem`. An exported reader nobody outside calls
+ * Module-private: only `toProblem` needs the issue list. An exported reader nobody outside calls
  * is a public API that promises support it has never been asked for.
  */
 function issuesOf(error: unknown): readonly ValidationIssue[] | undefined {
@@ -230,8 +203,8 @@ function issuesOf(error: unknown): readonly ValidationIssue[] | undefined {
 /**
  * The declared `meta` keys of a throwable, carried, or `undefined`. The declaration is read by
  * the CODE — never by the class, which the framework cannot see across a bundle — and the walk
- * itself is `wireMeta`'s. Total, for `retryAfterOf`'s reason: `meta` is a property read on a
- * value this package did not build, in the frame that decides what the caller sees.
+ * itself is `wireMeta`'s. Total, like `retryAfterOf`: `meta` is a property read on a value this
+ * package did not build, in the frame that decides what the caller sees.
  */
 function metaOf(error: unknown, code: string): ProblemMeta | undefined {
   const keys = problemMetaKeysFor(code);
@@ -256,7 +229,7 @@ function metaOf(error: unknown, code: string): ProblemMeta | undefined {
 export const problemTypeFor = (code: string): string => `urn:ultimate:error:${singleLine(code)}`;
 
 /**
- * Core's `errorRetry`, total, for `retryAfterOf`'s reason: `retry` is a getter read on a value this
+ * Core's `errorRetry`, total like `retryAfterOf`: `retry` is a getter read on a value this
  * package did not build, in the frame that decides what the caller sees. Refusing to be read is
  * `terminal`, which is what the same value's unclassified failure answers.
  */
