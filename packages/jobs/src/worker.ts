@@ -35,7 +35,7 @@ import { createProcessCap } from './worker-process-cap';
 import type { WorkerRegistration } from './worker-registry';
 import { reportUnregisteredQueues, startWorkerRegistry } from './worker-registry';
 import { runClaimedJob } from './worker-run';
-import { createWorkerTally } from './worker-tally';
+import { createWorkerTally, stoppedUnder } from './worker-tally';
 import type { Worker, WorkerOptions, WorkerStats } from './worker-types';
 
 export type { Worker, WorkerOptions, WorkerStats } from './worker-types';
@@ -205,7 +205,7 @@ export function jobWorker(options: WorkerOptions): Worker {
               // and OUTCOME only: a job-name label is unbounded in an app's vocabulary.
               // A cancelled attempt is none of them, whatever its body threw.
               const label = JOB_OUTCOME_LABELS[execution.outcome];
-              if (label !== null && execution.cancelled !== true) recordJob(queue, label);
+              if (label !== null && !stoppedUnder(execution)) recordJob(queue, label);
               // Handed back with a time on it — a retry's backoff, a sleep's wake: this worker
               // knows when the row is due, so it need not wait for a backed-off poll to find out.
               if (execution.resumeAt !== undefined) {

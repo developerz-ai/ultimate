@@ -97,6 +97,18 @@ describe('LruCache byte budget', () => {
     expect(cache.stats().entries).toBe(1);
   });
 
+  test('a tag list its caller goes on adding to takes out what it put in, and no more', () => {
+    const cache = new LruCache({ maxBytes: 1024 * 1024, defaultTtlMs: 3_600_000 });
+    const tags: CacheTag[] = [tag('post')];
+    cache.set('growing', 1, { tags });
+    tags.push(...Array.from({ length: 2_000 }, (_, id) => tag('user', String(id))));
+    expect(cache.get('growing')?.tags).toEqual([tag('post')]);
+    cache.del('growing');
+    // Taken off twice over, the allowance would hold twice as many.
+    for (let i = 0; i < 20_000; i += 1) cache.set(`k${i}`, null);
+    expect(cache.stats().entries).toBeLessThan(2_500);
+  });
+
   test('entries expire on the injected clock, not wall time', () => {
     const clock = fakeClock(1_000_000);
     const cache = new LruCache({ maxBytes: 10_000, clock, defaultTtlMs: 1_000 });

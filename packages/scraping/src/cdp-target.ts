@@ -422,7 +422,7 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
       const opened = await popups.next(options.timeoutMs, init.page.url(), options.signal);
       return await guard('popup', async () => {
         const { page } = completeSession(CDP_DRIVER, init.browser, opened.page);
-        tabs.handedOut(opened.id, page, init.page);
+        tabs.handedOut(opened.tab, page, init.page);
         return await tabTarget({ ...init, page }, shared);
       });
     },

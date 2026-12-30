@@ -97,7 +97,8 @@ export const commitOf = (lsn: string): number => Number.parseInt(lsn, 16);
  * became of each row in one frame, in the order of the rows (`netPatches`): the position of a patch in
  * it is that of its row's last change. So those positions do not ascend, a row that left and came back
  * has one of them twice, and there are fewer patches than commits. What holds for each of them is that
- * it lies in the step the frame makes: after all the page had, and no later than the frame says.
+ * it lies in the step the frame makes: after all the page had, and no later than the frame says. And it
+ * is there once: a commit makes a row go, come or change, and only gone and come are both of one.
  */
 export function audit(frames: readonly Carried[], table: Table): Audit {
   const told: string[] = [];
@@ -115,8 +116,12 @@ export function audit(frames: readonly Carried[], table: Table): Audit {
     if (lsn < held) again.push(name);
     if (frame.type === 'snapshot') rows = frame.rows;
     else {
+      const said = new Set<string>();
       for (const patch of frame.patches) {
-        if (patch.lsn > held && patch.lsn <= lsn) continue;
+        const what = `${patch.op === 'delete' ? 'gone' : 'here'} ${patch.id} ${patch.lsn}`;
+        const first = !said.has(what);
+        said.add(what);
+        if (first && patch.lsn > held && patch.lsn <= lsn) continue;
         again.push(`${name}: ${patch.op} ${patch.id} of ${String(commitOf(patch.lsn))}`);
       }
       rows = applyPatches(rows, frame.patches);

@@ -68,7 +68,7 @@ A job body runs **before** its checkpoint lands, so both layers are load-bearing
    load-bearing, not decoration**: a bulk channel claims one row for the whole audience with a NULL
    recipient, and NULLs are DISTINCT in a plain unique index — so without it a bulk claim is
    claimable without bound and every replay re-sends the whole audience. `ledger-pg.ts` spells it in
-   the index and again in `SQL_NOTIFY_CLAIM`'s `on conflict`, and `errors.test.ts` pins all three
+   the index and again where `SQL_NOTIFY_CLAIM` looks a row up, and `errors.test.ts` pins all three
    spellings against each other.
 
 `attempt.ts` is the only place a send happens, so there is exactly one implementation of that order.
@@ -124,14 +124,13 @@ so an `open` checkpointed with duplicates by an earlier version is repaired on r
 | `notifier.ts` | the declaration, and the `job()` it builds |
 | `plan.ts` | the declaration types, and the resolved plan every duration is normalised into |
 | `fanout.ts` | the run body: audience, the agenda, delivery |
-| `fanout-gate.ts` | what a send asks first: `if` / `unless`, and the chunk's preferences; in a digest each under the org of its event, never the opener's |
+| `fanout-gate.ts` | what a send asks first: `if` / `unless`, and the chunk's preferences; in a digest once per EVENT, under that event's org, never the opener's |
 | `fanout-digest.ts` · `fanout-walk.ts` | the digest's two turns (append, flush), and the state both halves share |
-| `fanout-upgrade.ts` | a run 33.4 began: its `open` names no org, nor did its attempts to a provider (`orglessKey`) |
 | `attempt.ts` | claim → send → settle, once |
 | `channel.ts` · `channel-in-app.ts` · `channel-mail.ts` · `channel-push.ts` | the seam and the three shipped channels; `pushChannel({ data })` is the data-only form, typed to a `DataPusher` so `webPush()` cannot take it |
 | `ledger.ts` · `ledger-pg.ts` | the delivery ledger, memory and Postgres |
 | `inbox.ts` · `inbox-pg.ts` | the in-app inbox, memory and Postgres |
-| `tenant-key.ts` | two orgs answering one `key`: the first keeps the plain key, another's row is kept under the EMPTY one (`job()` refuses it, so no app key spells it) with `[name, tenant, key]` as its channel / notifier; the stores answer it as the app said it, by the row's own `tenant_id`. One apart stays there when the first's row is swept: every write at the plain key asks for it, and a claim apart (`SQL_NOTIFY_CLAIM_APART`) locks the plain row it gives way to, or two attempts hold one place each. Not the tenant in the unique index: the release before inserts `on conflict` on that very index. `tenant_id` counts while `tenant_claim_id = claim_id`. Never folded into a digest `group`: a pod of the release before would drain another slot and lose the window |
+| `tenant-key.ts` | two orgs answering one `key`: the first keeps the plain key, another's row is kept under the EMPTY one (`job()` refuses it, so no app key spells it) with `[name, tenant, key]` as its channel / notifier; the stores answer it as the app said it, by the row's own `tenant_id`. ONE row an org, wherever it is: `own_id` (org + what was said) under its own unique index, and every insert `on conflict do nothing` with no index named. Never a look first and a write after, nor a lock: the sweep frees the plain place in between, and two writes took one place each (`tenant-key-race.live.test.ts` holds each order). `orgless`: a 33.4 claim, which names no org, held the delivery before; the CLAIM answers it, and ONLY a run 33.4 began (`begunBefore`) then hands the provider a key with no org (`orglessKey`): to any other it was another org's, whose text the provider has. `rolling-deploy.live.test.ts` lists the orders of old and new pods no rule saves; a rule that adds one is worse. Not the tenant in the unique index: the release before inserts `on conflict` on that very index. `tenant_id` counts while `tenant_claim_id = claim_id`. Never folded into a digest `group`: a pod of the release before would drain another slot and lose the window |
 | `preferences.ts` · `digest.ts` | the gate and the window, as seams |
 | `digest-pg.ts` | the digest window in Postgres: one row per window, at most one OPEN per slot |
 | `stores.ts` | the one installer for all four (`installNotifyStores`) and the reads behind it |

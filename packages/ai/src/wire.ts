@@ -192,8 +192,6 @@ export class MessageStream {
   private text = '';
   private readonly toolCalls: LlmToolCall[] = [];
   private readonly malformed: MalformedToolCall[] = [];
-  /** Whole calls not handed over yet: only the stop reason says whether the turn counts. */
-  private held: StreamChunk[] = [];
   private stopReason: StopReason = 'end_turn';
   private stopDetails: StopDetails | undefined;
   private schemaMiss = false;
@@ -232,7 +230,7 @@ export class MessageStream {
         return this.onMessageDelta(payload);
       case 'message_stop':
         this.stopped = true;
-        return this.release();
+        return [];
       case 'error':
         return this.onError(payload);
       default:
@@ -419,7 +417,6 @@ export class MessageStream {
     const call: LlmToolCall = { id: tool.id, name: tool.name, input };
     this.toolCalls.push(call);
     this.blocks.set(index, { type: 'tool_use', ...call });
-    this.held.push({ type: 'tool-call', call });
     return [];
   }
 
@@ -437,23 +434,9 @@ export class MessageStream {
       // A refusal mid-stream keeps whatever was already streamed, so the reason alone reads as
       // a complete answer that simply stopped. The detail is what says it is not one.
       this.stopDetails = parseStopDetails(delta['stop_details']);
-      this.report(payload['usage']);
-      return this.release();
     }
     this.report(payload['usage']);
     return [];
-  }
-
-  /**
-   * The calls of a turn that stands, once its end is known — where the chat-completions reader hands
-   * its own over. At block close they went out before a `SCHEMA_MISS` could take them back, so a
-   * consumer acting on each chunk ran a call the provider said to discard.
-   */
-  private release(): readonly StreamChunk[] {
-    if (this.schemaMiss) return [];
-    const { held } = this;
-    this.held = [];
-    return held;
   }
 
   /**

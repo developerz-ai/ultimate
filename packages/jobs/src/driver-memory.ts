@@ -201,9 +201,11 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
       return rows;
     },
     async requeue(jobId, requeueOptions) {
-      const record = requeueable(jobId);
-      // Not moved: taken in between, which the second look says — as the pg driver's does.
-      if (!(await requeuing.requeue(record, requeueOptions?.fromStep))) requeueable(jobId);
+      let record = requeueable(jobId);
+      // Not moved: taken in between, which the next look says, or finished anew, and retried as what it is
+      // now — as the pg driver's.
+      while (!(await requeuing.requeue(record, requeueOptions?.fromStep)))
+        record = requeueable(jobId);
       signalEnqueued(record.queue);
       return jobs.get(jobId) ?? record;
     },

@@ -3,13 +3,13 @@
 // stored in the clear. One writer, one reader, and the one-shot that seals what predates them.
 
 import { isSealed, openText, type SealKeySource, seal } from '@ultimat3/core';
-import type { UserPatch, UserStore } from './adapter';
-import { sweepAfterCommit } from './after-commit';
+import type { AuthAdapter, UserPatch, UserStore } from './adapter';
+import { tellEnded } from './after-commit';
 import type { Auth } from './auth';
 import { authWriteFailed, mfaSecretInvalid, mfaSecretUnsealed } from './errors';
 import { base32Decode } from './mfa';
 import { owesFactor } from './mfa-enrolment';
-import { endUserSessions } from './session-events';
+import { assertOneStep, currentCodeOwed } from './totp-enrolment-refusals';
 
 /** The slice of the seam this file reads and writes — what a CLI holding only a database can supply. */
 export interface MfaSecretStore {
@@ -41,7 +41,9 @@ export async function sealedTotpSecret(
  *
  * Which session is enrolling is not said here. So for somebody `mfa.requiredFor` names, who had no
  * authenticator, EVERY session ends and any recovery code made before is dropped: a session held back
- * would otherwise be opened by an enrolment it had no part in. Anybody else's stand, as they always did.
+ * would otherwise be opened by an enrolment it had no part in. In one step, and only while there still is none:
+ * where they enrolled themselves meanwhile it is `X_MFA_REQUIRED`, and theirs stands. Anybody else's sessions
+ * stand, and their authenticator is written over, as they always were.
  */
 export async function saveTotpSecret(
   auth: Auth | MfaSecretStore,
@@ -53,12 +55,14 @@ export async function saveTotpSecret(
   if ('sessions' in auth) {
     const user = await auth.adapter.findUserById(userId);
     if (user !== null && (await owesFactor(auth.mfa, user))) {
-      sweepAfterCommit(auth.adapter, userId, null);
-      await endUserSessions(auth.adapter, userId, null);
-      await store(auth, userId, { mfaSecret, recoveryCodeHashes: [] });
-      // And what was opened between the two, on the account as it was.
-      await endUserSessions(auth.adapter, userId, null);
-      return;
+      const adapter: AuthAdapter = auth.adapter;
+      assertOneStep(adapter);
+      const first = { mfaSecret, recoveryCodeHashes: [] };
+      if ((await adapter.replaceSecondFactor(userId, null, first)) === null) {
+        if ((await adapter.findUserById(userId)) !== null) throw currentCodeOwed('overtaken');
+        throw authWriteFailed('replaceSecondFactor', 'x_users');
+      }
+      return await tellEnded(userId, null);
     }
   }
   await store(auth, userId, { mfaSecret });

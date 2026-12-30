@@ -1,6 +1,7 @@
 // An enrolment inside an app's own transaction (its audit row beside it), and a sign-in with the
-// password alone landing while it is open: on a real server and two connections. Once it commits, no
-// session is left but the one that showed the code; rolled back, nobody was enrolled and nobody ends.
+// password alone landing while it is open: on a real server and two connections. The sign-in waits for it.
+// Once it commits, no session is left but the one that showed the code; rolled back, nobody was enrolled
+// and nobody ends.
 //
 // Skips unless `TEST_DATABASE_URL` is set. It works in a database of its own, dropped at the end.
 
@@ -26,6 +27,7 @@ import { enrolTotp, totpCode, totpStep } from './mfa';
 import { openTotpSecret, saveTotpSecret } from './mfa-secret';
 import { hashPassword } from './password';
 import { beforeFactorWrite } from './second-factor-fixture';
+import { newSession, replacing } from './session';
 import { type ConfirmedTotpEnrolment, confirmTotpEnrolment } from './totp-enrolment';
 
 const SECRET = 'JBSWY3DPEHPK3PXP';
@@ -65,7 +67,15 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
   const signIn = (on: Auth = auth) => login(on, { email, password: PASSWORD });
   const live = async () => (await adapter.listSessions(id)).map((session) => session.id);
 
-  test('one opened while the enrolment is still inside its transaction ends as it commits', async () => {
+  /** Begun while `open` holds the account, and what it is answered once that has ended. */
+  const signInBeside = async (open: { end(): Promise<void> }, on: Auth = auth) => {
+    const answer = refusal(signIn(on));
+    expect(await untilBlocked(enrolling, 'sign-in')).toBe(true);
+    await open.end();
+    return await answer;
+  };
+
+  test('one begun while the enrolment is still inside its transaction is asked for the code', async () => {
     const { actor } = await signIn();
     let done: ConfirmedTotpEnrolment | null = null;
     const open = await openTransaction(enrolling, async (tx) => {
@@ -73,26 +83,19 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
       const code = totpCode(SECRET, totpStep(own.clock.now()));
       done = await confirmTotpEnrolment(own, { actor, secret: SECRET, code });
     });
-    const { token } = await signIn();
-    // Not enrolled yet, as anybody outside sees it: held back, and let in as such.
-    expect((await authenticate(auth, token)).roles).toEqual([]);
-    await open.end();
+    expect(await signInBeside(open)).toBe('X_MFA_REQUIRED');
     const { session, token: kept } =
       (done as ConfirmedTotpEnrolment | null) ?? expect.unreachable('the code was the right one');
-    expect(await until(async () => (await live()).length === 1)).toBe(true);
     expect(await live()).toEqual([session.id]);
     expect((await authenticate(auth, kept)).roles).toEqual(['owner']);
-    expect(await refusal(authenticate(auth, token))).toBe('X_UNAUTHENTICATED');
   });
 
-  test('so does one opened during the bare write, which keeps nobody', async () => {
+  test('so is one begun during the bare write, which keeps nobody', async () => {
     const open = await openTransaction(enrolling, (tx) =>
       saveTotpSecret(over(postgresAuthAdapter(tx)), id, SECRET),
     );
-    await signIn();
-    expect(await live()).toHaveLength(1);
-    await open.end();
-    expect(await until(async () => (await live()).length === 0)).toBe(true);
+    expect(await signInBeside(open)).toBe('X_MFA_REQUIRED');
+    expect(await live()).toEqual([]);
   });
 
   test('one whose session is written after the enrolment is asked for the code', async () => {
@@ -138,46 +141,68 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
     }
   }, 60_000);
 
+  const plainly = (on: AuthAdapter) =>
+    defineAuth({ adapter: on, password: { params: FAST_PARAMS } });
+  const enrolIn = (tx: DbTx, actor: LoginResult['actor']) => {
+    const own = plainly(postgresAuthAdapter(tx));
+    const code = totpCode(SECRET, totpStep(own.clock.now()));
+    return confirmTotpEnrolment(own, { actor, secret: SECRET, code });
+  };
+
   test.each(['read committed', 'repeatable read'] as const)(
-    'no rule, and the enrolment still inside its transaction (%s): the sign-in ends as it commits',
+    'no rule, and the enrolment still inside its transaction (%s): the sign-in is asked for the code',
     async (isolation) => {
-      const plain = (on: AuthAdapter) =>
-        defineAuth({ adapter: on, password: { params: FAST_PARAMS } });
-      const { actor } = await signIn(plain(adapter));
-      const open = await openTransaction(
-        enrolling,
+      const { actor } = await signIn(plainly(adapter));
+      const open = await openTransaction(enrolling, (tx) => enrolIn(tx, actor), { isolation });
+      expect(await signInBeside(open, plainly(adapter))).toBe('X_MFA_REQUIRED');
+      expect(await live()).toHaveLength(1);
+    },
+  );
+
+  // Signed in after the transaction began and before it wrote: at 'repeatable read' it cannot see that one, and
+  // looks again once it has committed.
+  test.each(['read committed', 'repeatable read'] as const)(
+    'one signed in since the transaction (%s) began, before it enrols, ends with it',
+    async (isolation) => {
+      const { actor } = await signIn(plainly(adapter));
+      const between = gate();
+      let done: ConfirmedTotpEnrolment | null = null;
+      const enrolled = withTransaction(
         async (tx) => {
-          const own = plain(postgresAuthAdapter(tx));
-          const code = totpCode(SECRET, totpStep(own.clock.now()));
-          await confirmTotpEnrolment(own, { actor, secret: SECRET, code });
+          await tx.query({ text: 'select 1 from x_users', values: [] });
+          await between.opened;
+          done = await enrolIn(tx, actor);
         },
-        { isolation },
+        { client: enrolling, isolation },
       );
-      const { token } = await signIn(plain(adapter));
-      await open.end();
+      const { token } = await signIn(plainly(adapter));
+      between.open();
+      await enrolled;
       expect(await until(async () => (await live()).length === 1)).toBe(true);
-      expect(await refusal(authenticate(plain(adapter), token))).toBe('X_UNAUTHENTICATED');
+      const { session } =
+        (done as ConfirmedTotpEnrolment | null) ?? expect.unreachable('the code was the right one');
+      expect(await live()).toEqual([session.id]);
+      expect(await refusal(authenticate(plainly(adapter), token))).toBe('X_UNAUTHENTICATED');
     },
   );
 
   test.each(['read committed', 'repeatable read'] as const)(
-    'no rule, and the sign-in inside a transaction of its own (%s): it ends as that commits',
+    'no rule, and the sign-in inside a transaction of its own (%s): the enrolment waits, and ends it',
     async (isolation) => {
-      const plain = (on: AuthAdapter) =>
-        defineAuth({ adapter: on, password: { params: FAST_PARAMS } });
-      const owner = plain(postgresAuthAdapter(enrolling));
+      const owner = plainly(postgresAuthAdapter(enrolling));
       const { actor } = await signIn(owner);
       const lifted: LoginResult[] = [];
-      // Its look is over and its session is seen by nobody: the whole enrolment happens past it.
+      // Its look is over and its session is seen by nobody yet.
       const open = await openTransaction(
         signing,
-        async (tx) => lifted.push(await signIn(plain(postgresAuthAdapter(tx)))),
+        async (tx) => lifted.push(await signIn(plainly(postgresAuthAdapter(tx)))),
         { isolation },
       );
       const code = totpCode(SECRET, totpStep(owner.clock.now()));
-      const done = await confirmTotpEnrolment(owner, { actor, secret: SECRET, code });
+      const enrolled = confirmTotpEnrolment(owner, { actor, secret: SECRET, code });
+      expect(await untilBlocked(signing, 'enrol')).toBe(true);
       await open.end();
-      expect(await until(async () => (await live()).length === 1)).toBe(true);
+      const done = await enrolled;
       expect(await live()).toEqual([done?.session.id ?? 'the code was the right one']);
       expect(await refusal(authenticate(owner, lifted[0]?.token ?? ''))).toBe('X_UNAUTHENTICATED');
     },
@@ -221,6 +246,7 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
       'the owner inside a transaction still open (%s), the other in %s: refused as it commits',
       async (isolation, others, code) => {
         const { actor } = await signIn(plain(adapter));
+        const other = await signIn(plain(adapter));
         let owner: Awaited<ReturnType<typeof enrol>> | null = null;
         const open = await openTransaction(
           enrolling,
@@ -229,8 +255,7 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
           },
           { isolation },
         );
-        // Signed in while it is open: the account has no authenticator, as anybody outside sees it.
-        const other = await signIn(plain(adapter));
+        // The account has no authenticator yet, as anybody outside sees it, and that session is still good.
         const attempt = refusal(
           others === undefined
             ? enrol(plain(adapter), other.actor, 1)
@@ -246,7 +271,6 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
           (owner as Awaited<ReturnType<typeof enrol>> | null) ?? expect.unreachable('ran');
         expect(await stored()).toBe(won.secret);
         const kept = won.done ?? expect.unreachable('the code was the right one');
-        expect(await until(async () => (await live()).length === 1)).toBe(true);
         expect(await live()).toEqual([kept.session.id]);
         expect((await authenticate(plain(adapter), kept.token)).roles).toEqual(['owner']);
       },
@@ -314,6 +338,45 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
       expect(await attempt).toBe('X_UNAUTHENTICATED');
       expect((await adapter.findUserById(id))?.mfaSecret).toBeNull();
       expect(await live()).toEqual([]);
+    });
+  });
+
+  // The write alone and its COMMIT, with nobody left to look again: an enrolment whose process died there.
+  describe('a process that dies as the enrolment commits leaves no session but the one that goes on', () => {
+    const plain = (on: AuthAdapter) =>
+      defineAuth({ adapter: on, password: { params: FAST_PARAMS } });
+    const swap = async () => {
+      const { session } = await signIn(plain(adapter));
+      const to = newSession(auth.sessions, replacing(session, { mfaSatisfied: true })).session;
+      const factor = { mfaSecret: 'x1.sealed', recoveryCodeHashes: ['code'] };
+      const write = async (on: AuthAdapter) =>
+        await on.replaceSecondFactor?.(id, null, factor, { from: session.id, to });
+      return { to, write };
+    };
+
+    test('a sign-in while the write is not committed yet is asked for the code', async () => {
+      const { to, write } = await swap();
+      const open = await openTransaction(enrolling, (tx) => write(postgresAuthAdapter(tx)));
+      const late = refusal(signIn(plain(adapter)));
+      await Promise.race([late, untilBlocked(enrolling, 'sign-in')]);
+      await open.end();
+      expect(await late).toBe('X_MFA_REQUIRED');
+      expect(await live()).toEqual([to.id]);
+    });
+
+    test('one whose session is not committed yet as the write begins ends with the others', async () => {
+      const { to, write } = await swap();
+      // Past its own look at the account, so nothing but the write can end it.
+      const late = newSession(auth.sessions, { userId: id, mfaSatisfied: true });
+      const open = await openTransaction(signing, (tx) =>
+        postgresAuthAdapter(tx).createSession(late.session),
+      );
+      const written = write(postgresAuthAdapter(enrolling));
+      await Promise.race([written, untilBlocked(signing, 'enrol')]);
+      await open.end();
+      expect(await written).toMatchObject({ mfaSecret: 'x1.sealed' });
+      expect(await live()).toEqual([to.id]);
+      expect(await refusal(authenticate(plain(adapter), late.token))).toBe('X_UNAUTHENTICATED');
     });
   });
 

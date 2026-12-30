@@ -39,7 +39,7 @@ describe('unit · postgres delivery ledger', () => {
   test('a returned row means this caller owns the delivery; no row means it already went out', async () => {
     const calls: Call[] = [];
     const owned = postgresDeliveryLedger({
-      executor: executorOf([[{ attempts: 1 }]], calls),
+      executor: executorOf([[{ orgless: false }]], calls),
       reclaimAfterMs: 60_000,
     });
     const answer = await owned.claim(claim, AT);
@@ -53,8 +53,7 @@ describe('unit · postgres delivery ledger', () => {
       AT,
       answer.claimId,
       new Date(AT.getTime() - 60_000),
-      null,
-      null,
+      ...[null, null, null],
     ]);
     expect(calls).toHaveLength(1);
 
@@ -81,14 +80,10 @@ describe('unit · postgres delivery ledger', () => {
   });
 
   test('the claim statement refuses to re-claim a `sent` row, in the statement itself', () => {
-    // The `where` on the `do update` is the whole guarantee: without it the upsert would bump
+    // The `where` on the `update` is the whole guarantee: without it the upsert would bump
     // `attempts` on a completed delivery and hand the caller a row back.
-    expect(SQL_NOTIFY_CLAIM).toContain("where x_notify_deliveries.status <> 'sent'");
     expect(SQL_NOTIFY_CLAIM).toContain(
-      "and (x_notify_deliveries.status <> 'sending' or x_notify_deliveries.at < $7)",
-    );
-    expect(SQL_NOTIFY_CLAIM).toContain(
-      "on conflict (notifier, key, channel, coalesce(recipient, ''))",
+      "status <> 'sent' and (status <> 'sending' or at < $7::timestamptz)",
     );
   });
 
@@ -114,7 +109,7 @@ describe('unit · postgres delivery ledger', () => {
       'sent',
       AT,
       'id-1',
-      null,
+      ...[null, null],
     ]);
     // Scoped by all four columns, so settling one channel never touches another's row.
     expect(SQL_NOTIFY_SETTLE).toContain("coalesce(recipient, '') = coalesce($3, '')");

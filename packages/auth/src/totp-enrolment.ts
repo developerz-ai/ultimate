@@ -5,7 +5,7 @@
 import { type Actor, backoffDelay, type SealKeySource } from '@ultimat3/core';
 import { currentTx, isRetryableState } from '@ultimat3/db';
 import type { AuthAdapter, AuthSession, AuthUser } from './adapter';
-import { noteOpened, sweepAgain, writesInTransaction } from './after-commit';
+import { noteOpened, tellEnded, writesInTransaction } from './after-commit';
 import type { Auth, LoginResult } from './auth';
 import { type AuthError, sessionUnknown } from './errors';
 import { generateRecoveryCodes, verifyTotp } from './mfa';
@@ -21,7 +21,7 @@ import {
 } from './second-factor';
 import { newSession, remainingMaxAgeSeconds, replacing, sessionCookie } from './session';
 import { announceSessionEvent } from './session-events';
-import { currentCodeOwed, freshSignInOwed, oneStepMissing } from './totp-enrolment-refusals';
+import { assertOneStep, currentCodeOwed, freshSignInOwed } from './totp-enrolment-refusals';
 
 /**
  * How long a sign-in is recent enough to add the first authenticator on. Long enough to fetch an app and scan
@@ -54,7 +54,7 @@ export interface ConfirmTotpEnrolmentInput {
 export interface ConfirmedTotpEnrolment extends LoginResult {
   /** Shown ONCE. Any code made before this is gone with the authenticator it was for. */
   readonly recoveryCodes: readonly string[];
-  /** The others signed in just before the write, and any stored in that same moment. */
+  /** The others signed in just before the write. */
   readonly sessionsRevoked: number;
 }
 
@@ -76,9 +76,8 @@ export async function confirmTotpEnrolment(
   { actor, secret, code, currentCode, currentPassword, ip }: ConfirmTotpEnrolmentInput,
   keys: SealKeySource = {},
 ): Promise<ConfirmedTotpEnrolment | null> {
-  const { adapter } = auth;
-  // Before a code is spent.
-  if (!canReplace(adapter)) throw oneStepMissing(adapter.name);
+  const adapter: AuthAdapter = auth.adapter;
+  assertOneStep(adapter);
   const { user, session } = await ownSession(auth, actor);
   const shown = given(currentCode);
   const password = given(currentPassword);
@@ -123,16 +122,16 @@ export async function confirmTotpEnrolment(
   );
   if (stored === null) throw await notStored(auth, user, spends);
   noteOpened(issued.session);
-  // Said now that it is so, and of nobody whose write was refused: first what hung off this session moves to
-  // its new id, then the sweep says that every other one is over.
+  // Said now that it is so, and of nobody whose write was refused. That every other one is over comes first: a
+  // listener slow to move what hangs off this one would leave time for a sign-in with the new authenticator,
+  // and what that one opened is not over. So it is said of the id everything here still hangs on.
+  await tellEnded(user.id, session.id);
   await announceSessionEvent({
     kind: 'rotated',
     userId: user.id,
     from: session.id,
     to: issued.session.id,
   });
-  // A sign-in stored in the moment of the write was past its own look at the account, and unseen by it.
-  const late = await sweepAgain(adapter, user.id, issued.session.id);
   return {
     actor: resolveActor({ kind: 'user', user: stored, session: issued.session }),
     session: issued.session,
@@ -141,7 +140,7 @@ export async function confirmTotpEnrolment(
       maxAgeSeconds: remainingMaxAgeSeconds(issued.session, now),
     }),
     recoveryCodes: recovery.codes,
-    sessionsRevoked: theirs.filter(({ id }) => id !== session.id).length + late,
+    sessionsRevoked: theirs.filter(({ id }) => id !== session.id).length,
   };
 }
 
@@ -179,11 +178,6 @@ async function notStored(
     ? currentCodeOwed('rejected')
     : sessionUnknown();
 }
-
-const canReplace = (
-  adapter: AuthAdapter,
-): adapter is AuthAdapter & Required<Pick<AuthAdapter, 'replaceSecondFactor'>> =>
-  adapter.replaceSecondFactor !== undefined;
 
 /** The live session this actor signed in with, and its account. One refusal for every way there is none. */
 async function ownSession(

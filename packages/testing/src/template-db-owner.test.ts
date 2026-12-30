@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { hostname } from 'node:os';
 import type { SqlRunner } from './template-db';
 import { acquireWorkerDatabase } from './template-db';
-import { FOREIGN_CLAIM_S, inUse } from './template-db-owner';
+import { FOREIGN_CLAIM_S, inUse, numberedHere } from './template-db-owner';
 import { testName } from './test-types';
 
 describe(testName('unit', 'whose a worker database is'), () => {
@@ -15,14 +15,22 @@ describe(testName('unit', 'whose a worker database is'), () => {
   test('a run on this machine is asked for by its process, whatever its sessions', async () => {
     const child = Bun.spawn(['sleep', '30']);
     try {
-      expect(of(hostname(), child.pid)).toBe(true);
+      expect(of(numberedHere(), child.pid)).toBe(true);
     } finally {
       child.kill();
     }
     await child.exited;
-    expect(of(hostname(), child.pid, true)).toBe(false);
+    expect(of(numberedHere(), child.pid, true)).toBe(false);
     // An acquire of this same run takes its own database again, as it did.
-    expect(of(hostname(), process.pid, true)).toBe(false);
+    expect(of(numberedHere(), process.pid, true)).toBe(false);
+  });
+
+  // Two containers of one image: the same name for the host, and the runner is process 1 in both.
+  test('a container that shares this host’s name is another machine, whatever its pid here', () => {
+    for (const pid of [process.pid, 1, 2 ** 22 + 1]) {
+      expect(of(`${hostname()}/1`, pid)).toBe(true);
+      expect(of(`${hostname()}/1`, pid, false, FOREIGN_CLAIM_S)).toBe(false);
+    }
   });
 
   test('of another machine the claim holds, a session open or not, until it is old', () => {
@@ -39,7 +47,7 @@ describe(testName('unit', 'whose a worker database is'), () => {
 
   test('no database, no owner and an unreadable one are nobody', () => {
     const rows = [undefined, {}, { owner: null, entered: true }, { owner: 'x', entered: true }];
-    for (const row of [...rows, { owner: `${hostname()}:-1:${String(NOW)}`, entered: true }]) {
+    for (const row of [...rows, { owner: `${numberedHere()}:-1:${String(NOW)}`, entered: true }]) {
       expect(inUse(row)).toBe(false);
     }
   });
@@ -52,7 +60,7 @@ describe(testName('unit', 'whose a worker database is'), () => {
       },
       query: async (sql) =>
         sql.includes('test_owner')
-          ? [{ owner: `ci-runner:7:${String(NOW)}`, entered: true, now: String(NOW) }]
+          ? [{ owner: `ci-runner/4026531836:7:${String(NOW)}`, entered: true, now: String(NOW) }]
           : [],
       close: async () => undefined,
     });
@@ -62,7 +70,7 @@ describe(testName('unit', 'whose a worker database is'), () => {
     );
     await expect(acquired).rejects.toMatchObject({
       code: 'X_TEST_DB_UNAVAILABLE',
-      cause: expect.stringMatching(/64 .*taken_w1.*process 7 on ci-runner/s),
+      cause: expect.stringMatching(/64 .*taken_w1.*process 7 on ci-runner, so/s),
       fix: expect.stringContaining(`-c 'DROP DATABASE "taken_w1"'`),
     });
     expect(sent.filter((sql) => /DROP DATABASE|CREATE DATABASE "taken_w1/.test(sql))).toEqual([]);

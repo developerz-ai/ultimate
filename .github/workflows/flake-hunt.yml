@@ -132,7 +132,8 @@ jobs:
           if [ "${#rounds[@]}" -eq 0 ]; then echo "no round wrote a document: nothing to file"; exit 1; fi
           bun run scripts/flake-hunt.ts file "${rounds[@]}"
       # A hunt of another branch says nothing about `main`'s tests, so it closes nothing. After a red
-      # filing neither: a failure nobody could file must not read as a quiet round.
+      # filing neither: a failure nobody could file must not read as a quiet round. Nor over a round
+      # whose artifact did not arrive, in this hunt or one before it (`scripts/flake-hunt-history.ts`).
       - name: close the issues whose test went quiet, or is gone
         if: ${{ github.ref == 'refs/heads/main' }}
         env:

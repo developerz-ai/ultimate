@@ -17,6 +17,7 @@ import type {
 } from './provider';
 import { estimateTextTokens, estimateTokens } from './provider';
 import { RESPOND } from './respond';
+import { lastChunks } from './tool-arguments';
 import type { LlmToolCall } from './tools';
 
 /** One tool call a turn makes. `input` defaults to `{}`. */
@@ -101,8 +102,7 @@ export function scriptedProvider(config: ScriptedProviderInput): ScriptedProvide
 async function* chunksOf(pending: Promise<GenerateResult>): AsyncIterable<StreamChunk> {
   const result = await pending;
   if (result.text !== '') yield { type: 'text', text: result.text };
-  for (const call of result.toolCalls) yield { type: 'tool-call', call };
-  yield { type: 'done', result };
+  yield* lastChunks(result);
 }
 
 function callsOf(turn: ScriptedTurn, n: number): readonly LlmToolCall[] {

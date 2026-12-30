@@ -391,7 +391,7 @@ self.addEventListener('fetch',(event)=>{
   const tagged=rule.a?req:new Request(req,{headers:withBuild(req.headers)});
   // A navigation's preload is the browser's own request, so it carries no build id: skew is read
   // off the ANSWER instead (seenBuild), which is the new build's document in one round trip.
-  const pre=req.mode==='navigate'&&event.preloadResponse?Promise.resolve(event.preloadResponse).then((r)=>{if(r)seenBuild(r);return r}):undefined;${heardOut}
+  const pre=req.mode==='navigate'&&event.preloadResponse?Promise.resolve(event.preloadResponse).then((r)=>{if(r)seenBuild(event,r);return r}):undefined;${heardOut}
   const answer=fn(tagged,cacheName(rule.c),fallbackFor(rule,req),(p)=>event.waitUntil(p),pre).then((res)=>{if(!rule.a&&FROM_NETWORK.has(res))heard(res);return healSkew(req,res)})${told};
   event.respondWith(answer);
   // After the answer, never before it: a visit THIS build served is when a missing entry can be had.
@@ -412,11 +412,13 @@ function heard(res){
   if(server!==null)SERVER=server;
   return server
 }
-function seenBuild(res){
+// Told on the event's time: the page is answered by then, and a browser may stop a worker no event of
+// which still waits. The tabs then heard nothing until a later navigation.
+function seenBuild(event,res){
   const server=heard(res);
   if(SKEWED||server===null||server===BUILD_ID)return;
   SKEWED=server;
-  self.clients.matchAll({type:'window'}).then((cs)=>{for(const c of cs)c.postMessage({type:${JSON.stringify(APP_UPDATE_MESSAGE)},to:server})}).catch(()=>{});
+  event.waitUntil(self.clients.matchAll({type:'window'}).then((cs)=>{for(const c of cs)c.postMessage({type:${JSON.stringify(APP_UPDATE_MESSAGE)},to:server})}).catch(()=>{}));
 }
 function withBuild(headers){
   const h=new Headers(headers);

@@ -136,10 +136,10 @@ export interface UserStore {
   /**
    * Its rule for the whole second factor, and for an account that has none: write the secret AND the recovery
    * codes only while the row still holds `expected`, `null` for none, waiting for whoever holds the row, and
-   * END every session of the user. `goesOn` is the one that carries on: only while `goesOn.from` is stored and
-   * theirs, and with `goesOn.to` stored in its place. All of it in ONE atomic step, or none and `null`: a crash
-   * in between would leave a session of the password alone live beside the factor. Optional until the next
-   * major: without it `confirmTotpEnrolment`, which writes through it, is refused (`X_CONFIG_INVALID`).
+   * END every session of the user, one being stored meanwhile too: it waits, or is seen. `goesOn` carries on: only
+   * while `goesOn.from` is stored and theirs, with `goesOn.to` stored in its place. All of it in ONE atomic step,
+   * or none and `null`: nobody looks again, and a crash in between would leave a session of the password alone live
+   * beside the factor. Optional until the next major: without it its two callers refuse (`X_CONFIG_INVALID`).
    */
   replaceSecondFactor?(
     userId: string,

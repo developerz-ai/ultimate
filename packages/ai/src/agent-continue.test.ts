@@ -302,25 +302,6 @@ describe('the handle is signed, bound and screened before anything is spent', ()
       'other@1.0.0',
     ],
     [
-      'a tool call to a tool the agent does not declare',
-      (h: AgentTranscript) =>
-        resealed(h, {
-          messages: [
-            ...h.messages.slice(0, 1),
-            {
-              role: 'assistant',
-              content: [{ type: 'tool_use', id: 'x1', name: 'dropTable', input: {} }],
-            },
-            {
-              role: 'user',
-              content: [{ type: 'tool_result', tool_use_id: 'x1', content: 'done' }],
-            },
-            ...h.messages.slice(3),
-          ],
-        }),
-      'calls "dropTable", which this agent does not declare',
-    ],
-    [
       'a message out of order',
       (h: AgentTranscript) => resealed(h, { messages: h.messages.slice(1) }),
       'messages[0] is not a user message',

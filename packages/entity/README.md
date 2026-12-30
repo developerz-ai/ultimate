@@ -626,7 +626,8 @@ await db.posts
 - **`none` is not `not in`.** A NULL `target` matches nothing instead of emptying the answer, and a
   row whose own `column` is NULL has no related row, so it is answered. An `undefined` anywhere in its
   `where`, in a list too, is refused in a read as well: it matches no row there, so every row here
-  would be answered. A write whose `none` no row can match is `X_WRITE_UNFILTERED` (`none-blind.ts`): a
+  would be answered. So is one between two columns of different kinds, and in memory one into an entity
+  no `database()` call gave the driver: neither ever finds a row. A write whose `none` no row can match is `X_WRITE_UNFILTERED` (`none-blind.ts`): a
   value the column cannot hold, a list of nothing else, an empty list, at any depth. A read takes the
   empty list as its author's word, "excludes nobody".
 - `entity` is a registered entity NAME; `column`, `target` and every inner column must be declared

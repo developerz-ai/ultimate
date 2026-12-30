@@ -7,8 +7,8 @@ import { parseDuration } from '@ultimat3/time';
 import { requireAppRoot } from './app-root';
 import { stopSpec } from './cmd-stop-spec';
 import type { CliCommand, CommandContext } from './command';
-import { clearStaleLock, reusedPid } from './dev-lock';
-import { type DevLock, isProcessAlive, type LockedProcess, writtenLock } from './dev-lock-file';
+import { clearStaleLock } from './dev-lock';
+import { type DevLock, isProcessAlive, runsHere, writtenLock } from './dev-lock-file';
 import { claimsOneAtATime, heldElsewhere, stopThereFix, whoElsewhere } from './dev-lock-presence';
 import { elapsedClockMs } from './elapsed-clock';
 import { BadFlagError } from './errors';
@@ -100,20 +100,17 @@ function signal(pid: number, kill: (pid: number) => void): void {
   }
 }
 
-/** Whether the process a lock names is still the one that wrote it: alive, and no reused pid. */
-const isRunning = async (named: LockedProcess, alive: (pid: number) => boolean): Promise<boolean> =>
-  alive(named.pid) && !(await reusedPid(named));
-
 /**
  * The supervisor the lock names, while it runs. Only on a start time that matches: a pid with none
  * recorded (Windows) may be anybody's by now, and nothing here signals a guess.
  */
 async function supervisorOf(
-  { supervisor }: DevLock,
+  lock: DevLock,
   alive: (pid: number) => boolean,
 ): Promise<number | undefined> {
+  const { supervisor } = lock;
   if (supervisor?.started === undefined) return undefined;
-  return (await isRunning(supervisor, alive)) ? supervisor.pid : undefined;
+  return (await runsHere(lock, supervisor, alive)) ? supervisor.pid : undefined;
 }
 
 /**
@@ -122,8 +119,8 @@ async function supervisorOf(
  * over this folder was removed for a pid nobody has here.
  */
 const clearUnlessElsewhere = (stateDir: string, lock: DevLock, clear: boolean): Promise<boolean> =>
-  claimsOneAtATime(stateDir, async (alone) => {
-    if (await heldElsewhere(stateDir, lock, alone)) return true;
+  claimsOneAtATime(stateDir, async () => {
+    if (await heldElsewhere(stateDir, lock)) return true;
     if (clear) clearStaleLock(stateDir, lock);
     return false;
   });
@@ -142,7 +139,7 @@ export async function stopDev(input: StopInput): Promise<StopResult> {
   const lock = writtenLock(input.stateDir);
   if (lock === undefined) return { stopped: false };
   const supervisor = await supervisorOf(lock, alive);
-  const held = await isRunning(lock, alive);
+  const held = await runsHere(lock, lock, alive);
   if (!held && supervisor === undefined) {
     // Nothing is signalled. A reused pid's lock is cleared, under `preflight`'s own guards and only
     // while it still holds the bytes judged here (`stealStale`): `x stop` returning means nothing

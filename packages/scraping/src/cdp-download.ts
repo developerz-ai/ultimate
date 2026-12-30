@@ -10,7 +10,7 @@ import type { SleepClock } from '@ultimat3/core';
 import { finiteCount } from '@ultimat3/core';
 import { DEFAULT_MAX_DOWNLOAD_BYTES, readCapped } from './cdp-download-read';
 import type { CdpBrowserSessionLike, CdpPageLike, CdpSessionLike } from './cdp-port';
-import type { TabBook } from './cdp-tab-book';
+import type { SiteTab, TabBook } from './cdp-tab-book';
 import { deadline } from './clock';
 import { downloadTimeout } from './error-throws';
 import type { ScrapeDownloadFile } from './target';
@@ -107,6 +107,12 @@ const literalOf = (text: string): string =>
 export const blobReadExpression = (url: string, maxBytes: number): string =>
   `(async () => { const r = await fetch(${literalOf(url)}); const blob = await r.blob(); if (blob.size > ${String(maxBytes)}) return null; const b = new Uint8Array(await blob.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768)); return btoa(s); })()`;
 
+/** The origin that minted a `blob:`, or a document's own; nothing for an opaque one. */
+const originOf = (url: string): string | undefined => {
+  const origin = URL.canParse(url) ? new URL(url).origin : 'null';
+  return origin === 'null' ? undefined : origin;
+};
+
 /**
  * Insertion order is age, so the first key is the one to drop: at most `MAX_HELD_DOWNLOADS`
  * bodies, and at most `maxBytes` of them together — so the worst a page can make this hold is
@@ -144,13 +150,14 @@ export function downloadCatcher(init: {
   /** What Chrome said as a file began. Its stamp is taken then, never when its bytes are in hand. */
   interface Begun {
     readonly stamp: number;
-    readonly family: readonly string[];
+    /** Kept after it closes: a file its own click made is not its opener's from then on. */
+    readonly tab: SiteTab | undefined;
     /** The tab of the last trigger, for a frame no tab the run holds is known by. */
     readonly by: CdpPageLike;
   }
   const ready: (Begun & { readonly file: ScrapeDownloadFile })[] = [];
   // Asked again each time: `popup()` may have handed the tab out since.
-  const ownerOf = (begun: Begun): CdpPageLike => tabs.heldBy(begun.family) ?? begun.by;
+  const ownerOf = (begun: Begun): CdpPageLike => tabs.heldBy(begun.tab) ?? begun.by;
   const stale = (begun: Begun): boolean => begun.stamp < tabs.markOf(ownerOf(begun));
   const drop = (which: (begun: Begun) => boolean): void => {
     ready.splice(0, ready.length, ...ready.filter((each) => !which(each)));
@@ -161,13 +168,27 @@ export function downloadCatcher(init: {
     if (ready.length > MAX_HELD_DOWNLOADS) ready.shift();
   };
 
+  /**
+   * Who can read a `blob:`: a document of the origin that minted it, in the tab the file began in or
+   * the one the run has. That tab may be one the run has not taken yet, and the library still slow
+   * to tell of it. A `data:` address has no origin, and any page reads it.
+   */
+  const readerOf = async (begun: Begun, url: string): Promise<Pick<CdpPageLike, 'evaluate'>> => {
+    const origin = originOf(url);
+    const among = (page: CdpPageLike | undefined): Pick<CdpPageLike, 'evaluate'> | undefined =>
+      page && [page, ...page.frames()].find((each) => originOf(each.url()) === origin);
+    const owner = ownerOf(begun);
+    if (origin === undefined) return owner;
+    return among(owner) ?? among(await begun.tab?.loaded) ?? owner;
+  };
+
   // Every failure below becomes NO file, and so `X_SCRAPE_DOWNLOAD_TIMEOUT` at the caller: these
   // run inside protocol event handlers, where a throw has no caller to reach and a floated
   // rejection is one Bun ends the process on.
   const begin = async (payload: unknown): Promise<void> => {
     const event = record(payload);
-    const family = tabs.family(event?.['frameId']);
-    const begun: Begun = { stamp: tabs.tick(), family, by: triggered };
+    const tab = tabs.tabOf(event?.['frameId']);
+    const begun: Begun = { stamp: tabs.tick(), tab, by: triggered };
     const url = typeof event?.['url'] === 'string' ? event['url'] : '';
     const suggested = event?.['suggestedFilename'];
     const filename = typeof suggested === 'string' && suggested !== '' ? suggested : 'download';
@@ -178,7 +199,8 @@ export function downloadCatcher(init: {
       return;
     }
     if (!url.startsWith('blob:') && !url.startsWith('data:')) return;
-    const encoded = await ownerOf(begun).evaluate(blobReadExpression(url, maxBytes));
+    const reader = await readerOf(begun, url);
+    const encoded = await reader.evaluate(blobReadExpression(url, maxBytes));
     if (typeof encoded === 'string') finish(begun, { filename, bytes: bytesOf(encoded, true) });
   };
 

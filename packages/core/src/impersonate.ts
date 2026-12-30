@@ -39,9 +39,11 @@ export function impersonate<T>(actor: Actor, reason: string, fn: () => T): T {
     "pass why one actor is acting as another: impersonate(customer, 'ticket 4821: reproduce the failed refund', fn)",
   );
   const parent = useContext();
-  // The origin the parent already carries, before the parent itself: inside another impersonation the
-  // parent is an identity being WORN, and stamping it recorded the borrowed one as the real person.
-  const onBehalfOf = parent.actor.onBehalfOf ?? actorOrigin(parent.actor);
+  // Inside another impersonation the parent is an identity being WORN, and stamping it recorded the
+  // borrowed one as the real person: the origin it carries goes on. Outside one an `onBehalfOf` says
+  // whom an agent works for, and the one who starts this swap is the agent.
+  const worn = isImpersonating() ? parent.actor.onBehalfOf : undefined;
+  const onBehalfOf = worn ?? actorOrigin(parent.actor);
   const impersonated: Actor = Object.freeze({ ...actor, onBehalfOf });
   const label = actorLabel(impersonated);
   // The PARENT's logger, because the parent is who is performing this — and `warn`, not `info`,

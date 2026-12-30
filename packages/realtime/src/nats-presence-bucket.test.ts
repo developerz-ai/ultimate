@@ -21,7 +21,7 @@ import {
 } from './nats-bucket-rig-fixture';
 import { turns } from './replicator-rig-fixture';
 
-const { open, rig } = bucketRigs();
+const { open, raises, rig } = bucketRigs();
 
 describe('a key lasts as long as it was put for', () => {
   test.each([6 * HOUR, DAY, 40 * DAY])('on both buses alike: %d ms', async (ttlMs) => {
@@ -96,6 +96,10 @@ describe('a bucket that is there already', () => {
     });
     expect(rest).toEqual(before);
     expect(Number(age)).toBeGreaterThan(POSITION_RETENTION_MS * NS);
+    // Said by the one that wrote it, once: it is somebody's stream.
+    expect(raises()).toEqual([
+      expect.objectContaining({ stream: STREAM, fromSeconds: 60, toSeconds: Number(age) / 1e9 }),
+    ]);
     clock.advance(HOUR);
     expect(await membersOf(earlier)).toEqual(['ada']);
   });
@@ -109,6 +113,7 @@ describe('a bucket that is there already', () => {
     await bus().shared.put('room', 'ada', 'here', 6 * HOUR);
 
     expect(asked).toEqual(['INFO']);
+    expect(raises()).toEqual([]);
     expect(broker.streamConfig(STREAM)?.['max_age']).toBe(maxAge);
   });
 
@@ -139,6 +144,12 @@ describe('what it costs', () => {
     }
 
     expect(asked).toEqual(['INFO', 'CREATE']);
+  });
+
+  test('a presence TTL no limit has room for is not asked about for ever', async () => {
+    const { armed, bus } = rig();
+    await bus({ presenceTtlMs: 200 * 365 * DAY }).connect();
+    expect(armed.size).toBe(0);
   });
 
   test('a burst of longer keys raises it once, and no longer key after it asks again', async () => {

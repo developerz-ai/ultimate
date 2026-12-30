@@ -4,7 +4,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { frozenClock, isUltimateError } from '@ultimat3/core';
-import { pgliteClient, raw } from '@ultimat3/db';
+import { pgliteClient, raw, sql } from '@ultimat3/db';
 import { issueApiKey, verifyApiKey } from './api-keys';
 import { type Auth, authenticate, defineAuth, login } from './auth';
 import { FAST_PARAMS, PASSWORD } from './auth-fixture';
@@ -35,6 +35,7 @@ import {
 import { passkeyLogin } from './passkey-login';
 import { hashPassword } from './password';
 import { updatePrivileges } from './privileges';
+import { disableUser, enableUser } from './revocation';
 import { createSession } from './session';
 import { softAuthenticator } from './soft-authenticator';
 import { AUTH_TABLES } from './tables';
@@ -64,23 +65,26 @@ interface Recipe {
     auth: Auth,
     mail: VerificationRuntime['mail'],
     id: string,
+    closedAt: Date,
     link: (token: string) => string,
     oauth?: AuthorizationServer,
-  ): Promise<void>;
-  reopen(auth: Auth, id: string, oauth?: AuthorizationServer): Promise<void>;
+  ): Promise<boolean>;
+  reopen(auth: Auth, id: string, closedAt: Date, oauth?: AuthorizationServer): Promise<boolean>;
 }
 
-/** The page's functions, their one import answered by this package's own entry. */
+/** The page's functions, their imports answered by this package's own entry and by the database under test. */
 const recipe = (): Recipe => {
   const source = fenced('ts', 'export async function closeAndProve');
   const js = new Bun.Transpiler({ loader: 'ts' }).transformSync(source);
-  const names = /import\s*\{([^}]*)\}\s*from\s*"@ultimat3\/auth";/.exec(js);
-  const body = js.replace(names?.[0] ?? '', '').replaceAll('export async', 'async');
+  const body = js
+    .replaceAll(/import\s*\{([^}]*)\}\s*from\s*"@ultimat3\/(auth|db)";/g, 'const {$1} = $2Package;')
+    .replaceAll('export async', 'async');
   const build = new Function(
-    'auth',
-    `const {${names?.[1] ?? ''}} = auth;\n${body}\nreturn { closeAndProve, reopen };`,
+    'authPackage',
+    'dbPackage',
+    `${body}\nreturn { closeAndProve, reopen };`,
   );
-  return build(authPackage);
+  return build(authPackage, { db: () => postgres, sql });
 };
 
 const signInMail = defineVerificationPurpose({
@@ -279,7 +283,9 @@ test(
     });
 
     const { closeAndProve, reopen } = recipe();
-    await closeAndProve(auth, mail, id, (token) => token, oauth.server);
+    const closedAt = clock.now();
+    const link = (token: string): string => token;
+    expect(await closeAndProve(auth, mail, id, closedAt, link, oauth.server)).toBe(true);
     expect(usedMeanwhile).toBe('refused');
     expect(await open()).toEqual([]);
     // Added while it is closed: refused. Added by the request that was under way: there, for now.
@@ -290,7 +296,7 @@ test(
     expect(await adapter.listPasskeys(id)).toHaveLength(1);
     await statements(fenced('sql', 'delete from x_accounts').replaceAll('<id>', id));
     await emailVerification.consume(runtime, { identifier: EMAIL, token: inbox.at(-1) ?? '' });
-    await reopen(auth, id, oauth.server);
+    expect(await reopen(auth, id, closedAt, oauth.server)).toBe(true);
     expect(await open()).toEqual([]);
     const response = await second.get(await passkeys.loginOptions());
     expect(await passkeys.login({ response }).catch(() => 'refused')).toBe('refused');
@@ -299,8 +305,8 @@ test(
     // The person at the address: by their own provider, by a mailed link, and by a password reset.
     expect(await as({ provider: 'google', providerAccountId: 'person', email: EMAIL })).toBe(id);
     const { token } = await signInMail.issue(runtime, { identifier: EMAIL, locale: 'en' });
-    const link = { purpose: signInMail.name, identifier: EMAIL, token };
-    expect((await signInWithLink(auth, link)).actor.id).toBe(id);
+    const mailed = { purpose: signInMail.name, identifier: EMAIL, token };
+    expect((await signInWithLink(auth, mailed)).actor.id).toBe(id);
     await updatePrivileges(auth, id, {
       passwordHash: await hashPassword('their-own-pass-42', FAST_PARAMS),
     });
@@ -308,3 +314,50 @@ test(
   },
   PGLITE_BOOT_MS,
 );
+
+// The clock stands still: an admin's disable is of the very millisecond the recovery closed the account in.
+test('an admin who disables the account wins: before it is closed, while it is, and as it opens', async () => {
+  const clock = frozenClock('2026-12-24T12:00:00.000Z');
+  const adapter = postgresAuthAdapter(postgres, clock);
+  const auth = defineAuth({ adapter, clock });
+  const [id, passwordHash] = [crypto.randomUUID(), 'whoever-was-in-set-it'];
+  const row = { id, email: `${id}@example.com`, passwordHash, orgId: ORG, roles: [] };
+  await adapter.createUser({ ...row, createdAt: clock.now() });
+  const sent: string[] = [];
+  const mail: VerificationRuntime['mail'] = { send: async (_, to) => void sent.push(to) };
+  const { closeAndProve, reopen } = recipe();
+  const closedAt = clock.now();
+  const close = () => closeAndProve(auth, mail, id, closedAt, (token) => token);
+  const disable = () => disableUser(auth, id, 'reported');
+  const now = async () => await adapter.findUserById(id);
+
+  await disable();
+  expect(await close()).toBe(false);
+  expect(sent).toEqual([]);
+  await enableUser(auth, id);
+  // Its own closing is no other's: called again after a mail that failed, it goes on.
+  for (const mailed of [1, 2]) {
+    expect(await close()).toBe(true);
+    expect(sent).toHaveLength(mailed);
+  }
+
+  await disable();
+  expect(await reopen(auth, id, closedAt)).toBe(false);
+  expect(await now()).toMatchObject({ disabledAt: closedAt, passwordHash });
+
+  await enableUser(auth, id);
+  expect(await close()).toBe(true);
+  const list = adapter.listPasskeys.bind(adapter);
+  Reflect.set(adapter, 'listPasskeys', async (of: string) => {
+    Reflect.set(adapter, 'listPasskeys', list);
+    await disable();
+    return await list(of);
+  });
+  expect(await reopen(auth, id, closedAt)).toBe(false);
+  expect(await now()).toMatchObject({ disabledAt: closedAt, passwordHash });
+
+  await enableUser(auth, id);
+  expect(await close()).toBe(true);
+  expect(await reopen(auth, id, closedAt)).toBe(true);
+  expect(await now()).toMatchObject({ disabledAt: null, passwordHash: null });
+});

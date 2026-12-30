@@ -34,7 +34,11 @@ export interface Job {
 }
 
 export interface Workflow {
-  readonly concurrency?: { readonly group?: string; readonly 'cancel-in-progress'?: unknown };
+  readonly concurrency?: {
+    readonly group?: string;
+    readonly 'cancel-in-progress'?: unknown;
+    readonly queue?: string;
+  };
   readonly env?: Readonly<Record<string, string>>;
   readonly jobs?: Readonly<Record<string, Job>>;
 }

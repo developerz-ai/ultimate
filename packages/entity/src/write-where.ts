@@ -5,7 +5,7 @@
 
 import type { EntityCore } from './entity';
 import { describeCommand, EntityError, patchEmpty, writeUnfiltered } from './errors';
-import { noneOfNoRow } from './none-blind';
+import { noneOfNoRow, REST_KEPT } from './none-blind';
 import { equalsNoValue } from './operand-value';
 import type { RowUpdate } from './patch-increment';
 import { namedColumns, readPlan } from './plan';
@@ -89,7 +89,7 @@ const chainUndefined = <Row>(
   return new EntityError({
     code: 'X_WRITE_UNFILTERED',
     cause: `${entity.$name}.where(…).${verb}() — the predicate on ${missing.column} has an undefined value, and dropping it would widen the write to every row the rest of the chain matches`,
-    fix: `db.${entity.$name}.where({ ${missing.column} }).${verb}(${verb === 'updateAll' ? '…' : ''})   # guard ${missing.column} so it is defined before the write; for SQL NULL write .andWhere('${missing.column}', 'is-null')`,
+    fix: `db.${entity.$name}.where(…).where({ ${missing.column} })   # ${REST_KEPT}: guard ${missing.column} so it is defined before the write; for SQL NULL write .andWhere('${missing.column}', 'is-null')`,
   });
 };
 
@@ -114,7 +114,7 @@ const exceptsNoRow = <Row>(
   return new EntityError({
     code: 'X_WRITE_UNFILTERED',
     cause: `${entity.$name}.where(…).${verbOf(op)}() — ${blind.column} is compared with neq to a value no ${kind} column holds, so it excepts no row and the write would reach every one the rest of the chain matches`,
-    fix: `db.${entity.$name}.andWhere('${blind.column}', 'neq', value)   # pass a ${kind} the column can hold: check the value where it enters, before the write`,
+    fix: `db.${entity.$name}.where(…).andWhere('${blind.column}', 'neq', value)   # ${REST_KEPT}: pass a ${kind} the column can hold: check the value where it enters, before the write`,
   });
 };
 
@@ -130,7 +130,7 @@ const lostEveryKey =
     new EntityError({
       code: 'X_WRITE_UNFILTERED',
       cause: `${entity.$name}.where(…).${verbOf(op)}() — every key of ${emptied} of ${leaf.op} on ${leaf.column} is undefined, so nothing is left of it and the write would reach rows nobody named`,
-      fix: `db.${entity.$name}.andWhere('${leaf.column}', '${leaf.op}', { key: value })   # check the value is defined before the write; {} says the empty object, where that is meant`,
+      fix: `db.${entity.$name}.where(…).andWhere('${leaf.column}', '${leaf.op}', { key: value })   # ${REST_KEPT}: check the value is defined before the write; {} says the empty object, where that is meant`,
     });
 
 /**

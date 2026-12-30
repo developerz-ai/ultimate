@@ -26,12 +26,15 @@ export async function pgBehind(
   return rows.map((row) => row.id);
 }
 
-/** `ARGV`: namespace, the job's name. The id of every request of that job recorded behind a run. */
+/** Runs one script looks at. All of them in one, 10,000 held the server for 88 ms a look. */
+export const BEHIND_PAGE = 500;
+
+/** `ARGV`: namespace, the job's name, a page of runs. The id of every request of that job behind one. */
 export const REDIS_JOBS_BEHIND = `
 local P = ARGV[1]
 local out = {}
-for _, holder in ipairs(redis.call('ZRANGE', P .. ':behind', 0, -1)) do
-  local row = redis.call('HMGET', P .. ':job:' .. holder, 'runId', 'name')
+for at = 3, #ARGV do
+  local row = redis.call('HMGET', P .. ':job:' .. ARGV[at], 'runId', 'name')
   local runId = row[2] == ARGV[2] and row[1]
   local recorded = runId and redis.call('HGET', P .. ':steps:' .. runId, '${NEXT_RUN_STEP}')
   if recorded then out[#out + 1] = cjson.decode(recorded)[1] end
@@ -39,13 +42,31 @@ end
 return out
 `.trim();
 
+const listOf = (reply: unknown): readonly string[] =>
+  Array.isArray(reply) ? reply.map(String) : [];
+
+/**
+ * `scan` is one `ZSCAN` of `:behind`: a run that is in the set all the while is seen, however others come
+ * and go, where a page by rank skips one. One that leaves it meanwhile has started what waited.
+ */
 export async function redisBehind(
   run: (script: string, args: readonly string[]) => Promise<unknown>,
+  scan: (cursor: string) => Promise<unknown>,
   name: string,
   ids: readonly string[],
 ): Promise<readonly string[]> {
-  if (ids.length === 0) return [];
-  const reply = await run(REDIS_JOBS_BEHIND, [name]);
-  const waiting = new Set(Array.isArray(reply) ? reply.map(String) : []);
+  const waiting = new Set<string>();
+  const left = new Set(ids);
+  for (let cursor: string | undefined = '0'; cursor !== undefined && left.size > 0; ) {
+    const [next, page]: readonly unknown[] = (await scan(cursor)) as readonly unknown[];
+    // Each run with its score behind it.
+    const runs = listOf(page).filter((_, at) => at % 2 === 0);
+    for (const id of runs.length === 0
+      ? []
+      : listOf(await run(REDIS_JOBS_BEHIND, [name, ...runs]))) {
+      if (left.delete(id)) waiting.add(id);
+    }
+    cursor = String(next) === '0' ? undefined : String(next);
+  }
   return ids.filter((id) => waiting.has(id));
 }

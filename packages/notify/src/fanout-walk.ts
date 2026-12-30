@@ -23,7 +23,10 @@ export interface Walk<Params> {
   readonly ctx: Ctx;
   /** The org this run's rows are kept for (`tenant-key.ts`); absent for `tenant: 'none'`. */
   readonly tenant: string | undefined;
-  /** 33.4 or older began this run, so an attempt of it may have named no org (`fanout-upgrade.ts`). */
+  /**
+   * 33.4 or older began this run. Only then may a claim that named no org have been its own, and its text
+   * out under a key without one (`orglessKey`): a run begun since met another org's, or another run's.
+   */
   readonly begunBefore: boolean;
   /** The job run's id, which every retry of it keeps — what names this run's digest appends. */
   readonly runId: string;

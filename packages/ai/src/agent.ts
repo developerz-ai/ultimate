@@ -32,7 +32,7 @@ import type { AgentAction, TranscriptBinding } from './agent-continue';
 import { sealTranscript, withTranscript } from './agent-continue';
 import { factsOf, limitsOf, SUBJECT, screenBounds } from './agent-declared';
 import type { AgentDef } from './agent-def';
-import { resumedMessages, screenResume } from './agent-deferred';
+import { mayPark, resumedMessages, screenResume } from './agent-deferred';
 import { AgentParkedError } from './agent-errors';
 import { registerAgentFact } from './agent-facts';
 import { runDeadline, toolLoopGuard } from './agent-guards';
@@ -352,6 +352,11 @@ async function run<
         chars,
         redact,
         repeated,
+        parks: (turn, open, pending) => {
+          const spent = spentIn(model, runTotal(model, prior, meter.total(), meter.below()));
+          const state = { messages: open, turns: turn, ...spent, ...compacted(), pending };
+          return mayPark(binding, state);
+        },
         interrupted: (partial) => {
           at.messages = partial;
         },

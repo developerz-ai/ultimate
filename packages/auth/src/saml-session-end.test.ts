@@ -151,6 +151,56 @@ describe('samlIdentityProvider({ honourSessionEnd: true })', () => {
     expect(await adapter.listSessions(user?.id ?? '')).toEqual([]);
   });
 
+  // The session is written and the account read again after the last look at the clock. A second or less is
+  // over as well: the cookie counts whole seconds, and one of zero is dropped as it arrives.
+  test.each([
+    ['createSession', 60_000],
+    ['createSession', 59_001],
+    ['findUserById', 60_000],
+  ] as const)(
+    'one that ends while %s is under way (%i ms of 60,000) opens nothing',
+    async (method, ms) => {
+      for (const enrolled of [false, true]) {
+        const { auth, adapter, clock, signIn, cookieOf } = await setup(true);
+        await signIn(inHours(1));
+        const id = (await adapter.findUserByEmail('ada@corp.example'))?.id ?? '';
+        if (enrolled) await saveTotpSecret(auth, id, TOTP_SECRET);
+        await adapter.deleteSessionsForUser(id);
+        /** Late once a session is stored: its own write, or the read that comes after it. */
+        let writing = false;
+        const create = adapter.createSession.bind(adapter);
+        const read = adapter.findUserById.bind(adapter);
+        const arm = () => {
+          adapter.createSession = async (session) => {
+            if (method === 'createSession') clock.advance(ms);
+            writing = true;
+            return await create(session);
+          };
+          adapter.findUserById = async (of) => {
+            if (method === 'findUserById' && writing) clock.advance(ms);
+            return await read(of);
+          };
+        };
+        if (!enrolled) arm();
+        const answer = await signIn(new Date(clock.now().getTime() + 60_000));
+        if (enrolled) {
+          arm();
+          const line = cookieOf(answer, MFA_CHALLENGE_COOKIE).split(';')[0] ?? '';
+          const challenge = decodeURIComponent(line.slice(line.indexOf('=') + 1));
+          const code = totpCode(TOTP_SECRET, totpStep(clock.now()));
+          const late = await caught(() => completeMfa(auth, challenge, code));
+          expect(late?.code).toBe('X_UNAUTHENTICATED');
+          expect(late?.cause).toContain('identity provider');
+        } else {
+          expect(answer.status).toBe(401);
+          expect(answer.headers.getSetCookie().join('\n')).not.toContain('__Host-x_session=');
+        }
+        expect(writing).toBe(true);
+        expect(await adapter.listSessions(id)).toEqual([]);
+      }
+    },
+  );
+
   test('one that ends while a code is being checked costs no recovery code, and opens nothing', async () => {
     const { auth, adapter, clock, signIn, cookieOf } = await setup(true);
     await signIn(inHours(1));

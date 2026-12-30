@@ -5,7 +5,7 @@
 import type { AuditDoc, RunRow } from './health-narrow';
 import type { RowVerdict } from './health-rule';
 import { compareReleaseVersions } from './release-preflight';
-import { RELEASE_SUBJECT } from './release-subject';
+import { openReleaseBump } from './release-subject';
 
 /** What says whether something is still running that would finish the release. */
 export interface ReleaseEvidence {
@@ -20,13 +20,17 @@ const going = (row: RowVerdict | undefined): boolean =>
   row?.verdict === 'unverdicted' && row.conclusion === null;
 
 /**
- * Why a version that is stamped has no tag yet, or undefined when nothing runs that would make one.
- * Only the release commit's own ci.yml run brings the tag: after a cut that failed, the run of a later
- * push brings none, and read as one it kept the untagged release unsaid. A release-tag.yml run of any
- * other commit is skipped within seconds, so one still going is a release's.
+ * Why `version`, which is stamped, has no tag yet, or undefined when nothing runs that would make one.
+ * Only its release commit's own ci.yml run brings the tag: after a cut that failed, the run of a later
+ * push brings none, nor does a re-run of an older release, and read as one it kept the untagged release
+ * unsaid. A release-tag.yml run of any other commit ends within seconds, so one still going is its own.
  */
-export const tagInFlight = ({ ciRuns, tagRuns }: ReleaseEvidence): string | undefined => {
-  if (ciRuns.some((run) => run.conclusion === null && RELEASE_SUBJECT.test(run.title ?? '')))
+export const tagInFlight = (
+  { ciRuns, tagRuns }: ReleaseEvidence,
+  version: string | undefined,
+): string | undefined => {
+  const judged = ciRuns.flatMap((run) => (run.conclusion === null ? [run.title ?? ''] : []));
+  if (version !== undefined && openReleaseBump(judged, version).open)
     return 'ci.yml is still judging the release commit, and it is tagged after that';
   if (going(tagRuns)) return 'release-tag.yml is still cutting it';
   return undefined;
@@ -56,18 +60,20 @@ export function npmInFlight(audit: AuditDoc, evidence: ReleaseEvidence): string 
   if (lacking.every((state) => state.tagged === true)) {
     return going(evidence.lastTag) ? 'release.yml is still publishing it' : undefined;
   }
-  return tagInFlight(evidence);
+  return tagInFlight(evidence, lacking[0]?.version);
 }
 
 /**
  * npm's `latest` when it is a newer release than this checkout stamps, for every package alike: `git
- * pull` answers that. Two versions of one set is a split no pull mends.
+ * pull` answers that. Two versions of one set is a split no pull mends, and neither is anything else
+ * the audit found: a version published by hand is so from every checkout.
  */
-export const newerOnNpm = ({ states }: AuditDoc): string | undefined => {
+export const newerOnNpm = ({ findings, states }: AuditDoc): string | undefined => {
   const [first] = states;
   const latest = first?.latest;
   return latest !== undefined &&
     latest !== 'none' &&
+    findings.every((code) => code === 'X_REGISTRY_LATEST_DRIFT') &&
     states.every(
       ({ latest: served, version }) =>
         served === latest &&

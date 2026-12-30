@@ -8,7 +8,7 @@
 import { finiteCount, isJsonObject, isUltimateError, logger, tryUseContext } from '@ultimat3/core';
 import type { OutboundFetch } from '@ultimat3/core/outbound';
 import { outboundResponse } from '@ultimat3/core/outbound';
-import { contentRefusal, eraRefusal, headersRefused, modernErrorCode } from './remote-era';
+import { contentRefusal, eraRefusal, headersRefused, statedErrorCode } from './remote-era';
 import type { McpRemoteFailure } from './remote-errors';
 import { McpRemoteAuthRequiredError, McpRemoteRefusedError } from './remote-errors';
 import type { ParamHeader } from './remote-headers';
@@ -187,7 +187,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
     }
     if (!answer.ok) {
       const status = answer.status;
-      const code = status === 400 ? modernErrorCode(parseJson(await answer.text())) : undefined;
+      const code = status === 400 ? statedErrorCode(parseJson(await answer.text())) : undefined;
       if (code === undefined) throw refused(`answered HTTP ${String(status)}`, 'status', status);
       throw rpcRefusal(`answered HTTP ${String(status)} with JSON-RPC error ${String(code)}`, code);
     }

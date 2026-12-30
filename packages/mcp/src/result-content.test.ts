@@ -68,6 +68,18 @@ const typesIn = (frame: unknown): readonly unknown[] =>
 const LINKED = ['Done.', 'resource_link', 'resource_link'];
 const TEXT = ['Done.', 'https://app.test/r/1.pdf', 'ultimate://manifest'];
 
+/** `call`, naming its own revision: what a request says of itself stands before the connection's. */
+const naming = (version: string) => ({
+  ...call,
+  params: {
+    ...call.params,
+    _meta: {
+      'io.modelcontextprotocol/protocolVersion': version,
+      'io.modelcontextprotocol/clientCapabilities': {},
+    },
+  },
+});
+
 test.each([
   [undefined, TEXT],
   ['2025-03-26', TEXT],
@@ -95,9 +107,11 @@ test.each([
 });
 
 test.each([
-  ['2025-03-26', TEXT],
-  ['2025-06-18', LINKED],
-])('over stdio, after `initialize` settled on %s', async (protocolVersion, wanted) => {
+  ['2025-03-26', call, TEXT],
+  ['2025-06-18', call, LINKED],
+  ['2025-03-26', naming('2026-07-28'), LINKED],
+  ['2025-06-18', naming('2025-03-26'), TEXT],
+])('over stdio, after `initialize` settled on %s', async (protocolVersion, request, wanted) => {
   const init = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion } };
   const out: string[] = [];
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
@@ -110,7 +124,7 @@ test.each([
     write: (chunk) => {
       out.push(chunk);
       // The client waits for the handshake before it calls, as it has to.
-      if (out.length === 1) void writer.write(line(call)).then(() => writer.close());
+      if (out.length === 1) void writer.write(line(request)).then(() => writer.close());
     },
   });
   await writer.write(line(init));

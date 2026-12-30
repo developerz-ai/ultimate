@@ -181,7 +181,7 @@ import { database, entity, enumerated, uuid } from '@ultimat3/entity';
 const invoices = entity('invoices', {
   columns: { id: uuid().primaryKey(), orgId: uuid().tenant() },
 });
-entity('payments', {
+const payments = entity('payments', {
   columns: {
     id: uuid().primaryKey(),
     orgId: uuid().tenant(),
@@ -189,7 +189,7 @@ entity('payments', {
     status: enumerated(['ok', 'refused']),
   },
 });
-const db = database({ invoices });
+const db = database({ invoices, payments });
 
 export const unpaid = (orgId: string) =>
   db.invoices
@@ -211,6 +211,8 @@ export const unpaid = (orgId: string) =>
 | Tenancy | the related entity is read under its own tenant and soft delete, as a read of it would be: a deleted payment is no payment, and neither is another tenant's. In a request the actor's tenant applies by itself; a job, a script or a seed names it in the hop's `where` too, as above, or the read is `X_TENANCY_UNSCOPED` |
 | NULL | a row whose own `column` is NULL has no related row, so `none` answers it and `via` does not. A NULL `target` matches nothing under either; `not in` would answer no row at all |
 | `undefined` in a `none`'s `where`, or in a list there | `X_ENTITY_PREDICATE_NODE_INVALID`, in a read too: no row matches it, so every row would be answered |
+| the two columns of a `none` | of one kind, an `integer()` and a `bigint()` being one: else `X_ENTITY_PREDICATE_NODE_INVALID`. Postgres compares no text with a uuid, so no row would ever be found |
+| the related entity, in memory | named in a `database({ … })` over the same driver, as `payments` is above. A `none` into one that is not is `X_ENTITY_PREDICATE_NODE_INVALID`: the driver holds no rows of it, so every row would have none |
 | an empty list in a `none`'s `where` | a read answers every row: a block list with nobody on it blocks nobody. A write is refused, below: leave the hop out where every row the rest matches is meant. Beside another arm of an `or` that can match, it is taken |
 | `updateAll()` / `deleteAll()` | reach exactly the rows the read would. A `none` whose `where` no row can match excludes nobody, and is `X_WRITE_UNFILTERED`: a value the column cannot hold (`eq 'me'` on a `uuid()`, a number past an `integer()`), a list of nothing else, an empty list, a range or `like` against `null`. At any depth: in a group, past a `via`, in a `none` under a `via` or under two more. A `none` in a `none` turns the direction, so there it is the value that finds too much, `neq 'me'`, that is refused. So is a null for a column that takes none. A list with one value the column can hold is a filter, and is taken |
 | Index | the `target` column's, which a `.references()` key has. Postgres plans `none` as an anti-join (`not exists`) |
@@ -1085,7 +1087,7 @@ export const grossPerDay = (orgId: string, from: Date, timeZone: string) =>
 
 | Property | Behavior |
 |---|---|
-| Rows | one plain object per group that holds rows: the columns, then the measures, each typed. A combination no row has is absent |
+| Rows | one plain object per group that holds rows: the columns, then the measures, each typed. A combination no row has is absent. A column the type cannot be sure was asked for, `[key]` with a `key` of two names or an array built elsewhere, is optional on the row |
 | Columns | `uuid`, `text`, `char`, `enumerated`, `boolean`, `integer`, `bigint`, `date`, and a money column's `'<amount>.currency'`, which turns a sum over several currencies into one answer per currency. An instant is `{ bucket }`; a `decimal`, a `json()` or a whole amount is `X_AGGREGATE_UNSUPPORTED` |
 | Measures | [`aggregate`'s](#a-filtered-count-and-several-measures-one-statement), filters included. A measure may not have the name of a column it is grouped by |
 | `bucket` | [`series`'](#a-count-per-day-is-a-series) `on`, `unit` and `timeZone`, answered as `row.bucket`. A row with no instant is in no bucket. With one, `columns` may be `[]` |

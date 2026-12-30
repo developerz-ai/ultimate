@@ -6,6 +6,8 @@
 // The owner is a setting OF the database, not a field of its mark: other versions compare the mark
 // whole, and a setting goes with the database it is on.
 
+// why: Bun reads no link.
+import { readlinkSync } from 'node:fs';
 // why: Bun exposes no hostname().
 import { hostname } from 'node:os';
 import { renderFixShellArg, UltimateError } from '@ultimat3/core';
@@ -23,17 +25,32 @@ const MAX_NAMES = 64;
  */
 export const FOREIGN_CLAIM_S = 60 * 60;
 
+/**
+ * Where this process's pid means something: the host by name, and the PID namespace. Two containers
+ * may be given one host name, and each numbers its processes from 1: by the name alone the second
+ * asked for the first one's process at home, found none, and dropped its database.
+ */
+export const numberedHere = (): string => {
+  try {
+    return `${hostname()}/${readlinkSync('/proc/self/ns/pid').replace(/\D/g, '')}`;
+  } catch {
+    // No /proc (macOS, Windows): one numbering a machine there.
+    return hostname();
+  }
+};
+
 export interface Claim {
   readonly pid?: number;
+  /** `numberedHere()` of the process that claims. */
   readonly host?: string;
   /** Seconds the claim is backdated, for a test of an old one. */
   readonly ago?: number;
 }
 
-/** `host:pid:seconds`, the last by the server's clock: two machines need not agree on the time. */
+/** `host/namespace:pid:seconds`, the last by the server's clock: two machines need not agree on the time. */
 export const ownSql = (
   name: string,
-  { pid = process.pid, host = hostname(), ago = 0 }: Claim = {},
+  { pid = process.pid, host = numberedHere(), ago = 0 }: Claim = {},
 ): string =>
   `DO ${literal(`BEGIN
   EXECUTE format(${literal(`ALTER DATABASE ${identifier(name).replaceAll('%', '%%')} SET ${SETTING} = %L`)},
@@ -60,15 +77,15 @@ const running = (pid: number): boolean => {
 const OWNER = /^(.+):(\d+):(\d+)$/;
 
 /**
- * On this machine the process is asked for. Another machine's is taken at its word while the claim is
- * young, and after that while somebody is on the database. No owner (an older release's clone, a role
- * that may not set one) is no proof of anybody: as before.
+ * On this machine the process is asked for. Another machine's, a container's included, is taken at its
+ * word while the claim is young, and after that while somebody is on the database. No owner (an older
+ * release's clone, a role that may not set one) is no proof of anybody: as before.
  */
 export function inUse(row: Readonly<Record<string, unknown>> | undefined): boolean {
   const [, host, claimed, since] = OWNER.exec(String(row?.['owner'] ?? '')) ?? [];
   const pid = Number(claimed);
   if (host === undefined || !Number.isSafeInteger(pid) || pid <= 0) return false;
-  if (host === hostname()) return pid !== process.pid && running(pid);
+  if (host === numberedHere()) return pid !== process.pid && running(pid);
   // Written so that a time that does not parse ends the claim, as an unreadable owner does.
   return row?.['entered'] === true || Number(row?.['now']) - Number(since) < FOREIGN_CLAIM_S;
 }
@@ -76,7 +93,8 @@ export function inUse(row: Readonly<Record<string, unknown>> | undefined): boole
 /** Every name a worker may take has a run in it. None was dropped: one of them is somebody's. */
 export class WorkerNamesTakenError extends UltimateError {
   constructor(name: string, owner: string, adminUrl: string) {
-    const [, host, pid] = OWNER.exec(owner) ?? [];
+    const [, where, pid] = OWNER.exec(owner) ?? [];
+    const host = where?.replace(/\/\d*$/, '');
     super({
       code: 'X_TEST_DB_UNAVAILABLE',
       cause: `all ${String(MAX_NAMES)} databases this worker may take are in use, "${name}" by process ${String(pid)} on ${String(host)}, so none was dropped`,

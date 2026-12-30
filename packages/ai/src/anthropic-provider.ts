@@ -27,7 +27,7 @@ import { readSse } from './sse';
 import { trackSent, trackStreamBill } from './stream-bill';
 import type { ThinkingScope } from './thinking-blocks';
 import { holdsThinking, thinkingScope, thinkingTurn, withThinking } from './thinking-blocks';
-import { assertToolArguments } from './tool-arguments';
+import { assertToolArguments, lastChunks } from './tool-arguments';
 import type { LlmToolCall } from './tools';
 import {
   asToolInput,
@@ -186,22 +186,19 @@ export class AnthropicProvider implements Provider {
     const { malformed, schemaMiss = false, ...state } = message.state();
     const cost = costOf(model, state.usage);
     const costExact = exactCostOf(model, state.usage);
-    const bill = { usage: state.usage, cost: costExact };
+    const bill = { usage: state.usage, cost, costExact };
     assertSchemaKept({ provider: this.name, model, schemaMiss, ...bill });
     // After usage is known, so a finished turn with unreadable arguments fails WITH its bill.
-    assertToolArguments({ provider: this.name, model, ...state, malformed, cost });
+    assertToolArguments({ provider: this.name, model, ...state, malformed, ...bill });
     const content = message.content();
     const turn = content === undefined ? undefined : thinkingTurn(content, scope);
-    yield {
-      type: 'done',
-      result: {
-        model,
-        ...state,
-        ...(turn === undefined ? {} : { turn }),
-        cost,
-        costExact,
-      },
-    };
+    yield* lastChunks({
+      model,
+      ...state,
+      ...(turn === undefined ? {} : { turn }),
+      cost,
+      costExact,
+    });
   }
 
   marksPromptCache(model: ModelId): boolean {
@@ -349,7 +346,7 @@ export function parseMessage(
   const cost = costOf(model, usage);
   const schemaMiss = raw['stop_reason'] === SCHEMA_MISS;
   const costExact = exactCostOf(model, usage);
-  assertSchemaKept({ provider: 'anthropic', model, schemaMiss, usage, cost: costExact });
+  assertSchemaKept({ provider: 'anthropic', model, schemaMiss, usage, cost, costExact });
   const stopDetails = parseStopDetails(raw['stop_details']);
   const turn = scope === undefined ? undefined : thinkingTurn(content, scope);
   return {

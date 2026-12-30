@@ -82,6 +82,24 @@ describe('unit · what a result says stays out of the command to paste', () => {
   });
 });
 
+// `--write` put one in that no pattern of the page read back, and every claim beside it was unstated.
+test('unit · a prerelease written into a page is read back, with every figure beside it', async () => {
+  const read = (page: string, { pattern }: BenchClaim): string | undefined =>
+    pattern.exec(page.replace(/\s+/g, ' '))?.[1];
+  const versions = CLAIMS.filter((one) => one.path === 'version');
+  expect(versions).toHaveLength(2);
+  for (const stated of versions) {
+    const doc = stated.doc ?? CLAIMS_FILE;
+    const before = await Bun.file(`${repoRoot()}/${doc}`).text();
+    const after = restated(before, stated, '33.5.0-rc.1+build.5');
+    expect(read(after, stated)).toBe('33.5.0-rc.1+build.5');
+    for (const one of CLAIMS) {
+      if (one === stated || (one.doc ?? CLAIMS_FILE) !== doc) continue;
+      expect([one.label, read(after, one)]).toEqual([one.label, read(before, one)]);
+    }
+  }
+});
+
 describe('unit · a figure said of all five runs', () => {
   const verify: BenchClaim = {
     label: 'the first verify',

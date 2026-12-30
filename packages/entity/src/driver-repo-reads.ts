@@ -113,7 +113,7 @@ export const driverReads = <Row>(scope: DriverScope<Row>): DriverReads<Row> => {
       const op = 'aggregates';
       const planned = planMeasures(entity, measures);
       const tx = scope.txOf(op, args);
-      const answer: Record<string, unknown> = {};
+      const answers: (readonly [string, unknown])[] = [];
       for (const measure of planned) {
         const where = [
           ...(args.where ?? []),
@@ -128,21 +128,22 @@ export const driverReads = <Row>(scope: DriverScope<Row>): DriverReads<Row> => {
           args.includeDeleted,
         );
         if (measure.fn === 'count') {
-          answer[measure.name] = await raw.count({ plan, tx });
+          answers.push([measure.name, await raw.count({ plan, tx })]);
           continue;
         }
         // The groups a store counts by a column ARE its different values, NULL filtered out above.
         if (measure.fn === 'countDistinct') {
           scope.need(op, 'aggregate:countBy');
           const groups = await raw.countBy?.(measure.property ?? '', { plan, tx });
-          answer[measure.name] = groups?.length ?? 0;
+          answers.push([measure.name, groups?.length ?? 0]);
           continue;
         }
         scope.need(measure.fn, `aggregate:${measure.fn}`);
-        answer[measure.name] =
-          (await raw.aggregate?.(measure.fn, measure.property ?? '', { plan, tx })) ?? null;
+        const value = await raw.aggregate?.(measure.fn, measure.property ?? '', { plan, tx });
+        answers.push([measure.name, value ?? null]);
       }
-      return answer;
+      // `fromEntries` and never `answer[name] = …`: a name is the caller's, and `__proto__` is a setter.
+      return Object.fromEntries(answers);
     },
 
     async aggregate(fn, column, args = {}) {

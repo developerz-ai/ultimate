@@ -38,6 +38,7 @@ const codeOf = async (run: () => unknown): Promise<string> => {
   }
 };
 
+const NOTE = '00000000-0000-7000-8000-000000000001';
 const INVALID = 'X_ENTITY_PREDICATE_NODE_INVALID';
 const leaf = { column: 'kind', op: 'eq', value: 'a' } as const;
 const nested = (depth: number): unknown => (depth === 0 ? leaf : { or: [nested(depth - 1)] });
@@ -146,6 +147,21 @@ describe('andWhereNode — refused before any driver', () => {
     expect(await none(people, [unset])).toBe(INVALID);
     expect(await none(people, [{ or: [leaf, unset] }])).toBe(INVALID);
     expect(await none(people, [{ column: 'kind', op: 'is-null' }])).toBe('resolved');
+  });
+
+  test('a hop under a none compares two columns of one kind; a via alone answers as it did', async () => {
+    const db = database({ notes, people }, { driver: memoryDriver() });
+    await db.notes.insert({ id: NOTE, authorId: NOTE, kind: 'x', secret: 's' });
+    const apart = { column: 'kind', entity: 'predicate_node_people', target: 'id' };
+    const sameNote = { column: 'id', entity: 'predicate_node_notes', target: 'id' };
+    const none = { none: apart, where: [] };
+    for (const node of [none, { via: sameNote, where: [none] }, { or: [none] }]) {
+      expect(await codeOf(() => db.notes.andWhereNode(node as never).deleteAll())).toBe(INVALID);
+    }
+    const past = { none: sameNote, where: [{ via: apart, where: [] }] };
+    expect(await codeOf(() => db.notes.andWhereNode(past as never).count())).toBe(INVALID);
+    expect(await db.notes.andWhereNode({ via: apart, where: [] } as never).count()).toBe(0);
+    expect(await db.notes.count()).toBe(1);
   });
 
   test('a custom store refuses a none hop: no capability answers one, and ignoring it would', async () => {

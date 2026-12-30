@@ -33,7 +33,88 @@ const outcome = (work: Promise<unknown>): Promise<unknown> =>
     (error: unknown) => error,
   );
 
+/** A browser that opens no page and does not close either: a wedged one does both. */
+const wedged = (kills: number[] = []): CdpBrowserLike => ({
+  ...fakeCdpLauncher({ url: 'https://shop.test/', html: '' }).browser,
+  newPage: () => new Promise(() => undefined),
+  close: () => new Promise(() => undefined),
+  process: () => ({ kill: (signal) => kills.push(Number(signal)) > 0 }),
+});
+
 describe('unit · a run stopped while its browser opens', () => {
+  test('a browser that will not close either: killed at the ceiling, and the stop answers', async () => {
+    const kills: number[] = [];
+    const browser = wedged(kills);
+    const stop = new AbortController();
+    const driver = localBrowser({
+      launcher: { launch: () => Promise.resolve(browser) },
+      graceMs: 1,
+    });
+    const opening = outcome(driver.open(init(stop.signal)));
+    await turns();
+    stop.abort(stopped);
+    expect(await opening).toBe(stopped);
+    expect(kills).toEqual([9]);
+  });
+
+  test('one that refuses its page and will not close: killed, and the refusal answers', async () => {
+    const kills: number[] = [];
+    const browser = {
+      ...wedged(kills),
+      newPage: () => Promise.reject(new TypeError('no more tabs')),
+    };
+    const driver = localBrowser({
+      launcher: { launch: () => Promise.resolve(browser) },
+      graceMs: 1,
+    });
+    const refused = await outcome(driver.open(init(new AbortController().signal)));
+    expect(refused).toBeUltimateError('X_SCRAPE_BROWSER_UNREACHABLE');
+    expect(kills).toEqual([9]);
+  });
+
+  test('a rented one: its socket is closed, and only then is the rental handed back', async () => {
+    const order: string[] = [];
+    const launcher: CdpLauncherLike = {
+      connect: (options) => {
+        const transport = options['transport'] as { onclose?: () => void };
+        transport.onclose = () => void order.push('socket closed');
+        return Promise.resolve(wedged());
+      },
+    };
+    const release = (): Promise<void> => Promise.resolve(void order.push('handed back'));
+    const stop = new AbortController();
+    const driver = remoteBrowser({
+      launcher,
+      graceMs: 1,
+      cdpUrl: () => Promise.resolve({ cdpUrl: 'wss://browsers.test/devtools', release }),
+    });
+    const opening = outcome(driver.open(init(stop.signal)));
+    await turns();
+    stop.abort(stopped);
+    expect(await opening).toBe(stopped);
+    expect(order).toEqual(['socket closed', 'handed back']);
+  });
+
+  test('a session whose browser will not close ends the same way', async () => {
+    const order: string[] = [];
+    const { browser } = fakeCdpLauncher({ url: 'https://shop.test/', html: '' });
+    const launcher: CdpLauncherLike = {
+      connect: (options) => {
+        const transport = options['transport'] as { onclose?: () => void };
+        transport.onclose = () => void order.push('socket closed');
+        return Promise.resolve({ ...browser, close: wedged().close });
+      },
+    };
+    const release = (): Promise<void> => Promise.resolve(void order.push('handed back'));
+    const session = await remoteBrowser({
+      launcher,
+      graceMs: 1,
+      cdpUrl: () => Promise.resolve({ cdpUrl: 'wss://browsers.test/devtools', release }),
+    }).open(init(new AbortController().signal));
+    await session.close();
+    expect(order).toEqual(['socket closed', 'handed back']);
+  });
+
   test('a tab that never comes: refused with the stop, and the browser closed', async () => {
     const { browser } = fakeCdpLauncher({ url: 'https://shop.test/', html: '<p>hi</p>' });
     let closes = 0;

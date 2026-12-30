@@ -2,17 +2,24 @@
 // ONE code, `X_MFA_REQUIRED`, and never `X_UNAUTHENTICATED`: that one says the session is over, so a browser is
 // sent to sign in and a page drops what it holds, and this session is alive. `meta.field` is what to ask for.
 
-import type { AuthUser } from './adapter';
+import type { AuthAdapter, AuthUser } from './adapter';
 import { AuthError } from './errors';
 
 /** An adapter that cannot do it in one step would leave the old sessions good, or the old codes, on a crash. */
-export const oneStepMissing = (adapter: string): AuthError =>
+const oneStepMissing = (adapter: string): AuthError =>
   new AuthError({
     code: 'X_CONFIG_INVALID',
     cause: `the auth adapter "${adapter}" has no replaceSecondFactor, so a new authenticator and the end of the sessions opened without it cannot be written in one step`,
     fix: 'defineAuth({ adapter })   // give this adapter replaceSecondFactor: packages/auth/README.md, "Adapter seam", says what it must do in one step',
     meta: { option: 'adapter.replaceSecondFactor' },
   });
+
+/** Asked before a code is spent or anything ends. */
+export function assertOneStep(
+  adapter: AuthAdapter,
+): asserts adapter is AuthAdapter & Required<Pick<AuthAdapter, 'replaceSecondFactor'>> {
+  if (adapter.replaceSecondFactor === undefined) throw oneStepMissing(adapter.name);
+}
 
 /** One code for all, so a page asks for the field either way; which it was is in the cause. */
 const CODE_OWED = {

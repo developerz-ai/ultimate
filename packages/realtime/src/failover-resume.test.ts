@@ -201,9 +201,22 @@ test('the audit names a commit told twice, in a frame of its own or folded into 
   ]);
   expect(audit([start, one, three], table).wrong).toEqual(['1 patch 3']);
 
-  if (two.frame.type !== 'patch' || four.frame.type !== 'patch') return expect.unreachable('patch');
-  const folded = { ...four.frame, patches: [...two.frame.patches, ...four.frame.patches] };
-  expect(audit([start, one, two, three, { dial: 2, frame: folded }], table).again).toEqual([
+  const patchesOf = ({ frame }: Carried) => (frame.type === 'patch' ? frame.patches : []);
+  /** The frame that brings a page to the last commit, with what `of` say in it. */
+  const folded = (...of: readonly Carried[]): Carried => {
+    if (four.frame.type !== 'patch') return expect.unreachable('patch');
+    return { dial: 2, frame: { ...four.frame, patches: of.flatMap(patchesOf) } };
+  };
+  expect(audit([start, one, two, three, folded(two, four)], table).again).toEqual([
     '2 patch 4: insert r2 of 2',
   ]);
+  // Nor one that is new to the page and twice in the frame, though the rows come out right.
+  expect(audit([start, one, folded(two, three, four)], table)).toMatchObject({
+    again: [],
+    wrong: [],
+  });
+  expect(audit([start, one, folded(two, three, two, four)], table)).toMatchObject({
+    again: ['2 patch 4: insert r2 of 2'],
+    wrong: [],
+  });
 });

@@ -11,7 +11,7 @@
 //
 // `confirmTotpEnrolment` is the other exception, for both kinds: the account, the sessions and the new id are one
 // write that may be refused, so it announces what the write did, after it, and a listener that fails is told
-// again and then reported.
+// again and then reported. So does `saveTotpSecret`, where it ends sessions.
 //
 // The listener set is PROCESS-wide, as the runtimes that register on it are (`installWebPush` holds
 // one push store per process): a process running two `defineAuth` over two user tables whose ids
@@ -26,7 +26,7 @@ import type { SessionStore } from './adapter';
  * - `ended`: one session, by `logout`, `revokeSession`, an expiry or a disabled account's request —
  *   and each session `revokeSessionsCreatedBefore` deletes, when the adapter can list them.
  * - `ended-for-user`: every session of the user but `keepSessionId` (`null`: every one) —
- *   `revokeUserSessions`, `revokeOtherSessions`, `disableUser`, a password change, a member removed.
+ *   `revokeUserSessions`, `revokeOtherSessions`, `disableUser`, a password change, an authenticator added, a member removed.
  * - `rotated`: `rotateSession` gave the session a new id; what hung off `from` belongs to `to`.
  * - `ended-for-org`: `revokeOrgSessions`, with `userIds`, every member (disabled ones included) as
  *   `listUsersByOrg` read them just before the delete: each one's sessions all end. A member who

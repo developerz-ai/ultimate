@@ -2,15 +2,22 @@
 // and a key in a query string is in that address: from there it was the job's log line, the
 // dead-letter row and every `x jobs show`. Done where the error LEAVES the run, so it holds for an
 // error the body wrote itself as well as for each of this package's own.
+//
+// The error stays the object it is: its class, its code and its retry decision. What it CARRIES is
+// built again as data, by the kinds listed in `asData`. A kind nobody listed leaves as its fields
+// and never as itself, so an object that hides something hides it from the reader too.
 
+import { isSecret } from '@ultimat3/core';
 import type { ScrapeSecrets } from './secrets';
-import { redactSecrets, SECRET_PLACEHOLDER } from './secrets';
+import { redactorOf, SECRET_PLACEHOLDER } from './secrets';
 
-/** Read off every error, own or inherited: a `DOMException` keeps its message on the prototype. */
+type Key = string | symbol;
+
+/** Read off every error, own or inherited: a `stack` may be either. */
 const ERROR_TEXT = ['message', 'stack', 'cause'] as const;
-/** What a classifier reads, and never a value: a secret spelled like part of a code must not break it. */
-const IDENTITY: ReadonlySet<string> = new Set(['name', 'code', 'retry']);
-/** Objects looked into per failure. One larger than this is dropped whole rather than let through. */
+/** What the retry classifier reads: a secret spelled like part of a code must not break it. */
+const FRAMEWORK_WORD = /^(?:X_[A-Z0-9_]+|terminal|retryable|retry-after)$/;
+/** Objects built per failure. One larger than this is dropped whole rather than let through. */
 const MAX_OBJECTS = 2_000;
 
 interface Pass {
@@ -19,7 +26,7 @@ interface Pass {
   readonly seen: Map<object, unknown>;
 }
 
-const read = (owner: object, key: string | symbol): unknown => {
+const read = (owner: object, key: Key): unknown => {
   try {
     return Reflect.get(owner, key);
   } catch {
@@ -29,12 +36,19 @@ const read = (owner: object, key: string | symbol): unknown => {
 };
 
 /** Defined over what is there, never assigned: a setter of the driver's own may throw. */
-const redefine = (owner: object, key: string, value: unknown): boolean => {
-  const enumerable = Reflect.getOwnPropertyDescriptor(owner, key)?.enumerable ?? false;
-  return Reflect.defineProperty(owner, key, { ...OPEN, value, enumerable });
-};
+const define = (owner: object, key: Key, value: unknown, enumerable: boolean): boolean =>
+  Reflect.defineProperty(owner, key, { writable: true, configurable: true, value, enumerable });
 
-const OPEN = { writable: true, configurable: true } as const;
+const isEnumerable = (owner: object, key: Key): boolean =>
+  Reflect.getOwnPropertyDescriptor(owner, key)?.enumerable === true;
+
+/** A field's own name, the same one when it holds no secret. */
+const safeKey = (key: Key, pass: Pass): Key => {
+  const name = typeof key === 'symbol' ? (key.description ?? '') : key;
+  const clean = pass.clean(name);
+  if (clean === name) return key;
+  return typeof key === 'symbol' ? Symbol(clean) : clean;
+};
 
 /** Whether every field can be redefined where it is: not on a frozen error, or a sealed one's own. */
 const canRewrite = (error: Error): boolean =>
@@ -43,102 +57,110 @@ const canRewrite = (error: Error): boolean =>
     (key) => Reflect.getOwnPropertyDescriptor(error, key)?.configurable === true,
   );
 
+/** Every field a reader can ask for, what a class answers from a private one included. */
+function fieldsOf(error: Error): ReadonlySet<Key> {
+  const keys = new Set<Key>([...ERROR_TEXT, ...Reflect.ownKeys(error)]);
+  let proto: object | null = Object.getPrototypeOf(error);
+  while (proto !== null && proto !== Error.prototype && proto !== Object.prototype) {
+    for (const key of Reflect.ownKeys(proto)) {
+      if (Reflect.getOwnPropertyDescriptor(proto, key)?.get !== undefined) keys.add(key);
+    }
+    proto = Object.getPrototypeOf(proto);
+  }
+  return keys;
+}
+
 /** The same error, or a copy with the same prototype and fields when that one is closed. */
 function safeError(error: Error, pass: Pass): Error {
-  // Filed before a field is read, as below: a cause that leads back here finds the safe one.
   const safe = canRewrite(error) ? error : (Object.create(Object.getPrototypeOf(error)) as Error);
+  // Filed before a field is read, as below: a cause that leads back here finds the safe one.
   pass.seen.set(error, safe);
-  const changed = new Map<string | symbol, unknown>();
-  for (const key of new Set([...ERROR_TEXT, ...Object.getOwnPropertyNames(error)])) {
-    if (IDENTITY.has(key)) continue;
+  for (const key of fieldsOf(error)) {
     const value = read(error, key);
-    const clean = safeValue(value, pass);
-    if (clean !== value) changed.set(key, clean);
+    if (value === undefined && !Object.hasOwn(error, key)) continue;
+    const word = typeof value === 'string' && FRAMEWORK_WORD.test(value);
+    // Its methods stay, as those of its class do: they are how it is rendered.
+    const kept = typeof value === 'function' || (word && (key === 'code' || key === 'retry'));
+    const next = kept ? value : safeValue(value, pass);
+    const name = safeKey(key, pass);
+    if (safe === error && name === key && next === value) continue;
+    const enumerable = isEnumerable(error, key);
+    if (name !== key) Reflect.deleteProperty(safe, key);
+    define(safe, name, next, enumerable);
   }
-  if (changed.size === 0) {
-    pass.seen.set(error, error);
-    return error;
-  }
-  // In place when it can be: the class, the code and the retry decision are the error's.
-  if (safe !== error) {
-    for (const key of Reflect.ownKeys(error)) {
-      if (changed.has(key)) continue;
-      const enumerable = Reflect.getOwnPropertyDescriptor(error, key)?.enumerable === true;
-      Reflect.defineProperty(safe, key, { ...OPEN, value: read(error, key), enumerable });
-    }
-  }
-  for (const [key, value] of changed) redefine(safe, String(key), value);
   return safe;
 }
 
-type Collection = ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>;
-
-/** A `Map` or a `Set`, its keys and values cleaned; the same one when nothing matched. */
-function safeCollection(value: Collection, pass: Pass): unknown {
-  const copy = value instanceof Map ? new Map<unknown, unknown>() : new Set<unknown>();
-  pass.seen.set(value, copy);
-  let same = true;
-  for (const [name, item] of value.entries()) {
-    const cleanName = safeValue(name, pass);
-    const cleanItem = safeValue(item, pass);
-    same = same && cleanName === name && cleanItem === item;
-    if (copy instanceof Map) copy.set(cleanName, cleanItem);
-    else copy.add(cleanItem);
+/** A built-in as the data a reader wants of it, a body that nobody read left out. */
+const asData = (value: object): unknown => {
+  if (value instanceof URL) return value.href;
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+    return new TextDecoder().decode(value);
   }
-  if (!same) return copy;
-  pass.seen.set(value, value);
+  if (value instanceof Headers || value instanceof URLSearchParams || value instanceof FormData) {
+    return [...value.entries()];
+  }
+  if (value instanceof Request) return { url: value.url, headers: value.headers };
+  if (value instanceof Response) {
+    return { url: value.url, status: value.status, headers: value.headers };
+  }
   return value;
+};
+
+/** An array as an array and anything else as a plain record, with a name for each field. */
+function safeFields(value: object, pass: Pass): object {
+  const copy: object = Array.isArray(value) ? [] : {};
+  // Filed before it is filled: a cycle then leads to the copy, never back to the original.
+  pass.seen.set(value, copy);
+  for (const key of Reflect.ownKeys(value)) {
+    if (key === 'length' && Array.isArray(value)) continue;
+    define(copy, safeKey(key, pass), safeValue(read(value, key), pass), isEnumerable(value, key));
+  }
+  return copy;
+}
+
+function safeObject(value: object, pass: Pass): unknown {
+  if (value instanceof Error) return safeError(value, pass);
+  // It prints as `[redacted]` wherever it goes.
+  if (isSecret(value)) return value;
+  if (value instanceof Date) return new Date(value.getTime());
+  if (value instanceof Map) {
+    const copy = new Map<unknown, unknown>();
+    pass.seen.set(value, copy);
+    for (const [key, item] of value) copy.set(safeValue(key, pass), safeValue(item, pass));
+    return copy;
+  }
+  if (value instanceof Set) {
+    const copy = new Set<unknown>();
+    pass.seen.set(value, copy);
+    for (const item of value) copy.add(safeValue(item, pass));
+    return copy;
+  }
+  const data = asData(value);
+  if (data === value) return safeFields(value, pass);
+  const safe = safeValue(data, pass);
+  pass.seen.set(value, safe);
+  return safe;
+}
+
+function safeValue(value: unknown, pass: Pass): unknown {
+  if (typeof value === 'string') return pass.clean(value);
+  if (typeof value === 'symbol') return safeKey(value, pass);
+  if (typeof value === 'function') return undefined;
+  if (typeof value === 'number' || typeof value === 'bigint') {
+    // Only one that is the secret from end to end: a count that happens to hold its digits is not.
+    return pass.clean(String(value)) === SECRET_PLACEHOLDER ? SECRET_PLACEHOLDER : value;
+  }
+  if (typeof value !== 'object' || value === null) return value;
+  if (pass.seen.has(value)) return pass.seen.get(value);
+  return pass.seen.size >= MAX_OBJECTS ? SECRET_PLACEHOLDER : safeObject(value, pass);
 }
 
 /**
- * An array or an object by its own fields. One of a class becomes a plain record when a field held
- * a secret: a copy with its prototype would have methods whose private half is missing.
+ * `thrown` with its text redacted by value, in every spelling (`redactSecrets`), and what it
+ * carries as data. Untouched when the run holds nothing to redact.
  */
-function safeFields(value: object, pass: Pass): unknown {
-  // Filed before it is filled: a cycle then leads to the copy, never back to the original.
-  const copy: unknown[] | Record<string, unknown> = Array.isArray(value) ? [] : {};
-  pass.seen.set(value, copy);
-  let same = true;
-  for (const key of Reflect.ownKeys(value)) {
-    if (key === 'length' && Array.isArray(value)) continue;
-    const item = read(value, key);
-    const safe = safeValue(item, pass);
-    same = same && safe === item;
-    const enumerable = Reflect.getOwnPropertyDescriptor(value, key)?.enumerable === true;
-    Reflect.defineProperty(copy, key, { ...OPEN, value: safe, enumerable });
-  }
-  if (!same) return copy;
-  pass.seen.set(value, value);
-  return value;
+export function safeFailure(thrown: unknown, secrets: ScrapeSecrets): unknown {
+  const clean = redactorOf(secrets);
+  return clean === undefined ? thrown : safeValue(thrown, { clean, seen: new Map() });
 }
-
-/** What a built-in shows that it does not hold in a field, or nothing for one that shows none. */
-const shownBy = (value: object): string | readonly unknown[] | undefined => {
-  if (value instanceof URL) return value.href;
-  if (value instanceof ArrayBuffer) return new TextDecoder().decode(value);
-  if (ArrayBuffer.isView(value)) return new TextDecoder().decode(value);
-  if (value instanceof Headers || value instanceof URLSearchParams) return [...value.entries()];
-  if (value instanceof FormData) return [...value.entries()];
-  if (value instanceof Response) return [value.url, [...value.headers.entries()]];
-  if (value instanceof Request) return [value.url, [...value.headers.entries()]];
-  return undefined;
-};
-
-/** The value itself when nothing in it matched, so an error with no secret keeps its own `meta`. */
-function safeValue(value: unknown, pass: Pass): unknown {
-  if (typeof value === 'string') return pass.clean(value);
-  if (typeof value !== 'object' || value === null) return value;
-  if (pass.seen.has(value)) return pass.seen.get(value);
-  if (pass.seen.size >= MAX_OBJECTS) return SECRET_PLACEHOLDER;
-  if (value instanceof Error) return safeError(value, pass);
-  if (value instanceof Map || value instanceof Set) return safeCollection(value, pass);
-  // A body nobody read yet is not looked into: only what the object shows of itself.
-  const shown = shownBy(value);
-  if (shown === undefined) return safeFields(value, pass);
-  const safe = safeValue(shown, pass);
-  return safe === shown ? value : safe;
-}
-
-/** `thrown` with its text redacted by value, in every spelling (`redactSecrets`). */
-export const safeFailure = (thrown: unknown, secrets: ScrapeSecrets): unknown =>
-  safeValue(thrown, { clean: (text) => redactSecrets(text, secrets), seen: new Map() });

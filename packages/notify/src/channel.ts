@@ -41,7 +41,7 @@ export interface DeliveryArgs<Params = unknown> extends DeliveryCommon<Params> {
    * A release that put no org in a provider's idempotency key (33.4 and older) may have sent this very
    * delivery. A channel that does put it there leaves it out here, or the retry is a second message.
    */
-  readonly orglessKey?: true | undefined;
+  readonly orglessKey?: boolean | undefined;
 }
 
 export interface BulkDeliveryArgs<Params = unknown> extends DeliveryCommon<Params> {

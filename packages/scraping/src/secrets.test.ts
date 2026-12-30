@@ -100,6 +100,24 @@ describe('unit · redaction is BY VALUE, not by key name', () => {
     expect(line(elsewhere)).toBe(elsewhere);
   });
 
+  test.each([
+    ['one inside the longer one', ['abcd', 'abcdEFGH'], 'abcdEF'],
+    ['one at the end of which the other begins', ['wxyzab', 'abQQQQ'], 'wxyzab'],
+    ['the longer one, cut in its second half', ['cdEF', 'abcdEFGH'], 'abcdEFG'],
+  ])('a ring entry cut through two secrets keeps no part of either: %s', (_what, values, left) => {
+    const secrets = bag(Object.fromEntries(values.map((value, index) => [`S${index}`, value])));
+    const pad = '-'.repeat(MAX_PAGE_ERROR_CHARS - 1 - left.length);
+    const [line] = safeConsole([{ level: 'log', text: `${pad}${left}…`, at: 1 }], secrets);
+    expect(line?.text.slice(pad.length)).toBe('[redacted]…');
+  });
+
+  test('secrets that overlap leave neither tail, those side by side are two', () => {
+    const secrets = bag({ A: 'abcdef', B: 'defghi', C: 'aaaa' });
+    expect(redactSecrets('<abcdefghi> <defghiabcdef> <aaaaaa>', secrets)).toBe(
+      '<[redacted]> <[redacted][redacted]> <[redacted]>',
+    );
+  });
+
   test('a password field is blanked structurally, whatever the value was', () => {
     expect(blankPasswordFields('<input type="password" value="hunter2" name="p">')).toBe(
       '<input type="password" value="" name="p">',

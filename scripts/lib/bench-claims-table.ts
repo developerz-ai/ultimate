@@ -51,7 +51,7 @@ const FIRST_HOUR_CLAIMS: readonly BenchClaim[] = [
     file: RESULTS_FIRST_HOUR,
     path: 'version',
     format: 'text',
-    pattern: /published `create-ultimate@latest` — `([\d.]+)` in all five runs/,
+    pattern: /published `create-ultimate@latest` — `([\w.+-]+)` in all five runs/,
   },
   {
     label: 'the first verify',
@@ -66,7 +66,7 @@ const FIRST_HOUR_CLAIMS: readonly BenchClaim[] = [
     file: RESULTS_FIRST_HOUR,
     path: 'version',
     format: 'text',
-    pattern: /published `create-ultimate` \((\d+\.\d+\.\d+)\)/,
+    pattern: /published `create-ultimate` \(([\w.+-]+)\)/,
   },
   {
     label: 'the first verify, compared',
@@ -117,7 +117,7 @@ const FIRST_HOUR_CLAIMS: readonly BenchClaim[] = [
     file: RESULTS_FIRST_HOUR,
     path: 'spread.scaffold ms.median',
     format: 'seconds',
-    pattern: /`create-ultimate` \(\d+\.\d+\.\d+\) \| ([\d.]+) s \|/,
+    pattern: /`create-ultimate` \([\w.+-]+\) \| ([\d.]+) s \|/,
   },
   {
     label: 'the setup step, compared',

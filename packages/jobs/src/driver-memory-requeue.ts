@@ -9,7 +9,7 @@ import type { StepStore } from './steps-store';
 
 export interface MemoryRequeueSeams {
   readonly jobs: Map<string, JobRecord>;
-  readonly steps: Pick<StepStore, 'list' | 'del'>;
+  readonly steps: Pick<StepStore, 'list' | 'del' | 'put'>;
   readonly now: () => number;
   readonly liveHolder: (record: JobRecord) => JobRecord | undefined;
   readonly settle: (id: string, patch: Partial<JobRecord>) => void;
@@ -34,27 +34,33 @@ export function memoryRequeue(seams: MemoryRequeueSeams): MemoryRequeue {
   const underWay = new Set<string>();
   return {
     moving: (id) => underWay.has(id),
-    async requeue({ id, runId }, fromStep) {
+    async requeue(record, fromStep) {
+      const { id, runId } = record;
       const recorded = await steps.list(runId);
-      // One turn from here to the move: of two retries at once the second finds the row ready.
-      const record = jobs.get(id);
-      if (record === undefined || !REQUEUEABLE_STATES.has(record.state)) return false;
+      // One turn from here to the move: of two retries at once the second finds the row moved. Every write
+      // makes a record of its own, so this one is the row its steps were listed for.
+      if (jobs.get(id) !== record || !REQUEUEABLE_STATES.has(record.state)) return false;
       if (seams.liveHolder(record) !== undefined) return false;
       const cancelled = record.state === 'cancelled';
-      const dropped = droppedOnRequeue(recorded, { fromStep, cancelled });
+      const dropped = new Set(droppedOnRequeue(recorded, { fromStep, cancelled }));
       seams.settle(id, { state: 'ready', attempt: 0, runAt: seams.now() });
       const moved = jobs.get(id);
       underWay.add(id);
       try {
-        await Promise.all(dropped.map((name) => steps.del(runId, name)));
-      } catch (error) {
-        // Not every record went, so the row does not either: it is retried again from where it was.
-        if (jobs.get(id) === moved) jobs.set(id, record);
-        throw error;
+        const gone = await Promise.allSettled([...dropped].map((name) => steps.del(runId, name)));
+        const refused = gone.find((one) => one.status === 'rejected');
+        if (refused !== undefined) {
+          // Not every record went, so none does, and only then is the row where it was: as a statement
+          // rolls back. All have been answered by now, or one still on its way took a record put back.
+          const back = recorded.filter((step) => dropped.has(step.name));
+          await Promise.allSettled(back.map((step) => steps.put(step)));
+          if (jobs.get(id) === moved) jobs.set(id, record);
+          throw refused.reason;
+        }
       } finally {
         underWay.delete(id);
       }
-      if (dropped.includes(UNWINDING_STEP)) seams.resumed(id);
+      if (dropped.has(UNWINDING_STEP)) seams.resumed(id);
       seams.forget(id);
       return true;
     },

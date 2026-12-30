@@ -88,6 +88,7 @@ export class AiProviderUnexpectedError extends UltimateError {
     const missed = input.reason === SCHEMA_MISS;
     super({
       code: 'X_AI_PROVIDER_UNEXPECTED',
+      retry: missed ? 'terminal' : 'retryable',
       cause: missed
         ? `model "${input.model}" on provider "${input.provider}" wrote a tool call that does not match its strict schema, and the provider ended the turn (${SCHEMA_MISS}); the answer was billed and discarded`
         : `provider "${input.provider}" finished a turn of model "${input.model}" with the finish reason ${JSON.stringify(input.reason.slice(0, 64))}, which this build does not know, and the answer is not complete`,

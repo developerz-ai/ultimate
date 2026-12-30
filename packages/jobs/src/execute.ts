@@ -178,9 +178,13 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
   let inRunScope = <T>(fn: () => T): T => outsideTransaction(() => runWithContext(ctx, fn));
 
   const settle = async (outcome: JobExecution): Promise<JobExecution> => {
-    await missed;
+    // A cancel under this attempt: over, or turned round and to be ended by the attempt that undoes it.
+    const under = await missed;
+    const stopped =
+      under === 'cancelled' ? { cancelled: true as const } : { turnedRound: true as const };
     const steps = runner.known() ?? (await driver.steps.list(claimed.runId));
-    return { ...outcome, steps, replayed: runner.replayedNames() };
+    const replayed = runner.replayedNames();
+    return { ...outcome, ...(under === undefined ? {} : stopped), steps, replayed };
   };
 
   // Asked at each settle below that hands the row back or gives it up, never before an unwind.
@@ -443,11 +447,8 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
       settlement: { outcome: 'completed', result },
     });
   }
-  // Stopped under a body that returned all the same: the row is no `done`, and this no success.
-  const stopped = acked ? undefined : await missed;
   return settle({
     outcome: 'completed',
-    ...(stopped === undefined ? {} : { cancelled: true as const }),
     jobId: claimed.id,
     job: handle.name,
     attempt: claimed.attempt,

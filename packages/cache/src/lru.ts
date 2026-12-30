@@ -194,7 +194,8 @@ export class LruCache {
       throw new CacheTooLargeError({ key, bytes, maxBytes: this.maxBytes, tier: 'lru' });
     }
     // Its tags alone may not fit: let in, it would push out every other entry and then itself.
-    const tags = options.tags ?? [];
+    // A copy: a list its caller goes on adding to would take out more than was put in.
+    const tags = [...(options.tags ?? [])];
     const overhead = overheadOf(tags);
     if (overhead > this.maxOverhead()) {
       const over = { bytes: overhead, maxBytes: this.maxOverhead(), tags: tags.length };

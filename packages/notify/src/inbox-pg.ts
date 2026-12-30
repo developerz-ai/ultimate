@@ -2,12 +2,12 @@
 // Statements are spelled out so an agent can run the exact one it saw in a log.
 
 import type { PgExecutor } from '@ultimat3/core';
-import { finiteCount, isUuid, uuidV7 } from '@ultimat3/core';
+import { finiteCount, isUuid, UltimateError, uuidV7 } from '@ultimat3/core';
 import type { InboxRow, InboxStore, InboxWrite } from './inbox';
 import { DEFAULT_INBOX_PAGE, inboxApart, inboxRowSaid } from './inbox';
 import { purgeInBatches } from './purge-batches';
 import type { Owned } from './tenant-key';
-import { isForeign } from './tenant-key';
+import { ownIdOf } from './tenant-key';
 
 /**
  * `unique (recipient, notifier, key)` is what makes `add` idempotent, and it is the same identity
@@ -23,8 +23,8 @@ import { isForeign } from './tenant-key';
  * yet is read whole, and those written since the last vacuum are not. NOT a btree `(created_at) where read_at is null`: the
  * planner then walks that one for the unread page (measured at 950,000 rows: 313 ms against 0.13).
  *
- * NOT concurrently, on the rule `x_jobs_ended_idx` states: writes to a table that exists wait for the
- * build. One already there under its name, built `concurrently` before the deploy, is left alone.
+ * Said plain: the migrate step builds them `concurrently` where the table is large, and leaves one that
+ * is there under its name alone.
  */
 export const SQL_NOTIFY_INBOX_TABLE = `
 create table if not exists x_notify_inbox (
@@ -54,42 +54,64 @@ create index if not exists x_notify_inbox_created_brin
 drop index if exists x_notify_inbox_unread_idx;
 
 alter table x_notify_inbox add column if not exists tenant_id text;
+alter table x_notify_inbox add column if not exists own_id uuid;
+
+create unique index if not exists x_notify_inbox_own_idx
+  on x_notify_inbox (own_id) where own_id is not null;
 `;
 
-/** `tenant_id` for `add`, which has to see whose row it met, and for reading back one kept apart. */
+/** `tenant_id` is for reading back a row kept apart. */
 const COLUMNS = 'id, recipient, notifier, key, params, created_at, seen_at, read_at, tenant_id';
 
 /**
  * Convergent: a second write of the same notification returns the FIRST row rather than moving
  * its timestamps, so replaying the job leaves a message the user already read still read.
  *
- * `$8` is where the org's own row is when it was kept apart (`tenant-key.ts`), and null on the second
- * write and where no org is: one kept apart stays there, though retention has since deleted the row
- * that sent it there and the plain key is free.
+ * At the plain key, or, where another org's row is seen there, at the org's own place (`$8`,
+ * `tenant-key.ts`). `on conflict` names no index, for either insert may meet either one: the key's, or
+ * the one over `own_id` (`$9`), which holds whatever became of the other org's row in between.
+ *
+ * What is there already is the org's own row, or one an older release wrote, which names no org and is
+ * taken for the caller's.
  */
 export const SQL_NOTIFY_INBOX_ADD = `
-with inserted as (
-  insert into x_notify_inbox (id, recipient, notifier, key, params, created_at, tenant_id)
-  select $1::uuid, $2::text, $3::text, $4::text, $5::jsonb, $6::timestamptz, $7::text
-  where $8::text is null or not exists (
-    select 1 from x_notify_inbox apart
-    where apart.recipient = $2::text and apart.notifier = $8::text and apart.key = ''
-  )
-  on conflict (recipient, notifier, key) do nothing
+with plain as (
+  insert into x_notify_inbox
+    (id, recipient, notifier, key, params, created_at, tenant_id, own_id)
+  values ($1::uuid, $2::text, $3::text, $4::text, $5::jsonb, $6::timestamptz, $7::text, $9::uuid)
+  on conflict do nothing
   returning ${COLUMNS}
+), apart as (
+  insert into x_notify_inbox
+    (id, recipient, notifier, key, params, created_at, tenant_id, own_id)
+  select $1::uuid, $2::text, $8::text, '', $5::jsonb, $6::timestamptz, $7::text, $9::uuid
+  where not exists (select 1 from plain) and exists (
+    select 1 from x_notify_inbox
+    where recipient = $2 and notifier = $3 and key = $4 and tenant_id <> $7
+  )
+  on conflict do nothing
+  returning ${COLUMNS}
+), kept as (
+  select ${COLUMNS} from x_notify_inbox
+  where (own_id = $9 or (recipient = $2 and notifier = $3 and key = $4
+      and (tenant_id is null or $7 is null)))
+    and not exists (select 1 from plain) and not exists (select 1 from apart)
+  order by own_id nulls last
+  limit 1
 )
-select ${COLUMNS} from inserted
+select ${COLUMNS} from plain
 union all
-select ${COLUMNS} from x_notify_inbox
-where recipient = $2 and notifier = $3 and key = $4
-  and not exists (select 1 from inserted)
+select ${COLUMNS} from apart
+union all
+select ${COLUMNS} from kept
 `;
 
-/** `add`'s second look, in its own statement — see `postgresInboxStore().add`. */
-export const SQL_NOTIFY_INBOX_FIND = `
-select ${COLUMNS} from x_notify_inbox
-where recipient = $1 and notifier = $2 and key = $3
-`;
+/**
+ * How often a statement that answered nothing is sent again. Under READ COMMITTED a write that waited
+ * for another's of the same row does nothing once that one commits, and cannot see it either: its
+ * snapshot is older. The next one can. Two such waits may follow each other, one at each place.
+ */
+const MAX_LOOKS = 4;
 
 /**
  * Newest first, `(created_at desc, notifier, key)` — unique within a recipient by the table's own
@@ -134,7 +156,8 @@ const DUE = `(($1::timestamptz is not null and created_at < $1 and read_at < $1)
  * A READ row ages from `read_at` and an UNREAD one from `created_at`. Ageing a read row from
  * `created_at` would delete a notification the moment the recipient opened it, if it happened to
  * be old — which is the opposite of what a read window means. `created_at < $1` beside it is what the
- * index is asked, and says nothing new: a row is read after it was written.
+ * index is asked, or each sweep reads the table end to end. It keeps no row for good: one that says it
+ * was read BEFORE it was written (two clocks, or an `at` of the caller's) goes once both are due.
  *
  * At most `$3` rows, and no order among them: the sweep comes back until a batch is not full.
  *
@@ -219,48 +242,27 @@ export interface PostgresInboxStore extends InboxStore {
 export function postgresInboxStore(options: PostgresInboxStoreOptions): PostgresInboxStore {
   const { executor } = options;
   const newId = options.newId ?? uuidV7;
-  /**
-   * One write under `write.key`: the row now there, or nothing when a purge took it meanwhile or the
-   * org's own row is at `apart`.
-   */
-  const addAt = async (write: InboxWrite, apart?: InboxWrite): Promise<InboxDbRow | undefined> => {
-    const rows = await executor.query<InboxDbRow>(SQL_NOTIFY_INBOX_ADD, [
-      newId(),
-      write.recipient,
-      write.notifier,
-      write.key,
-      JSON.stringify(write.params),
-      write.createdAt,
-      write.tenant ?? null,
-      apart?.notifier ?? null,
-    ]);
-    if (rows[0] !== undefined) return rows[0];
-    // Nothing back is NOT a deleted row. Under READ COMMITTED a concurrent writer of the same
-    // (recipient, notifier, key) that commits while this insert waits on its lock makes the
-    // insert do nothing — and the `union all`'s select runs on the snapshot taken BEFORE that
-    // commit, so it cannot see the row either. A fresh statement has a fresh snapshot; an id
-    // made up here was a row that was never written (`inbox-pg.live.test.ts`).
-    const existing = await executor.query<InboxDbRow>(SQL_NOTIFY_INBOX_FIND, [
-      write.recipient,
-      write.notifier,
-      write.key,
-    ]);
-    return existing[0];
-  };
 
   return {
     async add({ tenant, ...write }: InboxWrite) {
-      const apart = tenant === undefined ? undefined : inboxApart(tenant, { ...write, tenant });
-      let found = await addAt({ ...write, tenant }, apart);
-      // Another org's row, or none and nothing written: this one's own is kept apart, or will be.
-      if (apart !== undefined && (found === undefined || isForeign(ownerOf(found), { tenant }))) {
-        found = await addAt(apart);
+      const id = newId();
+      const { recipient, notifier, key, params, createdAt } = write;
+      const own =
+        tenant === undefined
+          ? [null, null, null]
+          : [tenant, inboxApart(tenant, write).notifier, ownIdOf(tenant, recipient, notifier, key)];
+      const values = [id, recipient, notifier, key, JSON.stringify(params), createdAt, ...own];
+      for (let look = 0; look < MAX_LOOKS; look += 1) {
+        const [row] = await executor.query<InboxDbRow>(SQL_NOTIFY_INBOX_ADD, values);
+        if (row !== undefined) return toRow(row);
       }
-      // Still nothing: the conflicting row was deleted in between (a purge), which no caller can
-      // repair — the write reads as having happened, as the notification itself did.
-      return found === undefined
-        ? { id: newId(), ...write, seenAt: null, readAt: null }
-        : toRow(found);
+      // Said aloud, for the job to retry: answered as written, the message would be nowhere.
+      throw new UltimateError({
+        code: 'X_INVARIANT',
+        cause: `the inbox write for notifier "${notifier}" stored no row and met none in ${String(MAX_LOOKS)} looks: postgresInboxStore({ newId }) answered an id another row has, or the row was written and deleted between every two looks`,
+        fix: 'psql "$DATABASE_URL" -c "select id, notifier, created_at from x_notify_inbox order by created_at desc limit 10"',
+        meta: { notifier, looks: MAX_LOOKS },
+      });
     },
     async list(query) {
       // Screened here and not left to Postgres: this number is bound straight into `limit $3`, and

@@ -141,18 +141,20 @@ const cssProperty = (name: string): string =>
   name.startsWith('--') ? name : name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 
 /** A property's name and nothing else: with a `:`, a bracket or a comment in it, it is a declaration. */
-const PROPERTY = /^[-\w\u0080-\uffff]+$/;
+const PROPERTY = /^(?:[-\w\u0080-\uffff]|\\[ -/:-@[-`{-~\u0080-\uffff])+$/;
 
 /** Where a CSS value may begin something that reaches past it: a string, an escape, a comment, a url. */
 const OPENS = /[;"'\\]|\/\*|url\(/i;
 
 /**
- * Those begun and ended in the value, as CSS reads them. A `url(` that ends a longer name (`xurl(`) is a
- * function, whose brackets and strings count; an escape outside both is never closed, for it can spell
- * the name of either: `u\rl(a"b);position:fixed` is a url to CSS and was a string to this.
+ * Those begun and ended in the value, as CSS reads them, and a comment that never ends, taken whole to
+ * be read once and told apart by its group. A `url(` that ends a longer name (`xurl(`) is a function,
+ * whose brackets and strings count. Of the escapes outside both, one of a mark is a character of a name
+ * (`--spacing-2\.5`); one of a letter or a digit is never closed, for it can spell the name of either:
+ * `u\rl(a"b);position:fixed` is a url to CSS and was a string to this.
  */
 const CLOSED =
-  /(?<![-\w#@\u0080-\uffff])url\(\s*(?=["'])|(?<![-\w#@\u0080-\uffff])url\(\s*(?:(?:[^"'()\\\s]|\\[^\n\r\f])+\s*)?\)|"(?:[^"\\\n\r\f]|\\[^\n\r\f])*"|'(?:[^'\\\n\r\f]|\\[^\n\r\f])*'/gi;
+  /(\\[ -/:-@[-`{-~\u0080-\uffff])|\/\*[\s\S]*?(?:\*\/|($))|(?<![-\w#@]|\\[ -/:-@[-`{-~\u0080-\uffff]|[^\t\n\f\r -~])url\(\s*(?=["'])|(?<![-\w#@]|\\[ -/:-@[-`{-~\u0080-\uffff]|[^\t\n\f\r -~])url\(\s*(?:(?:[^"'()\\\s]|\\[^\n\r\f])+\s*)?\)|"(?:[^"\\\n\r\f]|\\[^\n\r\f])*"|'(?:[^'\\\n\r\f]|\\[^\n\r\f])*'/gi;
 
 /**
  * Whether `value` is the value of ONE declaration. `style={{ color: row.colour }}` over a row holding
@@ -162,7 +164,11 @@ const CLOSED =
 function isOneValue(value: string): boolean {
   // A `url(` before a string keeps its bracket: the one that closes it is still in the value.
   const bare = OPENS.test(value)
-    ? value.replace(CLOSED, (piece) => (/^url\(\s*$/i.test(piece) ? '(' : ' '))
+    ? value.replace(CLOSED, (piece, escaped?: string, endless?: string) => {
+        if (escaped !== undefined) return '_';
+        if (endless !== undefined) return '/*';
+        return /^url\(\s*$/i.test(piece) ? '(' : ' ';
+      })
     : value;
   return !OPENS.test(bare) && isPaired(bare);
 }
@@ -192,9 +198,14 @@ export function styleValue(value: unknown): string | null {
   if (typeof value === 'string') return value;
   if (typeof value !== 'object' || value === null) return null;
   const parts = Object.entries(value as Record<string, unknown>)
-    .filter(([, item]) => item !== undefined && item !== null && item !== false)
-    .filter(([name, item]) => PROPERTY.test(name) && isOneValue(String(item)))
-    .map(([name, item]) => `${cssProperty(name)}:${String(item)}`);
+    .filter(
+      ([name, item]) =>
+        PROPERTY.test(name) && item !== undefined && item !== null && item !== false,
+    )
+    // Text once: an object may say another thing when asked again, and what was judged is what is written.
+    .map(([name, item]) => [name, String(item)] as const)
+    .filter(([, text]) => isOneValue(text))
+    .map(([name, text]) => `${cssProperty(name)}:${text}`);
   return parts.length === 0 ? null : parts.join(';');
 }
 

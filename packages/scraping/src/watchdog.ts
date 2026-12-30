@@ -49,6 +49,24 @@ export interface WedgeGuard {
   readonly fired: boolean;
 }
 
+/**
+ * The polite ending raced against the ceiling, then the kill: `browser.close()` on a wedged renderer
+ * never returns. A ceiling whose own sleep fails has expired, which lands on the kill as well.
+ */
+export async function quitWithin(
+  init: Pick<WedgeGuardInit, 'clock' | 'quit' | 'kill'> & { readonly graceMs: number },
+): Promise<void> {
+  const quit = init.quit().then(
+    () => true,
+    () => false,
+  );
+  const expired = init.clock.sleep(init.graceMs).then(
+    () => false,
+    () => false,
+  );
+  if (!(await Promise.race([quit, expired]))) init.kill();
+}
+
 export function createWedgeGuard(init: WedgeGuardInit): WedgeGuard {
   // Screened before the watch loop starts, because both failures are silent in the expensive
   // direction. `elapsed < NaN` is FALSE, so a `NaN` idleMs fires on the first 250ms poll and every
@@ -74,34 +92,17 @@ export function createWedgeGuard(init: WedgeGuardInit): WedgeGuard {
   let stopped = false;
   let fired = false;
 
-  const ceilinged = async (): Promise<void> => {
-    let quit = false;
-    // A ceiling, not a hope: whichever finishes first wins, and if it is the clock the process
-    // is killed. `browser.close()` on a wedged renderer never returns.
-    await Promise.race([
-      init.quit().then(
-        () => {
-          quit = true;
-        },
-        () => {
-          quit = false;
-        },
-      ),
-      // The ceiling's own sleep is caught for the same reason the quit is: this runs in
-      // `runScrape`'s `finally`, `close()` is documented never to throw, and a clock that
-      // rejected here would replace the run's real failure with a teardown one. A ceiling that
-      // cannot be timed has already expired, which lands on `kill()` — the safe direction.
-      init.clock.sleep(graceMs).catch(() => undefined),
-    ]);
-    if (!quit) init.kill();
-  };
-
   // ONE teardown, shared by the fire and `shutdown()`: the polite quit raced against the ceiling,
   // then the kill. Memoised, so a fire followed by the run's own `close()` quits once and kills at
   // most twice (the fire's, and the ceiling's) rather than starting a second race.
   let teardown: Promise<void> | undefined;
   const end = (): Promise<void> => {
-    teardown ??= ceilinged();
+    teardown ??= quitWithin({
+      clock: init.clock,
+      graceMs,
+      quit: () => init.quit(),
+      kill: () => init.kill(),
+    });
     return teardown;
   };
   const watch = async (): Promise<void> => {

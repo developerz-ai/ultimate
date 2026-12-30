@@ -219,29 +219,53 @@ describe('runScripts, over a script that never answers', () => {
     for (let i = 0; i < 20; i += 1) await Promise.resolve();
   };
 
-  test('nothing after it runs, before the deadline or past it, and the next page asks for it again', async () => {
-    const { doc, ran, done } = running([
+  test('nothing after it runs, before the deadline or past it, on its own page or the next to name it', async () => {
+    const page = () => [
       h('script', { src: '/stalled.js', defer: '' }),
       h('script', {}, 'needsBoot()'),
-    ]);
+    ];
+    const first = running(page());
     await microtasks();
-    expect(doc.ran).toEqual(['/stalled.js']);
+    expect(first.doc.ran).toEqual(['/stalled.js']);
     jest.advanceTimersByTime(NAVIGATION_TIMEOUT_MS);
-    expect(await done).toBe('TimeoutError');
-    expect(doc.ran).toEqual(['/stalled.js']);
-    expect([...ran]).toEqual([]);
+    expect(await first.done).toBe('TimeoutError');
+    expect(first.doc.ran).toEqual(['/stalled.js']);
+    // Not asked for again: a browser joins the request that stalled, it does not send another.
+    const next = running(page(), first.ran);
+    await microtasks();
+    jest.advanceTimersByTime(NAVIGATION_TIMEOUT_MS);
+    expect(await next.done).toBe('TimeoutError');
+    expect(next.doc.ran).toEqual([]);
   });
 
-  test('an `async` one promises no order: the rest waits until the deadline, then runs', async () => {
+  test('an `async` one holds nothing up, and never stands in the queue of the ordered ones', async () => {
     const { doc, done } = running([
       h('script', { src: '/stalled.js', async: '' }),
+      h('script', { src: '/boot.js' }),
       h('script', {}, 'after()'),
     ]);
-    await microtasks();
-    expect(doc.ran).toEqual(['/stalled.js']);
-    jest.advanceTimersByTime(NAVIGATION_TIMEOUT_MS);
     expect(await done).toBe('done');
-    expect(doc.ran).toEqual(['/stalled.js', 'after()']);
+    expect(doc.ran).toEqual(['/stalled.js', '/boot.js', 'after()']);
+    // Chrome runs what is placed with `async = false` in order: behind a stalled one, never.
+    expect(doc.body.querySelectorAll('script[src]').map((script) => script.async)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  test('a page that needs the `async` one an earlier page left stalled does not run without it', async () => {
+    const first = running([h('script', { src: '/stalled.js', async: '' })]);
+    expect(await first.done).toBe('done');
+    jest.advanceTimersByTime(NAVIGATION_TIMEOUT_MS);
+    await microtasks();
+    const next = running(
+      [h('script', { src: '/stalled.js' }), h('script', {}, 'needsIt()')],
+      first.ran,
+    );
+    await microtasks();
+    jest.advanceTimersByTime(NAVIGATION_TIMEOUT_MS);
+    expect(await next.done).toBe('TimeoutError');
+    expect(next.doc.ran).toEqual([]);
   });
 
   test('the next page waits for one it names too, still on its way from the page before', async () => {

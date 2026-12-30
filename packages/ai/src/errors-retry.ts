@@ -65,6 +65,11 @@ export const AI_ERROR_RETRY = {
   // A parked run waits for an answer from outside. An attempt that starts it over buys every turn
   // again and asks the person a second time; the job that ran it stores the handle and ends.
   X_AGENT_PARKED: 'terminal',
+  // A strict call that broke its schema on the turn and on the resend: a schema to edit, and a job
+  // that starts over buys every turn again to reach it. Registered `terminal`, so that a breaker,
+  // which reads the CODE, never counts it against a provider that is up. The other half of the code,
+  // a finish reason nobody knows, says `retryable` per instance and keeps a job's own attempts.
+  X_AI_PROVIDER_UNEXPECTED: 'terminal',
 } as const satisfies Readonly<Partial<Record<AiErrorCode, ErrorRetry>>>;
 
 // `Partial`, so the table may be a subset — but every key is still checked against the declared set,

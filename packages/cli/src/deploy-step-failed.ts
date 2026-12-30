@@ -7,9 +7,9 @@ import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 
 /** Docker's and a registry's ways of saying the image is nowhere: never a network or a disk fault. */
-const NO_IMAGE = /manifest unknown|manifest for \S+ not found|no such image/i;
+const NO_IMAGE = /manifest unknown|manifest for \S+ not found|no such image: /i;
 /** One text for two faults: nobody made that image, or this machine may not see it. */
-const DENIED = /pull access denied|repository does not exist/i;
+const DENIED = /pull access denied|no pull access/i;
 
 /** The registry `image` names, `''` for Docker Hub's, `undefined` for a name of this machine alone. */
 function registryOf(image: string): string | undefined {

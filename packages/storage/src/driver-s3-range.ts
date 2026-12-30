@@ -6,7 +6,7 @@
 import { renderThrowable } from '@ultimat3/core';
 import type { StorageRead } from './driver';
 import { type S3Refusal, type S3WireOptions, sendSigned } from './driver-s3-signed';
-import { discardBody, objectOf } from './driver-s3-stream';
+import { answeredRange, discardBody, objectOf } from './driver-s3-stream';
 import { rangeTooLarge, rangeUnsatisfiable } from './errors-range';
 import type { ByteRange } from './range';
 
@@ -21,8 +21,6 @@ export interface S3RangeDeps {
   /** A response the read cannot use: no `Content-Range`, or one that is not the window asked. */
   readonly unreadable: (key: string, why: string) => never;
 }
-
-const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+)$/;
 
 /**
  * The window asked, CAPPED at `maxGetBytes` before it is sent: the ceiling bounds the range, and the
@@ -48,13 +46,13 @@ export async function readS3Range(
     throw rangeUnsatisfiable(deps.driver, key, range, await deps.sizeOf(key));
   }
   const { response } = result;
-  const window = CONTENT_RANGE.exec(response.headers.get('content-range') ?? '');
-  if (response.status !== 206 || window === null) {
+  const answered = answeredRange(response);
+  // Clamped to the object's size below, so an answer that does not say it is no answer here.
+  if (answered?.size === undefined) {
     await discardBody(response);
     return deps.unreadable(key, `the ranged GET answered ${response.status} with no byte range`);
   }
-  const served: ByteRange = [Number(window[1]), Number(window[2])];
-  const size = Number(window[3]);
+  const { window: served, size } = answered;
   if (served[0] !== first || served[1] > capped) {
     await discardBody(response);
     return deps.unreadable(

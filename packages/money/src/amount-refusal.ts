@@ -35,8 +35,8 @@ export interface AmountRefusal {
   readonly values: Readonly<Record<string, string | number>>;
 }
 
-/** A character no page shows — a control, a bidi mark, an unpaired surrogate — by its number. */
-const UNSEEN = /^[\p{C}\p{Zl}\p{Zp}]$/u;
+/** A character no page shows — a control, a bidi mark, a joiner, an unpaired surrogate — by its number. */
+const UNSEEN = /^[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]$/u;
 
 /** `mark` as a sentence can show it: itself, or `U+0007` where it would draw nothing. */
 export const shownMark = (mark: string): string =>

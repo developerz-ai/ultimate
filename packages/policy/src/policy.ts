@@ -65,7 +65,7 @@ export interface ActorPolicyArgs {
 
 export type ActorPredicate = (args: ActorPolicyArgs) => boolean | PolicyDecision;
 
-export type PolicyKind = 'permission' | 'allow' | 'deny' | 'and' | 'or' | 'not' | 'signed-in';
+export type PolicyKind = 'permission' | 'allow' | 'deny' | 'and' | 'or' | 'not';
 
 export interface TraceEntry {
   readonly label: string;

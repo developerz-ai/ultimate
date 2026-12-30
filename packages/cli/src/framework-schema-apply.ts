@@ -2,7 +2,8 @@
 // verify only, or ensure — apply only when this build is absent from the stamp.
 //
 // `applyLockedSchema` reads the catalog, runs only the DDL it lacks — one table per transaction,
-// each behind the migration advisory lock with a short `lock_timeout` — then stamps the build;
+// each behind the migration advisory lock with a short `lock_timeout`, an index of a large table
+// `concurrently` and in none — then stamps the build;
 // `verifySchema` (`framework-schema-verify.ts`) runs none; `ensureSchema` reads the stamp and
 // applies only when this build is absent from it. Which boot takes which is `runtime-queue.ts`'s
 // `SchemaMode`.
@@ -15,17 +16,25 @@ import {
   logger,
   renderThrowable,
 } from '@ultimat3/core';
-import type { DbClient } from '@ultimat3/db';
+import type { DbClient, PostgresClient } from '@ultimat3/db';
 import {
   isRetryableState,
   literal,
   MIGRATION_LOCK_KEY,
+  MIGRATION_LOCK_POLL_MS,
   MIGRATION_LOCK_WAIT_MS,
   raw,
   setLocal,
+  withMigrationLock,
   withTransaction,
 } from '@ultimat3/db';
-import { missingIndexes, nextSchemaStep, readFrameworkCatalog } from './framework-schema-plan';
+import {
+  dropInvalid,
+  type FrameworkStatement,
+  missingIndexes,
+  nextSchemaStep,
+  readFrameworkCatalog,
+} from './framework-schema-plan';
 import {
   frameworkSchemaHash,
   nextStamp,
@@ -80,22 +89,26 @@ function stampIsMine(stamp: string | null, mine: StampEntry): boolean {
 /** The statement that stamps the build, up to the stamp itself. */
 const STAMP_SQL = `comment on table ${STAMP_RELATION} is `;
 
-/** One statement of the next transaction: DDL the catalog lacks, or the stamp once none is missing. */
-interface SchemaStep {
-  readonly pkg: string;
-  readonly tables: readonly string[];
-  readonly text: string;
+/** One statement of the next step: DDL the catalog lacks, or the stamp once none is missing. */
+type SchemaStep = Omit<FrameworkStatement, 'target'> & Partial<Pick<FrameworkStatement, 'target'>>;
+
+/** One apply: the build it is of, and the statements it already ran, but for a drop that is due again. */
+interface Apply {
+  readonly mine: StampEntry;
+  readonly ran: Set<string>;
+  /** Behind a transaction pooler, where nothing outlives its transaction: every step is one. */
+  readonly sessionless: boolean;
 }
 
 /** What is left to do, read without locking a framework table. Empty: the schema is current. */
 async function pendingStep(
   client: DbClient,
-  mine: StampEntry,
-  ran: ReadonlySet<string>,
+  { mine, ran, sessionless }: Apply,
 ): Promise<readonly SchemaStep[]> {
   const stamp = await readStamp(client);
   const stamped = stampIsMine(stamp, mine);
-  const step = nextSchemaStep({ catalog: await readFrameworkCatalog(client), stamped, ran });
+  const catalog = await readFrameworkCatalog(client);
+  const step = nextSchemaStep({ catalog, stamped, ran, sessionless });
   if (step.length > 0 || stamped) return step;
   // Once per apply: two migrators of different builds each find the other's stamp newest, and would
   // go on correcting it for as long as both ran. Either order lists both builds, which is enough.
@@ -110,49 +123,132 @@ interface LostStep {
   readonly cause: string;
 }
 
-/**
- * The migration lock, not a lock of its own: a second migrator — another `ROLE=migrate` pod, an
- * `x db migrate` — waits behind this one instead of racing its `create table`s into `23505`. A
- * transaction-scoped lock (`pg_advisory_xact_lock`), so no pinned session: COMMIT releases it. What
- * is missing is read AGAIN under it, so what another migrator just applied is not applied twice.
- *
- * Two `lock_timeout`s: the lock wait is the migrator's own (`MIGRATION_LOCK_WAIT_MS`), and every
- * DDL statement after it is `DDL_LOCK_TIMEOUT_MS`. No `statement_timeout`, whichever role asked: the
- * `migrate` pool has none, but `x db migrate` runs as whatever ROLE the shell has, and an index that
- * takes longer to build than a request may run would be refused on every try.
- */
-async function runStep(
-  client: DbClient,
-  mine: StampEntry,
-  ran: Set<string>,
-): Promise<LostStep | undefined> {
-  // What the statement met, kept apart from the refusal it is rendered into.
-  const met: { error?: unknown } = {};
+/** What a statement met, kept apart from the refusal it is rendered into. */
+interface Met {
+  error?: unknown;
+}
+
+async function send(on: DbClient, { pkg, tables, text }: SchemaStep, met: Met): Promise<void> {
   try {
-    const done = await withTransaction(
-      async (tx) => {
-        await setLocal(tx, { statement_timeout: '0' });
-        await tx.execute(raw(`set local lock_timeout = ${Math.round(MIGRATION_LOCK_WAIT_MS)}`));
-        await tx.execute(raw(`select pg_advisory_xact_lock(${MIGRATION_LOCK_KEY})`));
-        await tx.execute(raw(`set local lock_timeout = ${DDL_LOCK_TIMEOUT_MS}`));
-        const step = await pendingStep(tx, mine, ran);
-        for (const { pkg, tables, text } of step) {
-          try {
-            await tx.execute(raw(text));
-          } catch (error) {
-            met.error = error;
-            throw new FrameworkSchemaFailedError({ pkg, tables, cause: error });
-          }
-        }
-        return step;
-      },
-      { client },
-    );
-    for (const { text } of done) ran.add(text);
+    await on.execute(raw(text));
+  } catch (error) {
+    met.error = error;
+    throw new FrameworkSchemaFailedError({ pkg, tables, cause: error });
+  }
+}
+
+/** `undefined` once `work` is done; the step it lost for a lock. Any other refusal is thrown. */
+async function losing(work: (met: Met) => Promise<void>): Promise<LostStep | undefined> {
+  const met: Met = {};
+  try {
+    await work(met);
     return undefined;
   } catch (refusal) {
     if (!lostLock(met.error)) throw refusal;
     return { refusal, cause: renderThrowable(met.error) };
+  }
+}
+
+/**
+ * The migration lock, not a lock of its own: a second migrator — another `ROLE=migrate` pod, an
+ * `x db migrate` — waits behind this one instead of racing its `create table`s into `23505`. A
+ * transaction-scoped lock (`pg_try_advisory_xact_lock`), so no pinned session: COMMIT releases it. What
+ * is missing is read AGAIN under it, so what another migrator just applied is not applied twice.
+ *
+ * Asked for again and again (`migrationLocked`), each time in a transaction of its own: one that waits
+ * for the lock, or stays open between two questions, has a snapshot all that time, and the holder's
+ * `create index concurrently` waits for it to end. Every DDL statement after the lock waits
+ * `DDL_LOCK_TIMEOUT_MS` for its table. No `statement_timeout`, whichever role asked: the
+ * `migrate` pool has none, but `x db migrate` runs as whatever ROLE the shell has, and an index that
+ * takes longer to build than a request may run would be refused on every try.
+ */
+const runStep = (client: DbClient, apply: Apply): Promise<LostStep | undefined> =>
+  losing(async (met) => {
+    const started = performance.now();
+    for (;;) {
+      const isLast = performance.now() - started >= MIGRATION_LOCK_WAIT_MS;
+      const done = await withTransaction(
+        async (tx) => {
+          await setLocal(tx, { statement_timeout: '0' });
+          if (!(await migrationLocked(tx, isLast))) return undefined;
+          await tx.execute(raw(`set local lock_timeout = ${DDL_LOCK_TIMEOUT_MS}`));
+          const step = await pendingStep(tx, apply);
+          // What was next is done by now, and what comes after it takes no transaction.
+          if (step.some(({ beside }) => beside)) return [];
+          for (const statement of step) await send(tx, statement, met);
+          return step;
+        },
+        { client },
+      );
+      if (done !== undefined) {
+        for (const { text } of done) apply.ran.add(text);
+        return;
+      }
+      await Bun.sleep(MIGRATION_LOCK_POLL_MS);
+    }
+  });
+
+/** Whether `tx` has the migration lock, until it ends. The last time it is refused by the server. */
+async function migrationLocked(tx: DbClient, isLast: boolean): Promise<boolean> {
+  if (isLast) {
+    await tx.execute(raw(`set local lock_timeout = ${DDL_LOCK_TIMEOUT_MS}`));
+    await tx.execute(raw(`select pg_advisory_xact_lock(${MIGRATION_LOCK_KEY})`));
+    return true;
+  }
+  const row = await tx.one<{ readonly locked: boolean }>(
+    raw(`select pg_try_advisory_xact_lock(${MIGRATION_LOCK_KEY}) as locked`),
+  );
+  return row?.locked === true;
+}
+
+/**
+ * An index of a large table, built while its table is written to: `create index concurrently`, which
+ * Postgres refuses in a transaction, so the migration lock is the session's here. No timeout, the
+ * role's own `lock_timeout` included (`withMigrationLock`): it waits for every transaction older than
+ * itself, a wait that stops nobody, and one cut short leaves an INVALID index.
+ */
+const buildBeside = (client: DbClient, apply: Apply): Promise<LostStep | undefined> =>
+  losing((met) =>
+    withMigrationLock(client, MIGRATION_LOCK_WAIT_MS, async (session) => {
+      const [build] = await pendingStep(session, apply);
+      if (build?.beside !== true || build.target?.kind !== 'index') return;
+      const { name, table } = build.target;
+      logger.info('ultimate framework index building', { index: name, table });
+      try {
+        await send(session, build, met);
+      } catch (refusal) {
+        // Before the look, which may fail: one left INVALID has to be dropped again, or the next try
+        // finds its name, builds nothing, and the build is stamped over a broken index.
+        apply.ran.delete(dropInvalid(name, table));
+        await dropLeftover(session, name, table);
+        throw refusal;
+      }
+      apply.ran.add(build.text);
+    }),
+  );
+
+/**
+ * What a build that failed leaves: written to by every insert, a unique one refusing them. Left where
+ * somebody is building by now, or the table cannot be had: the next migrate step drops it.
+ */
+async function dropLeftover(session: DbClient, name: string, table: string): Promise<void> {
+  try {
+    const { relations } = await readFrameworkCatalog(session);
+    if (relations.get(name)?.invalid !== true) return;
+    await withTransaction(
+      async (tx) => {
+        await tx.execute(raw(`set local lock_timeout = ${DDL_LOCK_TIMEOUT_MS}`));
+        await tx.execute(raw(dropInvalid(name, table)));
+      },
+      { client: session },
+    );
+  } catch (error) {
+    logger.warn('ultimate framework index left invalid', {
+      index: name,
+      table,
+      cause: renderThrowable(error),
+      fix: 'x db migrate   # the next migrate step drops it and builds it again',
+    });
   }
 }
 
@@ -197,17 +293,19 @@ export async function applyLockedSchema(
     'applyLockedSchema(client, { retries: 7 })   // or leave it out',
   );
   const sleep = options.sleep ?? Bun.sleep;
-  const ran = new Set<string>();
-  if ((await pendingStep(client, mine, ran)).length === 0) return;
+  const sessionless = (client as Partial<PostgresClient>).pooler === 'transaction';
+  const apply: Apply = { mine, ran: new Set(), sessionless };
+  if ((await pendingStep(client, apply)).length === 0) return;
   await warnLostIndexes(client, mine);
-  let lost = 0;
-  while ((await pendingStep(client, mine, ran)).length > 0) {
-    const step = await runStep(client, mine, ran);
-    if (step === undefined) {
-      lost = 0;
-      continue;
-    }
-    lost += 1;
+  // By statement: a drop that worked is no reason to give the build after it all its tries again.
+  const losses = new Map<string, number>();
+  for (;;) {
+    const [next] = await pendingStep(client, apply);
+    if (next === undefined) return;
+    const step = await (next.beside === true ? buildBeside : runStep)(client, apply);
+    if (step === undefined) continue;
+    const lost = (losses.get(next.text) ?? 0) + 1;
+    losses.set(next.text, lost);
     if (lost > retries) throw step.refusal;
     const waitMs = backoffDelay({ attempt: lost, base: 500, max: 5_000, jitter: 'equal' });
     logger.warn('ultimate framework schema lock wait timed out, trying again', {

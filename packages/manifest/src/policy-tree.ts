@@ -15,12 +15,13 @@ export type PolicyTree =
   | { readonly or: readonly PolicyTree[] }
   | { readonly not: PolicyTree };
 
-/** `signedIn()`'s kind and label. No permission is spelled so: each one is `resource:verb`. */
+/** `signedIn()`'s label. No permission is spelled so: each one is `resource:verb`. */
 const SIGNED_IN = 'signed-in';
 
 /** The fields of a `Policy` this reads, so every `Policy<I, R>` satisfies it whatever its arguments. */
 interface PolicyNode {
   readonly kind: string;
+  readonly label: string;
   readonly permissions: readonly string[];
   readonly children: readonly PolicyNode[];
 }
@@ -48,11 +49,12 @@ export interface PolicyBearing {
 
 /** `null` for a rule this package has no word for: a `Policy` an app wrote itself. */
 function treeOf(policy: PolicyNode): PolicyTree | null {
-  if (policy.kind === 'permission') return policy.permissions[0] ?? null;
+  if (policy.kind === 'permission') {
+    // The one that names no permission is a person signed in, `signedIn()`, known by its label.
+    return policy.permissions[0] ?? (policy.label === SIGNED_IN ? SIGNED_IN : null);
+  }
   if (policy.kind === 'allow') return true;
   if (policy.kind === 'deny') return false;
-  // A person signed in, `signedIn()`: told apart from `allow()` and from every permission by its label.
-  if (policy.kind === SIGNED_IN) return SIGNED_IN;
   const clauses = policy.children.map(treeOf);
   if (!clauses.every((clause) => clause !== null)) return null;
   if (policy.kind === 'and') return { and: clauses };

@@ -184,14 +184,14 @@ export const exportStatement = async (page: ScrapePage) => {
 
 | | |
 |---|---|
-| Which tab | the first one opened since the last click, key or navigation. Two from one click are two calls, in order. One that loads slowly and arrives after the next click is still the click's before it, and answers nothing |
+| Which tab | the first one opened since the last click, key or navigation. Two from one click are two calls, in the order they opened: one still loading is waited for until the timeout, and then the next one there is comes first. One that loads slowly and arrives after the next click is still the click's before it, and answers nothing |
 | What it is | a whole page: every verb on this list, and `close()`. Leaving the `await using` block closes it |
 | What it shares | cookies, `allowHosts`, `rate`, robots, secrets, `network()`, `dialogs()`. A secret typed in one tab refuses a picture of any |
 | What is its own | the document, `url()`, `console()`, `pageErrors()`, `prepare()`, `offline()`, `colorScheme()` |
 | The page it came from | stays where it was. A verb on either tab brings that tab to the front first, because Chrome delivers no click to a tab behind another |
 | None opened | `X_SCRAPE_TIMEOUT`. A site that loads in the same tab opens none: read `page` |
 
-`download()` is the tab's own: the file its last click made. A file from a tab the run did not take is
+`download()` is the tab's own: the file its last click made, a tab that has closed since included. A file from a tab the run did not take is
 the opener's, so a `target="_blank"` link straight to a file is `page.click()`, then `page.download()`.
 The HTML kept when a run fails is the first page's.
 
@@ -212,7 +212,8 @@ export const closeOtherSession = async (page: ScrapePage): Promise<readonly stri
 ```
 
 `answerDialogs()` holds for every tab until the next call, and a row left out is the default again. A
-launcher that listens for dialogs itself keeps answering them until the run calls it; those are
+launcher that listens for dialogs itself keeps answering them until the run calls it. From then on the
+run is the only one that does, and the launcher's listeners are removed. Before that they are
 listed with no `answer`, and one that only listens leaves the dialog open: call `answerDialogs({})`.
 
 ## Two transports, one session
@@ -289,7 +290,7 @@ A collapsed run is **not recorded**. Three broken runs at 2 rows would make the 
 
 **A wildcard admits names, then checks where they lead.** It never admits `localhost` or `*.localhost` — loopback by name, and a name Chrome would send around an egress proxy; `allowHosts: ['*', 'localhost']` is the opt-in. A browser launched with an exit gets `--proxy-bypass-list=<-loopback>`, so loopback goes through the proxy too. On the two legs this package dials itself — the HTTP leg and the robots read — a host admitted only by `'*'` or `'*.example.com'` is resolved, and an answer that is loopback, private, link-local or the metadata address is `X_SCRAPE_HOST_BLOCKED`; the request is then pinned to the approved address. An exact rule (`'intranet.example'`) is the decision to reach that host and is not resolved. Through a proxy the proxy resolves, so nothing is checked locally. The browser leg screens the same way before it releases a request — the page's own and a popup's: an inward or unresolvable answer fails the request and lands in `page.network()` as `refused: 'host'`. It cannot pin, because the browser resolves again for itself, so a name that rebinds between the two is open → [Known gaps](Known-Gaps).
 
-**What a page opens without a request to screen**, a `WebSocket` and the pages a `<script type="speculationrules">` has loaded ahead of a click, is held to the list by the browser's own resolver (`As of 33.5`): `localBrowser()` starts Chrome with `--host-resolver-rules`, so a host off the list has no address there.
+**What a page opens without a request to screen**, a `WebSocket` and the pages a `<script type="speculationrules">` has loaded ahead of a click, is held to the list by the browser's own resolver (`As of 33.5`): `localBrowser()` starts Chrome with `--host-resolver-rules`, so a host off the list has no address there. A rule only Chrome would read as a pattern (`shop*.test`) lists nothing in either place.
 
 | Session | A WebSocket or a load ahead of a click |
 |---|---|
@@ -345,11 +346,25 @@ run: async ({ page, secrets }) => {
 **Redaction is by VALUE, on four surfaces**: `page.html()`, `page.console()`, `page.network()` URLs
 and `page.pageErrors()` — plus the HTTP leg's response body, which reaches an error `cause` and
 from there a dead-letter row that `x jobs show` prints. Three of those were unredacted until
-2026-08-25 while this package's own header promised all of them. **Every spelling of a value is
-redacted**: raw, percent-encoded (hex escapes in either case), form-encoded (`+` for a space) and HTML-escaped as text, as an
-attribute or by a template (`&#39;`) — a password in a query string is never the raw string.
+2026-08-25 while this package's own header promised all of them. **A value is found
+however its characters are written**, each one on its own: as it is, percent-encoded (`+` for a space
+included), escaped in JSON or a script, or escaped in HTML. `new URL()` escapes some characters and
+leaves others, a different set in each part of an address, so `hunter2/with space` arrives as
+`hunter2/with%20space`. Escaped twice is found too: an address in the query of another, JSON in an
+attribute. So is the value inside base64, as in a `Basic` header or a token's claims.
 
 **So is the error the run ends with** (`As of 33.5`), whoever threw it: message, stack, cause, `fix`, `meta` and the errors behind it. A refusal quotes the address it refused, and a key in a query string was in the log line, the dead-letter row and what a `recover` hook reads. An error your body catches and writes down itself is not: log its `code`.
+
+A `recover` hook and the job are handed that same error: its class, `code`, `retry` and methods are
+what the body threw. In a run that holds a secret, **what the error carries arrives as data**, names of
+fields included:
+
+| It carried | It arrives as |
+|---|---|
+| text, numbers, dates, arrays, plain objects, `Map`, `Set`, other errors | the same, redacted |
+| a `URL`, bytes, `Headers`, a query | its text, or its entries as a list |
+| a `Response` | `{ url, status, headers }`: its body is never kept, so read what you need before you throw |
+| an instance of a class | a plain object of its fields |
 
 A credential-bearing URL — a proxy exit, a provider's connect URL — hands the redaction set the
 whole URL, its password, its query, and only those query values and path segments that are
@@ -361,9 +376,13 @@ letters-and-digits run; or the id after `/devtools/browser/` or `/devtools/page/
 A `Secret` the run makes itself, `secret(code)`, is redacted from the moment it is typed or accepted
 into a prompt, whether or not `secrets:` names it.
 
-**Two stated limits.** A secret shorter than 4 characters is not redacted: a 3-character token would
-match too much ordinary page text to be safe to blank; declare a longer one. And a value typed in
-pieces, a code over six inputs, is not recognised in a page that shows the pieces.
+**What is not found:**
+
+| | |
+|---|---|
+| a secret shorter than 4 characters | it would match too much ordinary page text to be safe to blank: declare a longer one |
+| a value typed in pieces, a code over six inputs | in a page that shows the pieces |
+| a value made into another one | hashed, encrypted, compressed, in hex, base64 of base64, or in other letters, as a host name is lower-cased |
 
 Typing a `Secret`, or accepting a prompt with one, **taints the page**. A later `screenshot()` or `pdf()` is refused with `X_SCRAPE_SECRET_EXPOSED` — a screenshot of a filled login form *is* the password, in pixels, in object storage, forever. Refused rather than masked: a mask over pixels is a guess about layout, and `page.html()` already gives a redacted artifact that is exact.
 

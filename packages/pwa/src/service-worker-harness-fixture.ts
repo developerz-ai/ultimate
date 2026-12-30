@@ -227,6 +227,8 @@ export function swHarness() {
   const caches = new Map<string, StubCache>();
   /** What each listing of the caches waits for before it answers with the names there are by then. */
   let listing: () => Promise<void> = async () => {};
+  /** What the worker waits for before it is told which windows there are. */
+  let findingWindows: () => Promise<void> = async () => {};
   const cacheStorage = {
     async open(name: string): Promise<StubCache> {
       const existing = caches.get(name);
@@ -253,11 +255,13 @@ export function swHarness() {
     clients: {
       claim: async (): Promise<void> => undefined,
       // One window by default, with no URL; `openWindows` names the pages the worker controls.
-      matchAll: async () =>
-        (windows.length === 0 ? [undefined] : windows).map((url) => ({
+      matchAll: async () => {
+        await findingWindows();
+        return (windows.length === 0 ? [undefined] : windows).map((url) => ({
           url,
           postMessage: (data: unknown): void => void messages.push(data),
-        })),
+        }));
+      },
     },
     skipWaiting: async (): Promise<void> => {
       skippedWaiting += 1;
@@ -284,6 +288,9 @@ export function swHarness() {
     },
     listAfter: (wait: () => Promise<void>): void => {
       listing = wait;
+    },
+    findWindowsAfter: (wait: () => Promise<void>): void => {
+      findingWindows = wait;
     },
     advance: (ms: number): void => {
       now += ms;
@@ -385,9 +392,12 @@ export function swHarness() {
       await this.settled();
       return answer;
     },
-    /** Every `waitUntil` the worker has extended its events with, settled — the cache writes. */
+    /**
+     * Every `waitUntil` the worker has extended its events with, settled — the cache writes, and what
+     * was added while those were waited for. From here on a browser may stop the worker.
+     */
     async settled(): Promise<void> {
-      await Promise.allSettled(extended);
+      while (extended.size > 0) await Promise.allSettled(extended);
     },
     /** A request whose cache writes have landed before it returns — what most tests assert on. */
     async request(asked: string | SwRequest): Promise<Response> {

@@ -20,17 +20,19 @@ const isNullTest = (predicate: Predicate): boolean =>
   predicate.op === 'is-not-null' ||
   ((predicate.op === 'eq' || predicate.op === 'neq') && predicate.value === null);
 
+/** `inNone`: whether a `none` hop stands above this level. */
 export const screenPredicates = <Row>(
   entity: EntityCore<Row>,
   where: readonly Predicate[],
+  inNone = false,
 ): void => {
   for (const predicate of where) {
     if (isGroup(predicate)) {
-      screenPredicates(entity, orMembers(predicate));
+      screenPredicates(entity, orMembers(predicate), inNone);
       continue;
     }
     if (isHop(predicate)) {
-      screenVia(entity, predicate);
+      screenVia(entity, predicate, inNone);
       continue;
     }
     if (!isOperator(predicate.op)) {
@@ -99,13 +101,39 @@ export const settledWhere = (
     };
   });
 
+/** What a hop's column is compared as. `undefined` for a whole amount, which is several columns. */
+const comparedAs = (entity: EntityCore, column: string): string | undefined => {
+  const meta = columnFor(entity.$columns, column)?.$meta;
+  if (meta === undefined || meta.kind === 'money') return undefined;
+  if (meta.kind === 'array') return `array of ${meta.element?.$meta.kind ?? 'text'}`;
+  return meta.kind === 'bigint' ? 'integer' : meta.kind;
+};
+
+/**
+ * A hop under a `none` compares two columns of one kind. A text and a uuid have no `=` on Postgres,
+ * which refuses the statement, and in memory no row is found, so every row is answered and a write
+ * takes them all. A date and an instant have one that the session's time zone decides. A `via` alone
+ * finds nothing where kinds differ, and keeps the answer it shipped with.
+ */
+const assertOneKind = (source: EntityCore, target: EntityCore, hop: Predicate): void => {
+  const to = viaValue(hop).target;
+  const kind = comparedAs(source, hop.column);
+  if (kind !== undefined && kind === comparedAs(target, to)) return;
+  const said = (owner: EntityCore, column: string): string =>
+    `${owner.$name}.${column} (${columnFor(owner.$columns, column)?.$meta.kind ?? 'no column'})`;
+  throw predicateNodeInvalid(
+    source.$name,
+    `${hop.op} compares ${said(source, hop.column)} with ${said(target, to)}, and a none hop takes two columns of one kind, integer and bigint being one`,
+  );
+};
+
 /**
  * A `via` names two declared columns, neither of them sealed — a sealed value is ciphertext and the
  * hop would compare it to a plaintext the source never stores — and its inner level is screened as
  * the target's. Sealed columns are refused INSIDE it too: the target's sealing seam is not on this
  * read, so nothing would rewrite them.
  */
-const screenVia = <Row>(entity: EntityCore<Row>, predicate: Predicate): void => {
+const screenVia = <Row>(entity: EntityCore<Row>, predicate: Predicate, inNone: boolean): void => {
   const source = entity as EntityCore;
   const target = viaTarget(source, predicate);
   const { target: targetColumn, where } = viaValue(predicate);
@@ -125,8 +153,10 @@ const screenVia = <Row>(entity: EntityCore<Row>, predicate: Predicate): void => 
   };
   named(source, predicate.column);
   named(target, targetColumn);
+  const negated = inNone || predicate.op === 'none';
+  if (negated) assertOneKind(source, target, predicate);
   for (const column of leafColumns(where)) named(target, column);
-  screenPredicates(target, where);
+  screenPredicates(target, where, negated);
 };
 
 /** Every real column a level names, through its `or` groups but not into a nested `via`. */

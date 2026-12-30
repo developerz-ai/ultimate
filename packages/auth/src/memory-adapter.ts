@@ -227,6 +227,11 @@ export class MemoryAuthAdapter implements AuthAdapter {
     if (user === undefined || !sameFactor(user.mfaSecret, expected)) return null;
     if (goesOn !== undefined && this.#sessions.get(goesOn.from)?.userId !== userId) return null;
     if (goesOn?.spends !== undefined && !holdsCode(user, goesOn.spends)) return null;
+    // `id text primary key`: a `Map.set` over somebody else's session would sign them out.
+    const taken = goesOn && this.#sessions.get(goesOn.to.id);
+    if (taken !== undefined && taken.userId !== userId) {
+      throw authUniqueViolation('replaceSecondFactor', 'x_sessions', 'id');
+    }
     for (const [id, session] of this.#sessions) {
       if (session.userId === userId) this.#sessions.delete(id);
     }

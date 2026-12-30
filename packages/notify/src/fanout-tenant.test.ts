@@ -204,6 +204,36 @@ describe('unit · two orgs under one notifier key', () => {
     });
   }
 
+  test('a store that goes by what an event is about is asked about each event of a window', async () => {
+    for (const muted of ['one', 'two']) {
+      resetJobs();
+      let quiet: string | undefined;
+      installNotifyStores({
+        ledger: memoryDeliveryLedger(),
+        digest: memoryDigestStore(),
+        preferences: {
+          allowsMany: ({ recipients, event }) =>
+            (event.params as Week).week === quiet ? [] : recipients.map(({ id }) => id),
+        },
+      });
+      const told: string[] = [];
+      const handle = weekly(
+        deliveryChannel<Week>('email', ({ batch }) => {
+          told.push(...batch.map(({ params }) => params.week));
+        }),
+        '15m',
+      );
+      const runs = ['one', 'two'].map((week) => ({
+        run: driver<Week>({ runId: week }),
+        payload: { params: { orgId: 'org-a', week }, recipients: [{ id: 'ana' }] },
+      }));
+      for (const { run, payload } of runs) await run.once(handle, payload);
+      quiet = muted;
+      for (const { run, payload } of runs) await run.finish(handle, payload);
+      expect(told).toEqual(['one', 'two'].filter((week) => week !== muted));
+    }
+  });
+
   // The run that opened the window sends it, and an adapter or a gate that reads its own tables does so
   // by the org of `ctx`, or of the ambient one: the first org's rows used to answer for the second's.
   describe('a gate that goes by the caller', () => {

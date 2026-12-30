@@ -107,11 +107,14 @@ describe('unit · flake-hunt · file', () => {
 
 describe('unit · flake-hunt · close', () => {
   // The round it could not read may name the very test an issue is about to be closed for.
-  test('a round document it cannot read stops it before GitHub is asked anything', async () => {
+  test.each([
+    ['it cannot read', 'cut in half'],
+    ['that is not there', undefined],
+  ])('a round document %s stops it before GitHub is asked anything', async (_which, written) => {
     const dir = await mkdtemp(join(tmpdir(), 'ultimate-flake-hunt-'));
     try {
       const junk = join(dir, 'live-1.json');
-      await Bun.write(junk, 'cut in half');
+      if (written !== undefined) await Bun.write(junk, written);
       let asked = 0;
       const gh = async (): Promise<RunResult> => {
         asked += 1;

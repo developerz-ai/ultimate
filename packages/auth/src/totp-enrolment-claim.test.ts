@@ -11,7 +11,8 @@ import { authWriteFailed } from './errors';
 import { refusal } from './live-database-fixture';
 import { recoveryCodeHash, totpStep } from './mfa';
 import { completeMfa } from './mfa-challenge';
-import { openTotpSecret } from './mfa-secret';
+import type { MfaRequiredFor } from './mfa-enrolment';
+import { openTotpSecret, saveTotpSecret } from './mfa-secret';
 import { revokeUserSessions } from './revocation';
 import { AWAY, beforeFactorWrite, diesAfter, factorWorld, HOME } from './second-factor-fixture';
 import { onSessionEvent, type SessionEvent } from './session-events';
@@ -19,8 +20,8 @@ import { type ConfirmedTotpEnrolment, confirmTotpEnrolment } from './totp-enrolm
 
 const unwrap = <T>(value: T | null): T => value ?? expect.unreachable('the code was the right one');
 
-async function claimWorld() {
-  const world = await factorWorld();
+async function claimWorld(requiredFor?: MfaRequiredFor) {
+  const world = await factorWorld(requiredFor);
   const factorNow = async () => {
     const { mfaSecret, recoveryCodeHashes } =
       (await world.adapter.findUserById(world.id)) ?? expect.unreachable('the owner');
@@ -55,6 +56,38 @@ describe('two enrolments of one account at once', () => {
     // Whom it told "enrolled" is: that session is the one left, and it works.
     expect((await adapter.listSessions(id)).map((one) => one.id)).toEqual([first.session.id]);
     expect((await authenticate(auth, first.token)).roles).toEqual(['owner']);
+  });
+
+  test('a bare write that read none is refused once the owner has one: phone, codes and session stand', async () => {
+    const { auth, adapter, id, enter, phone, confirm, factorNow } = await claimWorld(() => true);
+    const mine = phone();
+    let done: ConfirmedTotpEnrolment | null = null;
+    beforeFactorWrite(adapter, async () => {
+      done = await confirm((await enter(HOME)).actor, mine);
+    });
+    const refused = await caught(() => saveTotpSecret(auth, id, phone().secret));
+    expect(refused?.code).toBe('X_MFA_REQUIRED');
+    expect(refused?.cause).toContain('while this call was under way');
+    const kept = unwrap(done as ConfirmedTotpEnrolment | null);
+    expect(await factorNow()).toEqual({
+      secret: mine.secret,
+      codes: kept.recoveryCodes.map(recoveryCodeHash),
+    });
+    expect((await authenticate(auth, kept.token)).roles).toEqual(['owner']);
+  });
+
+  test('the bare write ends the sessions in the step that stores it, or is refused with nothing changed', async () => {
+    const { auth, adapter, id, enter, phone, factorNow } = await claimWorld(() => true);
+    const { token } = await enter(HOME);
+    const { secret } = phone();
+    const older = { ...auth, adapter: adapterWith(adapter, { replaceSecondFactor: undefined }) };
+    expect((await caught(() => saveTotpSecret(older, id, secret)))?.code).toBe('X_CONFIG_INVALID');
+    expect((await authenticate(auth, token)).id).toBe(id);
+    const dying = diesAfter(auth, 'replaceSecondFactor');
+    void saveTotpSecret(dying.auth, id, secret);
+    await dying.died;
+    expect(await factorNow()).toEqual({ secret, codes: [] });
+    expect(await adapter.listSessions(id)).toEqual([]);
   });
 
   test('an adapter with no such write is refused, and no code of the owner’s is spent on it', async () => {
@@ -162,11 +195,37 @@ describe('two enrolments of one account at once', () => {
       });
       expect((await caught(() => confirm(owner.actor, phone())))?.code).toBe('X_MFA_REQUIRED');
       const to = (other as ConfirmedTotpEnrolment | null)?.session.id ?? 'nobody won';
-      // The session that goes on moves first, and then every other one is over.
+      // Every other one is over, and then what hangs off the one that goes on moves to its new id.
       expect(heard).toEqual([
+        { kind: 'ended-for-user', userId: id, keepSessionId: from },
         { kind: 'rotated', userId: id, from, to },
-        { kind: 'ended-for-user', userId: id, keepSessionId: to },
       ]);
+    } finally {
+      release();
+    }
+  });
+
+  test('whoever signs in with the new authenticator while a listener is slow stays signed in', async () => {
+    const { auth, adapter, id, enter, phone, confirm } = await claimWorld();
+    const [owner, mine] = [await enter(HOME), phone()];
+    const heard: string[] = [];
+    const fresh: LoginResult[] = [];
+    const release = onSessionEvent(async ({ kind }) => {
+      heard.push(kind);
+      if (kind !== 'rotated') return;
+      const challenge = String((await caught(() => enter(AWAY)))?.meta?.['challenge']);
+      fresh.push(await completeMfa(auth, challenge, mine.code(1)));
+    });
+    try {
+      const done = unwrap(await confirm(owner.actor, mine));
+      const [second] = fresh;
+      if (second === undefined) return expect.unreachable('the listener signed nobody in');
+      expect((await authenticate(auth, second.token)).roles).toEqual(['owner']);
+      expect((await adapter.listSessions(id)).map((one) => one.id).sort()).toEqual(
+        [done.session.id, second.session.id].sort(),
+      );
+      // Nor is it said to be over, to whoever keeps something per session.
+      expect(heard).toEqual(['ended-for-user', 'rotated']);
     } finally {
       release();
     }
@@ -232,27 +291,23 @@ describe('two enrolments of one account at once', () => {
     expect(twice.asked()).toBe(3);
   }, 30_000);
 
-  test('a store that is away after the write fails no enrolment: the codes are still to be shown', async () => {
-    const { auth, adapter, enter, phone } = await claimWorld();
+  test('one that never works fails no enrolment either: the codes are still to be shown, and it is logged', async () => {
+    const { auth, enter, phone, confirm } = await claimWorld();
     const { actor } = await enter(HOME);
-    const { secret, code } = phone();
-    const away: Auth = {
-      ...auth,
-      adapter: adapterWith(adapter, {
-        deleteOtherSessions: async () => {
-          throw authWriteFailed('deleteOtherSessions', 'x_sessions');
-        },
-      }),
-    };
     const lines: string[] = [];
-    const release = installLogSink((line) => void lines.push(line));
+    const releases = [
+      installLogSink((line) => void lines.push(line)),
+      onSessionEvent(({ kind }) => {
+        if (kind === 'ended-for-user') throw authWriteFailed('the push store', 'x_push');
+      }),
+    ];
     try {
-      const done = unwrap(await confirmTotpEnrolment(away, { actor, secret, code: code() }));
+      const done = unwrap(await confirm(actor, phone()));
       expect(done.recoveryCodes).toHaveLength(10);
       expect((await authenticate(auth, done.token)).roles).toEqual(['owner']);
       expect(lines.join('')).toContain('auth.session.check_after_commit_failed');
     } finally {
-      release();
+      for (const release of releases) release();
     }
   }, 10_000);
 });

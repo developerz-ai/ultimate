@@ -148,6 +148,48 @@ describe('styleValue, over values off a row', () => {
     expect(styleValue({ '--v': 'image-set(url(a.png) 1x)' })).toBe('--v:image-set(url(a.png) 1x)');
   });
 
+  test('an escaped mark is a character of a name, in a value and in the name of a property', () => {
+    for (const value of [
+      'calc(var(--spacing-2\\.5) * 2)',
+      'var(--w-1\\/2)',
+      'Font\\ Awesome\\ 5',
+      'caf\\é',
+      'red\\;top:0',
+      'a\\(b',
+      'a\\\\',
+      'a\\ ',
+      // Neither begins what it would with no escape: the string after it is a whole one.
+      '\\"a"b;c"',
+      '\\/* "a;b"',
+    ]) {
+      expect(styleValue({ '--v': value, display: 'none' })).toBe(`--v:${value};display:none`);
+    }
+    expect(styleValue({ '--spacing-2\\.5': '1rem', '--w-1\\/2': '50%' })).toBe(
+      '--spacing-2\\.5:1rem;--w-1\\/2:50%',
+    );
+  });
+
+  test('an escape that may spell a letter, reaches past the value or ends what it seems to, does not', () => {
+    for (const value of [
+      'a\\',
+      'a\\\\\\',
+      'a\\\nb',
+      '\\75\\.rl(a"b);top:0;x:"c)',
+      '\\.\\75rl(a"b);top:0;x:"c)',
+      '\\\\;top:0',
+      '\\"a;b"',
+      // One name to CSS, so a function: its bracket and what a url would hide are both open.
+      '\\.url(a{b)',
+      '\\ url(/*)',
+      'url\\(a;b)',
+    ]) {
+      expect(styleValue({ '--v': value, display: 'none' })).toBe('display:none');
+    }
+    for (const name of ['--a\\', '--a\\75', '--a\\\\;top', '--a\\\n']) {
+      expect(styleValue({ [name]: 1, top: 0 })).toBe('top:0');
+    }
+  });
+
   test('a name is one name', () => {
     for (const name of ['color:red;position', 'a/*', 'a[', 'a\\', '@media', '']) {
       expect(styleValue({ [name]: 'fixed', top: 0 })).toBe('top:0');
@@ -170,9 +212,72 @@ describe('styleValue, over values off a row', () => {
     }
   });
 
+  test('a NUL is part of a name to CSS, so the url after one is none, and its comment is open', () => {
+    // On the page the first value opened a bracket and a comment, the second one's string closed both,
+    // and the element was `position: fixed`.
+    const row = { '--a': '\0url(/*)', '--b': '"*/);position:fixed;--x:"' };
+    expect(styleValue(row)).toBe('--b:"*/);position:fixed;--x:"');
+    expect(styleValue({ '--v': 'a\0url(a.png)' })).toBeNull();
+    // Beside one that is a url: the characters no name holds.
+    for (const before of ['', ' ', '\n', ',', '(', '/', '1%', ':']) {
+      const value = `${before}url(a;b)${before === '(' ? ')' : ''}`;
+      expect(styleValue({ '--v': value })).toBe(`--v:${value}`);
+    }
+  });
+
+  test('what is judged is what is written: a value is turned to text once', () => {
+    let asked = 0;
+    const turning = {
+      toString: () => {
+        asked += 1;
+        return asked === 1 ? 'red' : COLOUR;
+      },
+    };
+    expect(styleValue({ color: turning })).toBe('color:red');
+    expect(asked).toBe(1);
+  });
+
+  test('a comment that ends in the value is the value; one that does not, or hides an end, is not', () => {
+    for (const value of [
+      'calc(100% /* gutter */ - 1rem)',
+      '/* a;b "c ( url( */ red',
+      'red /***/',
+      'url(/*) /* ) */',
+      '"/*" /* " */',
+      // No name joins across a comment: `rl(` is a function, whose string is closed.
+      'u/**/rl(a"b);top:0;x:"c)',
+    ]) {
+      expect(styleValue({ '--v': value, display: 'none' })).toBe(`--v:${value};display:none`);
+    }
+    for (const value of [
+      'red /* open',
+      'red /*/',
+      '/* a */ red;top:0',
+      '/* a */ red /* b',
+      '"/*" ; top:0 /* " */',
+      'url(/* ) ;top:0; */)',
+      '/* " */ "a;b',
+    ]) {
+      expect(styleValue({ '--v': value, display: 'none' })).toBe('display:none');
+    }
+  });
+
   test('a long hostile value is judged in a line, not a square', () => {
     const started = performance.now();
-    for (const piece of ['url(', '"', '/*', '\\', "'", 'url("', '(', ')']) {
+    for (const piece of [
+      'url(',
+      '"',
+      '/*',
+      '\\',
+      "'",
+      'url("',
+      '(',
+      ')',
+      '/**/',
+      '/*/',
+      '*/',
+      '\\.',
+    ]) {
       styleValue({ color: `${piece.repeat(100_000)};` });
     }
     styleValue({ color: `;url(${' '.repeat(200_000)}` });

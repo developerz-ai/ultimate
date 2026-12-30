@@ -4,6 +4,19 @@
 
 import type { CdpPageLike } from './cdp-port';
 
+/**
+ * A tab the site opened, or the one it was opened from. A file keeps the tab it began in, so whose
+ * the file is outlives the tab.
+ */
+export interface SiteTab {
+  readonly opener: SiteTab | undefined;
+  readonly born: number;
+  /** The library's page of it, once it was told; nothing for a tab that closed before that. */
+  readonly loaded: Promise<CdpPageLike | undefined>;
+  /** The run's page of it, once it holds one: `handedOut` alone sets it. */
+  held: CdpPageLike | undefined;
+}
+
 export interface TabBook {
   /** The next number of the one count that orders triggers, tabs and downloads. */
   tick(): number;
@@ -14,14 +27,16 @@ export interface TabBook {
   /** The site opened `id` from `opener`, told the moment it did. */
   opened(id: string, opener: string): void;
   closed(id: string): void;
-  /** When `id` opened, or nothing for a tab this browser never told of. */
-  bornAt(id: string | undefined): number | undefined;
-  /** `popup()` gave the run `id` as `page`, opened from `from`. */
-  handedOut(id: string | undefined, page: CdpPageLike, from: CdpPageLike): void;
-  /** `id`, the tab that opened it, and so on up: read while they are open, a file's tab closes. */
-  family(id: unknown): readonly string[];
-  /** The nearest of a family the run holds a page of. */
-  heldBy(family: readonly string[]): CdpPageLike | undefined;
+  /** The library has a page of `id`. Its tab, or nothing for one this browser never told of. */
+  told(id: string | undefined, page: CdpPageLike): SiteTab | undefined;
+  /** Whether the opener of `tab` opened another before it, after `since`, that is still loading. */
+  waitsForEarlier(tab: SiteTab, since: number): boolean;
+  /** `popup()` gave the run `tab` as `page`, opened from `from`. */
+  handedOut(tab: SiteTab | undefined, page: CdpPageLike, from: CdpPageLike): void;
+  /** The tab `id` names, while it is open. */
+  tabOf(id: unknown): SiteTab | undefined;
+  /** The run's page of `tab`, or of the nearest that opened it. */
+  heldBy(tab: SiteTab | undefined): CdpPageLike | undefined;
   /** Brings the tab forward, when another may be in front of it. */
   toFront(page: CdpPageLike): Promise<void>;
 }
@@ -43,14 +58,30 @@ export async function targetIdOf(page: CdpPageLike): Promise<string | undefined>
   }
 }
 
+interface OpenTab extends SiteTab {
+  told: boolean;
+  readonly load: (page: CdpPageLike | undefined) => void;
+}
+
 export function tabBook(first: CdpPageLike): TabBook {
   let count = 0;
   let front: CdpPageLike | undefined = first;
   /** Moves of the site's own, so one that lands while a tab is brought forward is not forgotten. */
   let moves = 0;
   const marks = new WeakMap<CdpPageLike, number>();
-  const tabs = new Map<string, { readonly opener: string; readonly born: number }>();
-  const pages = new Map<string, CdpPageLike>();
+  const tabs = new Map<string, OpenTab>();
+  const add = (id: string, opener: SiteTab | undefined, born: number): OpenTab => {
+    const { promise: loaded, resolve: load } = Promise.withResolvers<CdpPageLike | undefined>();
+    const tab: OpenTab = { opener, born, loaded, load, held: undefined, told: false };
+    tabs.set(id, tab);
+    return tab;
+  };
+  /** The one it was opened from, which the browser tells of only as an opener. */
+  const root = (id: string): OpenTab => {
+    const tab = add(id, undefined, 0);
+    tab.load(undefined);
+    return tab;
+  };
   const moved = (): void => {
     front = undefined;
     moves += 1;
@@ -64,32 +95,39 @@ export function tabBook(first: CdpPageLike): TabBook {
     mark: (page) => void marks.set(page, tick()),
     markOf: (page) => marks.get(page) ?? 0,
     opened(id, opener): void {
-      tabs.set(id, { opener, born: tick() });
+      add(id, tabs.get(opener) ?? root(opener), tick());
       moved();
     },
     closed(id): void {
-      pages.delete(id);
+      tabs.get(id)?.load(undefined);
       if (tabs.delete(id)) moved();
     },
-    bornAt: (id) => (id === undefined ? undefined : tabs.get(id)?.born),
-    handedOut(id, page, from): void {
-      if (id === undefined) return;
-      pages.set(id, page);
-      const opener = tabs.get(id)?.opener;
-      if (opener !== undefined) pages.set(opener, from);
+    told(id, page): SiteTab | undefined {
+      const tab = id === undefined ? undefined : tabs.get(id);
+      if (tab === undefined) return undefined;
+      tab.told = true;
+      tab.load(page);
+      return tab;
     },
-    family(id): readonly string[] {
-      const found: string[] = [];
-      let next = typeof id === 'string' ? id : undefined;
-      while (next !== undefined && !found.includes(next)) {
-        found.push(next);
-        next = tabs.get(next)?.opener;
-      }
-      return found;
+    waitsForEarlier: (tab, since) =>
+      [...tabs.values()].some(
+        (each) =>
+          each.opener !== undefined &&
+          each.opener === tab.opener &&
+          !each.told &&
+          each.born > since &&
+          each.born < tab.born,
+      ),
+    handedOut(tab, page, from): void {
+      if (tab === undefined) return;
+      tab.held = page;
+      if (tab.opener !== undefined) tab.opener.held = from;
     },
-    heldBy(family): CdpPageLike | undefined {
-      const id = family.find((each) => pages.has(each));
-      return id === undefined ? undefined : pages.get(id);
+    tabOf: (id) => (typeof id === 'string' ? tabs.get(id) : undefined),
+    heldBy(tab): CdpPageLike | undefined {
+      let next = tab;
+      while (next !== undefined && next.held === undefined) next = next.opener;
+      return next?.held;
     },
     async toFront(page): Promise<void> {
       if (front === page) return;

@@ -113,6 +113,25 @@ describe('aggregateBy on the chain', () => {
     ]);
   });
 
+  test('a column the call may not have asked for is optional on the row, as it is in the answer', async () => {
+    const n = { n: { fn: 'count' } } as const;
+    const key = 'method' as 'method' | 'status';
+    const [one] = await chain().aggregateBy([key], n);
+    const chosen: ('method' | 'status')[] = ['method'];
+    const [any] = await chain().aggregateBy(chosen, n);
+    for (const row of [one, any]) {
+      if (row === undefined) expect.unreachable('no group');
+      // @ts-expect-error nobody said that `status` was asked for
+      expect(() => row.status.toUpperCase()).toThrow(TypeError);
+      expect(Object.keys(row).sort()).toEqual(['method', 'n']);
+    }
+    // Beside it, one that was: promised, whatever `key` is.
+    const [both] = await chain().aggregateBy(['status', key], n);
+    if (both === undefined) expect.unreachable('no group');
+    const status: string = both.status;
+    expect(status).toBe('open');
+  });
+
   test('a bucket is a Date on the row, a currency its own column', async () => {
     const rows = await chain().aggregateBy(
       ['total.currency'],
@@ -130,7 +149,7 @@ describe('aggregateBy on the chain', () => {
     const maybe: { readonly bucket?: Bucket } = {};
     const n = { n: { fn: 'count' as const } };
     const written = (): unknown =>
-      chain().aggregateBy<'status', typeof n, Bucket>(
+      chain().aggregateBy<readonly ['status'], typeof n, Bucket>(
         ['status'],
         n,
         // @ts-expect-error the caller decides first: with a bucket, or without one
@@ -368,6 +387,8 @@ describe('every seam between the chain and the driver', () => {
         open: { fn: 'countDistinct', column: 'status', where: [['status', 'eq', 'open']] },
       }),
     ).toEqual({ methods: 1, open: 1 });
+    const named = JSON.parse('{ "__proto__": { "fn": "countDistinct", "column": "method" } }');
+    expect(Object.entries(await store.aggregate(named))).toEqual([['__proto__', 1]]);
     const error = await caught(() => store.aggregateBy(['status'], { n: { fn: 'count' } }));
     expect(error.code).toBe('X_AGGREGATE_UNSUPPORTED');
   });

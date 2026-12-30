@@ -265,6 +265,8 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
       // which the stack promotes into the LRU on the CALLER's ttl — a row one millisecond from
       // death handed a fresh five minutes, one tier closer to the request.
       if ('kind' in lease && lease.kind === 'reaped') return undefined;
+      // Counted from here: the second look at the generations below takes time off it too.
+      const expiresAt = 'ms' in lease ? nowMs(clock) + lease.ms : undefined;
       try {
         // `decodeCacheValue`, not `JSON.parse`: the LRU decodes with the same codec, so a `Date`
         // promoted out of here is a `Date` there too. Plain JSON written before the codec reads as-is.
@@ -281,7 +283,7 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
         return {
           value: parsed.v as T,
           tags: entryTags,
-          ...('ms' in lease ? { expiresAt: nowMs(clock) + lease.ms } : {}),
+          ...(expiresAt === undefined ? {} : { expiresAt }),
         };
       } catch {
         // A poisoned value is a miss, never a 500. Redis TTL will reap it.

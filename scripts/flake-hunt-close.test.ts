@@ -4,7 +4,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { tempTrees } from '../packages/testing/src/temp-tree';
 import { closeQuiet } from './flake-hunt-close';
-import type { RoundDoc } from './flake-hunt-round';
+import type { HuntSuite, RoundDoc } from './flake-hunt-round';
+import { HUNT_ROUNDS } from './flake-hunt-round';
 import type { RunResult } from './lib/run';
 
 const trees = tempTrees();
@@ -20,18 +21,16 @@ const answer = (output = '', ok = true): RunResult => ({
 });
 
 const FILE = 'packages/a.test.ts';
-/** Sixteen quiet orders of `unit`: this hunt's own rounds, for `gh` holds no older ones here. */
-const quiet: readonly RoundDoc[] = Array.from({ length: 16 }, (_, at) => ({
-  suite: 'unit',
-  seed: at + 1,
-  round: 1,
-  ok: true,
-  complete: true,
-  failures: [],
-  findings: [],
-  rerun: '',
-  tail: '',
-}));
+const roundOf = (suite: HuntSuite, round: number, complete: boolean): RoundDoc => ({
+  ...{ suite, round, complete, seed: round, ok: true },
+  ...{ failures: [], findings: [], rerun: '', tail: '' },
+});
+/** One hunt whose first `count` rounds of `unit` were quiet, the others cut short: `gh` holds none here. */
+const hunted = (count: number): readonly RoundDoc[] => [
+  ...Array.from({ length: 16 }, (_, at) => roundOf('unit', at + 1, at < count)),
+  ...HUNT_ROUNDS.map((round) => roundOf('live', round, false)),
+];
+const quiet = hunted(16);
 const BOT = { login: 'github-actions', __typename: 'Bot' };
 
 /** GitHub with the issues `titles`, numbered from 1; `refuse` is a piece of the call it turns down. */
@@ -99,6 +98,15 @@ describe('unit · flake-hunt · close', () => {
     expect(wrote[0]).toContain('16 rounds of `unit`');
   });
 
+  test('a round of this very hunt that never arrived: no quiet test is closed over it', async () => {
+    const { wrote, gh } = github([title]);
+    const rounds = quiet.filter((one) => one.suite !== 'live' || one.round !== 2);
+    const done = await judge(gh, { rounds });
+
+    expect(done.kept[0]).toContain('of which not every round could be read');
+    expect(wrote).toEqual([]);
+  });
+
   test('a dry run says so and writes nothing', async () => {
     const { wrote, gh } = github([title]);
     const done = await judge(gh, { dryRun: true });
@@ -137,7 +145,7 @@ describe('unit · flake-hunt · close · what is said while it judges', () => {
 });
 
 describe('unit · flake-hunt · close · a test that left the tree', () => {
-  const one = quiet.slice(0, 1);
+  const one = hunted(1);
   const last = async (title: string): Promise<string> => {
     const { wrote, gh } = github([title]);
     const done = await judge(gh, { rounds: one });

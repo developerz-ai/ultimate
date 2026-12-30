@@ -21,6 +21,7 @@ import type { EventLookup } from './steps';
 import type { FleetSlots } from './worker-fleet-slots';
 import { handBack } from './worker-hand-back';
 import { takenOverSteps } from './worker-takeover';
+import { stoppedUnder } from './worker-tally';
 
 export interface RunClaimedOptions {
   readonly driver: JobDriver;
@@ -96,7 +97,7 @@ const FAILED_OUTCOMES: ReadonlySet<JobExecution['outcome']> = new Set([
 ]);
 
 const failureOf = (execution: JobExecution): { readonly error: unknown } | undefined =>
-  FAILED_OUTCOMES.has(execution.outcome) && execution.cancelled !== true
+  FAILED_OUTCOMES.has(execution.outcome) && !stoppedUnder(execution)
     ? { error: execution.error ?? execution.outcome }
     : undefined;
 

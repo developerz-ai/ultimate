@@ -11,7 +11,6 @@ import type { NotifyChannel } from './channel';
 import type { DigestSlot } from './digest';
 import type { EventGate } from './fanout-gate';
 import { allowedBy, allowedEvents, eventGate } from './fanout-gate';
-import { keyedBefore } from './fanout-upgrade';
 import type { Turn, Walk } from './fanout-walk';
 import { chunksOf, countStep, NOBODY } from './fanout-walk';
 import type { NotifyEvent, Recipient } from './notification';
@@ -182,29 +181,28 @@ async function flushDigest<Params>(
           answer.skipped += 1;
           continue;
         }
-        // The window, not the event: a digest is one delivery for many events, so its ledger
-        // identity is the slot plus the window it closed. Two different windows for the same
-        // recipient are two deliveries and must not dedupe into one. THIS recipient's end,
-        // never the run's maximum: two runs whose maxima coincide would share one key.
-        const claim = {
-          notifier: plan.name,
-          key: `digest:${slotFor(recipient.id).group}:${String(endsAt)}`,
-          recipient: recipient.id,
-          channel: channel.name,
-          tenant: walk.tenant,
-        };
         const sent = await attemptDelivery(
           {
             ledger: notifyStores().ledger,
-            claim,
+            // The window, not the event: a digest is one delivery for many events, so its ledger
+            // identity is the slot plus the window it closed. Two different windows for the same
+            // recipient are two deliveries and must not dedupe into one. THIS recipient's end,
+            // never the run's maximum: two runs whose maxima coincide would share one key.
+            claim: {
+              notifier: plan.name,
+              key: `digest:${slotFor(recipient.id).group}:${String(endsAt)}`,
+              recipient: recipient.id,
+              channel: channel.name,
+              tenant: walk.tenant,
+            },
             notifier: plan.name,
             channel: channel.name,
             recipients: 1,
             ctx,
-            send: async (abort) =>
+            send: (abort, orgless = true) =>
               channel.deliver({
                 ...{ ctx, recipient, event: newest, batch: events, signal: abort },
-                ...(await keyedBefore(walk, claim)),
+                orglessKey: orgless && walk.begunBefore,
                 tenantOf: (event) => plan.tenantFor(event.params),
               }),
           },

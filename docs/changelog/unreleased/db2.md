@@ -13,6 +13,12 @@
 - `@ultimat3/db`: the `fix:` of a refusal that is not the statement's fault says what to do. A standby, a server that was stopping or starting, a row whose partition is not made yet and a default partition in the way of `partitions()` all said "fix the SQL or the data it names".
 - `@ultimat3/db`: a transaction that waited for a server that accepts no connection said that every connection of the pool was in use. It says that the database accepted none.
 
+- `@ultimat3/storage`: `streamRange()` on S3 answers the bytes asked for or `X_STORAGE_READ_FAILED`. An endpoint that ignores `Range` sends the whole object, and its first bytes were handed out as the slice.
+- The migrate step builds an index of a large framework table `concurrently`: the audit trail, the notification inbox and sign-in tokens take writes while it runs. A build that was cut off is dropped and built again. See [Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading#3350-not-breaking-but-you-will-see-it).
+- `x db gen` no longer gives a unique index that a foreign key uses the name of one of your views while it is rebuilt.
+- `@ultimat3/entity`: the `fix:` of a refused `updateAll()` or `deleteAll()` keeps the rest of the chain. Pasted as it was, it wrote rows that the other filters kept out.
+- `@ultimat3/entity`: on a store of your own, a measure may be named `__proto__`, as on Postgres and in memory. It was missing from the answer.
+
 ### Changed
 
 - `@ultimat3/db`: a function handed to `tx.onCommit` or `tx.onRollback` that throws is one `error` line,

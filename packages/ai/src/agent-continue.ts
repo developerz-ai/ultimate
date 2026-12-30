@@ -232,7 +232,7 @@ export function sealTranscript(
   binding: TranscriptBinding,
   state: Pick<AgentTranscript, 'messages' | 'turns' | 'usage' | 'cost' | 'compacted' | 'pending'>,
 ): AgentTranscript {
-  const fields: Omit<AgentTranscript, 'sig'> = {
+  const written: Omit<AgentTranscript, 'sig'> = {
     v: TRANSCRIPT_VERSION,
     agent: binding.agent,
     model: binding.model,
@@ -247,6 +247,9 @@ export function sealTranscript(
       ? {}
       : { pending: state.pending }),
   };
+  // Signed as the JSON an app stores: a -0 or an infinity in a tool's arguments is written
+  // otherwise, and a handle signed before that came back as one somebody had edited.
+  const fields = JSON.parse(JSON.stringify(written)) as typeof written;
   const sealed = { ...fields, sig: signatureOf(fields) };
   // Thinking is what a handle can go on without: one it alone takes over the ceiling is written
   // without it, rather than as a handle the next `.continue()` refuses.
@@ -355,7 +358,6 @@ export function screenTranscript(binding: TranscriptBinding, raw: unknown): Agen
   if (messages.length < 1) refuse('it holds no message');
   const pending = pendingOf(handle['pending']) ?? refuse('its pending calls are not a list of ids');
   const waiting = new Set(pending);
-  const declared = new Set(binding.tools);
   let open: ReadonlySet<string> = new Set();
   const screened = messages.map((entry: unknown, index: number): AiMessage => {
     const message = recordOf(entry) ?? refuse(`messages[${index}] is not an object`);
@@ -382,11 +384,6 @@ export function screenTranscript(binding: TranscriptBinding, raw: unknown): Agen
     }
     if (role === 'assistant' && answered.size > 0) {
       refuse(`messages[${index}] is an assistant message carrying a tool result`);
-    }
-    for (const block of blocks) {
-      if (block.type === 'tool_use' && !declared.has(block.name)) {
-        refuse(`messages[${index}] calls "${block.name}", which this agent does not declare`);
-      }
     }
     open = new Set(
       role === 'user' && last

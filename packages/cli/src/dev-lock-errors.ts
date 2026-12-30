@@ -48,6 +48,22 @@ export class DevStateUnwritableError extends UltimateError {
 }
 
 /**
+ * Another claim, judgement or clear of the same lock has not ended: each takes milliseconds, so its
+ * process was stopped half way. Never gone around: once it goes on, it takes a claim made meanwhile
+ * for a stale one. Nothing says which process it is, only where to look.
+ */
+export class DevClaimBusyError extends UltimateError {
+  constructor(input: { readonly stateDir: string; readonly path: string }) {
+    super({
+      code: 'X_DEV_ALREADY_RUNNING',
+      cause: `another x dev or x stop is in the middle of taking or clearing the dev lock of ${input.stateDir} and does not go on — a process that was stopped there, most often in a paused container over this folder`,
+      fix: `docker ps --filter status=paused   # docker unpause the one that has this folder; none: fuser ${quoteArg(input.path)} names the process here. Then run this again`,
+      meta: { stateDir: input.stateDir },
+    });
+  }
+}
+
+/**
  * The port is bound by something that is not us. Named separately from the lock case because the
  * remedy is different: a stranger's port is worked around with `--port`, while a second `x dev` on
  * this checkout is not a port problem at all and moving it would still fail on the database.

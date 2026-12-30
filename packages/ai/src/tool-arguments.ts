@@ -16,7 +16,8 @@ import type { Money } from '@ultimat3/money';
 import { AiProviderUnexpectedError, LlmToolArgumentsError } from './answer-errors';
 import { billedCall } from './billed';
 import type { ModelId } from './models';
-import { isTruncated, type StopReason, type TokenUsage } from './provider';
+import type { GenerateResult, StopReason, StreamChunk, TokenUsage } from './provider';
+import { isTruncated } from './provider';
 
 /** A tool call whose arguments could not be read. Never the text: it is the model's, unscreened. */
 export interface MalformedToolCall {
@@ -57,6 +58,18 @@ export function parseToolArguments(raw: string): Record<string, unknown> | undef
 const cutsACall = (reason: StopReason): boolean => reason === 'refusal' || isTruncated(reason);
 
 /**
+ * How a stream ends, once its provider has read the whole turn and found it good: the calls, then
+ * the result. Never sooner: a lost connection or a discarded turn failed a call already acted on.
+ * A turn that was cut or refused hands over none, and `done` still lists what arrived of it.
+ */
+export function* lastChunks(result: GenerateResult): Iterable<StreamChunk> {
+  if (!cutsACall(result.stopReason)) {
+    for (const call of result.toolCalls) yield { type: 'tool-call', call };
+  }
+  yield { type: 'done', result };
+}
+
+/**
  * Refuse a FINISHED turn that carried unreadable arguments. Called by a provider once usage is
  * known — on a stream that is the last frame, long after the call closed — so the error can say
  * what the answer cost. A truncated or refused turn passes: its fragments were already dropped, and
@@ -69,6 +82,8 @@ export function assertToolArguments(turn: {
   readonly malformed: readonly MalformedToolCall[];
   readonly usage: TokenUsage;
   readonly cost: Money;
+  /** What `cost` was before it was rounded up. */
+  readonly costExact: Money;
   /** The raw finish reason, when the wire did not know it (`openai-wire.ts`). */
   readonly unknownFinish?: string | undefined;
 }): void {
@@ -84,7 +99,7 @@ export function assertToolArguments(turn: {
       provider: turn.provider,
       model: turn.model,
       reason: unknown,
-      billed: billedCall(turn.usage, turn.cost),
+      billed: billedCall(turn.usage, turn.cost, turn.costExact),
     });
   }
   const first = turn.malformed[0];
@@ -95,6 +110,6 @@ export function assertToolArguments(turn: {
     tool: first.name,
     chars: first.chars,
     unkeyed: first.unkeyed === true,
-    billed: billedCall(turn.usage, turn.cost),
+    billed: billedCall(turn.usage, turn.cost, turn.costExact),
   });
 }

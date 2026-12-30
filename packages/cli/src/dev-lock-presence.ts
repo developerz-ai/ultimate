@@ -10,6 +10,7 @@ import { closeSync, openSync, readFileSync, readlinkSync } from 'node:fs';
 import { hostname } from 'node:os';
 // why: Bun ships no path API.
 import { basename, dirname, join } from 'node:path';
+import { DevClaimBusyError } from './dev-lock-errors';
 import { flockBinding } from './heavy-flock';
 import { quoteArg } from './shell-quote';
 
@@ -81,26 +82,21 @@ export const lockedHost = (): LockedHost =>
   });
 
 /**
- * Whether a pid in `lock` is numbered as this process's own is. Both the name and the namespace: a
- * machine and its container may share the first, and two machines share the second. A lock from
- * before either was written says neither, and is read as written here.
+ * Whether a pid in `lock` is one of this process's numbering: asked before any of them is looked up,
+ * compared with this process's own or signalled. The namespace alone says it, as a laptop's name
+ * changes with its network while its pids do not. A lock from before either was written says neither,
+ * and is read as written here.
  */
-export const writtenHere = (lock: LockedHost): boolean => {
-  if (lock.host === undefined && lock.pidns === undefined) return true;
-  const here = lockedHost();
-  return lock.host === here.host && lock.pidns === here.pidns;
-};
+export const pidsAreHere = (lock: LockedHost): boolean =>
+  (lock.host === undefined && lock.pidns === undefined) || lock.pidns === lockedHost().pidns;
 
 /**
  * `work` with every other claim, judgement and clear of this dev lock waiting, whatever namespace it
  * runs in: a lock is published an instant before it is held, and a judge in between took it for one
- * nobody has. `alone` is false when somebody was stopped inside theirs (a paused container) and the
- * wait ran out; where nothing can be locked it is true, and pids decide as they did.
+ * nobody has. Never beside one that was stopped inside theirs (a paused container): it goes on from
+ * there, and takes what was claimed meanwhile for stale. Where nothing can be locked, pids decide.
  */
-export async function claimsOneAtATime<T>(
-  stateDir: string,
-  work: (alone: boolean) => Promise<T>,
-): Promise<T> {
+export async function claimsOneAtATime<T>(stateDir: string, work: () => Promise<T>): Promise<T> {
   const binding = await flockBinding();
   let fd: number | undefined;
   let alone = true;
@@ -118,7 +114,8 @@ export async function claimsOneAtATime<T>(
         alone = true;
       }
     }
-    return await work(alone);
+    if (!alone) throw new DevClaimBusyError({ stateDir, path: join(stateDir, CLAIM_FILE) });
+    return await work();
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -157,16 +154,12 @@ export function dropPresence(stateDir: string): void {
 
 /**
  * Whether `lock` was written elsewhere and is still held there. Asked inside `claimsOneAtATime`, and
- * once its pid is no running process here: a laptop's name changes with its network, its pids do
- * not. Beside a claim that was stopped half way (`alone` false) the answer is yes: it may be that one.
+ * once its pid is no running process of this numbering, which another machine's may share.
  */
-export async function heldElsewhere(
-  stateDir: string,
-  lock: LockedHost,
-  alone: boolean,
-): Promise<boolean> {
-  if (writtenHere(lock)) return false;
-  if (!alone) return true;
+export async function heldElsewhere(stateDir: string, lock: LockedHost): Promise<boolean> {
+  if (pidsAreHere(lock) && (lock.host === undefined || lock.host === lockedHost().host)) {
+    return false;
+  }
   const binding = await flockBinding();
   if (!binding.ok) return false;
   let fd: number | undefined;

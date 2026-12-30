@@ -3,7 +3,7 @@
 // refusal; `remote-client.ts` holds the era and acts on them.
 
 import type { McpRemoteRefusedError } from './remote-errors';
-import { HEADER_MISMATCH } from './wire';
+import { HEADER_MISMATCH, INVALID_PARAMS } from './wire';
 
 /**
  * Whether a first modern request was refused for its ERA — the 400/404/405 a legacy server gives an
@@ -28,7 +28,7 @@ export function contentRefusal(error: McpRemoteRefusedError, method: string): bo
   return (
     method !== 'server/discover' &&
     error.meta?.['failure'] === 'rpc' &&
-    error.meta?.['rpcCode'] === -32602
+    error.meta?.['rpcCode'] === INVALID_PARAMS
   );
 }
 
@@ -37,14 +37,16 @@ export const headersRefused = (error: McpRemoteRefusedError): boolean =>
   error.meta?.['rpcCode'] === HEADER_MISMATCH;
 
 /**
- * The code of an error only a MODERN server sends, out of a 400's body — `-32020` to `-32099`, the
- * range the specification keeps for itself. The revision asks a client to read it before it takes a
- * 400 for a legacy server; any other body says nothing, and the status stands.
+ * The code a 400's body states, where it says more than the status — `-32020` to `-32099`, the range
+ * the specification keeps for a modern server's own errors, which the revision asks a client to read
+ * before it takes a 400 for a legacy server; and `-32602`, which may be about the call alone
+ * (`contentRefusal`). Any other body says nothing, and the status stands.
  */
-export function modernErrorCode(body: unknown): number | undefined {
+export function statedErrorCode(body: unknown): number | undefined {
   const error =
     typeof body === 'object' && body !== null ? (body as { error?: unknown }).error : undefined;
   const code =
     typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
-  return typeof code === 'number' && code <= -32_020 && code >= -32_099 ? code : undefined;
+  if (typeof code !== 'number') return undefined;
+  return code === INVALID_PARAMS || (code <= -32_020 && code >= -32_099) ? code : undefined;
 }

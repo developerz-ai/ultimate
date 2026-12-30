@@ -19,6 +19,7 @@ import { axNodesFor } from './cdp-shot-a11y';
 import { awaitReady, parseSnapshots, snapshotExpression } from './cdp-shot-element';
 import { ShotHostRefusedError } from './cdp-shot-errors';
 import { characterFrames, chordFrames, parseKeyChord } from './cdp-shot-keys';
+import { navigated } from './cdp-shot-navigation';
 import type { PageWatch } from './cdp-shot-watch';
 
 export const DEFAULT_ACCESSIBILITY_MAX = 25;
@@ -110,30 +111,12 @@ export function cdpShotPage(input: CdpShotPageInput): ShotPage {
         throw new ShotHostRefusedError({ url, allowHosts: init.rules.allowHosts });
       }
       const timeoutMs = finiteCount('page.goto', 'timeout', options?.timeout ?? defaultTimeout, 1);
-      // The waiter goes up BEFORE the send, and the reply is raced rather than awaited: Chrome
-      // drops `Page.navigate`'s reply when the navigation swaps the render process
-      // (`@ultimat3/testing`'s `cdp-e2e-page.ts` measured it), and the load event still fires.
       const sent = init.clock.monotonic();
-      const loaded = connection.once('Page.loadEventFired', sessionId, timeoutMs);
-      const answered = send('Page.navigate', { url }).then(
-        (answer) => {
-          const failed = answer?.['errorText'];
-          return typeof failed === 'string' && failed !== '' ? failed : undefined;
-        },
-        () => undefined,
-      );
-      const first = await Promise.race([
-        loaded.then((fired) => ({ fired, failed: undefined })),
-        answered.then((failed) => ({ fired: undefined, failed })),
-      ]);
-      if (first.failed !== undefined) {
-        throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: first.failed });
-      }
-      if (first.fired === undefined) await loaded;
-      // The event names no document. One an earlier page was still owed ends the wait early, and a
-      // same-document load may have fired before the waiter existed: the document itself is asked.
-      const left = Math.max(0, timeoutMs - (init.clock.monotonic() - sent));
-      if ((await evaluate(completeWithin(left), left + REPLY_GRACE_MS)) !== 'complete') {
+      const left = (): number => Math.max(0, timeoutMs - (init.clock.monotonic() - sent));
+      const there = await navigated({ connection, sessionId, url, left });
+      // Its load may be owed still, to a move within a document that is loading: the document says.
+      const state = await evaluate(completeWithin(left()), left() + REPLY_GRACE_MS);
+      if (!there || state !== 'complete') {
         throw new CdpTimeoutError({ method: `Page.navigate to ${url}`, timeoutMs });
       }
       const settled = await evaluate('location.href');

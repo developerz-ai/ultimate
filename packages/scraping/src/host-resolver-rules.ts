@@ -4,7 +4,7 @@
 // address literal it dials, so what interception cannot see still finds no host to dial.
 
 import type { HostRule } from '@ultimat3/core';
-import { ANY_HOST } from '@ultimat3/core';
+import { ANY_HOST, hostDecision } from '@ultimat3/core';
 
 /** A caller that maps hosts itself keeps its map: Chrome reads one switch, the last. */
 export const HOST_MAP_SWITCHES: ReadonlySet<string> = new Set([
@@ -22,19 +22,24 @@ const NEVER_ANY_HOST = [
   '169.254.169.254',
 ];
 
-/** A rule is one host pattern; a comma or a space in it would be the start of another rule. */
-const ONE_PATTERN = /^[a-z0-9.*:_-]+$/;
+/**
+ * One host, or `*.` and one: a comma or a space would start another rule, and a `*` anywhere else is
+ * a letter to `hostMatches` and any text at all to Chrome, where `shop*.test` found `shopevil.test`.
+ */
+const ONE_PATTERN = /^(?:\*\.)?[a-z0-9.:_[\]-]+$/;
 
-/** Chrome matches an IPv6 literal without its brackets. */
-const patternOf = (rule: HostRule): string =>
-  rule
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '');
+/**
+ * Whether the interception admits a host by this rule. One it never does (`*.localhost`, `*.0.0.1`,
+ * `::1` with no brackets) would be a host that only Chrome's own dials reach.
+ */
+const admitsAHost = (rule: string): boolean =>
+  ONE_PATTERN.test(rule) && hostDecision(`http://${rule.replace('*', 'x')}/`, [rule]).allowed;
 
 export function hostResolverRules(allowHosts: readonly HostRule[]): string {
-  const patterns = allowHosts.map(patternOf).filter((pattern) => ONE_PATTERN.test(pattern));
-  if (patterns.includes(ANY_HOST)) {
+  const rules = allowHosts.map((rule) => rule.trim().toLowerCase());
+  // Chrome matches an IPv6 literal without its brackets.
+  const patterns = rules.filter(admitsAHost).map((rule) => rule.replace(/^\[|\]$/g, ''));
+  if (rules.includes(ANY_HOST)) {
     return NEVER_ANY_HOST.filter((host) => !patterns.includes(host))
       .map((host) => `MAP ${host} ~NOTFOUND`)
       .join(', ');

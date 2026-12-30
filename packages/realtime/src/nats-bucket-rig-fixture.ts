@@ -114,11 +114,16 @@ export const membersOf = async (bus: Transport): Promise<readonly string[]> =>
 export function bucketRigs() {
   const open: Transport[] = [];
   const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
+  const info = spyOn(logger, 'info').mockImplementation(() => undefined);
   afterEach(async () => {
     for (const bus of open.splice(0)) await bus.close();
     warn.mockClear();
+    info.mockClear();
   });
-  afterAll(() => warn.mockRestore());
+  afterAll(() => {
+    warn.mockRestore();
+    info.mockRestore();
+  });
   return {
     open,
     rig: () => rigOver(open),
@@ -126,6 +131,11 @@ export function bucketRigs() {
     refusals: (): readonly Record<string, unknown>[] =>
       warn.mock.calls.flatMap(([line, fields]) =>
         line === 'nats bucket ends keys early' ? [fields ?? {}] : [],
+      ),
+    /** What each raise that went through said of itself. */
+    raises: (): readonly Record<string, unknown>[] =>
+      info.mock.calls.flatMap(([line, fields]) =>
+        line === 'nats bucket age limit raised' ? [fields ?? {}] : [],
       ),
   };
 }

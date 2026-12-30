@@ -8,6 +8,7 @@
 import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import { lruTier } from './lru';
+import type { RedisLike } from './redis';
 import { namespaceFor, redisTier, usesDefaultRedisClient } from './redis';
 import { bucketsJoined, bucketsRead, fakeRedis, keysOf, tierFor } from './redis-fake-fixture';
 import { tag } from './tags';
@@ -192,6 +193,24 @@ describe('redisTier', () => {
     expect((await tier.get('k'))?.expiresAt).toBe(15_000);
     // Asked alongside the GET, on the value key — never on the tag buckets.
     expect(client.sent.filter((entry) => entry[0] === 'PTTL')).toEqual([['PTTL', 'x:c:k']]);
+  });
+
+  test('the time a second look at the generations takes is off the lease, not added to it', async () => {
+    const client = fakeRedis();
+    const clock = frozenClock(10_000);
+    await tierFor(client, { clock }).set('k', 'v', { ttlMs: 5_000, tags: [tag('post')] });
+    const slow: RedisLike = {
+      ...client,
+      get: async (key) => {
+        if (key.includes(':g:')) clock.advance(4_000);
+        return client.get(key);
+      },
+    };
+    const before = clock.now().getTime();
+    // Its tag is not named, so the entry's own is asked for once it is read.
+    const entry = await tierFor(slow, { clock }).get('k');
+    expect(clock.now().getTime()).toBeGreaterThan(before);
+    expect(entry?.expiresAt).toBe(before + 5_000);
   });
 
   test('a stored key with no expiry reports no expiresAt', async () => {

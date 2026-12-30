@@ -37,7 +37,7 @@ import { estimateInputTokens, estimateTextTokens, requiresStreaming } from './pr
 import { readSse } from './sse';
 import { trackSent, trackStreamBill } from './stream-bill';
 import { estimatedCounts } from './token-usage';
-import { assertToolArguments } from './tool-arguments';
+import { assertToolArguments, lastChunks } from './tool-arguments';
 import type { LlmToolCall } from './tools';
 
 const API_KEY_ENV = 'OPENAI_API_KEY';
@@ -185,8 +185,6 @@ class OpenAiProvider implements Provider {
       // The answer is over when the wire says so: a proxy may hold the connection open after it.
       if (completion.sentinelSeen()) break;
     }
-    // The socket closed: the calls of a finished turn, for a server that never sends `[DONE]`.
-    for (const chunk of completion.end()) yield chunk;
     // A connection cut mid-answer must fail, not resolve: partial text reads as a complete answer,
     // and `end_turn` would be a lie the caller has no way to detect.
     if (!completion.isComplete()) {
@@ -195,7 +193,7 @@ class OpenAiProvider implements Provider {
         detail: 'the stream ended before a finish reason — the answer is truncated',
       });
     }
-    yield { type: 'done', result: this.result(request, model, completion.state()) };
+    yield* lastChunks(this.result(request, model, completion.state()));
   }
 
   /** Drive `stream()` to its `done` chunk. It throws on a cut stream, so a partial never lands. */
@@ -214,7 +212,8 @@ class OpenAiProvider implements Provider {
     const usage = answer.usage ?? estimatedUsage(request, answer.text, answer.toolCalls);
     const cost = costOf(model, usage);
     // After usage is known, so a finished turn with unreadable arguments fails WITH its bill.
-    assertToolArguments({ provider: this.name, model, ...answer, usage, cost });
+    const costExact = exactCostOf(model, usage);
+    assertToolArguments({ provider: this.name, model, ...answer, usage, cost, costExact });
     return {
       model,
       text: answer.text,
@@ -223,7 +222,7 @@ class OpenAiProvider implements Provider {
       stopDetails: answer.stopDetails,
       usage,
       cost,
-      costExact: exactCostOf(model, usage),
+      costExact,
     };
   }
 

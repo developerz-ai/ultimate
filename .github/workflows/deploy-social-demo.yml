@@ -19,9 +19,9 @@ name: deploy-social-demo
 # (`scripts/lib/ci/deploy-due.ts`: everything ships but what the image's .dockerignore drops, prose
 # and tooling — so a new directory ships, and the framework is never stale). The baseline is the
 # commit named in that run's title (`run-name`, below); none, a compare that fails, a capped file
-# list, a commit that diverged from it and every dispatch publish. A commit older than it does not: ci
-# runs end in any order, and the older one would take the newer one down. A skipped publish skips
-# `served` too.
+# list, a commit that is not ahead of it and every dispatch publish. Only main's tip does, ever
+# (`main's tip, and no older commit`, below): ci runs end in any order, and an older commit would take
+# the newer one down. A skipped publish skips `served` too.
 run-name: deploy-social-demo ${{ github.event.workflow_run.head_sha || github.sha }}
 
 on:
@@ -33,12 +33,14 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Serialize, and never cancel a publish mid-flight — a half-pushed manifest is worse than a queue.
+# Serialize, whatever started the run, and never cancel a publish mid-flight — a half-pushed manifest
+# is worse than a queue. What `build` reads of main holds only while no other run publishes beside it.
 concurrency:
-  # Keyed on what triggered ci: a scheduled ci run, every job here skipped, must never replace a
-  # push's deploy pending in the group.
-  group: deploy-social-demo-${{ github.event.workflow_run.event || github.event_name }}
+  group: deploy-social-demo
   cancel-in-progress: false
+  # Every run waits its turn. By default one may wait and the next to arrive replaces it, so an older
+  # commit's run, or a scheduled one with nothing to do, would drop the tip's.
+  queue: max
 
 permissions:
   contents: read
@@ -85,10 +87,9 @@ jobs:
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # What `served` checks the live demo against: the tag pushed, and whether it is main's tip.
+    # What `served` checks the live demo against: the tag pushed, if one was.
     outputs:
       short: ${{ steps.built.outputs.short }}
-      latest: ${{ steps.tip.outputs.latest }}
       due: ${{ steps.due.outputs.due }}
     environment:
       name: social-demo
@@ -111,29 +112,31 @@ jobs:
             echo "short=sha-$(printf '%.7s' "$sha")"
           } >> "$GITHUB_OUTPUT"
 
-      # Only a commit ON main publishes, and only main's TIP is `:latest`. A dispatch builds
-      # whichever ref was selected, so a branch commit — even one ci.yml passed on its pull
-      # request — reached the registry, `:latest` included; and a `workflow_run` for an older push
-      # that finished after a newer one moved `:latest` backwards. `ahead_by` is the commits this
-      # one has that main lacks: 0 is on main, and a failed call reads as not-on-main (fail closed).
-      # A main that cannot be read only withholds `:latest`, never the `sha-<7>` tags.
-      - name: on main, and whether it is main's tip
+      # Only main's TIP publishes, read here, where no other run of this workflow is under way. ci runs
+      # end in any order, so an older commit's deploy often starts after a newer one published, and the
+      # updater rolls whatever was built last; the newer image holds this commit too. It asks nothing of
+      # the runs before: what they published is not needed to know that this commit is the newest there
+      # is. A dispatch builds whichever ref was selected, and a branch's commit is no tip either. A main
+      # that cannot be read fails the run, and nothing is published.
+      - name: main's tip, and no older commit
         id: tip
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
           SHA: ${{ steps.built.outputs.sha }}
         run: |
           set -euo pipefail
-          main="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha || true)"
-          ahead="$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${SHA}" --jq .ahead_by || echo 1)"
-          if [ "$ahead" != 0 ]; then
-            echo "::error::${SHA} is not on main (${ahead} commit(s) main does not have) — not publishing. Dispatch this workflow from main, for a commit ci.yml passed there."
+          main="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)"
+          tip=false
+          if [ "$SHA" = "$main" ]; then
+            tip=true
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            echo "::error::${SHA} is not main's tip, ${main} is — not publishing. Dispatch it from main: gh workflow run deploy-social-demo.yml --ref main"
             exit 1
+          else
+            echo "${SHA} is not main's tip: ${main} is, and its own run publishes this commit with it"
           fi
-          latest=false
-          [ "$main" = "$SHA" ] && latest=true
-          echo "latest=${latest}" >> "$GITHUB_OUTPUT"
-          echo "ok: ${SHA} is on main; main's tip: ${latest}"
+          echo "tip=${tip}" >> "$GITHUB_OUTPUT"
 
       # The gate's verdict on THIS commit, read once, before a single layer is pushed. Under
       # `workflow_run` ci.yml has already concluded, so the answer is final and this is the check
@@ -193,18 +196,23 @@ jobs:
           no-cache: true
 
       # Did anything the image ships change since the last publish: the newest run that pushed an
-      # image, not the newest green one, which may have found nothing to push. Fail-open: every `gh`
-      # failure is "no baseline" or "no comparison", and both publish.
+      # image, not the newest green one, which may have passed an older commit over. Fail-open: every
+      # `gh` failure is "no baseline" or "no comparison", and both publish: this is main's tip, so what a
+      # doubt costs is a publish of the same image.
       - name: does a shipped path differ from the last publish
         id: due
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.built.outputs.sha }}
           EVENT: ${{ github.event_name }}
+          TIP: ${{ steps.tip.outputs.tip }}
         run: |
           set -uo pipefail
+          if [ "$TIP" != true ]; then
+            echo "an older commit than main's tip"; echo "due=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if [ "$EVENT" = workflow_dispatch ]; then
-            echo "a dispatch always publishes"; echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "a dispatch publishes whatever changed"; echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           base="$(bun run scripts/lib/ci/last-publish.ts --workflow deploy-social-demo.yml \
             --published 'prove the pushed tags resolve' || true)"
@@ -243,7 +251,7 @@ jobs:
           tags: |
             ${{ env.IMAGE }}:${{ steps.built.outputs.short }}
             ${{ env.IMAGE }}:${{ steps.built.outputs.sha }}
-            ${{ steps.tip.outputs.latest == 'true' && format('{0}:latest', env.IMAGE) || '' }}
+            ${{ env.IMAGE }}:latest
           cache-from: type=gha,scope=ultimate-social
           cache-to: type=gha,scope=ultimate-social,mode=max
           # Both off deliberately: the attestation manifests they add confuse the image updater's
@@ -256,25 +264,22 @@ jobs:
         env:
           SHORT: ${{ steps.built.outputs.short }}
           SHA: ${{ steps.built.outputs.sha }}
-          LATEST: ${{ steps.tip.outputs.latest }}
         run: |
-          refs=("${IMAGE}:${SHORT}" "${IMAGE}:${SHA}")
-          if [ "$LATEST" = true ]; then refs+=("${IMAGE}:latest"); fi
-          for ref in "${refs[@]}"; do
+          for ref in "${IMAGE}:${SHORT}" "${IMAGE}:${SHA}" "${IMAGE}:latest"; do
             docker buildx imagetools inspect "$ref" > /dev/null
             echo "ok $ref"
           done
 
   # The other half of the tag contract above: does the demo now SERVE what `build` published? A
   # frozen updater used to report nothing; this reds the run instead, named by
-  # X_DEPLOY_BUILD_MISMATCH, and the daily `health` brief reads a red workflow. Only for main's tip:
-  # the updater rolls the newest `sha-<7>`, so an older commit's build is never expected to answer.
+  # X_DEPLOY_BUILD_MISMATCH, and the daily `health` brief reads a red workflow. No other run publishes
+  # until this job ended (`concurrency`, above), so the newest `sha-<7>` is the one it waits for.
   # `--timeout 10m` covers the updater's poll (about two minutes) and the roll behind it. No
   # DATABASE_URL here, so the queue grade is skipped and says so: HTTP alone. Not after a skipped
   # publish: no new tag exists, and the demo rightly still serves the last one.
   served:
     needs: build
-    if: needs.build.outputs.latest == 'true' && needs.build.outputs.due != 'false'
+    if: needs.build.outputs.due != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

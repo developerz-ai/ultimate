@@ -7,6 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import type { DbClient } from '@ultimat3/db';
 import { pgliteClient, raw, sql } from '@ultimat3/db';
 import { applyLockedSchema, ensureSchema } from './framework-schema-apply';
+import { LARGE_TABLE_PAGES } from './framework-schema-plan';
 import { nextStamp, STAMP_RELATION } from './framework-schema-stamp';
 
 describe('unit · ensureSchema', () => {
@@ -52,6 +53,94 @@ describe('unit · ensureSchema', () => {
       };
       await ensureSchema(recording);
       expect(written).toEqual([]);
+    },
+    PGLITE_BOOT_MS,
+  );
+
+  test(
+    'an index of a large table is built concurrently on the embedded database too',
+    async () => {
+      await ensureSchema(client);
+      await client.execute(raw('drop index x_admin_audit_org_idx'));
+      await client.execute(
+        raw(`update pg_class set relpages = ${LARGE_TABLE_PAGES} where relname = 'x_admin_audit'`),
+      );
+      await applyLockedSchema(client);
+      const rows = await client.query<{ readonly valid: boolean }>(
+        sql`select indisvalid as valid from pg_index where indexrelid = to_regclass('x_admin_audit_org_idx')`,
+      );
+      expect(rows).toEqual([{ valid: true }]);
+    },
+    PGLITE_BOOT_MS,
+  );
+
+  // A cut-off build left the index INVALID, and the build that should replace it fails as well, with its
+  // table held at that moment: the second drop is due though the first one ran.
+  test.each([
+    ['once, so the next try drops it and builds it', 1, 'applied', true],
+    [
+      'every time, so the apply gives up and stamps nothing',
+      Number.POSITIVE_INFINITY,
+      'X_FRAMEWORK_SCHEMA_FAILED',
+      false,
+    ],
+  ] as const)(
+    'a rebuild that fails and leaves its own INVALID index behind, %s',
+    async (_name, failing, ending, valid) => {
+      const index = 'x_admin_audit_org_idx';
+      const invalidate = raw(
+        `update pg_index set indisvalid = false where indexrelid = '${index}'::regclass`,
+      );
+      await ensureSchema(client);
+      await client.execute(
+        raw(`update pg_class set relpages = ${LARGE_TABLE_PAGES} where relname = 'x_admin_audit'`),
+      );
+      await client.execute(invalidate);
+      await client.execute(raw(`comment on table ${STAMP_RELATION} is null`));
+      const deadlock = (): Error =>
+        Object.assign(new TypeError('deadlock detected'), { code: '40P01' });
+      let failed = 0;
+      let held = false;
+      const unlucky = <T extends DbClient>(on: T): T => {
+        const execute: DbClient['execute'] = async (fragment) => {
+          if (held && fragment.text.startsWith('do $$ begin lock table')) {
+            held = false;
+            throw deadlock();
+          }
+          if (failed >= failing || !fragment.text.startsWith('create index concurrently')) {
+            return await on.execute(fragment);
+          }
+          failed += 1;
+          held = true;
+          await on.execute(fragment);
+          await on.execute(invalidate);
+          throw deadlock();
+        };
+        return new Proxy(on, {
+          get(target, key) {
+            if (key === 'execute') return execute;
+            // A reserved session has none, and is asked whether it does.
+            if (key === 'reserve' && key in target)
+              return async () => unlucky(await client.reserve());
+            const value: unknown = Reflect.get(target, key);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      };
+      const ended = await applyLockedSchema(unlucky(client), {
+        retries: 2,
+        sleep: async () => {},
+      }).then(
+        () => 'applied',
+        (error: unknown) => (error as { readonly code?: unknown }).code,
+      );
+      expect(ended).toBe(ending);
+      const [now] = await client.query<{ readonly valid: boolean; readonly stamp: string | null }>(
+        sql`select indisvalid as valid, obj_description(to_regclass(${STAMP_RELATION}), 'pg_class') as stamp
+              from pg_index where indexrelid = to_regclass(${index})`,
+      );
+      expect(now?.valid ?? false).toBe(valid);
+      expect((now?.stamp ?? null) !== null).toBe(valid);
     },
     PGLITE_BOOT_MS,
   );

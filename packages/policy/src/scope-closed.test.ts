@@ -92,6 +92,9 @@ describe('a condition with no value to compare admits no row', () => {
       { a: { b: [{ c: undefined }] } },
       [{ org: undefined }],
       [[undefined]],
+      // A hole is no value of its list, and is sent as `null`.
+      { tags: new Array(1) },
+      new Array(1),
       { ...loop, more: undefined },
     ]) {
       for (const op of ['eq', 'gt', 'lte'] as const) {

@@ -352,7 +352,8 @@ export interface JobDriver {
   holds?(name: string, idempotencyKey: string, tenantId?: string): Promise<boolean>;
   /**
    * The row an enqueue of each request would answer instead of adding one, in request order: the one of
-   * its own `id`, else the LIVE one that holds its key; `undefined` where it would add one. A read.
+   * its own `id`, else the LIVE one that holds its key, or behind a run a cancel is undoing the job that
+   * waits there already (`behind`); `undefined` where it would add one. A read.
    * `jobBatch` asks before it sends, to have another caller's job on record before it leans on it.
    * Optional: absent, a batch learns it from the send's answer, and a crash in between forgets it.
    */

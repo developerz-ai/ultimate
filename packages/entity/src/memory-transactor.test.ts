@@ -114,13 +114,25 @@ describe('a nested memory transaction is a savepoint', () => {
           if (fails) throw new Rollback('rollback');
         })
         .catch(() => undefined);
+    const ran: string[] = [];
+    const register = (when: string): void => {
+      for (const [name, tx] of Object.entries(late)) {
+        afterCommit(tx, () => ran.push(`${name}, ${when}`));
+      }
+    };
     await memoryTransactor().run(async () => {
       await scope('kept', false);
       await scope('undone', true);
+      register('root open');
+      expect(ran).toEqual([]);
     });
-    const ran: string[] = [];
-    for (const [name, tx] of Object.entries(late)) afterCommit(tx, () => ran.push(name));
-    expect(ran).toEqual(['kept', 'in kept']);
+    register('root committed');
+    expect(ran).toEqual([
+      'kept, root open',
+      'in kept, root open',
+      'kept, root committed',
+      'in kept, root committed',
+    ]);
   });
 
   test('its effects wait for the root, and a root ROLLBACK drops them', async () => {

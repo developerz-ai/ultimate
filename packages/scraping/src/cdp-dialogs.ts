@@ -35,6 +35,7 @@ export function dialogAnswerer(clock: SleepClock): DialogAnswerer {
   const ring = boundedRing<PageDialog>();
   let answers = DEFAULT_DIALOG_ANSWERS;
   let chosen = false;
+  let takeOver = (): void => undefined;
   const list = (type: string, message: string, answer?: PageDialog['answer']): void =>
     ring.push({
       type: asDialogType(type),
@@ -46,6 +47,7 @@ export function dialogAnswerer(clock: SleepClock): DialogAnswerer {
     ring,
     choose(next): void {
       answers = next;
+      if (!chosen) takeOver();
       chosen = true;
     },
     answer(type, message): DialogAnswer {
@@ -54,7 +56,7 @@ export function dialogAnswerer(clock: SleepClock): DialogAnswerer {
       return said;
     },
     arm(page): void {
-      page.on('dialog', (payload) => {
+      const listen = (payload: unknown): void => {
         const dialog = asDialog(payload);
         if (dialog === undefined) return;
         const type = readStringFrom(payload, 'type') ?? '';
@@ -70,7 +72,15 @@ export function dialogAnswerer(clock: SleepClock): DialogAnswerer {
         (answer === 'dismiss' ? dialog.dismiss() : dialog.accept(promptText)).catch(
           () => undefined,
         );
-      });
+      };
+      page.on('dialog', listen);
+      // The first handler to answer is the one that is heard, and a launcher's was there first: it
+      // said no while this one listed yes.
+      takeOver = () => {
+        if (page.removeAllListeners === undefined) return;
+        page.removeAllListeners('dialog');
+        page.on('dialog', listen);
+      };
     },
   };
   return answerer;

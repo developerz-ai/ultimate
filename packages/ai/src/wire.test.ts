@@ -117,7 +117,7 @@ describe('MessageStream', () => {
     expect(message.state().text).toBe('');
   });
 
-  test('a tool call is emitted whole, once the turn it belongs to is known to stand', () => {
+  test('a tool call is read whole, and no frame hands it over', () => {
     const message = new MessageStream();
     const closed = drive(message, [
       {
@@ -139,29 +139,26 @@ describe('MessageStream', () => {
     ]);
 
     const call = { id: 'toolu_1', name: 'publishPost', input: { postId: 'p1' } };
-    // Nothing is emitted mid-fragment: half of `{"postId":` is not arguments, it is a substring. Nor
-    // at the block's end: the stop reason after it may say the turn is to be discarded.
+    // Half of `{"postId":` is not arguments, it is a substring; and whether the turn stands is
+    // the provider's to say, once it has read all of it (`lastChunks`).
     expect(closed).toEqual([]);
     expect(message.state().toolCalls).toEqual([call]);
     const stop = { type: 'message_delta', delta: { stop_reason: 'tool_use' } };
-    expect(drive(message, [stop, { type: 'message_stop' }])).toEqual([{ type: 'tool-call', call }]);
+    expect(drive(message, [stop, { type: 'message_stop' }])).toEqual([]);
   });
 
   test('a tool with no arguments streams no fragments, which is {} and not a fault', () => {
     const message = new MessageStream();
-    const chunks = drive(message, [
+    drive(message, [
       {
         type: 'content_block_start',
         index: 0,
         content_block: { type: 'tool_use', id: 'toolu_2', name: 'ping' },
       },
       { type: 'content_block_stop', index: 0 },
-      // No `message_delta`: a turn that ends without a reason still hands its calls over.
       { type: 'message_stop' },
     ]);
-    expect(chunks).toEqual([
-      { type: 'tool-call', call: { id: 'toolu_2', name: 'ping', input: {} } },
-    ]);
+    expect(message.state().toolCalls).toEqual([{ id: 'toolu_2', name: 'ping', input: {} }]);
   });
 
   test('ping and future event types yield nothing instead of failing', () => {

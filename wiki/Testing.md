@@ -21,7 +21,7 @@ x test unit --workers 4        # one bun test --parallel=4: Bun's workers 1..4
 | Per worker | the clone an earlier run left is dropped, [once its mark proves it is one](#whose-a-workers-database-is), then `CREATE DATABASE … TEMPLATE` the template — Postgres file-copies |
 | Per test file | the worker's database with its DATA reset to the template's (`reusableDatabase`, below) |
 | No `TEST_DATABASE_URL` / `DATABASE_URL` | PGlite in memory behind the same handle |
-| Two runs at once on one server, two checkouts or two agents | each has its own databases (`As of 33.5`). Both number their workers from 1, so a run that finds `…_w1` in use by a process that lives takes `…_w1_2`. Before, it dropped the other's in the middle of its tests. A process on another machine cannot be asked for: its claim holds for an hour, and after that while a session is open. With 64 taken the acquire is refused (`X_TEST_DB_UNAVAILABLE`, naming one and whose it is) and drops none |
+| Two runs at once on one server, two checkouts or two agents | each has its own databases (`As of 33.5`). Both number their workers from 1, so a run that finds `…_w1` in use by a process that lives takes `…_w1_2`. Before, it dropped the other's in the middle of its tests. A process on another machine, or in another container, cannot be asked for: its claim holds for an hour, and after that while a session is open. With 64 taken the acquire is refused (`X_TEST_DB_UNAVAILABLE`, naming one and whose it is) and drops none |
 | Teardown | `drop()` on the worker's handle. There is no keep-the-database flag, `As of 2026-11` |
 
 ### Rejected approaches

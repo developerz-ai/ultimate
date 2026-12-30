@@ -4,7 +4,7 @@
 // not a check a caller can forget. Who may invite, seat limits and the roles offered are the app's.
 
 import { type Ctx, logger, parentContext, tryUseContext } from '@ultimat3/core';
-import type { AuthUser, UserPatch } from './adapter';
+import type { AuthUser } from './adapter';
 import type { Auth } from './auth';
 import { normaliseEmail } from './email';
 import { AuthError, authForbidden, authWriteFailed } from './errors';
@@ -225,7 +225,8 @@ export function defineMemberInvite(input: DefineMemberInviteInput): MemberInvite
       // Marked BEFORE the grant and checked AFTER it; revoke marks before it reads. Whichever of
       // the two lands second sees the other's mark, so a revoke racing this accept always wins.
       await putMark(auth.adapter, auth.clock, purpose.name, 'joined', key);
-      const joined = await changePrivileges(auth, user.id, joinPatch(user, accept, auth), {
+      const joined = await changePrivileges(auth, user.id, {
+        patch: joinPatch(user, accept, auth),
         session: accept.session,
         from: { orgId: null },
       });
@@ -283,7 +284,7 @@ async function removeMember(auth: Auth, userId: string, orgId: string): Promise<
 }
 
 /** For an account in no org: `accept` has answered for every other one before it gets here. */
-const joinPatch = (user: AuthUser, accept: AcceptInviteInput, auth: Auth): UserPatch => ({
+const joinPatch = (user: AuthUser, accept: AcceptInviteInput, auth: Auth) => ({
   orgId: accept.orgId,
   roles: [...(accept.roles ?? [])],
   permissions: [],

@@ -51,7 +51,7 @@ describe('unit · a required string that is only whitespace', () => {
     expect(line['keys']).toEqual(['BLANK_API_KEY']);
     expect(line['cause']).toContain('BLANK_API_KEY (expected a string that is not blank)');
     expect(line['fix']).toBe(
-      "grep -n -e '^BLANK_API_KEY=' .env*   # each line to correct: BLANK_API_KEY (a string that is not blank)",
+      "grep -Hno -e '^BLANK_API_KEY=' .env*   # each line to correct: BLANK_API_KEY (a string that is not blank)",
     );
     expect(lines[0]).not.toContain('\\t');
     expect(lines[0]).not.toContain('\u00a0');
@@ -70,7 +70,7 @@ describe('unit · a required string that is only whitespace', () => {
     expect(lines).toHaveLength(1);
     expect(parsed(lines[0])['keys']).toEqual(['MANY_A', 'MANY_B', 'MANY_C']);
     expect(parsed(lines[0])['fix']).toStartWith(
-      "grep -n -e '^MANY_A=' -e '^MANY_B=' -e '^MANY_C=' .env*",
+      "grep -Hno -e '^MANY_A=' -e '^MANY_B=' -e '^MANY_C=' .env*",
     );
   });
 
@@ -202,7 +202,7 @@ describe('unit · checkEnv reports it beside the verdict', () => {
         reason: 'invalid',
         expected: 'a string that is not blank',
         received: undefined,
-        fix: "grep -n -e '^CHECKED_KEY=' .env*   # the line to set to a string that is not blank",
+        fix: "grep -Hno -e '^CHECKED_KEY=' .env*   # the line to set to a string that is not blank",
       },
     ]);
   });

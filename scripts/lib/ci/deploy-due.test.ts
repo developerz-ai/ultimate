@@ -37,14 +37,6 @@ describe('unit · ci · a publish no shipped path changed is skipped', () => {
   test('nothing changed since the last publish: not due', () => {
     expect(deployDue('social', { status: 'identical', files: [] }).due).toBe(false);
   });
-
-  // Deploys start as ci runs end, not as commits land: 48180125184 put the docs site back two commits.
-  test.each<DeployApp>(['social', 'docs'])('%s: a commit older than the last publish', (app) => {
-    const verdict = deployDue(app, { status: 'behind', files: [] });
-
-    expect(verdict.due).toBe(false);
-    expect(verdict.reason).toContain('newer');
-  });
 });
 
 describe('unit · ci · a shipped path, or any doubt, publishes', () => {
@@ -83,6 +75,8 @@ describe('unit · ci · a shipped path, or any doubt, publishes', () => {
     ['not an object', 'ahead'],
     ['no status', { files: [] }],
     ['diverged from it', { status: 'diverged', files: ['scripts/a.ts'] }],
+    // Only main's tip is asked about, so main itself went back: its tip is what the site shows.
+    ['behind it', { status: 'behind', files: [] }],
     ['no file list', { status: 'ahead' }],
     ['a file that is not a string', { status: 'ahead', files: [3] }],
     // The compare API lists at most 300 files: a full page may hide the one that ships.

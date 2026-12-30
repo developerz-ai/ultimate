@@ -174,9 +174,13 @@ function envFileFor(source: EnvSource): string {
 
 const keyArg = (key: string): string => renderFixShellArg(key, '<KEY>');
 
-/** `grep` over every dotenv file: a malformed value is in whichever one set it. */
+/**
+ * `grep` over every dotenv file: a malformed value is in whichever one set it. `-o`, so it prints
+ * the file, the line and the name, and never the value: a terminal, a CI log and an agent's
+ * transcript keep what it prints. `-H` names the file where there is only one.
+ */
 const findLines = (keys: readonly string[]): string =>
-  `grep -n ${keys.map((key) => `-e '^${keyArg(key)}='`).join(' ')} .env*`;
+  `grep -Hno ${keys.map((key) => `-e '^${keyArg(key)}='`).join(' ')} .env*`;
 
 /**
  * ONE fix for the whole throw, and never `x env check`: that command prints this same error and

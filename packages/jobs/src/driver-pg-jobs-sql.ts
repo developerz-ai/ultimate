@@ -117,24 +117,24 @@ select ${JOB_ROW_COLUMNS}
  * or raced to live in between. `woke` announces the row in the statement that made it claimable
  * (`driver-pg-wake-sql.ts`): `x jobs retry` is a job starting now, not at an idle worker's poll.
  *
- * $2 is `fromStep`, or null. Whether the row had ended `cancelled` is read off the row this statement
- * locks: read before it, a dead row that another retry and a cancel moved on meanwhile was requeued as
- * a dead one, with the undone steps still standing. The steps are dropped HERE, off the row this
+ * $2 is `fromStep`, or null. The row moves only as the version this statement began on (`xmin`): its
+ * lock is newer than what it reads of the steps, and a cancel and a refund that committed in between were
+ * in the row and not in them, so the charge stood. A row that moved on matches nothing, and the driver
+ * asks again. The steps are dropped HERE, off the row this
  * statement moved (`requeue-steps.ts` says which). They were a statement of their own,
  * sent first: a requeue that then matched nothing (the row raced to live) had already deleted a running
  * job's steps, and a crash between the two left a dead letter with its steps gone and no retry queued.
  */
 export const SQL_JOB_REQUEUE = `
 with finished as (
-  select f.id as row_id, f.state = 'cancelled' as was_cancelled from x_jobs f
+  select f.id as row_id, f.xmin as version, f.state = 'cancelled' as was_cancelled from x_jobs f
    where f.id = $1 and f.state in ('dead', 'cancelled', 'done', 'failed')
-     for update
 ), requeued as (
   update x_jobs
      set state = 'ready', attempt = 0, run_at = now(), updated_at = now(),
          claimed_by = null, visible_at = null, settle_owed = false, settle_result = null, expires_at = null
     from finished
-   where x_jobs.id = finished.row_id
+   where x_jobs.id = finished.row_id and x_jobs.xmin = finished.version
      and not exists (
        select 1 from x_jobs l
         where l.name = x_jobs.name and coalesce(l.tenant_id, '') = coalesce(x_jobs.tenant_id, '')

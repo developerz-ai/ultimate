@@ -16,7 +16,6 @@ import { NotifyFanoutTooWideError } from './errors';
 import { openDigest } from './fanout-digest';
 import { allowedBy, eventGate } from './fanout-gate';
 import { settledPool } from './fanout-pool';
-import { keyedBefore } from './fanout-upgrade';
 import type { StepCounts, Tally, Turn, Walk } from './fanout-walk';
 import { chunksOf, countStep, NOBODY, NOTIFY_DELIVERY_WIDTH, sendCounts } from './fanout-walk';
 import type { NotifyEvent, Recipient } from './notification';
@@ -239,26 +238,25 @@ async function deliverChunk<Params>(
     NOTIFY_DELIVERY_WIDTH,
     signal,
     async (recipient, abort): Promise<{ readonly failed: unknown } | boolean> => {
-      const claim = {
-        notifier: walk.plan.name,
-        key: event.key,
-        recipient: recipient.id,
-        channel: channel.name,
-        tenant: walk.tenant,
-      };
       try {
         return await attemptDelivery(
           {
             ledger: notifyStores().ledger,
-            claim,
+            claim: {
+              notifier: walk.plan.name,
+              key: event.key,
+              recipient: recipient.id,
+              channel: channel.name,
+              tenant: walk.tenant,
+            },
             notifier: walk.plan.name,
             channel: channel.name,
             recipients: 1,
             ctx,
-            send: async (stop) =>
+            send: (stop, orgless = true) =>
               channel.deliver({
                 ...{ ctx, recipient, event, batch: [event], signal: stop },
-                ...(await keyedBefore(walk, claim)),
+                orglessKey: orgless && walk.begunBefore,
               }),
           },
           abort,

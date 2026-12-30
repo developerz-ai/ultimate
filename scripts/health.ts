@@ -194,7 +194,7 @@ const judgeStampedTagged = (read: StampedTaggedRead, evidence: ReleaseEvidence):
       'gh printed no list of ci.yml runs, so whether the release is still being judged is unknown',
     );
   }
-  return stampedTaggedVerdict({ ...data, inFlight: tagInFlight(evidence) });
+  return stampedTaggedVerdict({ ...data, inFlight: tagInFlight(evidence, data.stamped) });
 };
 
 /**

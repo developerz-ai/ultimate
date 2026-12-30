@@ -63,12 +63,29 @@ export type MeasureValueOf<Row, M> = M extends { readonly fn: 'count' | 'countDi
 export type GroupColumn<Row, S extends SealedKeySet = NoSealedKeys> =
   Exclude<keyof Row & string, S['sealed']> | Extract<MoneyPath<Row>, `${string}.currency`>;
 
-/** One group of `aggregateBy`: its columns' values, its bucket when one was asked, its measures. */
-export type AggregateByRow<Row, K extends string, M, B> = {
-  readonly [P in K]: P extends keyof Row ? Row[P] : string | null;
-} & { readonly [N in keyof M]: MeasureValueOf<Row, M[N]> } & (B extends AggregateBucket
-    ? { readonly bucket: Date }
-    : unknown);
+/** `never` for a union: which of its members a value is, the type does not say. */
+type OnlyOne<T, U = T> = T extends unknown ? ([U] extends [T] ? T : never) : never;
+
+/** The columns `C` names whatever it holds: a tuple's elements of one name, and none of an array. */
+type SurelyIn<C> = C extends readonly [infer First, ...infer Rest]
+  ? OnlyOne<First> | SurelyIn<Rest>
+  : never;
+
+/** A group's value of column `P`: the row's own, or an amount's currency. */
+type GroupValue<Row, P> = P extends keyof Row ? Row[P] : string | null;
+
+/**
+ * One group of `aggregateBy`: its columns' values, its bucket when one was asked, its measures. `C` is
+ * the list of columns as it was written. A column that may not be in it, `[key]` or an array built
+ * elsewhere, is optional on the row: the answer holds the columns asked for and no other.
+ */
+export type AggregateByRow<Row, C extends readonly string[], M, B> = C extends unknown
+  ? { readonly [P in SurelyIn<C> & string]: GroupValue<Row, P> } & {
+      readonly [P in Exclude<C[number], SurelyIn<C>>]?: GroupValue<Row, P>;
+    } & { readonly [N in keyof M]: MeasureValueOf<Row, M[N]> } & (B extends AggregateBucket
+        ? { readonly bucket: Date }
+        : unknown)
+  : never;
 
 /** `ReadBuilder.series`'s argument. `timeZone` is required: there is no ambient zone. */
 export interface SeriesOptions<On, V> {
@@ -129,23 +146,23 @@ export interface ReadAggregates<Row, S extends SealedKeySet = NoSealedKeys> {
    * a decimal), a measure named as a column is, and more groups than one statement should answer.
    */
   aggregateBy<
-    K extends GroupColumn<Row, S>,
+    const C extends readonly GroupColumn<Row, S>[],
     M extends Readonly<Record<string, ChainMeasure<Row, S>>>,
     B extends AggregateBucket<TimestampKeys<Row, S>>,
   >(
-    columns: readonly K[],
+    columns: C,
     measures: M,
     options: { readonly bucket: B },
-  ): Promise<readonly AggregateByRow<Row, K, M, B>[]>;
+  ): Promise<readonly AggregateByRow<Row, C, M, B>[]>;
   /** No bucket asked, so none on the row: an option object that may lack one is neither form. */
   aggregateBy<
-    K extends GroupColumn<Row, S>,
+    const C extends readonly GroupColumn<Row, S>[],
     M extends Readonly<Record<string, ChainMeasure<Row, S>>>,
   >(
-    columns: readonly K[],
+    columns: C,
     measures: M,
     options?: { readonly bucket?: undefined },
-  ): Promise<readonly AggregateByRow<Row, K, M, undefined>[]>;
+  ): Promise<readonly AggregateByRow<Row, C, M, undefined>[]>;
   /**
    * The four SQL aggregates, over exactly the rows `count()` counts — the chain's filters, its
    * tenancy and its soft-delete visibility, never its page. "Total spend this month" is
@@ -269,11 +286,11 @@ export const readAggregates = <Row, S extends SealedKeySet>(
   },
 
   aggregateBy: async <
-    K extends string,
+    C extends readonly string[],
     M extends Readonly<Record<string, ChainMeasure<Row, S>>>,
     B extends AggregateBucket<TimestampKeys<Row, S>> | undefined,
   >(
-    columns: readonly K[],
+    columns: C,
     measures: M,
     options?: { readonly bucket?: B },
   ) => {
@@ -282,7 +299,7 @@ export const readAggregates = <Row, S extends SealedKeySet>(
       { by: columns, measures: measuresFrom(entity.$name, measures), bucket: options?.bucket },
       args(),
     );
-    return rows as readonly AggregateByRow<Row, K, M, B>[];
+    return rows as readonly AggregateByRow<Row, C, M, B>[];
   },
 
   series: async <On extends TimestampKeys<Row, S>, V>(spec: SeriesOptions<On, V>) => {

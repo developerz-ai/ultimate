@@ -142,17 +142,18 @@ describe('unit · the resolver is asked once per session, with what it needs to 
     const run = new AbortController();
     try {
       await runScrape(
-        define(held, () => Promise.resolve([])),
+        define(held, async () => {
+          // The fake launcher never speaks; speaking over what it was handed dials the rented URL.
+          const transport = held.connected[0];
+          const echoed = new Promise<string>((resolve) => {
+            if (transport !== undefined) transport.onmessage = resolve;
+          });
+          transport?.send('{"id":1}');
+          expect(await echoed).toBe('{"id":1}');
+          return [];
+        }),
         runArgs(run.signal),
       );
-      // The fake launcher never speaks; speaking over what it was handed dials the rented URL.
-      const transport = held.connected[0];
-      const echoed = new Promise<string>((resolve) => {
-        if (transport !== undefined) transport.onmessage = resolve;
-      });
-      transport?.send('{"id":1}');
-      expect(await echoed).toBe('{"id":1}');
-      transport?.close();
     } finally {
       browser.stop(true);
     }

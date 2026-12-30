@@ -133,11 +133,12 @@ export function parseOpenAiUsage(raw: unknown): TokenUsage | undefined {
   const completion = countOf(record['completion_tokens']);
   if (prompt === undefined && completion === undefined) return undefined;
   const details = asRecord(record['prompt_tokens_details']);
-  const total = prompt ?? 0;
-  // Each clamped to what is left of the prompt: a counter larger than the prompt it is part of is
-  // the endpoint's mistake, and an unclamped one bills tokens that were never sent.
   const read = countOf(details?.['cached_tokens']);
   const write = countOf(details?.['cache_write_tokens']);
+  // Each clamped to what is left of the prompt: a counter larger than the prompt it is part of is
+  // the endpoint's mistake, and an unclamped one bills tokens that were never sent. With no prompt
+  // count there is nothing to hold them to, and they are what is known of it.
+  const total = prompt ?? (read ?? 0) + (write ?? 0);
   const cached = Math.min(read ?? 0, total);
   const written = Math.min(write ?? 0, total - cached);
   const stated = new Set<CacheCounter>();

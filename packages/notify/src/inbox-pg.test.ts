@@ -9,7 +9,6 @@ import { memoryInboxStore } from './inbox';
 import {
   postgresInboxStore,
   SQL_NOTIFY_INBOX_ADD,
-  SQL_NOTIFY_INBOX_FIND,
   SQL_NOTIFY_INBOX_MARK_READ,
   SQL_NOTIFY_INBOX_MARK_SEEN,
   SQL_NOTIFY_INBOX_PAGE,
@@ -67,7 +66,7 @@ describe('unit · postgres inbox', () => {
     expect(row.id).toBe('fixed-id');
     expect(row.readAt).toBeNull();
     expect(calls[0]?.sql).toBe(SQL_NOTIFY_INBOX_ADD);
-    expect(SQL_NOTIFY_INBOX_ADD).toContain('on conflict (recipient, notifier, key) do nothing');
+    expect(calls[0]?.params.slice(6)).toEqual([null, null, null]);
     expect(SQL_NOTIFY_INBOX_TABLE).toContain('unique (recipient, notifier, key)');
   });
 
@@ -89,9 +88,7 @@ describe('unit · postgres inbox', () => {
       executor: {
         query: <R>(sql: string, params: readonly unknown[]): Promise<readonly R[]> => {
           calls.push({ sql, params });
-          return Promise.resolve(
-            (sql === SQL_NOTIFY_INBOX_FIND ? [stored] : []) as unknown as readonly R[],
-          );
+          return Promise.resolve((calls.length === 1 ? [] : [stored]) as unknown as readonly R[]);
         },
       },
       newId: () => 'made-up-id',
@@ -104,8 +101,17 @@ describe('unit · postgres inbox', () => {
       createdAt: AT,
     });
     expect(row.id).toBe('stored-id');
-    expect(calls.map((call) => call.sql)).toEqual([SQL_NOTIFY_INBOX_ADD, SQL_NOTIFY_INBOX_FIND]);
-    expect(calls[1]?.params).toEqual(['ana', 'post.liked', 'like:p1']);
+    expect(calls.map((call) => call.sql)).toEqual([SQL_NOTIFY_INBOX_ADD, SQL_NOTIFY_INBOX_ADD]);
+    expect(calls[1]?.params).toEqual(calls[0]?.params ?? []);
+  });
+
+  // `on conflict` names no index, so an id of an app's own that is already taken is no error of Postgres.
+  test('an add that stores nothing and meets nothing is refused, never answered as written', async () => {
+    const store = postgresInboxStore({ executor: recording([], []), newId: () => 'taken' });
+    const write = { recipient: 'ana', notifier: 'post.liked', key: 'like:p1', params: {} };
+    await expect(store.add({ ...write, createdAt: AT })).rejects.toMatchObject({
+      code: 'X_INVARIANT',
+    });
   });
 
   test('list maps the row shape back, and an unread-only page says so in a parameter', async () => {

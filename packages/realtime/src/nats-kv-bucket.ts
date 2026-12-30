@@ -10,6 +10,12 @@
 // pods that raise at once, the last to write is what stands. So a raise has one value, whatever key
 // asked for it, and no pod can put a lower one over another's.
 //
+// What that cannot make safe is an edit of another setting that lands between a raise's read and its
+// write: it is undone, and neither side is told. There is no revision to send back, and a config with
+// fields left out is not a partial one, they take their defaults. So the write follows its read at
+// once, is made only for a limit that is too low, and is logged with what it changed. An operator who
+// sets the limit first is never written over: there is nothing to raise.
+//
 // A century, never `0`: on 2.11.0 an update to `max_age: 0` stops the timer that ends expired keys. With
 // a century every key still ends on its own TTL, after a restart too (measured on the same three).
 
@@ -119,7 +125,8 @@ export function sayShort(bucket: string, short: KvBucketShort): void {
 
 /**
  * Raises the limit of the stream as it stands: whatever else an operator set on it is sent back as
- * read. Answers why that did not go through, or `undefined` once it has.
+ * `config` has it, so that is read right before and nothing is awaited in between. Answers why it did
+ * not go through, or `undefined` once it has.
  */
 async function raise(
   client: NatsClient,
@@ -131,7 +138,15 @@ async function raise(
       ...config,
       max_age: CEILING_MS * NS_PER_MS,
     });
-    if (error === undefined) return undefined;
+    if (error === undefined) {
+      logger.info('nats bucket age limit raised', {
+        stream,
+        fromSeconds: ageOf(config) / 1_000,
+        toSeconds: CEILING_MS / 1_000,
+        note: 'every other setting was written back as read just before; make an edit of this stream from the same moment again',
+      });
+      return undefined;
+    }
     return { forbidden: false, why: `${error.description} (code ${error.code}/${error.errCode})` };
   } catch (error) {
     // The connection went, and whoever comes back with it asks again.

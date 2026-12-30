@@ -236,8 +236,8 @@ describe('unit · @ultimat3/notify comments match the SQL they describe', () => 
     const index = /on x_notify_deliveries \(([^)]*\([^)]*\)[^)]*|[^)]*)\)/.exec(sql)?.[1]?.trim();
 
     expect(index).toBe("notifier, key, channel, coalesce(recipient, '')");
-    // `on conflict` must infer the SAME index expression or Postgres cannot use it at all.
-    expect(sql).toContain(`on conflict (${index})`);
+    // The claim finds a row by the SAME expression, or it reads the table end to end.
+    expect(sql).toContain("coalesce(recipient, '') = coalesce($3, '')");
     // FOUR spellings, and the wrong one shipped in three of them — the audit read the declaration
     // and found one. The package docs are the public half: `@ultimat3/notify` reaches npm for the
     // first time in this release, so its README is read by people who cannot ask what it meant.

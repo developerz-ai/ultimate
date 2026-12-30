@@ -30,10 +30,16 @@ const everything = (value: unknown, seen = new Set<unknown>()): string => {
   if (seen.has(value)) return '';
   seen.add(value);
   if (ArrayBuffer.isView(value)) return new TextDecoder().decode(value);
-  const fields = Reflect.ownKeys(value).map((key) => Reflect.get(value, key));
+  const own = Reflect.ownKeys(value);
+  const names = own.map((key) => (typeof key === 'symbol' ? key.description : key));
+  // What its class answers out of a private field is reachable as well.
+  const inherited = Object.getOwnPropertyDescriptors(Object.getPrototypeOf(value) ?? {});
+  const fields = [...own, ...Object.keys(inherited)].map((key) => Reflect.get(value, key));
   const response = value instanceof Response ? [value.headers] : [];
   const items = Symbol.iterator in value ? [...(value as Iterable<unknown>)] : [];
-  return [...fields, ...response, ...items].map((each) => everything(each, seen)).join('\n');
+  return [...names, ...fields, ...response, ...items]
+    .map((each) => everything(each, seen))
+    .join('\n');
 };
 
 describe('unit · the error a run ends with carries no secret', () => {
@@ -95,6 +101,12 @@ describe('unit · the error a run ends with carries no secret', () => {
       'a refused host',
       'X_SCRAPE_HOST_BLOCKED',
       ({ page, key }) => page.goto(`https://other.test/in?key=${key}`),
+    ],
+    [
+      'a refused host, the key put in the address as it is',
+      'X_SCRAPE_HOST_BLOCKED',
+      ({ page, secrets }) =>
+        page.goto(`https://other.test/in?key=${revealSecret(secrets.get(NAME))}`),
     ],
     [
       'an unrecorded request',
@@ -223,6 +235,54 @@ describe('unit · the error a run ends with carries no secret', () => {
         }),
     ],
     [
+      'a field under a symbol, and one whose symbol says it',
+      (secret) =>
+        Object.assign(new TypeError('refused'), {
+          [Symbol('detail')]: `refused ${secret}`,
+          [Symbol(secret)]: 1,
+          meta: { [Symbol('deep')]: secret },
+        }),
+    ],
+    [
+      'a name of a field, of the error and of what it carries',
+      (secret) =>
+        Object.assign(new TypeError('refused'), {
+          [secret]: 1,
+          meta: { [secret]: 1, [`key ${secret}`]: { [secret]: [] } },
+        }),
+    ],
+    [
+      'a field of its own on a clean response, and the body nobody read',
+      (secret) =>
+        Object.assign(new TypeError('refused'), {
+          response: Object.assign(new Response(secret), { detail: `no ${secret}` }),
+          request: Object.assign(new Request('https://shop.test/'), { detail: secret }),
+          said: `no ${secret}`,
+        }),
+    ],
+    [
+      'what a class answers from a private field, the error`s and another`s',
+      (secret) => {
+        class Refused extends TypeError {
+          readonly #said = `no ${secret}`;
+          get said(): string {
+            return this.#said;
+          }
+        }
+        class Answer {
+          readonly #body = secret;
+          get body(): string {
+            return this.#body;
+          }
+        }
+        return Object.assign(new Refused('refused'), { meta: { answer: new Answer() } });
+      },
+    ],
+    [
+      'a code of the site`s own',
+      (secret) => Object.assign(new TypeError(`refused ${secret}`), { reason: { code: secret } }),
+    ],
+    [
       'a field whose setter throws',
       (secret) =>
         Object.defineProperty(new TypeError('refused'), 'detail', {
@@ -244,11 +304,57 @@ describe('unit · the error a run ends with carries no secret', () => {
     expect((safe as { code?: unknown }).code).toBe((raw as { code?: unknown }).code);
   });
 
-  test('an error with no secret in it is left as it was, its meta the same object', () => {
+  test('a code that is a secret goes, one of the framework`s that spells one stays', () => {
+    const bag = secretBag(['A'], () => 'TIMEOUT');
+    const codeOf = (code: string) =>
+      (safeFailure(Object.assign(new TypeError('x'), { code }), bag) as { code: unknown }).code;
+    expect([codeOf('X_SCRAPE_TIMEOUT'), codeOf('TIMEOUT')]).toEqual([
+      'X_SCRAPE_TIMEOUT',
+      '[redacted]',
+    ]);
+    const pin = secretBag(['A'], () => '482913');
+    const meta = { pin: 482_913, big: 482_913n, waitedMs: 14_829_130 };
+    expect(safeFailure({ meta }, pin)).toEqual({
+      meta: { pin: '[redacted]', big: '[redacted]', waitedMs: 14_829_130 },
+    });
+  });
+
+  test('an error with no secret in it says all it said, and is the same error', () => {
     process.env[NAME] = VALUE;
-    const meta = { url: 'https://shop.test/', deep: [{ a: 1 }] };
-    const error = new UltimateError({ code: 'X_SCRAPE_TIMEOUT', cause: 'late', fix: 'wait', meta });
-    expect(safeFailure(error, secretBag([NAME]))).toBe(error);
-    expect(error.meta).toBe(meta);
+    class Moved extends TypeError {
+      readonly selector = '#pay';
+      readonly at = new Date(0);
+      readonly response = new Response('', { status: 503, headers: { 'retry-after': '9' } });
+      readonly tried = new Map([['#pay', { times: 2, found: undefined }]]);
+      describe = (): string => this.selector;
+    }
+    const cause = new RangeError('gone');
+    const error = Object.assign(new Moved('moved', { cause }), { errors: [cause] });
+    const { stack } = error;
+    const safe = safeFailure(error, secretBag([NAME])) as Moved & { errors: unknown[] };
+    expect(safe).toBe(error as never);
+    expect([safe.message, safe.stack, safe.selector, safe.describe()]).toEqual([
+      'moved',
+      stack,
+      '#pay',
+      '#pay',
+    ]);
+    expect([safe.cause, safe.errors[0]]).toEqual([cause, cause]);
+    expect(safe.cause).toBe(cause);
+    expect(safe.at).toEqual(new Date(0));
+    expect(safe.tried).toEqual(new Map([['#pay', { times: 2, found: undefined }]]));
+    // Data, whatever it held: its body is one more place, and nobody reads it here.
+    expect(safe.response as unknown).toEqual({
+      url: '',
+      status: 503,
+      headers: [['retry-after', '9']],
+    });
+  });
+
+  test('a run with nothing to redact hands on the very error, with what it carries', () => {
+    const response = new Response('');
+    const error = Object.freeze(Object.assign(new TypeError('x'), { response }));
+    expect(safeFailure(error, secretBag([]))).toBe(error);
+    expect(error.response).toBe(response);
   });
 });

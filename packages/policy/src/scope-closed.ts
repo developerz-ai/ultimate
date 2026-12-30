@@ -48,8 +48,9 @@ const missing = (value: unknown): boolean => {
     if (typeof one !== 'object' || one === null || seen.has(one)) continue;
     seen.add(one);
     if (ArrayBuffer.isView(one) || typeof Reflect.get(one, 'toJSON') === 'function') continue;
-    // One by one: a list spread into a call is as many arguments as it has members.
-    for (const each of Object.values(one)) waiting.push(each);
+    // One by one: a list spread into a call is as many arguments as it has members. And a list by its places:
+    // a hole is no value of the object, and is sent as `null` all the same.
+    for (const each of Array.isArray(one) ? one : Object.values(one)) waiting.push(each);
   }
   return false;
 };

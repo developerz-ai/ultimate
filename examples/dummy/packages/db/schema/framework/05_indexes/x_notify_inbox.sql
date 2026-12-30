@@ -2,6 +2,8 @@
 
 CREATE INDEX x_notify_inbox_created_brin ON public.x_notify_inbox USING brin (created_at) WITH (autosummarize='on');
 
+CREATE UNIQUE INDEX x_notify_inbox_own_idx ON public.x_notify_inbox USING btree (own_id) WHERE (own_id IS NOT NULL);
+
 CREATE INDEX x_notify_inbox_page_idx ON public.x_notify_inbox USING btree (recipient, created_at DESC, id);
 
 CREATE INDEX x_notify_inbox_unread_page_idx ON public.x_notify_inbox USING btree (recipient, created_at DESC) WHERE (read_at IS NULL);

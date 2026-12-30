@@ -187,13 +187,16 @@ export async function loadPwaArtifacts(root: string): Promise<PwaArtifacts | und
  * sheet (one adopter's `pwa-install.ts`). A missing file is `X_ASSET_MISSING` at boot, never a
  * broken image in an install prompt; any other `src` passes untouched — an absolute path outside
  * `/assets/`, an already hashed one, or a shortcut icon's off-site URL (core screens screenshots and
- * shortcut urls to absolute paths, not icon sources).
+ * shortcut urls to absolute paths, not icon sources). A query or a fragment is no part of the file's
+ * name, and stays behind the URL.
  */
 function hashed(src: string, root: string): string {
-  const path = src.replace(/^\//, '');
+  const end = src.search(/[?#]/);
+  const rest = end === -1 ? '' : src.slice(end);
+  const path = (end === -1 ? src : src.slice(0, end)).replace(/^\//, '');
   if (!path.startsWith('assets/') || parseHashedAssetUrl(`/${path}`) !== undefined) return src;
   if (assetPathProblem(path) !== undefined) return src;
-  return siteAssetTable(root).resolve(path as AssetPath).url;
+  return `${siteAssetTable(root).resolve(path as AssetPath).url}${rest}`;
 }
 
 /** `hashed`, over every picture the locale's members name. */

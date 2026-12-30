@@ -322,7 +322,7 @@ test('257 containers and 500,000 parsed arrays refuse preview and confirmed exec
       audits = [];
       const answer = await via(mcp, { action: 'query', params: { where }, ...flags });
       expect(answer?.result).toHaveProperty('isError', true);
-      expect(text(answer)).toMatch(/^X_INPUT_INVALID: .*\n  cause: .*256/);
+      expect(text(answer)).toMatch(/^X_INPUT_INVALID: .*\n {2}cause: .*256/);
       expect(audits).toEqual([
         expect.objectContaining({ outcome: 'invalid-args', code: 'X_INPUT_INVALID' }),
       ]);

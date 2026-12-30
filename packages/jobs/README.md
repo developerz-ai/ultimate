@@ -1440,7 +1440,7 @@ half the margin later. A manual `stop()` aborts nothing: it waits for the work i
 | the same, on a job declaring `retry.deadLetter: false` | `dropped` — the row is `failed` | yes | `failed` |
 | the worker's drain (`X_DRAINING` on `ctx.signal`) | `interrupted` | **no** | not counted |
 | a cancel, once the run's completed steps are undone | `interrupted`, with `cancelled: true` beside it — the row is `cancelled` | — | not counted |
-| a cancel, and the body then throwing | what the throw would have come to, with `cancelled: true` beside it — no dead letter, no retry, nothing reported | — | not counted |
+| a cancel, and the body then throwing or returning | what that would have come to, with `cancelled: true` beside it — no dead letter, no retry, nothing reported. With steps to undo it is `turnedRound: true`: the row is back in the queue, and the attempt that undoes them says `cancelled` | — | not counted |
 | `whenBusy: 'fail'` over a busy concurrency key — the body never started | `refused` | **no** | `failed` |
 
 Three ceilings, declared on the job and nowhere else (`As of 2026-08` — `stepTimeout` and

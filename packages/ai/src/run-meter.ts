@@ -5,13 +5,16 @@
 // window), and the question a failed job asks is about THIS run.
 
 import { asyncContext, isUltimateError } from '@ultimat3/core';
+import type { Money } from '@ultimat3/money';
 import type { AgentRunUsage } from './agent-usage';
 import { addUsage } from './agent-usage';
 import type { Billed } from './billed';
-import { addBilled, BILLED_META, billedCall, billedOf } from './billed';
+import { addBilled, BILLED_META, billedCall, billedOf, exactBillOf, withBill } from './billed';
+import { roundUpCost } from './cost';
 import type { ModelFallback } from './model-fallback';
 import { withAttemptSink } from './model-fallback';
 import type { GenerateResult } from './provider';
+import { isSchemaMiss } from './schema-miss';
 import { ZERO_USAGE } from './wire';
 
 export interface RunMeter {
@@ -32,8 +35,9 @@ export interface RunMeter {
    * the bills of calls that failed and the run went on past (a model a chain fell over from after
    * it had billed, an answer discarded and asked for again). Their failures are read by the model as
    * tool results, or swallowed by the retry, so this is the only way that spend reaches the run.
+   * One bill per currency at most of each kind: a sum over two would have to drop one of them.
    */
-  below(): Billed | undefined;
+  below(): readonly Billed[];
   /** Run `fn` with this meter as the one nested runs report to. */
   within<T>(fn: () => T): T;
   /**
@@ -45,24 +49,34 @@ export interface RunMeter {
 }
 
 // The meter of the run in flight, so a run started underneath it can report upward.
-const meters = asyncContext<{ report(bill: Billed): void }>('an AI run meter');
+const meters = asyncContext<{ report(bill: Billed, read?: Money): void }>('an AI run meter');
 
 /** Errors a nested meter already reported upward: their `meta.billed` must not be added again. */
 const reported = new WeakSet<object>();
 
 export function runMeter(): RunMeter {
   const parent = meters.get();
-  let nested: Billed | undefined;
-  const report = (bill: Billed): void => {
-    nested = nested === undefined ? bill : addBilled(nested, bill);
-    parent?.report(bill);
+  let nested: readonly Billed[] = [];
+  /**
+   * Currencies whose sum an app is handed exact: a bill it reads with a `scale` went into them.
+   * Every bill here is exact; the others are rounded up, once, when the sum is handed out.
+   */
+  const scaled = new Set<string>();
+  const readAs = (cost: Money): void => {
+    if (cost.scale !== undefined) scaled.add(cost.currency);
+  };
+  /** `read`: the cost an app gets for `bill` by itself, when that is not the exact one. */
+  const report = (bill: Billed, read: Money = bill.cost): void => {
+    nested = withBill(nested, bill);
+    readAs(read);
+    parent?.report(bill, read);
   };
   let own: AgentRunUsage | undefined;
   let calls = 0;
   let unsettled = 0;
   // Bills that arrived ON an error and were not priced by this meter: a provider's
   // `X_LLM_TOOL_ARGUMENTS_INVALID`, or a nested run's failure passing through.
-  let carried: Billed | undefined;
+  let carried: readonly Billed[] = [];
   const counted = new WeakSet<object>();
 
   /**
@@ -73,7 +87,10 @@ export function runMeter(): RunMeter {
   const fellOver = (attempt: ModelFallback): void => {
     const bill = attempt.billed ?? UNSETTLED_CALL;
     if (attempt.billed === undefined) unsettled += 1;
-    else carried = carried === undefined ? bill : addBilled(carried, bill);
+    else {
+      carried = withBill(carried, bill);
+      readAs(bill.cost);
+    }
     parent?.report(bill);
   };
 
@@ -82,26 +99,18 @@ export function runMeter(): RunMeter {
     if (billed === undefined || typeof error !== 'object' || error === null) return;
     if (counted.has(error) || reported.has(error)) return;
     counted.add(error);
-    carried = carried === undefined ? billed : addBilled(carried, billed);
+    carried = withBill(carried, exactBillOf(error) ?? billed);
+    readAs(billed.cost);
   };
 
+  /** The run's own answers first: where currencies differ, a bill can only state the first one's. */
   const billed = (): Billed | undefined => {
-    const direct = directBill();
-    if (direct === undefined) return nested;
-    return nested === undefined ? direct : addBilled(direct, nested);
-  };
-  const directBill = (): Billed | undefined => {
-    if (calls === 0 && unsettled === 0 && carried === undefined) return undefined;
-    const mine: Billed = {
-      usage: own?.usage ?? ZERO_USAGE,
-      cost: own?.cost ?? carried?.cost ?? { minor: 0, currency: 'USD' },
-      calls,
-      unsettled,
-    };
-    if (carried === undefined) return mine;
-    return own === undefined
-      ? { ...carried, unsettled: carried.unsettled + unsettled }
-      : addBilled(mine, carried);
+    const beside = [...carried, ...nested];
+    if (calls === 0 && unsettled === 0 && beside.length === 0) return undefined;
+    const cost = own?.costExact ?? { minor: 0, currency: 'USD' };
+    const direct: Billed = { usage: own?.usage ?? ZERO_USAGE, cost, calls, unsettled };
+    const sum = beside.reduce(addBilled, direct);
+    return scaled.has(sum.cost.currency) ? sum : { ...sum, cost: roundUpCost(sum.cost) };
   };
 
   return {
@@ -122,11 +131,12 @@ export function runMeter(): RunMeter {
         return result;
       } catch (error) {
         // The provider answered and billed, then the answer could not be used: settled after all.
-        const bill = billedOf(error);
+        const bill = exactBillOf(error);
         if (bill !== undefined) {
           unsettled -= 1;
           absorb(error);
-          parent?.report(bill);
+          // A missed schema is an answer the run asks for again, so a parent reads it as one.
+          parent?.report(bill, isSchemaMiss(error) ? bill.cost : billedOf(error)?.cost);
         } else {
           // Never answered: its bill cannot be known, so it travels up as a count. Without this a
           // caught failure, or one beside a sibling that settled, vanished from the parent's total.
@@ -137,10 +147,7 @@ export function runMeter(): RunMeter {
     },
     total: () => own,
     billed,
-    below: () => {
-      if (carried === undefined) return nested;
-      return nested === undefined ? carried : addBilled(nested, carried);
-    },
+    below: () => [...carried, ...nested],
     within: (fn) => meters.run({ report }, fn),
     fail(error) {
       absorb(error);

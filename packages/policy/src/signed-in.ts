@@ -25,10 +25,14 @@ const decide = (actor: Actor | null): PolicyDecision => {
  * workers. Decided before the input is parsed. `mfa.requiredFor` leaves somebody no permission at all,
  * so this is the policy of the action they enrol with. Whose row it touches is the handler's to take
  * from `ctx.actor`, never from the input.
+ *
+ * Its kind is `'permission'` with `permissions` empty, which no `can()` has: read as one, it still refuses a
+ * stranger, where an `'allow'` would read as public. A kind of its own would stop an app that handles every
+ * `PolicyKind` from compiling.
  */
 export const signedIn = <I = unknown, R = unknown>(): Policy<I, R> => {
   const policy: Policy<I, R> = {
-    kind: SIGNED_IN,
+    kind: 'permission',
     label: SIGNED_IN,
     permissions: [],
     children: [],

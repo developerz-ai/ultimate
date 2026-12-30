@@ -52,29 +52,27 @@ export function missingStylesheets(doc: Document, next: Document): readonly stri
     .filter((href) => !loaded.has(href));
 }
 
-/** What became of a sheet or a script by the deadline: `stalled` is no answer at all. */
-type Arrival = 'loaded' | 'failed' | 'stalled';
-
-/**
- * What became of `el`, once `place` put it in the document. The browser bounds neither: a sheet or
- * a script whose connection stalled settles never, the navigation stayed in flight behind it, and
- * every later `refresh()` yielded to that.
- */
-function arrivalOf(
-  el: HTMLLinkElement | HTMLScriptElement,
-  place: () => void,
-  waitMs: number,
-): Promise<Arrival> {
-  return new Promise((done) => {
-    const settle = (arrival: Arrival) => (): void => {
-      clearTimeout(timer);
-      done(arrival);
-    };
-    const timer = setTimeout(settle('stalled'), waitMs);
-    el.onload = settle('loaded');
-    el.onerror = settle('failed');
+/** Whether `el` loaded, once `place` put it in the document. Settles never where its connection stalled. */
+const loads = (el: HTMLLinkElement | HTMLScriptElement, place: () => void): Promise<boolean> =>
+  new Promise((done) => {
+    el.onload = () => done(true);
+    el.onerror = () => done(false);
     place();
   });
+
+/**
+ * `arrival`, or `'stalled'` once `waitMs` passed. The browser bounds neither a sheet nor a script: the
+ * navigation stayed in flight behind one, and every later `refresh()` yielded to that.
+ */
+function inTime(
+  arrival: Promise<boolean> | undefined,
+  waitMs: number,
+): Promise<boolean | 'stalled' | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stalled = new Promise<'stalled'>((done) => {
+    timer = setTimeout(() => done('stalled'), waitMs);
+  });
+  return Promise.race([arrival, stalled]).finally(() => clearTimeout(timer));
 }
 
 /**
@@ -98,7 +96,7 @@ export async function loadStylesheets(
         doc.head.append(link);
         owned.add(link);
       };
-      const arrived = (await arrivalOf(link, place, waitMs)) === 'loaded';
+      const arrived = (await inTime(loads(link, place), waitMs)) === true;
       if (!arrived) link.remove();
       return arrived;
     }),
@@ -132,8 +130,11 @@ function runnable(inert: HTMLScriptElement): HTMLScriptElement {
   return fresh;
 }
 
-/** Scripts placed and not settled, by URL: a page counts one as run from the moment it is placed. */
-const onTheWay = new Map<string, Promise<Arrival>>();
+/**
+ * What became of each script placed, by URL: a page counts one as run from the moment it is placed.
+ * One that stalled is not asked for again, but waited on: a browser joins the request to that one.
+ */
+const arrivals = new Map<string, Promise<boolean>>();
 
 /**
  * Re-creates executable scripts so they run. A `src` this tab already ran is left alone (the page
@@ -144,8 +145,8 @@ const onTheWay = new Map<string, Promise<Arrival>>();
  * only once it is IN the document.
  *
  * Rejects when one has not answered by `waitMs`: what follows reads what it sets up, so nothing does,
- * and the caller recovers the page. One that FAILED is passed over, as a browser does, and so is an
- * `async` one, which was never promised an order (an analytics tag behind a firewall reloads nobody).
+ * and the caller recovers the page. One that FAILED is passed over, as a browser does. An `async` one
+ * was never promised an order and holds nothing up (an analytics tag behind a firewall reloads nobody).
  */
 export async function runScripts(
   scripts: readonly HTMLScriptElement[],
@@ -165,17 +166,15 @@ export async function runScripts(
     const ordered = !inert.hasAttribute('async');
     if (!ran.has(url)) {
       const fresh = runnable(inert);
-      fresh.async = false;
+      // `false` puts it in the browser's queue of ordered scripts, where a stalled one holds the rest.
+      fresh.async = !ordered;
       const put = (): void => {
         place(fresh, inert);
         ran.add(url);
       };
-      const arrival = arrivalOf(fresh, put, waitMs).finally(() => onTheWay.delete(url));
-      onTheWay.set(url, arrival);
-      if (!ordered) await arrival;
+      arrivals.set(url, loads(fresh, put));
     }
-    if (ordered && (await onTheWay.get(url)) === 'stalled') {
-      ran.delete(url); // the next page that names it asks again
+    if (ordered && (await inTime(arrivals.get(url), waitMs)) === 'stalled') {
       throw new DOMException(`${url} did not answer`, 'TimeoutError');
     }
   }

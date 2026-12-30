@@ -7,6 +7,7 @@ import type { Scheduler } from '@ultimat3/core';
 import { dbUnavailable } from './errors';
 import { PROOF_MS } from './listen-proof';
 import { DRIVER_REDIAL_MS, isIdleClose, poolListeners } from './pool-listeners';
+import type { SqlFragment } from './sql';
 
 interface Session {
   readonly channel: string;
@@ -17,7 +18,9 @@ interface Session {
 }
 
 /** `send` makes the client able to prove a session: what it answers is the pool's. */
-function rig(send?: () => Promise<unknown>) {
+function rig(send?: (statement: SqlFragment) => Promise<unknown>) {
+  /** What the driver's next `listen` and `unlisten` wait for: nothing, unless a test says so. */
+  const waits: { listen?: Promise<void> | undefined; unlisten?: Promise<void> | undefined } = {};
   const events: string[] = [];
   const sessions: Session[] = [];
   const armed = new Map<() => void, number>();
@@ -29,11 +32,13 @@ function rig(send?: () => Promise<unknown>) {
     () => ({
       async listen(channel, notify, cue) {
         events.push(`listen ${channel}`);
+        await waits.listen;
         sessions.push({ channel, notify, cue: () => cue?.() });
         cue?.();
         return {
           unlisten: async () => {
             events.push(`unlisten ${channel}`);
+            await waits.unlisten;
           },
         };
       },
@@ -50,7 +55,7 @@ function rig(send?: () => Promise<unknown>) {
     await Bun.sleep(0);
     return next[1];
   };
-  return { listeners, events, sessions, armed, fire };
+  return { listeners, events, sessions, waits, armed, fire };
 }
 
 describe('a lost connection', () => {
@@ -143,6 +148,74 @@ describe('a lost connection', () => {
     expect(events).toHaveLength(2);
   });
 
+  test('the question is the NOTIFY command: a role may lack EXECUTE on pg_notify', async () => {
+    const sent: SqlFragment[] = [];
+    const { listeners, sessions, fire } = rig(async (statement) => {
+      sent.push(statement);
+      sessions[1]?.notify('');
+    });
+    await listeners.listen('a', () => undefined);
+    listeners.lost();
+    await fire();
+    expect(sent.map(({ text, values }) => [text, values])).toEqual([
+      [`NOTIFY ${sessions[1]?.channel}`, []],
+    ]);
+  });
+
+  test('what others dial while the old sessions end is theirs: not dialled again, not dropped', async () => {
+    const { listeners, events, waits, fire } = rig();
+    const a = await listeners.listen('a', () => undefined);
+    let cues = 0;
+    const left = await listeners.listen(
+      'left',
+      () => undefined,
+      () => {
+        cues += 1;
+      },
+    );
+    const ended = Promise.withResolvers<void>();
+    waits.unlisten = ended.promise;
+    listeners.lost();
+    await fire();
+    // The pool is replaced, one subscription ends and another begins before the old ones have ended.
+    const leaving = left.unlisten();
+    cues = 0;
+    listeners.move();
+    const b = await listeners.listen('b', () => undefined);
+    waits.unlisten = undefined;
+    ended.resolve();
+    await leaving;
+    await Bun.sleep(0);
+    const dialled = events.filter((event) => event.startsWith('listen'));
+    expect(dialled).toEqual(['listen a', 'listen left', 'listen a', 'listen b']);
+    expect(cues).toBe(0);
+    // Every session that was opened is ended by whoever holds it.
+    await a.unlisten();
+    await b.unlisten();
+    expect(events.length).toBe(2 * dialled.length);
+  });
+
+  test('a first dial that a new pool overtook is proven all the same', async () => {
+    const { listeners, events, sessions, waits, fire } = rig(async () => {
+      sessions.at(-1)?.notify('');
+    });
+    const slow = Promise.withResolvers<void>();
+    waits.listen = slow.promise;
+    const first = listeners.listen('a', () => undefined);
+    waits.listen = undefined;
+    listeners.redial();
+    slow.resolve();
+    await first;
+    await Bun.sleep(0);
+    const own = sessions.at(-1)?.channel;
+    expect(own).toStartWith('x_alive_');
+    events.length = 0;
+    listeners.lost();
+    await fire();
+    // Heard on the client's own channel, so nothing is ended or dialled.
+    expect(events).toEqual([]);
+  });
+
   test('the last subscription takes the client’s own channel with it, and no other does', async () => {
     const { listeners, events, sessions } = rig(async () => undefined);
     const a = await listeners.listen('a', () => undefined);
@@ -153,6 +226,20 @@ describe('a lost connection', () => {
     expect(events).toEqual(['unlisten a']);
     await b.unlisten();
     expect(events).toEqual(['unlisten a', 'unlisten b', `unlisten ${own}`]);
+  });
+
+  test('nor does it outlive them when the one still being dialled is refused', async () => {
+    const { listeners, events, sessions, waits } = rig(async () => undefined);
+    const a = await listeners.listen('a', () => undefined);
+    const own = sessions[1]?.channel ?? '';
+    const dialling = Promise.withResolvers<void>();
+    waits.listen = dialling.promise;
+    const refused = listeners.listen('b', () => undefined).catch((error: unknown) => error);
+    await a.unlisten();
+    expect(events).not.toContain(`unlisten ${own}`);
+    dialling.reject(dbUnavailable('refused'));
+    expect(await refused).toBeUltimateError('X_DB_UNAVAILABLE');
+    expect(events).toContain(`unlisten ${own}`);
   });
 
   test('many lost at once are one wait', async () => {

@@ -30,6 +30,8 @@ const CASES: readonly (readonly [
   // Not `"\u0007"` as a cause spells it: the sentence is a person's, so a mark that draws nothing
   // is named by its number.
   ['1\u00072', 'en-US', 'USD', 'unexpectedMark', { mark: 'U+0007' }],
+  ['1\u034F2', 'en-US', 'USD', 'unexpectedMark', { mark: 'U+034F' }],
+  ['1\uFE0F2', 'en-US', 'USD', 'unexpectedMark', { mark: 'U+FE0F' }],
   ['1.2.3', 'en-US', 'USD', 'repeatedDecimalMark', { mark: '.' }],
   ['1,234.56', 'de-DE', 'EUR', 'groupAfterDecimalMark', { mark: '.' }],
   ['1.5', 'de-DE', 'EUR', 'misplacedGroupMark', { mark: '.' }],

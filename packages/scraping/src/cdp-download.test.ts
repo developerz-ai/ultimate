@@ -80,6 +80,34 @@ describe('unit · download() takes the file off the wire', () => {
     expect([file.filename, text(file.bytes)]).toEqual(['report.txt', 'made-in-page']);
   });
 
+  test('one a frame of another origin made is read in that frame', async () => {
+    const blobUrl = 'blob:https://pay.test/77aa';
+    const browser = fakeCdpBrowser({
+      url: URL_A,
+      html: '',
+      frames: {
+        ad: { url: 'https://ads.test/', html: '' },
+        pay: { url: 'https://pay.test/x', html: '' },
+      },
+    });
+    const page = await browser.newPage();
+    const frames = page
+      .frames()
+      .map((frame) =>
+        frame.url() === 'https://pay.test/x'
+          ? { ...frame, evaluate: () => Promise.resolve(btoa('made-in-frame')) }
+          : frame,
+      );
+    const target = await cdpTarget({
+      browser,
+      page: { ...page, frames: () => frames },
+      rules: { allowHosts: ['shop.test'] },
+      clock: frozenClock(),
+    });
+    await browser.emitDownload({ url: blobUrl, filename: 'receipt.txt', body: '' });
+    expect(text((await target.download({ timeoutMs: 1_000 })).bytes)).toBe('made-in-frame');
+  });
+
   test('two files from one trigger: the newest answers, and the older is cleared', async () => {
     const { browser, target } = await open();
     for (const name of ['a.csv', 'b.csv']) {

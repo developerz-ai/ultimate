@@ -27,13 +27,19 @@ export interface JobExecution {
   /**
    * The run was cancelled: this attempt undid the last of its completed steps and ended the row
    * (`cancel-end.ts`), or its body threw or returned once it was, and `outcome` is what that would
-   * have come to. Present, and `true`, only there: nothing failed, and nothing is counted.
+   * have come to. Present, and `true`, only there: the row reads `cancelled`, and nothing is counted.
    *
    * @deprecated Gone in the next major, which answers `outcome: 'cancelled'` for this run.
    * Read both until then:
    * `execution.cancelled === true || (execution.outcome as string) === 'cancelled'`.
    */
   readonly cancelled?: true;
+  /**
+   * A cancel turned the run round under this attempt: the row is back in the queue to undo its steps, and
+   * `outcome` is what the attempt would have come to. Counted as nothing, as a cancelled one is; the
+   * attempt that undoes the last step says `cancelled`.
+   */
+  readonly turnedRound?: true;
   readonly jobId: string;
   readonly job: string;
   readonly attempt: number;

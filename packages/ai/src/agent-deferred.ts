@@ -6,14 +6,14 @@
 // provider's prompt cache still reads it; only the message answering that turn is new. Nothing here
 // holds state: the handle is the whole wait, so it outlives the process that made it.
 
-import { isUltimateError, renderCauseValue } from '@ultimat3/core';
+import { isUltimateError, logger, renderCauseValue } from '@ultimat3/core';
 import type {
   AgentContinuation,
   AgentToolContinuation,
   AgentTranscript,
   TranscriptBinding,
 } from './agent-continue';
-import { continued, screenTranscript, transcriptOf } from './agent-continue';
+import { continued, screenTranscript, sealTranscript, transcriptOf } from './agent-continue';
 import { AgentTranscriptInvalidError, PENDING_META } from './agent-errors';
 import { toolResultTurn } from './agent-transcript';
 import { isDeferredResult } from './deferred-tool';
@@ -130,6 +130,27 @@ export function screenResume(
     refuse(`toolResults answers ${ids.length} of the ${pending.length} calls it waits on`, fix);
   }
   return { prior, answers };
+}
+
+/**
+ * Whether a run may park on `state`: its resume, asked now, takes the sealed handle back with an
+ * answer to every open call. One rule for every reason a handle can be refused — its weight, its
+ * shape, an id two calls share — asked before a person is, for whose answer there is no way in
+ * afterwards. A park refused is a call that reads as unanswered, and a line that says why.
+ */
+export function mayPark(
+  binding: TranscriptBinding,
+  state: Parameters<typeof sealTranscript>[1] & { readonly pending: readonly string[] },
+): boolean {
+  const toolResults = state.pending.map((toolUseId) => ({ toolUseId, content: '' }));
+  try {
+    screenResume(binding, { transcript: sealTranscript(binding, state), toolResults });
+    return true;
+  } catch (error) {
+    if (!(error instanceof AgentTranscriptInvalidError)) throw error;
+    logger.warn('ai.agent.not_parked', { agent: binding.agent, reason: error.cause });
+    return false;
+  }
 }
 
 /** What a resume sends first: the transcript with its answers in place, or with the user turn. */

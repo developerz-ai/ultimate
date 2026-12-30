@@ -1,6 +1,7 @@
 // Single responsibility: the framework's one writer of a transaction-local setting. Every
-// `set_config` the framework sends is this file's: parameter-bound and always local, so a value
-// ends with the transaction that set it and a pooled connection hands the next caller nothing.
+// `set_config` the framework sends is this file's: parameter-bound and local, so a value ends with
+// the transaction that set it and a pooled connection hands the next caller nothing. One is not
+// local, `withoutTimeouts`, for what no transaction may hold.
 
 import type { DbClient, DbConnection } from './client';
 import { CROSS_TENANT_SETTING, TENANT_SETTING } from './row-security';
@@ -18,6 +19,31 @@ export type LocalSettings = Readonly<Record<string, string>>;
 export async function setLocal(tx: DbClient, settings: LocalSettings): Promise<void> {
   for (const [name, value] of Object.entries(settings)) {
     await tx.execute(sql`select set_config(${name}, ${value}, true)`);
+  }
+}
+
+/** Those a role or a database may set beside `statement_timeout`; the second is Postgres 17's. */
+const BOUNDS = "name in ('lock_timeout', 'transaction_timeout')";
+
+/**
+ * `fn` on a pinned `session` nothing bounds: `create index concurrently` takes as long as its table is
+ * large, waits by a lock for every transaction older than itself, a dump too, and no transaction may
+ * hold it. The role's own bounds are back before the pin is let go. The first is written so that the
+ * pin's sweep reads it as well (`pin-statement.ts`).
+ */
+export async function withoutTimeouts<T>(session: DbClient, fn: () => Promise<T>): Promise<T> {
+  await session.execute(raw("select set_config('statement_timeout', '0', false)"));
+  try {
+    await session.execute(
+      raw(`select set_config(name, '0', false) from pg_settings where ${BOUNDS}`),
+    );
+    return await fn();
+  } finally {
+    // They can only fail on a connection that is gone, and its settings with it.
+    await session
+      .execute(raw(`select set_config(name, reset_val, false) from pg_settings where ${BOUNDS}`))
+      .catch(() => undefined);
+    await session.execute(raw('reset statement_timeout')).catch(() => undefined);
   }
 }
 

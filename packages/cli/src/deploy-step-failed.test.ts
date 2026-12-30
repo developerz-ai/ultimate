@@ -38,6 +38,9 @@ describe('unit · a failed deploy step', () => {
     'X_DB_UNAVAILABLE: connection refused',
     'Error response from daemon: Get "https://ghcr.io/v2/": dial tcp: lookup ghcr.io: no such host',
     'no space left on device',
+    // A step's own words, not Docker's.
+    'migration failed: source repository does not exist',
+    'seed failed: there is no such image',
   ])('anything else is the command to run again: %s', (output) => {
     expect(failed(output).fix).toBe(
       'IMAGE=x docker compose   # run it directly to see the full output',

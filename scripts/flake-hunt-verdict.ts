@@ -114,7 +114,7 @@ export function verdictOn(
   const short = quiet.find(([, count]) => count < QUIET_ROUNDS);
   if (short !== undefined) {
     const after = isAfter(unreadAt, failedAt)
-      ? ` since the hunt of ${unreadAt.slice(0, 10)}, which could not be read`
+      ? ` since the hunt of ${unreadAt.slice(0, 10)}, of which not every round could be read`
       : '';
     return { keep: `${short[1]} of ${QUIET_ROUNDS} quiet rounds of ${short[0]}${after}` };
   }

@@ -13,6 +13,8 @@ import { run } from './lib/run';
 
 export const HUNT_SUITES = ['unit', 'live'] as const;
 export type HuntSuite = (typeof HUNT_SUITES)[number];
+/** The rounds of each suite in one hunt: `flake-hunt.yml`'s matrix. */
+export const HUNT_ROUNDS = [1, 2, 3, 4] as const;
 
 /** A whole round of the slowest suite on one free runner, measured ~15 min; this is a hang. */
 const ROUND_TIMEOUT_MS = 50 * 60_000;

@@ -119,13 +119,13 @@ Every package (1).
 
 `As of 2026-12-30`. A minor: nothing here stops your app booting or compiling. Three things first:
 
-1. **Migrate before the new pods start**, as on every deploy. `x_notify_deliveries` gets a nullable `tenant_id` and `tenant_claim_id` and `x_notify_inbox` a nullable `tenant_id`, which the migrate step adds; a new pod in front of it fails on the missing column. An app that commits the framework's schema dump runs `x db gen` once.
-2. **NATS with a user of limited subjects.** The first process of this release raises the age limit of the presence bucket with one `STREAM.UPDATE`. Not allowed, your app works as before and says once at boot which subject to grant ([Realtime](Realtime)).
+1. **Migrate before the new pods start**, as on every deploy. `x_notify_deliveries` gets `tenant_id`, `tenant_claim_id`, `own_id` and `orgless` and `x_notify_inbox` gets `tenant_id` and `own_id`, all nullable or with a default, which the migrate step adds; a new pod in front of it fails on the missing column. An app that commits the framework's schema dump runs `x db gen` once.
+2. **NATS with a user of limited subjects.** The first process of this release raises the age limit of the presence bucket with one `STREAM.UPDATE`. Not allowed, your app works as before and says once at boot which subject to grant ([Realtime](Realtime)). Do not edit that stream while the first process starts: an edit in the same moment can be undone.
 3. **Alerts on log lines and counters.** A stopped scrape, a cancelled job and a refusal marked with `routineRefusal()` are no errors any more: see the table.
 
 | What | You see | Do |
 |---|---|---|
-| a notifier that answers the same `key` in two orgs (**33.5.0**) | each org has its own delivery, inbox row and SMS key. The second org's audience was never told. It holds once every pod runs this release; until then an old pod answers as it did | nothing. A text message in flight during the deploy can go out twice, because its key changes. While pods of both releases run, one org can be told the same notification twice: the first org's attempt on a new pod failed or died, a new pod then told the second org, and that delivery is repeated on an old pod, after a crash before its step was recorded or because the event was enqueued twice. `InboxRow.key` and `InboxRow.notifier` read as your app said them, for every org. SQL of your own on `x_notify_inbox` finds the second org's row under an empty `key`, with `["<notifier>","<org>","<key>"]` in `notifier`: read it through the inbox store, or look for both |
+| a notifier that answers the same `key` in two orgs (**33.5.0**) | each org has its own delivery, inbox row and SMS key. The second org's audience was never told. It holds once every pod runs this release, for every key 33.4 left no record of. What 33.4 recorded names no org and counts for all of them: a sent delivery, on every channel, for as long as the ledger keeps it (24 hours by default), an inbox row until it is deleted | nothing. A text message first tried on an old pod, its answer lost, and tried again on a new one keeps its key, so a provider that dedupes sends it once. First tried on a new pod and again on an old one it goes out twice, with one org too, because the old pod's key has no org in it. Where two orgs answer the same key, a text in flight can go out twice either way, or be missed. While pods of both releases run, one org can be told the same notification twice: the first org's attempt on a new pod failed or died, a new pod then told the second org, and that delivery is repeated on an old pod, after a crash before its step was recorded or because the event was enqueued twice. `InboxRow.key` and `InboxRow.notifier` read as your app said them, for every org. SQL of your own on `x_notify_inbox` finds the second org's row under an empty `key`, with `["<notifier>","<org>","<key>"]` in `notifier`: read it through the inbox store, or look for both |
 | a `scoped()` condition whose `value` is `undefined`, such as `actor?.orgId` for somebody in no org, or holds one, `{ org: undefined }` (**33.5.0**) | with `eq`, `in`, `gt`, `gte`, `lt` or `lte`: no row, on every read. `eq` showed the rows whose column is empty on live screens and in memory, and `in: [undefined]` showed them everywhere. `neq` still shows every row that has a value, and logs `policy.scope_no_value` once | you meant the empty rows: write `op: 'is-null'`. For `neq`, write `op: 'is-not-null'` to keep its rows, because the next major shows none |
 | one node of a scope or of `andWhereNode()` that holds two things: a condition and an `or`, an `and` beside an `or`, a `via` beside either (**33.5.0**) | the read is refused, `X_POLICY_PREDICATE_NON_ANSWER` from a `scoped()` policy and `X_ENTITY_PREDICATE_NODE_INVALID` from `andWhereNode()`. Only one of the two was read, silently, so rows the other keeps out were answered, another org's included. TypeScript accepts the literal, so nothing said so | one thing a node. Where both must hold: `{ and: [{ column: 'orgId', op: 'eq', value: orgId }, { or: [ … ] }] }`; where either may: `or: [ … ]`. At the top of a scope, two entries of the list say the same as the `and` |
 | `transport.shared.put(…, ttlMs)` over a minute, on NATS (**33.5.0**) | the key lasts `ttlMs` once the bucket's age limit is raised, which the first process of this release does if its NATS user may (2 above). It was gone after a minute | keep what your app does to renew it until `nats stream info KV_x_presence --json \| jq .config.max_age` says `0`, or more than your `ttlMs` in nanoseconds; `60000000000` is the old minute. `x_presence` is the bucket unless `NATS_KV_BUCKET` names another. A user that may not raise it keeps the old limit, and the log line `nats bucket ends keys early` has the command that does |
@@ -137,42 +137,13 @@ Every package (1).
 | `impersonate()` inside `impersonate()` (**33.5.0**) | `onBehalfOf` names the person who started it, where it named the identity in between | a test that pins the second name |
 | a test or a script that reads why an environment variable was refused (**33.5.0**) | the text names the rule: `CODE is not a non-empty string matching /^[A-Z]{3}$/`. A `url` variable whose own `pattern` does not match logs `env.unusable`; the next major refuses it | fix the pattern or the value |
 | a `live: true` query, or its `scoped()` policy, that compares text with `gt`, `gte`, `lt` or `lte` (**33.5.0**) | `query.live.range_collation`, once | declare the column `collate('C')`, or compare something that is not text |
-| a table of the framework's with millions of rows: `x_admin_audit`, `x_notify_inbox`, `x_verifications` (**33.5.0**) | the migrate step adds five indexes, and writes to the table wait while one is built, about a second for each million rows | [build them before the deploy](#3350-indexes-to-build-ahead); the step skips what is there |
+| a table of the framework's with millions of rows: `x_admin_audit`, `x_notify_inbox`, `x_notify_deliveries`, `x_verifications` (**33.5.0**) | the migrate step adds seven indexes. On a table of 8 MB or more each is built `concurrently`, so writes go on; the step logs `ultimate framework index building` and takes about a second for each million rows. A build that was cut off is dropped and built again by the next migrate step | nothing by hand. The build waits for every transaction that was open before it, so do not deploy during a dump or an hour-long report: the migrate step waits for it to end. `DATABASE_POOLER=transaction` on a command that applies the schema by itself builds as before, and writes wait |
 | a write after a Postgres failover (**33.5.0**) | the first one a demoted server refuses makes the pool open new connections, and the next reaches the new primary. Every write was refused until a restart | delete a restart you wired to `25006` |
 | a scraper that goes through a proxy with a password (**33.5.0**) | nothing: only the proxy is told the password. Any site that answered 401 was sent it too | change the proxy's password if you scraped sites you do not trust |
 | new shipped guard `hardcoded-secret` (**33.5.0**) | a credential known by its issuer's prefix, in the code, a workflow, `docker/`, `.env.development` or `.env.example`, is listed as a warning on `boundaries` with `X_HARDCODED_SECRET`, never its value. A new app fails on it | revoke the value where it was issued, `x secrets set <NAME>`, read it from `env`. A value that is public on purpose: an `allow` row with its `why`. To gate it, add the row under `severity` in `guards/shipped.json`: `{ "severity": { "hardcoded-secret": "error" } }`. An app runs it from the installed CLI: there is no copy for `x upgrade` to migrate |
 | a dependency patched with `bun patch`, and the Dockerfile `x new` wrote (**33.5.0**) | the image builds. It failed, because the file's first stage dropped `patches/*.patch` before the install | nothing: the codemod `docker-patches` edits a `docker/Dockerfile` that still has the shipped line; elsewhere add `! -name '*.patch'` beside `! -name '*.tgz'` |
+| code that acts on a stream's `tool-call` chunk (**33.5.0**) | the chunk comes just before `done`, and not at all for a turn that was refused or cut | read `stopReason` and `toolCalls` on `done` for those |
 | a driver, an auth adapter, a transport or a cache tier of your own under a `…Conformance` suite (**33.5.0**) | a `test warning` for what it does not do yet: the `none` hop, `aggregateBy`, `countDistinct`, an org's API keys, how long a key lasts. Red with the next major | build what it names |
-
-#### 33.5.0: indexes to build ahead
-
-Only for a table with millions of rows. Run these before the deploy and let each finish; the migrate step then skips them.
-
-```sql
-create index concurrently if not exists x_admin_audit_org_idx on x_admin_audit (org_id, at desc, id desc);
-create index concurrently if not exists x_notify_inbox_unread_page_idx on x_notify_inbox (recipient, created_at desc) where read_at is null;
-create index concurrently if not exists x_notify_inbox_unseen_idx on x_notify_inbox (recipient) where seen_at is null;
-create index concurrently if not exists x_notify_inbox_created_brin on x_notify_inbox using brin (created_at) with (autosummarize = on);
-create index concurrently if not exists x_verifications_expires_at_idx on x_verifications (expires_at)
-  where consumed_at is not null or (token_hash not like 'joined:%' and purpose not like '%:joined');
-```
-
-A build that is cut off (a timeout, a closed connection, a deadlock) leaves its index behind, marked invalid: no query
-uses it, and the same line run again skips it, because the name is there. So look before you deploy. No row is what you want;
-a build still under way is listed too:
-
-```sql
-select indexrelid::regclass as index, indrelid::regclass as "table" from pg_index where not indisvalid;
-```
-
-For each of the five it names, drop it, run its line from above again, and look again:
-
-```sql
-drop index concurrently if exists x_admin_audit_org_idx;
-```
-
-One you leave invalid is not lost: the migrate step drops it and builds it, and logs `ultimate framework index rebuilt`. But
-writes to that table wait for that build, which is what building ahead was for.
 
 ### 33.4.0: not breaking, but you will see it
 

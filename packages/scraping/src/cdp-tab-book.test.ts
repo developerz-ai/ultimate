@@ -20,12 +20,12 @@ const codeOf = (promise: Promise<unknown>): Promise<string | undefined> =>
   );
 
 /** A session on tab `T1`, and the tabs a site opens from it. */
-const site = async () => {
+const site = async (rules: readonly string[] = ['shop.test']) => {
   const browser = fakeCdpBrowser({ url: HOME, html: HTML });
   const target = await cdpTarget({
     browser,
     page: await browser.newPage(),
-    rules: { allowHosts: ['shop.test'] },
+    rules: { allowHosts: rules },
     clock: noWaitClock,
   });
   const opens = (targetId: string, openerId = 'T1'): void =>
@@ -33,19 +33,26 @@ const site = async () => {
       targetInfo: { targetId, type: 'page', openerId },
     });
   /** The library's own event, 400 ms later on a slow page. */
-  const told = async (targetId: string): Promise<void> => {
-    const page = await fakeCdpBrowser({ url: `${HOME}${targetId}`, html: HTML }).newPage();
+  const told = async (
+    targetId: string,
+    init: Partial<Parameters<typeof fakeCdpBrowser>[0]> = {},
+    asked: Promise<unknown> = Promise.resolve(),
+  ): Promise<void> => {
+    const url = `${HOME}${targetId}`;
+    const page = await fakeCdpBrowser({ url, html: HTML, ...init }).newPage();
     browser.emitPage('popup', {
       ...page,
       createCDPSession: async () => ({
-        send: (method: string) =>
-          Promise.resolve(method === 'Target.getTargetInfo' ? { targetInfo: { targetId } } : {}),
+        send: async (method: string) => {
+          await asked;
+          return method === 'Target.getTargetInfo' ? { targetInfo: { targetId } } : {};
+        },
         detach: () => Promise.resolve(),
       }),
     });
   };
-  const popup = () =>
-    target.popup?.({ timeoutMs: 100 }) ?? expect.unreachable('this target has no popup()');
+  const popup = (timeoutMs = 100, signal?: AbortSignal) =>
+    target.popup?.({ timeoutMs, signal }) ?? expect.unreachable('this target has no popup()');
   const downloads = (name: string, frameId: string): Promise<void> =>
     browser.emitDownload({
       url: `${HOME}${name}`,
@@ -105,6 +112,34 @@ describe('unit · a file is the tab`s it began in', () => {
     expect([await fileOf(target), await fileOf(tab)]).toEqual([NONE, 'blank.csv']);
   });
 
+  test('a file whose tab closed before the run read it is still that tab`s', async () => {
+    const { browser, target, opens, told, popup, downloads, fileOf } = await site();
+    await target.click('#a');
+    opens('T2');
+    await told('T2');
+    const tab = await popup();
+    await tab.click('#a');
+    await downloads('receipt.csv', 'T2');
+    browser.emitBrowser('Target.targetDestroyed', { targetId: 'T2' });
+    expect([await fileOf(target), await fileOf(tab)]).toEqual([NONE, 'receipt.csv']);
+  });
+
+  test('one made by script is read in a tab of its own origin, before the run took it too', async () => {
+    const { browser, target, opens, told, popup, fileOf } = await site(['shop.test', 'pay.test']);
+    const url = 'blob:https://pay.test/5f0c';
+    const saved = (frameId: string) =>
+      browser.emitDownload({ url, filename: 'receipt.txt', body: '', frameId });
+    await target.click('#a');
+    opens('T2');
+    // The file begins while the library has not told of the tab yet: only `T2` can read it.
+    await saved('T2');
+    await told('T2', { url: 'https://pay.test/', blobs: { [url]: 'made in the tab' } });
+    const tab = await popup();
+    const file = await tab.download({ timeoutMs: 100 });
+    expect(new TextDecoder().decode(file.bytes)).toBe('made in the tab');
+    expect(await fileOf(target)).toBe(NONE);
+  });
+
   test('a click in one tab does not drop the file another waits for', async () => {
     const { target, opens, told, popup, downloads, fileOf } = await site();
     await target.click('#a');
@@ -133,6 +168,46 @@ describe('unit · a tab answers the trigger that opened it', () => {
     opens('NEXT');
     await told('NEXT');
     expect((await popup()).url()).toBe(`${HOME}NEXT`);
+  });
+
+  test('two of one click are answered as they opened, whichever loads first', async () => {
+    const { target, opens, told, popup } = await site();
+    await target.click('#a');
+    opens('A');
+    opens('B');
+    await told('B');
+    await new Promise((next) => setImmediate(next));
+    // `B` is there and known for the second tab, and the library has not told of `A` yet.
+    const first = popup(5_000);
+    await told('A');
+    expect([(await first).url(), (await popup()).url()]).toEqual([`${HOME}A`, `${HOME}B`]);
+  });
+
+  test('one that never loads costs the wait, not the tab behind it; a closed one costs neither', async () => {
+    const { browser, target, opens, told, popup } = await site();
+    await target.click('#a');
+    opens('EMPTY');
+    opens('B');
+    await told('B');
+    expect((await popup(60)).url()).toBe(`${HOME}B`);
+    await target.click('#a');
+    opens('FILE');
+    opens('C');
+    await told('C');
+    browser.emitBrowser('Target.targetDestroyed', { targetId: 'FILE' });
+    expect((await popup(60_000)).url()).toBe(`${HOME}C`);
+  });
+
+  test('a run stopped while the browser is asked which tab it is has no tab', async () => {
+    const { target, opens, told, popup } = await site();
+    await target.click('#a');
+    opens('T2');
+    await told('T2', {}, new Promise(() => undefined));
+    const stop = new AbortController();
+    const waiting = codeOf(popup(60_000, stop.signal));
+    stop.abort(new Error('stopped'));
+    expect(await waiting).toContain('stopped');
+    expect(await codeOf(popup(60))).toBe('X_SCRAPE_TIMEOUT');
   });
 
   test('a browser that names no tab answers by when it was told, as before', async () => {

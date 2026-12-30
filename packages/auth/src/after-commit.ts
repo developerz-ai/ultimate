@@ -1,18 +1,18 @@
-// Single responsibility: the look each side of a race takes once ITS OWN write is committed. A sign-in
-// writes a session, then reads the account; a reset or a disable writes the account, then ends the
-// sessions it finds. Both in that order, whichever is second sees the first: no lock, and nobody waits.
-// Inside `withTransaction` a write is committed by the outermost one, so the look is taken there again.
+// Single responsibility: the look each side of a race takes once ITS OWN write is committed, which inside
+// `withTransaction` is after the outermost COMMIT. A sign-in writes a session, then reads the account; a reset or
+// a disable writes the account, then ends the sessions it finds: whichever is second sees the first, with no lock
+// and nobody waiting. An enrolment holds the account instead, and seldom owes one (`second-factor-postgres.ts`).
 
 import { asyncContext, isUltimateError, logger, retry, runToCompletion } from '@ultimat3/core';
 import { beforeAnswer, currentTx, type DbClient, type DbTx, liveTxConnection } from '@ultimat3/db';
 import type { AuthSession, SessionStore } from './adapter';
-import { endSession, endUserSessions } from './session-events';
+import { announceSessionEvent, endSession } from './session-events';
 
 /** A look that fails is a session nobody ended: a store away for a moment is asked again. */
 const AGAIN = { attempts: 4, base: 100, max: 2_000, jitter: 'full' } as const;
 
 const LOOKING = asyncContext<true>('a look after a commit');
-const isTransaction = (client: DbClient): client is DbTx =>
+export const isTransaction = (client: DbClient): client is DbTx =>
   'onCommit' in client && 'origin' in client;
 
 /**
@@ -48,7 +48,7 @@ async function insisted(userId: string, look: () => Promise<unknown>): Promise<v
       userId,
       // The code alone: a store's own words may carry what was asked of it.
       code: isUltimateError(error) ? error.code : undefined,
-      fix: "await revokeUserSessions(auth, userId, '<why>')   // a session opened on the password or the account as it was may still be live",
+      fix: "await revokeUserSessions(auth, userId, '<why>')   // a session opened on the password or the account as it was may still be live, or what hung off one that ended",
     });
   }
 }
@@ -165,23 +165,9 @@ export function sweepAfterCommit(
 }
 
 /**
- * The second sweep of a change that ended the sessions it saw in its own write: for a sign-in stored in that
- * same moment, on the account as it was. Here and now, and once more after the commit where a transaction is
- * open. It announces that every other session is over, so nobody hears it of a write that was refused. And it
- * cannot fail the change, which is made: whoever made it still has to be told what it answers.
+ * Says that every session of the user but `keepSessionId` is over, of a write that ended them itself. A listener
+ * that fails is told again, and cannot fail the change, which is made: whoever made it still has to be told
+ * what it answers.
  */
-export async function sweepAgain(
-  store: Pick<
-    SessionStore,
-    'listSessions' | 'deleteSession' | 'deleteSessionsForUser' | 'deleteOtherSessions'
-  >,
-  userId: string,
-  keepSessionId: string,
-): Promise<number> {
-  sweepAfterCommit(store, userId, keepSessionId);
-  let ended = 0;
-  await insisted(userId, async () => {
-    ended += await endUserSessions(store, userId, keepSessionId);
-  });
-  return ended;
-}
+export const tellEnded = (userId: string, keepSessionId: string | null): Promise<void> =>
+  insisted(userId, () => announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId }));

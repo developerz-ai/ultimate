@@ -21,9 +21,11 @@ interface Step {
   readonly uses?: string;
   readonly run?: string;
   readonly 'continue-on-error'?: boolean;
+  readonly 'timeout-minutes'?: number;
 }
 
 interface Job {
+  readonly 'timeout-minutes'?: number;
   readonly permissions?: Readonly<Record<string, string>>;
   readonly steps?: readonly Step[];
 }
@@ -82,12 +84,21 @@ describe('unit · registry-audit.yml runs daily and holds the write its alarm ne
 });
 
 describe('unit · the audit stays non-gating, and its failure is what files the issue', () => {
-  test('exactly one continue-on-error step — the audit itself — that its outcome keys on', () => {
-    const auditing = steps.filter((step) => step['continue-on-error'] === true);
-    expect(auditing.length).toBe(1);
-    expect(auditing[0]?.id).toBe('audit');
-    expect(auditing[0]?.run).toContain('scripts/registry-audit.ts --json');
-    expect(auditing[0]?.run).toContain('set -o pipefail');
+  test('two continue-on-error steps: the wait, and the audit itself, that its outcome keys on', () => {
+    const [waiting, auditing, ...more] = steps.filter((step) => step['continue-on-error'] === true);
+    expect(more).toEqual([]);
+    expect(waiting).toBe(steps[0] as Step);
+    expect(auditing?.id).toBe('audit');
+    expect(auditing?.run).toContain('scripts/registry-audit.ts --json');
+    expect(auditing?.run).toContain('set -o pipefail');
+  });
+
+  // `gh` 2.108.0 over an answer that stops halfway was still waiting after 100 s: it has no limit of its
+  // own, and the wait held the job until the job's ended it, with npm never asked.
+  test('a wait that hangs ends before the job does, past its own half hour', () => {
+    const limit = steps[0]?.['timeout-minutes'] ?? Number.POSITIVE_INFINITY;
+    expect(limit).toBeGreaterThan(30);
+    expect(limit).toBeLessThanOrEqual((workflow.jobs?.['audit']?.['timeout-minutes'] ?? 0) - 10);
   });
 
   test('the issue step runs only when the audit failed, and refuses loudly itself', () => {

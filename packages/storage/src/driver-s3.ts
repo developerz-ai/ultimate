@@ -203,12 +203,23 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
     return object;
   };
 
-  /** A body read's two refusals: the provider's, coded as a read, and another revision's. */
+  /** A ranged GET answered with other bytes than it asked for, or with no word on which they are. */
+  const unreadable = (key: string, why: string): never => {
+    throw readFailed(
+      DRIVER_NAME,
+      key,
+      why,
+      `aws s3api get-object --bucket ${renderFixShellArg(options.bucket, "'<bucket>'")} --key ${renderFixShellArg(key, "'<key>'")} --range bytes=0-0 /dev/null   # what the provider answers a ranged GET`,
+    );
+  };
+
+  /** What a body read is refused as: by the provider, as another revision's, as other bytes. */
   const answers = (key: string, etag = '') => ({
     refused: (refusal: S3Refusal): never => refusedRead(key)(refusal),
     changed: (): never => {
       throw revisionChanged(diskName, key, etag);
     },
+    unreadable,
   });
 
   /** The `.catch` of a single PUT. */
@@ -302,14 +313,7 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
           sizeOf: async (key) => {
             return (await statObject(key)).size;
           },
-          unreadable: (key, why) => {
-            throw readFailed(
-              DRIVER_NAME,
-              key,
-              why,
-              `aws s3api get-object --bucket ${renderFixShellArg(options.bucket, "'<bucket>'")} --key ${renderFixShellArg(key, "'<key>'")} --range bytes=0-0 /dev/null   # what the provider answers a ranged GET`,
-            );
-          },
+          unreadable,
         });
       }
       // The ceiling is the whole point: a client PUT straight into the bucket is bounded by nothing

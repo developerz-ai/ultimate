@@ -2,9 +2,9 @@
 // replaced was dropped by the next run's `drop … if exists`. The sweep is that next-run drop, kept
 // to databases whose run is provably over: its process is dead AND nothing is connected.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import type { PgExecutor } from './pg-executor';
-import { probeDatabaseName } from './probe-database';
+import { probeDatabaseName, probeNow } from './probe-database';
 import {
   PROBE_DATABASE_MIN_AGE_MS,
   probeDatabaseAlive,
@@ -50,6 +50,20 @@ describe('sweepProbeDatabases', () => {
     expect(server.sent).toContain(`drop database if exists "${SIBLING}" with (force)`);
     // Its own database is never a candidate, whatever its liveness reads.
     expect(server.sent.some((text) => text.includes(`"${MINE}"`))).toBe(false);
+  });
+
+  // As under `bun test`, whose preload stops `Date.now()`: read off that, nothing was ever old.
+  test('ages a sibling by the real time where a test has stopped `Date.now()`', async () => {
+    const made = (minutes: number): string =>
+      probeDatabaseName('x_suite', { pid: 200, now: probeNow() - minutes * 60_000 });
+    const [old, young] = [made(11), made(1)];
+    const server = fakeServer([old, young].map((datname) => ({ datname, backends: 0 })));
+    const frozen = spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 0, 1));
+    try {
+      expect(await sweepProbeDatabases(server, MINE, { isAlive: dead })).toEqual([old]);
+    } finally {
+      frozen.mockRestore();
+    }
   });
 
   test('keeps a sibling whose process is alive — a concurrent run on this host', async () => {

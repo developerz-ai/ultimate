@@ -533,8 +533,8 @@ export async function finishEnrolment(actor: Actor, ip: string | null, { setup, 
 
 `confirmTotpEnrolment` stores the secret sealed with ten new recovery codes, keeps the session that showed
 the code (rotated, same end) and **ends every other session of the account**, in one write: a process that
-dies there leaves nothing changed, or none of the sessions from before. A sign-in in that same moment ends
-right after it; [what can still be missed](../../wiki/Auth.md#requiring-an-authenticator-what-it-protects-and-what-it-does-not).
+dies there leaves nothing changed, or that one session alone. A sign-in in that same moment waits for the write
+and is asked for the code, so [keep a transaction of yours around it short](../../wiki/Auth.md#requiring-an-authenticator-what-it-protects-and-what-it-does-not).
 It refuses a caller with no sign-in session of their own (an API key, somebody impersonating:
 `X_UNAUTHENTICATED`).
 
@@ -566,7 +566,7 @@ every enrolled user's second factor.
 
 | | |
 |---|---|
-| write | `confirmTotpEnrolment` on the page a person enrols on. `saveTotpSecret(auth, userId, secret)` is the bare write, for an import or a script: it asks for no code, so for somebody `mfa.requiredFor` names who has **no authenticator yet** it ends every session and drops the recovery codes. Anybody else, one who already has an authenticator included, keeps both. Both refuse a secret nothing can derive a code from (`X_MFA_SECRET_INVALID`) and need the master key (`X_SEAL_KEY_MISSING`) |
+| write | `confirmTotpEnrolment` on the page a person enrols on. `saveTotpSecret(auth, userId, secret)` is the bare write, for an import or a script: it asks for no code, so for somebody `mfa.requiredFor` names who has **no authenticator yet** it ends every session and drops the recovery codes, in one write, or is `X_MFA_REQUIRED` with nothing written where they enrolled themselves meanwhile. Anybody else, one who already has an authenticator included, keeps both. Both refuse a secret nothing can derive a code from (`X_MFA_SECRET_INVALID`) and need the master key (`X_SEAL_KEY_MISSING`) |
 | read | `openTotpSecret(stored)` — **refuses a value that is not sealed** (`X_MFA_SECRET_UNSEALED`, fix `x auth seal-mfa --json`). There is no plaintext fallback, by decision: a fallback kept "for now" is a plaintext column forever |
 | rows from before sealing | `x auth seal-mfa` once, or `sealMfaSecrets({ adapter })` on an adapter of your own — idempotent, answers `{ sealed, alreadySealed, skipped }`; each write is a compare-and-set (`adapter.replaceMfaSecret`), so a re-enrolment mid-run is `skipped`, never overwritten. `x doctor` reports how many are left |
 
@@ -1008,8 +1008,9 @@ refusal — except those `adapter.ts` declares with a `?`. Six of them have a fa
 `getSessionWithUser(id)` and `findUsersByIds(ids)` (`As of 2026-11`), and
 `findVerification(purpose, identifier, tokenHash)`, `listApiKeysByOrg(orgId, page)`,
 `replacePasswordHash(userId, expected, next)` and `removeFromOrg(userId, orgId, at)` (`As of 2026-12`).
-Without `replaceSecondFactor(userId, expected, next, goesOn)` (`As of 2026-12`) one call is refused:
-`confirmTotpEnrolment`, with `X_CONFIG_INVALID`, before a code is spent.
+Without `replaceSecondFactor(userId, expected, next, goesOn)` (`As of 2026-12`) two calls are
+refused with `X_CONFIG_INVALID`, before a code is spent: `confirmTotpEnrolment`, and `saveTotpSecret` for somebody
+`mfa.requiredFor` names who has no authenticator yet.
 `getSessionWithUser(id)` is the session and its user in ONE read,
 `{ session, user | null }` or `null`. `authenticate` uses it when present and makes the two reads
 it replaces (`getSession`, then `findUserById`) when not, so an adapter written before it still
@@ -1041,7 +1042,7 @@ and writes run one after another, and what lands between two is not seen.
 | Member | What it closes |
 |---|---|
 | `replacePasswordHash` | a sign-in that stores a stronger hash writes it only over the hash it checked, so it cannot undo a reset. Never wait for a row somebody holds, answer `false`: the next sign-in stores it (`for no key update skip locked`) |
-| `replaceSecondFactor` | the secret, its recovery codes and the **end of every session of the user**, written together or not at all, so no crash leaves an authenticator beside a session opened without it. Only while the row holds the secret that was read, `null` for none: of two people adding one at once the first counts and the other is told. Wait for a row somebody holds (`mfa_secret is not distinct from $1`). `goesOn` is the one session that carries on: only while `goesOn.from` is stored and theirs, else write nothing, and store `goesOn.to` in its place. With `goesOn.spends`, only while the row still holds that recovery code's hash. Sessions kept in another store: end them before the write, never after |
+| `replaceSecondFactor` | the secret, its recovery codes and the **end of every session of the user**, written together or not at all, so no crash leaves an authenticator beside a session opened without it. **Nobody looks for sessions again after it**, so one being stored in that moment must wait for it, or be seen by it: hold the account first, in a statement of its own (`select id from x_users where id = $1 for update`, which storing a session waits for by its foreign key), and write in the next one of that transaction. Only while the row holds the secret that was read, `null` for none: of two people adding one at once the first counts and the other is told. Compare as `mfa_secret is not distinct from $1`. `goesOn` is the one session that carries on: only while `goesOn.from` is stored and theirs, else write nothing, and store `goesOn.to` in its place. With `goesOn.spends`, only while the row still holds that recovery code's hash. Sessions kept in another store: end them before the write, never after |
 | `removeFromOrg` | the membership ends together with the person's own API keys for that org, and for any org they were in before it |
 | `updateUser(id, patch, { orgId })` | the patch is written only while the row is in that org, else `null`: an SSO sign-in and an accepted invite each judged on it what they write |
 

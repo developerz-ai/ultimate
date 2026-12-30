@@ -9,6 +9,7 @@ import { pgliteClient, raw } from '@ultimat3/db';
 import type { AuthAdapter, AuthSession, PasskeyCredential } from './adapter';
 import { issueApiKey } from './api-keys';
 import { postgresAuthAdapter } from './builtin-adapter';
+import { refusal } from './live-database-fixture';
 import { memoryAuthAdapter } from './memory-adapter';
 import { countUnsealedMfaSecrets, saveTotpSecret } from './mfa-secret';
 import { AUTH_TABLES } from './tables';
@@ -235,6 +236,13 @@ describe.each(ADAPTERS)('%s', (_name, make) => {
     expect(await live(ADA)).toEqual(['mine', 'other']);
 
     const first = factor('x1.first');
+    // An id somebody else's session has: their row is the primary key's, and stands.
+    const theirs = { from: 'mine', to: { ...to, id: 'hers' } };
+    const taken = Promise.resolve(adapter.replaceSecondFactor?.(ADA, null, first, theirs));
+    expect(await refusal(taken)).toMatch(/^X_(AUTH_WRITE_FAILED|DB_UNIQUE_VIOLATION)$/);
+    expect((await adapter.getSession('hers'))?.userId).toBe(GRACE);
+    expect((await adapter.findUserById(ADA))?.mfaSecret).toBeNull();
+    expect([await live(ADA), await live(GRACE)]).toEqual([['mine', 'other'], ['hers']]);
     expect(
       await adapter.replaceSecondFactor?.(ADA, null, first, { from: 'mine', to, spends: 'held' }),
     ).toMatchObject(first);

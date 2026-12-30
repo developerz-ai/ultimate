@@ -209,13 +209,16 @@ describe('the built-in drivers refuse neither call the suite lets a store refuse
     ['postgres', postgresDriver],
   ])('%s', async (_name, open) => {
     const [sales] = tables(GROUPS);
-    const [invoices] = tables(NONE_ROWS);
-    if (sales === undefined || invoices === undefined) return expect.unreachable('no tables');
+    // Both ends of the hop, as the suite binds them: memory refuses one into a table it was not given.
+    const [invoices, payments] = tables(NONE_ROWS);
+    if (sales === undefined || invoices === undefined || payments === undefined) {
+      return expect.unreachable('no tables');
+    }
     expect(typeof open().repo(sales).aggregateBy).toBe('function');
     const client = recordingClient();
     setDbClient(client);
     try {
-      const table = database({ invoices }, { driver: open() }).invoices;
+      const table = database({ invoices, payments }, { driver: open() }).invoices;
       const hop = { column: 'id', entity: 'ec_none_payments', target: 'invoiceId' } as const;
       const unpaid = table.andWhereNode({ none: hop as never, where: [] });
       expect(await inOrg(idAt('a1'), () => unpaid.all())).toEqual([]);

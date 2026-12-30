@@ -187,13 +187,18 @@ export function narrowChildDoc(value: unknown): ChildDoc | undefined {
   return { ok: doc['ok'], data: rec(doc['data']), findings };
 }
 
-/** release-due's `data`: the tag it measured and the reason it gave. */
-export function narrowReleaseDue(
-  value: unknown,
-): { readonly lastTag: string | undefined; readonly reason: string | undefined } | undefined {
+/** release-due's `data`: the tag it measured, the version the tree stamps and the reason it gave. */
+export interface ReleaseDueDoc {
+  readonly lastTag: string | undefined;
+  readonly stamped: string | undefined;
+  readonly reason: string | undefined;
+}
+
+export function narrowReleaseDue(value: unknown): ReleaseDueDoc | undefined {
   const data = rec(value);
   if (data === undefined) return undefined;
-  return { lastTag: str(data['lastTag']), reason: str(data['reason']) };
+  const [lastTag, stamped, reason] = ['lastTag', 'stamped', 'reason'].map((key) => str(data[key]));
+  return { lastTag, stamped, reason };
 }
 
 /** One GitHub Release, as `gh release view --json tagName,isDraft,publishedAt` names it. */

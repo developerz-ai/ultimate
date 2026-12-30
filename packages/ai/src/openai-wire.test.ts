@@ -66,16 +66,13 @@ const TOOL_STREAM: readonly SseFrame[] = [
 ];
 
 describe('a fragmented tool call', () => {
-  test('reassembles into exactly one call, emitted whole and only at the finish', () => {
+  test('reassembles into exactly one call, read whole and only at the finish', () => {
     const { chunks, stream } = drive(TOOL_STREAM);
-    const calls = chunks.filter((chunk) => chunk.type === 'tool-call');
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toEqual({
-      type: 'tool-call',
-      call: { id: 'call_1', name: 'lookupOrder', input: { orderId: 'a-7' } },
-    });
-    expect(stream.state().toolCalls).toHaveLength(1);
+    // Handing it over is the provider's (`lastChunks`), once it has read the whole turn.
+    expect(chunks).toEqual([]);
+    expect(stream.state().toolCalls).toEqual([
+      { id: 'call_1', name: 'lookupOrder', input: { orderId: 'a-7' } },
+    ]);
   });
 
   test('emits nothing at all while the arguments are still partial', () => {
@@ -87,7 +84,7 @@ describe('a fragmented tool call', () => {
   });
 
   test('keeps two parallel calls apart by their index, however they interleave', () => {
-    const { chunks } = drive([
+    const { stream } = drive([
       frame({
         choices: [
           {
@@ -116,9 +113,9 @@ describe('a fragmented tool call', () => {
       DONE,
     ]);
 
-    expect(chunks.filter((chunk) => chunk.type === 'tool-call')).toEqual([
-      { type: 'tool-call', call: { id: 'call_a', name: 'first', input: { a: 1 } } },
-      { type: 'tool-call', call: { id: 'call_b', name: 'second', input: { b: 2 } } },
+    expect(stream.state().toolCalls).toEqual([
+      { id: 'call_a', name: 'first', input: { a: 1 } },
+      { id: 'call_b', name: 'second', input: { b: 2 } },
     ]);
   });
 
@@ -202,6 +199,13 @@ describe('usage', () => {
       cacheWriteTokens: 0,
       unreported: ['cacheReadTokens', 'cacheWriteTokens'],
     } as const;
+    // No total to hold them to: clamped to 0, a hit the endpoint reported read as a stated miss.
+    expect(
+      parseOpenAiUsage({
+        completion_tokens: 5,
+        prompt_tokens_details: { cached_tokens: 80, cache_write_tokens: 7 },
+      }),
+    ).toEqual({ inputTokens: 0, outputTokens: 5, cacheReadTokens: 80, cacheWriteTokens: 7 });
     expect(parseOpenAiUsage({ prompt_tokens: 100, completion_tokens: 5 })).toEqual(bare);
     for (const details of [null, {}, 'x', { cached_tokens: null, cache_write_tokens: '9' }]) {
       expect(

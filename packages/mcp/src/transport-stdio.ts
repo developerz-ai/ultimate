@@ -10,7 +10,7 @@
 
 import { finiteCount, isJsonObject } from '@ultimat3/core';
 import { McpBodyTooLargeError } from './errors-transport';
-import { answerIn } from './protocol-era';
+import { answerIn, requestedVersion } from './protocol-era';
 import type { McpCaller } from './registry';
 import type { McpServer } from './server';
 import type { StdioFrame } from './stdio-lines';
@@ -129,7 +129,9 @@ function stdioDispatch(
         const settled = response.result['protocolVersion'];
         if (typeof settled === 'string') revision = settled;
       }
-      await send(answerIn(revision, response));
+      // A request may name its own; over HTTP the header has to repeat it, so only here can it differ.
+      const named = requestedVersion(body);
+      await send(answerIn(typeof named === 'string' ? named : revision, response));
     })()
       .catch((thrown: unknown) => {
         failure ??= { thrown };

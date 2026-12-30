@@ -8,6 +8,7 @@
 
 import { stringField } from './error-render';
 import type { PgExecutor } from './pg-executor';
+import { probeNow } from './probe-database';
 
 /** `<prefix>_<pid>_<seconds, base 36>_<8 hex>` — exactly what `probeDatabaseName` returns. */
 const PROBE_SHAPE = /^([a-z_][a-z0-9_]*)_(\d+)_([0-9a-z]+)_[0-9a-f]{8}$/;
@@ -18,7 +19,7 @@ export const PROBE_DATABASE_MIN_AGE_MS = 10 * 60 * 1000;
 export interface ProbeDatabaseSweepOptions {
   /** Whether a pid is a live process on this host. Defaults to `probeDatabaseAlive`. */
   readonly isAlive?: ((pid: number) => boolean) | undefined;
-  /** The clock a leftover's age is read against. Defaults to `Date.now`. */
+  /** The clock a leftover's age is read against. Defaults to `probeNow`. */
   readonly now?: (() => number) | undefined;
 }
 
@@ -75,7 +76,7 @@ async function sweep(
   candidate: (name: string, prefix: string) => boolean,
 ): Promise<readonly string[]> {
   const isAlive = options.isAlive ?? probeDatabaseAlive;
-  const now = (options.now ?? Date.now)();
+  const now = (options.now ?? probeNow)();
   const rows = await executor.query<{ datname: string; backends: number | string }>(
     `select d.datname, (select count(*) from pg_stat_activity a where a.datname = d.datname) as backends
        from pg_database d where d.datname like $1`,

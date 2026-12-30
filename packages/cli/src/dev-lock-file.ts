@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import { stringField } from '@ultimat3/core';
 import { readCommandName } from './dev-command-name';
 import { fileId } from './dev-file-id';
-import { startedOf } from './dev-lock-identity';
-import { dropPresence, type LockedHost, readLockedHost, writtenHere } from './dev-lock-presence';
+import { reusedPid, startedOf } from './dev-lock-identity';
+import { dropPresence, type LockedHost, pidsAreHere, readLockedHost } from './dev-lock-presence';
 
 /** Where the running dev server records itself, inside the state directory it already owns. */
 export const DEV_LOCK_FILE = 'dev.lock';
@@ -150,7 +150,7 @@ export const writtenLock = (stateDir: string): DevLock | undefined => {
 export const holdsLock = (stateDir: string): boolean => {
   const lock = writtenLock(stateDir);
   // Two containers of one image number their processes alike.
-  return lock?.pid === process.pid && writtenHere(lock);
+  return lock?.pid === process.pid && pidsAreHere(lock);
 };
 
 /**
@@ -160,8 +160,18 @@ export const holdsLock = (stateDir: string): boolean => {
  */
 export const liveDevLock = (stateDir: string): DevLock | undefined => {
   const lock = writtenLock(stateDir);
-  return lock !== undefined && isProcessAlive(lock.pid) ? lock : undefined;
+  return lock !== undefined && pidsAreHere(lock) && isProcessAlive(lock.pid) ? lock : undefined;
 };
+
+/**
+ * Whether a process `lock` names runs here: itself, or the supervisor it names. Its pid is one of
+ * this numbering, alive, and not handed to another process since.
+ */
+export const runsHere = async (
+  lock: DevLock,
+  named: LockedProcess = lock,
+  alive: (pid: number) => boolean = isProcessAlive,
+): Promise<boolean> => pidsAreHere(lock) && alive(named.pid) && !(await reusedPid(named));
 
 /** A sibling of the lock, unique to this process and call, where its bytes are staged. */
 export const stagingPath = (path: string): string =>

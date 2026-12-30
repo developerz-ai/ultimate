@@ -152,6 +152,34 @@ describe.skipIf(url === undefined)(
       expect(await limitMs(client, bucket)).toBeGreaterThan(240 * HOUR);
     }, 20_000);
 
+    // What the wiki says of it. Nothing in the call can refuse this: the day a server compares, this
+    // test is what says that the raise can be made safe.
+    test('an edit that lands between the read and the write of a raise is undone by it', async () => {
+      const bucket = await oldBucket();
+      const client = await direct();
+      const config = async (): Promise<Record<string, unknown>> => {
+        const info = await jsRequest(client, `$JS.API.STREAM.INFO.${kvStream(bucket)}`, {});
+        return info.data['config'] as Record<string, unknown>;
+      };
+      const { bus: pod, reached, open } = heldAt('STREAM.UPDATE', bucket);
+      const dialed = pod.connect();
+      await reached;
+      const edit = { ...(await config()), max_bytes: 5_000_000 };
+      await jsRequest(client, `$JS.API.STREAM.UPDATE.${kvStream(bucket)}`, edit);
+      expect((await config())['max_bytes']).toBe(5_000_000);
+      open();
+      await dialed;
+      expect((await config())['max_bytes']).toBe(-1);
+
+      // Made once more it stays: there is nothing left to raise.
+      await jsRequest(client, `$JS.API.STREAM.UPDATE.${kvStream(bucket)}`, {
+        ...(await config()),
+        max_bytes: 5_000_000,
+      });
+      await transport(bucket, 'dial').shared.put('room', 'ada', 'x', 240 * HOUR);
+      expect((await config())['max_bytes']).toBe(5_000_000);
+    }, 20_000);
+
     // Both found no bucket, so both ask for one: the server makes the first and refuses the second.
     test.each(['earlier', 'new'] as const)(
       'a pod of each release making it at once, the %s one first: raised, and both work',

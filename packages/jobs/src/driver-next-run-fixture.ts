@@ -207,6 +207,34 @@ export function nextRunScenarios(label: string, harness: NextRunHarness): void {
     });
   }
 
+  // `jobBatch` asks it before it sends: told of nothing, it sent a job of its own once this one was over.
+  test(`${label}: holderIds names the job that waits behind a run being undone, until it is dropped`, async () => {
+    const { driver, send, claimed, cancel, done } = await queue();
+    const [first, waits] = [uuidV7(), uuidV7()];
+    const held = async () => {
+      const mine = { id: uuidV7(), name: 'checkout', queue: 'default', input: {}, maxAttempts: 9 };
+      const asked = [{ ...mine, idempotencyKey: 'o-1', tenantId: 't-1', compensates: true }];
+      return (await driver.holderIds?.(asked))?.[0];
+    };
+    await send(first, 'red');
+    const run = await claimed();
+    await done(run, 'charge', OWES_UNDO);
+    await driver.nack(run.id, { ...claimOf(run), delayMs: 0, error: 'carrier down' });
+    expect(await held()).toBe(first);
+    await cancel(first);
+    // On its way out, with nobody behind it: an enqueue runs after it, as a job of its own.
+    expect(await held()).toBeUndefined();
+    expect(await send(waits, 'blue')).toMatchObject({ id: waits, deduped: false });
+    expect(await held()).toBe(waits);
+    expect(await driver.behind?.('checkout', [waits, first])).toEqual([waits]);
+    const undo = await claimed();
+    await done(undo, 'compensate:charge');
+    await cancel(first);
+    // Started: a row like any other, under the id it was named by.
+    expect(await held()).toBe(waits);
+    expect(await driver.behind?.('checkout', [waits])).toEqual([]);
+  });
+
   // An app that keys a table of its own by the run id names the same one on EVERY edit. A run's steps
   // hang off that id, so an edit run under it, the next one or the one after, would replay what an
   // older input's steps answered.

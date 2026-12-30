@@ -1,0 +1,54 @@
+// Compile-time pins for what a row of `aggregateBy` promises: a column that was surely asked for is
+// on it, one that may not have been is optional. The answer holds the columns asked for and no other,
+// so `row.status.toUpperCase()` threw where the type said it was there. Source, not a test: `tsc -b`
+// never reads a `.test.ts`, so a pin there cannot fail. What a call infers is `aggregate-by.test.ts`'s.
+
+import type { AggregateBucket } from './aggregate-by';
+import type { AggregateByRow } from './read-aggregates';
+import type { MoneyValue } from './types';
+
+/** Fails to compile when `T` is anything but `true`. */
+type Assert<T extends true> = T;
+type Same<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+
+interface Payment {
+  readonly id: string;
+  readonly method: string | null;
+  readonly status: string;
+  readonly amount: MoneyValue;
+}
+
+type Either = 'method' | 'status';
+type RowBy<C extends readonly string[], B = undefined> = AggregateByRow<
+  Payment,
+  C,
+  { readonly n: { readonly fn: 'count' } },
+  B
+>;
+
+type Written = RowBy<readonly ['method', 'status', 'amount.currency']>;
+export type _AListWrittenOutPromisesEach = Assert<
+  Same<
+    Pick<Written, Either | 'amount.currency' | 'n'>,
+    {
+      readonly method: string | null;
+      readonly status: string;
+      readonly 'amount.currency': string | null;
+      readonly n: number;
+    }
+  >
+>;
+export type _OneOfTwoIsOnTheRowOrNot = Assert<
+  Same<RowBy<readonly [Either]>['status'], string | undefined>
+>;
+export type _WhatIsBesideItIsPromised = Assert<
+  Same<RowBy<readonly ['method', Either]>['method'], string | null>
+>;
+export type _AnArrayPromisesNone = Assert<Same<RowBy<Either[]>['status'], string | undefined>>;
+export type _OfTwoListsWhatBothNameIsPromised = Assert<
+  Same<RowBy<readonly ['method'] | readonly ['method', 'status']>['method'], string | null>
+>;
+export type _ABucketAloneIsItsDate = Assert<
+  Same<RowBy<readonly [], AggregateBucket>['bucket'], Date>
+>;

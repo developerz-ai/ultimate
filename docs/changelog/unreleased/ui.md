@@ -40,7 +40,8 @@
   region, and the second arrived together with its region, which most screen readers do not read.
 - `@ultimat3/render`: a stylesheet or a script that never answers no longer holds a soft navigation open for good, with
   every later `refresh()` waiting behind it. After 30 s the browser loads the page itself (a form's answer is reported,
-  never sent again), and nothing that follows the missing script runs without it. An `async` script is passed over.
+  never sent again), and nothing that follows the missing script runs without it. An `async` script
+  holds nothing up.
 - `@ultimat3/ui`: a `BarChart` of values near the largest number there is draws them. The sum was `Infinity`, and every
   bar had no place.
 
@@ -48,4 +49,5 @@
 
 - `@ultimat3/render`: a value in a style object is one declaration. `style={{ color: row.colour }}` over a row holding
   `red;position:fixed;inset:0` wrote all three on the server, where a browser sets none; such a value is now left out.
-  A `;` inside a string or a `url(data:…)` still belongs to the value.
+  A `;` inside a string, a comment or a `url(data:…)` still belongs to the value. So does an escaped mark (`var(--spacing-2\.5)`);
+  an escape of a letter or a digit outside a string (`\31 23`) is left out, for it can spell `url`.

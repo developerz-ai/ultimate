@@ -175,6 +175,7 @@ export async function completeMfa(
     if (!same || row === null || !sameFactor(row.mfaSecret, user.mfaSecret)) {
       throw mfaChallengeInvalid();
     }
+    refuseEnded(auth.sessions, endsAt);
   });
   return {
     actor: resolveActor({ kind: 'user', user, session: issued.session }),

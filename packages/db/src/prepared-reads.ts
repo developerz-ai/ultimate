@@ -61,8 +61,11 @@ export interface PreparedReadsOptions {
   /** Past this an unanswered read retires these connections; 0 is no bound. */
   readonly deadlineMs: number;
   readonly schedule?: Scheduler | undefined;
-  /** A read was answered by a standby. At most once per `MOVE_OFF_EVERY_MS`. */
-  readonly onStandby?: (() => void) | undefined;
+  /**
+   * A read was answered by a standby. At most once per `MOVE_OFF_EVERY_MS`. `leave` moves off the
+   * connections that met it, however late it is called, and is `false` once others took their place.
+   */
+  readonly onStandby?: ((leave: () => boolean) => void) | undefined;
 }
 
 export interface FramedReads {
@@ -145,6 +148,15 @@ export function preparedReads(options: PreparedReadsOptions): PreparedReads {
     void closeRetiredPool(gone);
   }
 
+  /** Alive, unlike a pool that missed: the reads it already sent get the role's drain to finish. */
+  function leave(gone: BunSqlDriver): boolean {
+    if (pool !== gone) return false;
+    pool = undefined;
+    forget();
+    void closeRetiredPool(gone, (profile.drainTimeoutMs || 1_000) / 1000);
+    return true;
+  }
+
   const sweep =
     options.deadlineMs === 0
       ? undefined
@@ -188,7 +200,7 @@ export function preparedReads(options: PreparedReadsOptions): PreparedReads {
     ]);
     const [, settled, read, commit] = answers;
     if (settled.status === 'fulfilled' && isOnStandby(settled.value) && mayAsk()) {
-      options.onStandby?.();
+      options.onStandby?.(() => leave(on));
     }
     const tag = commit.status === 'fulfilled' ? stringField(commit.value, 'command') : undefined;
     // Ended one way or the other, so the next read finds no tenant on it. Anything else is unknown.
@@ -266,11 +278,7 @@ export function preparedReads(options: PreparedReadsOptions): PreparedReads {
   return {
     readFramed,
     moveOff() {
-      const gone = pool;
-      pool = undefined;
-      forget();
-      // Alive, unlike a pool that missed: the reads it already sent get the role's drain to finish.
-      if (gone !== undefined) void closeRetiredPool(gone, (profile.drainTimeoutMs || 1_000) / 1000);
+      if (pool !== undefined) leave(pool);
     },
     async close() {
       const closing = pool;

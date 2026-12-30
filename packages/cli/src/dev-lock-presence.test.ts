@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { tempTrees } from '@ultimat3/testing';
 import { stopDev } from './cmd-stop';
 import { preflight } from './dev-lock';
-import { clearLock, type DevLock, lockPath, writtenLock } from './dev-lock-file';
+import { clearLock, type DevLock, liveDevLock, lockPath, writtenLock } from './dev-lock-file';
+import { startedOf } from './dev-lock-identity';
 import {
   claimsOneAtATime,
   containerOf,
@@ -79,7 +80,7 @@ describe('unit · the lock of an x dev in a container over this folder', () => {
     const { stateDir, lock } = await theirs(PIDS[0]?.[1] ?? 0);
     await holdPresence(stateDir);
     dropPresence(stateDir);
-    expect(await heldElsewhere(stateDir, lock, true)).toBe(false);
+    expect(await heldElsewhere(stateDir, lock)).toBe(false);
     expect((await boot(stateDir)).clearedStale).toBe(true);
     expect(writtenLock(stateDir)?.pid).toBe(process.pid);
     clearLock(stateDir);
@@ -90,11 +91,11 @@ describe('unit · the lock of an x dev in a container over this folder', () => {
     const { lock } = await boot(stateDir);
     expect(lock.host).toBeDefined();
     const seenFromAContainer = { ...lock, host: 'elsewhere' };
-    expect(await heldElsewhere(stateDir, seenFromAContainer, true)).toBe(true);
+    expect(await heldElsewhere(stateDir, seenFromAContainer)).toBe(true);
     // The same host judges by the pid, as ever.
-    expect(await heldElsewhere(stateDir, lock, true)).toBe(false);
+    expect(await heldElsewhere(stateDir, lock)).toBe(false);
     clearLock(stateDir);
-    expect(await heldElsewhere(stateDir, seenFromAContainer, true)).toBe(false);
+    expect(await heldElsewhere(stateDir, seenFromAContainer)).toBe(false);
   });
 
   test('a host is read only as one is spelled: it is printed inside a command', () => {
@@ -110,7 +111,7 @@ describe('unit · the lock of an x dev in a container over this folder', () => {
     await Bun.write(lockPath(stateDir), JSON.stringify(twin));
     await holdPresence(stateDir);
     try {
-      expect(await heldElsewhere(stateDir, twin, true)).toBe(true);
+      expect(await heldElsewhere(stateDir, twin)).toBe(true);
       expect(await boot(stateDir).catch((error: unknown) => error)).toBeUltimateError(
         'X_DEV_ALREADY_RUNNING',
       );
@@ -136,6 +137,53 @@ describe('unit · the lock of an x dev in a container over this folder', () => {
     expect(second).toBeUltimateError('X_DEV_ALREADY_RUNNING');
     clearLock(stateDir);
     expect(writtenLock(stateDir)).toEqual(lock);
+  });
+
+  // The number and the start time of a container's process may both be those of one here.
+  test('a process here with the same pid and start is never taken for theirs', async () => {
+    const { stateDir, lock } = await theirs(process.pid);
+    const twin = { ...lock, pidns: '4026532950', ...(await startedOf(process.pid)) };
+    const both = { ...twin, supervisor: { pid: process.pid, ...(await startedOf(process.pid)) } };
+    await Bun.write(lockPath(stateDir), JSON.stringify(both));
+    const signalled: number[] = [];
+    const stop = () => stopDev({ stateDir, timeoutMs: 1_000, kill: (pid) => signalled.push(pid) });
+    await holdPresence(stateDir);
+    expect(await stop().catch((error: unknown) => error)).toBeUltimateError('X_DEV_STOP_DENIED');
+    expect(liveDevLock(stateDir)).toBeUndefined();
+    // Killed there: nobody holds it, whoever has its number here.
+    dropPresence(stateDir);
+    expect((await boot(stateDir)).clearedStale).toBe(true);
+    clearLock(stateDir);
+    await Bun.write(lockPath(stateDir), JSON.stringify(both));
+    expect(await stop()).toMatchObject({ stopped: false });
+    expect(signalled).toEqual([]);
+  });
+
+  // A laptop's name changes with its network, in the middle of an `x dev`.
+  test('a lock of this machine under its earlier name is this machine`s', async () => {
+    const { stateDir, lock } = await theirs(process.pid);
+    const renamed = {
+      ...lock,
+      ...lockedHost(),
+      host: 'earlier',
+      ...(await startedOf(process.pid)),
+    };
+    const put = () => Bun.write(lockPath(stateDir), JSON.stringify(renamed));
+    await put();
+    const second = await boot(stateDir).catch((error: unknown) => error);
+    expect(second).toBeUltimateError('X_DEV_ALREADY_RUNNING');
+    expect((second as { fix: string }).fix).toStartWith('x stop --json ');
+    const child = await preflight({
+      stateDir,
+      port: 3055,
+      hostname: 'localhost',
+      supervisor: process.pid,
+      portBound: () => false,
+    });
+    expect(child.clearedStale).toBe(false);
+    await put();
+    clearLock(stateDir);
+    expect(writtenLock(stateDir)).toBeUndefined();
   });
 
   test('the fix runs x stop where the holder is, in the folder it knows it by', () => {
@@ -185,8 +233,7 @@ describe('unit · one claim, judgement or clear of the lock at a time', () => {
     const turnedAway = () =>
       new Set(locks.mock.calls.flatMap(([fd], at) => (locks.mock.results[at]?.value ? [] : [fd])));
     // The container, between its link and its hold.
-    await claimsOneAtATime(stateDir, async (alone) => {
-      expect(alone).toBe(true);
+    await claimsOneAtATime(stateDir, async () => {
       asked.push(
         boot(stateDir).catch((error: unknown) => error),
         stopDev({ stateDir, timeoutMs: 1_000 }).catch((error: unknown) => error),
@@ -259,18 +306,33 @@ describe('unit · one claim, judgement or clear of the lock at a time', () => {
     clearLock(stateDir);
   });
 
-  // `docker pause` in the middle of a claim: nobody can say whether its lock is about to be held.
-  test('beside a claim that was stopped half way a lock from there stands', async () => {
+  // `docker pause` in the middle of a claim. Gone around, the claim made meanwhile was taken for a
+  // stale one by the paused process, still inside its own turn, and both booted.
+  test('beside a claim that was stopped half way nothing is claimed, judged or cleared', async () => {
     const { stateDir, lock } = await theirs(PIDS[0]?.[1] ?? 0);
-    expect(await heldElsewhere(stateDir, lock, false)).toBe(true);
-    expect(await heldElsewhere(stateDir, { ...lock, ...lockedHost() }, false)).toBe(false);
+    const empty = join(trees.make('dev-presence-'), '.x');
+    await Bun.write(join(empty, '.keep'), '');
     // The whole wait, a turn for each of its pauses.
     const pause = spyOn(Bun, 'sleep').mockImplementation(turn);
-    await claimsOneAtATime(stateDir, async () => {
-      expect(await boot(stateDir).catch((error: unknown) => error)).toBeUltimateError(
-        'X_DEV_ALREADY_RUNNING',
-      );
-    }).finally(() => pause.mockRestore());
-    expect(writtenLock(stateDir)).toEqual(lock);
+    try {
+      for (const [dir, left] of [
+        [stateDir, lock],
+        [empty, undefined],
+      ] as const) {
+        await claimsOneAtATime(dir, async () => {
+          const refused = await boot(dir).catch((error: unknown) => error);
+          expect(refused).toBeUltimateError('X_DEV_ALREADY_RUNNING');
+          expect((refused as { fix: string }).fix).toStartWith('docker ps --filter status=paused ');
+        });
+        expect(writtenLock(dir)).toEqual(left);
+      }
+      await claimsOneAtATime(stateDir, async () => {
+        const stop = stopDev({ stateDir, timeoutMs: 1_000 }).catch((error: unknown) => error);
+        expect(await stop).toBeUltimateError('X_DEV_ALREADY_RUNNING');
+      });
+      expect(writtenLock(stateDir)).toEqual(lock);
+    } finally {
+      pause.mockRestore();
+    }
   });
 });

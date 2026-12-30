@@ -21,7 +21,7 @@ export interface MemoryEnqueueSeams {
 
 export interface MemoryEnqueue {
   enqueue(request: EnqueueRequest): Promise<EnqueueResult>;
-  /** `JobDriver.holderIds`, for one request: none for a run a cancel is undoing, which it runs after. */
+  /** `JobDriver.holderIds`, for one request: past a run a cancel is undoing, what waits behind it. */
   holderId(request: EnqueueRequest): string | undefined;
   /** `JobDriver.behind`. */
   behind(name: string, ids: readonly string[]): readonly string[];
@@ -220,7 +220,8 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
     holderId(request) {
       if (request.id !== undefined && jobs.has(request.id)) return request.id;
       const holder = liveByKey(request.name, request.idempotencyKey, request.tenantId);
-      return holder === undefined || stops.has(holder.id) ? undefined : holder.id;
+      if (holder === undefined) return undefined;
+      return stops.has(holder.id) ? nexts.get(holder.id)?.id : holder.id;
     },
 
     behind(name, ids) {

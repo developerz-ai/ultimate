@@ -17,6 +17,8 @@ export interface S3ReadDeps {
   readonly refused: (refusal: S3Refusal) => never;
   /** Another revision is at the key: the disk's `X_STORAGE_OBJECT_CHANGED`. */
   readonly changed: () => never;
+  /** A ranged GET answered with something other than the window asked. */
+  readonly unreadable: (key: string, why: string) => never;
 }
 
 const META = 'x-amz-meta-';
@@ -75,6 +77,34 @@ export interface S3BodyRead {
   readonly range?: ByteRange | undefined;
 }
 
+const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/;
+
+/** What a ranged GET was answered with: the window in the body, and the size of the whole object where it is said. */
+export interface AnsweredRange {
+  readonly window: ByteRange;
+  readonly size?: number | undefined;
+}
+
+/**
+ * The answer's own word for which bytes it holds, or `undefined`: a server may ignore `Range` and
+ * send the whole object under a 200, whose first bytes are nobody's slice.
+ */
+export function answeredRange(response: Response): AnsweredRange | undefined {
+  const said = CONTENT_RANGE.exec(response.headers.get('content-range') ?? '');
+  if (response.status !== 206 || said === null) return undefined;
+  const size = said[3] === '*' ? undefined : Number(said[3]);
+  return { window: [Number(said[1]), Number(said[2])], size };
+}
+
+/**
+ * Whether the whole object, under a 200, is the slice that was asked for: from its first byte to its
+ * last, as a player's first `bytes=0-` is, of a server that knows no ranges.
+ */
+const isWhole = (response: Response, [first, last]: ByteRange): boolean =>
+  response.status === 200 &&
+  first === 0 &&
+  Number(response.headers.get('content-length') ?? Number.NaN) === last + 1;
+
 export async function streamS3Body(
   source: S3ReadSource,
   key: string,
@@ -97,7 +127,18 @@ export async function streamS3Body(
   if (!result.ok) {
     return result.refusal.statusCode === 412 ? deps.changed() : deps.refused(result.refusal);
   }
-  return result.response.body ?? new Blob([]).stream();
+  const { response } = result;
+  if (range !== undefined && !isWhole(response, range)) {
+    const [first, last] = answeredRange(response)?.window ?? [];
+    // The window was clamped to the object, so a shorter one is another object's by now.
+    if (first !== range[0] || last !== range[1]) {
+      await discardBody(response);
+      const said = response.headers.get('content-range') ?? 'no Content-Range';
+      const asked = `bytes ${range[0]}-${range[1]}`;
+      return deps.unreadable(key, `asked ${asked}, answered ${response.status} with ${said}`);
+    }
+  }
+  return response.body ?? new Blob([]).stream();
 }
 
 export interface S3BodyLimit {

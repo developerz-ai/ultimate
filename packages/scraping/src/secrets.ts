@@ -7,10 +7,12 @@
 // logger. The third is not, because pixels cannot be redacted after the fact.
 
 import type { Secret } from '@ultimat3/core';
-import { escapeHtml, renderFixShellArg, revealSecret, secret, UltimateError } from '@ultimat3/core';
+import { renderFixShellArg, revealSecret, secret, UltimateError } from '@ultimat3/core';
 import type { PageDialog } from './dialogs';
 import type { ConsoleLine, NetworkEntry, PageError } from './rings';
 import { beforeCut } from './rings';
+import type { Written } from './secret-spellings';
+import { stretchesOf, writtenForms } from './secret-spellings';
 
 export interface ScrapeSecrets {
   readonly names: readonly string[];
@@ -98,56 +100,6 @@ export const SECRET_PLACEHOLDER = '[redacted]';
 export const MIN_REDACTABLE_LENGTH = 4;
 
 /**
- * The SUBSET a serialiser escaped, each character spelt by core's one table — a page escapes fewer
- * characters than `escapeHtml` does (a browser's text serialiser leaves quotes alone), so the
- * spelling is the table applied to that serialiser's set, never a second table.
- */
-const escapeOnly = (value: string, chars: RegExp): string => value.replace(chars, escapeHtml);
-
-/**
- * Every spelling a page or a URL writes one value in. The raw value alone missed the case
- * `safeNetwork` exists for: a password in a query string arrives percent-encoded, or form-encoded
- * (`+` for a space, `'` and `(` escaped), and a server-rendered page writes it HTML-escaped — as
- * text (`&amp; &lt; &gt;`, what a browser's serialiser emits), as an attribute (`&amp; &quot;`),
- * or through a template that escapes all five (`&#39;` or `&#x27;` for the apostrophe).
- * Each spelling is at least as long as the value, so the length floor is decided on the value.
- */
-function spellingsOf(value: string): readonly string[] {
-  const text = escapeOnly(value, /[&<>]/g);
-  const attribute = escapeOnly(value, /[&"]/g);
-  const full = escapeOnly(value, /[&<>"]/g);
-  return [
-    value,
-    encodeURIComponent(value),
-    new URLSearchParams([['', value]]).toString().slice(1),
-    text,
-    attribute,
-    full.replaceAll("'", '&#39;'),
-    full.replaceAll("'", '&#x27;'),
-  ];
-}
-
-const REGEX_SPECIAL = /[.*+?^${}()|[\]\\/]/g;
-
-/**
- * One spelling as a pattern: literal throughout, except that the hex digits of a `%XX` escape
- * match in either case — `%2F` and `%2f` are the same byte, and clients emit both. The value's own
- * letters stay case-sensitive: `Hunter2` is not `hunter2`.
- */
-const spellingPattern = (spelling: string): RegExp =>
-  new RegExp(
-    spelling
-      .split(/(%[0-9A-Fa-f]{2})/)
-      .map((part, index) =>
-        index % 2 === 1
-          ? part.replace(/[A-Fa-f]/g, (digit) => `[${digit.toUpperCase()}${digit.toLowerCase()}]`)
-          : part.replace(REGEX_SPECIAL, '\\$&'),
-      )
-      .join(''),
-    'g',
-  );
-
-/**
  * Redaction BY VALUE, over the text this package hands back or persists. Name-based redaction only
  * catches a secret travelling under a name somebody remembered to list, and a password pasted into
  * a query string travels under none.
@@ -163,57 +115,59 @@ const spellingPattern = (spelling: string): RegExp =>
  * `MIN_REDACTABLE_LENGTH`, and pixels — which is why a secret TAINTS the page and captures are
  * refused outright.
  *
- * Every spelling of every value (`spellingsOf`), longest first, so a secret that contains another
- * one does not leave its tail behind.
+ * However a value is written (`secret-spellings.ts`), each looked for in the text as it was: a
+ * secret that contains another one, or begins inside it, does not leave its tail behind.
  */
 export function redactSecrets(text: string, secrets: ScrapeSecrets | undefined): string {
-  return replaced(text, spellingsIn(secrets));
+  return replaced(text, formsIn(secrets));
 }
 
-/** Every spelling of every value in the bag, longest first. */
-function spellingsIn(secrets: ScrapeSecrets | undefined): readonly string[] {
+/** `redactSecrets` for many texts of one bag, or nothing when that bag has no value to redact. */
+export function redactorOf(secrets: ScrapeSecrets): ((text: string) => string) | undefined {
+  const forms = formsIn(secrets);
+  return forms.length === 0 ? undefined : (text) => replaced(text, forms);
+}
+
+/** What was worked out for each value of a bag: a ring is two hundred texts, a value one. */
+const known = new WeakMap<ScrapeSecrets, Map<string, readonly Written[]>>();
+
+/** Every form of every value in the bag. */
+function formsIn(secrets: ScrapeSecrets | undefined): readonly Written[] {
   if (secrets === undefined) return [];
-  const learned = concealed.get(secrets);
-  if (secrets.names.length === 0 && (learned === undefined || learned.size === 0)) return [];
-  return [
-    ...new Set(
-      [...secrets.names.map((name) => revealSecret(secrets.get(name))), ...(learned ?? [])]
-        .filter((value) => value.length >= MIN_REDACTABLE_LENGTH)
-        .flatMap(spellingsOf),
-    ),
-  ].sort((a, b) => b.length - a.length);
+  const forms = known.get(secrets) ?? new Map<string, readonly Written[]>();
+  known.set(secrets, forms);
+  const values = secrets.names.map((name) => revealSecret(secrets.get(name)));
+  return [...new Set([...values, ...(concealed.get(secrets) ?? [])])].flatMap((value) => {
+    if (value.length < MIN_REDACTABLE_LENGTH) return [];
+    const found = forms.get(value) ?? writtenForms(value, MIN_REDACTABLE_LENGTH);
+    forms.set(value, found);
+    return found;
+  });
 }
 
-const replaced = (text: string, spellings: readonly string[]): string => {
-  let out = text;
-  for (const spelling of spellings)
-    out = out.replace(spellingPattern(spelling), SECRET_PLACEHOLDER);
-  return out;
-};
-
-/** How much of the end of `text` is the beginning of `spelling`, in characters. */
-const begunAtEnd = (text: string, spelling: string): number => {
-  // The escape at the cut may be half of one, so its first digit folds as well.
-  const lower = (part: string): string =>
-    part.replace(/%[0-9A-F]{1,2}/gi, (hex) => hex.toLowerCase());
-  const [tail, whole] = [lower(text.slice(-spelling.length)), lower(spelling)];
-  for (let length = Math.min(tail.length, whole.length - 1); length > 0; length -= 1) {
-    if (tail.endsWith(whole.slice(0, length))) return length;
+/**
+ * `text` with one placeholder for each stretch the values cover, those that overlap taken as one.
+ * All are found before any is replaced: replaced one after another, the first hid the rest of a
+ * longer one. `cut`: the text was held to a cap, so the beginning of one at its end counts.
+ */
+function replaced(text: string, forms: readonly Written[], cut = false): string {
+  let out = '';
+  let done = 0;
+  for (const { from, to } of [...stretchesOf(text, forms, cut)].sort((a, b) => a.from - b.from)) {
+    if (from >= done) out += text.slice(done, from) + SECRET_PLACEHOLDER;
+    done = Math.max(done, to);
   }
-  return 0;
-};
+  return out + text.slice(done);
+}
 
 /**
  * A ring entry's text. One held to its cap may have been cut THROUGH a value, and what is left of
  * it is no whole value to look for: so the beginning of one, at the cut, goes as well.
  */
 function safeEntry(text: string, secrets: ScrapeSecrets | undefined): string {
-  const spellings = spellingsIn(secrets);
+  const forms = formsIn(secrets);
   const cut = beforeCut(text);
-  if (cut === undefined || spellings.length === 0) return replaced(text, spellings);
-  const clean = replaced(cut, spellings);
-  const begun = Math.max(...spellings.map((spelling) => begunAtEnd(clean, spelling)));
-  return `${begun === 0 ? clean : clean.slice(0, -begun) + SECRET_PLACEHOLDER}…`;
+  return cut === undefined ? replaced(text, forms) : `${replaced(cut, forms, true)}…`;
 }
 
 /**

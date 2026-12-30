@@ -81,8 +81,7 @@ create index if not exists x_sessions_created_at_idx on x_sessions (created_at)`
 
 // `user_id` is indexed for `assertNotHeld`, which reads an account's links at every door that proves
 // an address. An index here also reaches a table made before it: the apply runs each statement whose
-// object is missing, by name. NOT concurrently, on the rule `x_jobs_ended_idx` states: the apply is a
-// transaction, so writes to the table wait for the one build.
+// object is missing, by name, `concurrently` where the table is large (`framework-schema-plan.ts`).
 const X_ACCOUNTS_TABLE = `create table if not exists x_accounts (
   id                    uuid primary key,
   user_id               uuid not null references x_users (id) on delete cascade,

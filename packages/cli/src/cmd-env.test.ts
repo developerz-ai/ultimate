@@ -146,7 +146,7 @@ export const config = { name: 'fixture' };
       {
         code: 'X_ENV_MISSING',
         cause: 'STRIPE_KEY is set to no usable value (expected a string that is not blank)',
-        fix: "grep -n -e '^STRIPE_KEY=' .env*   # the line to set to a string that is not blank",
+        fix: "grep -Hno -e '^STRIPE_KEY=' .env*   # the line to set to a string that is not blank",
       },
     ]);
     expect(JSON.stringify(blank)).not.toContain('\\t');

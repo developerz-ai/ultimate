@@ -6,7 +6,9 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { probeDatabaseName } from '@ultimat3/core';
 import { type PostgresClient, postgresClient } from './client';
+import { listenProof } from './listen-proof';
 import { migrate, rollback } from './migrate';
+import { unrefSchedule } from './pool-timer';
 import {
   announceSchemaChange,
   SCHEMA_CHANGE_AFTER_FAILURE,
@@ -123,6 +125,11 @@ describe.skipIf(!hasPostgres)('live · postgres · schema change announcements',
       const timer = setTimeout(() => heard.resolve('missed'), 5_000);
       expect(await heard.promise).toBe(SCHEMA_CHANGE_AFTER_FAILURE);
       clearTimeout(timer);
+      // And its client can still prove a LISTEN session alive: refused, it would ask for good.
+      const proof = listenProof((statement) => app.execute(statement), unrefSchedule);
+      const proving = await app.listen(proof.channel, proof.heard);
+      expect(await proof.ask()).toBe('heard');
+      await proving.unlisten();
     } finally {
       await subscription.unlisten();
       await admin.execute(

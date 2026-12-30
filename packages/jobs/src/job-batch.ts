@@ -84,11 +84,14 @@ export interface JobBatchResult {
   readonly failures: readonly JobEnding[];
 }
 
+/** Base64 of 16 bytes an id where every one is a uuid as this package writes it, else the ids whole. */
+type PackedIds = string | readonly string[];
+
 /** The step that sent the batch: its jobs' ids, packed, for every look reads them. */
 interface Sent {
   readonly at: number;
   readonly total: number;
-  readonly ids: string;
+  readonly ids: PackedIds;
   /** A bit an id: it had no row yet when they had all been sent. As long whatever the bits are. */
   readonly toCome: string;
 }
@@ -108,11 +111,20 @@ interface Listed {
 
 const ID_BYTES = 16;
 
-/** 16 bytes an id and not 36 characters: 10,000 fit the default ceiling of a step's output. */
-const pack = (ids: readonly string[]): string =>
-  Buffer.from(ids.join('').replaceAll('-', ''), 'hex').toString('base64');
+/** One the packing gives back letter for letter. */
+const PACKS = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-function unpack(packed: string): readonly string[] {
+/**
+ * 16 bytes an id and not 36 characters: 10,000 fit the default ceiling of a step's output. A driver may
+ * give its jobs ids of another form: packed, those were lost, and the batch was over before its jobs.
+ */
+const pack = (ids: readonly string[]): PackedIds =>
+  ids.every((id) => PACKS.test(id))
+    ? Buffer.from(ids.join('').replaceAll('-', ''), 'hex').toString('base64')
+    : ids;
+
+function unpack(packed: PackedIds): readonly string[] {
+  if (typeof packed !== 'string') return packed;
   const hex = Buffer.from(packed, 'base64').toString('hex');
   const ids: string[] = [];
   for (let at = 0; at < hex.length; at += ID_BYTES * 2) {
@@ -158,11 +170,11 @@ const requestsOf = ({ shared, jobs }: Listed): readonly EnqueueRequest[] =>
 
 /**
  * The list of the batch: one job a key, for the second of two would be sent again once the first had
- * finished. Every refusal is made here, with nothing sent: a run that died of one later left its jobs
- * at work and nobody waiting for them.
+ * finished. Every refusal is made here or by `assertFits`, with nothing sent: a run that died of one
+ * later left its jobs at work and nobody waiting for them.
  */
 function listOf(
-  { job, claimed, outputMaxBytes, now }: BatchSeams,
+  { job, claimed }: BatchSeams,
   batch: string,
   requests: readonly EnqueueRequest[],
 ): Listed {
@@ -177,12 +189,6 @@ function listOf(
     if (!byKey.has(place)) byKey.set(place, { id, key, tenant: tenantId, input });
   }
   const jobs = [...byKey.values()];
-  const ids = jobs.map(({ id }) => id);
-  const bytes = Buffer.byteLength(JSON.stringify(sentOf(ids, [], now())));
-  if (bytes > outputMaxBytes) {
-    const step = `${batch}:enqueue`;
-    throw new StepOutputTooLargeError({ job, step, bytes, maxBytes: outputMaxBytes });
-  }
   // As a replay will read it: what the queue holds is JSON too, so both attempts send one thing.
   const text = JSON.stringify({ shared, jobs });
   const size = Buffer.byteLength(text);
@@ -203,6 +209,17 @@ function withIds(listed: Listed, ids: readonly (string | undefined)[], from = 0)
     return id === one.id ? one : { ...one, id };
   });
   return jobs.some((one, at) => one !== listed.jobs[at]) ? { ...listed, jobs } : listed;
+}
+
+/** The jobs that are to end: two keys may have led to one row. */
+const idsOf = ({ jobs }: Listed): readonly string[] => [...new Set(jobs.map((one) => one.id))];
+
+/** Asked once the holders are known, whose ids may be longer than ours. */
+function assertFits({ job, outputMaxBytes, now }: BatchSeams, batch: string, listed: Listed): void {
+  const bytes = Buffer.byteLength(JSON.stringify(sentOf(idsOf(listed), [], now())));
+  if (bytes <= outputMaxBytes) return;
+  const step = `${batch}:enqueue`;
+  throw new StepOutputTooLargeError({ job, step, bytes, maxBytes: outputMaxBytes });
 }
 
 const statements = (listed: Listed) =>
@@ -261,6 +278,7 @@ async function send<I>(
   for (const { from, requests } of statements(listed)) {
     listed = withIds(listed, (await driver.holderIds?.(requests)) ?? [], from);
   }
+  if (draft.kept === undefined) assertFits(seams, name, listed);
   await keep(listed);
   for (const { from, requests } of statements(listed)) {
     const answers = await sendRequests(driver, requests);
@@ -272,7 +290,7 @@ async function send<I>(
       ),
     );
   }
-  const ids = [...new Set(listed.jobs.map((one) => one.id))];
+  const ids = idsOf(listed);
   const { missing } = await tally(ids);
   return sentOf(ids, missing, seams.now());
 }
@@ -369,7 +387,10 @@ export async function jobBatch<I>(
   const tell = async (soFar: JobBatchResult): Promise<void> => {
     if (told || onFailure === undefined || !hasFailed(soFar)) return;
     told = true;
-    await seams.step.run(`${name}:on-failure`, () => onFailure(soFar));
+    // Its answer is nobody's: on the record, one past `stepOutputMax` failed the run.
+    await seams.step.run(`${name}:on-failure`, async () => {
+      await onFailure(soFar);
+    });
   };
   if (!told) await tell(await until(`${name}:first-failure`, hasFailed, sent.at));
   // Begun later than the look before it, which a retry from that one drops this by.

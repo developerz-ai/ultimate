@@ -10,6 +10,7 @@ import {
 } from '@ultimat3/core';
 import { generateServiceWorker } from './service-worker';
 import { config, SwRequest, swHarness } from './service-worker-harness-fixture';
+import { turns } from './service-worker-last-member-fixture';
 import type { PwaRoute, StrategyName } from './strategies';
 
 const routes: readonly PwaRoute[] = [
@@ -79,9 +80,9 @@ describe.each(['/deck', '/board'])('%s', (path) => {
     });
     await Bun.sleep(0);
     expect(waiting).toBe(true);
+    sw.findWindowsAfter(turns);
     resolve(new Response('newer', { headers: { 'x-ultimate-build': 'build-2' } }));
     await settled;
-    await Bun.sleep(0);
     expect(sw.messages).toContainEqual({ type: APP_UPDATE_MESSAGE, to: 'build-2' });
   });
 

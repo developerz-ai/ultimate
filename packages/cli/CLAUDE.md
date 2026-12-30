@@ -133,7 +133,7 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `cmd-dev.ts` / `dev-boot.ts` / `dev-rebuild.ts` / `dev-route-table.ts` / `dev-overlay.ts` | `x dev`: every role in one process, `/_x`, the watcher; one save = one generation † |
 | `runtime-bindings.ts` | which service each binding points at (embedded or external); events follow `NATS_URL` |
 | `runtime-queue.ts` / `runtime-services.ts` / `runtime-bus.ts` | db + queue; every other accessor; the bus |
-| `framework-schema-{plan,apply,stamp}.ts` | the framework DDL the catalog lacks, one table per transaction † |
+| `framework-schema-{plan,apply,stamp}.ts` | framework DDL the catalog lacks: a transaction a table, a big index none † |
 | `framework-schema-verify.ts` / `-wait.ts` / `app-migrations-verdict.ts` / `serve-boot-probe.ts` | a serving role behind its schema WAITS (`ULTIMATE_SCHEMA_WAIT_MS`); a newer major refuses at once † |
 | `runtime-isr.ts` | the ISR controller both boots serve through, attached to `invalidateTags` (`attachedIsr`) † |
 | `runtime-mfa-warning.ts` / `runtime-idempotency-scope.ts` | boot warnings: unsealed MFA secrets, a per-process idempotency store † |

@@ -25,15 +25,20 @@
   job retries and pays for again.
 - `@ultimat3/ai`: an answer the Anthropic API ended because it broke its schema (`schema_enforcement_failed`, newer
   models) is asked for once more. A second one is `X_AI_PROVIDER_UNEXPECTED` with the schema as its fix; it was
-  `X_LLM_TRUNCATED`, telling you to double a ceiling the answer never reached.
+  `X_LLM_TRUNCATED`, telling you to double a ceiling the answer never reached. A job ends there, as it did.
 - `@ultimat3/ai`: `X_LLM_TRUNCATED` says when the context window was full. Raising `maxTokens` does not help there.
 - `@ultimat3/ai`: an agent's running total counts a call that was billed and then failed when the run went on past it.
   `onTurn`, the stored handle and `costPerRun` were short by it.
 - `@ultimat3/ai`: a run's cost stays what its models charged after a fallback answered a turn. `onCheckpoint` priced the
   whole run at the fallback's rate, and a continued run priced it all at its own model's, so `costPerRun` could admit a
   turn the run had no money for. Handles you stored before this release go on as they were.
-- `@ultimat3/ai`: a stream from the Anthropic API hands over its `tool-call` chunks once the turn's end is known, as
-  chat-completions does. A turn the API then takes back hands over none.
+- `@ultimat3/ai`: a stream hands over its `tool-call` chunks just before `done`, once the whole turn was read. A lost
+  connection, a refusal, an answer cut at `maxTokens` or one the API takes back hands over none; `done` still lists the
+  calls that arrived.
+- `@ultimat3/ai`: an agent run can be continued after its model called a tool that does not exist, or wrote a number JSON
+  has no spelling for. `.continue()` refused the handle; those you stored for the first reason are now accepted.
+- `@ultimat3/ai`: a run's cost is rounded up once. A call that was billed and then failed was rounded by itself, so two
+  calls of a quarter of a cent read as two cents.
 - `@ultimat3/mcp`: `mcpTools()` and `mcpClient()` reach a server that speaks only the 2026-07-28 revision. They left out a
   field the revision requires, and such a server refused every call.
 - `@ultimat3/mcp`: a remote tool that marks parameters with `x-mcp-header` can be called. Its values were not sent as

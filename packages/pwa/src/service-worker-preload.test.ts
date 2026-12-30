@@ -7,6 +7,7 @@ import { APP_UPDATE_MESSAGE } from '@ultimat3/core';
 import { PRECACHE_CONCURRENCY } from './precache-fill-source';
 import { generateServiceWorker } from './service-worker';
 import { config, swHarness } from './service-worker-harness-fixture';
+import { turns } from './service-worker-last-member-fixture';
 import type { PwaRoute, StrategyEnv } from './strategies';
 import { fromNetwork, networkFirst } from './strategies';
 
@@ -122,6 +123,21 @@ describe('navigation preload', () => {
     expect(sw.messages).toContainEqual({ type: APP_UPDATE_MESSAGE, to: 'build-2' });
     await sw.respondNavigate('/news');
     expect(sw.stamps).toEqual([null]);
+  });
+
+  // The answer is out by then, and a browser may stop a worker no event of which still waits.
+  test.each(['/news', '/live'])('and the worker is kept until they are told: %s', async (path) => {
+    const sw = await installed();
+    sw.findWindowsAfter(turns);
+    const answer = await sw.respond(
+      path,
+      true,
+      preloaded('new', { 'x-ultimate-build': 'build-2' }),
+    );
+    expect(await answer.text()).toBe('new');
+    await sw.settled();
+    expect(sw.messages).toContainEqual({ type: APP_UPDATE_MESSAGE, to: 'build-2' });
+    expect(sw.lateWaitUntil).toEqual([]);
   });
 
   // The browser preloads EVERY navigation once preload is on. A navigation the worker has no rule

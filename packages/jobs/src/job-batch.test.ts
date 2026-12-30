@@ -153,6 +153,62 @@ describe('a batch of jobs', () => {
     expect(answered).toMatchObject({ failed: 1, failures: [{ error }] });
   });
 
+  test('a job is waited for under whatever id the driver gives it', async () => {
+    // Its own, another caller's in capitals, and one of this package: no two of one form.
+    const held = '0190A0A0-0000-7000-8000-0000000000A1';
+    const asked: (readonly string[])[] = [];
+    const over: Partial<JobDriver> = {
+      holderIds: (requests) =>
+        Promise.resolve(requests.map((_, at) => (at === 1 ? held : undefined))),
+      enqueueMany: (requests) =>
+        Promise.resolve(
+          requests.map(({ id = '' }, at) => {
+            const own = at === 0 ? 'child-1' : id;
+            return { id: own, runId: own, deduped: false };
+          }),
+        ),
+      tally: (ids) => {
+        asked.push(ids);
+        return Promise.resolve({
+          ...{ done: 0, failed: 0, cancelled: 0, missing: [], endings: [], live: ids.length },
+        });
+      },
+    };
+    const sends = child();
+    const inputs = [{ part: 'a' }, { part: 'b' }, { part: 'c' }];
+    const { execution } = await attempt(() => jobBatch('all', sends, inputs), over);
+    expect(execution.outcome).toBe('suspended');
+    const [sent, looked] = asked;
+    expect(sent?.slice(0, 2)).toEqual(['child-1', held]);
+    expect(looked).toEqual(sent ?? []);
+  });
+
+  test('ids of another form past the ceiling are refused before a job is sent', async () => {
+    const holderIds: JobDriver['holderIds'] = (requests) =>
+      Promise.resolve(requests.map((_, at) => `queue/${'x'.repeat(100)}/${at}`));
+    const inputs = Array.from({ length: 5 }, (_, at) => ({ part: `p${at}` }));
+    const sized = (stepOutputMax: number) => {
+      resetJobs();
+      return attempt(() => jobBatch('all', child(), inputs), { holderIds }, { stepOutputMax });
+    };
+    const small = await sized(300);
+    expect(small.execution).toMatchObject({ code: 'X_STEP_OUTPUT_TOO_LARGE' });
+    expect(small.waiting).toBe(0);
+  });
+
+  test("what onFailure answers is nobody's, whatever its size", async () => {
+    const tally: JobDriver['tally'] = () =>
+      Promise.resolve({ done: 0, failed: 1, cancelled: 0, live: 0, missing: [], endings: [] });
+    const { execution } = await attempt(
+      () =>
+        jobBatch('all', child(), [{ part: 'a' }], {
+          onFailure: () => 'x'.repeat(1_048_576),
+        }),
+      { tally },
+    );
+    expect(execution).toMatchObject({ outcome: 'completed', result: { failed: 1 } });
+  });
+
   test('inputs too large to keep on record are refused before a job is sent', async () => {
     const sends = child();
     const page = 'x'.repeat(1_048_576);

@@ -58,11 +58,12 @@ export function droppedOnRequeue(
       .filter((step) => step.status === 'completed' && !isNeverUndone(step.output))
       .map((step) => step.name),
   );
-  const undone = steps.filter((step) => taken.has(`${COMPENSATE_PREFIX}${step.name}`));
-  const first = Math.min(...undone.map((step) => step.startedAt));
+  const undone = new Set(steps.filter((step) => taken.has(`${COMPENSATE_PREFIX}${step.name}`)));
+  let first = Number.POSITIVE_INFINITY;
+  for (const step of undone) first = Math.min(first, step.startedAt);
   for (const step of steps) {
     const undo = step.name === UNWINDING_STEP || step.name.startsWith(COMPENSATE_PREFIX);
-    if (undo || undone.includes(step) || step.startedAt > first) dropped.add(step.name);
+    if (undo || undone.has(step) || step.startedAt > first) dropped.add(step.name);
   }
   return [...dropped];
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { actorLabel, serviceActor, userActor } from './actor';
+import { actorLabel, agentActor, serviceActor, userActor } from './actor';
 import { ctxOf, runWithContext, useContext } from './context';
 import { isUltimateError } from './errors';
 import { impersonate, impersonationReason, isImpersonating } from './impersonate';
@@ -82,6 +82,26 @@ describe('impersonate', () => {
       impersonate(alreadyStamped, 'ticket 4821', () => useContext().actor.onBehalfOf),
     );
     expect(origin).toEqual({ actorId: 'eng-7', actorKind: 'service' });
+  });
+
+  // `onBehalfOf` also says whom an agent works for. That is no swap under way, so the agent is the
+  // one who starts this swap; the user it works for never asked for it.
+  test('an actor that works for somebody is itself the origin of a swap it starts', () => {
+    const agent = agentActor({ id: 'bot', onBehalfOf: { actorId: 'u-1', actorKind: 'user' } });
+    const lines: Record<string, unknown>[] = [];
+    const logger = structuredLogger({ writer: (line) => lines.push(JSON.parse(line)) });
+    const origins = runWithContext(ctxOf({ actor: agent, logger }), () =>
+      impersonate(customer, 'ticket 4821', () => [
+        useContext().actor.onBehalfOf,
+        impersonate(support, 'deeper', () => useContext().actor.onBehalfOf),
+      ]),
+    );
+    expect(origins).toEqual([
+      { actorId: 'bot', actorKind: 'agent' },
+      { actorId: 'bot', actorKind: 'agent' },
+    ]);
+    // Whom it works for is on the line that says the swap began.
+    expect(lines[0]).toMatchObject({ actorId: 'bot', onBehalfOfId: 'u-1' });
   });
 
   describe('an impersonation inside another', () => {

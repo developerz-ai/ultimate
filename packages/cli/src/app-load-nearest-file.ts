@@ -20,14 +20,17 @@ const editsFor = (name: string): number => (name.length < 6 ? 1 : 2);
 /** What a relative import can name in `dir`, as it would name it. */
 function modulesIn(dir: string): readonly string[] {
   try {
-    return readdirSync(dir, { withFileTypes: true })
-      .filter((entry) =>
-        entry.isDirectory()
-          ? INDEX.some((index) => existsSync(join(dir, entry.name, index)))
-          : !TEST.test(entry.name) && !entry.name.startsWith('.'),
-      )
-      .map((entry) => entry.name.replace(SCRIPT, ''))
-      .sort();
+    return (
+      readdirSync(dir, { withFileTypes: true })
+        .filter((entry) =>
+          entry.isDirectory()
+            ? INDEX.some((index) => existsSync(join(dir, entry.name, index)))
+            : !TEST.test(entry.name) && !entry.name.startsWith('.'),
+        )
+        // A folder's name is all of it: `./widgets` never reaches `widgets.js/index.ts`.
+        .map((entry) => (entry.isDirectory() ? entry.name : entry.name.replace(SCRIPT, '')))
+        .sort()
+    );
   } catch {
     // No such directory, or one that cannot be read: nothing to suggest from it.
     return [];

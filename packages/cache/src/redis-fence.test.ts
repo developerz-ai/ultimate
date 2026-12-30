@@ -301,6 +301,10 @@ describe('an entry a bust has overtaken is no answer, though it is still there t
     release();
     await late;
     expect(lru.cache.get('feed')?.value).toBe('new rows');
+    // It withdraws by key, the new value with it: a load more, and never the old one.
+    expect(await stored(client, 'feed')).toBeUndefined();
+    const third = replicaA(client).stack;
+    expect(await third.read('feed', async () => 'newer rows', FEED)).toBe('newer rows');
   });
 
   // The entry says what it was read from; a reader that names less has not made it less.

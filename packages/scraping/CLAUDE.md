@@ -91,10 +91,10 @@ It leaks into concurrently running test files. Inject the launcher: `cdp-fake.ts
 | the fire ENDS the run | `watchdog.ts`: kill → `quit()` → abort, one teardown `shutdown()` shares; `guard()` prefers `CdpTargetInit.ended` (`X_SCRAPE_WEDGED`); each verb and `page.activity()` touch (`driver-cdp-wedge.test.ts`) |
 | the watch loop is never floating | `void watch().catch(…)` ends the run with `X_SCRAPE_WATCHDOG_STOPPED` (**terminal**), never an unhandled rejection. The ceiling's own `clock.sleep` is caught too: `close()` runs in a `finally` and may never throw |
 | a page being replaced is no dead browser | `document-replaced.ts`: `guard()` marks it (`meta.documentReplaced`), `page-over-target.ts` asks a READ again inside its budget; an act, `evaluate` included, is never repeated (`document-replaced.test.ts`) |
-| a dialog is always answered | `dialogs.ts` decides; `cdp-dialogs.ts` answers the first page, `cdp-site-tabs.ts` a tab the site opened, over the browser's own session: the library has no page of it until its scripts ran. A launcher's own `dialog` listener wins until `answerDialogs()` (`dialogs.test.ts`, `real-chrome.e2e.test.ts`) |
+| a dialog is always answered | `dialogs.ts` decides; `cdp-dialogs.ts` answers the first page, `cdp-site-tabs.ts` a tab the site opened, over the browser's own session: the library has no page of it until its scripts ran. A launcher's own wins until `answerDialogs()` removes it (`dialogs.test.ts`, `real-chrome.e2e.test.ts`) |
 | a file, a trigger, the front: per TAB | `cdp-tab-book.ts`: Chrome acks no input to a tab behind another, says `popup` late, names a file's frame (`cdp-tab-book.test.ts`) |
 | new `ScrapeTarget` members are OPTIONAL until a major | `popup`, `dialogs`, `answerDialogs` (33.5): a third-party target still compiles; `page.popup()` on one is `X_SCRAPE_LAUNCHER_INCOMPLETE`. This package's own have every one (`port-complete.test.ts`) |
-| a run's error carries no secret | `safe-failure.ts`, where it LEAVES the run and before `recover` reads it (`safe-failure.test.ts`) |
+| a run's error carries no secret | `safe-failure.ts`, where it LEAVES the run and before `recover` reads it. A kind not listed leaves as fields (`safe-failure.test.ts`) |
 | one failed run, one line | `scrape.failed`, with its `step`, a failed `open` too. `failure-level.ts`: a stop, read off the run's SIGNAL, is `info`; else the code's row in `failureLevels`, or `error` (`failure-level.test.ts`) |
 | no port method of OUR two targets is refused | `port-complete.test.ts`, page and frame. `cdpTarget` checks the launcher's page/browser first (`cdp-complete.ts`, `X_SCRAPE_LAUNCHER_INCOMPLETE`); `CompleteLauncher` types the built-ins. `download()` is off the wire, byte-capped (`cdp-download*.ts`); offline `accessibility()` is HTML-AAM (`html-a11y.ts`), offline `offline()` fails navigations |
 | Chrome is never needed for `bun test` | `fakeBrowser`/`fakePage` read markup (`html-*.ts`) |
@@ -152,7 +152,7 @@ never a value.
   host) and what may not (`urlSecretValues`: credential-shaped query values and path segments only). `X_SCRAPE_CDP_ATTACH_FAILED` prints the label for a
   fixed URL as for a resolved one, and cuts those values out of the launcher's own message
   (`cdp-redaction.test.ts`).
-- **Redaction is by VALUE, in every encoded spelling (`spellingsOf`), and covers five surfaces, each with a caller**: `safeHtml`,
+- **Redaction is by VALUE, each character in any escape (`secret-spellings.ts`), on five surfaces, each with a caller**: `safeHtml`,
   `safeConsole`, `safeNetwork`, `safePageErrors`, `safeDialogs`, plus `X_SCRAPE_HTTP_FAILED`'s cause (redacted at
   its throw site; `HttpTransportInit.secrets` / `RecordedHttpInit.secrets` carry the bag), and the error a run ends with. Not
   redacted, deliberately: an error the body caught itself, values shorter than

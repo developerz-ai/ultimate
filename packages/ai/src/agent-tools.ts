@@ -84,6 +84,8 @@ export interface ToolRun {
   readonly maxTurns: number;
   readonly chars: number;
   readonly redact: (text: string) => string;
+  /** Whether the run's own resume would take back what it parks on (`mayPark`). */
+  readonly parks: (turn: number, open: readonly AiMessage[], ids: readonly string[]) => boolean;
   readonly repeated: (calls: readonly LlmToolCall[], results: readonly LlmToolResult[]) => void;
   /**
    * Handed the transcript of a tool turn that THREW after a tool started — the abort, the deadline,
@@ -141,7 +143,15 @@ export async function toolTurn(
         }),
       ),
     );
-    const pending = waitingOn(requested, results, turn >= run.maxTurns, answers);
+    const waiting = waitingOn(requested, results, turn >= run.maxTurns, answers);
+    // The parallel calls that DID run keep their results: resuming never runs one twice.
+    const settled = results.filter((_, index) => !waiting.some((c) => c === requested[index]));
+    const open =
+      settled.length + answers.length > 0
+        ? transcript(settled)
+        : [...messages, assistantTurn(result)];
+    const ids = waiting.map((call) => call.id);
+    const pending = waiting.length > 0 && run.parks(turn, open, ids) ? waiting : [];
     results.forEach((done, index) => {
       const call = requested[index];
       // A call the run waits on has no outcome to report yet.
@@ -150,17 +160,7 @@ export async function toolTurn(
       emit({ type: 'tool_result', turn, id: done.toolUseId, name, isError: done.isError === true });
     });
     emit({ type: 'turn', turn, maxTurns: run.maxTurns });
-    if (pending.length > 0) {
-      // The parallel calls that DID run keep their results: resuming never runs one twice.
-      const settled = results.filter((_, index) => !pending.some((c) => c === requested[index]));
-      return {
-        messages:
-          settled.length + answers.length > 0
-            ? transcript(settled)
-            : [...messages, assistantTurn(result)],
-        pending,
-      };
-    }
+    if (pending.length > 0) return { messages: open, pending };
     // Before the next turn is bought: the same calls with the same results cannot lead anywhere a
     // further turn would not also lead.
     run.repeated(requested, results);

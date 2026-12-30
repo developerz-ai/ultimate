@@ -89,7 +89,7 @@ missing row to `null`. A surface that has no row passes `{ input, actor, ctx }` 
 | `can(p, predicate?)` | permission first, then the row-level predicate |
 | `canActor(p, predicate)` | `can(p, pred)` whose predicate reads only `{ actor, ctx }`, so it is decided **before the input parse** |
 | `canInput(p, predicate)` | `can(p, pred)` whose predicate reads `{ actor, input, ctx }` and is handed **no row**: a live read whose rule holds nothing else, and no `scoped()`, asks it per read, not per row |
-| `signedIn()` | any person signed in, no permission asked: the policy for somebody who holds none, whom `mfa.requiredFor` holds back. Nobody is `X_UNAUTHENTICATED`, an agent or a service `X_FORBIDDEN`. Decided before the input parse (`As of 2026-12`) |
+| `signedIn()` | any person signed in, no permission asked: the policy for somebody who holds none, whom `mfa.requiredFor` holds back. Nobody is `X_UNAUTHENTICATED`, an agent or a service `X_FORBIDDEN`. Decided before the input parse (`As of 2026-12`). In a trace: `kind: 'permission'`, the label `signed-in` and no permission listed |
 | `allow()` / `deny(reason)` | terminal; `allow()` is how "public" is said out loud |
 | `and(...)` | first denial wins, its reason is the reason; **no clauses is `X_POLICY_CLAUSE_EMPTY`** |
 | `or(...)` | first allowance wins; otherwise the last denial — except one carrying `X_UNAUTHENTICATED`, or one from a predicate that gave no answer, which outranks a later one. A clause that throws does not stop the next (`As of 2026-12`): an error is raised only when no clause allows, the first that is not about the row (`isAboutRow`), else the first. **No clauses is `X_POLICY_CLAUSE_EMPTY`** |

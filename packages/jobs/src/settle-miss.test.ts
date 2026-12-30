@@ -3,7 +3,7 @@
 // 450 production warnings were cancels, so the 15 that mattered could not be seen.
 
 import { afterEach, beforeEach, describe, expect, type Mock, spyOn, test } from 'bun:test';
-import { ctxOf, logger } from '@ultimat3/core';
+import { ctxOf, frozenClock, logger } from '@ultimat3/core';
 import { installErrorReporter } from '@ultimat3/core/adapter';
 import type { StandardSchemaV1 } from '@ultimat3/schema';
 import type { JobDriver } from './driver';
@@ -121,8 +121,50 @@ describe('a settle that matched no row', () => {
         context: () => ctxOf({ role: 'worker', buildId: 'test' }),
       });
       const [execution] = await worker.tick();
-      expect(execution).toMatchObject({ outcome: 'completed', cancelled: true });
+      const stopped = compensates ? { turnedRound: true } : { cancelled: true };
+      expect(execution).toMatchObject({ outcome: 'completed', ...stopped });
+      // Only the attempt that ends the row says it is cancelled.
+      expect(execution?.cancelled).toBe(compensates ? undefined : true);
       expect((await worker.stats()).processed).toBe(0);
+    }
+  });
+
+  test('a body that throws once its cancel turned the run round is no failure, on any try', async () => {
+    for (const attempts of [1, 3]) {
+      resetJobs();
+      const clock = frozenClock('2026-12-30T00:00:00.000Z');
+      const driver = memoryJobDriver({ clock });
+      const effects: string[] = [];
+      const handle = job({
+        ...{ name: 'scrape', tenant: 'none', input: any, idempotencyKey: () => 'scrape' },
+        ...{ compensates: true, retry: { attempts, backoff: 'fixed', delay: 0, jitter: 'none' } },
+        run: async ({ jobId, step }) => {
+          const compensate = () => void effects.push('refund');
+          await step.run('charge', () => void effects.push('charge'), { compensate });
+          await cancel(driver, jobId);
+          await Promise.reject(new RangeError('stopped'));
+        },
+      });
+      const { id } = await driver.enqueue({
+        ...{ name: handle.name, queue: 'default', input: {}, idempotencyKey: 'scrape' },
+        maxAttempts: attempts + 2,
+      });
+      const worker = jobWorker({
+        ...{ driver, clock, drainOnShutdown: false },
+        context: () => ctxOf({ role: 'worker', buildId: 'test' }),
+      });
+      const none = await worker.stats();
+      const [stopped] = await worker.tick();
+      expect(stopped).toMatchObject({ turnedRound: true });
+      expect(stopped?.cancelled).toBeUndefined();
+      // Past the lease of the worker it was taken from, the next attempt undoes the charge and ends it.
+      clock.advance(3_600_000);
+      const [undone] = await worker.tick();
+      expect(undone).toMatchObject({ outcome: 'interrupted', cancelled: true });
+      expect((await driver.introspect?.job(id))?.state).toBe('cancelled');
+      expect(effects).toEqual(['charge', 'refund']);
+      const { failed, deadLettered, interrupted, processed } = await worker.stats();
+      expect({ ...none, failed, deadLettered, interrupted, processed }).toEqual(none);
     }
   });
 

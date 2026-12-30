@@ -59,7 +59,7 @@ function fakePool(answer: Answer = () => undefined) {
 const readsOn = (
   open: () => BunSqlDriver,
   connections = 1,
-  onStandby?: () => void,
+  onStandby?: (leave: () => boolean) => void,
 ): PreparedReads =>
   preparedReads({
     connections,
@@ -111,6 +111,31 @@ describe('the pool beside it met a demoted primary', () => {
     standby = true;
     for (let turn = 0; turn < 5; turn += 1) expect(await answered()).toEqual(ROWS);
     expect(told).toBe(1);
+  });
+
+  test('an answer that comes late leaves the connections it was asked about, and no newer ones', async () => {
+    const { seen, open } = fakePool((text) =>
+      text.includes('pg_is_in_recovery()') ? [{ standby: true }] : undefined,
+    );
+    const late: (() => boolean)[] = [];
+    const reads = readsOn(open, 1, (leave) => late.push(leave));
+    const answered = async () => {
+      await warm(reads, read);
+      await reads.readFramed<unknown>(SETTINGS, read, inThree);
+    };
+    await answered();
+    const [leave] = late;
+    if (leave === undefined) expect.unreachable('the standby was not told of');
+    // The pool beside it moved them first, and the next reads opened new ones.
+    reads.moveOff();
+    await answered();
+    expect([leave(), seen.opened, seen.closed]).toEqual([false, 2, 1]);
+
+    const early: (() => boolean)[] = [];
+    const others = readsOn(open, 1, (go) => early.push(go));
+    await warm(others, read);
+    await others.readFramed<unknown>(SETTINGS, read, inThree);
+    expect([early[0]?.(), early[0]?.(), seen.closed]).toEqual([true, false, 2]);
   });
 
   test('one that opened nothing has nothing to close', () => {

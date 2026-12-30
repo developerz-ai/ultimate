@@ -5,6 +5,7 @@
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { KEPT_DAYS } from './flake-hunt-history';
+import { HUNT_ROUNDS, HUNT_SUITES } from './flake-hunt-round';
 import { QUIET_ROUNDS } from './flake-hunt-verdict';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
@@ -59,6 +60,11 @@ describe('unit · flake-hunt.yml is weekly and never a gate', () => {
   test('both suites, four rounds each', () => {
     expect(round?.strategy?.matrix?.['suite']).toEqual(['unit', 'live']);
     expect(round?.strategy?.matrix?.['round']).toEqual([1, 2, 3, 4]);
+  });
+
+  // `flake-hunt-history.ts` closes nothing over a hunt that lacks one of these.
+  test('the rounds a hunt is held to are the ones the matrix runs', () => {
+    expect(round?.strategy?.matrix).toEqual({ suite: [...HUNT_SUITES], round: [...HUNT_ROUNDS] });
   });
 });
 

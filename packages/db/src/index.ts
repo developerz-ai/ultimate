@@ -176,6 +176,7 @@ export {
   readLedger,
   rollback,
   runningAppVersion,
+  withMigrationLock,
 } from './migrate';
 export type { LedgerAhead, LedgerAheadOptions } from './migrate-rollback';
 export { ledgerAheadOfBuild, ROLLBACK_ALLOW_DESTRUCTIVE_ENV } from './migrate-rollback';

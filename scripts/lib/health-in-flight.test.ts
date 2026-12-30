@@ -42,7 +42,7 @@ const publishing = async () => ({ tagCommit: SHA, runs: [GOING] });
 const awaitingTag =
   (...ciRuns: readonly object[]) =>
   async () => ({
-    releaseDue: { ok: true, data: { lastTag: 'v3.0.0', reason: 'awaiting_tag' } },
+    releaseDue: { ok: true, data: { lastTag: 'v3.0.0', stamped: '3.1.0', reason: 'awaiting_tag' } },
     ciRuns,
   });
 
@@ -95,6 +95,19 @@ describe('unit · health · a release on its way to npm', () => {
     }
   });
 
+  // Re-run by hand, or red the first time: it tags the release before, if anything.
+  test('the ci.yml that runs is an older release`s: 3.1.0 has none that would tag it', async () => {
+    for (const title of ['chore: release 3.0.0 (#1)', 'chore: release 3.1.01 (#1)']) {
+      const row = await world({
+        'stamped-version-tagged': awaitingTag({ ...RELEASE, displayTitle: title }),
+        'npm-serves-tree': async () => behind(false),
+      });
+
+      expect(row('stamped-version-tagged')?.verdict).toBe('unhealthy');
+      expect(row('npm-serves-tree')?.verdict).toBe('unhealthy');
+    }
+  });
+
   test('a list of ci.yml runs GitHub did not give is no answer, never "nothing runs"', async () => {
     const read = async () => ({ ...(await awaitingTag()()), ciRuns: undefined });
     const result = await healthAt('.', { ...healthyReaders(), 'stamped-version-tagged': read });
@@ -138,9 +151,10 @@ describe('unit · health · a release on its way to npm', () => {
     expect(row('npm-serves-tree')?.verdict).toBe('unhealthy');
   });
 
-  const drifted = (...latest: readonly string[]) => ({
+  const DRIFT = 'X_REGISTRY_LATEST_DRIFT';
+  const drifted = (latest: readonly string[], codes: readonly string[] = [DRIFT]) => ({
     ok: false,
-    findings: [{ code: 'X_REGISTRY_LATEST_DRIFT' }],
+    findings: codes.map((code) => ({ code })),
     data: {
       states: latest.map((one, at) => ({
         name: `@ultimat3/${String(at)}`,
@@ -154,7 +168,7 @@ describe('unit · health · a release on its way to npm', () => {
   const OLD = 'b'.repeat(40);
 
   test('a checkout older than npm is told to pull, and is no verdict on npm', async () => {
-    const audit = drifted('3.1.0', '3.1.0');
+    const audit = drifted(['3.1.0', '3.1.0']);
     const row = await world({ 'npm-serves-tree': async () => ({ audit, head: OLD }) });
 
     expect(row('npm-serves-tree')?.verdict).toBe('unverdicted');
@@ -166,11 +180,20 @@ describe('unit · health · a release on its way to npm', () => {
     ['the checkout is main`s tip, so there is nothing to pull', ['3.1.0', '3.1.0'], SHA],
     ['git did not say what is checked out', ['3.1.0', '3.1.0'], undefined],
   ])('%s: that is drift, and unhealthy', async (_why, latest, head) => {
-    const audit = drifted(...latest);
+    const audit = drifted(latest);
     const row = await world({ 'npm-serves-tree': async () => ({ audit, head }) });
 
     expect(row('npm-serves-tree')?.verdict).toBe('unhealthy');
     expect(row('npm-serves-tree')?.reason).toContain('X_REGISTRY_LATEST_DRIFT');
+  });
+
+  // No pull mends a version published by hand: it is unattested from the tip of main too.
+  test('the checkout is older than npm, and that is not all the audit found: unhealthy', async () => {
+    const audit = drifted(['3.1.0', '3.1.0'], [DRIFT, 'X_REGISTRY_UNATTESTED']);
+    const row = await world({ 'npm-serves-tree': async () => ({ audit, head: OLD }) });
+
+    expect(row('npm-serves-tree')?.verdict).toBe('unhealthy');
+    expect(row('npm-serves-tree')?.reason).toContain('X_REGISTRY_UNATTESTED');
   });
 
   test('a prerelease and a package with no latest are not older than npm', () => {

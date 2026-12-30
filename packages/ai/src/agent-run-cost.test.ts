@@ -14,12 +14,15 @@ import { transcriptOf } from './agent-continue';
 import { ANSWER, INPUT, Input, Output, READ, readDoc } from './agent-continue-fixture';
 import type { AgentRunUsage } from './agent-usage';
 import { runTotal, spentIn } from './agent-usage';
+import { AiProviderUnexpectedError } from './answer-errors';
+import { billedCall } from './billed';
 import { addMoney, exactCostOf } from './cost';
 import { AiTransportError } from './errors';
 import { providerGateway } from './gateway';
 import { FIXTURE_MODEL, useFixtureModels } from './model-fixture';
 import { definePrompt } from './prompt';
-import type { Provider, TokenUsage } from './provider';
+import type { GenerateResult, Provider, TokenUsage } from './provider';
+import { runMeter } from './run-meter';
 import { installAiGateway, resetAiRuntime } from './runtime';
 import type { ScriptedTurn } from './scripted-provider';
 import { scriptedProvider } from './scripted-provider';
@@ -180,9 +183,56 @@ describe('a handle with no cost in it: every one 33.4 wrote, and every run on on
 // them. Left out, the handle of a failed run said less than the failed call was billed.
 test('a call underneath, billed in another currency, still has its tokens counted', () => {
   const below = { usage, cost: { minor: 5, currency: 'EUR' }, calls: 1, unsettled: 0 };
-  const total = runTotal(CHEAP, undefined, { usage }, below);
+  const total = runTotal(CHEAP, undefined, { usage }, [below]);
   expect(total.usage).toEqual({ ...usage, inputTokens: 6_000, outputTokens: 600 });
   expect(total.costExact).toEqual(exactCostOf(CHEAP, usage));
   // And the handle says so: its tokens alone would price the other call at this run's rate.
   expect(spentIn(CHEAP, total).cost).toEqual(exactCostOf(CHEAP, usage));
+});
+
+describe('what a run went on past, added to its own', () => {
+  /** A quarter of a cent, which every separate round-up turns into a whole one. */
+  const quarter: Money = { minor: 250_000, currency: 'USD', scale: 8 };
+  const small: TokenUsage = { ...usage, inputTokens: 1_250, outputTokens: 0 };
+  const failed = (cost: Money) =>
+    new AiProviderUnexpectedError({
+      provider: 'p',
+      model: CHEAP,
+      reason: 'schema_enforcement_failed',
+      billed: billedCall(small, cost),
+    });
+  const answered = (costExact: Money): GenerateResult => ({
+    model: CHEAP,
+    text: 'x',
+    toolCalls: [],
+    stopReason: 'end_turn',
+    stopDetails: undefined,
+    usage: small,
+    cost: costExact,
+    costExact,
+  });
+
+  test('two quarters of a cent are one cent, not two', async () => {
+    expect(exactCostOf(CHEAP, small)).toEqual(quarter);
+    const meter = runMeter();
+    await meter.call(() => Promise.reject(failed(quarter))).catch(() => undefined);
+    await meter.call(() => Promise.resolve(answered(quarter)));
+    const total = runTotal(CHEAP, undefined, meter.total(), meter.below());
+    expect(total.costExact).toEqual(addMoney(quarter, quarter));
+    expect(total.cost).toEqual({ minor: 1, currency: 'USD' });
+    expect(meter.billed()?.cost).toEqual(addMoney(quarter, quarter));
+  });
+
+  test('a bill in another currency does not put out one in the run’s own', async () => {
+    const meter = runMeter();
+    await meter.within(() =>
+      runMeter().call(() => Promise.resolve(answered({ minor: 5, currency: 'EUR' }))),
+    );
+    await meter.call(() => Promise.reject(failed(quarter))).catch(() => undefined);
+    await meter.call(() => Promise.resolve(answered(quarter)));
+    const total = runTotal(CHEAP, undefined, meter.total(), meter.below());
+    expect(total.costExact).toEqual(addMoney(quarter, quarter));
+    expect(total.usage.inputTokens).toBe(3 * small.inputTokens);
+    expect(meter.billed()).toMatchObject({ cost: addMoney(quarter, quarter), calls: 3 });
+  });
 });

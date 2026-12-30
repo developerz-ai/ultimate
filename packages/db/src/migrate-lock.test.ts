@@ -15,6 +15,7 @@ import {
   migrate,
   migrationChecksum,
   rollback,
+  withMigrationLock,
 } from './migrate';
 
 const addPosts: Migration = {
@@ -179,6 +180,17 @@ describe('lock_timeout', () => {
       expect(rendered).toContain('X_INVARIANT');
       expect(rendered).toContain('lockTimeoutMs');
       expect(client.texts).toEqual([]);
+    },
+  );
+
+  test.each([Number.NaN, Number.POSITIVE_INFINITY, -1])(
+    'withMigrationLock refuses to wait %p ms, and asks for no lock',
+    async (waitMs) => {
+      const refused = await withMigrationLock(client, waitMs, async () => 'ran').catch(
+        renderThrowable,
+      );
+      expect(refused).toContain('withMigrationLock waitMs');
+      expect(client.statements).toEqual([]);
     },
   );
 

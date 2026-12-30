@@ -367,7 +367,7 @@ export const runtime = { smsTransport: twilioSms({ from: '+15550100000' }) };
 | default | `memorySmsTransport()` in development/test; anywhere else the first send is `X_NOTIFY_SMS_TRANSPORT_MISSING` (terminal) — a heap that swallows a login code is not a default |
 | the text is a catalog key | `message` answers `{ key, params }`, rendered in `recipient.locale` (else the app's fallback) by `translatorFor` — never text |
 | E.164 or refused | `assertSmsNumber` before render or send: a local spelling is `X_NOTIFY_SMS_NUMBER_INVALID` (terminal), the number never in the cause. Every transport calls it too (the suite checks). No number is skipped and logged `notify.address_missing`, as mail |
-| one key per delivery | `smsIdempotencyKey(notifier, key, channel, recipient, tenant?)` — the same on every attempt, no number in it; `tenant` is the org of the event the text is rendered from: the run's own, and in a digest the newest event's, whichever org's run sends it. A run that 33.4 began keeps the key it had, with no org |
+| one key per delivery | `smsIdempotencyKey(notifier, key, channel, recipient, tenant?)` — the same on every attempt by pods of this release, no number in it; `tenant` is the org of the event the text is rendered from: the run's own, and in a digest the newest event's, whichever org's run sends it. 33.4 and older put no org in it, so in a rolling deploy from there: a text first tried on an old pod keeps that key on the new ones and goes out once; one first tried on a new pod, its answer lost, and tried again on an old one goes out twice |
 
 
 ## The inbox
@@ -401,8 +401,8 @@ FAILED asks again on its retry, and somebody who opted out in between gets nothi
 
 A digest asks twice: preferences and gates when the event joins the window, checkpointed
 (`digest-allowed:<channel>:chunk-<n>`), and both again when the window closes, the gates once per
-event held in it and the preferences once per org with an event in it, each with the `ctx` of the
-event's own org, whichever run sends. The window of somebody who opted out meanwhile is emptied and
+event held in it and so the preferences, each with that `event` and the `ctx` of its own org,
+whichever run sends. The window of somebody who opted out meanwhile is emptied and
 never sent.
 
 The run that opened a window is the only one that closes it, and other runs' events are in it. So a

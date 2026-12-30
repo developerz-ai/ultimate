@@ -4,7 +4,7 @@
 
 import { fingerprint, finiteCount } from '@ultimat3/core';
 import type { Billed } from './billed';
-import { addBilled, billedCall, billedOf } from './billed';
+import { addBilled, billedCall, exactBillOf } from './billed';
 import type { BudgetLedger, BudgetReservation } from './budget';
 import { bookableCost } from './cost';
 import type { GenerateRequest, GenerateResult } from './provider';
@@ -21,7 +21,7 @@ export async function settleFailure(
   error: unknown,
   running?: Billed,
 ): Promise<void> {
-  const billed = billedOf(error) ?? running;
+  const billed = exactBillOf(error) ?? running;
   if (billed === undefined) return ledger?.release(reservation);
   await ledger?.record(billed.usage, billed.cost, reservation);
 }
@@ -37,7 +37,7 @@ export function abortedBy(request: GenerateRequest, error: unknown): boolean {
  * a streamed answer cut half way, whoever drained it — else, aborted once sent, its prompt.
  */
 export const failedBill = (request: GenerateRequest, error: unknown): Billed | undefined =>
-  billedOf(error) ??
+  exactBillOf(error) ??
   streamBillOf(request) ??
   (abortedBy(request, error) ? sentBillOf(request) : undefined);
 

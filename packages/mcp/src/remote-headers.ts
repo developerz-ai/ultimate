@@ -9,7 +9,10 @@ import { encodeHeader } from './remote-wire';
 const ANNOTATION = 'x-mcp-header';
 /** RFC 9110 `token`: a header's name, and nothing that could end the line it is written on. */
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-/** Deeper than any real schema; the schema is a remote's, so the walk is bounded. */
+/**
+ * Deeper than any real schema; the schema is a remote's, so the walk is bounded. What lies past it
+ * is not read, and the tool stays: a header left out there is the server's to refuse, by name.
+ */
 const MAX_DEPTH = 64;
 
 export interface ParamHeader {
@@ -29,11 +32,7 @@ export function paramHeadersOf(
   let invalid: string | undefined;
   /** `path` is `undefined` once the walk left the chain of `properties` a value can be read by. */
   const walk = (node: unknown, path: readonly string[] | undefined, depth: number): void => {
-    if (invalid !== undefined) return;
-    if (depth > MAX_DEPTH) {
-      invalid = `its schema is nested past ${String(MAX_DEPTH)} levels`;
-      return;
-    }
+    if (invalid !== undefined || depth > MAX_DEPTH) return;
     if (Array.isArray(node)) {
       for (const entry of node) walk(entry, undefined, depth + 1);
       return;

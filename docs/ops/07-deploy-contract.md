@@ -35,7 +35,7 @@ What `ROLE=migrate` does, in order (`runMigrations`, `packages/cli/src/serve.ts`
 
 | Step | Refuses with |
 |---|---|
-| the framework tables under the migration advisory lock, one transaction per table with a 500 ms lock wait and retries, no table lock when nothing is missing; then the build's stamp on `x_jobs` | `X_FRAMEWORK_SCHEMA_FAILED` |
+| the framework tables under the migration advisory lock, one transaction per table with a 500 ms lock wait and retries, an index of a table of 8 MB or more `concurrently` and in none, no table lock when nothing is missing; then the build's stamp on `x_jobs` | `X_FRAMEWORK_SCHEMA_FAILED` |
 | the app's migrations through the ledger, under the same lock (60 s wait, `MIGRATION_LOCK_WAIT_MS`) | `X_MIGRATE_CONCURRENT`, `X_DB_LOCK_TIMEOUT`, `X_MIGRATION_CONFLICT`, `X_MIGRATION_ROLLBACK_DESTRUCTIVE` |
 | the live schema against the ledger just written | `X_DB_DRIFT` — exits non-zero, so the deploy does not roll on |
 

@@ -6,6 +6,7 @@ import { actorOf, agentActor, anonymousActor, serviceActor, userActor } from '@u
 import { evaluate } from './evaluate';
 import { guardPrimitive } from './guard-primitive';
 import { clearPermissions, definePermissions } from './permissions';
+import type { PolicyKind } from './policy';
 import { allow, and, can, canActor, deny, not, or, policyPermissions } from './policy';
 import { admitsAnonymous } from './policy-anonymous';
 import { decideBeforeInput } from './pre-input';
@@ -94,16 +95,26 @@ describe('signedIn()', () => {
     expect(codeFor(not(signedIn()), held)).toBe('X_FORBIDDEN');
   });
 
-  test('names itself and no permission: a label, a kind of its own, one trace entry', () => {
+  test('names itself and no permission: a label, a permission clause that lists none, one trace entry', () => {
     const policy = and(signedIn(), can('post:read'));
     expect(policy.label).toBe('and(signed-in, post:read)');
     expect(policyPermissions(policy)).toEqual(['post:read']);
     expect(policyPermissions(signedIn())).toEqual([]);
     const { trace } = evaluate(policy, { actor: member, input: {} }, { trace: true });
     expect(trace.map(({ kind, label }) => [kind, label])).toContainEqual([
-      'signed-in',
+      'permission',
       'signed-in',
     ]);
+    // An app that handles every kind has a handler for this one, and none that reads it as public.
+    const handled: Record<PolicyKind, string> = {
+      permission: 'asks who',
+      allow: 'public',
+      deny: 'closed',
+      and: 'all',
+      or: 'any',
+      not: 'none',
+    };
+    expect(handled[signedIn().kind]).toBe('asks who');
   });
 
   test('carries a scope into SQL as any rule does, and the printed edit says who sees every row', () => {

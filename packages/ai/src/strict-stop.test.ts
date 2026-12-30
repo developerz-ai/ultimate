@@ -11,12 +11,19 @@
  */
 
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { ctxOf, isUltimateError, userActor } from '@ultimat3/core';
+import {
+  classifyThrown,
+  ctxOf,
+  isUltimateError,
+  registerErrorRetry,
+  userActor,
+} from '@ultimat3/core';
 import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { agent } from './agent';
 import { billedOf } from './billed';
 import { exactCostOf } from './cost';
+import { AI_ERROR_RETRY } from './errors-retry';
 import { providerGateway } from './gateway';
 import { inProcessTool } from './in-process-tool';
 import { llm } from './llm';
@@ -193,6 +200,8 @@ describe('schema_enforcement_failed', () => {
       const api = install(miss, miss);
       const error = await failure(declared(max)({ topic: 'x' }, { ctx }));
       expect(error).toMatchObject({ code: 'X_AI_PROVIDER_UNEXPECTED', meta: { reason: MISS } });
+      registerErrorRetry(AI_ERROR_RETRY);
+      expect(classifyThrown(error)).toBe('terminal');
       expect(isUltimateError(error) ? `${error.cause} ${error.fix}` : '').not.toContain(
         'maxTokens',
       );

@@ -50,8 +50,12 @@ jobs:
       # hand that would have raced the workflow doing it. So the audit waits for the three runs a
       # release passes through. Always two quiet looks, half a minute apart: one run starts the next, 1
       # to 3 s after it ended (16 releases), and a single look can fall between them. A list GitHub
-      # refuses, or a run past the half hour, is audited over: the alarm decides then.
+      # refuses, or a run past the half hour, is audited over: the alarm decides then. So is a list
+      # that stops halfway: `gh` waits for the rest of an answer for ever, and the step's own limit,
+      # past the longest wait, ends it there with the job's last ten minutes left for the audit.
       - name: wait for a release on its way to npm
+        timeout-minutes: 35
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

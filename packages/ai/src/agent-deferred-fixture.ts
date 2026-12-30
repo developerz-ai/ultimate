@@ -26,6 +26,7 @@ export function declare(
   extra: {
     maxTurns?: number;
     maxToolResultChars?: number;
+    compact?: 'off';
     onCheckpoint?: (event: AgentCheckpoint) => void;
   } = {},
 ) {

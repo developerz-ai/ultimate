@@ -27,6 +27,17 @@ export const placeApart = (tenant: string, { key, name }: Place): Place => ({
 });
 
 /**
+ * One id for what one org said, in whichever of the two places its row is: `own_id`, under a unique
+ * index. The first org's row may be swept while another decides where to write, and the place it frees is
+ * then as good as the one apart. So no reader decides that there is one row: the index refuses a second.
+ */
+export const ownIdOf = (tenant: string, ...said: readonly string[]): string =>
+  new Bun.CryptoHasher('sha256')
+    .update(JSON.stringify([tenant, ...said]))
+    .digest('hex')
+    .slice(0, 32);
+
+/**
  * The place as the app said it, of a row of `tenant`. A row kept apart is under the empty key AND
  * spells its own org there: a name that only looks like one is the caller's, and is left as written.
  */

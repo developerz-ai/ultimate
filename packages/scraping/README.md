@@ -322,7 +322,7 @@ A file is the tab's it began in, and a tab is the trigger's that opened it, howe
 is accepted as it opens, a question gets no, and `page.answerDialogs()` says otherwise. A tab the site
 opened is answered through the browser's own session (`cdp-site-tabs.ts`): the library has no page for
 it until its document ran. `page.dialogs()` lists them, a recording's `dialogs` offline.
-A launcher's own `dialog` listener keeps them until `answerDialogs()`: one it leaves open holds the
+A launcher's own `dialog` listener keeps them until `answerDialogs()` removes it: one it leaves open holds the
 page, and it is listed with no `answer` (`dialogs.test.ts`).
 
 **A frame verb reaches the FRAME.** `fill`, `type`, `select`, `clear`, `click` and `query` through
@@ -526,7 +526,7 @@ This is every name's one home: `@ultimat3/testing` no longer re-exports them (31
 | `event-prompt.ts` | `eventPrompt()` and `answerPrompt()`: a prompt answered from another process, over the job event bus, with the browser open |
 | `cdp-resolver.ts` | a browser rented per session: acquired once, released once |
 | `usage.ts` | what one run used, counted where the work happens |
-| `secrets.ts` / `url-secrets.ts` / `browser-record.ts` | what may leave this package — declared secrets, values learned mid-run (`conceal`), the credential-bearing parts of a URL — and how a browser's own string map is read |
+| `secrets.ts` / `secret-spellings.ts` / `url-secrets.ts` / `browser-record.ts` | what may leave this package — declared secrets, values learned mid-run (`conceal`), the credential-bearing parts of a URL — and how a browser's own string map is read |
 | `expect.ts` | the silent-green alarm |
 | `watchdog.ts` | the wedge and zombie discipline |
 | `pdf-action.ts` / `pdf-render.ts` / `pdf-cdp-params.ts` / `pdf-slots.ts` / `pdf-fence.ts` | `pdf()` over `action`; one page printed over raw CDP; a layout in the protocol's words; the bound on live browsers; the request fence |

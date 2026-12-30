@@ -64,7 +64,7 @@ import { redisStepStore, stepsOf } from './driver-redis-steps';
 import { REDIS_START_STRANDED } from './driver-redis-stranded';
 import { JobDuplicateError } from './errors';
 import { MAX_ERROR_STACK_LENGTH } from './introspection';
-import { redisBehind } from './job-behind';
+import { BEHIND_PAGE, redisBehind } from './job-behind';
 import { redisTenantJobs } from './job-status-redis';
 import { redisTally } from './job-tally-redis';
 
@@ -238,7 +238,11 @@ export function redisJobDriver(options: RedisJobDriverOptions = {}): JobDriver {
     steps: redisStepStore({ ns, run, client }),
     tenantJobs: redisTenantJobs({ run, stamp, endedTtlMs: deadTtlMs }),
     tally: (ids) => redisTally(run, ids),
-    behind: (name, ids) => redisBehind(run, name, ids),
+    behind: (name, ids) => {
+      const scan = (at: string) =>
+        client.send('ZSCAN', [`${ns}:behind`, at, 'COUNT', String(BEHIND_PAGE)]);
+      return redisBehind(run, scan, name, ids);
+    },
     startStranded: async (_names, limit) =>
       Number(await run(REDIS_START_STRANDED, [stamp(), limit])),
     settleDebt: redisSettleDebt({

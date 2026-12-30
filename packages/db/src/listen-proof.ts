@@ -6,7 +6,7 @@
 // driver then neither ends its sessions nor dials another (measured on Bun 1.5.0).
 
 import { logger, renderThrowable, type Scheduler } from '@ultimat3/core';
-import { type SqlFragment, sql } from './sql';
+import { raw, type SqlFragment } from './sql';
 
 /** How long the notification has to be sent and to arrive. */
 export const PROOF_MS = 2_000;
@@ -41,7 +41,10 @@ export function listenProof(
         };
         const cancel = schedule(() => answer(sent ? 'silent' : 'unsent'), PROOF_MS);
         heard = () => answer('heard');
-        send(sql`select pg_notify(${alive}, '')`).then(
+        // The command, as `announceSchemaChange` sends it: `pg_notify` is a function, whose EXECUTE a
+        // role may lack, and its refusal is no verdict, so a dead session stayed dead. Spliced
+        // unquoted, for it binds nothing: the name is made above, of letters, digits and `_`.
+        send(raw(`NOTIFY ${alive}`)).then(
           () => {
             sent = true;
           },

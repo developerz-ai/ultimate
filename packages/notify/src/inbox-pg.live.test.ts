@@ -1,11 +1,11 @@
 // The inbox's idempotent `add` racing a concurrent writer of the same notification, on a real
 // server and two connections: under READ COMMITTED the conflict wait ends AFTER the statement's
 // snapshot was taken, so the statement's own fallback select cannot see the row it conflicted
-// with. The retention sweep waits the same way, for a reader. Skips unless `TEST_DATABASE_URL` is set.
+// with, and the store has to look again. The retention sweep waits the same way, for a reader. Skips unless `TEST_DATABASE_URL` is set.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { PgExecutor } from '@ultimat3/core';
-import { probeDatabaseName } from '@ultimat3/core';
+import { probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
 import { SQL } from 'bun';
 import { postgresInboxStore, SQL_NOTIFY_INBOX_MARK_READ, SQL_NOTIFY_INBOX_TABLE } from './inbox-pg';
 
@@ -33,7 +33,8 @@ describe.skipIf(!hasPostgres)('live · postgres · the inbox under a concurrent 
 
   beforeAll(async () => {
     admin = new SQL(url ?? '');
-    await admin.unsafe(`drop database if exists ${PROBE_DB} with (force)`);
+    // What a run that was cut off left on the server: its `afterAll` never came.
+    await sweepProbeDatabases(executorOf(admin), PROBE_DB);
     await admin.unsafe(`create database ${PROBE_DB}`);
     writer = new SQL({ url: probeUrl(), max: 1 });
     racer = new SQL({ url: probeUrl(), max: 1 });
@@ -80,7 +81,10 @@ describe.skipIf(!hasPostgres)('live · postgres · the inbox under a concurrent 
     tx.release();
     const row = await added;
     expect(row.id).toBe(WINNER);
-    const stored = (await writer.unsafe('select id from x_notify_inbox')) as { id: string }[];
+    // Of this message alone: the tests of this file share the table, and come in any order.
+    const stored = (await writer.unsafe(
+      "select id from x_notify_inbox where recipient = 'ana'",
+    )) as { id: string }[];
     expect(stored.map((r) => r.id)).toEqual([WINNER]);
   });
 

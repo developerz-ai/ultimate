@@ -132,11 +132,12 @@ export const CACHE_TIER_CHECKS: readonly CacheTierCheck[] = [
       await withPassingTime(async ({ skip, pass }) => {
         await tier.set(short, 'v', { ttlMs: 500 });
         await tier.set(long, 'v', { ttlMs: 600_000 });
+        // From this request, where the memo holds it too: a tier that never took it is told here.
         expect((await tier.get(short))?.value).toBe('v');
-        const keeps = await held(long);
+        expect((await tier.get(long))?.value).toBe('v');
         const onThisClock = await pass(500, async () => !(await held(short)));
         expect(await held(short)).toBe(false);
-        expect(await held(long)).toBe(keeps);
+        expect((await tier.get(long))?.value).toBe('v');
         // Nobody waits ten minutes for a server's: there the short one speaks for it.
         if (!onThisClock) return;
         skip(600_000);

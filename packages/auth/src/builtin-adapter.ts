@@ -224,7 +224,7 @@ export class PostgresAuthAdapter implements AuthAdapter {
     next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
     goesOn?: SessionSwap,
   ): Promise<AuthUser | null> {
-    return await swapSecondFactor(this.#db, userId, expected, next, goesOn);
+    return await swapSecondFactor(this, this.#routed, userId, expected, next, goesOn);
   }
 
   async consumeRecoveryCode(userId: string, codeHash: string): Promise<boolean> {

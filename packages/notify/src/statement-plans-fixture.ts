@@ -10,7 +10,6 @@ import {
 } from './digest-pg';
 import {
   SQL_NOTIFY_INBOX_ADD,
-  SQL_NOTIFY_INBOX_FIND,
   SQL_NOTIFY_INBOX_MARK_READ,
   SQL_NOTIFY_INBOX_MARK_SEEN,
   SQL_NOTIFY_INBOX_PAGE,
@@ -19,7 +18,6 @@ import {
 } from './inbox-pg';
 import {
   SQL_NOTIFY_CLAIM,
-  SQL_NOTIFY_CLAIM_APART,
   SQL_NOTIFY_DELIVERIES_PURGE,
   SQL_NOTIFY_FIND,
   SQL_NOTIFY_SETTLE,
@@ -31,6 +29,7 @@ import {
   SQL_PUSH_DEVICE_REMOVE,
   SQL_PUSH_DEVICE_SAVE,
 } from './push-device-pg';
+import { ownIdOf } from './tenant-key';
 
 export const SEEDED_FLOOR = {
   x_notify_inbox: 200_000,
@@ -44,8 +43,8 @@ const HEAVY = 'ana';
 const DAY_MS = 86_400_000;
 
 const inbox = (recipient: string, count: number, days: number, open: string): string => `
-insert into x_notify_inbox (id, recipient, notifier, key, params, created_at, seen_at, read_at)
-select gen_random_uuid(), ${recipient}, 'post.liked', 'k' || g, '{"n":1}'::jsonb, at,
+insert into x_notify_inbox (id, own_id, recipient, notifier, key, params, created_at, seen_at, read_at)
+select gen_random_uuid(), gen_random_uuid(), ${recipient}, 'post.liked', 'k' || g, '{"n":1}'::jsonb, at,
        case when ${open} then null else at + interval '1 hour' end,
        case when ${open} then null else at + interval '1 hour' end
   from (select g, now() - (${count} - g)::bigint * interval '${days} days' / ${count} as at
@@ -55,9 +54,9 @@ select gen_random_uuid(), ${recipient}, 'post.liked', 'k' || g, '{"n":1}'::jsonb
 export const SEED_STATEMENTS: readonly string[] = [
   inbox(`'p' || (g % 5000)`, 150_000, 90, 'g % 20 = 0'),
   inbox(`'${HEAVY}'`, 50_000, 90, 'g > 49990'),
-  `insert into x_notify_deliveries (notifier, key, recipient, channel, status, at, claim_id)
+  `insert into x_notify_deliveries (notifier, key, recipient, channel, status, at, claim_id, own_id)
    select 'post.liked', 'k' || g, 'p' || (g % 5000), 'email', 'sent',
-          now() - (200000 - g)::bigint * interval '48 hours' / 200000, gen_random_uuid()
+          now() - (200000 - g)::bigint * interval '48 hours' / 200000, gen_random_uuid(), gen_random_uuid()
      from generate_series(1, 200000) g`,
   `insert into x_notify_digests (recipient, notifier, channel, group_key, events, ends_at, appended_by)
    select 'p' || g, 'post.liked', 'email', 'g', '[]'::jsonb,
@@ -86,6 +85,7 @@ export function planned(now: number): Readonly<Record<string, PlannedStatement>>
   const one = (...params: readonly unknown[]) => [{ label: 'as called', params }];
   const delivery = ['post.liked', 'k7', 'p7', 'email'] as const;
   const apart = '["email","org-a","k7"]';
+  const own = ownIdOf('org-a', 'any');
   const slot = ['p7', 'post.liked', 'email', 'g'] as const;
   const page = (label: string, recipient: string, unreadOnly: boolean) => ({
     label,
@@ -94,9 +94,11 @@ export function planned(now: number): Readonly<Record<string, PlannedStatement>>
   return {
     SQL_NOTIFY_INBOX_ADD: {
       sql: SQL_NOTIFY_INBOX_ADD,
-      cases: one(id, HEAVY, 'post.liked', 'new', '{}', at, 'org-a', '["post.liked","org-a","new"]'),
+      cases: one(
+        ...[id, HEAVY, 'post.liked', 'new', '{}', at, 'org-a'],
+        ...['["post.liked","org-a","new"]', own],
+      ),
     },
-    SQL_NOTIFY_INBOX_FIND: { sql: SQL_NOTIFY_INBOX_FIND, cases: one(HEAVY, 'post.liked', 'k7') },
     SQL_NOTIFY_INBOX_PAGE: {
       sql: SQL_NOTIFY_INBOX_PAGE,
       cases: [
@@ -123,17 +125,13 @@ export function planned(now: number): Readonly<Record<string, PlannedStatement>>
     },
     SQL_NOTIFY_CLAIM: {
       sql: SQL_NOTIFY_CLAIM,
-      cases: one(...delivery, at, id, ago(1), 'org-a', apart),
-    },
-    SQL_NOTIFY_CLAIM_APART: {
-      sql: SQL_NOTIFY_CLAIM_APART,
-      cases: one('post.liked', '', 'p7', apart, at, id, ago(1), 'org-a', 'k7', 'email'),
+      cases: one(...delivery, at, id, ago(1), 'org-a', apart, own),
     },
     SQL_NOTIFY_SETTLE: {
       sql: SQL_NOTIFY_SETTLE,
-      cases: one(...delivery, 'sent', at, id, 'org-a'),
+      cases: one(...delivery, 'sent', at, id, 'org-a', own),
     },
-    SQL_NOTIFY_FIND: { sql: SQL_NOTIFY_FIND, cases: one(...delivery) },
+    SQL_NOTIFY_FIND: { sql: SQL_NOTIFY_FIND, cases: one(...delivery, 'org-a', own) },
     SQL_NOTIFY_DELIVERIES_PURGE: {
       sql: SQL_NOTIFY_DELIVERIES_PURGE,
       cases: [

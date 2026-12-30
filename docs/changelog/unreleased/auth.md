@@ -23,8 +23,9 @@
   ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#mfa-verification-api-keys-workloads)).
 - `@ultimat3/auth`: `AuthAdapter` gains an optional member, `replaceSecondFactor`, which both built-ins have.
   It writes the authenticator and ends the sessions opened without it in one step. An adapter of your own
-  without it works as before, but `confirmTotpEnrolment` refuses it with `X_CONFIG_INVALID`; the `web` role
-  says so at boot
+  without it works as before, but `confirmTotpEnrolment` refuses it with `X_CONFIG_INVALID`, and so does
+  `saveTotpSecret` for somebody `mfa.requiredFor` names who has no authenticator yet; the `web` role says so
+  at boot
   ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#mfa-verification-api-keys-workloads)).
 - `@ultimat3/policy`: `signedIn()`, the policy for what any person may do once they are signed in, with no
   permission asked for. Strangers, API keys and workers are refused
@@ -60,7 +61,8 @@
   without ever showing a code. It is now asked for the code, whichever way it came in: password, mailed
   link, provider or passkey. So is one that showed a code of an authenticator replaced meanwhile, and one
   under way while the account is disabled is refused. A link, provider or passkey sign-in reads the
-  account once more for it. If your page adds the authenticator with `saveTotpSecret`, sessions opened
+  account once more for it. One in the very moment the authenticator is stored waits until it is, so keep a
+  transaction of yours around `confirmTotpEnrolment` short. If your page adds the authenticator with `saveTotpSecret`, sessions opened
   before it still stand, but for somebody `mfa.requiredFor` names who had none: move the page to
   `confirmTotpEnrolment`, which ends them for everybody
   ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#requiring-an-authenticator-what-it-protects-and-what-it-does-not)).
@@ -84,5 +86,5 @@
   `{ org: actor?.orgId }`, asked for `{}` and showed the rows that hold that. It shows no row now
   ([Policies](https://github.com/developerz-ai/ultimate/wiki/Policies-And-Authz#scope--a-policys-database-filter)).
 - Wiki: how to give an account back that somebody else got into. The order the page used to give let them stay:
-  close it first, open it last
+  close it first, open it last. An admin who disables the account meanwhile is not overruled
   ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#giving-an-account-back)).

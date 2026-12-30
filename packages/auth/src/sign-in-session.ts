@@ -52,6 +52,8 @@ export async function openSignIn(
     await input.still?.(now);
     // Refused on its next request in any case, but one kept idle would be good again with the account.
     if (now === null || now.disabledAt !== null) throw sessionUnknown();
+    // After every read above: the last moment before the cookie is made of what is left.
+    refuseEnded(auth.sessions, sessionEndsAt);
     if (now.mfaSecret === null || sameFactor(now.mfaSecret, user.mfaSecret)) return;
     // Answered as a sign-in begun a moment later is: with the code still to show.
     throw await mfaChallengeRequired(auth, user.id, {}, { passwordHashes, sessionEndsAt });

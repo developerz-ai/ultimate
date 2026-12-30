@@ -1,13 +1,14 @@
 #!/usr/bin/env bun
 // Which commit did a deploy workflow last PUBLISH? Its newest run whose publishing job or step went
-// green, never its newest green run: a run that found nothing to publish is green too, and taken for
-// the baseline it lets a commit older than the published one through as newer than itself.
+// green, never its newest green run: a run that passed an older commit over is green too, and what that
+// commit changed never went out. It decides only whether a publish would change nothing; which commit
+// may publish at all is asked of `main` (`main's tip, and no older commit`, in both workflows).
 //
 //   bun run scripts/lib/ci/last-publish.ts --workflow <file.yml> --published '<job or step name>'
 
 // Imports nothing, on purpose, as `deploy-due.ts`: deploy-social-demo.yml's build job holds the
 // registry credential and runs this on bun alone. Prints the commit or nothing and exits 0: no
-// baseline is a doubt, and a doubt publishes.
+// baseline is a doubt, and a doubt publishes main's tip.
 
 /** Every ci.yml run on `main` starts a deploy run, so this is a few days of them. */
 const RUN_LIMIT = 30;

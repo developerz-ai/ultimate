@@ -238,7 +238,15 @@ for o = 2, #ARGV, 2 do
     local holder = redis.call('HGET', P .. ':idem', ARGV[o + 1])
     if holder then
       local row = redis.call('HMGET', P .. ':job:' .. holder, 'state', 'runId')
-      if row[1] and LIVE[row[1]] and not is_stopping(P .. ':steps:' .. row[2]) then found = holder end
+      if row[1] and LIVE[row[1]] then
+        local steps = P .. ':steps:' .. row[2]
+        if is_stopping(steps) then
+          local waits = redis.call('HGET', steps, '${NEXT_RUN_STEP}')
+          found = waits and cjson.decode(waits)[1] or ''
+        else
+          found = holder
+        end
+      end
     end
   end
   out[#out + 1] = found

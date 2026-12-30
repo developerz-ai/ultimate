@@ -220,15 +220,14 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
   /**
    * A framed read met a standby, which refuses no read. They follow this pool where IT meets a
    * primary: an app that reads a standby on purpose has none to meet, and dials nothing again.
+   * `leave` is of the connections that met the standby, so an answer that comes late moves no other.
    */
-  async function readsOnStandby(): Promise<void> {
+  async function readsOnStandby(leave: () => boolean): Promise<void> {
     if (isExpectedStandby(client)) return;
     const live = await takeSlot(connect, profile.acquireTimeoutMs, undefined);
     const moved = await failover.meetsPrimary(live, live.pool);
     freeSlot(live);
-    if (!moved) return;
-    logger.warn('db.prepared_reads_moved', { role });
-    framed?.moveOff();
+    if (moved && leave()) logger.warn('db.prepared_reads_moved', { role });
   }
 
   /** Gives a pooled statement's slot back, after the question its refusal raised if it raised one. */
@@ -312,7 +311,7 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
           profile.statementTimeoutMs === 0 ? 0 : profile.statementTimeoutMs + beyondBoundMs,
         schedule: options.schedule,
         // No slot in time is no answer: the reads ask again.
-        onStandby: () => void readsOnStandby().catch(() => undefined),
+        onStandby: (leave) => void readsOnStandby(leave).catch(() => undefined),
       });
       replacePool();
       return true;

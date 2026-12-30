@@ -4,7 +4,7 @@
 // database is remote seeds it exactly so.
 
 import { logger } from '@ultimat3/core';
-import { type RollbackDatabase, remoteDatabase } from './db-rollback-consent';
+import { databaseHost, type RollbackDatabase, remoteDatabase } from './db-rollback-consent';
 import { namesNoEnvironment } from './framework-env';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -14,7 +14,7 @@ export function unnamedRemoteSeed(env: Env, database: RollbackDatabase): string 
   if (database.mode !== 'external' || !remoteDatabase(database.url)) return undefined;
   if (!namesNoEnvironment(env)) return undefined;
   // The host alone: the rest of the URL is a credential.
-  return URL.parse(database.url)?.hostname || 'a URL that does not parse';
+  return databaseHost(database.url) ?? 'a URL that does not parse';
 }
 
 /** On stderr under `--json` too, and before the first row: a reader can still stop it. */

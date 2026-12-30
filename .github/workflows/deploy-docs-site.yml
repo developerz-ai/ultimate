@@ -15,12 +15,12 @@ name: deploy-docs-site
 # filters on completion, never on the verdict — and by nothing else: never a push, a pull request
 # or a dispatch of its own. Only a qualifying run that concluded `success` starts the build (the
 # job's `if:`); a failed or cancelled one leaves this run a skipped job. It builds for exactly the
-# commit ci judged, and publishes only when a path the site is built from changed since the last
-# run of this workflow that published, whose commit its `run-name` carries (`scripts/lib/ci/deploy-due.ts`),
-# never when this commit is the older of the two; every doubt publishes.
+# commit ci judged, publishes only main's tip (`main's tip, and no older commit`, below), and only when
+# a path the site is built from changed since the last run of this workflow that published, whose
+# commit its `run-name` carries (`scripts/lib/ci/deploy-due.ts`); every doubt about that publishes.
 #
 # BY HAND = dispatch ci on main: `gh workflow run ci.yml --ref main`. A ci run that was itself a
-# dispatch always publishes. There is no `workflow_dispatch` here, on purpose (#1391, code-scanning
+# dispatch publishes whatever changed. There is no `workflow_dispatch` here, on purpose (#1391, code-scanning
 # #164/#165, actions/cache-poisoning/poisonable-step): a dispatch runs this workflow in the
 # dispatched ref's own context, with that branch's cache scope writable, and the job below checks
 # out a commit and runs its code. Under `workflow_run` alone the commit is one ci judged on main,
@@ -37,12 +37,14 @@ on:
     types: [completed]
     branches: [main]
 
-# One deployment at a time, and never cancel one mid-flight: Pages takes the newest artifact.
+# One deployment at a time, whatever started ci, and never cancel one mid-flight: what `build` reads
+# of main holds until `deploy` ends only while no other run publishes beside it.
 concurrency:
-  # Keyed on what triggered ci: a scheduled ci run, every job here skipped, must never replace a
-  # push's deploy pending in the group.
-  group: deploy-docs-site-${{ github.event.workflow_run.event }}
+  group: deploy-docs-site
   cancel-in-progress: false
+  # Every run waits its turn. By default one may wait and the next to arrive replaces it, so an older
+  # commit's run, or a scheduled one with nothing to do, would drop the tip's.
+  queue: max
 
 permissions:
   contents: read
@@ -77,24 +79,33 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
 
-      # Only a commit ON main publishes: a branch's pages would replace the manual every visitor
-      # reads. `branches: [main]` filters ci's head branch; this reads the commit itself, and fails
-      # closed on an API error.
+      # Only main's TIP publishes, read here, where no other run of this workflow is under way. ci runs
+      # end in any order, so an older commit's deploy often starts after a newer one published; that
+      # one's pages hold this commit too. It asks nothing of the runs before: what they published is
+      # not needed to know that this commit is the newest there is. A branch's commit is no tip either.
+      # A main that cannot be read fails the run, and nothing is published.
       # The commit is handed on as a step OUTPUT, never through $GITHUB_ENV: an env-file write in a
       # workflow_run job is code a later step's shell runs (zizmor's github-env).
-      - name: on main
-        id: on-main
+      - name: main's tip, and no older commit
+        id: tip
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
           sha="$(git rev-parse HEAD)"
-          ahead="$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${sha}" --jq .ahead_by || echo 1)"
-          if [ "$ahead" != 0 ]; then
-            echo "::error::${sha} is not on main (${ahead} commit(s) main does not have) — not publishing. Dispatch ci from main: gh workflow run ci.yml --ref main"
+          main="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)"
+          tip=false
+          if [ "$sha" = "$main" ]; then
+            tip=true
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            echo "::error::${sha} is not main's tip, ${main} is — not publishing. Dispatch ci again: gh workflow run ci.yml --ref main"
             exit 1
+          else
+            echo "${sha} is not main's tip: ${main} is, and its own run publishes this commit with it"
           fi
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "tip=${tip}" >> "$GITHUB_OUTPUT"
 
       # The docs site's own gate on THIS commit — deploy-social-demo.yml's read, for this app's
       # check: success, or every check under the job name skipped beside a green `tested` (a tree
@@ -102,7 +113,7 @@ jobs:
       - name: require the app gate's verdict for this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ steps.on-main.outputs.sha }}
+          SHA: ${{ steps.tip.outputs.sha }}
           CHECK: reference-app-verify (dummy/docs-site)
           REUSED_BY: tested
         run: |
@@ -138,18 +149,23 @@ jobs:
           no-cache: true
 
       # Did anything the site is built from change since the last publish: the newest run whose `deploy`
-      # ran, not the newest green one, which may have found nothing to publish. Fail-open: every `gh`
-      # failure is "no baseline" or "no comparison", and both publish.
+      # ran, not the newest green one, which may have passed an older commit over. Fail-open: every `gh`
+      # failure is "no baseline" or "no comparison", and both publish: this is main's tip, so what a
+      # doubt costs is a publish of the same pages.
       - name: does a path the site is built from differ from the last publish
         id: due
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ steps.on-main.outputs.sha }}
+          SHA: ${{ steps.tip.outputs.sha }}
           EVENT: ${{ github.event.workflow_run.event }}
+          TIP: ${{ steps.tip.outputs.tip }}
         run: |
           set -uo pipefail
+          if [ "$TIP" != true ]; then
+            echo "an older commit than main's tip"; echo "due=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if [ "$EVENT" = workflow_dispatch ]; then
-            echo "a dispatched ci run always publishes"; echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "a dispatched ci run publishes whatever changed"; echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           base="$(bun run scripts/lib/ci/last-publish.ts --workflow deploy-docs-site.yml \
             --published 'deploy' || true)"

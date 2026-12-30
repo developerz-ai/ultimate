@@ -172,6 +172,12 @@ const holdable = (entity: EntityCore, { column, op, value }: Predicate): string 
   return `${op === 'in' || Array.isArray(value) ? 'a list with a value' : 'a value'} ${of} can hold`;
 };
 
+/**
+ * What the fix of a refused filter says of the `where(…)` it opens with. Spelled as a chain of its own,
+ * the call would write what the others kept out; with the `…` in it, it does not run as it is.
+ */
+export const REST_KEPT = 'where(…) is the rest of the refused chain, kept';
+
 const LEAVE_OUT =
   'only with something in the list. Where every row the rest matches is meant, leave the none hop out';
 
@@ -188,7 +194,7 @@ export const noneOfNoRow = <Row>(
     new EntityError({
       code: 'X_WRITE_UNFILTERED',
       cause: `${source.$name}.where(…).${verb}() — inside its none hop ${what}, so the hop spares no row it was written to spare and the write would reach them with the rest of the chain`,
-      fix: `db.${source.$name}.andWhereNode(${spelled(path, inner)})   # ${check}`,
+      fix: `db.${source.$name}.where(…).andWhereNode(${spelled(path, inner)})   # ${REST_KEPT}: ${check}`,
     });
   if (leaf === undefined) {
     return refused(

@@ -4,8 +4,9 @@
 // at one. A settled entry keeps its answer; a FAILED one is asked again, so an opt-out is obeyed.
 
 import type { Ctx } from '@ultimat3/core';
-import { runWithContext, useContext, withChildContext } from '@ultimat3/core';
+import { mapBounded, runWithContext, useContext, withChildContext } from '@ultimat3/core';
 import type { Walk } from './fanout-walk';
+import { NOTIFY_DELIVERY_WIDTH } from './fanout-walk';
 import type { NotifyEvent, Recipient } from './notification';
 import type { ResolvedDelivery } from './plan';
 import { notifyStores } from './stores';
@@ -33,6 +34,10 @@ const underOrgOf = <Params, T>(
   return runWithContext(walk.ctx, () => withChildContext({ actor }, () => ask(useContext())));
 };
 
+/** One event of a window: two orgs may answer one key. */
+const idOf = <Params>(walk: Walk<Params>, event: NotifyEvent<Params>): string =>
+  JSON.stringify([orgOf(walk, event) ?? null, event.key]);
+
 /** Whether this entry still wants to send `event`. */
 export type EventGate<Params> = (event: NotifyEvent<Params>) => Promise<boolean>;
 
@@ -54,7 +59,7 @@ export function eventGate<Params>(
       return delivery.unless === undefined || !(await delivery.unless(gate));
     });
   return (event) => {
-    const id = JSON.stringify([orgOf(walk, event) ?? null, event.key]);
+    const id = idOf(walk, event);
     const answered = answers.get(id) ?? ask(event);
     answers.set(id, answered);
     return answered;
@@ -96,35 +101,34 @@ export interface ClosedWindow<Params> {
 
 /**
  * The preference gate over a chunk of closed windows: what is left of each, by recipient, and nobody
- * who has nothing left. One read for every org with an event in them, about the people who have one:
- * the run's own org is asked about the run's event, another about its newest.
+ * who has nothing left. One read for every EVENT in them, about the people who have it: a store may go
+ * by what the event is about (a muted project), and an answer about one says nothing of the next.
  */
 export async function allowedEvents<Params>(
   walk: Walk<Params>,
   channel: string,
   windows: readonly ClosedWindow<Params>[],
 ): Promise<ReadonlyMap<Recipient, readonly NotifyEvent<Params>[]>> {
-  const orgs = new Map<
-    string | undefined,
-    { event: NotifyEvent<Params>; people: Set<Recipient> }
-  >();
+  const about = new Map<string, { event: NotifyEvent<Params>; people: Set<Recipient> }>();
   for (const { recipient, events } of windows) {
     for (const event of events) {
-      const org = orgs.get(orgOf(walk, event)) ?? { event, people: new Set() };
-      if (event.at >= org.event.at) org.event = event;
-      org.people.add(recipient);
-      orgs.set(orgOf(walk, event), org);
+      const id = idOf(walk, event);
+      const one = about.get(id) ?? { event, people: new Set() };
+      one.people.add(recipient);
+      about.set(id, one);
     }
   }
-  const own = orgOf(walk, walk.event);
-  const allowed = new Map<string | undefined, ReadonlySet<Recipient>>();
-  for (const [org, { event, people }] of orgs) {
-    const asked = org === own ? walk.event : event;
-    allowed.set(org, new Set(await allowedBy(walk, channel, [...people], asked)));
-  }
+  const allowed = new Map<string, ReadonlySet<Recipient>>();
+  await mapBounded(
+    [...about],
+    async ([id, { event, people }]) => {
+      allowed.set(id, new Set(await allowedBy(walk, channel, [...people], event)));
+    },
+    { width: NOTIFY_DELIVERY_WIDTH },
+  );
   return new Map(
     windows.flatMap(({ recipient, events }) => {
-      const left = events.filter((event) => allowed.get(orgOf(walk, event))?.has(recipient));
+      const left = events.filter((event) => allowed.get(idOf(walk, event))?.has(recipient));
       return left.length === 0 ? [] : [[recipient, left] as const];
     }),
   );

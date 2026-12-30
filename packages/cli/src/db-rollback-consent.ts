@@ -18,20 +18,20 @@ type Env = Readonly<Record<string, string | undefined>>;
 /** The database the rollback runs against: `resolveServices(root, env).db`. */
 export type RollbackDatabase = Pick<ServiceBinding, 'mode' | 'url'>;
 
+/** The host `url` names, `''` for none (a local socket); `undefined` for a URL that does not parse. */
+export function databaseHost(url: string): string | undefined {
+  const parsed = URL.parse(url);
+  return parsed === null ? undefined : parsed.hostname || (parsed.searchParams.get('host') ?? '');
+}
+
 /**
  * Is `url` a Postgres on another machine? A local socket (no host, or a `host=` that is a path) and
  * a loopback name are this machine's; a URL that does not parse is another's — fail closed.
  */
 export function remoteDatabase(url: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return true;
-  }
-  const host = parsed.hostname || (parsed.searchParams.get('host') ?? '');
-  if (host === '' || host.startsWith('/')) return false;
-  return !isLoopbackHostname(host);
+  const host = databaseHost(url);
+  if (host === undefined) return true;
+  return host !== '' && !host.startsWith('/') && !isLoopbackHostname(host);
 }
 
 /**

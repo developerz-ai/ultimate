@@ -724,14 +724,22 @@ Until 2026-10-10 the refusal marked the membership `failed` and nothing cleared 
 | The bucket | What a 33.5 process does |
 |---|---|
 | does not exist | creates it with an age limit of a century. Each key ends on the TTL it was put with; one you write there by hand without a TTL stays |
-| made by an earlier release | raises its `max_age` to that on the first dial, in one `STREAM.UPDATE`. No key is lost, everything else set on the stream stays, and pods of the earlier release go on using it |
+| made by an earlier release | raises its `max_age` to that on the first dial, in one `STREAM.UPDATE`, and logs `nats bucket age limit raised` with `fromSeconds` and `toSeconds`. No key is lost, every other setting is written back as it was read, and pods of the earlier release go on using it |
 | has no `max_age`, or one longer than any key was put for | leaves it alone |
 | is asked for a longer TTL than it has room for | raises it to a century before the write |
 | is raised by two pods at once | nothing more: every raise writes the same limit, so it does not matter which lands last |
+| is edited by you at the moment it is raised | may undo your edit, and cannot tell. See below |
 | was lowered since | looks every 5 minutes while it goes on writing, and raises it again when a key needs more |
 | cannot be updated just now (JetStream busy, no answer) | writes the key, says so once in `nats bucket ends keys early` with the server's reason, and asks again after seconds, then up to 5 minutes, and at once when the connection comes back |
 | was seen, and `STREAM.INFO` fails now (JetStream busy, the grant withdrawn) | goes on reading and writing keys as before, and asks again later |
 | may not be updated by this user | works as before and says so once at boot, in the same line, with the command that raises it. Only this answer is remembered: grant it, and restart the app. A key still ends after the old limit until that is run, or `$JS.API.STREAM.UPDATE.KV_<its bucket>` is granted |
+
+**Do not edit the bucket's stream while the first 33.5 process starts.** `STREAM.UPDATE` takes the whole config and the server compares nothing (nats-server 2.11 to 2.15), so an edit that lands between the read and the write of a raise is replaced by what was read. That is one round trip, longer where the server is slow to answer, and only for a limit that is too low: once for each bucket, and again if somebody lowers it. If you changed a setting in the second that `nats bucket age limit raised` was logged, look at it with `nats stream info KV_<bucket>` and set it again. To keep the app from writing to the stream at all, raise the limit yourself before the deploy: one that is long enough is left alone.
+
+```sh
+S=KV_x_presence   # KV_<your NATS_KV_BUCKET>
+nats request "\$JS.API.STREAM.UPDATE.$S" "$(nats stream info $S --json | jq -c '.config | .max_age = 3153600001000000000')"
+```
 
 The bucket now keeps one small key for each channel topic published to in the last day. If you gave it a `max_bytes`, size it for that: a full bucket refuses writes, presence included.
 

@@ -200,8 +200,8 @@ for await (const chunk of ai.stream({ messages, maxTokens: 64_000 })) {
   if (chunk.type === 'text') process.stdout.write(chunk.text);
   if (chunk.type !== 'done') continue;
   debit(chunk.result.cost);   // real usage, not the estimate
-  // Here and not at the `tool-call` chunk: a refusal or a cut may still follow that one, and the
-  // calls that did arrive are then part of a turn the model never finished.
+  // The reason first: a refused or cut turn still lists the calls that arrived whole, and they are
+  // part of a turn the model never finished.
   const { stopReason } = chunk.result;
   if (stopReason === 'refusal' || isTruncated(stopReason)) break;
   for (const call of chunk.result.toolCalls) await runLlmToolCall(tools, call, actor);
@@ -210,9 +210,9 @@ for await (const chunk of ai.stream({ messages, maxTokens: 64_000 })) {
 
 | Rule | Why |
 |---|---|
-| A `tool-call` chunk arrives whole, and once the turn's end is known | `input_json_delta` fragments are not arguments until the block closes; and the stop reason after them may say the turn is to be discarded (`schema_enforcement_failed`), whose calls are never handed over. Both wires, `As of 2026-12` |
-| A refusal may follow a `tool-call` chunk | a classifier stops a stream wherever it stands, and `done` then says `stopReason: 'refusal'` with its `stopDetails`; a call cut in the middle is dropped. Hold a tool that changes anything until `done` |
-| A turn cut at a ceiling runs none of its calls | `isTruncated(stopReason)` is `max_tokens` and `model_context_window_exceeded`: a call before the cut arrives whole, and what the model meant to ask beside it does not. `agent()` refuses such a turn (`X_LLM_TRUNCATED`) before a tool runs |
+| A `tool-call` chunk is a whole call of a turn that stands | it comes just before `done`, once the provider has read the end of the turn: a connection lost before that, a refusal, a cut at a ceiling or an answer the API takes back (`schema_enforcement_failed`) hands over none. Both wires, `As of 2026-12` |
+| `done` still lists the calls of a turn that was refused or cut | a classifier stops a stream wherever it stands: `stopReason: 'refusal'` with its `stopDetails`, and in `toolCalls` those that arrived whole. Read the reason before you run one |
+| A turn cut at a ceiling runs none of its calls | `isTruncated(stopReason)` is `max_tokens` and `model_context_window_exceeded`: `toolCalls` lists a call that was whole before the cut, and what the model meant to ask beside it does not. `agent()` refuses such a turn (`X_LLM_TRUNCATED`) before a tool runs |
 | `thinking` chunks never join `text` | concatenating every chunk must not ship the reasoning to the user |
 | An answer that came with thinking carries `GenerateResult.turn` | the assistant message to replay: its blocks as they were said, and the thinking (signatures included) on `AiMessage.thinking`. Put it in `messages` unedited, with everything before it unchanged, or leave `thinking` off all of them. Only `anthropicProvider()` makes it and sends it back, and only for the model, system prompt and tools it was written under; an `agent()` stores it in its transcript and drops it when it compacts |
 | A stream cut before `message_stop` **throws** | a truncated answer reporting `end_turn` is wrong with no signal |
@@ -1318,8 +1318,9 @@ gateway itself was backing off and trying again. `retry: "retry-after"` with
 `meta.retryAfterSeconds` only when the host named the wait: a `Retry-After` header on a retryable
 status, and, once the gateway gave up, one from every provider it asked (the soonest is reported).
 The half of the code that is NOT transient — no configured provider serves the model — carries a
-per-instance `terminal`, because that one is an `app.config.ts` edit. Every other code keeps core's
-fail-closed `terminal` default.
+per-instance `terminal`, because that one is an `app.config.ts` edit. `X_AI_PROVIDER_UNEXPECTED` is
+`terminal` for a schema missed twice and `retryable`, per instance, for a finish reason nobody knows.
+Every other code keeps core's fail-closed `terminal` default.
 
 | Code | Meaning |
 |---|---|
@@ -1348,7 +1349,8 @@ fail-closed `terminal` default.
 | `X_VECTOR_UNSCOPED` | a store with no tenant bound was read or written inside a request, for any actor; `scope: UNSCOPED` is the named opt-out |
 | `X_NOT_IMPLEMENTED` | a remote driver with no key or transport; the fix names the env var |
 
-A failure thrown after a provider call was started carries what the run was billed on `meta.billed` (`billedOf(error)` → `{ usage, cost, calls, unsettled }`); `unsettled` counts the calls whose bill cannot be known. [Agents → Unattended runs](https://github.com/developerz-ai/ultimate/wiki/Agents#unattended-runs).
+A failure thrown after a provider call was started carries what the run was billed on `meta.billed` (`billedOf(error)` → `{ usage, cost, calls, unsettled }`); `cost` is in cents, or exact with a `scale` once
+spend from beneath the run is in it, so read the two together; `unsettled` counts the calls whose bill cannot be known. [Agents → Unattended runs](https://github.com/developerz-ai/ultimate/wiki/Agents#unattended-runs).
 
 ### Error classes
 

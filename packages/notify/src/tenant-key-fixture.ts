@@ -64,6 +64,27 @@ export function ownedByOrg(where: string, stores: () => OwnedStores): void {
     expect(await send(claimOf('a'))).toBe('sent');
   });
 
+  test(`${where}: a claim over one that named no org says so until it is sent`, async () => {
+    const { ledger } = stores();
+    const claimed = async (claim: DeliveryClaim, at: Date) => {
+      const answer = await ledger.claim(claim, at);
+      if (answer.outcome !== 'owned') return expect.unreachable(answer.outcome);
+      expect(await ledger.settle(claim, 'failed', at, answer.claimId)).toBe(true);
+      return answer.orgless;
+    };
+    minted += 1;
+    expect(await claimed(claimOf(), AT)).toBe(false);
+    expect([await claimed(claimOf('b'), AT), await claimed(claimOf('b'), AT)]).toEqual([
+      true,
+      true,
+    ]);
+    // Another org's delivery is its own, and was never tried by anybody else.
+    expect([await claimed(claimOf('a'), AT), await claimed(claimOf('a'), AT)]).toEqual([
+      false,
+      false,
+    ]);
+  });
+
   // An event key is the app's own text, and may be its caller's: an id a webhook sent, a slug.
   test(`${where}: no key one org can spell stands where another org's delivery is kept`, async () => {
     const spelled = (org: string, key: string): readonly string[] => [

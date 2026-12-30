@@ -55,16 +55,21 @@ const parkedBefore = async (orgId: string) => {
 };
 
 /** 33.4's claim, which names no org; `sent`, or left behind by a worker that died in the send. */
-const claimedBefore = async (recipient: string | null, channel: string) => {
-  const claim = { notifier: 'weekly', key: 'week:52', recipient, channel };
-  const at = new Date(START - DEFAULT_DELIVERY_RECLAIM_MS - 1);
+const claimedBefore = async (
+  recipient: string | null,
+  channel: string,
+  { key = 'week:52', at = new Date(START - DEFAULT_DELIVERY_RECLAIM_MS - 1) } = {},
+) => {
+  const claim = { notifier: 'weekly', key, recipient, channel };
   const answer = await ledger.claim(claim, at);
-  if (answer.outcome !== 'owned') return expect.unreachable('the first claim of it');
+  if (answer.outcome !== 'owned') return expect.unreachable('a claim that is free to take');
   return () => ledger.settle(claim, 'sent', at, answer.claimId);
 };
 
-/** A provider that takes a key once, as the ones that dedupe do. */
-const provider = () => {
+const ORGLESS = smsIdempotencyKey('weekly', 'week:52', 'sms', 'ana');
+
+/** A provider that takes a key once, as the ones that dedupe do. `lost`: its answers that never arrive. */
+const provider = ({ lost = 0 } = {}) => {
   const keys: string[] = [];
   const texts = new Set<string>();
   const transport: SmsTransport = {
@@ -72,6 +77,7 @@ const provider = () => {
     send: ({ to, idempotencyKey }) => {
       keys.push(idempotencyKey);
       texts.add(idempotencyKey);
+      if (keys.length <= lost) return Promise.reject(new Error('the connection closed'));
       return Promise.resolve({ transport: 'dedupes', id: idempotencyKey, to, idempotencyKey });
     },
   };
@@ -110,22 +116,72 @@ describe('unit · a run the release before began', () => {
     });
   }
 
-  test('an SMS the provider took before its worker died is known to it on the retry', async () => {
-    const { channel, texts } = provider();
-    texts.add(smsIdempotencyKey('weekly', 'week:52', 'sms', 'ana'));
+  test('an SMS the provider took before its worker died is known to it on every retry', async () => {
+    const { channel, keys, texts } = provider({ lost: 1 });
+    texts.add(ORGLESS);
     await claimedBefore('ana', 'sms');
     const parked = await parkedBefore('org-b');
-    expect(await parked.finish(weekly(channel), payloadOf('org-b'))).toMatchObject({
-      delivered: 1,
-    });
-    expect([...texts]).toEqual([smsIdempotencyKey('weekly', 'week:52', 'sms', 'ana')]);
+    const handle = weekly(channel);
+    await expect(parked.once(handle, payloadOf('org-b'))).rejects.toThrow('X_NOTIFY');
+    expect(await parked.finish(handle, payloadOf('org-b'))).toMatchObject({ delivered: 1 });
+    expect(keys).toEqual([ORGLESS, ORGLESS]);
+    expect(texts.size).toBe(1);
   });
 
   test('and so is a digest', async () => {
-    const { channel, keys } = provider();
+    const { channel, texts } = provider();
     const parked = await parkedBefore('org-b');
-    await parked.finish(weekly(channel, '15m'), payloadOf('org-b'));
-    expect(keys).toEqual([smsIdempotencyKey('weekly', 'week:52', 'sms', 'ana')]);
+    const handle = weekly(channel, '15m');
+    await parked.once(handle, payloadOf('org-b'));
+    // 33.4 closed the window and died in the send, the provider having taken it.
+    const closes = START + 900_000;
+    texts.add(ORGLESS);
+    await claimedBefore('ana', 'sms', {
+      key: `digest:weekly:${String(closes)}`,
+      at: new Date(closes),
+    });
+    parked.clock.set(closes + DEFAULT_DELIVERY_RECLAIM_MS + 1);
+    expect(await parked.finish(handle, payloadOf('org-b'))).toMatchObject({ delivered: 1 });
+    expect([...texts]).toEqual([ORGLESS]);
+  });
+
+  // What took the row over names no org: it was another's run, for this one was begun since.
+  test('a run of this release keeps its own key over a claim that named no org', async () => {
+    const own = smsIdempotencyKey('weekly', 'week:52', 'sms', 'ana', 'org-b');
+    const { channel, texts } = provider();
+    texts.add(ORGLESS);
+    await claimedBefore('ana', 'sms');
+    await runOf('org-b').finish(weekly(channel), payloadOf('org-b'));
+    expect([...texts]).toEqual([ORGLESS, own]);
+
+    resetJobs();
+    const digest = provider();
+    digest.texts.add(ORGLESS);
+    const run = runOf('org-b', 'digested');
+    const handle = weekly(digest.channel, '15m');
+    await run.once(handle, payloadOf('org-b'));
+    const closes = START + 900_000;
+    const key = `digest:weekly:${String(closes)}`;
+    await claimedBefore('ana', 'sms', { key, at: new Date(closes) });
+    run.clock.set(closes + DEFAULT_DELIVERY_RECLAIM_MS + 1);
+    await run.finish(handle, payloadOf('org-b'));
+    expect([...digest.texts]).toEqual([ORGLESS, own]);
+  });
+
+  test('a ledger that cannot say who claimed before is taken at the word of the run', async () => {
+    const { channel, keys } = provider();
+    const silent: DeliveryLedger = {
+      ...ledger,
+      claim: async (claim, at) => {
+        const answer = await ledger.claim(claim, at);
+        return answer.outcome === 'owned' ? { ...answer, orgless: undefined } : answer;
+      },
+    };
+    installNotifyStores({ ledger: silent });
+    const handle = weekly(channel);
+    await (await parkedBefore('org-b')).finish(handle, payloadOf('org-b'));
+    await runOf('org-a').finish(handle, payloadOf('org-a'));
+    expect(keys).toEqual([ORGLESS, smsIdempotencyKey('weekly', 'week:52', 'sms', 'ana', 'org-a')]);
   });
 
   test('two such runs of two orgs are two messages to the provider', async () => {

@@ -63,6 +63,9 @@ describe('unit · what the reader accepts', () => {
   test('anything that is not a usable number of seconds is no header at all', () => {
     expect(retryAfterOf(lockedOut(Number.NaN))).toBeUndefined();
     expect(retryAfterOf(lockedOut(-1))).toBeUndefined();
+    // Printed as `1e+21`, which no client reads as a delay.
+    expect(retryAfterOf(lockedOut(1e21))).toBeUndefined();
+    expect(retryAfterOf(lockedOut(Number.MAX_SAFE_INTEGER))).toBe(Number.MAX_SAFE_INTEGER);
     expect(retryAfterOf(new HttpError({ code: 'X_FORBIDDEN', cause: 'no', fix: 'no' }))).toBe(
       undefined,
     );

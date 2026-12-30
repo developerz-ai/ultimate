@@ -55,12 +55,15 @@ async function readRounds(
   const rounds: RoundDoc[] = [];
   const unreadable: Finding[] = [];
   for (const path of paths) {
-    const doc = roundFrom(await Bun.file(path).text());
+    const text = await Bun.file(path)
+      .text()
+      .catch(() => undefined);
+    const doc = text === undefined ? undefined : roundFrom(text);
     if (doc !== undefined) rounds.push(doc);
     else {
       unreadable.push({
         code: 'X_FLAKE_HUNT_UNREADABLE',
-        cause: `${path} is not a flake-hunt round document`,
+        cause: `${path} could not be read as a flake-hunt round document`,
         fix: `bun run scripts/flake-hunt.ts run --suite unit --json > ${renderFixShellArg(path, '<round.json>')}`,
       });
     }

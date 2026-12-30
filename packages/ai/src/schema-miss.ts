@@ -17,20 +17,21 @@ export function assertSchemaKept(turn: {
   readonly model: ModelId;
   readonly schemaMiss: boolean;
   readonly usage: TokenUsage;
-  /** Exact, never rounded up: the run goes on past this bill, and its total is rounded once. */
   readonly cost: Money;
+  /** What `cost` was before it was rounded up: a run that asks again adds this one. */
+  readonly costExact: Money;
 }): void {
   if (!turn.schemaMiss) return;
-  const { provider, model, usage, cost } = turn;
+  const { provider, model, usage, cost, costExact } = turn;
   throw new AiProviderUnexpectedError({
     provider,
     model,
     reason: SCHEMA_MISS,
-    billed: billedCall(usage, cost),
+    billed: billedCall(usage, cost, costExact),
   });
 }
 
-const isSchemaMiss = (error: unknown): boolean =>
+export const isSchemaMiss = (error: unknown): boolean =>
   isUltimateError(error) &&
   error.code === 'X_AI_PROVIDER_UNEXPECTED' &&
   error.meta?.['reason'] === SCHEMA_MISS;

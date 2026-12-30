@@ -3,9 +3,9 @@
 
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { ErrorRetry } from '@ultimat3/core';
-import { classifyThrown, declaredErrorRetry, registerErrorRetry } from '@ultimat3/core';
+import { breaker, classifyThrown, declaredErrorRetry, registerErrorRetry } from '@ultimat3/core';
 import { AgentDeadlineError, AgentToolLoopError } from './agent-errors';
-import { LlmTruncatedError } from './answer-errors';
+import { AiProviderUnexpectedError, LlmTruncatedError } from './answer-errors';
 import { AI_ERROR_CODES } from './error-codes';
 import {
   AiBudgetExceededError,
@@ -17,6 +17,7 @@ import { AI_ERROR_RETRY } from './errors-retry';
 import { providerGateway } from './gateway';
 import { FIXTURE_ANTHROPIC_IDS, FIXTURE_MODEL, useFixtureModels } from './model-fixture';
 import type { GenerateResult, Provider, StreamChunk } from './provider';
+import { ZERO_USAGE } from './wire';
 
 // The framework registers no model: this suite registers the rows it names (`model-fixture.ts`).
 useFixtureModels();
@@ -121,7 +122,7 @@ describe('the permanent codes stay terminal', () => {
 });
 
 describe('the table', () => {
-  test('one retryable code, the transport one; and ten deterministic stops registered terminal', () => {
+  test('one retryable code, the transport one; and eleven deterministic stops registered terminal', () => {
     expect(Object.keys(AI_ERROR_RETRY)).toEqual([
       'X_AI_PROVIDER_UNAVAILABLE',
       'X_AGENT_TOOL_LOOP',
@@ -134,8 +135,27 @@ describe('the table', () => {
       'X_AGENT_CONTEXT_EXHAUSTED',
       'X_AI_CONTEXT_OVERFLOW',
       'X_AGENT_PARKED',
+      'X_AI_PROVIDER_UNEXPECTED',
     ]);
     expect(AI_ERROR_RETRY.X_AI_PROVIDER_UNAVAILABLE).toBe('retryable');
+  });
+
+  // The turn was already sent twice: a job that starts over buys the whole run to reach it again.
+  test('a schema missed twice ends the job; a finish reason nobody knows leaves it its attempts', () => {
+    const ended = (reason: string) =>
+      new AiProviderUnexpectedError({
+        provider: 'p',
+        model: 'm',
+        reason,
+        billed: { usage: ZERO_USAGE, cost: { minor: 0, currency: 'USD' }, calls: 1, unsettled: 0 },
+      });
+    expect(classifyThrown(ended('schema_enforcement_failed'))).toBe('terminal');
+    expect(classifyThrown(ended('blocked_by_policy'))).toBe('retryable');
+    // Neither says the provider is down: a breaker that counted them would shut out one that is up.
+    const gate = breaker({ name: 'ai.p', failures: 5, cooldownMs: 1_000 });
+    for (const reason of ['schema_enforcement_failed', 'blocked_by_policy']) {
+      expect(gate.judge(ended(reason))).toBe('success');
+    }
   });
 
   test('a looped or deadlined run is never re-run by a job: terminal on attempt one', () => {

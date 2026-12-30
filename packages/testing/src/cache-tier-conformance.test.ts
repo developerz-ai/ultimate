@@ -56,6 +56,14 @@ describe(testName('unit', 'a tier that breaks the contract fails conformance'), 
           }),
       };
       await expect(expiry.run(keepsLong)).rejects.toThrow();
+      // Nor one that keeps no long entry at all, which a miss at the end cannot tell from an expiry.
+      const dropsLong: CacheTier = {
+        ...inner,
+        set: async (key, value, options) => {
+          if ((options?.ttlMs ?? 0) <= 1_000) await inner.set(key, value, options);
+        },
+      };
+      await expect(expiry.run(dropsLong)).rejects.toThrow();
       await expiry.run(lruTier({ rng: () => 0 }));
       await expiry.run(memoTier());
     });

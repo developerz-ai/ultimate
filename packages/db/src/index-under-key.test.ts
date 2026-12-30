@@ -273,6 +273,37 @@ describe('embedded · a unique index under a foreign key', () => {
   );
 
   test(
+    'nor a view’s, there already, new beside it or leaving: the build was skipped and the view renamed',
+    async () => {
+      const changed = { ...OLD, include: ['b'] };
+      const view: EntityDescriptionLike = {
+        ...tableOf('posts_a_key_next', [textColumn('e')]),
+        view: { sql: `select gen_random_uuid() as id, 'x'::text as e` },
+      };
+      const [without, beside] = [[tags], [tags, view]];
+      for (const [was, is] of [
+        [beside, beside],
+        [without, beside],
+        [beside, without],
+      ] as const) {
+        const before = [posts(OLD), ...was];
+        await client.execute(raw('drop view if exists posts_a_key_next'));
+        await client.execute(raw(`drop table if exists tags, posts, ${LEDGER_TABLE}`));
+        shipped = [];
+        await apply(gen(before, undefined, 0));
+        const change = gen([posts(changed), ...is], before, 1);
+        await apply(change);
+        expect(await keys()).toEqual(['tags on posts_a_key']);
+        expect(await uniques()).toEqual(['posts_a_key (a) INCLUDE (b)']);
+        await rollback({ migrations: shipped, client, steps: stepsOf(change).length });
+        expect(await uniques()).toEqual(['posts_a_key (a)']);
+      }
+      await client.execute(raw('drop view if exists posts_a_key_next'));
+    },
+    PGLITE_BOOT_MS,
+  );
+
+  test(
     'a step that stopped after the swap goes on, whichever name the index has',
     async () => {
       for (const after of [WIDE, { ...OLD, include: ['z'] }]) {

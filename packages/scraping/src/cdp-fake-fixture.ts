@@ -364,6 +364,7 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
       return undefined;
     },
     listenerCount: (event: string) => handlers.get(event)?.length ?? 0,
+    removeAllListeners: (event: string) => handlers.delete(event),
     // The MAIN frame first, then the children — puppeteer's own order, which a frame lookup and
     // the accessibility read's twin ordinal both have to survive.
     frames: (): readonly CdpFrameLike[] => [mainFrame, ...children],

@@ -265,6 +265,15 @@ describe('x-mcp-header', () => {
     expect((await client.listTools()).map((tool) => tool.name)).toEqual(['odd']);
   });
 
+  test('a schema nested deeper than the walk goes is no reason to lose the tool', async () => {
+    let inputSchema: Record<string, unknown> = { type: 'string' };
+    for (let level = 0; level < 200; level += 1) {
+      inputSchema = { type: 'object', properties: { next: inputSchema } };
+    }
+    const { client } = modernOnly([{ name: 'deep', inputSchema }, REGION_TOOL]);
+    expect((await client.listTools()).map((tool) => tool.name)).toEqual(['deep', REGION_TOOL.name]);
+  });
+
   test('a tool left out is said so with no request around the call too, by name and reason', async () => {
     const bad = { name: 'bad', inputSchema: property({ type: 'number', 'x-mcp-header': 'A' }) };
     const lines: string[] = [];

@@ -99,6 +99,48 @@ describe('unit · the browser driver answers every dialog', () => {
     expect(answered).toEqual(['accept']);
   });
 
+  test('a run that chooses is the only one to answer: a launcher that says no is not heard', async () => {
+    const browser = fakeCdpBrowser({ url: HOME, html: '' });
+    const page = await browser.newPage();
+    // There before the driver's own handler, so its answer would be the first.
+    page.on('dialog', (dialog) => {
+      (dialog as { dismiss(): Promise<void> }).dismiss().catch(() => undefined);
+    });
+    const session = await localBrowser({
+      launcher: { launch: () => Promise.resolve(browser) },
+    }).open(init);
+    const heard: string[] = [];
+    const ask = (): void => {
+      let handled = false;
+      // The library's own rule: the page gets the first answer, and a second one is refused.
+      const say = (word: string) => () => {
+        if (handled)
+          return Promise.reject(new Error('Cannot accept dialog which is already handled!'));
+        handled = true;
+        heard.push(word);
+        return Promise.resolve();
+      };
+      browser.emitPage('dialog', {
+        type: () => 'confirm',
+        message: () => 'pay?',
+        accept: say('accept'),
+        dismiss: say('dismiss'),
+      });
+    };
+    ask();
+    for (const confirm of ['accept', 'dismiss', 'accept'] as const) {
+      session.page.answerDialogs({ confirm });
+      ask();
+    }
+    expect(heard).toEqual(['dismiss', 'accept', 'dismiss', 'accept']);
+    expect(session.page.dialogs().map(({ answer }) => answer)).toEqual([
+      undefined,
+      'accept',
+      'dismiss',
+      'accept',
+    ]);
+  });
+
   test('a dialog that is gone when the answer arrives is no failure of the run', async () => {
     const { browser, session } = await live();
     const refuse = () =>

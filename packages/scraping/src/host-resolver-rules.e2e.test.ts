@@ -41,7 +41,8 @@ describe.skipIf(chrome === undefined && !required)('a real Chrome, told its host
       },
       websocket: { message: () => undefined },
     });
-    browser = await launchFoundChrome(process.env, CALL_MS, { onlyHosts: ['127.0.0.1'] });
+    // `local*` names no host to `hostMatches`; to Chrome it is a pattern, and `localhost` fits it.
+    browser = await launchFoundChrome(process.env, CALL_MS, { onlyHosts: ['127.0.0.1', 'local*'] });
   }, LAUNCH_TEST_MS);
 
   afterAll(async () => {

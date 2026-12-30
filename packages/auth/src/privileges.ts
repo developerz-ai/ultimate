@@ -67,23 +67,29 @@ export async function updatePrivileges(
   patch: UserPatch,
   session?: IssuedSession['session'] | undefined,
 ): Promise<UpdatePrivilegesResult> {
-  const updated = await changePrivileges(auth, userId, patch, { session });
+  const updated = await changePrivileges(auth, userId, { patch, session });
   if (updated === null) throw authWriteFailed('updateUser', 'x_users');
   return updated;
 }
 
-interface ChangeOptions {
-  readonly session?: IssuedSession['session'] | undefined;
-  /** The org the patch was decided for: the write is `updateUser`'s third argument's. */
-  readonly from?: UserInOrg | undefined;
-}
+/**
+ * `from` is the org the patch was decided for: the write is `updateUser`'s third argument's, and `null` where
+ * the account has moved. Never with a password, by type: that one ends sessions before it is written, so a
+ * write refused then would have signed the person out for nothing.
+ */
+export type PrivilegeChange = { readonly session?: IssuedSession['session'] | undefined } & (
+  | { readonly patch: UserPatch; readonly from?: undefined }
+  | {
+      readonly patch: UserPatch & { readonly passwordHash?: undefined };
+      readonly from: UserInOrg;
+    }
+);
 
 /** `updatePrivileges` for a caller that reads `null`, nothing written, itself. Not on `index.ts`. */
 export async function changePrivileges(
   auth: Auth,
   userId: string,
-  patch: UserPatch,
-  { session, from }: ChangeOptions,
+  { patch, session, from }: PrivilegeChange,
 ): Promise<UpdatePrivilegesResult | null> {
   const changed = changedFields(patch);
   const own = session !== undefined && session.userId === userId ? session : undefined;

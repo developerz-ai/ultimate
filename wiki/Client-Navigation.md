@@ -212,7 +212,7 @@ In one order, so no frame is unstyled and no island runs twice:
    own stylesheets it no longer links are retired after the swap. `<html lang>` and `dir` follow.
 5. **Scripts**: the next page's head `<script src>` and its body scripts run, in order. One that has
    not answered after 30 s ends the sequence: nothing after it runs, a GET is loaded by the browser
-   and a POST is reported, never sent again. An `async` one is passed over. The inline hydration
+   and a POST is reported, never sent again. An `async` one holds nothing up: what follows runs without waiting for it. The inline hydration
    runtime runs again and boots the new islands; it visits each island root once per tab, so a
    carried island is not booted twice. A `src` this tab already ran is not run again. An inline head
    script runs when its TEXT is new to this head (once per page that carries it, as a full load

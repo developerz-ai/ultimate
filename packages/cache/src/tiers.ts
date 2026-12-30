@@ -257,7 +257,11 @@ export function cacheStack(
     },
   });
 
-  /** Take back what a fence refused mid-ladder: half a stale ladder is still a stale read. */
+  /**
+   * Take back what a fence refused mid-ladder: half a stale ladder is still a stale read. By key, not
+   * by what is under it: a value another replica put there since goes too, which costs one load. To
+   * spare it, Redis would have to compare and delete in one step, a script on every refused fill.
+   */
   const rollback = async (written: readonly CacheTier[], key: string): Promise<void> => {
     for (const tier of [...written].reverse()) {
       await bestEffort(tier.name, 'del', key, () => tier.del(key));

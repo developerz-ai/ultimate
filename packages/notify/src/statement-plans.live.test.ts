@@ -5,7 +5,8 @@
 // Skips unless `TEST_DATABASE_URL`.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { probeDatabaseName } from '@ultimat3/core';
+import type { PgExecutor } from '@ultimat3/core';
+import { probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
 import { Glob, SQL } from 'bun';
 import { SQL_NOTIFY_DIGESTS_TABLE } from './digest-pg';
 import { SQL_NOTIFY_INBOX_TABLE } from './inbox-pg';
@@ -16,6 +17,11 @@ import { planned, SEED_STATEMENTS, SEEDED_FLOOR } from './statement-plans-fixtur
 const url = Bun.env['TEST_DATABASE_URL'];
 const hasPostgres = typeof url === 'string' && url.length > 0;
 const PROBE_DB = probeDatabaseName('x_notify_statement_plans_live');
+
+const executorOf = (sql: SQL): PgExecutor => ({
+  query: async <R>(text: string, params: readonly unknown[]) =>
+    (await sql.unsafe(text, [...params])) as R[],
+});
 
 const TABLES = {
   SQL_NOTIFY_INBOX_TABLE,
@@ -62,6 +68,8 @@ describe.skipIf(!hasPostgres)(
 
     beforeAll(async () => {
       admin = new SQL(url ?? '');
+      // What a run that was cut off left on the server: its `afterAll` never came.
+      await sweepProbeDatabases(executorOf(admin), PROBE_DB);
       await admin.unsafe(`create database ${PROBE_DB}`);
       const probe = new URL(url ?? '');
       probe.pathname = `/${PROBE_DB}`;

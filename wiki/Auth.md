@@ -30,12 +30,10 @@ The tables (`x_users`, `x_sessions`, `x_accounts`, `x_verifications`, `x_api_key
 passkeys' `x_passkeys`, `x_passkey_challenges`, `x_passkey_evidence`) are created by every boot; an
 app writes no migration for them. A column or an index a release adds arrives the same way, in the
 migrate step (`ROLE=migrate`, `x db migrate`), and `x upgrade` writes it into a committed schema
-dump. An index is built in one transaction, so writes to that table wait for the build: about 0.1 s
-at 100,000 rows and 0.7 to 1.4 s at a million (`As of 2026-12`). On a larger table build it by hand first,
-under the same name, with `create index concurrently`; the migrate step then finds it and builds
-nothing. A concurrent build that fails leaves an INVALID index: the next migrate step drops it, builds
-it again and logs `ultimate framework index rebuilt`, as it does for an index somebody dropped or
-renamed.
+dump. On a table of 8 MB or more an index is built `concurrently`, so writes go on; on a smaller one they
+wait some milliseconds (`As of 2026-12`). A concurrent build that was cut off leaves an INVALID index: the
+next migrate step drops it, builds it again and logs `ultimate framework index rebuilt`, as it does for an
+index somebody dropped or renamed.
 
 **Signing in by handle** (`As of 2026-10`): an app whose users are `@ada` names the lookup once —
 `defineAuth({ adapter, handles: async (handle) => (await db.users.where({ handle }).one())?.id ?? null })`
@@ -132,45 +130,70 @@ the link goes there.
 import {
   type Auth,
   type AuthorizationServer,
-  disableUser,
   emailVerification,
+  revokeApiKey,
+  revokeUserSessions,
   type VerificationRuntime,
 } from '@ultimat3/auth';
+import { db, sql } from '@ultimat3/db';
 
-/** Ends the sessions and the API keys (`disableUser`), then the passkeys and the grants to OAuth clients. */
-async function closeAccount(auth: Auth, id: string, oauth?: AuthorizationServer) {
-  const { user } = await disableUser(auth, id, 'giving the account back');
+/** What this recovery writes as `disabled_at`. No other disable writes it: theirs are whole milliseconds. */
+const mine = (closedAt: Date) => sql`${closedAt}::timestamptz + interval '1 microsecond'`;
+
+/** Ends every way in but the password and the authenticator, which `reopen` clears. */
+async function endCredentials(auth: Auth, id: string, oauth?: AuthorizationServer) {
+  await revokeUserSessions(auth, id, 'giving the account back');
+  for (const key of await auth.adapter.listApiKeys(id)) await revokeApiKey(auth.adapter, key.id);
   for (const passkey of await auth.adapter.listPasskeys(id)) {
     await auth.adapter.deletePasskey(id, passkey.id);
   }
   await oauth?.revoke({ subject: id });
-  return user;
 }
 
-/** Closes the account and mails its address a link. `oauth`: your authorization server, if you run one. */
+/**
+ * Closes the account and mails its address a link. `false`: somebody else disabled it, ask them first.
+ * `closedAt`: now, stored with your record of this recovery before the call. Failed half way, call it again
+ * with the same one. `oauth`: your authorization server, if you run one.
+ */
 export async function closeAndProve(
   auth: Auth,
   mail: VerificationRuntime['mail'],
   id: string,
+  closedAt: Date,
   link: (token: string) => string, // your app's own email-verify page
   oauth?: AuthorizationServer,
-) {
-  const user = await closeAccount(auth, id, oauth);
+): Promise<boolean> {
+  const closed = await db().one<{ readonly email: string }>(sql`
+    update x_users set disabled_at = ${mine(closedAt)}
+     where id = ${id} and (disabled_at is null or disabled_at = ${mine(closedAt)})
+    returning email`);
+  if (closed === null) return false;
+  await endCredentials(auth, id, oauth);
   const runtime = { store: auth.adapter, clock: auth.clock, mail };
-  await emailVerification.issue(runtime, { identifier: user.email, locale: 'en', link });
+  await emailVerification.issue(runtime, { identifier: closed.email, locale: 'en', link });
+  return true;
 }
 
-/** Only once that link was consumed (`emailVerification.consume`), and the links below are gone. */
-export async function reopen(auth: Auth, id: string, oauth?: AuthorizationServer) {
+/**
+ * Only once that link was consumed (`emailVerification.consume`), and the links below are gone. `false`: an
+ * admin has disabled the account since, or enabled it. What they decided stands: ask them.
+ */
+export async function reopen(
+  auth: Auth,
+  id: string,
+  closedAt: Date, // the one `closeAndProve` was given
+  oauth?: AuthorizationServer,
+): Promise<boolean> {
   // Again: a request already under way at the first closing may have stored a passkey or a key after it.
-  await closeAccount(auth, id, oauth);
-  await auth.adapter.updateUser(id, {
-    emailVerifiedAt: auth.clock.now(),
-    passwordHash: null, // whoever else was in may have set one: the person sets their own by reset
-    mfaSecret: null,
-    recoveryCodeHashes: [],
-    disabledAt: null,
-  });
+  await endCredentials(auth, id, oauth);
+  // No password: whoever else was in may have set one, and the person sets their own by reset.
+  const opened = await db().one(sql`
+    update x_users
+       set disabled_at = null, email_verified_at = ${auth.clock.now()},
+           password_hash = null, mfa_secret = null, recovery_code_hashes = '{}'
+     where id = ${id} and disabled_at = ${mine(closedAt)}
+    returning id`);
+  return opened !== null;
 }
 ```
 
@@ -181,8 +204,11 @@ connected a provider of their own.
 delete from x_accounts where user_id = '<id>';
 ```
 
-Then the person sets a password by reset, or signs in by a mailed link, and adds an authenticator. Never for
-an account an admin disabled: `reopen` would undo that.
+Then the person sets a password by reset, or signs in by a mailed link, and adds an authenticator.
+
+**An admin who disables the account wins** (`As of 2026-12`), whether before you close it, while it is closed or
+in the moment it opens: each function writes only while the account is as this recovery left it, in the same
+statement. So never open it with `enableUser` or `updateUser`, which ask nothing.
 
 ### Asking for a reset, without saying who has an account
 
@@ -238,7 +264,7 @@ deleting the old id. Every listener still runs. `@ultimat3/pwa` reconciles any o
 subscriptions on sign-out using the user's remaining session ids. The set is process-wide. Events: `ended`
 `{ userId, sessionId }` (`logout`, `revokeSession`, an expired or disabled session met at
 `authenticate`), `ended-for-user` `{ userId, keepSessionId }` (`revokeOtherSessions`,
-`revokeUserSessions`, `disableUser`, a password change, a member removed; `null` keeps none),
+`revokeUserSessions`, `disableUser`, a password change, an authenticator added, a member removed; `null` keeps none),
 `rotated` `{ userId, from, to }` (`rotateSession`), `ended-for-org` `{ orgId, userIds }`
 (`revokeOrgSessions`, every member read just before the delete; a member who joined meanwhile is
 named after it in an `ended-for-user`) and `ended-before` `{ before }`
@@ -648,20 +674,25 @@ That is for a rule that answers. While yours throws, a request fails, but an ope
 had and asks again, with no end to it unless you set `reauthFailureLimitMs` there too
 ([Realtime](Realtime#channels-are-declared)).
 
-**What is left is the moment the authenticator is stored.** The write ends every session it can see. One being
-stored just then, or being given a new id just then, it cannot see, and a second look ends that one right
-after.
+**The moment the authenticator is stored leaves nothing open.** The write holds the account until it commits. A
+sign-in stored just before ends with the others. One in that same moment waits, and is then asked for the code. A
+process that dies there leaves the account as it was, or the authenticator and the one session that showed it.
+Nobody looks for sessions again afterwards, so whoever signs in with the new authenticator stays signed in. Inside
+a transaction of your own, read this first:
 
 | | |
 |---|---|
-| how long the moment is | milliseconds, but as long as the write waits for somebody else who holds the account's row, and as long as your own transaction stays open if you call it inside one |
-| what the second look can miss | a process that dies before it. And a database that does not answer it: it is asked four times, and then **the call still answers that it worked**, with `auth.session.check_after_commit_failed` in the log and nothing else |
-| what `requiredFor` changes | a sign-in under way is worth nothing without a code, look or no look. Not so a session from before you switched the rule on that was given a new id in that moment |
+| how long a sign-in to that account waits | milliseconds, but as long as your own transaction stays open if you call it inside one. So does any other write that names the account by a foreign key: if your own code sends one on another connection before that transaction ends, the two wait for each other. Keep that transaction short, and send no mail in it |
+| your transaction is `repeatable read` or `serializable` | it reads as it was when it began, so the write cannot see a session stored since. That one ends right after the commit, and a process that dies before it does leaves it. Call it in a `read committed` transaction, which is the default, or in none |
+| your adapter is pinned to a pool, `postgresAuthAdapter(client)`, and you call it inside a transaction | its writes are not part of that transaction, this one like the others: the authenticator stays if yours rolls back. It holds up nobody there, so a session stored as it writes ends right after it, and a process that dies in between leaves that one. `postgresAuthAdapter()`, with no client, is part of your transaction |
 
-Alert on that log line. Its `fix`, `revokeUserSessions(auth, userId, reason)`, ends what was missed.
+A listener of yours (`onSessionEvent`) that fails is told again, four times in all. Then **the call still answers
+that it worked**, with `auth.session.check_after_commit_failed` in the log. Alert on that line. Its `fix`,
+`revokeUserSessions(auth, userId, reason)`, tells the listener once more, and signs the person out.
 
-An `AuthAdapter` of your own needs `replaceSecondFactor` for `confirmTotpEnrolment`: without it the call is
-`X_CONFIG_INVALID`, and the `web` role says so at boot, once.
+An `AuthAdapter` of your own needs `replaceSecondFactor` for `confirmTotpEnrolment`, and for `saveTotpSecret` where
+your rule names somebody who has no authenticator yet: without it the call is `X_CONFIG_INVALID`, and the `web`
+role says so at boot, once.
 
 ### An API key ends with its owner's membership
 

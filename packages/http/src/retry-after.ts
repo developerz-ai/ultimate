@@ -23,7 +23,9 @@ export function retryAfterOf(error: unknown): number | undefined {
     if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return undefined;
     // At least one second, exactly as `RateLimitDecision.retryAfterSeconds` is clamped: `0` reads
     // as "retry now", which is the stampede a Retry-After exists to spread.
-    return Math.max(1, Math.ceil(seconds));
+    const whole = Math.max(1, Math.ceil(seconds));
+    // Past this a number prints as `1e+21`, and the header takes digits only.
+    return Number.isSafeInteger(whole) ? whole : undefined;
   } catch {
     return undefined;
   }

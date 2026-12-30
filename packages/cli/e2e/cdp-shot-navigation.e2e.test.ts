@@ -58,6 +58,11 @@ test.skipIf(chrome === undefined && !required)(
       await page.goto(`http://localhost:${String(server.port)}/next`);
       const seen = 'document.querySelector("p")?.id + " " + document.readyState';
       expect(await page.evaluate(seen)).toBe('next complete');
+      // A move within that document loads nothing: waited for, its load took the whole timeout.
+      const moved = clock.monotonic();
+      await page.goto(`http://localhost:${String(server.port)}/next#end`);
+      expect(clock.monotonic() - moved).toBeLessThan(TIMEOUT_MS);
+      expect(page.url()).toEndWith('/next#end');
     } finally {
       asked.resolve();
       await session.close();

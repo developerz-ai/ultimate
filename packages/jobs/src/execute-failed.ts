@@ -79,10 +79,8 @@ export async function failAndSettle(
   const cancelled = settled ? undefined : await options.cancelled();
   if (cancelled !== undefined) {
     // `outcome` is what the throw would have come to: an app's test may read it, so the word for it
-    // waits for the next major. One turned round to undo its steps is not over: the attempt that
-    // undoes the last of them says `cancelled`.
-    const ended = cancelled === 'cancelled' ? ({ cancelled: true } as const) : {};
-    return options.settle({ ...execution, outcome, ...ended });
+    // waits for the next major. `settle` says beside it what the cancel did.
+    return options.settle({ ...execution, outcome });
   }
   logger.warn('jobs.attempt.failed', {
     job: handle.name,

@@ -19,5 +19,6 @@
 
 ### Security
 
-- `@ultimat3/core`: `impersonate()` inside another `impersonate()` records the person who started it. The audit row, the log and the actor named the identity worn in between.
+- `@ultimat3/core`: the command in `X_ENV_MISSING` and `env.unusable` prints the file, the line and the name of a variable. It printed the whole line, so running it wrote the secret into the terminal or the CI log.
+- `@ultimat3/core`: `impersonate()` inside another `impersonate()` records the person who started it. The audit row, the log and the actor named the identity worn in between. Outside another one the origin is the caller, as before, whomever that caller works for.
 - `@ultimat3/i18n`: only the first 50 languages of an `Accept-Language` header are read. A 16 KB header cost 60 ms of processing on every request, before any sign-in or rate limit.

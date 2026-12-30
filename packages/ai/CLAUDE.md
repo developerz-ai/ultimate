@@ -162,7 +162,7 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
   it is UNKNOWN** (`readFinishReason`): a whole turn is a stop, else `X_AI_PROVIDER_UNEXPECTED`.
 - **A STRICT call's block stays open when its turn is cut** (`isComplete`): the stop reason speaks,
   never "the stream was cut". `schema_enforcement_failed` is no `StopReason`: no caller reads
-  it, and calls are held until the reason (`release`).
+  it. Calls go out after the whole turn (`lastChunks`).
 - **A cache counter a provider left out is named in `usage.unreported`**, sums included.
 - **One failure-body reader** (`error-body.ts`: `detailOf`, and `inBandErrorOf`, whose stated `code`
   outranks the `type`) and one `withoutKey` scrub — the embedder included.
@@ -171,8 +171,8 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
 - **The gateway's reads of a provider's throw are total**: `isRetryable` fails closed; the line goes
   through `renderThrowable`.
 - **`X_AI_PROVIDER_UNAVAILABLE` is the one code classified `retryable`** (`AI_ERROR_RETRY`); per
-  instance `terminal` when `unserved`, `retry-after` when the host named a wait. Ten
-  deterministic failures are `terminal` (`errors-retry.ts`); the rest stay UNREGISTERED on purpose.
+  instance `terminal` when `unserved`, `retry-after` when the host named a wait. Eleven
+  are `terminal` (an unknown finish: `retryable`); the rest UNREGISTERED.
 - **One breaker per provider** (`gateway-providers.ts`, `DEFAULT_GATEWAY_BREAKER` `{ failures: 5,
   cooldownMs: 30_000 }`, `breaker: 'off'` declines). Every settle carries the `admit()` ticket.
 - **The retry SCHEDULE is core's (`backoffDelay`, `isRetryableStatus`); the LOOP is this package's** —
@@ -188,7 +188,7 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
   (`meter.fail`): answered calls summed, `unsettled` counted and never priced.
 - A stream ending without `message_stop` throws. **`readSse` caps the unterminated buffer**
   (`MAX_FRAME_CHARS`); `provider` is required so a transport error names its endpoint.
-- A tool call is emitted whole. Thinking chunks are never appended to `text`.
+- Thinking chunks are never appended to `text`.
 - Anthropic body: no `top_p`/`top_k`, no `budget_tokens`, `effort` inside `output_config`. Model
   IDs are exact aliases, never date-suffixed.
 - **`temperature`/`seed` (`sampling.ts`) are sent ONLY to a row with `sampling: { … : true }`**, else
@@ -250,8 +250,8 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
   agent may claim, once (a nested agent starts fresh). The handle is SIGNED (`sealTranscript`)
   and bound to agent, model, tool names and `orgId`. Full rule: `docs/history/ai.md`.
 - **A deferred tool ENDS the run** (`X_AGENT_PARKED`, `As of 2026-12`): the signed `pending` ids are
-  the only calls a handle may leave open; `toolResults` answers all or is refused. Never on the last
-  turn, never two calls of one id.
+  the only calls a handle may leave open; `toolResults` answers all or is refused. Only if the
+  resume takes the handle back (`mayPark`), never on the last turn or on two calls of one id.
 - **`compact` (default `'auto'`) acts BEFORE a turn on the MEASURED estimate; an overflow gets one
   forced compaction and a re-send**;
   never truncated (`X_AGENT_CONTEXT_EXHAUSTED`). Full rule: `docs/history/ai.md`.

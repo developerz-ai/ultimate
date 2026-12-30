@@ -72,7 +72,7 @@ const retiredKeys = (
   );
 };
 
-/** One namespace in Postgres for tables and indexes, whichever side of the migration has them. */
+/** One namespace in Postgres for tables, views and indexes, whichever side of the migration has them. */
 const relationNames = (
   entities: readonly EntityDescriptionLike[],
   current: SchemaDescription,
@@ -86,13 +86,18 @@ const relationNames = (
     ...current.tables.flatMap((table) => [table.name, ...table.indexes.map(({ name }) => name)]),
   ]);
 
+/**
+ * `views` are the declared ones, which the generator keeps apart: they hold no key, only names. One
+ * that leaves is gone before a build starts, and is back only once the way back has built its own.
+ */
 export function keysUnderIndexes(
   entities: readonly EntityDescriptionLike[],
   current: SchemaDescription,
+  views: readonly EntityDescriptionLike[] = [],
 ): KeysUnderIndexes {
   const places = replacedPlaces(entities, current);
   if (places.size === 0) return NO_KEYS_UNDER_INDEXES;
-  const taken = relationNames(entities, current);
+  const taken = relationNames([...entities, ...views], current);
   const after = new Map<string, OwnedKey[]>();
   const before = new Map<string, OwnedKey[]>();
   const recorded = new Set<string>();

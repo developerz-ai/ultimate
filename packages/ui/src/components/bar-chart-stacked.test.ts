@@ -14,6 +14,7 @@ import {
   secondaryRects,
   stackedBarRects,
   stackedExtent,
+  valueY,
   zeroY,
 } from './bar-chart-view';
 import type { ChartSeries } from './chart-frame-view';
@@ -141,19 +142,32 @@ describe('unit · values at the end of what a number holds', () => {
   };
 
   // A sum past the largest number is `Infinity`, and a share of that is `NaN`: an svg draws none of it.
-  test('a stack, a pair and a group past it are drawn, and nothing leaves the plot', () => {
-    for (const series of [
-      [one('a', MAX), one('b', MAX)],
-      [one('a', -MAX), one('b', -MAX)],
-      [one('a', MAX), one('b', -MAX)],
-    ]) {
-      finite(stackedBarRects(1, series).flat());
-      finite(groupedBarRects(1, series).flat());
+  test('a stack, a pair, a group and a lone bar are drawn at both ends, each with a height', () => {
+    for (const [a, b] of [
+      [MAX, MAX],
+      [MAX, MAX / 2],
+      [-MAX, -MAX],
+      [MAX, -MAX],
+      [Number.MIN_VALUE, Number.MIN_VALUE],
+    ] as const) {
+      const series = [one('a', a), one('b', b)];
+      const pair = [{ key: 'k', value: a, secondary: Math.abs(b) }];
+      const drawn = [
+        ...stackedBarRects(1, series).flat(),
+        ...groupedBarRects(1, series).flat(),
+        ...barRects(pair),
+        ...secondaryRects(pair),
+        ...barRects([{ key: 'k', value: a }]),
+      ];
+      finite(drawn);
+      for (const rect of drawn) expect(rect?.height).toBeGreaterThan(0);
     }
-    const pair = [{ key: 'k', value: MAX, secondary: MAX }];
-    finite(barRects(pair));
-    finite(secondaryRects(pair));
-    expect(stackedExtent([one('a', MAX), one('b', MAX)])).toEqual({ min: 0, max: MAX });
+  });
+
+  test('a reference past it is a line in the plot of the bars, whose axis it still widens', () => {
+    const extent = stackedExtent([one('a', 1), one('b', -1)], [MAX, -MAX]);
+    expect(Number.isFinite(extent.max - extent.min)).toBe(true);
+    expect(valueY(1, extent)).toBeCloseTo(zeroY(extent));
   });
 });
 

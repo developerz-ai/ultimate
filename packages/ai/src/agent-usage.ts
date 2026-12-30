@@ -71,18 +71,17 @@ export function runTotal(
   prior: SpentBefore | undefined,
   own: { readonly usage: TokenUsage } | undefined,
   /** What runs underneath were billed (`RunMeter.below`): another model's price, so ADDED, never re-priced. */
-  below?: Billed,
+  below: readonly Billed[] = [],
 ): AgentRunUsage {
   const base = continuedAt(model, prior ?? { usage: ZERO }, own?.usage ?? ZERO);
-  if (below === undefined) return base;
-  const usage = addTokens(base.usage, below.usage);
-  // As `addBilled`: a cost in another currency is left out of the sum, its tokens never are.
-  if (below.cost.currency !== base.cost.currency) return { ...base, usage };
-  return {
-    usage,
-    cost: addMoney(base.cost, roundUpCost(below.cost)),
-    costExact: addMoney(base.costExact, below.cost),
-  };
+  if (below.length === 0) return base;
+  // Every token counts; a cost in another currency cannot be added, and is left out. The sum is
+  // exact and rounded up once: rounded part by part, two quarters of a cent read as two cents.
+  const usage = below.reduce((sum, bill) => addTokens(sum, bill.usage), base.usage);
+  const costExact = below
+    .filter((bill) => bill.cost.currency === base.costExact.currency)
+    .reduce((sum, bill) => addMoney(sum, bill.cost), base.costExact);
+  return { usage, cost: roundUpCost(costExact), costExact };
 }
 
 /**

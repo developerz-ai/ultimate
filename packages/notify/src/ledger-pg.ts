@@ -9,16 +9,14 @@ import { finiteCount, uuidV7 } from '@ultimat3/core';
 import type { DeliveryClaim, DeliveryLedger, DeliveryRecord, DeliveryStatus } from './ledger';
 import { DEFAULT_DELIVERY_RECLAIM_MS, isDeliveryStatus } from './ledger';
 import { purgeInBatches } from './purge-batches';
-import { isForeign, placeApart } from './tenant-key';
+import { ownIdOf, placeApart } from './tenant-key';
 
 /**
  * Whose row it is: the org of the claim that holds it, and `null` once a pod of the release before has
  * claimed it since. That one moves `claim_id` and knows no org, so `tenant_id` alone still named the
  * org whose attempt had failed, and the delivery it then made was sent again by the next pod.
  */
-const ownerOf = (row: string): string =>
-  `(case when ${row}.tenant_claim_id = ${row}.claim_id then ${row}.tenant_id end)`;
-const OWNER = ownerOf('x_notify_deliveries');
+const OWNER = '(case when tenant_claim_id = claim_id then tenant_id end)';
 
 /**
  * Applied the way `SQL_JOBS_TABLE` and `SQL_IDEMPOTENCY_TABLE` are — by the boot, not by an app
@@ -51,66 +49,76 @@ create index if not exists x_notify_deliveries_at_idx on x_notify_deliveries (at
 alter table x_notify_deliveries add column if not exists claim_id uuid;
 alter table x_notify_deliveries add column if not exists tenant_id text;
 alter table x_notify_deliveries add column if not exists tenant_claim_id uuid;
+alter table x_notify_deliveries add column if not exists own_id uuid;
+alter table x_notify_deliveries add column if not exists orgless boolean not null default false;
+
+create unique index if not exists x_notify_deliveries_own_idx
+  on x_notify_deliveries (own_id) where own_id is not null;
 `;
 
-const INSERT = `insert into x_notify_deliveries
-  (notifier, key, recipient, channel, status, attempts, at, claim_id, tenant_id, tenant_claim_id)
-select $1::text, $2::text, $3::text, $4::text, 'sending', 1, $5::timestamptz, $6::uuid, $8::text,
-       $6::uuid`;
-const TAKE_OVER = `on conflict (notifier, key, channel, coalesce(recipient, ''))
-do update set attempts = x_notify_deliveries.attempts + 1, status = 'sending', at = excluded.at,
-              claim_id = excluded.claim_id,
-              tenant_id = coalesce(${OWNER}, excluded.tenant_id),
-              tenant_claim_id = excluded.claim_id
-where x_notify_deliveries.status <> 'sent'
-  and (${OWNER} is null or excluded.tenant_id is null or ${OWNER} = excluded.tenant_id)
-  and (x_notify_deliveries.status <> 'sending' or x_notify_deliveries.at < $7)
-returning attempts`;
+const PLAIN =
+  "notifier = $1 and key = $2 and channel = $4 and coalesce(recipient, '') = coalesce($3, '')";
 
 /**
- * The claim, atomic in one statement. The `do update` fires for a row that is not `sent` and not a
- * live claim, so a returned row always means this caller owns the delivery and must send. No row
- * back means it went out, or another attempt holds it: `SQL_NOTIFY_FIND` says which.
+ * The claim, atomic in one statement, and a row back always means this caller owns the delivery and must
+ * send. No row back means it went out, or another attempt holds it: `SQL_NOTIFY_FIND` says which.
+ *
+ * `plain` takes the key as the app said it. `again` takes over what is there: a row that is not `sent`
+ * and not a live claim, and the org's own, or one no org is known of. `apart` takes the org's own place
+ * (`$9`, `tenant-key.ts`), where another org's row is seen at the plain one.
+ *
+ * `on conflict` names no index, for either insert may meet either one: the place's, or the one over
+ * `own_id` (`$10`). That one is what lets an org hold ONE claim: a sweep may free the plain place between
+ * the look and the write, and two attempts then write to two places.
  *
  * `$7` is the job's clock minus the reclaim window, the rule `purgeExpired` states: `at` was written
  * by whichever process took the delivery, so `now()` here would measure two clocks' offset.
  *
- * `$8` is the run's org, and a row of ANOTHER org is no row of this claim: none is answered, and the
- * store claims again at a place of the org's own (`tenant-key.ts`). `$9` is that place's channel, its
- * key the empty one, and null where no org is: one kept apart before stays there, though the row that
- * sent it there has been swept since.
+ * `orgless`: a claim that named no org held this delivery before, and kept until it is sent.
  */
 export const SQL_NOTIFY_CLAIM = `
-${INSERT}
-where $9::text is null or not exists (
-  select 1 from x_notify_deliveries apart
-  where apart.notifier = $1::text and apart.key = '' and apart.channel = $9::text
-    and coalesce(apart.recipient, '') = coalesce($3::text, '')
+with plain as (
+  insert into x_notify_deliveries
+    (notifier, key, recipient, channel, status, attempts, at, claim_id,
+     tenant_id, tenant_claim_id, own_id)
+  values ($1::text, $2::text, $3::text, $4::text, 'sending', 1, $5::timestamptz, $6::uuid,
+    $8::text, $6::uuid, $10::uuid)
+  on conflict do nothing
+  returning orgless
+), again as (
+  update x_notify_deliveries
+  set status = 'sending', attempts = attempts + 1, at = $5, claim_id = $6,
+      tenant_id = coalesce(${OWNER}, $8), tenant_claim_id = $6, own_id = coalesce($10, own_id),
+      orgless = orgless or ${OWNER} is null
+  where not exists (select 1 from plain)
+    and status <> 'sent' and (status <> 'sending' or at < $7::timestamptz)
+    and (own_id = $10 or (${PLAIN} and (${OWNER} is null or $8 is null)
+      and not exists (select 1 from x_notify_deliveries kept where kept.own_id = $10)))
+  returning orgless
+), apart as (
+  insert into x_notify_deliveries
+    (notifier, key, recipient, channel, status, attempts, at, claim_id,
+     tenant_id, tenant_claim_id, own_id)
+  select $1::text, '', $3::text, $9::text, 'sending', 1, $5::timestamptz, $6::uuid,
+    $8::text, $6::uuid, $10::uuid
+  where not exists (select 1 from plain) and not exists (select 1 from again)
+    and exists (select 1 from x_notify_deliveries where ${PLAIN} and ${OWNER} <> $8)
+  on conflict do nothing
+  returning orgless
 )
-${TAKE_OVER}
+select orgless from plain
+union all
+select orgless from again
+union all
+select orgless from apart
 `;
 
 /**
- * The claim at the org's own place, `$2` and `$4`: only while another org has the plain one, `$9` and
- * `$10`, or where it was kept before. The lock keeps the sweep off the other org's row until this claim
- * is in, and so whoever finds the plain place free after finds this one too: without it, two attempts
- * of one org could hold a claim each, one in either place.
+ * How often a claim that answered nothing is made again, when what it met is gone, or free to take. Under
+ * READ COMMITTED an insert that waited for another's of the same row does nothing once that one commits,
+ * and cannot see it either: its snapshot is older. Two such waits may follow each other, one at each place.
  */
-export const SQL_NOTIFY_CLAIM_APART = `
-with theirs as (
-  select 1 from x_notify_deliveries
-  where notifier = $1::text and key = $9::text and channel = $10::text
-    and coalesce(recipient, '') = coalesce($3::text, '') and ${OWNER} <> $8::text
-  for key share
-)
-${INSERT}
-where exists (select 1 from theirs) or exists (
-  select 1 from x_notify_deliveries kept
-  where kept.notifier = $1::text and kept.key = $2::text and kept.channel = $4::text
-    and coalesce(kept.recipient, '') = coalesce($3::text, '')
-)
-${TAKE_OVER}
-`;
+const MAX_LOOKS = 4;
 
 /**
  * `claim_id = $7 and status = 'sending'` is a FENCE, as on `SQL_IDEMPOTENCY_SETTLE`, and BOTH halves
@@ -120,16 +128,18 @@ ${TAKE_OVER}
  */
 export const SQL_NOTIFY_SETTLE = `
 update x_notify_deliveries set status = $5, at = $6
-where notifier = $1 and key = $2 and channel = $4 and coalesce(recipient, '') = coalesce($3, '')
-  and claim_id = $7::uuid and status = 'sending'
-  and ($8::text is null or ${OWNER} is null or ${OWNER} = $8::text)
+where claim_id = $7::uuid and status = 'sending'
+  and (own_id = $9::uuid or (${PLAIN} and (${OWNER} is null or $8::text is null)))
 returning key
 `;
 
+/** The org's own row, wherever it is, before one at the plain place that no org is known of. */
 export const SQL_NOTIFY_FIND = `
 select notifier, key, recipient, channel, status, attempts, at, ${OWNER} as tenant_id
 from x_notify_deliveries
-where notifier = $1 and key = $2 and channel = $4 and coalesce(recipient, '') = coalesce($3, '')
+where own_id = $6::uuid or (${PLAIN} and (${OWNER} is null or $5::text is null))
+order by coalesce(own_id = $6::uuid, false) desc
+limit 1
 `;
 
 interface DeliveryRow {
@@ -218,38 +228,17 @@ export function postgresDeliveryLedger(
     options.reclaimAfterMs ?? DEFAULT_DELIVERY_RECLAIM_MS,
     1,
   );
-  const read = async (claim: DeliveryClaim): Promise<DeliveryRecord | undefined> => {
-    const rows = await executor.query<DeliveryRow>(SQL_NOTIFY_FIND, argsOf(claim));
-    const row = rows[0];
-    return row === undefined ? undefined : toRecord(row);
-  };
-  /** The claim as it is kept when another org has its place. */
-  const apartOf = (claim: DeliveryClaim): DeliveryClaim | undefined => {
-    if (claim.tenant === undefined) return undefined;
-    const at = placeApart(claim.tenant, { key: claim.key, name: claim.channel });
-    return { ...claim, key: at.key, channel: at.name };
-  };
+  /** The org's own row, by its id; null where the claim names none. */
+  const ownOf = ({ tenant, notifier, key, channel, recipient }: DeliveryClaim): string | null =>
+    tenant === undefined ? null : ownIdOf(tenant, notifier, key, channel, recipient ?? '');
 
   const find = async (claim: DeliveryClaim): Promise<DeliveryRecord | undefined> => {
-    const apart = apartOf(claim);
-    const kept = apart === undefined ? undefined : await read(apart);
-    if (kept !== undefined) return { ...kept, key: claim.key, channel: claim.channel };
-    const own = await read(claim);
-    return own === undefined || isForeign(own, claim) ? undefined : own;
-  };
-
-  /** One claim at `place`, and the id it is held under if it was taken. */
-  const claimAt = async (
-    sql: string,
-    place: DeliveryClaim,
-    at: Date,
-    beside: readonly unknown[],
-  ): Promise<string | undefined> => {
-    const claimId = uuidV7();
-    const reclaimBefore = new Date(at.getTime() - reclaimAfterMs);
-    const own = [...argsOf(place), at, claimId, reclaimBefore, place.tenant ?? null];
-    const rows = await executor.query<{ attempts: number }>(sql, [...own, ...beside]);
-    return rows.length > 0 ? claimId : undefined;
+    const own = [claim.tenant ?? null, ownOf(claim)];
+    const [row] = await executor.query<DeliveryRow>(SQL_NOTIFY_FIND, [...argsOf(claim), ...own]);
+    // As the app said it, wherever it is kept.
+    return row === undefined
+      ? undefined
+      : { ...toRecord(row), key: claim.key, channel: claim.channel };
   };
   return {
     windowMs,
@@ -264,47 +253,29 @@ export function postgresDeliveryLedger(
       );
     },
     async claim(claim, at) {
-      const apart = apartOf(claim);
-      // Several statements, and safe as that: `sent` never moves, and any other answer only retries.
-      // The second look is for a row a sweep took between two statements of the first.
-      for (let look = 0; look < 2; look += 1) {
-        const claimId = await claimAt(SQL_NOTIFY_CLAIM, claim, at, [apart?.channel ?? null]);
-        if (claimId !== undefined) return { outcome: 'owned', claimId };
-        let found = await read(claim);
-        // Another org's delivery has the place, or had it when this one was put apart: a pod of the
-        // release before may have claimed that row since, and then it names no org at all.
-        if (
-          apart !== undefined &&
-          (found === undefined || isForeign(found, claim) || (await read(apart)) !== undefined)
-        ) {
-          const plain = [claim.key, claim.channel];
-          const ownId = await claimAt(SQL_NOTIFY_CLAIM_APART, apart, at, plain);
-          if (ownId !== undefined) return { outcome: 'owned', claimId: ownId };
-          found = await read(apart);
-        }
+      const claimId = uuidV7();
+      const { tenant, key, channel: name } = claim;
+      const apart = tenant === undefined ? null : placeApart(tenant, { key, name }).name;
+      const reclaimBefore = new Date(at.getTime() - reclaimAfterMs);
+      const own = [tenant ?? null, apart, ownOf(claim)];
+      const values = [...argsOf(claim), at, claimId, reclaimBefore, ...own];
+      for (let look = 0; look < MAX_LOOKS; look += 1) {
+        const [taken] = await executor.query<{ orgless: boolean }>(SQL_NOTIFY_CLAIM, values);
+        if (taken !== undefined) return { outcome: 'owned', claimId, orgless: taken.orgless };
+        // Two statements, and safe as two: `sent` never moves, and any other answer only retries.
+        const found = await find(claim);
         if (found?.status === 'sent') return { outcome: 'sent' };
-        if (found !== undefined) {
-          const left = found.at.getTime() + reclaimAfterMs - at.getTime();
-          return { outcome: 'held', retryAfterMs: Math.max(0, left) };
-        }
+        const left = found === undefined ? -1 : found.at.getTime() - reclaimBefore.getTime();
+        if (found?.status === 'sending' && left >= 0)
+          return { outcome: 'held', retryAfterMs: left };
       }
       return { outcome: 'held', retryAfterMs: reclaimAfterMs };
     },
     async settle(claim, status, at, claimId) {
-      const settleAt = async (place: DeliveryClaim): Promise<boolean> => {
-        const rows = await executor.query<{ key: string }>(SQL_NOTIFY_SETTLE, [
-          ...argsOf(place),
-          status,
-          at,
-          claimId,
-          claim.tenant ?? null,
-        ]);
-        return rows.length > 0;
-      };
-      // The claim id names one row, wherever that is: at most one of the two lands.
-      if (await settleAt(claim)) return true;
-      const apart = apartOf(claim);
-      return apart !== undefined && settleAt(apart);
+      const own = [claim.tenant ?? null, ownOf(claim)];
+      const values = [...argsOf(claim), status, at, claimId, ...own];
+      const rows = await executor.query<{ key: string }>(SQL_NOTIFY_SETTLE, values);
+      return rows.length > 0;
     },
     find,
   };

@@ -304,9 +304,7 @@ create index if not exists x_jobs_created_idx on x_jobs (created_at desc, id des
 -- range rather than a scan of the whole queue. It replaces x_jobs_finished_idx, which also held
 -- every done row a second time beside x_jobs_done_idx: the drop is the one write that index took.
 --
--- NOT concurrently: the boot applies this constant inside the one transaction that holds the
--- migration lock and stamps the build, and Postgres refuses a concurrent build in a transaction.
--- The build reads x_jobs once, under that apply and its lock_timeout, once per database.
+-- Written as a plain build: the migrate step makes it a concurrent one where x_jobs is large.
 create index if not exists x_jobs_ended_idx
   on x_jobs (updated_at)
   where state in ('failed', 'dead', 'cancelled');

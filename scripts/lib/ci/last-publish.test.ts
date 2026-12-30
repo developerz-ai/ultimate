@@ -1,10 +1,9 @@
-// `last-publish.ts`: the baseline both deploy workflows compare a commit with is the commit last
-// published. The newest green run was it until 2026-12-30: an older commit's run, green for finding
-// nothing to do, then let the next older commit publish over the newer one.
+// `last-publish.ts`: the baseline both deploy workflows compare main's tip with is the commit last
+// published. The newest green run was it until 2026-12-30: a run that passed an older commit over is
+// green too, and what that commit changed was then taken for published.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from '../run';
-import { deployDue } from './deploy-due';
 import { type GhText, lastPublish } from './last-publish';
 
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
@@ -41,24 +40,6 @@ describe('unit · ci · the commit a deploy last published', () => {
       [c, 'success'],
     ]);
     expect(await last()).toBe(c);
-  });
-
-  // main is a, b, c. c's ci ends first and publishes; then a's, which is older; then b's.
-  test('of three merges whose checks end out of order, only the newest is left standing', async () => {
-    const order = [sha('a'), sha('b'), sha('c')];
-    const compared = (base: string, head: string): unknown => ({
-      status: order.indexOf(head) > order.indexOf(base) ? 'ahead' : 'behind',
-      files: ['packages/core/src/errors.ts'],
-    });
-    const runs: [string, string][] = [];
-    for (const commit of [sha('c'), sha('a'), sha('b')]) {
-      const base = await github(runs).last();
-      const { due } = deployDue('social', base === undefined ? undefined : compared(base, commit));
-      runs.unshift([commit, due ? 'success' : 'skipped']);
-    }
-    expect(runs.filter(([, came]) => came === 'success').map(([commit]) => commit)).toEqual([
-      sha('c'),
-    ]);
   });
 
   test('nothing published, or a call refused: no baseline, and never an older one', async () => {

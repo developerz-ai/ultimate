@@ -60,10 +60,9 @@ export const memoryTransactor = (): Transactor => ({
         else outer?.onRollback(undo);
       },
       onCommit: (effect) => {
-        if (outcome.value === 'rolled-back') return;
+        // The root's commit, to come or past, is no commit of a savepoint rolled back in it.
+        if (outcome.value === 'rolled-back' || ended === 'rolled-back') return;
         const committed = outcome.value === 'committed';
-        // The root's commit is no commit of a savepoint that was rolled back in it, at any depth.
-        if (committed && ended === 'rolled-back') return;
         if (committed && outer === undefined) runEffects([effect]);
         else if (!committed && ended === undefined) commits.push(effect);
         else outer?.onCommit?.(effect);

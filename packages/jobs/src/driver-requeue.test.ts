@@ -8,6 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import type { PgExecutor } from '@ultimat3/core';
 import { frozenClock } from '@ultimat3/core';
 import type { JobDriver } from './driver';
+import { claimOf } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { postgresJobDriver } from './driver-pg';
 import { SQL_JOB_REQUEUE } from './driver-pg-jobs-sql';
@@ -84,6 +85,64 @@ describe('memory: requeue over a step store that takes its time', () => {
     down = false;
     expect((await retry())?.state).toBe('ready');
     expect(await run.names()).toEqual([]);
+  });
+
+  test('a delete that fails brings back the records that went, however late they went', async () => {
+    let down = true;
+    const landed = Promise.withResolvers<void>();
+    const run = await charged(async (runId, name) => {
+      if (down && name === 'reserve') await Promise.reject(new StoreAway());
+      // Still on its way when the other one is refused.
+      if (down) await new Promise<void>((next) => setImmediate(next));
+      await run.steps.del(runId, name);
+      landed.resolve();
+    });
+    const { driver, steps, id, runId } = run;
+    const later = { runId, name: 'reserve', status: 'completed', attempts: 1 } as const;
+    await steps.put({ ...later, startedAt: 2, output: 'held' });
+    const before = await steps.list(runId);
+    const retry = async () => driver.introspect?.requeue(id, { fromStep: 'charge' });
+    await expect(retry()).rejects.toThrow('the store is away');
+    await landed.promise;
+    expect(await steps.list(runId)).toEqual(before);
+    // The same call again does what it was asked for: without the charge it found no step to start at.
+    down = false;
+    expect((await retry())?.state).toBe('ready');
+    expect(await run.names()).toEqual([]);
+  });
+
+  test('a list older than the run it is for drops nothing: the run is read again as it is now', async () => {
+    const steps = memoryStepStore();
+    const listed = Promise.withResolvers<void>();
+    let slow = false;
+    const list: StepStore['list'] = async (runId) => {
+      const records = await steps.list(runId);
+      if (slow) {
+        slow = false;
+        await listed.promise;
+      }
+      return records;
+    };
+    const driver = memoryJobDriver({ steps: { ...steps, list } });
+    const { id, runId } = await enqueue(driver, 'sync:1');
+    const attempt = async (names: readonly string[]) => {
+      const [claimed] = await claimOne(driver);
+      for (const [at, name] of names.entries()) {
+        await steps.put({ runId, name, status: 'completed', startedAt: at + 1, attempts: 1 });
+      }
+      await driver.ack(id, claimOf(claimed ?? expect.unreachable('the row was due')));
+    };
+    const retry = () => driver.introspect?.requeue(id, { fromStep: 'charge' }) ?? Promise.resolve();
+    await attempt(['charge']);
+    slow = true;
+    const first = retry();
+    // Another retry, and the whole run again with one step more, before that list is in.
+    await retry();
+    await attempt(['charge', 'reserve']);
+    listed.resolve();
+    await first;
+    expect(await steps.list(runId)).toEqual([]);
+    expect((await driver.introspect?.job(id))?.state).toBe('ready');
   });
 });
 

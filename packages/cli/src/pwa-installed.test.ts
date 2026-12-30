@@ -60,6 +60,25 @@ test('its own icons are in every manifest, under the hashed address the site ser
   }
 });
 
+test('a picture`s query and fragment stay behind the hashed address', async () => {
+  for (const file of ['icon-192.png', 'icon-512.png', 'wide.png']) {
+    await Bun.write(join(root, 'apps/web/site/assets', file), file);
+  }
+  const all = await manifests(
+    "icons: [{ src: '/assets/icon-192.png?v=1', sizes: '192x192', type: 'image/png', purpose: 'any' }, " +
+      "{ src: '/assets/icon-512.png?v=1#x', sizes: '512x512', type: 'image/png', purpose: 'any' }], " +
+      "screenshots: [{ src: '/assets/wide.png?v=2', sizes: '1280x720', type: 'image/png' }]",
+  );
+  for (const { icons, screenshots } of all) {
+    const at = (list: unknown) =>
+      (list as readonly Record<string, string>[]).map((one) => one['src']);
+    const [small, large] = at(icons);
+    expect(small).toMatch(/^\/assets\/icon-192\.[0-9a-z]+\.png\?v=1$/);
+    expect(large).toMatch(/^\/assets\/icon-512\.[0-9a-z]+\.png\?v=1#x$/);
+    expect(at(screenshots)[0]).toMatch(/^\/assets\/wide\.[0-9a-z]+\.png\?v=2$/);
+  }
+});
+
 test("a route's own strategy reaches the worker's rules, in every locale", () => {
   const route = (path: string, over: Partial<RouteDescriptor> = {}): RouteDescriptor =>
     ({

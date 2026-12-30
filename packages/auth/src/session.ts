@@ -132,12 +132,13 @@ export function parseSessionToken(token: string): { id: string; secret: string }
 }
 
 /**
- * Asked right before a session is opened that an identity provider ends at `endsAt`: the assertion was judged
- * as it arrived, and what came between took time. Stored all the same, it would be a sign-in that worked and
- * a cookie the browser drops at once.
+ * Asked right before a session is opened that an identity provider ends at `endsAt`, and again once it is
+ * written: the assertion was judged as it arrived, and what came between took time. Let stand, it would be a
+ * sign-in that worked and a cookie the browser drops at once: `Max-Age` counts whole seconds, so with less
+ * than one left it is over too.
  */
 export function refuseEnded({ clock }: SessionRuntime, endsAt: Date | undefined): void {
-  if (endsAt === undefined || !(clock.now().getTime() >= endsAt.getTime())) return;
+  if (endsAt === undefined || !(endsAt.getTime() - clock.now().getTime() < 1000)) return;
   throw new AuthError({
     code: 'X_UNAUTHENTICATED',
     cause:
