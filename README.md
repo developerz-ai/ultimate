@@ -47,6 +47,7 @@ export const cancelRun = action({
   output: t.object({ runId: t.uuid }),
   policy: canRunAct,
   row: ({ input, ctx }) => ctx.runs.runOwner(input.runId),
+  idempotent: true,
   mcp: { expose: true, description: 'Cancel a run that is queued or in flight' },
   async handle({ input, ctx }) {
     await ctx.runs.cancel(input.runId);
