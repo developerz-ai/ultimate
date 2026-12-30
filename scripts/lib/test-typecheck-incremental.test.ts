@@ -2,7 +2,7 @@
 // appears and gone the run it is fixed, wherever the edit was, and a cache that is damaged, or
 // written by two runs at once, costs time and never a verdict.
 
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
 // why: Bun creates no symlink and lists no directory; the fixture borrows this checkout's compiler.
 import { chmodSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { tempTrees } from '../../packages/testing/src/temp-tree';
@@ -13,7 +13,7 @@ import { runTestTypecheck, TESTS_BUILD_INFO, TESTS_TSCONFIG } from './test-typec
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 const trees = tempTrees();
-afterAll(() => trees.dispose());
+afterEach(() => trees.dispose());
 
 let root = '';
 const write = (path: string, text: string): Promise<number> => Bun.write(`${root}/${path}`, text);
@@ -26,7 +26,8 @@ const cacheDir = (): string => `${root}/${TESTS_BUILD_INFO.replace(/\/[^/]+$/, '
 
 const USE = "import { width } from './width';\nexport const wide: number = width;\n";
 
-beforeAll(async () => {
+// Keep build info across compiles in one scenario, never across different scenarios.
+beforeEach(async () => {
   root = trees.make('test-typecheck-');
   mkdirSync(`${root}/node_modules`);
   // `typescript` too: a Windows shim in `.bin` starts the compiler beside it, not where the link leads.
@@ -64,6 +65,7 @@ describe('live process · the second run answers what a first run would', () => 
   });
 
   test('a deleted module and a new test file are both seen', async () => {
+    expect(await files()).toEqual([]);
     await Bun.file(`${root}/packages/a/src/width.ts`).delete();
     expect(await files()).toEqual(['packages/a/src/a.test.ts:1']);
     await write('packages/a/src/width.ts', 'export const width = 1;\n');
@@ -79,7 +81,6 @@ describe('live process · the second run answers what a first run would', () => 
       await write(TESTS_BUILD_INFO, damage);
       expect(await files(), damage).toEqual(['packages/b/src/b.test.ts:1']);
     }
-    await write('packages/b/src/b.test.ts', 'export const b: string = "b";\n');
   });
 
   // The cache saves time. Where it cannot be read, written or put back, the answer is still the
@@ -105,12 +106,9 @@ describe('live process · the second run answers what a first run would', () => 
     rmSync(dir, { recursive: true, force: true });
     await Bun.write(dir, 'a file where the directory belongs');
     expect(await files(), 'no directory to be had').toEqual(wrong);
-    rmSync(dir);
-    await write('packages/b/src/b.test.ts', 'export const b: string = "b";\n');
   });
 
   test('two runs at once both answer, and leave one whole cache and nothing else', async () => {
-    rmSync(cacheDir(), { recursive: true, force: true });
     await write('packages/b/src/b.test.ts', 'export const b: string = 3;\n');
     const both = await Promise.all([files(), files()]);
     expect(both).toEqual([['packages/b/src/b.test.ts:1'], ['packages/b/src/b.test.ts:1']]);

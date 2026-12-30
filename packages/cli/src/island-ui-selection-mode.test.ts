@@ -4,7 +4,7 @@
 // on in place: the caller's `selection` object is a new one with each. And the tick-all box comes
 // back with a table that was gone: built after the mount, it stopped every update of the island.
 
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import type { MountedIsland } from '@ultimat3/testing';
 import { mountIsland } from '@ultimat3/testing';
 import { buildIslands } from './island-bundle';
@@ -54,14 +54,26 @@ interface Handle {
 
 let app: FixtureApp | undefined;
 let mounted: MountedIsland | undefined;
+const MOUNT_TIMEOUT_MS = 60_000;
 beforeAll(async () => {
   app = await fixtureAppRoot('ui-selection-mode', [{ path: FILE, contents: ISLAND }]);
-  mounted = await mountIsland({ build: buildIslands, root: app.path, file: FILE });
-}, 60_000);
+}, MOUNT_TIMEOUT_MS);
 afterAll(() => {
-  mounted?.[Symbol.dispose]();
   app?.[Symbol.dispose]();
-  Reflect.deleteProperty(globalThis, '__selection');
+});
+// Each mount starts uncontrolled and owns its DOM, callbacks and global handle.
+beforeEach(async () => {
+  mounted = await mountIsland({
+    build: buildIslands,
+    root: app?.path ?? expect.unreachable('no app'),
+    file: FILE,
+    globals: { __selection: undefined },
+  });
+}, MOUNT_TIMEOUT_MS);
+afterEach(() => {
+  const island = mounted;
+  mounted = undefined;
+  island?.[Symbol.dispose]();
 });
 const handle = (): Handle => Reflect.get(globalThis, '__selection') as Handle;
 
