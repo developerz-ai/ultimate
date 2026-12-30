@@ -230,6 +230,8 @@ describe.skipIf(!hasPostgres)('live · postgres · nobody gets past the tenant p
 
     beforeEach(async () => {
       // Renewal changes the policies in place. Rebuild only the legacy tables in our scratch DB.
+      // Their renewal ledger must be fresh too, or migrate() can skip a rebuilt table's policy.
+      await owner.execute(raw('drop table if exists x_migrations'));
       for (const table of Object.keys(OLDER)) {
         for (const statement of [
           `drop table if exists ${table}`,
@@ -297,12 +299,19 @@ describe.skipIf(!hasPostgres)('live · postgres · nobody gets past the tenant p
         expect((await planOf(`select * from ${table}`)).join('\n')).not.toContain(
           'current_setting',
         );
+      }
+      const tenantPolicies = tenantPoliciesIn([older, migration]);
+      expect(generated({ ...recorded, ...migration.snapshot, tenantPolicies }).up.trim()).toBe('');
+    });
+
+    test('refuses a write for another tenant afterwards, as before', async () => {
+      // Renew this case's legacy policies, without relying on a sibling test to run first.
+      await migrate({ migrations: [generated(recorded)], client: owner, appVersion: 'test' });
+      for (const table of Object.keys(OLDER)) {
         await expect(
           as(MINE, `insert into ${table} values (gen_random_uuid(), '${OTHER}')`),
         ).rejects.toMatchObject({ code: 'X_DB_STATEMENT_FAILED' });
       }
-      const tenantPolicies = tenantPoliciesIn([older, migration]);
-      expect(generated({ ...recorded, ...migration.snapshot, tenantPolicies }).up.trim()).toBe('');
     });
   });
 });
