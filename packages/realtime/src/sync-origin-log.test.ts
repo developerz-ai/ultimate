@@ -78,15 +78,16 @@ test('one that never stops does not keep them out either, and the log stays at e
   const scan = (times: number): void => {
     for (let n = 0; n < times; n += 1) refusals.refused(refusal(`https://x${dial++}.test`));
   };
+  const theirs = refusal('https://app.example.com');
   let heard: number | undefined;
   for (let minute = 0; minute < 120 && heard === undefined; minute += 1) {
     const before = lines().length;
     for (let visitor = 0; visitor < 4; visitor += 1) {
       scan(100);
-      refusals.refused(refusal('https://app.example.com'));
+      refusals.refused(theirs);
     }
     expect(lines().length - before).toBeLessThanOrEqual(8);
-    if (lines().some((line) => String(line['cause']).includes('app.example.com'))) heard = minute;
+    if (lines().some((line) => line['cause'] === theirs.cause)) heard = minute;
     clock.advance(60_000);
   }
   expect(heard).toBeDefined();

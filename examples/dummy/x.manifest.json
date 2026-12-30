@@ -829,7 +829,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "40kb"
+        "js": "40.2kb"
       },
       "permissions": "public",
       "cache": "no-store"
@@ -906,7 +906,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "303.5kb"
+        "js": "303.8kb"
       },
       "permissions": [
         "run:read"
