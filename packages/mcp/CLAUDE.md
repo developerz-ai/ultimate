@@ -102,10 +102,10 @@ import. The CLI wires it.
 - **`catalog(caller)` runs per `tools/list`/`tools/call`**, never cached; its view is kept per SET of
   tools (`app-catalog.ts`): nothing of a caller may enter it. A duplicate or a throw fails
   the REQUEST (`X_MCP_CATALOG_*`), never a smaller list.
-- **`tools/call` checks argument depth at intake**, independent of the named tool. Within the
-  256-container limit, tenant routing still comes before catalog and per-tool checks: `null` =
-  the hidden-tool answer; a thrown 4xx of the APP's own, never 404, is the answer, audited `refused`
-  (`isTenantRefusal`), any other throw `X_MCP_TENANT_UNRESOLVED`. Its actor is the caller from there on.
+- **`validateArgs` checks depth first** (`argument-depth.ts`). What runs before it (tenant,
+  visibility, scope) reads top-level names only.
+- **`tenant` runs first on a call**: `null` = the hidden-tool answer; a thrown 4xx of the APP's own,
+  never 404, is the answer, audited `refused` (`isTenantRefusal`), any other throw `X_MCP_TENANT_UNRESOLVED`. Its actor is the caller from there on.
 - Resolve order is visibility → scope → args → policy. Validating first leaks a schema;
   running the policy first decides a refusal from attacker-supplied input.
 - **A key's membership of a declared schema is `Object.hasOwn(properties, key)`**, never an index
