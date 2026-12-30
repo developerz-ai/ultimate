@@ -313,10 +313,13 @@ describe.skipIf(!hasPostgres)('live · postgres · nobody gets past the tenant p
     });
 
     test('refuses a write for another tenant afterwards, as before', async () => {
-      const [table] = Object.keys(OLDER);
-      await expect(
-        as(MINE, `insert into ${table} values (gen_random_uuid(), '${OTHER}')`),
-      ).rejects.toMatchObject({ code: 'X_DB_STATEMENT_FAILED' });
+      // Renew this case's legacy policies, without relying on a sibling test to run first.
+      await migrate({ migrations: [generated(recorded)], client: owner, appVersion: 'test' });
+      for (const table of Object.keys(OLDER)) {
+        await expect(
+          as(MINE, `insert into ${table} values (gen_random_uuid(), '${OTHER}')`),
+        ).rejects.toMatchObject({ code: 'X_DB_STATEMENT_FAILED' });
+      }
     });
   });
 });

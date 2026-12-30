@@ -7,6 +7,7 @@
 // call comes back as a structured issue list instead of a round trip.
 
 import { charCount } from '@ultimat3/schema';
+import { argumentDepthIssue } from './argument-depth';
 import type { JsonSchema } from './wire';
 
 export interface ArgIssue {
@@ -21,9 +22,12 @@ export type ArgValidation =
 
 /**
  * Validate `raw` against `schema`, applying declared `default`s. Returns the coerced
- * record so a handler reads defaults without repeating them.
+ * record so a handler reads defaults without repeating them. Arguments that nest past the bound are
+ * that one issue: the schema is not walked over them.
  */
 export function validateArgs(schema: JsonSchema, raw: unknown): ArgValidation {
+  const tooDeep = argumentDepthIssue(raw);
+  if (tooDeep !== undefined) return { ok: false, issues: [tooDeep] };
   const issues: ArgIssue[] = [];
   const value = walk(schema, raw ?? {}, '', issues);
   if (issues.length > 0) return { ok: false, issues };

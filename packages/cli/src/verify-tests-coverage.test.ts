@@ -2,14 +2,13 @@
 // `--shard` slice defers to `x verify merge`. Real `bun test` processes over a real tree: the
 // thing under test is what Bun's lcov says, and a fake runner would be testing the fake.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-// why: Bun ships no temp-directory primitive and no recursive delete.
-import { mkdtemp, rm } from 'node:fs/promises';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 // why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { APP_CONFIG_FILE } from '@ultimat3/core';
+import { tempTrees } from '@ultimat3/testing';
 import { exec } from './exec';
 import { renderJson } from './output';
 import { COVERAGE_SLICE_FILES } from './verify-coverage-run';
@@ -19,6 +18,7 @@ import { runVerify } from './verify-run';
 import type { VerifyContext } from './verify-step';
 import { resetTestDiscovery, TEST_STEPS } from './verify-tests';
 
+const trees = tempTrees();
 let root = '';
 
 const TEST = (name: string, importPath: string, call: string): string =>
@@ -41,13 +41,15 @@ const unitRun = (extra: Partial<VerifyContext> = {}) => {
   return runVerify(TEST_STEPS, { root, runner: exec, workers: 2, only: 'unit', ...extra });
 };
 
-beforeAll(async () => {
-  root = await mkdtemp(join(tmpdir(), 'ultimate-verify-unit-coverage-'));
+// The slice-expansion and negative cases must not change any other case's corpus or floor.
+beforeEach(async () => {
+  root = trees.make('ultimate-verify-unit-coverage-');
   await writeApp(root);
 });
 
-afterAll(async () => {
-  await rm(root, { recursive: true, force: true });
+afterEach(() => {
+  resetTestDiscovery();
+  return trees.dispose();
 });
 
 describe('an app’s unit step', () => {
@@ -79,19 +81,13 @@ describe('an app’s unit step', () => {
 
   test('deleting one test file turns it red, naming the file nothing loads any more', async () => {
     await floorFile({ coverage: { lines: 95, funcs: 95 } });
-    const moved = join(root, 'apps/web/app/b/b.test.ts');
-    const text = await Bun.file(moved).text();
-    await rm(moved);
-    try {
-      const result = await unitRun();
-      const [unit] = result.steps ?? [];
-      expect(unit?.ok).toBe(false);
-      expect(unit?.findings.map((finding) => finding.code)).toEqual(['X_COVERAGE_BELOW_FLOOR']);
-      expect(unit?.findings[0]?.cause).toContain('apps/web/app/b/b.ts (no unit test loads it');
-      expect(unit?.findings[0]?.at).toBe('apps/web/app/b/b.ts');
-    } finally {
-      await Bun.write(moved, text);
-    }
+    await Bun.file(join(root, 'apps/web/app/b/b.test.ts')).delete();
+    const result = await unitRun();
+    const [unit] = result.steps ?? [];
+    expect(unit?.ok).toBe(false);
+    expect(unit?.findings.map((finding) => finding.code)).toEqual(['X_COVERAGE_BELOW_FLOOR']);
+    expect(unit?.findings[0]?.cause).toContain('apps/web/app/b/b.ts (no unit test loads it');
+    expect(unit?.findings[0]?.at).toBe('apps/web/app/b/b.ts');
   });
 
   test('a red suite is reported as the suite, never as coverage', async () => {
@@ -101,12 +97,8 @@ describe('an app’s unit step', () => {
       red,
       "import { expect, test } from 'bun:test';\ntest('red', () => {\n  expect(1).toBe(2);\n});\n",
     );
-    try {
-      const [unit] = (await unitRun()).steps ?? [];
-      expect(unit?.findings.map((finding) => finding.code)).toEqual(['X_TEST_FAILED']);
-    } finally {
-      await rm(red);
-    }
+    const [unit] = (await unitRun()).steps ?? [];
+    expect(unit?.findings.map((finding) => finding.code)).toEqual(['X_TEST_FAILED']);
   });
 
   test('a file whose describe body throws is red — bun prints "0 fail" beside "1 error"', async () => {
@@ -116,38 +108,21 @@ describe('an app’s unit step', () => {
       errored,
       "import { describe } from 'bun:test';\ndescribe('boom', () => {\n  throw new TypeError('describe body threw');\n});\n",
     );
-    try {
-      const [unit] = (await unitRun()).steps ?? [];
-      expect(unit?.ok).toBe(false);
-      expect(unit?.findings.map((finding) => finding.code)).toEqual(['X_TEST_FAILED']);
-      expect(unit?.tests).toEqual({ ran: 2, skipped: 0, errors: 1 });
-      expect(unit?.output).toContain('describe body threw');
-    } finally {
-      await rm(errored);
-    }
+    const [unit] = (await unitRun()).steps ?? [];
+    expect(unit?.ok).toBe(false);
+    expect(unit?.findings.map((finding) => finding.code)).toEqual(['X_TEST_FAILED']);
+    expect(unit?.tests).toEqual({ ran: 2, skipped: 0, errors: 1 });
+    expect(unit?.output).toContain('describe body threw');
   });
 });
 
 describe('a root that is not an app', () => {
   test('runs the suite and judges no coverage: the framework’s floor is per package', async () => {
-    const bare = await mkdtemp(join(tmpdir(), 'ultimate-verify-unit-bare-'));
-    try {
-      await writeApp(bare);
-      await rm(join(bare, APP_CONFIG_FILE));
-      resetTestDiscovery();
-      const result = await runVerify(TEST_STEPS, {
-        root: bare,
-        runner: exec,
-        workers: 2,
-        only: 'unit',
-      });
-      const [unit] = result.steps ?? [];
-      expect(unit?.ok).toBe(true);
-      expect(unit?.tests).toEqual({ ran: 2, skipped: 0 });
-      expect(unit?.output).toBeUndefined();
-    } finally {
-      await rm(bare, { recursive: true, force: true });
-    }
+    await Bun.file(join(root, APP_CONFIG_FILE)).delete();
+    const [unit] = (await unitRun()).steps ?? [];
+    expect(unit?.ok).toBe(true);
+    expect(unit?.tests).toEqual({ ran: 2, skipped: 0 });
+    expect(unit?.output).toBeUndefined();
   });
 });
 

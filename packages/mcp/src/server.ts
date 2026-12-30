@@ -35,7 +35,6 @@ import { ToolRegistry } from './registry';
 import type { McpPrompt } from './resources';
 import { ResourceRegistry } from './resources';
 import { wireContent } from './result-json';
-import { argumentDepthIssue } from './server-argument-depth';
 import type { CatalogRefused, CatalogView, PerCall } from './server-catalog';
 import { catalogRefusal, viewOf } from './server-catalog';
 import type { McpServerInput } from './server-input';
@@ -307,22 +306,11 @@ export class McpServer {
     if (typeof name !== 'string') {
       return errorResponse(id, INVALID_PARAMS, 'tools/call params.name must be a string');
     }
-    let rawArgs: unknown = params['arguments'];
-    const depthIssue = argumentDepthIssue(rawArgs);
-    if (depthIssue !== undefined) {
-      // This refusal is about the request, not a tool's schema or whether the tool exists.
-      const target = 'tools/call';
-      return this.dispatch(
-        id,
-        target,
-        { kind: 'invalid-args', name: target, issues: [depthIssue] },
-        caller,
-      );
-    }
 
-    // Route the tenant before tool gates and policy so they see the tenant's actor. Not a member
+    // The tenant first: every gate after it, and the policy, sees the tenant's actor. Not a member
     // answers exactly as a hidden tool — `notFound`, the same call the dispatch below makes.
     let who = caller;
+    let rawArgs: unknown = params['arguments'];
     // A call naming none meets a door first (`tenant-discover.ts`): the tenant list, or the person.
     const tenant = this.perCall?.tenant;
     const door = tenant === undefined ? 'person' : tenantDoor(tenant, name, rawArgs);
