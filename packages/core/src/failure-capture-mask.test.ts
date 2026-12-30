@@ -41,10 +41,12 @@ test('what JSON cannot hold is still a bundle: a bigint, an invalid Date, bytes'
 });
 
 test("a matcher's `when` is told the field, through lists and records, in a bundle as in a log", () => {
+  // Of this run alone: a matcher an earlier run of the file registered would rewrite it first.
+  const probe = `rvcapw_${crypto.randomUUID().slice(0, 8)}n`;
   const asked: string[] = [];
   redactValues([
     {
-      pattern: /rvcapw_[0-9]{4}/g,
+      pattern: new RegExp(`${probe}[0-9]`, 'g'),
       replace: '[ref]',
       when: (match, path) => {
         asked.push(`${path.join('.')}=${match}`);
@@ -52,9 +54,9 @@ test("a matcher's `when` is told the field, through lists and records, in a bund
       },
     },
   ]);
-  const captured = captureValue({ items: [{ id: 'rvcapw_1111', ref: 'rvcapw_2222' }] });
-  expect(captured.value).toEqual({ items: [{ id: 'rvcapw_1111', ref: '[ref]' }] });
-  expect(asked).toEqual(['items.id=rvcapw_1111', 'items.ref=rvcapw_2222']);
-  expect(captureValue('rvcapw_3333').value).toBe('[ref]');
-  expect(asked.at(-1)).toBe('=rvcapw_3333');
+  const captured = captureValue({ items: [{ id: `${probe}1`, ref: `${probe}2` }] });
+  expect(captured.value).toEqual({ items: [{ id: `${probe}1`, ref: '[ref]' }] });
+  expect(asked).toEqual([`items.id=${probe}1`, `items.ref=${probe}2`]);
+  expect(captureValue(`${probe}3`).value).toBe('[ref]');
+  expect(asked.at(-1)).toBe(`=${probe}3`);
 });

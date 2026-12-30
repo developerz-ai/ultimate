@@ -15,10 +15,12 @@ const lineOf = (message: string, fields?: Record<string, unknown>): Record<strin
 
 describe('when · the matcher is told the field', () => {
   test("an app's own id stays and a secret spelt alike goes", () => {
+    // Of this run alone: a matcher an earlier run of the file registered would rewrite it first.
+    const probe = `RW${crypto.randomUUID().slice(0, 8)}n`;
     const asked: [string, readonly string[]][] = [];
     redactValues([
       {
-        pattern: /\bRW[0-9]{8}\b/g,
+        pattern: new RegExp(`\\b${probe}[0-9]\\b`, 'g'),
         replace: '[acct]',
         when: (match, path) => {
           asked.push([match, path]);
@@ -26,35 +28,35 @@ describe('when · the matcher is told the field', () => {
         },
       },
     ]);
-    const line = lineOf('paid RW00000001', {
-      importId: 'RW00000002',
-      order: { lines: [{ iban: 'RW00000003', importId: 'RW00000004' }], refs: ['RW00000005'] },
-      failure: new Error('declined RW00000006'),
+    const line = lineOf(`paid ${probe}1`, {
+      importId: `${probe}2`,
+      order: { lines: [{ iban: `${probe}3`, importId: `${probe}4` }], refs: [`${probe}5`] },
+      failure: new Error(`declined ${probe}6`),
       refusal: new UltimateError({
         code: 'X_WHEN_FIXTURE',
-        cause: 'c RW00000007',
+        cause: `c ${probe}7`,
         fix: 'f',
-        meta: { importId: 'RW00000008' },
+        meta: { importId: `${probe}8` },
       }),
     });
     expect(line).toMatchObject({
       msg: 'paid [acct]',
-      importId: 'RW00000002',
-      order: { lines: [{ iban: '[acct]', importId: 'RW00000004' }], refs: ['[acct]'] },
+      importId: `${probe}2`,
+      order: { lines: [{ iban: '[acct]', importId: `${probe}4` }], refs: ['[acct]'] },
       failure: { message: 'declined [acct]' },
-      refusal: { cause: 'c [acct]', meta: { importId: 'RW00000008' } },
+      refusal: { cause: 'c [acct]', meta: { importId: `${probe}8` } },
     });
     expect(asked).toEqual([
-      ['RW00000001', []],
-      ['RW00000002', ['importId']],
-      ['RW00000003', ['order', 'lines', 'iban']],
-      ['RW00000004', ['order', 'lines', 'importId']],
-      ['RW00000005', ['order', 'refs']],
-      ['RW00000006', ['failure', 'message']],
-      ['RW00000007', ['refusal', 'cause']],
+      [`${probe}1`, []],
+      [`${probe}2`, ['importId']],
+      [`${probe}3`, ['order', 'lines', 'iban']],
+      [`${probe}4`, ['order', 'lines', 'importId']],
+      [`${probe}5`, ['order', 'refs']],
+      [`${probe}6`, ['failure', 'message']],
+      [`${probe}7`, ['refusal', 'cause']],
       // A stack opens with the error's own message, so it holds what the cause does.
-      ['RW00000007', ['refusal', 'stack']],
-      ['RW00000008', ['refusal', 'meta', 'importId']],
+      [`${probe}7`, ['refusal', 'stack']],
+      [`${probe}8`, ['refusal', 'meta', 'importId']],
     ]);
   });
 
