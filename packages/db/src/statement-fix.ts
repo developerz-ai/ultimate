@@ -10,7 +10,13 @@ const isServerGone = (state: string): boolean =>
 
 /** Postgres' two sentences on partitions; no SQLSTATE tells them from a CHECK's refusal. */
 const NO_PARTITION = 'no partition of relation';
-const DEFAULT_IN_THE_WAY = /default partition .*would be violated|when a default partition exists/;
+const isDefaultInTheWay = (message: string): boolean => {
+  const at = message.indexOf('default partition ');
+  return (
+    (at !== -1 && message.includes('would be violated', at)) ||
+    message.includes('when a default partition exists')
+  );
+};
 
 /**
  * `message` is the server's own, never an app's row. The embedded development database has no URL to
@@ -23,7 +29,7 @@ export function statementFailedFix(code: string, message = ''): string {
   if (embeddedDev()) {
     return `x errors explain X_DB_STATEMENT_FAILED --json   # SQLSTATE ${code} is the server's verdict on the statement in the cause: fix that SQL, or the rows it names, where it is written`;
   }
-  if (DEFAULT_IN_THE_WAY.test(message)) {
+  if (isDefaultInTheWay(message)) {
     return `psql "$DATABASE_URL" -c "alter table <the table> detach partition <its default partition>"   # as the table's owner: beside a default partition Postgres makes none over rows the default holds, and detaches none concurrently. Then the partitions() job, with { from: '<the oldest row in it, ISO>' } if it holds rows; insert them into the table again, and drop it`;
   }
   if (code === SQLSTATE.readOnlyTransaction) {

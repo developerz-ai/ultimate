@@ -138,8 +138,14 @@ describe('a condition with no value to compare admits no row', () => {
     expect(said).toMatchObject([{ rule: others.label, reader: 'feed', column: 'ownerId' }]);
     expect(String(said[0]?.['cause'])).toContain('every row whose ownerId is not empty');
     expect(String(said[0]?.['fix'])).toContain(
-      'actor === null ? [{ column: "ownerId", op: \'is-not-null\' }] :',
+      "actor === null ? [{ column: 'ownerId', op: 'is-not-null' }] :",
     );
+    // Pasted into the app's code, so a name that would not be one string there is not written at all.
+    const odd = scoped(can('post:read'), (actor) => [
+      { column: "a' + b", op: 'neq', value: actor?.id },
+    ]);
+    policyScope(odd, null, 'feed');
+    expect(String(said[1]?.['fix'])).toContain("[{ column: '<column>', op: 'is-not-null' }] :");
     resetInstrumentation();
   });
 

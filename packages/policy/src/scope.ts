@@ -2,7 +2,7 @@
 // the visible rows arrive as one page, index-served, instead of a JS filter over an over-fetch. The
 // JS rule stays the authority and still runs on every row returned. This file declares the shape and
 // attaches it; composing it into a read is `@ultimat3/query`'s, which may import both sides.
-import { logger, renderFixLiteral } from '@ultimat3/core';
+import { logger } from '@ultimat3/core';
 import type { Permission } from './permissions';
 import type { Policy, PolicyKind } from './policy';
 import { markPreInput, preInputRun } from './pre-input-brand';
@@ -177,12 +177,13 @@ let unequal = new WeakSet<object>();
 const sayUnequal = (policy: ScopedTree, column: string, reader: string | undefined): void => {
   if (unequal.has(policy)) return;
   unequal.add(policy);
+  const named = /^[A-Za-z_$][\w$]*$/.test(column) ? `'${column}'` : "'<column>'";
   logger.warn(SCOPE_NO_VALUE, {
     rule: policy.label,
     ...(reader === undefined ? {} : { reader }),
     column,
     cause: `the scope of ${policy.label} asks for the rows whose ${column} differs from undefined, a value this caller does not have, so it admits every row whose ${column} is not empty; the next major admits none`,
-    fix: `scoped(rule, (actor) => actor === null ? [{ column: ${renderFixLiteral(column, "'<column>'")}, op: 'is-not-null' }] : [{ column: ${renderFixLiteral(column, "'<column>'")}, op: 'neq', value: actor.id }])   # the rows it admits today, asked for by name; { op: 'in', value: [] } admits none`,
+    fix: `scoped(rule, (actor) => actor === null ? [{ column: ${named}, op: 'is-not-null' }] : [{ column: ${named}, op: 'neq', value: actor.id }])   # the rows it admits today, asked for by name; { op: 'in', value: [] } admits none`,
   });
 };
 
