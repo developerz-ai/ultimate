@@ -226,7 +226,7 @@ interface MeasureOptions {
 }
 
 /** Runs one suite with coverage — a whole unit, or a part's files — and answers its lcov. */
-async function measure(
+export async function measure(
   root: string,
   item: Scheduled,
   { workers, timeoutMs, timings }: MeasureOptions,

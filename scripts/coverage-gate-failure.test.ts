@@ -5,11 +5,12 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { unitFailure } from './coverage-gate';
+import { measure, unitFailure } from './coverage-gate';
 import { coverageJUnitPath, testCommand } from './lib/coverage-command';
 import { unitOf } from './lib/coverage-units';
 import { render } from './lib/log';
 import { run } from './lib/run';
+import { ScriptError } from './lib/script-error';
 
 const OUTPUT = [
   'a.test.ts:',
@@ -56,6 +57,51 @@ test('independent failure names survive an earlier credential cut', () => {
   expectNames(REPORT);
 });
 
+test('report names are capped with an explicit omitted count', () => {
+  for (const count of [12, 15]) {
+    const report = `<testsuites><testsuite>${Array.from(
+      { length: count },
+      (_, i) => `<testcase name="case ${String(i)}"><failure/></testcase>`,
+    ).join('')}</testsuite></testsuites>`;
+    const cause =
+      unitFailure(
+        'cli',
+        {
+          code: 1,
+          output: 'error: shared setup failed\nExpected: ready\nReceived: broken',
+          timedOut: false,
+        },
+        1_000,
+        [],
+        report,
+      )?.cause ?? '';
+    expect(cause.match(/^ +\(fail\)/gm)).toHaveLength(12);
+    expect(cause).toContain('(fail) case 11');
+    expect(cause).not.toContain('(fail) case 12');
+    if (count > 12) expect(cause).toContain('and 3 more');
+    else expect(cause).not.toContain('and 0 more');
+    expect(cause).toContain('error: shared setup failed');
+    expect(cause).toContain('Expected: ready | Received: broken');
+  }
+});
+
+test('a report suppresses only annotations repeating a failure or error line', () => {
+  const output = [
+    'error: shared setup failed',
+    '::error file=a.test.ts,title=setup::shared setup failed',
+    '::error file=a.test.ts,title=group > first & second::expect(received).toBe(expected)',
+    '::error file=b.test.ts,title=socket::connection closed unexpectedly',
+    '::error file=c.test.ts::group > first & second could not finish cleanup',
+  ].join('\n');
+  const cause = unitFailure('cli', { code: 1, output, timedOut: false }, 1_000, [], REPORT)?.cause;
+  expect(cause).toContain('::error file=b.test.ts,title=socket::connection closed unexpectedly');
+  expect(cause).toContain(
+    '::error file=c.test.ts::group > first & second could not finish cleanup',
+  );
+  expect(cause).not.toContain('::error file=a.test.ts');
+  expect(cause).toContain('error: shared setup failed');
+});
+
 test('report names cannot introduce diagnostic lines', () => {
   const report = REPORT.replace('first &amp; second', 'first\n::error::second');
   const finding = unitFailure(
@@ -85,11 +131,13 @@ test('a truncated JUnit report cannot publish even a complete case inside it', (
 test('Bun merges final failure names across parallel coverage workers', async () => {
   const root = await mkdtemp(join(tmpdir(), 'coverage-failure-'));
   try {
+    await Bun.write(join(root, 'docker/test-services.env'), '');
     const files = ['a.test.ts', 'b.test.ts'];
     await Bun.write(
       join(root, 'a.test.ts'),
       `
       import { describe, expect, test } from 'bun:test';
+      console.log("(pass) example token === 'synthetic-console-value");
       describe('group', () => {
         test('first & second', () => expect.unreachable('private-failure-body'));
         test('passing-title', () => {});
@@ -117,6 +165,22 @@ test('Bun merges final failure names across parallel coverage workers', async ()
     expect(ran.output).toContain('first & second');
     const open = OUTPUT.split('\n').slice(0, 3).join('\n');
     expectNames(await Bun.file(coverageJUnitPath(dir)).text(), `${open}\n${ran.output}`);
+    try {
+      await measure(
+        root,
+        { name: 'cli', unit: 'cli', part: { unit: 'cli', index: 1, total: 1, files } },
+        { workers: 2, timeoutMs: 10_000, timings: undefined },
+      );
+      expect.unreachable('the failing suite must produce a finding');
+    } catch (error) {
+      if (!(error instanceof ScriptError)) throw error;
+      expect(error.code).toBe('X_TEST_FAILED');
+      expect(error.cause).toContain('(fail) group > first & second');
+      expect(error.cause).toContain('(fail) group > rejects token=[redacted]');
+      expect(error.cause).toContain('[the rest is not shown:');
+      expect(error.cause).not.toContain('synthetic-console-value');
+    }
+    expect(await Bun.file(coverageJUnitPath(join(root, '.x/coverage/cli'))).exists()).toBe(false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

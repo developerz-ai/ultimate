@@ -116,12 +116,28 @@ export function suiteFailure(
   const unit = unitOf(name);
   const lines = shown.split('\n').map((line) => line.trim());
   const reported = junit === undefined ? undefined : junitFailureNames(junit);
-  const tests =
+  const named =
     reported?.map((title) => `(fail) ${title}`) ??
-    [...new Set(lines.filter((line) => /^\(fail\)/.test(line)))].slice(0, 12).map(singleLine);
+    [...new Set(lines.filter((line) => /^\(fail\)/.test(line)))].map(singleLine);
+  const tests = named.slice(0, 12);
   const isDetail = /^error:|^::error\b|^(?!\((?:pass|fail)\)).*\btimed out\b/;
-  // The Actions reporter can echo the same title in an annotation. Use that only as fallback.
-  const consoleLines = reported ? lines.filter((line) => !/^::error\b/.test(line)) : lines;
+  const errors = new Set(
+    lines.filter((line) => /^error:/.test(line)).map((line) => line.slice(6).trim()),
+  );
+  // Only exact repeats are redundant; an annotation can carry an unrelated runner failure.
+  const consoleLines = reported
+    ? lines.filter((line) => {
+        const annotation = /^::error\b(.*?)::(.*)$/.exec(line);
+        if (annotation === null) return true;
+        const title = /(?:^|[ ,])title=([^,]*)/.exec(annotation[1] ?? '')?.[1];
+        const body = annotation[2]?.trim() ?? '';
+        return (
+          !errors.has(body.replace(/^error:\s*/, '')) &&
+          !reported.includes(title ?? '') &&
+          !reported.includes(body)
+        );
+      })
+    : lines;
   const details = [...new Set(consoleLines.filter((line) => isDetail.test(line)))].slice(0, 12);
   const files = [...new Set(red)].slice(0, 5).map(singleLine);
   // What an assertion received still matters when a name alone cannot explain a failure.
@@ -138,6 +154,9 @@ export function suiteFailure(
     cause: [
       `bun test ${unit.test} failed when run alone${files.length > 0 ? ` in ${files.join(', ')}` : ''}`,
       ...tests.map((title) => `      ${title}`),
+      ...(named.length > tests.length
+        ? [`      and ${String(named.length - tests.length)} more`]
+        : []),
       ...(details.length > 0 ? [`      ${details.map(singleLine).join(' | ')}`] : []),
       ...(diff.length > 0
         ? [`      the assertion's diff: ${diff.map(singleLine).join(' | ')}`]
