@@ -26,3 +26,33 @@ test('a registered value pattern never survives into a captured bundle, at any d
   });
   expect(captureValue('rvcap_424242').value).toBe('[acct]');
 });
+
+test('value selectors see array indices without changing the replay mask paths', () => {
+  redactValues([
+    {
+      pattern: /^645321$/g,
+      replace: '[ref]',
+      when: (text: string, path: readonly (string | number)[]) =>
+        text === '645321' &&
+        path.length === 3 &&
+        path[0] === 'items' &&
+        path[1] === 1 &&
+        path[2] === 'ref',
+    },
+  ]);
+  const captured = captureValue({
+    items: [
+      { ref: 645321, password: 'one' },
+      { ref: 645321, password: 'two' },
+    ],
+  });
+  expect(captured).toEqual({
+    value: {
+      items: [
+        { ref: 645321, password: REDACTED },
+        { ref: '[ref]', password: REDACTED },
+      ],
+    },
+    masked: ['items[].password'],
+  });
+});
