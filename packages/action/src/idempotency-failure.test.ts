@@ -113,14 +113,16 @@ describe('action pre-effect refusals', () => {
   });
 
   test.each(['errors', 'hook', 'both'] as const)(
-    'normalization preserves private receivers with %s',
+    'normalization preserves callable schemas and private receivers with %s',
     async (metadata) => {
+      const inputSchema = Object.assign(() => undefined, { '~standard': Input['~standard'] });
+      const outputSchema = Object.assign(() => undefined, { '~standard': Output['~standard'] });
       class Charge {
-        #schema = Input;
+        #schema = inputSchema;
         get input() {
           return this.#schema;
         }
-        output = Output;
+        output = outputSchema;
         policy = can('card:charge');
         idempotent = true;
         #amount = 10;
@@ -133,7 +135,9 @@ describe('action pre-effect refusals', () => {
       }
       const definition = new Charge();
       Object.defineProperty(definition, 'input', {
-        ...Object.getOwnPropertyDescriptor(Charge.prototype, 'input'),
+        ...(metadata === 'errors'
+          ? { value: inputSchema }
+          : Object.getOwnPropertyDescriptor(Charge.prototype, 'input')),
         enumerable: true,
       });
       if (metadata !== 'hook')
@@ -143,6 +147,8 @@ describe('action pre-effect refusals', () => {
           value: { release: [Blocked.code], beforeEffects() {} },
         });
       const target = action(definition).named('prototypeCharge');
+      expect(target.input).toBe(inputSchema);
+      expect(target.output).toBe(outputSchema);
       expect(
         await target(
           { amount: 10 },

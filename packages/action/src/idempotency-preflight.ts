@@ -55,7 +55,8 @@ function normalizedCopy<D extends object>(def: D, fields: object): D {
       if (Object.hasOwn(descriptors, key)) continue;
       const descriptor = Object.getOwnPropertyDescriptor(owner, key);
       if (descriptor === undefined) continue;
-      if (typeof descriptor.value === 'function') {
+      // Callable schemas are values: binding them would discard their Standard Schema metadata.
+      if ((key === 'handle' || key === 'row') && typeof descriptor.value === 'function') {
         const method = descriptor.value;
         descriptor.value = method.bind(def);
         // The closed-errors contract scans declaration source, not the native bound wrapper.
